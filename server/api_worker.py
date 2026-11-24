@@ -26,13 +26,32 @@ def main() -> int:
         payload = {}
 
     if kind not in ("today", "sync_pull", "sync_push", "share_meta",
-                    "plan_check"):
+                    "plan_check", "sports_get", "sports_save"):
         print(f"unknown view: {kind}", file=sys.stderr)
         return 2
 
     from garmin_cn import appapi as A
     from garmin_cn import store as ST
     from garmin_cn import todayapi as T
+
+    if kind in ("sports_get", "sports_save"):
+        # 运动设置：读/写用户目录下的 config.json。校验在 sports.save_settings
+        # 一处，App 里的表单（/__sports）和这里调的是同一个函数。
+        from garmin_cn import sports as S
+
+        if kind == "sports_get":
+            out = {"ok": True, "values": S.settings_payload()}
+        else:
+            vals = payload.get("values") or {}
+            try:
+                S.save_settings({str(k): ("" if v is None else str(v))
+                                 for k, v in vals.items()})
+            except (ValueError, OSError) as e:
+                out = {"ok": False, "error": str(e)}
+            else:
+                out = {"ok": True, "values": S.settings_payload()}
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
 
     if kind == "plan_check":
         # 只校验不落盘：编辑页保存前问一句「这样填行不行」。

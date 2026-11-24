@@ -90,6 +90,10 @@ export function metaOf(path: string): RouteMeta {
       return { tab: "group", title: "小组" };
     case "/me":
       return { tab: "me", title: "我的" };
+    case "/sports":
+      // 「我的」下面的叶子页。旧页 /sports 只有本机能开（要回环 + 页面令牌），
+      // 搬进 SPA 之后返回按钮也就不用跳出新界面了。
+      return { tab: "me", title: "运动设置", parent: { href: `${BASE}/me`, label: "我的" } };
     default:
       return { tab: "today", title: "今日" };
   }

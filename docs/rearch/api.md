@@ -74,6 +74,7 @@
 |---|---|---|
 | `POST /api/v1/sync` | 推笔记 / 计划覆盖（OCC） | 是 |
 | `POST /api/v1/plan/check` | 校验一天的课，**不写** | 否 |
+| `POST /api/v1/sports` | 保存运动设置（心率 / FTP / 骑行模板） | 是 |
 
 ### `POST /api/v1/plan/check`
 
@@ -104,6 +105,28 @@
 客户端把 items 原样发回来时 `clean_item` 收不到 `kind`，于是「间歇」被静默改成
 「轻松跑」，`detail`（比如 10×400m）也一起没了。`server/test_sync.py` 第 11 节
 守着这条往返。
+
+### `GET/POST /api/v1/sports`
+
+```json
+// GET 200（形状由 garmin_cn/sports.settings_payload() 决定）
+{"ok": true, "values": {"preferred_sport": "run", "run_max_hr": 190,
+  "run_lthr": 175, "run_hr_zone_names": "", "bike_max_hr": 185,
+  "bike_lthr": 168, "bike_ftp_w": 250, "bike_workout": "endurance",
+  "bike_hr_zone_names": "", "note": "…说明文案…",
+  "zone_hint": "热身,轻松,有氧,阈值,极限",
+  "workouts": [{"key": "endurance", "label": "有氧耐力骑行"}, …]}}
+
+// POST 请求体就是 {"values": <上面那份去掉 note/zone_hint/workouts>}
+// 不通过：400 {"ok": false, "error": "阈值心率必须小于最大心率"}
+```
+
+键是**扁平的**（`run_max_hr` 而不是 `{"run": {"max_hr": …}}`）：网页表单本来就是
+扁平的，中间多一层就多一层翻译，对不上就是「填了不生效」。校验全在
+`garmin_cn/sports.save_settings`（上下限、阈值必须小于最大心率、区间名要五个），
+旧表单页 `/__sports`、App 的 `/api/v1/sports`、云端的 `sports_save` 走的都是它。
+`save_settings` 收到一个「一个已知字段都没有」的对象会直接报错——那是包错层的
+形状，旧逻辑会把它一路写成 `null`，用户的 FTP 就没了。
 
 ## 4. 三条硬规矩
 

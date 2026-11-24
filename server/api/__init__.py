@@ -112,6 +112,16 @@ def sync_push(uid: int, ops: list, cursor: int = 0) -> dict:
                 timeout=60)
 
 
+def sports(uid: int) -> dict:
+    """运动设置的表单值。和 App 里同一个形状（`sports.settings_payload`）。"""
+    return call(uid, "sports_get", {}, timeout=20)
+
+
+def sports_save(uid: int, values: dict) -> dict:
+    """保存运动设置。校验在 `sports.save_settings`，这里只转发。"""
+    return call(uid, "sports_save", {"values": values or {}}, timeout=20)
+
+
 def plan_check(uid: int, date: str, items: list, rest: bool = False,
                note: str = "") -> dict:
     """编辑器保存前的一次校验。**不落盘**，所以不进缓存。
@@ -245,6 +255,12 @@ def handle(handler) -> None:
         except Exception:      # noqa: BLE001 - 没有就是空样式，不是错误
             return _json(handler, {"ok": True, "version": "", "css": ""})
 
+    if path == "/api/v1/sports":
+        try:
+            return _json(handler, sports(uid))
+        except RuntimeError as e:
+            return _json(handler, {"ok": False, "error": str(e)}, 503)
+
     if path == "/api/v1/today":
         date = str(qs.get("date") or "")[:10] or None
         try:
@@ -302,6 +318,13 @@ def handle_post(handler) -> None:
         return _json(handler, {"ok": False, "error": str(e)}, 400)
     if path == "/api/v1/share":
         return _share(handler, uid, body)
+
+    if path == "/api/v1/sports":
+        try:
+            out = sports_save(uid, body.get("values") or body)
+        except RuntimeError as e:
+            return _json(handler, {"ok": False, "error": str(e)}, 503)
+        return _json(handler, out, 200 if out.get("ok") else 400)
 
     if path == "/api/v1/plan/check":
         # 校验不通过回 400 + 人话原因：前端只要照抄那句话显示，不用自己拼文案

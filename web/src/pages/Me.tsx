@@ -7,7 +7,8 @@
  * 动作分两类，都不需要页面自己实现：
  * - **原生弹框**（登录、导出、检查更新、诊断…）→ `window.GC.action(name)`，
  *   和旧页面调的是同一个桥，Kotlin 那边一行不用改
- * - **本地页面**（运动设置、文件、账号、隐私、高驰导入）→ 直接跳
+ * - **本地页面**（文件、账号、隐私、高驰导入）→ 直接跳；运动设置已搬进
+ *   `/next/sports`，不再跳出新界面
  *
  * 浏览器里没有那个桥，所以这页只做只读说明 + 指回旧页面：宁可少给按钮，
  * 不给一排点了没反应的按钮。
@@ -156,7 +157,7 @@ export function Me() {
             sub={data.map ? "已设置 · 显示地图" : "未设置 · 仅显示轨迹"}
             onClick={() => act("amap")}
           />
-          <Tile label="运动设置" sub="心率区间与骑行 FTP" href="/sports" />
+          <Tile label="运动设置" sub="心率区间与骑行 FTP" href="/next/sports" />
           <Tile label="导入到高驰" sub="预览训练课表" href="/training" />
           <Tile label="日历提醒" sub="同步到系统日历" onClick={() => act("calendarSync")} />
           <Tile label="导出数据" sub="打包历史与设置" onClick={() => act("dbExport")} />

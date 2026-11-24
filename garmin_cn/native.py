@@ -186,6 +186,37 @@ def sync_push(ops: list, cursor: int = 0) -> dict:
     return out
 
 
+def sports() -> dict:
+    """运动设置的表单值（心率阈值 / FTP / 骑行模板 / 区间名称）。
+
+    只读本地 `config.json`，不联网。形状由 `sports.settings_payload()` 决定，
+    POST 回来时用同一份键名喂 `sports.save_settings()`——所以校验（上下限、阈值
+    必须小于最大心率、区间名称要五个）只有 Python 那一份，页面不重复。
+    """
+    from . import sports as S
+
+    try:
+        return {"ok": True, "values": S.settings_payload()}
+    except Exception as e:      # noqa: BLE001 - 配置坏了也要能把页面打开
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def sports_save(values: dict) -> dict:
+    """保存运动设置。返回保存后的完整值，页面不用自己拼「刚存进去的是什么」。"""
+    from . import sports as S
+
+    try:
+        # 表单里空着的是「不设置」，不能变成字符串 "None"
+        clean = {str(k): ("" if v is None else str(v))
+                 for k, v in (values or {}).items()}
+        S.save_settings(clean)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    except OSError as e:
+        return {"ok": False, "error": f"配置写不进去：{e}"}
+    return {"ok": True, "values": S.settings_payload()}
+
+
 def plan_check(date: str, items=None, rest: bool = False, note: str = "") -> dict:
     """编辑器保存前的一次校验（不落盘）。规则在 `planedit.clean_day` 一处。"""
     from . import planedit as PE

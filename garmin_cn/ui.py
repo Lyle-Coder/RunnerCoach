@@ -2558,9 +2558,7 @@ def sports_page(token: str, message: str = "") -> str:
     body = (f'<p class="note">{esc(message)}</p>' if message else '')
     body += (f'<form action="/__sports" method="post"><input type="hidden" name="token" value="{esc(token)}">'
              + sec("训练偏好", '<div class="card">' + select + '</div>') + ''.join(fields)
-             + '<div class="note">跑步与骑行共用睡眠、心率变异性（HRV）和体重数据。App 用各项目的最大心率估算训练负荷，骑行课表会参考阈值心率。'
-               '各心率区间的时长以设备记录为准。设置 FTP 后，App 会按当前数值计算历史骑行的强度系数（IF）和训练压力分数（TSS）。'
-               '每日汇总中的最大摄氧量（VO₂max）目前只有一个数值，供一般参考。</div>'
+             + f'<div class="note">{esc(S.NOTE)}</div>'
                '<div class="pager"><button class="btn primary" type="submit">保存运动设置</button></div></form>')
     return page("SPORTS · 运动设置", "运动设置", "可以分别设置跑步和骑行的参数", body, back=("返回我的", "/me"))
 

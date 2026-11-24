@@ -166,6 +166,65 @@ def main() -> int:
     st, js, _ = post("/api/v1/anything", {})
     check("其它写接口仍是 404", st == 404, str(st))
 
+    print("\n5. 运动设置（读、校验、不落盘）")
+    st, js, _, _ = req("GET", "/api/v1/sports")
+    vals = js.get("values") or {}
+    check("读到设置 200", st == 200 and js.get("ok") is True, str(js)[:160])
+    # 键必须是扁平的：嵌套一层就意味着页面和 save_settings 之间多一个翻译层
+    check("键是扁平的（run_max_hr / bike_ftp_w）",
+          "run_max_hr" in vals and "bike_ftp_w" in vals, str(list(vals))[:200])
+    check("文案与骑行模板一起下发",
+          bool(vals.get("note")) and bool(vals.get("workouts")), str(vals)[:160])
+    before = dict(vals)
+    st, js2, _ = post("/api/v1/sports", {"values": {
+        "preferred_sport": "run", "run_max_hr": "150", "run_lthr": "170"}})
+    check("阈值心率 ≥ 最大心率被拒（400 + 人话）",
+          st == 400 and "小于" in str(js2.get("error")), f"{st} {str(js2)[:160]}")
+    st, jsb, _ = post("/api/v1/sports", {"foo": 1})
+    check("形状不对时明确报错（不会把配置清空）",
+          st == 400 and "没收到" in str(jsb.get("error")), f"{st} {str(jsb)[:120]}")
+    st, js3, _, _ = req("GET", "/api/v1/sports")
+    check("被拒之后配置没被改动",
+          (js3.get("values") or {}) == before, str((js3.get("values") or {}))[:160])
+
+    # 真正写盘放到临时 GARMIN_HOME 里：这是用户自己的 config.json，不能拿测试去改
+    print("\n6. 运动设置：临时目录里存一次（子进程，和云端同一条路）")
+    import os
+    import subprocess
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp(prefix="rc-sports-"))
+    env = os.environ.copy()
+    env["GARMIN_HOME"] = str(tmp)
+    env["PYTHONPATH"] = str(ROOT) + os.pathsep + str(ROOT / "server")
+
+    def worker(kind: str, payload: dict) -> dict:
+        r = subprocess.run(
+            [sys.executable, str(ROOT / "server" / "api_worker.py"), kind,
+             json.dumps(payload, ensure_ascii=False)],
+            env=env, cwd=str(ROOT / "server"), capture_output=True,
+            text=True, timeout=60)
+        try:
+            return json.loads((r.stdout or "").strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            return {}
+
+    saved = worker("sports_save", {"values": {
+        "preferred_sport": "bike", "bike_max_hr": "182", "bike_lthr": "160",
+        "bike_ftp_w": "268", "bike_workout": "intervals",
+        "bike_hr_zone_names": "热身,轻松,有氧,阈值,极限"}})
+    check("子进程能存（走 save_settings）",
+          saved.get("ok") is True and (saved.get("values") or {})
+          .get("bike_ftp_w") == 268, str(saved)[:200])
+    back = worker("sports_get", {})
+    bv = back.get("values") or {}
+    check("再读回来是刚存的那份",
+          bv.get("preferred_sport") == "bike" and bv.get("bike_workout") == "intervals"
+          and bv.get("bike_hr_zone_names") == "热身,轻松,有氧,阈值,极限", str(bv)[:200])
+    bad = worker("sports_save", {"values": {"preferred_sport": "swim"}})
+    check("非法偏好被拒", bad.get("ok") is False and "跑步" in str(bad.get("error")),
+          str(bad)[:160])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

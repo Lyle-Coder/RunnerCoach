@@ -6,6 +6,7 @@ import { Plan } from "./pages/Plan";
 import { History } from "./pages/History";
 import { Group } from "./pages/Group";
 import { Me } from "./pages/Me";
+import { Sports } from "./pages/Sports";
 import { Day } from "./pages/Day";
 import { PlanDay } from "./pages/PlanDay";
 import { BASE, installRouter, metaOf, usePath } from "./lib/router";
@@ -47,6 +48,7 @@ export function App() {
   else if (path === "/group") page = <Group gid={null} />;
   else if (gidMatch) page = <Group gid={Number(gidMatch[1])} />;
   else if (path === "/me") page = <Me />;
+  else if (path === "/sports") page = <Sports />;
 
   return (
     <>

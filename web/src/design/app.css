@@ -1381,3 +1381,68 @@ a {
   display: inline-block;
   margin-top: var(--sp-3);
 }
+
+/* ---------------- 运动设置 ---------------- */
+.chip.ok {
+  color: var(--ok);
+  border-color: rgba(63, 211, 154, 0.3);
+  background: var(--ok-soft);
+}
+/* 训练偏好：两选一。用按钮而不是 radio：手机上 radio 的点按区域太小 */
+.seg {
+  display: flex;
+  gap: 6px;
+  margin-top: var(--sp-2);
+  padding: 3px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.seg button {
+  flex: 1;
+  padding: 7px 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-cap);
+}
+.seg button.on {
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+/* 数字两列：360px 下 1fr 还剩 150px，够放「185」+ 单位 */
+.sgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+.sgrid label,
+.sline {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.sgrid span,
+.sline > span {
+  font-size: 10px;
+  color: var(--ink-3);
+  letter-spacing: 0.5px;
+}
+.sgrid span i {
+  font-style: normal;
+  margin-left: 4px;
+  opacity: 0.72;
+}
+.sline {
+  margin-top: var(--sp-3);
+}
+@media (max-width: 359px) {
+  .sgrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -8786,6 +8786,34 @@ def run() -> int:
     assert "plan_check" in (ROOT / "server/api_worker.py").read_text(
         encoding="utf-8"), "云端子进程没有 plan_check（路由会 503）"
 
+    # ---- 运动设置页（M6）：校验与文案都只有一份 -------------------------
+    _sp = (ROOT / "web/src/pages/Sports.tsx").read_text(encoding="utf-8")
+    # 页面不许自己写上下限：那套规则在 sports.save_settings
+    for _bad_num in ("240", "1000", "min={", "max={"):
+        assert _bad_num not in _sp, f"运动设置页把校验抄进来了（{_bad_num}）"
+    assert "fetchSports" in _sp and "saveSports" in _sp, \
+        "运动设置页没走 api/sports 那层"
+    # 文案与骑行模板由服务端下发，页面不抄第二份
+    assert "note" in _sp and "workouts" in _sp, "设置页没接服务端下发的文案/选项"
+    _spapi = (ROOT / "web/src/api/sports.ts").read_text(encoding="utf-8")
+    assert "toForm" in _spapi, "运动设置少了一层「服务端值 → 输入框值」的转换"
+    _sports = (ROOT / "garmin_cn/sports.py").read_text(encoding="utf-8")
+    assert "def settings_payload(" in _sports, "sports 缺 settings_payload"
+    assert "def save_settings(" in _sports and "没收到运动设置的字段" in _sports, \
+        "save_settings 少了「形状不对就报错」的护栏（会静默清空配置）"
+    # 旧表单页与 SPA 页说的是同一段话
+    _ui = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert "S.NOTE" in _ui, "旧表单页没复用 sports.NOTE（两处文案会漂）"
+    assert "sports_get" in (ROOT / "server/api_worker.py").read_text(
+        encoding="utf-8"), "云端子进程没有 sports_get"
+    assert '"/api/v1/sports"' in (ROOT / "server/api/__init__.py").read_text(
+        encoding="utf-8"), "云端没有 /api/v1/sports"
+    assert "/api/v1/sports" in (ROOT / "garmin_cn/serve.py").read_text(
+        encoding="utf-8"), "App 里的本地服务没有 /api/v1/sports"
+    # 「我的」那颗磁贴必须指向新页，否则又从新界面跳回旧壳
+    assert 'href="/next/sports"' in (ROOT / "web/src/pages/Me.tsx").read_text(
+        encoding="utf-8"), "我的页的运动设置还指着旧 /sports"
+
     # ---- 凭据不出仓库（2026-11 高驰账号泄露的复盘）----------------------
     # 扫描器单独一个文件（`tools/secret_scan.py`），这里只负责「跑它并断言
     # 没有命中」。扫描只看 git 跟踪的文件：本机配置本来就该有明文。

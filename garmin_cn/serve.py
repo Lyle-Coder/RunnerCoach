@@ -2417,6 +2417,9 @@ class _Handler(SimpleHTTPRequestHandler):
                 out = N.me()
                 out["user"] = {"id": 0, "nickname": "本机", "phone": ""}
                 return self._json(out)
+            if path == "/api/v1/sports":
+                # 运动设置（心率 / FTP / 骑行模板）。只读配置，不碰网络。
+                return self._json(N.sports())
             if path in ("/api/v1/groups", "/api/v1/live") \
                     or path.startswith("/api/v1/group/"):
                 # 小组要云端那份共享状态。原生版底部导航指向旧页面 `/groups`，
@@ -2430,14 +2433,19 @@ class _Handler(SimpleHTTPRequestHandler):
         return self._json({"ok": False, "error": "not_found"}, 404)
 
     def _native_post(self, u) -> None:
-        """写操作：`POST /api/v1/sync`（笔记 / 计划覆盖）、`POST /api/v1/plan/check`。
+        """写操作：`POST /api/v1/sync`（笔记 / 计划覆盖）、`POST /api/v1/plan/check`、
+        `POST /api/v1/sports`（运动设置）。
 
         `plan/check` **不写盘**：它只是把草稿交给 `planedit.clean_day` 过一遍，
         让编辑页在保存前就能说清「哪儿填错了」。放在这里而不是在 JS 里再写一套
         上下限，是因为规则一分为二之后必然走样。
+
+        `/api/v1/sports` 同理：校验在 `sports.save_settings`，旧表单页
+        （`/__sports`）走的也是它。
         """
         path = u.path.rstrip("/")
-        if path not in ("/api/v1/sync", "/api/v1/plan/check"):
+        if path not in ("/api/v1/sync", "/api/v1/plan/check",
+                        "/api/v1/sports"):
             return self._json({"ok": False, "error": "not_found"}, 404)
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -2451,6 +2459,11 @@ class _Handler(SimpleHTTPRequestHandler):
         try:
             from . import native as N
 
+            if path == "/api/v1/sports":
+                # 和云端 `api.handle_post` 取同一个位置：请求体是
+                # `{"values": {...}}`，不是裸的字段表
+                out = N.sports_save(body.get("values") or body)
+                return self._json(out, 200 if out.get("ok") else 400)
             if path == "/api/v1/plan/check":
                 out = N.plan_check(str(body.get("date") or ""),
                                    body.get("items") or [],
