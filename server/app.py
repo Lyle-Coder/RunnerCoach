@@ -164,6 +164,10 @@ APK_PORT = int(os.environ.get("RC_APK_PORT", "0") or 0)
 CODEPACK_DIR = Path(os.environ.get(
     "RC_CODEPACK_DIR", str(Path(__file__).resolve().parent / "codepack")))
 
+# 界面覆盖包（只有 CSS）：目录分开，和代码包各自发布、各自回滚
+UIPACK_DIR = Path(os.environ.get(
+    "RC_UIPACK_DIR", str(Path(__file__).resolve().parent / "uipack")))
+
 APK_DIR = Path(os.environ.get("RC_APK_DIR",
                               str(Path(__file__).resolve().parent / "apk")))
 
@@ -1382,6 +1386,27 @@ class Handler(BaseHTTPRequestHandler):
             pass
         self.close_connection = True
 
+    def _send_uipack(self, name: str) -> None:
+        """界面覆盖包下载。只有 CSS，体积几十 KB。"""
+        base = os.path.basename(name)
+        if not base or base != name or not base.endswith(".zip"):
+            return self._json({"ok": False, "error": "没有这个文件"}, 404)
+        f = UIPACK_DIR / base
+        if not f.is_file():
+            return self._json({"ok": False, "error": "没有这个文件"}, 404)
+        data = f.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        self.close_connection = True
+
     def _send_code(self, name: str) -> None:
         """代码包下载。只认目录里真实存在的 .zip，不做路径拼接。"""
         base = os.path.basename(name)
@@ -1600,6 +1625,12 @@ class Handler(BaseHTTPRequestHandler):
                     (_q.get("base") or [""])[0]))
             if self.path.split("?")[0].startswith("/v1/code/"):
                 return self._send_code(self.path.split("?")[0][len("/v1/code/"):])
+            if self.path.split("?")[0] == "/v1/ui/latest":
+                _q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                return self._json(api_ui_latest((_q.get("base") or [""])[0]))
+            if self.path.split("?")[0].startswith("/v1/ui/"):
+                return self._send_uipack(
+                    self.path.split("?")[0][len("/v1/ui/"):])
             if self.path.split("?")[0].startswith("/v1/apk/"):
                 return self._send_apk(self.path.split("?")[0][len("/v1/apk/"):])
             if self.path.split("?")[0] == "/v1/content/index":
@@ -1880,6 +1911,37 @@ def api_code_latest(base: str = "") -> dict:
             # 走加密端口：下载是 Python 干的，它信任内置那张证书。
             # 不像 APK 那样受系统下载管理器限制。
             "url": f"/v1/code/{fname}"}
+
+
+def api_ui_latest(base: str = "") -> dict:
+    """界面覆盖包的清单。没有就是 ok=False（客户端当「没有更新」）。
+
+    和代码包一样按 `base` 分索引：界面覆盖只对得上同一个 APK 版本的 DOM 结构。
+    没有对应索引时回落 `latest.json`，客户端自己判断 `base_version`。
+    """
+    meta_path = UIPACK_DIR / "latest.json"
+    if base:
+        cand = UIPACK_DIR / "by-base" / f"{os.path.basename(base)}.json"
+        if cand.is_file():
+            meta_path = cand
+    if not meta_path.is_file():
+        return {"ok": False, "error": "还没有发布过界面包"}
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception as e:      # noqa: BLE001
+        return {"ok": False, "error": f"latest.json 读不出来：{type(e).__name__}"}
+    fname = str(meta.get("file") or "")
+    if not fname or not (UIPACK_DIR / fname).is_file():
+        return {"ok": False, "error": "界面包文件不存在"}
+    return {"ok": True,
+            "version": str(meta.get("version") or ""),
+            "size": int(meta.get("size") or 0),
+            "sha256": str(meta.get("sha256") or ""),
+            "base_version": str(meta.get("base_version") or ""),
+            "notes": str(meta.get("notes") or "")[:400],
+            "published": str(meta.get("published") or ""),
+            "asked_base": base,
+            "url": f"/v1/ui/{fname}"}
 
 
 def api_app_latest() -> dict:

@@ -5,7 +5,9 @@ import { Today } from "./pages/Today";
 import { Plan } from "./pages/Plan";
 import { History } from "./pages/History";
 import { Group } from "./pages/Group";
+import { Me } from "./pages/Me";
 import { start } from "./sync/engine";
+import { applyUiOverride } from "./lib/uitheme";
 
 /** 路由：手写 40 行，不引 router 库。
  *
@@ -35,6 +37,7 @@ const TAB: Record<string, TabKey> = {
   "/plan": "plan",
   "/history": "history",
   "/group": "group",
+  "/me": "me",
 };
 
 export function App() {
@@ -43,6 +46,8 @@ export function App() {
   // 同步引擎只启一次：挂 online/offline 监听、先推 outbox 再拉最新。
   useEffect(() => {
     void start();
+    // 覆盖样式不阻塞渲染：先让页面出来，再叠一层（拿不到就什么都不做）
+    void applyUiOverride();
   }, []);
 
   const gidMatch = path.match(/^\/group\/(\d+)$/);
@@ -52,6 +57,7 @@ export function App() {
   else if (path === "/history") page = <History />;
   else if (path === "/group") page = <Group gid={null} />;
   else if (gidMatch) page = <Group gid={Number(gidMatch[1])} />;
+  else if (path === "/me") page = <Me />;
 
   return (
     <>
@@ -68,7 +74,7 @@ function NotFound({ path }: { path: string }) {
     <main className="app">
       <div className="card empty">
         <b>这一页还没搬过来</b>
-        <p className="note">新版目前有今日、计划、小组、历史（{path}）。</p>
+        <p className="note">新版目前有今日、计划、小组、历史、我的（{path}）。</p>
         <a className="btn" href="/next" style={{ display: "inline-block" }}>
           回到今日
         </a>

@@ -61,6 +61,99 @@ def today(date: str | None = None) -> dict:
     return dto
 
 
+def me() -> dict:
+    """「我的」页要的全部状态：版本、覆盖范围、数据源、AI、两个开关。
+
+    这一页原来由 `ui.me_page()` 渲染成 HTML。搬进 SPA 之后，**数据只能从这里出**，
+    否则又会出现「App 一个说法、网页一个说法」。所以这里刻意返回「已经算好的
+    文案片段」（`sub` 之类），页面只负责排版——口径留在 Python 一处。
+
+    全部只读、不联网：数据源只报「本地凭据文件在不在」，不验证有效性。
+    写「已登录」会被读成「现在还有效」，同步报 401 时就像 App 在自相矛盾。
+    """
+    A, ST, _ = _deps()
+    from . import ui as U
+
+    out: dict = {"ok": True, "native": True}
+    try:
+        from . import __version__ as VER
+    except Exception:      # noqa: BLE001
+        VER = ""
+    out["version"] = str(VER)
+
+    st: dict = {}
+    try:
+        st = A.status() or {}
+    except Exception as e:      # noqa: BLE001 - 数据源坏了也要能打开这页
+        out["status_error"] = f"{type(e).__name__}: {e}"
+    cov = {}
+    try:
+        cov = U.coverage() or {}
+    except Exception:      # noqa: BLE001
+        cov = {}
+    out["coverage"] = {
+        "days": int(cov.get("days") or 0),
+        "activities": int(cov.get("activities") or 0),
+        "first": str(cov.get("first") or "")[:10],
+        "last": str(cov.get("last") or "")[:10],
+    }
+    out["last_sync"] = str(st.get("last_sync") or "")
+
+    def _flag(fn) -> dict:
+        try:
+            d = fn() or {}
+        except Exception:      # noqa: BLE001
+            d = {}
+        return {"logged_in": bool(d.get("logged_in")),
+                "account": str(d.get("account") or "")[:60]}
+
+    garmin = {"logged_in": bool(st.get("logged_in")),
+              "account": str(st.get("email") or "")[:60]}
+    out["sources"] = {
+        "garmin": garmin,
+        "coros": _flag(A.coros_status),
+        "keep": _flag(A.keep_status),
+        "mi": _flag(A.mi_status),
+        "hw": _flag(A.hw_status),
+    }
+    try:
+        bs = A.body_sources() or {}
+        out["body"] = {"preferred": str(bs.get("preferred") or "mi"),
+                       "label": str((bs.get("labels") or {}).get(
+                           bs.get("preferred") or "mi", ""))}
+    except Exception:      # noqa: BLE001
+        out["body"] = {"preferred": "mi", "label": ""}
+
+    try:
+        from . import aiapi as AIAPI
+
+        ai = AIAPI.dispatch("config.get", {}) or {}
+    except Exception:      # noqa: BLE001
+        ai = {}
+    base = str(ai.get("base_url") or "")
+    out["ai"] = {
+        "enabled": bool(ai.get("ai_enabled", True)),
+        "configured": bool(ai.get("configured")),
+        "model": str(ai.get("model") or ""),
+        "host": base.split("//")[-1].split("/")[0] if base else "本地",
+    }
+    try:
+        out["simple"] = bool(A.simple_mode())
+    except Exception:      # noqa: BLE001
+        out["simple"] = False
+    try:
+        from . import basemap as BM
+
+        out["map"] = bool(BM.available())
+    except Exception:      # noqa: BLE001
+        out["map"] = False
+    try:
+        out["clips"] = len(A.clips_list().get("items") or [])
+    except Exception:      # noqa: BLE001
+        out["clips"] = 0
+    return out
+
+
 def sync_pull(cursor: int = 0, window: int = 35) -> dict:
     """拉一次。App 里「服务端」就是自己，所以这里返回的是本机最新状态。"""
     A, ST, SY = _deps()

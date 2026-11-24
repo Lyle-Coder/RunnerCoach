@@ -33,7 +33,7 @@ mkdir -p "$APP" "$APP/data" "$APP/certs" "$APP/site" "$APP/apk" "$ETC"
 echo "→ 拷贝程序"
 # 新增服务端模块务必加进这个列表：漏了不会报错，而是 ImportError 让整个
 # groups / expedition 模块挂掉，线上表现是「组接口 503」，很难查。
-for f in app.py manage.py web.py webgroup.py webapp.py web_render.py web_ai.py web_sync.py groups.py expedition.py tick.py ranking.py bingo.py spa.py api_worker.py live.py share.py sharepage.py; do
+for f in app.py manage.py web.py webgroup.py webapp.py web_render.py web_ai.py web_sync.py groups.py expedition.py tick.py ranking.py bingo.py spa.py api_worker.py live.py share.py sharepage.py ui_override.py; do
   [ -f "server/$f" ] && cp -f "server/$f" "$APP/$f"
 done
 # 运维脚本：发版产物清理（每天 04:10 由 runnercoach-cleanup.timer 调）
@@ -62,6 +62,11 @@ if [ -d server/web ]; then
 fi
 # 只读 JSON 接口是个包（server/api/），整目录拷；漏了的表现是所有 /api 请求
 # 都是 ImportError → 500，SPA 打开就是「没拿到数据」。
+# 界面覆盖包目录（只有 CSS）：发布工具往里写 override.css 与索引。
+# 目录不存在时 /api/v1/ui 会静默回空样式，不算错，但发布工具会先 sudo install -d，
+# 这里建好属主只是少一次权限问题。
+install -d -m 755 -o runnercoach -g runnercoach "$APP/uipack" 2>/dev/null || true
+
 if [ -d server/api ]; then
   # 先删再拷：`cp -r server/api $APP/` 在目标已存在时会变成 $APP/api/api，
   # 于是 ImportError: cannot import name 'sync' from 'api'（线上真发生过）。

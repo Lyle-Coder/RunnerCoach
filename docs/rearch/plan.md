@@ -122,10 +122,17 @@ PNG」，而不是「两份实现碰巧长得一样」。
   垫片不许长回来）
 - ✅ **代码包多 base 并存**：`by-base/<版本>.json` + 客户端 `?base=`；修掉
   「发一次新版 APK，老设备从此收不到任何代码包」
-- ❌ **删旧 HTML 渲染**：还有 14 个页面只有旧实现（小组/教练/我的/远征/赛事…），
-  删了就是功能消失。搬一页删一页，清单与顺序见 `docs/rearch/m6.md` §2
-- ❌ **退役代码包**：三条候选（签名 JS 包 / 只发 CSS 与文案 / 缩到最小）在
-  `docs/rearch/m6.md` §3，等决定
+- ✅ **「我的」搬进 SPA**：`/next/me` 由 `web/src/pages/Me.tsx` 渲染，数据来自
+  `native.me()`，动作走 App 已有的 `window.GC.action()` 桥；`GET /me` 303 过去，
+  `?legacy=1` 或没有构建产物时仍回旧页面。新增 `tools/test_native.py`（23 项，
+  App 本地服务原来零测试）
+- ✅ **界面覆盖包（只发 CSS）**：`garmin_cn/uipack.py` + `server/ui_override.py` +
+  `tools/publish_ui.py`；硬校验禁 `url()`/`@import`/`expression()`，改不了文案
+- ❌ **删旧 HTML 渲染**：还剩 13 个页面只有旧实现（活动详情/计划编辑/教练/远征/
+  赛事/体态/训练导入/文件/运动设置/账号/隐私/本机小组），搬一页删一页，
+  清单与顺序见 `docs/rearch/m6.md` §2
+- ❌ **退役代码包**：只做到「样式不发版」；「行为不发版」需要签名 JS 包
+  （自实现 Ed25519），`docs/rearch/m6.md` §3 里给了判断
 - 验收口径：搬走的页面功能不缺、旧路由 302 到 SPA（不是 404）、审计与首屏不退化
 
 ## 2. 迁移期必须遵守的三条
@@ -144,7 +151,7 @@ PNG」，而不是「两份实现碰巧长得一样」。
 python cli.py selftest              # 2034 条断言
 python tools/kernel_golden.py       # 83 条真实明细的行为锁定
 server/test_groups.py               # 324 项
-server/test_web.py                  # 104 项（含 /api/v1、/next、SSE、分享、多 base）
+server/test_web.py                  # 108 项（含 /api/v1、/next、SSE、分享、多 base、界面包）\ntools/test_native.py                # 23 项（App 本地服务：/next、/api/v1、旧路由 302）
 server/test_sync.py                 # 36 项（合并语义 / 冲突 / 幂等）
 tools/test_bgsync.py                # 20 项
 python tools/text_audit.py          # 基线 54 处，不得新增

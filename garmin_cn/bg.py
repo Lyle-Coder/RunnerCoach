@@ -131,6 +131,15 @@ def _run(store, today: str | None, force: bool) -> dict:
         # 小米体重：趁这一轮顺手把会话续一下。App 不是每天开，`passToken`
         # 靠「隔段时间回 serviceLogin 换一次票」活着；这里 12 小时最多一次，
         # 失败只记账不打扰（有退避，见 mi.keepalive）。
+        # 界面覆盖包：和代码包同一个地址、同一个「下次生效」语义，但它只有
+        # CSS，所以可以放心在有网的时候悄悄取（改动下一次加载页面就生效）。
+        try:
+            from . import uipack as UI
+
+            UI.refresh_async()
+        except Exception as e:      # noqa: BLE001 - 拿不到就继续用包里那份
+            diag.log_exc("bg.uipack", e)
+
         try:
             from . import appapi as A
             from . import mi as MI

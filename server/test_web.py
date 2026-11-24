@@ -22,6 +22,7 @@ os.environ["DB_PATH"] = str(TMP / "app.db")
 os.environ["GROUPS_DB"] = str(TMP / "groups.db")
 os.environ["RC_SHARE_DIR"] = str(TMP / "shares")
 os.environ["RC_CODEPACK_DIR"] = str(TMP / "codepack")
+os.environ["RC_UIPACK_DIR"] = str(TMP / "uipack")
 os.environ["SMS_PROVIDER"] = "dev"
 os.environ.pop("SMTP_HOST", None)
 
@@ -467,6 +468,46 @@ def main() -> int:
         st, js, _, _ = req("GET", "/v1/code/latest?base=../latest")
         check("base 参数不能穿越目录",
               st == 200 and js.get("version") == "2.0.4-1", str(js)[:160])
+
+        print("\n3.62 界面覆盖包（只有 CSS）")
+
+        st, js, _, _ = req("GET", "/v1/ui/latest")
+        check("没发布过时回 ok=false", st == 200 and js.get("ok") is False,
+              str(js)[:160])
+
+        _up = TMP / "uipack"
+        (_up / "by-base").mkdir(parents=True, exist_ok=True)
+        _css = ".card{--brand:#7dd3fc}"
+        import io as _io
+        import zipfile as _zip
+        _buf = _io.BytesIO()
+        with _zip.ZipFile(_buf, "w") as _z:
+            _z.writestr("ui/override.css", _css)
+        _zb = _buf.getvalue()
+        (_up / "ui-2.0.3-ui1.zip").write_bytes(_zb)
+        (_up / "override.css").write_text(_css, encoding="utf-8")
+        _um = {"version": "2.0.3-ui1", "file": "ui-2.0.3-ui1.zip",
+               "size": len(_zb), "sha256": __import__("hashlib").sha256(_zb).hexdigest(),
+               "base_version": "2.0.3"}
+        (_up / "latest.json").write_text(json.dumps(_um), encoding="utf-8")
+        (_up / "by-base" / "2.0.3.json").write_text(json.dumps(_um),
+                                                    encoding="utf-8")
+
+        st, js, _, _ = req("GET", "/v1/ui/latest?base=2.0.3")
+        check("清单 200 且有下载地址",
+              st == 200 and js.get("ok") and js.get("url") == "/v1/ui/ui-2.0.3-ui1.zip",
+              str(js)[:200])
+        st, js, _, _ = req("GET", "/api/v1/ui", cookie=ck_a)
+        check("/api/v1/ui 给出样式（浏览器 SPA 用同一份）",
+              st == 200 and js.get("css") == _css and js.get("version") == "2.0.3-ui1",
+              str(js)[:200])
+
+        # 带 url() 的样式：服务端读出时就必须拒掉，别指望客户端兜底
+        (_up / "override.css").write_text(
+            ".x{background:url(https://evil.example/a.png)}", encoding="utf-8")
+        st, js, _, _ = req("GET", "/api/v1/ui", cookie=ck_a)
+        check("含 url() 的样式被拒（返回空）", st == 200 and js.get("css") == "",
+              str(js)[:160])
 
         print("\n3.6 新版静态页与灰度开关")
         st, _, txt, hdrs = req("GET", "/next")

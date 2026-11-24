@@ -175,9 +175,22 @@ def _plan_days_from_form(values: dict) -> list[dict]:
 # 它们只存在于 App 的本地服务（云端是 `/app/ai`、`/w`、`/app/me`）。
 _SPA_RUNTIME = (
     '<script>window.RC_NATIVE={"legacy":{'
-    '"coach":"/ai","group":"/groups","me":"/me"},'
+    '"coach":"/ai","group":"/groups","me":"/next/me"},'
     '"api":"/api/v1"};</script>'
 )
+
+
+def _spa_root() -> Path:
+    """内嵌 SPA 的根目录；没有构建产物时返回那个不存在的位置。
+
+    桌面调试（`cli.py serve`）没跑过 sync_python，退回仓库里那份产物——
+    免得非要打一次包才能看新版页面。APK 里走不到这一支。
+    """
+    root = Path(__file__).resolve().parent / "spaweb"
+    if (root / "index.html").is_file():
+        return root
+    alt = root.parent.parent / "server" / "web" / "spa"
+    return alt if (alt / "index.html").is_file() else root
 
 
 def _int(v, default: int = 0) -> int:
@@ -388,6 +401,18 @@ class _Handler(SimpleHTTPRequestHandler):
         if u.path in ("/history", "/history.html"):
             return self._html(history.history_page(parse_qs(u.query)))
         if u.path in ("/me", "/me.html"):
+            # 已经搬进 SPA 了。旧路由改成 302（书签、外部链接、Kotlin 底部 tab
+            # 都还指着 /me）。**没有构建产物时仍渲染旧页面**——否则一个没跑
+            # `npm run build` 的包会把人挡在账号与诊断外面。
+            want_legacy = (parse_qs(u.query).get("legacy") or [""])[0] == "1"
+            if (not want_legacy
+                    and (Path(_spa_root()) / "index.html").is_file()):
+                self.send_response(303)
+                self.send_header("Location", "/next/me")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.close_connection = True
+                return
             return self._html(ui.me_page())
         if u.path in ("/run", "/run.html"):
             return self._html(self._run_page(parse_qs(u.query)))
@@ -2360,14 +2385,7 @@ class _Handler(SimpleHTTPRequestHandler):
         """
         from . import spaserve
 
-        root = Path(__file__).resolve().parent / "spaweb"
-        if not (root / "index.html").is_file():
-            # 桌面调试（`cli.py serve`）没跑过 sync_python：退回仓库里那份构建
-            # 产物，免得非要打一次包才能看新版页面。APK 里走不到这一支。
-            alt = root.parent.parent / "server" / "web" / "spa"
-            if (alt / "index.html").is_file():
-                root = alt
-        spaserve.serve(self, root, inject=_SPA_RUNTIME)
+        spaserve.serve(self, _spa_root(), inject=_SPA_RUNTIME)
 
     def _native_api(self, u) -> None:
         """`/api/v1/*`：内嵌 SPA 要的那几个接口，数据来自本机。"""
@@ -2385,11 +2403,20 @@ class _Handler(SimpleHTTPRequestHandler):
             if path == "/api/v1/sync":
                 return self._json(N.sync_pull(_int(one("cursor")),
                                               _int(one("window"), 35)))
+            if path == "/api/v1/ui":
+                # 只下发 CSS（见 garmin_cn/uipack.py）。没有就回空串，
+                # 前端不用判断 404 和「空样式」的区别。
+                from . import uipack
+
+                return self._json({"ok": True,
+                                   "version": uipack.current_version(),
+                                   "css": uipack.current_css()})
             if path == "/api/v1/me":
-                # 本机没有账号体系：昵称用不上，但接口在，前端不会 404。
-                return self._json({"ok": True, "native": True,
-                                   "user": {"id": 0, "nickname": "本机",
-                                            "phone": ""}})
+                # 「我的」页的全部状态（版本 / 覆盖 / 数据源 / AI / 两个开关）。
+                # 页面只排版，口径留在 native.me() 一处。
+                out = N.me()
+                out["user"] = {"id": 0, "nickname": "本机", "phone": ""}
+                return self._json(out)
             if path in ("/api/v1/groups", "/api/v1/live") \
                     or path.startswith("/api/v1/group/"):
                 # 小组要云端那份共享状态。原生版底部导航指向旧页面 `/groups`，

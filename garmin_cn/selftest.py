@@ -8733,6 +8733,58 @@ def run() -> int:
     assert "clean_shares" in (ROOT / "deploy/cleanup.py").read_text(encoding="utf-8"), \
         "deploy/cleanup.py 没清理过期分享"
 
+    # ---- 界面覆盖包（只发 CSS，不发脚本）------------------------------
+    from garmin_cn import uipack as _UP
+
+    assert _UP._check(".card{--brand:#7dd3fc}") == ".card{--brand:#7dd3fc}"
+    for _bad in (".a{background:url(https://x/a.png)}",
+                 "@import 'x.css';",
+                 ".a{width:expression(1)}",
+                 ".a{background:javascript:1}"):
+        try:
+            _UP._check(_bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"界面包里放行了危险写法：{_bad}")
+    # 安装只认 `ui/override.css`，包里多一个 .py 也不会被落盘
+    import io as _io
+    import tempfile as _tf
+    import zipfile as _zip
+
+    _old_dir, _old_ptr = _UP.DIR, _UP.POINTER
+    _tmp = Path(_tf.mkdtemp(prefix="rc-ui-"))
+    # DIR 与 POINTER 都是模块级常量，两个都得换：只换 DIR 会把指针写到旧目录
+    _UP.DIR = _tmp
+    _UP.POINTER = _tmp / "current"
+    try:
+        _buf = _io.BytesIO()
+        with _zip.ZipFile(_buf, "w") as _z:
+            _z.writestr("ui/override.css", ".a{color:#fff}")
+            _z.writestr("ui/evil.py", "print('nope')")
+        _UP.install(_buf.getvalue(), {"version": "t-1"})
+        _got = _tmp / "t-1"
+        assert (_got / "override.css").is_file(), "装完没落盘"
+        assert not (_got / "evil.py").exists(), "界面包里混进了非样式文件"
+        assert _UP.current_css() == ".a{color:#fff}", "current_css 读不到刚装的那份"
+        _badbuf = _io.BytesIO()
+        with _zip.ZipFile(_badbuf, "w") as _z:
+            _z.writestr("ui/other.css", ".a{}")
+        try:
+            _UP.install(_badbuf.getvalue(), {"version": "t-2"})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("没有 ui/override.css 的包也被装上了")
+    finally:
+        _UP.DIR, _UP.POINTER = _old_dir, _old_ptr
+        import shutil as _sh
+
+        _sh.rmtree(_tmp, ignore_errors=True)
+    # 后台要真的去取，否则「能下发样式」只是纸面功能
+    assert "uipack" in (ROOT / "garmin_cn/bg.py").read_text(encoding="utf-8"), \
+        "后台补传没挂界面包刷新"
+
     # ---- 内核边界（M6 起不再有兼容垫片）------------------------------
     _kdir = ROOT / "kernel"
     assert (_kdir / "interval.py").is_file(), "内核缺 interval.py"

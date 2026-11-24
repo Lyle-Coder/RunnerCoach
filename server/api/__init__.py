@@ -219,6 +219,18 @@ def handle(handler) -> None:
         except (RuntimeError, ValueError) as e:
             return _json(handler, {"ok": False, "error": str(e)}, 503)
 
+    if path == "/api/v1/ui":
+        # 浏览器里的 SPA 也要同一层覆盖样式。这里没有 GARMIN_HOME，直接读
+        # 服务器上的 uipack 目录（和 App 里那份是同一个文件格式）。
+        try:
+            import ui_override
+
+            return _json(handler, {"ok": True,
+                                   "version": ui_override.version(),
+                                   "css": ui_override.css()})
+        except Exception:      # noqa: BLE001 - 没有就是空样式，不是错误
+            return _json(handler, {"ok": True, "version": "", "css": ""})
+
     if path == "/api/v1/today":
         date = str(qs.get("date") or "")[:10] or None
         try:
