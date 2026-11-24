@@ -1,0 +1,338 @@
+{
+ "v": 1,
+ "count": 83,
+ "cases": {
+  "534952538": {
+   "kind": "none",
+   "egg": false
+  },
+  "635205326": {
+   "kind": "none",
+   "egg": false
+  },
+  "635205364": {
+   "kind": "none",
+   "egg": false
+  },
+  "635205416": {
+   "kind": "none",
+   "egg": false
+  },
+  "635414685": {
+   "kind": "none",
+   "egg": false
+  },
+  "636190074": {
+   "kind": "none",
+   "egg": false
+  },
+  "636759932": {
+   "kind": "none",
+   "egg": false
+  },
+  "637274272": {
+   "kind": "none",
+   "egg": false
+  },
+  "637598806": {
+   "kind": "none",
+   "egg": false
+  },
+  "637778381": {
+   "kind": "none",
+   "egg": false
+  },
+  "637997660": {
+   "kind": "none",
+   "egg": false
+  },
+  "639009651": {
+   "kind": "none",
+   "egg": false
+  },
+  "639323901": {
+   "kind": "none",
+   "egg": false
+  },
+  "639994228": {
+   "kind": "none",
+   "egg": false
+  },
+  "639994264": {
+   "kind": "none",
+   "egg": false
+  },
+  "639994330": {
+   "kind": "none",
+   "egg": false
+  },
+  "640323957": {
+   "kind": "none",
+   "egg": false
+  },
+  "640323985": {
+   "kind": "none",
+   "egg": false
+  },
+  "640445438": {
+   "kind": "none",
+   "egg": false
+  },
+  "640445496": {
+   "kind": "none",
+   "egg": false
+  },
+  "640456837": {
+   "kind": "none",
+   "egg": false
+  },
+  "640815959": {
+   "kind": "none",
+   "egg": false
+  },
+  "640816027": {
+   "kind": "none",
+   "egg": false
+  },
+  "641427165": {
+   "kind": "none",
+   "egg": false
+  },
+  "641990472": {
+   "kind": "none",
+   "egg": false
+  },
+  "642736947": {
+   "kind": "none",
+   "egg": false
+  },
+  "642736993": {
+   "kind": "none",
+   "egg": false
+  },
+  "642737022": {
+   "kind": "none",
+   "egg": false
+  },
+  "642737071": {
+   "kind": "none",
+   "egg": false
+  },
+  "642737105": {
+   "kind": "none",
+   "egg": false
+  },
+  "642737150": {
+   "kind": "none",
+   "egg": false
+  },
+  "642737237": {
+   "kind": "none",
+   "egg": false
+  },
+  "643130756": {
+   "kind": "none",
+   "egg": false
+  },
+  "643130789": {
+   "kind": "none",
+   "egg": false
+  },
+  "643130833": {
+   "kind": "none",
+   "egg": false
+  },
+  "643406621": {
+   "kind": "none",
+   "egg": false
+  },
+  "644278499": {
+   "kind": "none",
+   "egg": false
+  },
+  "644420797": {
+   "kind": "none",
+   "egg": false
+  },
+  "645280728": {
+   "kind": "none",
+   "egg": false
+  },
+  "645280786": {
+   "kind": "none",
+   "egg": false
+  },
+  "645302909": {
+   "kind": "none",
+   "egg": false
+  },
+  "646138690": {
+   "kind": "none",
+   "egg": false
+  },
+  "646609482": {
+   "kind": "none",
+   "egg": false
+  },
+  "648475397": {
+   "kind": "none",
+   "egg": false
+  },
+  "648863017": {
+   "kind": "none",
+   "egg": false
+  },
+  "648888445": {
+   "kind": "none",
+   "egg": false
+  },
+  "649068587": {
+   "kind": "none",
+   "egg": false
+  },
+  "649568758": {
+   "kind": "none",
+   "egg": false
+  },
+  "650723686": {
+   "kind": "none",
+   "egg": false
+  },
+  "650723706": {
+   "kind": "none",
+   "egg": false
+  },
+  "651272596": {
+   "kind": "none",
+   "egg": false
+  },
+  "652699589": {
+   "kind": "none",
+   "egg": false
+  },
+  "653315881": {
+   "kind": "none",
+   "egg": false
+  },
+  "653483569": {
+   "kind": "none",
+   "egg": false
+  },
+  "653509180": {
+   "kind": "none",
+   "egg": false
+  },
+  "653515493": {
+   "kind": "none",
+   "egg": false
+  },
+  "653883644": {
+   "kind": "none",
+   "egg": false
+  },
+  "654646714": {
+   "kind": "none",
+   "egg": false
+  },
+  "654822977": {
+   "kind": "none",
+   "egg": false
+  },
+  "657502143": {
+   "kind": "none",
+   "egg": false
+  },
+  "657731516": {
+   "kind": "none",
+   "egg": false
+  },
+  "657807718": {
+   "kind": "none",
+   "egg": false
+  },
+  "658100399": {
+   "kind": "none",
+   "egg": false
+  },
+  "658312143": {
+   "kind": "none",
+   "egg": false
+  },
+  "658465893": {
+   "kind": "none",
+   "egg": false
+  },
+  "658561052": {
+   "kind": "none",
+   "egg": false
+  },
+  "658651797": {
+   "kind": "none",
+   "egg": false
+  },
+  "659028333": {
+   "kind": "none",
+   "egg": false
+  },
+  "659376779": {
+   "kind": "none",
+   "egg": false
+  },
+  "659748430": {
+   "kind": "none",
+   "egg": false
+  },
+  "659933963": {
+   "kind": "none",
+   "egg": false
+  },
+  "660740432": {
+   "kind": "none",
+   "egg": false
+  },
+  "661127920": {
+   "kind": "none",
+   "egg": false
+  },
+  "661488340": {
+   "kind": "none",
+   "egg": false
+  },
+  "661815362": {
+   "kind": "none",
+   "egg": false
+  },
+  "662131673": {
+   "kind": "none",
+   "egg": false
+  },
+  "662518394": {
+   "kind": "none",
+   "egg": false
+  },
+  "663155973": {
+   "kind": "none",
+   "egg": false
+  },
+  "663526556": {
+   "kind": "none",
+   "egg": false
+  },
+  "663877405": {
+   "kind": "none",
+   "egg": false
+  },
+  "664210243": {
+   "kind": "none",
+   "egg": false
+  },
+  "664591095": {
+   "kind": "none",
+   "egg": false
+  },
+  "664867544": {
+   "kind": "none",
+   "egg": false
+  }
+ }
+}

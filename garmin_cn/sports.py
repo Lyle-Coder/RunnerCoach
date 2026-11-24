@@ -8,11 +8,9 @@ import threading
 import uuid
 from pathlib import Path
 
-RUN_TYPES = frozenset(("running", "trail_running", "treadmill_running", "track_running",
-                       "virtual_run", "indoor_running", "obstacle_run", "ultra_run"))
-BIKE_TYPES = frozenset(("cycling", "road_biking", "mountain_biking", "gravel_cycling",
-                        "indoor_cycling", "virtual_ride", "e_bike_fitness"))
-SWIM_TYPES = frozenset(("swimming", "lap_swimming", "open_water_swimming"))
+# 这三个集合的唯一一份在 `kernel/constants.py`：内核和上层都要用，
+# 放在内核里，依赖方向就只有「上层 → 内核」一条。
+from kernel.constants import BIKE_TYPES, RUN_TYPES, SWIM_TYPES  # noqa: F401
 HOME = Path(os.environ.get("GARMIN_HOME") or Path(__file__).resolve().parent.parent)
 _CONFIG_LOCK = threading.Lock()
 

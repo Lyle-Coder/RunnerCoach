@@ -9,9 +9,13 @@ cd "$(dirname "$0")"
 ROOT="$(cd .. && pwd)"
 DST="app/src/main/python"
 
-rm -rf "$DST/garmin_cn"
+rm -rf "$DST/garmin_cn" "$DST/kernel"
 mkdir -p "$DST"
 cp -R "$ROOT/garmin_cn" "$DST/garmin_cn"
+# 领域内核（纯函数，无 I/O）：App 与服务端共用同一份计算。
+cp -R "$ROOT/kernel" "$DST/kernel"
+# 内核的测试与金标准只在桌面跑，不进 APK。
+rm -rf "$DST/kernel/tests"
 find "$DST" -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 
 # 自检只在桌面端跑（`run.bat selftest`），App 里没有任何入口调用它。
