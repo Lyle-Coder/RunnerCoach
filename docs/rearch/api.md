@@ -108,6 +108,29 @@
 「轻松跑」，`detail`（比如 10×400m）也一起没了。`server/test_sync.py` 第 11 节
 守着这条往返。
 
+### `GET /api/v1/account`、`POST /api/v1/account/{send,login,nickname,logout,delete}`
+
+```json
+// GET 200 —— 只读本机配置（外加一次 /v1/me 拿昵称）
+{"ok": true, "logged_in": true, "label": "a@b.c", "hint": "tok-…30 位",
+ "nickname": "小飞", "profile_error": "", "base": "https://…", "configured": true,
+ "note": "令牌只存在这台手机里…"}
+
+// POST send {"account": "a@b.c"} → {"ok": true, "data": {"dev_code": "123456",
+//   "channel": "sms", "notice": "…"}}   ← 内测渠道会回显验证码
+// POST login {"account": "…", "code": "…", "nickname": "…"} → {"ok": true, "data": {"label": "…"}}
+// POST delete {"confirm": "1"} —— 没带 confirm 一律 400
+```
+
+**不返回令牌本身**，只给 `hint`（前四位 + 长度）。这是故意的：前端没有任何一处
+需要它，而一个能被 JS 读到的令牌就是一次 XSS 的全部收获。
+
+五条动作都会改这台机器上的账号状态（含注销，不可恢复），所以和小组同一条闸门：
+**只许本机**。云端 501 并指向 `/app/account`（那边用会话 Cookie，是另一套）。
+
+登录是两步：`send` 发码 → `login` 填码。`nickname` 只在服务端判定为**新账号**
+时生效——登录接口分不清「他想改名」和「他随手填了一下」，改名走 `nickname`。
+
 ### `GET /api/v1/posture`、`POST /api/v1/posture/{assess,clear}`
 
 ```json

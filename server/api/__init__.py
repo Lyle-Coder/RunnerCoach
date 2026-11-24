@@ -255,6 +255,12 @@ def handle(handler) -> None:
         except Exception:      # noqa: BLE001 - 没有就是空样式，不是错误
             return _json(handler, {"ok": True, "version": "", "css": ""})
 
+    if path.startswith("/api/v1/account"):
+        # 账号令牌存在那台手机上（本机配置文件），云端只有会话 Cookie。
+        return _json(handler, {"ok": False, "native": True,
+                               "error": "账号页只在那台手机上",
+                               "hint": "/app/account"}, 501)
+
     if path.startswith("/api/v1/posture"):
         # 体态判读要把照片发给用户自己配的模型、结果存在那台手机的本机文件里，
         # 云端两样都没有。说清楚，并指向能在哪儿做。

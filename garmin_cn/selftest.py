@@ -8948,6 +8948,36 @@ def run() -> int:
     assert 'path.startswith("/api/v1/posture")' in (
         ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
         "云端没有明确回 501 的 /api/v1/posture"
+
+    # ---- 账号页（M6）：站内跳转、两步注销 ------------------------------
+    _ac2 = (ROOT / "web/src/pages/Account.tsx").read_text(encoding="utf-8")
+    # `logoutAccount` / `deleteAccount` 是直接当回调传的（没有括号），只认名字
+    for _fn in ("fetchAccount(", "sendCode(", "login(", "logoutAccount",
+                "deleteAccount"):
+        assert _fn in _ac2, f"账号页没走 api/account（缺 {_fn}）"
+    # WebView 没挂 WebChromeClient，confirm 点了没反应
+    assert "window.confirm(" not in _ac2, "账号页用了 window.confirm（WebView 里没反应）"
+    assert "再点一次确认注销" in _ac2, "注销没有两步确认"
+    assert "我知道注销不能恢复" in _ac2, "注销前没有勾选确认"
+    _me2 = (ROOT / "web/src/pages/Me.tsx").read_text(encoding="utf-8")
+    assert 'href="/next/account"' in _me2, "我的页的账号入口还整页跳到旧页"
+    assert 'location.href = "/account"' not in _me2, \
+        "我的页还在用 location.href 跳账号（整页重载）"
+    _na2 = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")
+    assert "def account_home(" in _na2 and "def account_action(" in _na2, \
+        "native 缺账号接口"
+    # 令牌不能出现在接口返回里
+    assert '"hint":' in _na2 and '"token": str' not in _na2, \
+        "账号接口把令牌本身返回了（只需要 hint）"
+    _sv4 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "/api/v1/account" in _sv4, "App 本地服务没有账号接口"
+    assert "账号操作只允许在本机" in _sv4, "账号操作没做本机限制"
+    assert '"/next/account"' in _sv4, "旧 /account 没 303 到 SPA"
+    assert '_from != "groups"' in _sv4, \
+        "从小组进来的账号页被 303 走了（旧小组页的返回会断链）"
+    assert 'path.startswith("/api/v1/account")' in (
+        ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
+        "云端没有明确回 501 的 /api/v1/account"
     # ---- 对话页（M6）：历史在服务端，确认不走 window.confirm -----------
     _ch = (ROOT / "web/src/pages/Chat.tsx").read_text(encoding="utf-8")
     assert "fetchChat(" in _ch and "sendChat(" in _ch, "对话页没走 api/ai"

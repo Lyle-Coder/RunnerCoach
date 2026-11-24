@@ -333,6 +333,83 @@ def ai_action(action: str, payload: dict) -> dict:
     return {"ok": True, "data": j}
 
 
+def account_home() -> dict:
+    """账号页：登录状态 + 昵称。只读本机配置，外加一次 `/v1/me`（拿昵称）。
+
+    `configured=False` 时页面先说「还没有服务器地址」，而不是给一个点了没反应的
+    登录按钮——没有地址的话 `send_code` 一定失败。
+    """
+    from . import account as AC
+
+    st = AC.state()
+    nick, perr = "", ""
+    if st.get("logged_in"):
+        try:
+            me = AC.me() or {}
+            if me.get("ok"):
+                nick = str(me.get("nickname") or "")
+            else:
+                perr = str(me.get("error") or "")
+        except Exception as e:      # noqa: BLE001 - 网络坏了也要能打开这页
+            perr = f"{type(e).__name__}: {e}"
+    return {
+        "ok": True,
+        "logged_in": bool(st.get("logged_in")),
+        "label": str(st.get("label") or ""),
+        "hint": str(st.get("hint") or ""),
+        "nickname": nick,
+        "profile_error": perr,
+        "base": str(st.get("base") or ""),
+        "configured": bool(st.get("base")),
+        "note": "令牌只存在这台手机里，不上传。换手机重新登录就能找回小组和榜单。",
+    }
+
+
+def account_action(action: str, payload: dict) -> dict:
+    """发码 / 登录 / 改昵称 / 退出 / 注销。
+
+    两层返回（外层 ok＝请求跑通，内层 data＝平台结果）：发码成功时会带
+    `dev_code`（内测渠道会回显验证码），失败时带平台原话。
+    """
+    from . import account as AC
+
+    body = payload or {}
+    if action == "send":
+        acct = str(body.get("account") or "").strip()
+        r = AC.send_code(acct)
+        if not r.get("ok"):
+            return {"ok": False, "error": str(r.get("error") or "发送失败")}
+        return {"ok": True, "data": {
+            "dev_code": str(r.get("dev_code") or ""),
+            "channel": str(r.get("channel") or ""),
+            "notice": str(r.get("notice") or ""),
+            "account": acct}}
+    if action == "login":
+        r = AC.verify(str(body.get("account") or ""),
+                      str(body.get("code") or ""),
+                      str(body.get("nickname") or ""))
+        if not r.get("ok"):
+            return {"ok": False, "error": str(r.get("error") or "登录失败")}
+        return {"ok": True, "data": {"label": str(r.get("label") or "")}}
+    if action == "nickname":
+        r = AC.set_nickname(str(body.get("nickname") or ""))
+        if not r.get("ok"):
+            return {"ok": False, "error": str(r.get("error") or "改名失败")}
+        return {"ok": True, "data": {"nickname": str(body.get("nickname") or "")[:16]}}
+    if action == "logout":
+        AC.logout()
+        return {"ok": True, "data": {}}
+    if action == "delete":
+        # 注销是不可恢复的：服务端要 confirm=1，页面自己做两步确认。
+        if str(body.get("confirm") or "") != "1":
+            return {"ok": False, "error": "注销需要确认"}
+        r = AC.delete_account()
+        if not r.get("ok"):
+            return {"ok": False, "error": str(r.get("error") or "注销失败")}
+        return {"ok": True, "data": {}}
+    return {"ok": False, "error": f"不支持的操作：{action}"}
+
+
 def posture_home() -> dict:
     """体态评估页：动作清单 + 当前这一轮的判读 + 方案 + 趋势 + 历史。
 

@@ -196,11 +196,11 @@ export function Me() {
       </section>
 
       <section className="card">
-        <button className="mrow" onClick={() => (location.href = "/account")} type="button">
+        <a className="mrow" href="/next/account">
           <b>账号</b>
           <span className="msub">这台机器连着谁</span>
           <i className="chev">›</i>
-        </button>
+        </a>
         <button className="mrow" onClick={() => act("diag")} type="button">
           <b>诊断日志</b>
           <span className="msub">遇到问题时，可以复制日志帮助排查</span>

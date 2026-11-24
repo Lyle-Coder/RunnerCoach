@@ -90,6 +90,10 @@ export function metaOf(path: string): RouteMeta {
       return { tab: "group", title: "小组" };
     case "/me":
       return { tab: "me", title: "我的" };
+    case "/account":
+      // 「我的」下面的叶子页。从小组进来的旧流程仍走旧页（返回写「返回小组」），
+      // SPA 这一条是「我的 → 账号」。
+      return { tab: "me", title: "账号", parent: { href: `${BASE}/me`, label: "我的" } };
     case "/posture":
       // 旧页是从「教练 → 力量」整页跳过去的；这里保持同一条来路
       return { tab: "coach", title: "体态评估", parent: { href: `${BASE}/ai`, label: "教练" } };

@@ -520,6 +520,52 @@ def main() -> int:
           (got.get("b") or {}).get("ok") is True and got.get("after") == 0,
           str(got)[:160])
 
+    print("\n16. 账号（只读状态 + 参数校验；不改本机令牌）")
+    st, js, _, _ = req("GET", "/api/v1/account")
+    check("账号状态 200", st == 200 and js.get("ok") is True, str(js)[:160])
+    check("带登录态 / 昵称 / 服务器地址",
+          all(k in js for k in ("logged_in", "nickname", "configured", "label")),
+          str(list(js))[:160])
+    check("不把令牌本身交出去（只有 hint）",
+          "token" not in js and "account_token" not in js, str(list(js))[:160])
+
+    st, jb, _ = post("/api/v1/account/send", {"account": ""})
+    check("空账号发码被拒（说人话）",
+          st == 400 and "手机号或邮箱" in str(jb.get("error")), str(jb)[:120])
+    st, jb2, _ = post("/api/v1/account/delete", {})
+    check("注销没确认被拒", st == 400 and "确认" in str(jb2.get("error")),
+          str(jb2)[:120])
+    st, jb3, _ = post("/api/v1/account/nope", {})
+    check("未知账号操作 400", st == 400 and "不支持" in str(jb3.get("error")),
+          str(jb3)[:120])
+
+    print("\n17. 账号：退出登录只清本机令牌（临时目录）")
+    tmp4 = Path(tempfile.mkdtemp(prefix="rc-account-"))
+    env4 = os.environ.copy()
+    env4["GARMIN_HOME"] = str(tmp4)
+    env4["PYTHONPATH"] = str(ROOT)
+    code4 = (
+        "import json;"
+        "from garmin_cn import account as AC, native as N;"
+        "AC._save(account_token='tok-1234567890', account_label='a@b.c');"
+        "a=N.account_home();"
+        "b=N.account_action('logout', {});"
+        "c=N.account_home();"
+        "print(json.dumps({'before':a['logged_in'],'label':a['label'],"
+        "'act':b,'after':c['logged_in'],'label2':c['label']},ensure_ascii=False))"
+    )
+    r = subprocess.run([sys.executable, "-c", code4], env=env4, cwd=str(ROOT),
+                       capture_output=True, text=True, timeout=60)
+    try:
+        got = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got = {}
+    check("登录态与账号显示从本机配置读出来",
+          got.get("before") is True and got.get("label") == "a@b.c", str(got)[:200])
+    check("退出后登录态与账号名一起清掉",
+          (got.get("act") or {}).get("ok") is True
+          and got.get("after") is False and got.get("label2") == "", str(got)[:200])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

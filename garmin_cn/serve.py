@@ -393,6 +393,17 @@ class _Handler(SimpleHTTPRequestHandler):
             msg = (q.get("msg") or [""])[0]
             from . import groupui
             if u.path.startswith("/account"):
+                # 已经搬进 SPA（`/next/account`）。但**从小组进来的**仍回旧页：
+                # 旧小组页还在用，它的返回按钮写的是「返回小组」，换成 SPA 会断链。
+                _from = (q.get("from") or [""])[0]
+                if (_from != "groups" and not (q.get("legacy") or [""])[0] == "1"
+                        and (Path(_spa_root()) / "index.html").is_file()):
+                    self.send_response(303)
+                    self.send_header("Location", "/next/account")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.close_connection = True
+                    return
                 return self._html(groupui.account_page(
                     tok, msg, (q.get("account") or [""])[0],
                     (q.get("code") or [""])[0], (q.get("from") or [""])[0]))
@@ -2374,6 +2385,9 @@ class _Handler(SimpleHTTPRequestHandler):
                 out = N.me()
                 out["user"] = {"id": 0, "nickname": "本机", "phone": ""}
                 return self._json(out)
+            if path == "/api/v1/account":
+                # 账号页：登录状态 + 昵称。只读本机配置（外加一次 /v1/me）。
+                return self._json(N.account_home())
             if path == "/api/v1/posture":
                 # 体态评估页首屏：动作表 + 已评 + 方案 + 趋势。只读本地，秒回。
                 return self._json(N.posture_home())
@@ -2425,10 +2439,11 @@ class _Handler(SimpleHTTPRequestHandler):
         （`/__sports`）走的也是它。
         """
         path = u.path.rstrip("/")
+        account = path.startswith("/api/v1/account/")
         training = path.startswith("/api/v1/training/")
         ai = path.startswith("/api/v1/ai/")
         posture = path.startswith("/api/v1/posture/")
-        if not (training or ai or posture) and path not in (
+        if not (training or ai or posture or account) and path not in (
                 "/api/v1/sync", "/api/v1/plan/check", "/api/v1/sports",
                 "/api/v1/files/delete"):
             return self._json({"ok": False, "error": "not_found"}, 404)
@@ -2461,6 +2476,14 @@ class _Handler(SimpleHTTPRequestHandler):
                     out = N.ai_chat_clear()
                 else:
                     out = N.ai_action(act, body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if account:
+                # 登录 / 退出 / 注销都会改这台机器上的账号令牌，和小组同一条闸门：
+                # 只许本机。局域网访客不该能把主人的账号退掉。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "账号操作只允许在本机"}, 403)
+                out = N.account_action(path.rsplit("/", 1)[-1], body)
                 return self._json(out, 200 if out.get("ok") else 400)
             if posture:
                 # 照片会发给用户自己配的模型服务商：和 AI 页同一条闸门，只许本机。
