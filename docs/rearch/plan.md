@@ -84,11 +84,30 @@
   （实测 <100ms）；`test_web` 90 项、`test_groups` 324 项全绿
 - 设计说明与边界：`docs/rearch/live.md`
 
-### M5 iOS 与分享
+### M5 分享（已完成）/ 原生壳（待决策）
 
-- Capacitor iOS 壳（同一份 web）
-- 活动图改为内核出 SVG，服务端转 PNG，分享页 `/s/<id>`
-- 验收：同一活动在 Android / iOS / 网页三端出图逐像素一致
+分享部分：
+
+- 活动图在客户端出（WebView 里的 html2canvas，App 与网页同一段代码），
+  `POST /api/v1/share` 收 PNG 发短链
+- `GET /s/<token>` 公开页：不需要登录、`noindex`、`og:image` 绝对地址
+- `GET /s/<token>/card.png` 原样返回上传字节（不重压）
+- token `secrets.token_urlsafe(12)`；每人每小时 20 条；90 天过期，
+  `deploy/cleanup.py` 每天 04:10 清
+- 客户端：卡片页多一个「分享链接」按钮，出 1 倍图（1080 宽，300~600 KB）上传，
+  页面上给出链接 + 复制
+- 验收：`test_web.py` 9 项分享用例（含「图片与上传字节完全一致」）
+
+**没做「内核出 SVG」**：活动图版式 2000 多行 CSS，重写成 SVG 等于把同一张图
+实现两遍——正是这轮重构要消灭的东西。三端一致现在靠「同一段渲染代码 + 同一张
+PNG」，而不是「两份实现碰巧长得一样」。
+
+原生壳（未做，需决策）：
+
+- 判断写在 `docs/rearch/native.md`：走「SPA 放进 App 自带本地服务」，不走
+  Capacitor + 远程接口（Cookie 不通、离线没了、两套鉴权）
+- 卡点：要重打 APK（代码包只打 `*.py`）；iOS 要 Python 运行时，且没有设备验证
+- 接口层已支持 `VITE_API_BASE`，为实验留口子（注释里写清了它不解决 Cookie）
 
 ### M6 收尾
 
@@ -111,7 +130,7 @@
 python cli.py selftest              # 2034 条断言
 python tools/kernel_golden.py       # 83 条真实明细的行为锁定
 server/test_groups.py               # 324 项
-server/test_web.py                  # 90 项（含 /api/v1、/next、SSE）
+server/test_web.py                  # 99 项（含 /api/v1、/next、SSE、分享）
 server/test_sync.py                 # 36 项（合并语义 / 冲突 / 幂等）
 tools/test_bgsync.py                # 20 项
 python tools/text_audit.py          # 基线 54 处，不得新增

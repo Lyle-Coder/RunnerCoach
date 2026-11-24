@@ -25,13 +25,45 @@ def main() -> int:
     except ValueError:
         payload = {}
 
-    if kind not in ("today", "sync_pull", "sync_push"):
+    if kind not in ("today", "sync_pull", "sync_push", "share_meta"):
         print(f"unknown view: {kind}", file=sys.stderr)
         return 2
 
     from garmin_cn import appapi as A
     from garmin_cn import store as ST
     from garmin_cn import todayapi as T
+
+    if kind == "share_meta":
+        # 分享页要显示「标题 / 公里 / 配速」，这些只在用户自己的库里。
+        # 建链接时取一次存进 shares 表，之后每次打开分享页都不用再算。
+        aid = str(payload.get("aid") or "")
+        s2 = ST.Store(A.DB)
+        try:
+            row = None
+            for call in (lambda: s2.get_activity(activity_id=aid),
+                         lambda: s2.get_activity(aid)):
+                try:
+                    row = call()
+                    break
+                except TypeError:
+                    continue
+            if not row:
+                out = {"ok": False, "error": "库里没有这条活动"}
+            else:
+                try:
+                    km = float(row.get("distance_m") or 0) / 1000.0
+                except (TypeError, ValueError):
+                    km = None
+                out = {"ok": True, "title": str(row.get("name") or "")[:80],
+                       "km": round(km, 2) if km else None,
+                       "pace_s": row.get("pace_s_km")}
+        finally:
+            try:
+                s2.conn.close()
+            except Exception:      # noqa: BLE001
+                pass
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
 
     if kind in ("sync_pull", "sync_push"):
         from pathlib import Path

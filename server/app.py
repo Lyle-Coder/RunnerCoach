@@ -1530,7 +1530,10 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
-        if n > 2 * 1024 * 1024:
+        # 4 MB：分享链接要把一张 1080 宽的 PNG 以 base64 传上来（约 3.4 MB）。
+        # 别的接口远用不到这么多，但这一条上限对所有 /v1、/api 生效，
+        # 统一放宽比给一条路由单开读取简单，也少一处会漏的地方。
+        if n > 4 * 1024 * 1024:
             raise Gate(413, "请求过大")
         raw = self.rfile.read(n) if n else b""
         if not raw:
@@ -1583,6 +1586,10 @@ class Handler(BaseHTTPRequestHandler):
             if _p0 == "/api" or _p0.startswith("/api/"):
                 import api
                 return api.handle(self)
+            # 公开分享页：不登录也能看，但页面带 noindex，内容只有那张图
+            if _p0 == "/s" or _p0.startswith("/s/"):
+                import sharepage
+                return sharepage.handle(self)
             if self.path.split("?")[0] == "/v1/app/latest":
                 return self._json(api_app_latest())
             if self.path.split("?")[0] == "/v1/code/latest":

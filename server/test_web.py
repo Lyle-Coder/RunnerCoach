@@ -20,6 +20,7 @@ from pathlib import Path
 TMP = Path(tempfile.mkdtemp(prefix="rc-web-"))
 os.environ["DB_PATH"] = str(TMP / "app.db")
 os.environ["GROUPS_DB"] = str(TMP / "groups.db")
+os.environ["RC_SHARE_DIR"] = str(TMP / "shares")
 os.environ["SMS_PROVIDER"] = "dev"
 os.environ.pop("SMTP_HOST", None)
 
@@ -379,6 +380,61 @@ def main() -> int:
               f"{box['events']} {box['error']}")
         stop.set()
         th.join(timeout=3)
+
+        print("\n3.57 分享链接")
+
+        # 一张 1×1 的真 PNG：分享接口只认 PNG，拿假字节测不出「收错了格式」
+        import struct
+        import zlib
+
+        def _png() -> bytes:
+            def chunk(t: bytes, d: bytes) -> bytes:
+                return (struct.pack(">I", len(d)) + t + d
+                        + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF))
+
+            return (b"\x89PNG\r\n\x1a\n"
+                    + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress(b"\x00\x00"))
+                    + chunk(b"IEND", b""))
+
+        _img = _png()
+        import base64
+
+        st, js, _, _ = req("POST", "/api/v1/share",
+                           {"aid": "1", "png": base64.b64encode(_img).decode()})
+        check("未登录不能建分享", st == 401, str(st))
+
+        st, js, _, _ = req("POST", "/api/v1/share",
+                           {"aid": "1", "png": "bm90LWEtcG5n"}, cookie=ck_a)
+        check("非 PNG 被拒", st == 400 and not js.get("ok"), str(js))
+
+        st, js, _, _ = req("POST", "/api/v1/share", {
+            "aid": "664867544",
+            "png": base64.b64encode(_img).decode(),
+            "title": "周日的 6 公里", "km": 6.01, "pace_s": 317}, cookie=ck_a)
+        check("建分享返回 url", st == 200 and str(js.get("url", "")).startswith("/s/"),
+              str(js))
+        _tok = str(js.get("url", "")).rsplit("/", 1)[-1]
+
+        st, _, page, hdrs = req("GET", f"/s/{_tok}")
+        check("分享页 200", st == 200 and "周日的 6 公里" in page, f"{st}")
+        check("分享页有 og:image 且是绝对地址",
+              f'/s/{_tok}/card.png' in page and "og:image" in page, page[:200])
+        check("分享页不被收录",
+              "noindex" in (hdrs.get("X-Robots-Tag") or "")
+              and "noindex" in page, str(hdrs.get("X-Robots-Tag")))
+        check("分享页不需要登录也能看", st == 200, str(st))
+
+        _c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+        _c.request("GET", f"/s/{_tok}/card.png")
+        _r = _c.getresponse()
+        _body = _r.read()
+        _c.close()
+        check("图片原样返回", _r.status == 200 and _body == _img,
+              f"{_r.status} {len(_body)}B")
+
+        st, _, page, _ = req("GET", "/s/not-a-real-token")
+        check("坏 token 404", st == 404, str(st))
 
         print("\n3.6 新版静态页与灰度开关")
         st, _, txt, hdrs = req("GET", "/next")

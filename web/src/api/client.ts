@@ -19,11 +19,22 @@ export class ApiError extends Error {
 
 const TIMEOUT_MS = 15_000;
 
+/** 接口前缀。
+ *
+ * 默认空 —— 浏览器和「服务端同源托管」的壳都是同一个来源，直接 `/api/...`。
+ * 只有把 SPA 打进原生壳（origin 变成 capacitor:// 或 file://）时才需要绝对
+ * 地址，那时用 `VITE_API_BASE=https://…` 构建。
+ *
+ * 注意：**光有前缀还不够**。跨源时 Cookie（SameSite=Lax）不会跟着走，
+ * 原生壳要么走同源本地服务，要么改成 Bearer 令牌。见 docs/rearch/native.md。
+ */
+const API_BASE = (import.meta.env.VITE_API_BASE || "").replace(/\/$/, "");
+
 function goLogin(login?: string) {
   const to = login || "/app/login";
   // 已经在登录页就别再跳，避免登录页自己 401 时无限循环
   if (location.pathname.startsWith("/app/login")) return;
-  location.href = `${to}?next=${encodeURIComponent(location.pathname)}`;
+  location.href = `${API_BASE}${to}?next=${encodeURIComponent(location.pathname)}`;
 }
 
 async function request<T>(
@@ -34,7 +45,7 @@ async function request<T>(
   const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetch(API_BASE + path, {
       credentials: "same-origin",
       headers: { Accept: "application/json", ...(init.headers || {}) },
       ...init,

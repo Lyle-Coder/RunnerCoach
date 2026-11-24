@@ -8715,6 +8715,18 @@ def run() -> int:
     assert "_spa_on" in (ROOT / "server/web.py").read_text(encoding="utf-8")
     assert "_spa_on" in (ROOT / "server/webapp.py").read_text(encoding="utf-8")
 
+    # ---- M5 分享护栏 --------------------------------------------------
+    _sh = (ROOT / "server/share.py").read_text(encoding="utf-8")
+    assert "secrets.token_urlsafe" in _sh, "分享 token 不是随机生成的"
+    assert "PNG_MAGIC" in _sh, "分享接口没校验图片格式"
+    assert "def prune(" in _sh, "分享没有过期清理，图片会一直堆着"
+    _sp = (ROOT / "server/sharepage.py").read_text(encoding="utf-8")
+    assert "noindex" in _sp, "分享页没挡住搜索引擎（健康数据不该被收录）"
+    assert "og:image" in _sp, "分享页没有 og:image，转发出去没缩略图"
+    # 清理任务必须挂上分享过期，否则「90 天」只是一句承诺
+    assert "clean_shares" in (ROOT / "deploy/cleanup.py").read_text(encoding="utf-8"), \
+        "deploy/cleanup.py 没清理过期分享"
+
     # 有构建产物时，index.html 必须指向 /next 下的 assets（base 写错会全 404）
     _idx = ROOT / "server/web/spa/index.html"
     if _idx.is_file():

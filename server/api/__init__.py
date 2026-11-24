@@ -274,6 +274,9 @@ def handle_post(handler) -> None:
         body = handler._read_body()
     except Exception as e:      # noqa: BLE001 - Gate(400/413) 也走这里
         return _json(handler, {"ok": False, "error": str(e)}, 400)
+    if path == "/api/v1/share":
+        return _share(handler, uid, body)
+
     if path != "/api/v1/sync":
         return _json(handler, {"ok": False, "error": "not_found"}, 404)
     try:
@@ -281,6 +284,44 @@ def handle_post(handler) -> None:
             uid, body.get("ops") or [], int(body.get("cursor") or 0)))
     except RuntimeError as e:
         return _json(handler, {"ok": False, "error": str(e)}, 503)
+
+
+def _share(handler, uid: int, body: dict) -> None:
+    """收一张图，发一个短链。图片以 base64 传（浏览器拿不到文件路径）。"""
+    import base64
+    import binascii
+
+    import share
+
+    raw = str(body.get("png") or "")
+    if raw.startswith("data:"):
+        raw = raw.split(",", 1)[-1]
+    try:
+        png = base64.b64decode(raw, validate=False)
+    except (binascii.Error, ValueError):
+        return _json(handler, {"ok": False, "error": "图片数据不合法"}, 400)
+    aid = str(body.get("aid") or "")
+    title = str(body.get("title") or "")
+    km, pace_s = body.get("km"), body.get("pace_s")
+    if not title or km is None:
+        # 客户端不需要知道标题和配速：让子进程去用户自己的库里取一次，
+        # 存进 shares 表。分享页之后就只读那一行，不再起子进程。
+        try:
+            meta = call(uid, "share_meta", {"aid": aid}, timeout=30)
+            if meta.get("ok"):
+                title = title or str(meta.get("title") or "")
+                km = km if km is not None else meta.get("km")
+                pace_s = pace_s or meta.get("pace_s")
+        except RuntimeError:
+            pass       # 取不到就退化成「一次跑步」，不影响建链接
+    try:
+        res = share.create(uid, aid, png, title=title, km=km, pace_s=pace_s)
+    except ValueError as e:
+        return _json(handler, {"ok": False, "error": str(e)}, 400)
+    except Exception as e:      # noqa: BLE001 - 磁盘满了之类
+        return _json(handler, {"ok": False,
+                               "error": f"{type(e).__name__}: {e}"}, 503)
+    return _json(handler, res)
 
 
 def _mask(phone: str) -> str:
