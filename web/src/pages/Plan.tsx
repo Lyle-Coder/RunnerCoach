@@ -1,17 +1,24 @@
 import { useEffect, useState } from "react";
 import { revertPlanDay, savePlanDay } from "../sync/engine";
 import { BackLink } from "../components/BackLink";
-import { metaOf } from "../lib/router";
+import { BASE, metaOf } from "../lib/router";
 import { useSync } from "../sync/useSync";
 import { planWeek } from "../store/repo";
 import type { PlanDayRec } from "../store/types";
 import { md, n, todayISO } from "../lib/fmt";
 
-/** 本周计划：看 + 改「休息 / 备注」。
+/** 本周计划：一眼看完，点某一天进去改。
  *
- * 刻意不在这里改课次内容（加一节 5km、改配速）：那套编辑在 App 里有完整的
- * 校验和交互，搬一份到网页只会多出第二份要维护的规则。这里解决的是最常用
- * 的那件事——「今天不想跑了」「明天想加个备注」。
+ * 这一页只做「看」和「今天休不休息」两件事。改课次（加一节、改里程）在
+ * `/next/plan/{date}`——单独一页，因为它有校验、有增删，塞进列表里会让本周
+ * 一眼看完的优势消失。
+ *
+ * 两个按钮的语义别搞混：
+ * - **今天休息**：写一条覆盖（当天课清空）
+ * - **恢复原计划 / 撤销改动**：删掉这条覆盖，退回数据源那份
+ *
+ * 以前这里把「恢复原计划」写成 `savePlanDay({rest:false})`——休息日的 items 是
+ * 空的，`clean_day` 看到空 items 又把它判成休息日，于是这个按钮点了什么都不变。
  */
 export function Plan() {
   const s = useSync();
@@ -19,8 +26,6 @@ export function Plan() {
   const meta = metaOf("/plan");
   const [days, setDays] = useState<PlanDayRec[]>([]);
   const [loading, setLoading] = useState(true);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
   const today = todayISO();
 
   useEffect(() => {
@@ -92,83 +97,61 @@ export function Plan() {
             return (
               <li key={d.date} data-today={isToday || undefined}
                   data-rest={d.rest || undefined}>
-                <div className="pd-head">
-                  <b>{md(d.date)}</b>
-                  <span className="dim">{d.dow || ""}</span>
-                  {d.pending ? <span className="tag pend">待同步</span> : null}
-                  {d.edited ? <span className="tag">改过</span> : null}
-                  {d.done ? <span className="tag ok">已完成</span> : null}
-                  {d.missed ? <span className="tag bad">没跑</span> : null}
-                </div>
-
-                <div className="pd-body">
-                  {d.rest ? (
-                    <span className="rest">休息日</span>
-                  ) : d.items.length ? (
-                    d.items.map((it, i) => (
-                      <span className="pi" key={`${it.name}-${i}`}>
-                        {it.name}
-                        {it.km ? <i>{n(it.km, 1)} km</i> : null}
-                      </span>
-                    ))
-                  ) : (
-                    <span className="dim">没有安排</span>
-                  )}
-                </div>
-
-                {editing === d.date ? (
-                  <div className="pd-edit">
-                    <input
-                      className="input"
-                      value={draft}
-                      maxLength={200}
-                      placeholder="给这天写个备注，比如「腿有点紧」"
-                      onChange={(e) => setDraft(e.target.value)}
-                    />
-                    <div className="pd-btns">
-                      <button
-                        className="btn sm"
-                        onClick={() => {
-                          void savePlanDay(d, { note: draft });
-                          setEditing(null);
-                        }}
-                      >
-                        保存
-                      </button>
-                      <button className="btn sm ghost" onClick={() => setEditing(null)}>
-                        取消
-                      </button>
-                    </div>
+                <a className="pd-link" href={`${BASE}/plan/${d.date}`}>
+                  <div className="pd-head">
+                    <b>{md(d.date)}</b>
+                    <span className="dim">{d.dow || ""}</span>
+                    {d.pending ? <span className="tag pend">待同步</span> : null}
+                    {d.edited ? <span className="tag">改过</span> : null}
+                    {d.done ? <span className="tag ok">已完成</span> : null}
+                    {d.missed ? <span className="tag bad">没跑</span> : null}
+                    <span className="pd-go">改课 ›</span>
                   </div>
-                ) : (
-                  <div className="pd-btns">
-                    <button
-                      className="btn sm ghost"
-                      onClick={() => {
-                        void savePlanDay(d, { rest: !d.rest });
-                      }}
-                    >
-                      {d.rest ? "恢复原计划" : "今天休息"}
-                    </button>
-                    <button
-                      className="btn sm ghost"
-                      onClick={() => {
-                        setEditing(d.date);
-                        setDraft(d.note || "");
-                      }}
-                    >
-                      备注
-                    </button>
-                    {d.edited ? (
+
+                  <div className="pd-body">
+                    {d.rest ? (
+                      <span className="rest">休息日</span>
+                    ) : d.items.length ? (
+                      d.items.map((it, i) => (
+                        <span className="pi" key={`${it.name}-${i}`}>
+                          {it.name}
+                          {it.km ? <i>{n(it.km, 1)} km</i> : null}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="dim">没有安排</span>
+                    )}
+                  </div>
+                </a>
+
+                <div className="pd-btns">
+                  {/* 休息日没有课，「取消」＝删掉覆盖退回数据源，不是存一个空天 */}
+                  {d.rest ? (
+                    d.edited ? (
                       <button
                         className="btn sm ghost"
                         onClick={() => void revertPlanDay(d)}
                       >
-                        撤销改动
+                        恢复原计划
                       </button>
-                    ) : null}
-                  </div>
-                )}
+                    ) : null
+                  ) : (
+                    <button
+                      className="btn sm ghost"
+                      onClick={() => void savePlanDay(d, { rest: true })}
+                    >
+                      今天休息
+                    </button>
+                  )}
+                  {d.edited && !d.rest ? (
+                    <button
+                      className="btn sm ghost"
+                      onClick={() => void revertPlanDay(d)}
+                    >
+                      撤销改动
+                    </button>
+                  ) : null}
+                </div>
 
                 {d.note ? <p className="pd-note">{d.note}</p> : null}
               </li>
@@ -178,7 +161,7 @@ export function Plan() {
       </section>
 
       <p className="note" style={{ padding: "0 4px" }}>
-        改课次内容（距离、配速）仍在 App 里做；这里只处理「今天休不休息」和备注。
+        点某一天改课（加一节、改里程、写备注）；这里只留「今天休不休息」。
         {local ? "改动直接写在本机。" : "改动先存在本机，联网后自动同步。"}
       </p>
     </main>

@@ -7,6 +7,7 @@ import { History } from "./pages/History";
 import { Group } from "./pages/Group";
 import { Me } from "./pages/Me";
 import { Day } from "./pages/Day";
+import { PlanDay } from "./pages/PlanDay";
 import { BASE, installRouter, metaOf, usePath } from "./lib/router";
 import { start } from "./sync/engine";
 import { applyUiOverride } from "./lib/uitheme";
@@ -35,10 +36,12 @@ export function App() {
 
   const gidMatch = path.match(/^\/group\/(\d+)$/);
   const dayMatch = path.match(/^\/day\/(\d{4}-\d{2}-\d{2})$/);
+  const planDayMatch = path.match(/^\/plan\/(\d{4}-\d{2}-\d{2})$/);
 
   let page = <NotFound path={path} />;
   if (path === "/") page = <Today />;
   else if (path === "/plan") page = <Plan />;
+  else if (planDayMatch) page = <PlanDay />;
   else if (path === "/history") page = <History />;
   else if (dayMatch) page = <Day />;
   else if (path === "/group") page = <Group gid={null} />;

@@ -294,6 +294,23 @@ export async function saveNote(date: string, text: string): Promise<void> {
   void syncNow();
 }
 
+/** 保存前问服务端一句「这样填行不行」。
+ *
+ * 规则在 `garmin_cn/planedit.clean_day` 一处，前端**不复制**任何上下限：
+ * 复制出去的那份迟早和这里对不上，用户看到的是「网页说能存，存了又报错」。
+ * 失败时抛 ApiError，`message` 就是要显示给用户的那句话（服务端给的原话）。
+ */
+export async function checkPlanDay(
+  date: string,
+  draft: { items: PlanItemRec[]; rest: boolean; note: string },
+): Promise<{ items: PlanItemRec[]; rest: boolean; note: string }> {
+  const res = await postJSON<{
+    ok: boolean;
+    day: { items: PlanItemRec[]; rest: boolean; note: string };
+  }>("/api/v1/plan/check", { date, ...draft }, 10_000);
+  return res.day;
+}
+
 export async function savePlanDay(
   day: PlanDayRec,
   patch: { rest?: boolean; note?: string; items?: PlanItemRec[] },

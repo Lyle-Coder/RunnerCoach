@@ -2430,9 +2430,14 @@ class _Handler(SimpleHTTPRequestHandler):
         return self._json({"ok": False, "error": "not_found"}, 404)
 
     def _native_post(self, u) -> None:
-        """写操作只有一条：`POST /api/v1/sync`（笔记 / 计划覆盖）。"""
+        """写操作：`POST /api/v1/sync`（笔记 / 计划覆盖）、`POST /api/v1/plan/check`。
+
+        `plan/check` **不写盘**：它只是把草稿交给 `planedit.clean_day` 过一遍，
+        让编辑页在保存前就能说清「哪儿填错了」。放在这里而不是在 JS 里再写一套
+        上下限，是因为规则一分为二之后必然走样。
+        """
         path = u.path.rstrip("/")
-        if path != "/api/v1/sync":
+        if path not in ("/api/v1/sync", "/api/v1/plan/check"):
             return self._json({"ok": False, "error": "not_found"}, 404)
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -2446,6 +2451,12 @@ class _Handler(SimpleHTTPRequestHandler):
         try:
             from . import native as N
 
+            if path == "/api/v1/plan/check":
+                out = N.plan_check(str(body.get("date") or ""),
+                                   body.get("items") or [],
+                                   rest=bool(body.get("rest")),
+                                   note=str(body.get("note") or ""))
+                return self._json(out, 200 if out.get("ok") else 400)
             return self._json(N.sync_push(body.get("ops") or [],
                                           _int(body.get("cursor"))))
         except Exception as e:      # noqa: BLE001

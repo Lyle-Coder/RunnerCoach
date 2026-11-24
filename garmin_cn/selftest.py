@@ -8744,10 +8744,65 @@ def run() -> int:
     for _c in _paths:
         assert f'path === "{_c}"' in _app, f"路由表有 {_c}，app.tsx 里没有对应页面"
     # 正则里斜杠是转义的（`\/day\/`），别拿未转义的字面量去撞
-    for _re_need in (r"\/day\/", r"\/group\/"):
+    for _re_need in (r"\/day\/", r"\/plan\/", r"\/group\/"):
         assert _re_need in _rt, f"路由表缺正则 {_re_need}"
     assert "usePath" in _app and "installRouter" in _app, \
         "app 没接路由（不接就等于每次点链接都整页重载）"
+    # 返回按钮的字与去处必须来自 `useBack()`（先看「从哪来」，再退页面树）：
+    # 页面自己写死上一级，就会出现「从某一天进来、返回却回计划页」
+    _back = (ROOT / "web/src/components/BackLink.tsx").read_text(encoding="utf-8")
+    assert "useBack(" in _rt, "路由没有 useBack：多入口页面的返回标签会写死"
+    assert "useBack(" in _back, "BackLink 没用 useBack（返回标签会跟页面树不一致）"
+
+    # ---- 计划编辑页（M6）：校验只有一份 ---------------------------------
+    _pday = (ROOT / "web/src/pages/PlanDay.tsx").read_text(encoding="utf-8")
+    # 课次类型的键名必须和 planedit.KIND 对齐（少一个就等于「选不到那一类」）
+    from garmin_cn import planedit as _PE
+
+    for _k, _label in _PE.KIND.items():
+        if _k == "rest":
+            continue      # 休息日是开关，不是一条课次
+        assert f'"{_k}"' in _pday, f"计划编辑页缺类型 {_k}（{_label}）"
+    # 保存前必须校验：绕过 check 直接 save，等于把规则又搬回客户端
+    assert "checkPlanDay" in _pday and "savePlanDay" in _pday, \
+        "计划编辑页没走 check → save 两步"
+    assert _pday.index("await checkPlanDay(") < _pday.index("await savePlanDay("), \
+        "计划编辑页先存后校验（顺序反了，校验等于没有）"
+    # 两个入口都得有：计划列表的整行、某一天底部的「改这天的课」
+    assert "/plan/${d.date}" in (ROOT / "web/src/pages/Plan.tsx").read_text(
+        encoding="utf-8"), "本周计划的行没链到编辑页"
+    assert "/next/plan/${date}" in (ROOT / "web/src/pages/Day.tsx").read_text(
+        encoding="utf-8"), "某一天没有进编辑页的入口"
+    # 课次过 wire 的字段只能有白名单那一份（别再手写一个子集）
+    _sy = (ROOT / "garmin_cn/syncapi.py").read_text(encoding="utf-8")
+    assert "PE.item_payload(" in _sy, "同步没按白名单发课次字段（会丢 kind）"
+    assert "PE.raw_days(" in _sy, \
+        "同步读了 list_overrides 的展示版（detail/sport 会在往返里消失）"
+    # 校验接口两条路都要在（原生在手机里，云端在服务器上）
+    assert "/api/v1/plan/check" in (ROOT / "garmin_cn/serve.py").read_text(
+        encoding="utf-8"), "App 里的本地服务没有 plan/check"
+    assert '"/api/v1/plan/check"' in (ROOT / "server/api/__init__.py").read_text(
+        encoding="utf-8"), "云端没有 plan/check"
+    assert "plan_check" in (ROOT / "server/api_worker.py").read_text(
+        encoding="utf-8"), "云端子进程没有 plan_check（路由会 503）"
+
+    # ---- 凭据不出仓库（2026-11 高驰账号泄露的复盘）----------------------
+    # 扫描器单独一个文件（`tools/secret_scan.py`），这里只负责「跑它并断言
+    # 没有命中」。扫描只看 git 跟踪的文件：本机配置本来就该有明文。
+    import importlib.util as _ilu
+
+    _spec = _ilu.spec_from_file_location("rc_secret_scan",
+                                         ROOT / "tools/secret_scan.py")
+    _ss = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_ss)
+    _leaks = _ss.scan(ROOT)
+    assert not _leaks, "仓库里有明文凭据：" + "；".join(_leaks[:3])
+    # 这两个文件是一对：模板在库里，真账号在本机（.gitignore 挡着）
+    _bat = (ROOT / "coros-local.bat").read_text(encoding="utf-8", errors="replace")
+    assert "YOUR_COROS_PASSWORD" in _bat and "COROS_PASSWORD=Yy" not in _bat, \
+        "coros-local.bat 里又写进真口令了（应留占位符 + 读本机私有文件）"
+    assert "coros-local.private.bat" in (ROOT / ".gitignore").read_text(
+        encoding="utf-8"), "私密脚本没被 .gitignore 挡住"
 
     # ---- 界面覆盖包（只发 CSS，不发脚本）------------------------------
     from garmin_cn import uipack as _UP

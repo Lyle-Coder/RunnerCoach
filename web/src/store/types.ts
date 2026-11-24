@@ -41,12 +41,23 @@ export interface ActRec {
   source: string | null;
 }
 
+/** 一条课次。字段与 `garmin_cn/planedit.ITEM_KEYS` 一一对应。
+ *
+ * 这里**多发**几个字段不是冗余：课次会原样发回服务端（`savePlanDay`），少一个
+ * 字段就等于「用户改一次备注，那一课的分类和说明被清掉」。协议改字段要同时改
+ * `planedit.ITEM_KEYS`，`tools/test_sync_plan.py` 会用真实数据对一遍。
+ */
 export interface PlanItemRec {
   name: string;
   km: number | null;
   minutes: number | null;
+  /** 课次类型：easy/tempo/interval/long/race/strength */
+  kind?: string;
   sport?: string;
-  label?: string;
+  sport_key?: string;
+  detail?: string;
+  note?: string;
+  steps?: unknown[];
 }
 
 export interface PlanDayRec {

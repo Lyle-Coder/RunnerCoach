@@ -65,7 +65,47 @@
 }
 ```
 
-## 3. 三条硬规矩
+## 3. 写接口
+
+只有两条，都走 POST（都在 `server/api/__init__.py::handle_post` 与
+`garmin_cn/serve.py::_native_post` 各接一次，实现共用 `garmin_cn` 里那份）：
+
+| 路径 | 干什么 | 落盘 |
+|---|---|---|
+| `POST /api/v1/sync` | 推笔记 / 计划覆盖（OCC） | 是 |
+| `POST /api/v1/plan/check` | 校验一天的课，**不写** | 否 |
+
+### `POST /api/v1/plan/check`
+
+```json
+// 请求
+{"date": "2026-11-24", "rest": false, "note": "腿紧",
+ "items": [{"name": "间歇", "kind": "interval", "km": 8, "minutes": 50}]}
+// 通过：200
+{"ok": true, "day": {"date": "2026-11-24", "rest": false, "note": "腿紧",
+                     "items": [{"name": "间歇", "kind": "interval", "km": 8.0,
+                                "minutes": 50, "detail": "", "sport": "跑步",
+                                "sport_key": "running", "note": "", "steps": []}]}}
+// 不通过：400，error 就是要显示给用户的那句话
+{"ok": false, "error": "单次里程 101 km 超过上限 100"}
+```
+
+为什么要有这条：编辑页需要「边填边知道哪里不对」，但**规则只能有一份**
+（`planedit.clean_day`）。把「单次上限 100km、一天最多 5 节」抄到 TS 里，过
+几个月必然和 Python 说的不是一回事，而用户看到的是「网页说能存，存了又报错」。
+前端因此不写任何数值上限，失败文案原样显示。
+
+### 计划课次过 wire 的字段
+
+`POST /api/v1/sync` 的计划 op 里，`items` 按 `planedit.ITEM_KEYS` 全字段往返：
+`name / detail / sport / sport_key / kind / km / minutes / note / steps`。
+
+**少发一个字段等于用户改一次就丢一次数据**：早先只发 `name/km/minutes`，
+客户端把 items 原样发回来时 `clean_item` 收不到 `kind`，于是「间歇」被静默改成
+「轻松跑」，`detail`（比如 10×400m）也一起没了。`server/test_sync.py` 第 11 节
+守着这条往返。
+
+## 4. 三条硬规矩
 
 1. **数字只有一处算**。DTO 由 `garmin_cn/todayapi.py::build` 组装，它调
    `metrics.derive`。`server/api` 只做鉴权、子进程、缓存、序列化——
@@ -74,7 +114,7 @@
    `ui.py` 里那三个函数和首页那段是转发调用。改文案只改 `todayapi`。
 3. **数字缺失给 `null`，不给 0**。前端画「—」。0 会被当成真实值读走。
 
-## 4. 改一处要动的四处
+## 5. 改一处要动的四处
 
 加字段（以「睡眠分期」为例）：
 
@@ -87,7 +127,7 @@
 改字段名等于改协议：**旧字段保留一个版本**，前端跟着改完再删，否则
 灰度期间老包会白屏。
 
-## 5. 缓存与性能
+## 6. 缓存与性能
 
 - 每个用户 `today` 缓存 45 秒（`server/api/__init__.py::_TTL`），
   同步完成 / 改数据时调 `api.invalidate(uid)`。
@@ -98,7 +138,7 @@
 - 前端资产：`index-*.js` 约 237KB / gzip 75KB，CSS 8KB / gzip 2.5KB。
   不拆包（弱网下多一次往返更慢）。
 
-## 6. 构建与部署
+## 7. 构建与部署
 
 ```bash
 cd web && npm install && npm run build     # → server/web/spa/

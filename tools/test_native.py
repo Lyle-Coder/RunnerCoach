@@ -57,6 +57,22 @@ def req(method: str, path: str):
     return r.status, js, text, hdrs
 
 
+def post(path: str, payload: dict):
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=30)
+    c.request("POST", path, body=body,
+              headers={"Content-Type": "application/json",
+                       "Content-Length": str(len(body))})
+    r = c.getresponse()
+    text = r.read().decode("utf-8", "replace")
+    c.close()
+    try:
+        js = json.loads(text)
+    except ValueError:
+        js = {}
+    return r.status, js, text
+
+
 def main() -> int:
     global PORT
     srv = ThreadingHTTPServer(("127.0.0.1", 0),
@@ -131,6 +147,24 @@ def main() -> int:
 
     st, js, _, _ = req("GET", "/api/v1/nope")
     check("未知接口 404", st == 404 and js.get("error") == "not_found", str(st))
+
+    print("\n4. 计划校验（编辑页保存前问一句，不写库）")
+    st, js, _ = post("/api/v1/plan/check",
+                     {"date": "2026-11-24",
+                      "items": [{"name": "慢跑", "km": 3, "kind": "easy"}]})
+    check("合法的天 200 且回规整后的 items",
+          st == 200 and js.get("ok") is True
+          and (js.get("day", {}).get("items") or [{}])[0].get("km") == 3,
+          f"{st} {str(js)[:160]}")
+    st, js, _ = post("/api/v1/plan/check",
+                     {"date": "2026-11-24",
+                      "items": [{"name": "太远", "km": 101}]})
+    check("超上限 400 并回人话", st == 400 and "上限" in str(js.get("error")),
+          f"{st} {str(js)[:160]}")
+    st, js, _ = post("/api/v1/plan/check", {"date": "2026-13-01", "items": []})
+    check("非法日期 400", st == 400 and js.get("ok") is False, str(js)[:160])
+    st, js, _ = post("/api/v1/anything", {})
+    check("其它写接口仍是 404", st == 404, str(st))
 
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1

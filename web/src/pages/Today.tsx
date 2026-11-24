@@ -230,6 +230,11 @@ export function Today() {
             ))}
           </div>
         ) : null}
+        {/* 唯一入口：改课在计划树里（今日 → 本周计划 → 某一天 → 改课），
+            这里只放一个「今天这天」的快捷方式，不另开一套编辑器 */}
+        <a className="btn sm ghost cardlink" href={`/next/plan/${today}`}>
+          改今天的课
+        </a>
       </section>
 
       <NoteCard date={today} />

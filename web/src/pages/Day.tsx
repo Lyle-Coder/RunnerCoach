@@ -177,8 +177,20 @@ export function Day() {
                 </div>
               ) : null}
               {plan.note ? <p className="pd-note">{plan.note}</p> : null}
+              <a className="btn sm ghost cardlink" href={`/next/plan/${date}`}>
+                改这天的课
+              </a>
             </section>
-          ) : null}
+          ) : (
+            // 这天没有排课也给个入口：想临时加一节的话，不该先回「本周计划」找
+            <section className="card">
+              <span className="eyebrow">当天的课</span>
+              <p className="note">这天没有排课。</p>
+              <a className="btn sm ghost cardlink" href={`/next/plan/${date}`}>
+                给这天加课
+              </a>
+            </section>
+          )}
 
           <NoteCard date={date} initial={note?.text || ""} />
 

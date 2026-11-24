@@ -186,6 +186,17 @@ def sync_push(ops: list, cursor: int = 0) -> dict:
     return out
 
 
+def plan_check(date: str, items=None, rest: bool = False, note: str = "") -> dict:
+    """编辑器保存前的一次校验（不落盘）。规则在 `planedit.clean_day` 一处。"""
+    from . import planedit as PE
+
+    try:
+        day = PE.check_day(date, items, rest=rest, note=note)
+    except (ValueError, TypeError) as e:
+        return {"ok": False, "error": str(e) or "这一天的安排不合法"}
+    return {"ok": True, "day": day}
+
+
 def _plan() -> dict:
     A, _, _ = _deps()
     try:

@@ -173,24 +173,21 @@ def _overrides_payload(c: sqlite3.Connection) -> list[dict]:
     """
     from . import planedit as PE
 
-    items = (PE.list_overrides() or {}).get("items") or []
+    raw = PE.raw_days()
     out = []
-    for it in items:
-        d = str(it.get("date") or "")[:10]
-        if not d:
-            continue
+    for d in sorted(raw):
+        row = raw.get(d) or {}
+        items = [x for x in (row.get("items") or []) if isinstance(x, dict)]
         out.append({
-            "date": d,
-            "rev": _rev(c, "plan", d),
-            "rest": bool(it.get("rest")),
-            "note": str(it.get("note") or "")[:200],
-            "km": it.get("km"),
-            "items": [{
-                "name": str(x.get("name") or "")[:60],
-                "km": x.get("km"),
-                "minutes": x.get("minutes"),
-                "label": str(x.get("label") or "")[:8],
-            } for x in (it.get("items") or [])],
+            "date": str(d)[:10],
+            "rev": _rev(c, "plan", str(d)),
+            "rest": bool(row.get("rest")) or not items,
+            "note": str(row.get("note") or "")[:200],
+            "km": round(sum(float(x.get("km") or 0) for x in items), 2),
+            # 整条课次过 wire（白名单在 planedit.ITEM_KEYS）：客户端改完发回来
+            # 时不能丢 `kind` —— 丢了「间歇」就变回「轻松跑」，那一天的训练
+            # 结构跟着变，而且没有任何提示。
+            "items": [PE.item_payload(x) for x in items],
         })
     return out
 
@@ -345,11 +342,11 @@ def _server_state(c: sqlite3.Connection, store, kind: str, key: str) -> dict:
                 "at": str((row or {}).get("created_at") or "")}
     from . import planedit as PE
 
-    items = (PE.list_overrides() or {}).get("items") or []
-    ov = next((x for x in items if x.get("date") == key), {}) or {}
+    ov = PE.raw_days().get(key) or {}
     return {"kind": kind, "key": key, "rev": rev, "deleted": bool(tomb),
             "rest": bool(ov.get("rest")), "note": str(ov.get("note") or ""),
-            "items": ov.get("items") or []}
+            "items": [PE.item_payload(x) for x in (ov.get("items") or [])
+                      if isinstance(x, dict)]}
 
 
 def push(store, home: Path, ops: list, cursor: int = 0) -> dict:

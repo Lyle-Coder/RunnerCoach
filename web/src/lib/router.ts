@@ -23,9 +23,10 @@ import type { TabKey } from "../components/Nav";
 
 export const BASE = "/next";
 
-/** 记在 history.state 上的字段：层级与滚动位置。带前缀，避免和别的库撞。 */
+/** 记在 history.state 上的字段：层级、滚动位置、从哪来。带前缀，避免和别的库撞。 */
 const K_DEPTH = "rcDepth";
 const K_Y = "rcY";
+const K_FROM = "rcFrom";
 
 export interface RouteMeta {
   /** 底部导航高亮哪个 tab（二级页跟随所属 tab） */
@@ -36,6 +37,12 @@ export interface RouteMeta {
   title: string;
 }
 
+/** 返回按钮要显示什么。「从哪来」优先于「树上的上一级」。 */
+export interface BackTarget {
+  href: string;
+  label: string;
+}
+
 /** 当前 URL 去掉 `/next` 前缀之后的部分（`/` 表示根）。 */
 export function currentPath(): string {
   const p = location.pathname;
@@ -44,6 +51,7 @@ export function currentPath(): string {
 }
 
 const DAY = /^\/day\/(\d{4}-\d{2}-\d{2})$/;
+const PLAN_DAY = /^\/plan\/(\d{4}-\d{2}-\d{2})$/;
 const GID = /^\/group\/(\d+)$/;
 
 /** 页面树。**新增页面前先在这里加一行。** */
@@ -53,6 +61,15 @@ export function metaOf(path: string): RouteMeta {
       tab: "history",
       title: "这一天",
       parent: { href: `${BASE}/history`, label: "历史" },
+    };
+  }
+  if (PLAN_DAY.test(path)) {
+    return {
+      // 一天两用：从「本周计划」进来是改课，从「某一天」进来是看那天的安排。
+      // 树上的上一级写计划；真实来路由 `useBack()` 覆盖（见文件头第 2 条）。
+      tab: "plan",
+      title: "改这天的课",
+      parent: { href: `${BASE}/plan`, label: "本周计划" },
     };
   }
   if (GID.test(path)) {
@@ -66,7 +83,7 @@ export function metaOf(path: string): RouteMeta {
   }
   switch (path) {
     case "/plan":
-      return { tab: "plan", title: "训练计划", parent: { href: BASE, label: "今日" } };
+      return { tab: "plan", title: "本周计划", parent: { href: BASE, label: "今日" } };
     case "/history":
       return { tab: "history", title: "历史" };
     case "/group":
@@ -107,14 +124,21 @@ export function navigate(to: string, opts: { replace?: boolean } = {}): void {
     return;
   }
   const next = opts.replace ? depth() : depth() + 1;
+  // 「从哪来」记在新条目上：返回按钮的字与去处都以它为准。这样一个页面有
+  // 两个入口时，返回各回各家，而不是按页面树猜一个可能不对的地方。
+  const from: BackTarget = {
+    href: location.pathname + location.search,
+    label: metaOf(currentPath()).title,
+  };
   try {
     if (!opts.replace) {
       history.replaceState({ ...(history.state || {}), [K_DEPTH]: depth(),
         [K_Y]: Math.round(window.scrollY) }, "");
-      history.pushState({ [K_DEPTH]: next, [K_Y]: 0 }, "", to);
+      history.pushState({ [K_DEPTH]: next, [K_Y]: 0, [K_FROM]: from }, "", to);
     } else {
-      history.replaceState({ ...(history.state || {}), [K_DEPTH]: next, [K_Y]: 0 }, "",
-        to);
+      // 同页换参数：保留原来那条的「从哪来」，否则筛选一次返回标签就丢了
+      history.replaceState({ ...(history.state || {}), [K_DEPTH]: next, [K_Y]: 0 },
+        "", to);
     }
   } catch {
     location.href = to;      // 极端情况（比如 state 太大）：退回整页跳转
@@ -131,6 +155,26 @@ export function back(fallback: string): void {
     return;
   }
   navigate(fallback, { replace: true });
+}
+
+/** 返回按钮现在该写什么、点了去哪。
+ *
+ * 顺序：
+ * 1. **你从哪来**（`history.state.rcFrom`）：同一页面两个入口时，返回各回各家
+ *    （计划 / 某天 都能进「改这天的课」，返回就分别是那两页）
+ * 2. 页面树里的上一级（深链接、新标签页打开时历史里什么都没有）
+ * 3. 都没有 → 不显示返回（tab 根）
+ */
+export function useBack(meta: RouteMeta): BackTarget | null {
+  const st = (typeof history !== "undefined" ? history.state : null) as
+    | Record<string, unknown>
+    | null;
+  const from = st?.[K_FROM] as BackTarget | undefined;
+  const here = typeof location !== "undefined"
+    ? location.pathname + location.search
+    : "";
+  if (from && from.href && from.label && from.href !== here) return from;
+  return meta.parent ?? null;
 }
 
 export function usePath(): string {

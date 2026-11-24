@@ -163,6 +163,66 @@ def main() -> int:
     check("子进程回了窗口与计划",
           out.get("window", {}).get("days") == 7 and "plan" in out, str(out)[:160])
 
+    print("\n11. 课次字段过 wire 不丢（kind / detail）")
+    # 这一条守的是一个真事故：客户端只改了个备注，把 items 原样发回来，结果
+    # `kind` 不在 wire 上 → 服务端 `clean_item` 用默认值 → 间歇变轻松跑。
+    r8 = push([{"id": "pl-4", "kind": "plan", "key": "2026-11-27",
+                "payload": {"rest": False, "note": "",
+                            "items": [{"name": "400 米间歇", "km": 8,
+                                       "minutes": 50, "kind": "interval",
+                                       "detail": "10×400m", "sport": "跑步",
+                                       "sport_key": "running"}]},
+                "base_rev": 0}])
+    check("写进一条间歇", bool(r8["applied"]), str(r8))
+    ov8 = next((x for x in pull(0)["plan"]["overrides"]
+                if x["date"] == "2026-11-27"), {})
+    it8 = (ov8.get("items") or [{}])[0]
+    check("kind 没被洗成默认值", it8.get("kind") == "interval", str(it8))
+    check("说明也过 wire", it8.get("detail") == "10×400m", str(it8))
+    from garmin_cn import planedit as PE  # noqa: E402
+
+    check("发出去的字段就是 clean_item 的白名单",
+          set(it8) == set(PE.ITEM_KEYS), str(sorted(it8)))
+    r9 = push([{"id": "pl-5", "kind": "plan", "key": "2026-11-27",
+                "payload": {"items": [it8], "note": "加个备注"},
+                "base_rev": ov8.get("rev")}])
+    ov9 = next((x for x in pull(0)["plan"]["overrides"]
+                if x["date"] == "2026-11-27"), {})
+    check("原样回传后仍是间歇",
+          (ov9.get("items") or [{}])[0].get("kind") == "interval", str(ov9))
+    check("备注写进去了", ov9.get("note") == "加个备注", str(ov9))
+
+    print("\n12. 只校验不落盘（plan/check）")
+    good = PE.check_day("2026-11-28", [{"name": "轻松跑", "km": 5}])
+    check("合法的天通过", good["items"][0]["kind"] == "easy"
+          and good["rest"] is False, str(good))
+    try:
+        PE.check_day("2026-11-28", [{"name": "太远了", "km": 101}])
+        err = ""
+    except ValueError as e:
+        err = str(e)
+    check("超上限被拒且给了人话", "上限" in err, err)
+    check("校验没写盘",
+          not any(x["date"] == "2026-11-28"
+                  for x in pull(0)["plan"]["overrides"]))
+    env2 = os.environ.copy()
+    env2["GARMIN_HOME"] = str(home)
+    env2["PYTHONPATH"] = str(ROOT) + os.pathsep + str(ROOT / "server")
+    pw = subprocess.run(
+        [sys.executable, str(ROOT / "server" / "api_worker.py"), "plan_check",
+         json.dumps({"date": "2026-11-29",
+                     "items": [{"name": "慢跑", "km": 3}]},
+                    ensure_ascii=False)],
+        env=env2, cwd=str(ROOT / "server"), capture_output=True, text=True,
+        timeout=60)
+    try:
+        outw = json.loads((pw.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        outw = {}
+    check("子进程也能校验",
+          outw.get("ok") is True and (outw.get("day", {}).get("items") or [{}])[0]
+          .get("km") == 3, str(outw)[:200])
+
     try:
         store.conn.close()
     except Exception:      # noqa: BLE001

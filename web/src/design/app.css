@@ -1245,3 +1245,139 @@ a {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ---------------- 计划：改某一天 ---------------- */
+/* 一页一行课次一张卡：手机上把「名称 / 类型 / 里程 / 时长 / 说明」塞进一张卡，
+   纵向排列。横向排过一次，360px 下「里程 km」的输入框只剩 30px 宽。 */
+.restrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+.restrow b {
+  font-size: var(--fs-lead);
+}
+.switch {
+  flex: none;
+  width: 46px;
+  height: 27px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  position: relative;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  transition: transform 0.16s ease, background 0.16s ease;
+}
+.switch.on {
+  background: var(--brand-soft);
+  border-color: var(--line-brand);
+}
+.switch.on::after {
+  transform: translateX(19px);
+  background: var(--brand-ink);
+}
+.pdedit {
+  padding-bottom: var(--sp-3);
+}
+.pdrow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.pdrow .btn {
+  flex: none;
+  margin-top: 0;
+}
+.pdgrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.9fr) minmax(0, 0.9fr);
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0;
+}
+.pdgrid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.pdgrid label > span {
+  font-size: 10px;
+  color: var(--ink-3);
+  letter-spacing: 0.5px;
+}
+.pdgrid select {
+  appearance: none;
+}
+.pdedit .input + .input {
+  margin-top: 0;
+}
+.addit {
+  display: block;
+  width: 100%;
+  margin: 0 0 var(--sp-3);
+  text-align: center;
+}
+.perr {
+  border-color: rgba(242, 85, 90, 0.34);
+  background: var(--bad-soft);
+}
+.perr b {
+  color: var(--bad);
+  font-size: var(--fs-lead);
+}
+.perr p {
+  margin: 6px 0 0;
+  font-size: var(--fs-body);
+  color: var(--ink-2);
+}
+.pdsave {
+  display: flex;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+.pdsave .btn {
+  margin-top: 0;
+  flex: 1;
+}
+.btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--ink-inv);
+  font-weight: 600;
+}
+.btn.primary:disabled {
+  opacity: 0.6;
+}
+
+/* 列表行即入口：整行可点，右侧一句「改课 ›」告诉人这一行能进去 */
+.pd-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.pd-link:active {
+  opacity: 0.72;
+}
+.pd-go {
+  margin-left: auto;
+  font-size: var(--fs-cap);
+  color: var(--brand-ink);
+  white-space: nowrap;
+}
+/* 卡片底部的「去改」链接：按钮样但跟着卡片走，不要 margin-top 撑开一行 */
+.cardlink {
+  display: inline-block;
+  margin-top: var(--sp-3);
+}

@@ -112,6 +112,20 @@ def sync_push(uid: int, ops: list, cursor: int = 0) -> dict:
                 timeout=60)
 
 
+def plan_check(uid: int, date: str, items: list, rest: bool = False,
+               note: str = "") -> dict:
+    """编辑器保存前的一次校验。**不落盘**，所以不进缓存。
+
+    规则只有一份：`garmin_cn.planedit.clean_day`。这个接口存在的意义就是让
+    前端不必复制「单次上限 100km / 一天最多 5 条」这类数字——复制出去的那份
+    迟早和这里对不上，而用户看到的是「网页说能存，存了又报错」。
+    """
+    return call(uid, "plan_check", {"date": str(date or ""),
+                                    "items": items or [],
+                                    "rest": bool(rest),
+                                    "note": str(note or "")}, timeout=20)
+
+
 def today(uid: int, date: str | None = None) -> dict:
     """今日视图。带 45 秒缓存。"""
     kind = "today"
@@ -288,6 +302,17 @@ def handle_post(handler) -> None:
         return _json(handler, {"ok": False, "error": str(e)}, 400)
     if path == "/api/v1/share":
         return _share(handler, uid, body)
+
+    if path == "/api/v1/plan/check":
+        # 校验不通过回 400 + 人话原因：前端只要照抄那句话显示，不用自己拼文案
+        try:
+            out = plan_check(uid, str(body.get("date") or ""),
+                             body.get("items") or [],
+                             rest=bool(body.get("rest")),
+                             note=str(body.get("note") or ""))
+        except RuntimeError as e:
+            return _json(handler, {"ok": False, "error": str(e)}, 503)
+        return _json(handler, out, 200 if out.get("ok") else 400)
 
     if path != "/api/v1/sync":
         return _json(handler, {"ok": False, "error": "not_found"}, 404)

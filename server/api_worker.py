@@ -25,13 +25,30 @@ def main() -> int:
     except ValueError:
         payload = {}
 
-    if kind not in ("today", "sync_pull", "sync_push", "share_meta"):
+    if kind not in ("today", "sync_pull", "sync_push", "share_meta",
+                    "plan_check"):
         print(f"unknown view: {kind}", file=sys.stderr)
         return 2
 
     from garmin_cn import appapi as A
     from garmin_cn import store as ST
     from garmin_cn import todayapi as T
+
+    if kind == "plan_check":
+        # 只校验不落盘：编辑页保存前问一句「这样填行不行」。
+        from garmin_cn import planedit as PE
+
+        try:
+            day = PE.check_day(str(payload.get("date") or ""),
+                               payload.get("items") or [],
+                               rest=bool(payload.get("rest")),
+                               note=str(payload.get("note") or ""))
+        except (ValueError, TypeError) as e:
+            out = {"ok": False, "error": str(e) or "这一天的安排不合法"}
+        else:
+            out = {"ok": True, "day": day}
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
 
     if kind == "share_meta":
         # 分享页要显示「标题 / 公里 / 配速」，这些只在用户自己的库里。
