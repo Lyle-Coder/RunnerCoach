@@ -8910,6 +8910,26 @@ def run() -> int:
         encoding="utf-8"), "教练页的「对话」入口还指着旧 /ai#chat"
     assert "/api/v1/ai/chat" in _sv2, "App 本地服务没有对话接口"
     assert "chat_clear" in _sv2, "对话没有清空入口"
+    # ---- 体重页（M6）：线条本地算，解读再问模型 -------------------------
+    _ac = (ROOT / "garmin_cn/aicoach.py").read_text(encoding="utf-8")
+    assert "def weight_series(" in _ac, "aicoach 缺 weight_series（本地序列）"
+    # 复盘必须复用同一份序列，别再算一遍（否则图上是这条线、文字说另一条）
+    _wr = _ac[_ac.index("def weight_review("):]
+    _wr = _wr[:_wr.index("\ndef ")]
+    assert "weight_series(" in _wr, "weight_review 没复用 weight_series"
+    _wt = (ROOT / "web/src/pages/Weight.tsx").read_text(encoding="utf-8")
+    assert "fetchWeightLocal(" in _wt and "loadWeightReview(" in _wt, \
+        "体重页没走 api/ai"
+    # 先给数字（本地），再问模型：顺序反了就是「进来先看两秒骨架屏」
+    assert _wt.index("fetchWeightLocal(") < _wt.index("loadWeightReview("), \
+        "体重页先问模型再画线"
+    assert "stale_days" in _wt, "体重页没提示「已 N 天没称」"
+    # 失败卡只有一份（教练首页 / 体重 / 对话共用）
+    assert "AiError" in _wt and "AiError" in _ai, "体重页/教练页没用共用的失败卡"
+    assert "AI_ERR" not in _wt, "体重页又抄了一份错误映射"
+    assert "/api/v1/ai/weight" in _sv2, "App 本地服务没有体重接口"
+    assert '"/next/ai/weight"' in (ROOT / "web/src/pages/Ai.tsx").read_text(
+        encoding="utf-8"), "教练页的「体重」入口还指着旧 /ai#weight"
     assert '"/api/v1/files"' in (ROOT / "server/api/__init__.py").read_text(
         encoding="utf-8"), "云端没有明确回 501 的 /api/v1/files"
 

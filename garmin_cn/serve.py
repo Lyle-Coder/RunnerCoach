@@ -2365,6 +2365,9 @@ class _Handler(SimpleHTTPRequestHandler):
             if path == "/api/v1/ai":
                 # 教练页首屏：只读本地（开关 / 快捷食物 / 今日饮食）。秒回。
                 return self._json(N.ai_home())
+            if path == "/api/v1/ai/weight":
+                # 体重页的即时部分：折线与数字。读本地库，不联网。
+                return self._json(N.ai_weight_local(_int(one("days"), 60)))
             if path == "/api/v1/ai/chat":
                 # 对话历史：服务端存着，切页面回来还接得上。读文件，不联网。
                 return self._json(N.ai_chat_history(_int(one("offset")),

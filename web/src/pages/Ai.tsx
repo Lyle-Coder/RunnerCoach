@@ -18,8 +18,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { getJSON } from "../api/client";
 import type { TodayData } from "../api/types";
-import { isNative } from "../lib/native";
+import { gcAction, isNative } from "../lib/native";
 import { n as num, todayISO } from "../lib/fmt";
+import { AiError } from "../components/AiError";
 import {
   addMeal,
   analyzeActivity,
@@ -31,27 +32,6 @@ import {
   type MealTotal,
   type QuickFood,
 } from "../api/ai";
-
-function act(name: string): boolean {
-  const gc = (window as unknown as { GC?: { action?: (n: string) => void } }).GC;
-  if (!gc?.action) return false;
-  gc.action(name);
-  return true;
-}
-
-/** 失败要说清下一步，而不是只报一句红字（沿用旧页的分类，但文案重写得更短）。 */
-const ERR: Record<string, [string, string, "setting" | "retry"]> = {
-  off: ["AI 是关着的", "在「我的 → AI 模型服务」里打开就能用。", "setting"],
-  config: ["还没配置模型", "填一个 API 密钥，或换成平台额度。", "setting"],
-  auth: ["密钥无效", "检查是否复制完整，或重新登录。", "setting"],
-  quota: ["额度不够", "上游余额用完了，充值或换兑换码。", "setting"],
-  rate: ["太频繁了", "等 30 秒再试。", "retry"],
-  net: ["网络到不了", "检查手机网络；平台额度还需要电脑上的隧道。", "retry"],
-  data: ["数据读不到", "先在 App 里同步一次。", "retry"],
-  upstream: ["模型服务出错", "多半是上游临时故障，稍后重试。", "retry"],
-  pay_off: ["在线支付未开通", "用兑换码充值，或找管理员。", "setting"],
-  request: ["请求被拒绝", "换个模型试试，或检查模型名。", "retry"],
-};
 
 export function Ai() {
   const native = isNative();
@@ -233,7 +213,7 @@ export function Ai() {
               ? meal.items.map((m) => `${m.time || ""} ${m.name || ""}`).join("，")
               : "热量不确定？可以拍照或描述，让模型估一次。"}
           </span>
-          <button type="button" className="btn sm ghost" onClick={() => act("mealShot")}>
+          <button type="button" className="btn sm ghost" onClick={() => gcAction("mealShot")}>
             拍照 / 描述
           </button>
         </div>
@@ -255,11 +235,11 @@ export function Ai() {
         {!home ? (
           <div className="sk" style={{ height: 96 }} />
         ) : !home.enabled ? (
-          <OffCard kind="off" />
+          <AiError kind="off" />
         ) : adviceBusy && !advice ? (
           <div className="sk" style={{ height: 120 }} />
         ) : advice && !advice.ok ? (
-          <OffCard
+          <AiError
             kind={advice.kind || "request"}
             detail={advice.error}
             onRetry={() => void ask(true)}
@@ -356,7 +336,7 @@ export function Ai() {
               {review.next ? <p className="note">下次：{review.next}</p> : null}
             </div>
           ) : (
-            <OffCard kind={review.kind || "request"} detail={review.error} />
+            <AiError kind={review.kind || "request"} detail={review.error} />
           )
         ) : null}
       </section>
@@ -367,7 +347,7 @@ export function Ai() {
         <div className="grid2">
           {[
             { label: "对话", hint: "问教练", href: "/next/ai/chat", icon: "💬" },
-            { label: "体重", hint: "趋势复盘", href: "/ai#weight", icon: "⚖️" },
+            { label: "体重", hint: "趋势复盘", href: "/next/ai/weight", icon: "⚖️" },
             { label: "备赛", hint: "赛事准备", href: "/ai#event", icon: "🏁" },
             { label: "力量", hint: "体态评估", href: "/ai#posture", icon: "🏋️" },
           ].map((it) => (
@@ -382,7 +362,7 @@ export function Ai() {
           type="button"
           className="mrow"
           style={{ marginTop: 6 }}
-          onClick={() => act("aiSettings")}
+          onClick={() => gcAction("aiSettings")}
         >
           <b>模型设置</b>
           <span className="msub">
@@ -392,52 +372,12 @@ export function Ai() {
           </span>
           <i className="chev">›</i>
         </button>
-        <p className="note">备赛、力量、体重还在旧版页面里，正在搬。</p>
+        <p className="note">备赛、力量还在旧版页面里，正在搬。</p>
       </section>
 
       <p className="note" style={{ padding: "0 4px 8px" }}>
         建议由你选的模型服务生成，可能不准；身体不适以医生判断为准。
       </p>
     </main>
-  );
-}
-
-/** 失败/关闭的统一出口：说清下一步，而不是只给一句红字。 */
-function OffCard(props: {
-  kind: string;
-  detail?: string;
-  onRetry?: () => void;
-}) {
-  const [title, hint, todo] = ERR[props.kind] || ["出错了", "", "retry"];
-  return (
-    <div className="err">
-      <b>{title}</b>
-      {/* 上游/服务端那句话常常和标题是同一件事（「还没配置模型服务」），
-          重复印一遍只会让人以为出了两个错 */}
-      {props.detail && props.detail !== title &&
-      !props.detail.startsWith(title) ? (
-        <div className="errmsg">{props.detail}</div>
-      ) : null}
-      {hint ? <p className="note">{hint}</p> : null}
-      <div className="pdsave" style={{ marginTop: 8 }}>
-        {todo === "setting" ? (
-          <button
-            type="button"
-            className="btn sm primary"
-            onClick={() => {
-              // App 里走原生设置页；浏览器里没有那个桥，退回旧页的设置抽屉
-              if (!act("aiSettings")) window.location.href = "/ai#settings";
-            }}
-          >
-            去设置
-          </button>
-        ) : null}
-        {props.onRetry ? (
-          <button type="button" className="btn sm ghost" onClick={props.onRetry}>
-            重试
-          </button>
-        ) : null}
-      </div>
-    </div>
   );
 }

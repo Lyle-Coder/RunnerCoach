@@ -36,3 +36,15 @@ export function legacyHref(
 ): string {
   return nativeRuntime()?.legacy?.[key] || fallback;
 }
+
+/** 调 App 的 JS 桥（`window.GC.action`）。返回 true 表示宿主接住了。
+ *
+ * 网页版没有这个桥，调用方据此退回到「打开旧页」这类兜底——比给一个点了没反应
+ * 的按钮好。旧页面和 SPA 用的是同一个桥，Kotlin 那边不用改。
+ */
+export function gcAction(name: string): boolean {
+  const gc = (window as unknown as { GC?: { action?: (n: string) => void } }).GC;
+  if (!gc?.action) return false;
+  gc.action(name);
+  return true;
+}

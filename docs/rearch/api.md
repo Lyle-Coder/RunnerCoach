@@ -137,6 +137,31 @@
 
 快捷食物在 `nutrition.QUICK`（常见份量的粗略中位数），页面不抄热量。
 
+### `GET /api/v1/ai/weight`、`POST /api/v1/ai/weight`
+
+```json
+// GET ?days=60 —— 只读本地，几十毫秒
+{"ok": true, "date": "2026-11-24", "days": 47,
+ "points": [{"date": "2026-09-25", "weight": 65.2}],
+ "fat_points": [{"date": "2026-10-01", "fat": 16.1}],
+ "delta_total": 1.0, "delta_per_week": 0.15,
+ "latest": {"date": "2026-11-11", "weight": 66.2},
+ "first": {"date": "2026-09-25", "weight": 65.2},
+ "stale_days": 13,
+ "target": {"target_kcal": 2359, "protein_g": 119, "carb_g": 340, "fat_g": 58,
+            "goal_label": "减脂"}}
+
+// POST {"days": 60, "force": false} → {"ok": true, "data": {<aicoach 原样>}}
+```
+
+序列与速率由 `aicoach.weight_series()` 算（纯本地），**复盘 `weight_review` 复用
+同一份**——两边各算一遍的话，早晚出现「图上是这条线、文字说的是另一条」。
+
+`stale_days > 0` 时页面必须写「已 N 天没称」：秤不一定会每天同步，把 11-11 的
+体重说成「现在 66.2」是这类页面最常见的谎。
+
+`_res` / `_nutrition` 是给复盘复用的中间结果，接口层剥掉（带下划线的字段不对外）。
+
 ### `GET /api/v1/ai/chat`、`POST /api/v1/ai/{chat,chat_clear}`
 
 ```json

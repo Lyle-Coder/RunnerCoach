@@ -2078,3 +2078,28 @@ a {
 .composer .send:disabled {
   opacity: 0.45;
 }
+
+/* ---------------- 体重 ---------------- */
+/* 折线给足宽度：这一页看的是一两个月的变化，72px 的迷你线看不出趋势 */
+.wchart {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 2px;
+}
+.wchart .spark {
+  width: 100%;
+  height: 78px;
+}
+.wfoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-top: 6px;
+}
+.wfoot .dim {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

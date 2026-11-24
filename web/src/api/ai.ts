@@ -157,3 +157,66 @@ export async function sendChat(text: string): Promise<ChatReply> {
 export async function clearChat(): Promise<void> {
   await postJSON("/api/v1/ai/chat_clear", {}, 15_000);
 }
+
+/* ---------------- 体重 ---------------- */
+export interface WeightPoint {
+  date: string;
+  weight?: number;
+  fat?: number;
+}
+
+export interface WeightTarget {
+  target_kcal?: number | null;
+  protein_g?: number | null;
+  carb_g?: number | null;
+  fat_g?: number | null;
+  goal_label?: string | null;
+}
+
+/** 体重页的即时部分（本地库里算，不调模型）。 */
+export interface WeightLocal {
+  ok: boolean;
+  date?: string;
+  days?: number;
+  points?: WeightPoint[];
+  fat_points?: WeightPoint[];
+  delta_total?: number;
+  delta_per_week?: number;
+  latest?: WeightPoint;
+  first?: WeightPoint;
+  stale_days?: number;
+  target?: WeightTarget;
+  kind?: string;
+  error?: string;
+}
+
+/** 体重复盘（模型）。 */
+export interface WeightReview {
+  ok: boolean;
+  kind?: string;
+  cached?: boolean;
+  model?: string;
+  elapsed?: number;
+  days?: number;
+  summary?: string;
+  trend?: string;
+  rate_verdict?: string;
+  actions?: string[];
+  cautions?: string[];
+  nutrition?: string;
+  target?: WeightTarget;
+  error?: string;
+}
+
+export function fetchWeightLocal(days = 60): Promise<WeightLocal> {
+  return getJSON<WeightLocal>(`/api/v1/ai/weight?days=${days}`);
+}
+
+export async function loadWeightReview(days = 60, force = false): Promise<WeightReview> {
+  const r = await postJSON<{ ok: boolean; data: WeightReview }>(
+    "/api/v1/ai/weight",
+    { days, force },
+    120_000,
+  );
+  return r.data;
+}

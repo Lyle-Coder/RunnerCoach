@@ -256,6 +256,20 @@ def ai_meal_add(payload: dict) -> dict:
     return {"ok": True, "meal": A.meal_today(str(body.get("date") or ""))}
 
 
+def ai_weight_local(days: int = 60) -> dict:
+    """体重页的即时部分：折线点、最新值、变化速率、目标。**不调模型。**
+
+    和教练首页同一个套路：先给数字（几十毫秒），解读慢慢来。剥掉下划线字段
+    （那是给 `weight_review` 复用的中间结果，不对外）。
+    """
+    from . import aicoach
+
+    ser = aicoach.weight_series(days)
+    if not ser.get("ok"):
+        return ser
+    return {k: v for k, v in ser.items() if not k.startswith("_")}
+
+
 # 空对话时的引导问题。放在服务端而不是页面里：这三句和教练的提示词是一套话术，
 # 两边各写一份，早晚会出现「页面问的问题教练答不上」。
 CHAT_HINTS = (
@@ -300,7 +314,14 @@ def ai_action(action: str, payload: dict) -> dict:
     from . import aiapi
 
     body = payload or {}
-    if action == "advice":
+    if action == "weight":
+        try:
+            days = max(14, min(365, int(body.get("days") or 60)))
+        except (TypeError, ValueError):
+            days = 60
+        j = aiapi.dispatch("weight", {"days": days,
+                                      "force": bool(body.get("force"))})
+    elif action == "advice":
         j = aiapi.dispatch("daily", {"force": bool(body.get("force"))})
     elif action == "activity":
         j = aiapi.dispatch("activity", {"id": str(body.get("id") or "")})

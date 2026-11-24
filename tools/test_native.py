@@ -407,6 +407,26 @@ def main() -> int:
     check("超长问题被拒", st == 400 and "2000" in str(je.get("error")),
           str(je)[:120])
 
+    print("\n13. 体重页（本地序列，不调模型）")
+    t0 = time.time()
+    st, js, _, _ = req("GET", "/api/v1/ai/weight?days=60")
+    dt_ms = time.time() - t0
+    check("体重序列 200", st == 200 and js.get("ok") is True, str(js)[:160])
+    check("是本地速度（<1.5s）", dt_ms < 1.5, f"{dt_ms:.2f}s")
+    if js.get("ok"):
+        pts = js.get("points") or []
+        check("有折线点且按日期升序",
+              len(pts) >= 2 and pts[0]["date"] <= pts[-1]["date"],
+              f"{len(pts)} 点")
+        check("带最新值、变化与「几天没称」",
+              "latest" in js and "delta_per_week" in js
+              and isinstance(js.get("stale_days"), int), str(js)[:200])
+        check("不把中间结果漏出去（_res/_nutrition）",
+              not any(k.startswith("_") for k in js), str(list(js))[:160])
+        check("带吃法目标", "target" in js, str(js.get("target"))[:120])
+    else:
+        check("没有记录时给的是人话", bool(js.get("error")), str(js)[:160])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 
