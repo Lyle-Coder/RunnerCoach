@@ -75,6 +75,7 @@
 | `POST /api/v1/sync` | 推笔记 / 计划覆盖（OCC） | 是 |
 | `POST /api/v1/plan/check` | 校验一天的课，**不写** | 否 |
 | `POST /api/v1/sports` | 保存运动设置（心率 / FTP / 骑行模板） | 是 |
+| `POST /api/v1/files/delete` | 删产物文件（只在本机） | 是 |
 
 ### `POST /api/v1/plan/check`
 
@@ -105,6 +106,25 @@
 客户端把 items 原样发回来时 `clean_item` 收不到 `kind`，于是「间歇」被静默改成
 「轻松跑」，`detail`（比如 10×400m）也一起没了。`server/test_sync.py` 第 11 节
 守着这条往返。
+
+### `GET /api/v1/files`、`POST /api/v1/files/delete`
+
+```json
+// GET 200（只在本机服务里有；云端 501）
+{"ok": true, "items": [{"name": "card-2026-11-24.png", "title": "每日看板 2026-11-24",
+  "group": "图", "kind": "图片", "size": 47104, "size_text": "46 KB",
+  "mtime": 1795515870, "at": "11-24 14:57"}]}
+
+// POST {"names": ["card-2026-11-24.png"]}
+// 200 {"ok": true, "removed": ["card-2026-11-24.png"], "skipped": [], "freed": 47104}
+```
+
+列什么、怎么起标题、删哪些（`..`、子目录、`_` 开头的内部产物一律跳过）全在
+`garmin_cn/outfiles.py` 一处——旧 `/files` 页、`/__files/delete`、SPA 三个入口
+共用；列表和删除用的是同一个 `_visible()` 判断，不会出现「列得出来删不掉」。
+
+**云端不提供**：产物只存在于那台手机的 `output/` 里，网页版回 501 并给出路，
+而不是回空列表让人以为文件丢了。
 
 ### `GET/POST /api/v1/sports`
 

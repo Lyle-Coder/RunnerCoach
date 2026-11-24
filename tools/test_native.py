@@ -225,6 +225,50 @@ def main() -> int:
     check("非法偏好被拒", bad.get("ok") is False and "跑步" in str(bad.get("error")),
           str(bad)[:160])
 
+    print("\n7. 导出产物（列 / 删 / 挡住路径穿越）")
+    # 用临时目录单独起一台服务：列产物这件事必须能放进真实文件里验，
+    # 而且绝不能拿用户的 output 做删除测试。
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp(prefix="rc-files-"))
+    (tmp / "card-2026-11-24.png").write_bytes(b"x" * 2048)
+    (tmp / "act-2026-11-24-123.html").write_text("<html>a</html>", "utf-8")
+    (tmp / "_before-1118.png").write_bytes(b"x")      # 内部产物：不列
+    (tmp / "notes.txt").write_text("keep", "utf-8")   # json/csv/txt：不列
+    srv2 = ThreadingHTTPServer(("127.0.0.1", 0),
+                               partial(S._Handler, directory=str(tmp)))
+    srv2.token = ""
+    srv2.daemon_threads = True
+    threading.Thread(target=srv2.serve_forever, daemon=True).start()
+    keep = PORT
+    PORT = srv2.server_address[1]
+    try:
+        st, js, _, _ = req("GET", "/api/v1/files")
+        names = [x.get("name") for x in (js.get("items") or [])]
+        check("列出产物 200", st == 200 and js.get("ok") is True, str(js)[:160])
+        check("只列 html/png/mp4（内部 _ 文件与 txt 不列）",
+              sorted(names) == ["act-2026-11-24-123.html", "card-2026-11-24.png"],
+              str(names))
+        one = (js.get("items") or [{}])[0]
+        check("标题/大小/时间都算好了",
+              bool(one.get("title")) and bool(one.get("size_text"))
+              and bool(one.get("at")), str(one)[:160])
+        st, js2, _ = post("/api/v1/files/delete",
+                          {"names": ["card-2026-11-24.png", "../escape.png",
+                                     "_before-1118.png"]})
+        check("删掉一个、跳过两个越界/内部的",
+              st == 200 and js2.get("removed") == ["card-2026-11-24.png"]
+              and len(js2.get("skipped") or []) == 2, str(js2)[:200])
+        check("文件真的没了", not (tmp / "card-2026-11-24.png").exists())
+        check("越界与内部文件都还在",
+              (tmp / "_before-1118.png").exists()
+              and (tmp / "notes.txt").exists())
+        st, js3, _ = post("/api/v1/files/delete", {"names": []})
+        check("空列表被拒", st == 400 and js3.get("ok") is False, str(js3)[:120])
+    finally:
+        PORT = keep
+        srv2.shutdown()
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

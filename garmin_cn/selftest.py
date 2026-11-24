@@ -5692,9 +5692,12 @@ def run() -> int:
     _srv_src = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
     assert "def _files_delete" in _srv_src and '"/__files/delete"' in _srv_src, \
         "服务端没有删除接口"
-    # 破坏性操作的三道闸：本机、纯文件名、产物后缀，缺一个都可能删到别的东西
-    assert '".." in name' in _srv_src and "p.parent != root" in _srv_src, \
+    # 破坏性操作的三道闸：本机、纯文件名、产物后缀，缺一个都可能删到别的东西。
+    # 后两道在 `outfiles.delete_files`（旧页 / SPA / 接口三个入口共用一份）
+    _ofsrc = (ROOT / "garmin_cn/outfiles.py").read_text(encoding="utf-8")
+    assert '".." in name' in _ofsrc and "p.parent != base" in _ofsrc, \
         "删除接口没做路径逃逸防护"
+    assert "_is_loopback()" in _srv_src, "删除接口没挡住局域网访客"
     assert "_is_loopback()" in _srv_src.split("def _files_delete")[1][:900], \
         "删除接口没有限制本机调用"
 
@@ -8813,6 +8816,27 @@ def run() -> int:
     # 「我的」那颗磁贴必须指向新页，否则又从新界面跳回旧壳
     assert 'href="/next/sports"' in (ROOT / "web/src/pages/Me.tsx").read_text(
         encoding="utf-8"), "我的页的运动设置还指着旧 /sports"
+
+    # ---- 导出文件页（M6）：列/删的规则只有一份 --------------------------
+    _of = (ROOT / "garmin_cn/outfiles.py").read_text(encoding="utf-8")
+    assert "def list_files(" in _of and "def delete_files(" in _of, \
+        "outfiles 缺 list/delete"
+    # 删除判断必须和列表用同一套（`_visible`），否则「列得出来删不掉」
+    assert _of.count("_visible(") >= 3, "outfiles 里列表和删除没用同一套判断"
+    _sv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "def _title(" not in _sv, \
+        "serve.py 里又长出一份文件名→标题的映射（应该在 outfiles.py）"
+    assert _sv.count("OF.delete_files(") >= 2, \
+        "serve 里还有一处删除没走 outfiles（旧 /__files/delete 与 /api/v1 各一条）"
+    _fl = (ROOT / "web/src/pages/Files.tsx").read_text(encoding="utf-8")
+    assert "fetchFiles" in _fl and "deleteFiles" in _fl, "文件页没走 api/files"
+    # 产物在页内浮层里看：跳走就等于把列表状态（含滚动锚点）扔掉
+    assert "overlay" in _fl and 'role="dialog"' in _fl, \
+        "文件页没有页内浮层（点开产物会整页跳走）"
+    assert 'href="/next/files"' in (ROOT / "web/src/pages/Me.tsx").read_text(
+        encoding="utf-8"), "我的页的导出文件还指着旧 /files"
+    assert '"/api/v1/files"' in (ROOT / "server/api/__init__.py").read_text(
+        encoding="utf-8"), "云端没有明确回 501 的 /api/v1/files"
 
     # ---- 凭据不出仓库（2026-11 高驰账号泄露的复盘）----------------------
     # 扫描器单独一个文件（`tools/secret_scan.py`），这里只负责「跑它并断言

@@ -90,6 +90,9 @@ export function metaOf(path: string): RouteMeta {
       return { tab: "group", title: "小组" };
     case "/me":
       return { tab: "me", title: "我的" };
+    case "/files":
+      // 产物清单：只在那台手机上有（output 目录），云端回 501 并说明原因
+      return { tab: "me", title: "导出文件", parent: { href: `${BASE}/me`, label: "我的" } };
     case "/sports":
       // 「我的」下面的叶子页。旧页 /sports 只有本机能开（要回环 + 页面令牌），
       // 搬进 SPA 之后返回按钮也就不用跳出新界面了。

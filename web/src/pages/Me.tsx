@@ -162,7 +162,7 @@ export function Me() {
           <Tile label="日历提醒" sub="同步到系统日历" onClick={() => act("calendarSync")} />
           <Tile label="导出数据" sub="打包历史与设置" onClick={() => act("dbExport")} />
           <Tile label="导入数据" sub="先备份再覆盖" onClick={() => act("dbImport")} />
-          <Tile label="导出文件" sub="查看图片和视频" href="/files" />
+          <Tile label="导出文件" sub="查看图片和视频" href="/next/files" />
           <Tile
             label="检查更新"
             sub={`当前 v${data.version || DASH}`}

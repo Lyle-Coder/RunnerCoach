@@ -37,7 +37,9 @@ from urllib.parse import parse_qs, quote, urlencode, urlparse
 from . import history, ui
 
 SERVE_EXT = {".html", ".htm", ".png", ".jpg", ".jpeg", ".mp4", ".json", ".csv"}
-LIST_EXT = {".html", ".htm", ".png", ".mp4"}   # 手机上值得点开的；json/csv 只服务不列
+# 产物清单的口径只有一份，在 `outfiles.py`（旧 /files 页、SPA、删除接口共用）。
+# 这里保留这三个别名，是因为 `ui.files_page` 与历史调用点写的是 `serve._title`。
+from .outfiles import LIST_EXT, size_text as _size, title_of as _title  # noqa: E402,F401
 
 # 首页自动同步的节流（秒）。一次增量同步约 8 个请求、两秒，
 # 但每进一次首页都跑会白耗电，佳明那边也会觉得异常。
@@ -57,43 +59,6 @@ def _lan_ip() -> str:
         return "127.0.0.1"
     finally:
         s.close()
-
-
-def _size(n: int) -> str:
-    if n >= 1024 * 1024:
-        return f"{n / 1024 / 1024:.1f} MB"
-    return f"{max(1, n // 1024)} KB"
-
-
-def _title(name: str) -> tuple[str, str, str]:
-    """文件名 → (标题, 组, 类型)。同一天既有 PNG 又有 HTML 时靠标题区分用途。"""
-    stem, _, ext = name.rpartition(".")
-    ext = "." + ext.lower()
-    kind = "网页" if ext in (".html", ".htm") else ("视频" if ext == ".mp4" else "图片")
-
-    if name == "latest.html":
-        return "今天的看板", "今日", kind
-    if stem == "demo":
-        return "演示看板（仿真数据）", "今日", kind
-    if stem == "card":
-        return "最新每日看板", "今日", kind
-    if stem == "act":
-        return "最新活动图", "今日", kind
-    if stem.startswith("dashboard-"):
-        return f"看板 {stem[10:]}", "看板", kind
-    if stem.startswith("card-"):
-        tail = "" if ext == ".png" else " · 网页"
-        return f"每日看板 {stem[5:]}{tail}", "图", kind
-    if stem.startswith("act-"):
-        day = stem[4:].rsplit("-", 1)[0]
-        label = "活动图" if ext == ".png" else "活动详情"
-        return f"{label} {day}", "活动", kind
-    if stem.startswith("motion-"):
-        label = "回放视频" if ext == ".mp4" else "轨迹回放"
-        return f"{label} {stem[7:]}", "活动", kind
-    if stem.startswith("plan-"):
-        return f"105K 计划 {stem[5:]}", "计划", kind
-    return name, "其它", kind
 
 
 def _with_fix(doc: str, css: str) -> str:
@@ -1441,11 +1406,10 @@ class _Handler(SimpleHTTPRequestHandler):
         })
 
     def _files_delete(self) -> None:
-        """批量删除产物。只允许本机，且只认 output 一层的产物后缀。
+        """批量删除产物。只允许本机。
 
-        校验全部放在服务端：页面上的勾选只是 UI，真正决定删什么的在这里。
-        三个拒绝条件 —— 非本机、带路径分隔符或 `..`、不是产物后缀 ——
-        保证最坏情况也只是删掉 output 里的一个 html/png/mp4。
+        规则（能删哪些、怎么挡 `..`）在 `outfiles.delete_files` 一处，和列表用的
+        是同一套判断——否则会出现「列表里有、点了删不掉」或者更糟的反过来。
         """
         if not self._is_loopback():
             return self._json({"ok": False, "error": "只允许在本机删除"}, 403)
@@ -1457,34 +1421,15 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": False, "error": "请求过大"}, 413)
         try:
             payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
-            names = payload.get("names") or []
-            if not isinstance(names, list) or not names:
-                raise ValueError("names 必须是非空数组")
-        except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        except (ValueError, UnicodeDecodeError):
             return self._json({"ok": False, "error": "参数不合法"}, 400)
+        from . import outfiles as OF
 
-        root = Path(self.directory).resolve()
-        removed: list[str] = []
-        freed = 0
-        skipped: list[str] = []
-        for raw in names[:200]:
-            name = str(raw or "")
-            if (not name or name.startswith("_") or "/" in name
-                    or "\\" in name or ".." in name):
-                skipped.append(name)
-                continue
-            p = (root / name).resolve()
-            if p.parent != root or p.suffix.lower() not in LIST_EXT or not p.is_file():
-                skipped.append(name)
-                continue
-            try:
-                freed += p.stat().st_size
-                p.unlink()
-                removed.append(name)
-            except OSError:
-                skipped.append(name)
-        self._json({"ok": True, "removed": removed, "skipped": skipped,
-                    "freed": freed})
+        try:
+            out = OF.delete_files(self.directory, payload.get("names") or [])
+        except ValueError as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
+        return self._json(out)
 
     def do_POST(self) -> None:  # noqa: N802
         u = urlparse(self.path)
@@ -2417,6 +2362,13 @@ class _Handler(SimpleHTTPRequestHandler):
                 out = N.me()
                 out["user"] = {"id": 0, "nickname": "本机", "phone": ""}
                 return self._json(out)
+            if path == "/api/v1/files":
+                # 产物清单（output 里的 html / png / mp4）。列什么、怎么命名、
+                # 删哪些，规则都在 `outfiles.py` 一处。
+                from . import outfiles as OF
+
+                return self._json({"ok": True,
+                                   "items": OF.list_files(self.directory)})
             if path == "/api/v1/sports":
                 # 运动设置（心率 / FTP / 骑行模板）。只读配置，不碰网络。
                 return self._json(N.sports())
@@ -2445,7 +2397,7 @@ class _Handler(SimpleHTTPRequestHandler):
         """
         path = u.path.rstrip("/")
         if path not in ("/api/v1/sync", "/api/v1/plan/check",
-                        "/api/v1/sports"):
+                        "/api/v1/sports", "/api/v1/files/delete"):
             return self._json({"ok": False, "error": "not_found"}, 404)
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -2459,6 +2411,15 @@ class _Handler(SimpleHTTPRequestHandler):
         try:
             from . import native as N
 
+            if path == "/api/v1/files/delete":
+                from . import outfiles as OF
+
+                try:
+                    out = OF.delete_files(self.directory,
+                                          body.get("names") or [])
+                except ValueError as e:
+                    return self._json({"ok": False, "error": str(e)}, 400)
+                return self._json(out)
             if path == "/api/v1/sports":
                 # 和云端 `api.handle_post` 取同一个位置：请求体是
                 # `{"values": {...}}`，不是裸的字段表

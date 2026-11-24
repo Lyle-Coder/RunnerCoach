@@ -255,6 +255,13 @@ def handle(handler) -> None:
         except Exception:      # noqa: BLE001 - 没有就是空样式，不是错误
             return _json(handler, {"ok": True, "version": "", "css": ""})
 
+    if path == "/api/v1/files" or path == "/api/v1/files/delete":
+        # 产物只存在于那台手机上（output 目录随 App 走），云端没有这批文件。
+        # 如实回 501 并给出路，而不是回一个空列表让人以为「文件都丢了」。
+        return _json(handler, {"ok": False, "native": True,
+                               "error": "产物文件只在那台手机上",
+                               "hint": "在 App 里打开「我的 → 导出文件」"}, 501)
+
     if path == "/api/v1/sports":
         try:
             return _json(handler, sports(uid))
