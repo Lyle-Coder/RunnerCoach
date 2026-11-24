@@ -158,7 +158,7 @@ export function Me() {
             onClick={() => act("amap")}
           />
           <Tile label="运动设置" sub="心率区间与骑行 FTP" href="/next/sports" />
-          <Tile label="导入到高驰" sub="预览训练课表" href="/training" />
+          <Tile label="导入到高驰" sub="预览训练课表" href="/next/training" />
           <Tile label="日历提醒" sub="同步到系统日历" onClick={() => act("calendarSync")} />
           <Tile label="导出数据" sub="打包历史与设置" onClick={() => act("dbExport")} />
           <Tile label="导入数据" sub="先备份再覆盖" onClick={() => act("dbImport")} />

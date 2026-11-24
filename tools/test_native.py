@@ -284,6 +284,49 @@ def main() -> int:
     check("旧 /privacy 页用的是同一份正文",
           "GPS 轨迹" in _UI.privacy_page(), "旧页缺关键句")
 
+    print("\n9. 高驰课表导入（只预览 / 不写远端）")
+    st, js, _, _ = req("GET", "/api/v1/training")
+    check("授权状态 200", st == 200 and js.get("ok") is True, str(js)[:160])
+    check("带上了表单限制（today / max_date = +90 天）",
+          bool(js.get("today")) and bool(js.get("max_date"))
+          and js["max_date"] > js["today"], f"{js.get('today')}~{js.get('max_date')}")
+    check("带上了最近导入（没授权就是空表）",
+          isinstance(js.get("recent"), list), str(js)[:160])
+
+    # 远期日期由服务端挡住（不联网、不写远端，纯校验），可以稳定断言
+    st, js2, _ = post("/api/v1/training/preview",
+                      {"source_date": js.get("today"),
+                       "sport": "auto", "destination": "calendar",
+                       "date": "2030-01-01", "no_intensity": False})
+    check("超出 90 天被拒（人话原因）",
+          st == 400 and "90 天" in str(js2.get("error")), f"{st} {str(js2)[:160]}")
+
+    st, js3, _ = post("/api/v1/training/preview",
+                      {"source_date": js.get("today"), "sport": "auto",
+                       "destination": "calendar", "date": js.get("today"),
+                       "no_intensity": False})
+    data = js3.get("data") or {}
+    if js3.get("ok") and data.get("courses"):
+        c0 = data["courses"][0]
+        check("预览给了课名与步骤",
+              bool(c0.get("name")) and isinstance(c0.get("steps"), list)
+              and bool(c0["steps"]), str(c0)[:200])
+        check("步骤文案在服务端算好（带 · 与单位）",
+              "·" in str(c0["steps"][0].get("label")),
+              str(c0["steps"][0])[:120])
+    else:
+        # 这台机器今天没有可导入的训练也是合法结果，但不能是「没原因的失败」
+        check("没有本地训练时给出人话原因", bool(js3.get("error")),
+              str(js3)[:200])
+
+    st, js4, _ = post("/api/v1/training/submit", {"preview_id": "nope"})
+    check("拿过期编号提交不会崩（结果里说明）",
+          st == 200 and (js4.get("data") or {}).get("ok") is False
+          and bool((js4.get("data") or {}).get("error")), str(js4)[:200])
+    st, js5, _ = post("/api/v1/training/nonsense", {})
+    check("不支持的训练操作 400", st == 400 and "不支持" in str(js5.get("error")),
+          str(js5)[:160])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

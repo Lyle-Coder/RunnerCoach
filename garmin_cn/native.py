@@ -186,6 +186,54 @@ def sync_push(ops: list, cursor: int = 0) -> dict:
     return out
 
 
+def training() -> dict:
+    """高驰课表导入：授权状态 + 最近的导入记录。
+
+    只读：预览/导入都是 `training_action`。授权状态来自本地 token，不联网。
+    """
+    from . import trainingui as T
+
+    out = T.status_payload()
+    try:
+        out["recent"] = T.recent_payload()
+    except Exception as e:      # noqa: BLE001 - 记录坏了不该让整页打不开
+        out["recent"] = []
+        out["recent_error"] = f"{type(e).__name__}: {e}"
+    return out
+
+
+def training_action(action: str, payload: dict) -> dict:
+    """预览 / 导入 / 核对 / 授权。
+
+    返回**两层**：外层 `ok` 是「这次请求有没有跑通」，内层 `data` 是操作结果。
+    混成一层的话，「导入结果待核对」这种业务状态会被当成请求失败，页面就拿不到
+    `uncertain` 与逐条明细了（`api/client` 见到 ok:false 直接抛）。
+    """
+    from . import appapi as A
+    from . import trainingui as T
+
+    body = payload or {}
+    if action == "preview":
+        p = T.preview_payload(str(body.get("source_date") or ""),
+                              str(body.get("sport") or "auto"),
+                              str(body.get("destination") or "calendar"),
+                              str(body.get("date") or ""),
+                              bool(body.get("no_intensity")))
+        if not p.get("ok"):
+            return {"ok": False, "error": str(p.get("error") or "预览失败")}
+        return {"ok": True, "data": p}
+    if action == "auth":
+        return {"ok": True, "data": T.start_auth()}
+    if action in ("submit", "check"):
+        out = A.coros_workout_submit(str(body.get("preview_id") or ""),
+                                     action == "check")
+        return {"ok": True, "data": out}
+    if action == "recheck":
+        return {"ok": True, "data": A.coros_workout_check(
+            str(body.get("import_key") or ""))}
+    return {"ok": False, "error": f"不支持的操作：{action}"}
+
+
 def privacy() -> dict:
     """隐私说明的正文（静态）。旧页与 SPA 页读的是 `privacytext` 同一份。"""
     from . import privacytext as PT

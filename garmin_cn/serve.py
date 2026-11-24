@@ -2362,6 +2362,8 @@ class _Handler(SimpleHTTPRequestHandler):
                 out = N.me()
                 out["user"] = {"id": 0, "nickname": "本机", "phone": ""}
                 return self._json(out)
+            if path == "/api/v1/training":
+                return self._json(N.training())
             if path == "/api/v1/privacy":
                 return self._json(N.privacy())
             if path == "/api/v1/files":
@@ -2398,8 +2400,10 @@ class _Handler(SimpleHTTPRequestHandler):
         （`/__sports`）走的也是它。
         """
         path = u.path.rstrip("/")
-        if path not in ("/api/v1/sync", "/api/v1/plan/check",
-                        "/api/v1/sports", "/api/v1/files/delete"):
+        training = path.startswith("/api/v1/training/")
+        if not training and path not in ("/api/v1/sync", "/api/v1/plan/check",
+                                         "/api/v1/sports",
+                                         "/api/v1/files/delete"):
             return self._json({"ok": False, "error": "not_found"}, 404)
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -2413,6 +2417,14 @@ class _Handler(SimpleHTTPRequestHandler):
         try:
             from . import native as N
 
+            if training:
+                # 导入会拿本机的高驰凭据往用户账号里写课程，和 AI 页同一条闸门：
+                # 只许本机。局域网访客即便拿到访问码也不该能往里写。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "导入高驰只允许在本机操作"}, 403)
+                out = N.training_action(path.rsplit("/", 1)[-1], body)
+                return self._json(out, 200 if out.get("ok") else 400)
             if path == "/api/v1/files/delete":
                 from . import outfiles as OF
 

@@ -90,6 +90,9 @@ export function metaOf(path: string): RouteMeta {
       return { tab: "group", title: "小组" };
     case "/me":
       return { tab: "me", title: "我的" };
+    case "/training":
+      // 旧页的返回是「训练计划」，这里保持同一条：导入是从计划里派生出来的动作
+      return { tab: "plan", title: "导入训练", parent: { href: `${BASE}/plan`, label: "本周计划" } };
     case "/privacy":
       return { tab: "me", title: "隐私说明", parent: { href: `${BASE}/me`, label: "我的" } };
     case "/files":

@@ -76,6 +76,7 @@
 | `POST /api/v1/plan/check` | 校验一天的课，**不写** | 否 |
 | `POST /api/v1/sports` | 保存运动设置（心率 / FTP / 骑行模板） | 是 |
 | `POST /api/v1/files/delete` | 删产物文件（只在本机） | 是 |
+| `POST /api/v1/training/{preview,submit,check,recheck,auth}` | 高驰课表导入（只在本机） | 是（写高驰账号） |
 
 ### `POST /api/v1/plan/check`
 
@@ -106,6 +107,39 @@
 客户端把 items 原样发回来时 `clean_item` 收不到 `kind`，于是「间歇」被静默改成
 「轻松跑」，`detail`（比如 10×400m）也一起没了。`server/test_sync.py` 第 11 节
 守着这条往返。
+
+### `GET /api/v1/training`、`POST /api/v1/training/{action}`
+
+```json
+// GET 200
+{"ok": true, "authorized": false, "running": false, "error": "", "region": "国内",
+ "can_refresh": false, "today": "2026-11-24", "max_date": "2027-02-22",
+ "recent": [{"import_key": "…", "name": "W4 周二 3×10min@T", "date": "2026-11-25",
+             "state": "verified", "state_text": "已核验"}]}
+
+// POST preview → data
+{"ok": true, "data": {"preview_id": "…", "date": "2026-11-25", "warnings": [],
+ "courses": [{"name": "W4 周二 3×10min@T", "description": "…",
+   "steps": [{"kind": "step", "label": "热身 · 15 分钟", "value": "110–150 bpm"},
+             {"kind": "group", "label": "重复 3 组",
+              "children": [{"kind": "step", "label": "训练 · 10 分钟",
+                            "value": "4:10–4:25 /km"}]}]}]}}
+```
+
+**两层返回**：外层 `ok` 是「这次请求跑通了没有」，内层 `data` 是操作结果（可能
+仍是失败的，比如「结果待核对」）。`api/client` 见到 `ok:false` 会直接抛，业务
+状态混在外层的话页面就拿不到 `uncertain` 与逐条明细。
+
+五个动作：`preview`（只生成，不碰高驰）、`submit`（真正写高驰账号）、`check`
+（只读核对）、`recheck`（按 import_key 核对历史记录）、`auth`（桌面/浏览器授权）。
+
+三条硬约束：
+
+1. **只在本机**：导入会用本机存的高驰凭据往用户账号写课程，局域网访客即便拿到
+   访问码也一律 403。
+2. **课次文案只有一份**：`trainingui.step_rows()` 算「训练 · 0.8 km」「3:55–4:00
+   /km」，旧页与 SPA 都从它渲染，页面不拼单位。
+3. **云端 501**：服务器上没有高驰凭据，说清楚而不是假装成功。
 
 ### `GET /api/v1/privacy`
 

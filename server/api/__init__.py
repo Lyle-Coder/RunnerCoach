@@ -255,6 +255,12 @@ def handle(handler) -> None:
         except Exception:      # noqa: BLE001 - 没有就是空样式，不是错误
             return _json(handler, {"ok": True, "version": "", "css": ""})
 
+    if path.startswith("/api/v1/training"):
+        # 高驰课表导入要用本机存的高驰凭据往用户账号里写课程，云端没有这份凭据。
+        return _json(handler, {"ok": False, "native": True,
+                               "error": "高驰课表导入只在那台手机上",
+                               "hint": "在 App 里打开「我的 → 导入到高驰」"}, 501)
+
     if path == "/api/v1/privacy":
         # 纯静态正文，没有用户数据：直接读模块，不起子进程。
         # （`garmin_cn.privacytext` 不读 HOME/DB，和 appapi 不是一类东西。）

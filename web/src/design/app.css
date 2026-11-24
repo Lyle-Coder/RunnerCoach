@@ -1667,3 +1667,96 @@ a {
   color: var(--ink);
   font-weight: 600;
 }
+
+/* ---------------- 高驰课表导入 ---------------- */
+/* 课次结构：组标题 + 内部步骤。左边文字右边强度，一行一件事 */
+.steps {
+  list-style: none;
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+}
+.steps li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 5px 0;
+  font-size: var(--fs-cap);
+  color: var(--ink-2);
+  border-bottom: 1px dashed var(--line);
+}
+.steps li:last-child {
+  border-bottom: 0;
+}
+.steps li > b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.steps li.grp {
+  display: block;
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.steps li.grp > b {
+  display: block;
+  font-size: var(--fs-body);
+  margin-top: var(--sp-2);
+}
+.steps li.grp .steps {
+  margin-top: 2px;
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--line-brand);
+}
+/* 复选行：框和字一行，别让长句子绕到框下面 */
+.inline {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--fs-cap);
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+.inline input {
+  margin: 3px 0 0;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--brand);
+}
+/* 导入记录：一条一行，右侧放动作 */
+.plist {
+  list-style: none;
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+}
+.plist li {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.plist li:last-child {
+  border-bottom: 0;
+}
+.plist li > div {
+  flex: 1;
+  min-width: 0;
+}
+.plist b {
+  display: block;
+  font-size: var(--fs-body);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plist i {
+  font-style: normal;
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+.plist .btn {
+  margin-top: 0;
+  flex: none;
+}

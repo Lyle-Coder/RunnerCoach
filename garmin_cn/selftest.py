@@ -8845,6 +8845,26 @@ def run() -> int:
         encoding="utf-8"), "旧隐私页没复用 privacytext"
     assert 'href="/next/privacy"' in (ROOT / "web/src/pages/Me.tsx").read_text(
         encoding="utf-8"), "我的页的隐私说明还整页跳到旧页"
+    # ---- 高驰课表导入（M6）：课次文案只有一份 --------------------------
+    _tu = (ROOT / "garmin_cn/trainingui.py").read_text(encoding="utf-8")
+    assert "def step_rows(" in _tu and "def _step_html(" in _tu, \
+        "trainingui 缺 step_rows/_step_html（课次文案的唯一样式）"
+    assert "_step_html(step_rows(" in _tu, \
+        "旧训练导入页没有走 step_rows（等于又写了一遍格式化）"
+    assert "def preview_payload(" in _tu and "def status_payload(" in _tu, \
+        "trainingui 缺给接口用的 payload"
+    _tr = (ROOT / "web/src/pages/Training.tsx").read_text(encoding="utf-8")
+    # 只认「字符串字面量」：注释里举例说明这些单位是对的，代码里拼才是问题
+    for _unit in ('"bpm"', '"/km"', '"重复 "'):
+        assert _unit not in _tr, f"训练导入页自己拼了课次文案（{_unit}）"
+    assert "previewWorkout" in _tr and "submitWorkout" in _tr, \
+        "训练导入页没走 api/training"
+    assert 'href="/next/training"' in (ROOT / "web/src/pages/Me.tsx").read_text(
+        encoding="utf-8"), "我的页的导入到高驰还指着旧 /training"
+    _sv2 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "/api/v1/training" in _sv2, "App 本地服务没有 /api/v1/training"
+    assert "导入高驰只允许在本机操作" in _sv2, \
+        "训练导入的写操作没做本机限制（它会往用户高驰账号写课程）"
     assert '"/api/v1/files"' in (ROOT / "server/api/__init__.py").read_text(
         encoding="utf-8"), "云端没有明确回 501 的 /api/v1/files"
 

@@ -37,23 +37,105 @@ def auth_status():
         return {**A.coros_mcp_status(), **_AUTH_STATE}
 
 
-def _step(s):
-    esc = ui.esc
-    if s.get("intervalGroup"):
-        return (f'<div class="card"><b>重复 {s["repeats"]} 组</b>' +
-                ''.join(_step(x) for x in s["sets"]) + '</div>')
-    name = {1: "热身", 2: "训练", 3: "恢复", 4: "放松"}[s["sectionType"]]
-    target = {1: lambda v: f"{v / 1000:g} km", 2: lambda v: f"{v / 60:g} 分钟",
-              3: lambda v: f"爬升 {v} m", 4: lambda v: "按手表计圈键结束"}[s["targetType"]](s.get("targetValue", 0))
-    if "intensityType" not in s:
-        intensity = "不设置强度提醒"
-    else:
-        a, b = s["intensityValueStart"], s["intensityValueEnd"]
-        if s["intensityType"] == 2:
-            intensity = f"{a // 60}:{a % 60:02d}–{b // 60}:{b % 60:02d} /km"
+SECTION_NAMES = {1: "热身", 2: "训练", 3: "恢复", 4: "放松"}
+
+
+def step_rows(sections) -> list[dict]:
+    """课次结构 → 可渲染的行。**文本只在这里算**，旧页与 SPA 都拿这份。
+
+    以前这段格式化只存在于 HTML 拼接里（`_step`），搬进 SPA 时唯一的选择是抄
+    一遍——「150–160 bpm」和「2:35–2:40 /km」这种写法一抄就会漂。
+    """
+    rows: list[dict] = []
+    for s in sections or []:
+        if s.get("intervalGroup"):
+            rows.append({"kind": "group", "label": f"重复 {s.get('repeats')} 组",
+                         "children": step_rows(s.get("sets") or [])})
+            continue
+        name = SECTION_NAMES.get(s.get("sectionType"), "训练")
+        target = {1: lambda v: f"{v / 1000:g} km",
+                  2: lambda v: f"{v / 60:g} 分钟",
+                  3: lambda v: f"爬升 {v} m",
+                  4: lambda v: "按手表计圈键结束"}.get(
+                      s.get("targetType"), lambda v: "")(s.get("targetValue", 0))
+        if "intensityType" not in s:
+            intensity = "不设置强度提醒"
         else:
-            intensity = f'{a}–{b} ' + ("bpm" if s["intensityType"] == 1 else "W")
-    return f'<div class="kvline"><span>{esc(name)} · {esc(target)}</span><b>{esc(intensity)}</b></div>'
+            a = s["intensityValueStart"]
+            b = s["intensityValueEnd"]
+            if s["intensityType"] == 2:
+                intensity = f"{a // 60}:{a % 60:02d}–{b // 60}:{b % 60:02d} /km"
+            else:
+                intensity = f"{a}–{b} " + ("bpm" if s["intensityType"] == 1 else "W")
+        rows.append({"kind": "step", "label": f"{name} · {target}",
+                     "value": intensity})
+    return rows
+
+
+def _step_html(rows) -> str:
+    """行 → 旧页的 HTML。只做排版，文本已经在 `step_rows` 里算好了。"""
+    esc = ui.esc
+    out = ""
+    for r in rows or []:
+        if r.get("kind") == "group":
+            out += (f'<div class="card"><b>{esc(r.get("label"))}</b>'
+                    + _step_html(r.get("children")) + '</div>')
+        else:
+            out += (f'<div class="kvline"><span>{esc(r.get("label"))}</span>'
+                    f'<b>{esc(r.get("value"))}</b></div>')
+    return out
+
+
+def status_payload() -> dict:
+    """授权卡片 + 表单限制：一次给全，页面不自己拼「能不能导入」。"""
+    st = auth_status()
+    today = dt.date.today()
+    return {"ok": True,
+            "authorized": bool(st.get("authorized")),
+            "running": bool(st.get("running")),
+            "error": str(st.get("error") or ""),
+            "region": str(st.get("region_cn") or st.get("region") or ""),
+            "can_refresh": bool(st.get("can_refresh")),
+            "today": today.isoformat(),
+            "max_date": (today + dt.timedelta(days=90)).isoformat()}
+
+
+def preview_payload(source_date="", sport="auto", destination="calendar",
+                    date="", no_intensity=False) -> dict:
+    """预览：包一层 `coros_workout_preview`，把课次结构换成行。
+
+    不创建、不安排任何远程课程——真正的写入只发生在 `submit`。
+    """
+    from . import appapi as A
+
+    p = A.coros_workout_preview(source_date, sport, destination, date,
+                                bool(no_intensity))
+    if not p.get("ok"):
+        return p
+    return {"ok": True, "preview_id": str(p.get("preview_id") or ""),
+            "date": str(p.get("date") or ""),
+            "warnings": [str(w) for w in (p.get("warnings") or [])],
+            "courses": [{"name": str(c.get("courseName") or ""),
+                         "description": str(c.get("courseDescription") or ""),
+                         "steps": step_rows(c.get("sections"))}
+                        for c in (p.get("courses") or [])]}
+
+
+def recent_payload() -> list[dict]:
+    """最近的导入记录（只读）。`state_text` 也在这里定，页面不猜措辞。"""
+    from . import appapi as A
+    from .coros_mcp import CorosMcp
+    from .coros_workout import recent_imports
+
+    out = []
+    for row in recent_imports(A.HOME, CorosMcp(A.HOME, A._coros_region())):
+        out.append({"import_key": str(row.get("import_key") or ""),
+                    "name": str(row.get("name") or "训练"),
+                    "date": str(row.get("date") or ""),
+                    "state": str(row.get("state") or ""),
+                    "state_text": ("已核验" if row.get("state") == "verified"
+                                   else "结果待核对（不会自动重发）")})
+    return out
 
 
 def render(qs=None, token=""):
@@ -102,7 +184,7 @@ def render(qs=None, token=""):
             preview_id = preview["preview_id"]
             for course in preview["courses"]:
                 content += ('<div class="card"><h3>' + esc(course["courseName"]) + '</h3>' +
-                            ''.join(_step(s) for s in course["sections"]) +
+                            _step_html(step_rows(course["sections"])) +
                             '<p class="note" style="white-space:pre-wrap">' + esc(course["courseDescription"]) + '</p></div>')
             content += ''.join('<div class="card note">' + esc(w) + '</div>' for w in preview["warnings"])
             content += ('<div class="card"><b>' + esc('安排到 ' + preview["date"] if destination == "calendar" else '仅存入高驰训练库') +
