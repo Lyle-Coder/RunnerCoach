@@ -112,3 +112,48 @@ export async function analyzeActivity(id = ""): Promise<ActReview> {
   );
   return r.data;
 }
+
+/* ---------------- 对话（历史在服务端） ---------------- */
+export interface ChatMsg {
+  role: string;
+  content: string;
+  ts?: string;
+}
+
+export interface ChatHistory {
+  ok: boolean;
+  messages: ChatMsg[];
+  digest?: { text?: string; upto?: number; at?: string } | null;
+  total?: number;
+  offset?: number;
+  has_more?: boolean;
+  hints?: string[];
+  error?: string;
+}
+
+export function fetchChat(offset = 0, limit = 80): Promise<ChatHistory> {
+  return getJSON<ChatHistory>(
+    `/api/v1/ai/chat?offset=${Math.max(0, offset)}&limit=${limit}`,
+  );
+}
+
+export interface ChatReply {
+  ok?: boolean;
+  reply?: string;
+  archived?: boolean;
+  kind?: string;
+  error?: string;
+}
+
+export async function sendChat(text: string): Promise<ChatReply> {
+  const r = await postJSON<{ ok: boolean; data: ChatReply }>(
+    "/api/v1/ai/chat",
+    { text },
+    120_000,
+  );
+  return r.data;
+}
+
+export async function clearChat(): Promise<void> {
+  await postJSON("/api/v1/ai/chat_clear", {}, 15_000);
+}

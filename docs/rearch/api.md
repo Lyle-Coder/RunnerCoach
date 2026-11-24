@@ -137,6 +137,28 @@
 
 快捷食物在 `nutrition.QUICK`（常见份量的粗略中位数），页面不抄热量。
 
+### `GET /api/v1/ai/chat`、`POST /api/v1/ai/{chat,chat_clear}`
+
+```json
+// GET ?offset=0&limit=80
+{"ok": true, "messages": [{"role": "user", "content": "今天该练什么", "ts": "…"}],
+ "digest": {"text": "…", "upto": 12}, "total": 30, "offset": 10,
+ "has_more": true, "hints": ["今天的心率区间怎么控制？", "…"]}
+
+// POST chat {"text": "这周跑量快吗"} → {"ok": true, "data": {"reply": "…", "archived": false}}
+// POST chat_clear → {"ok": true}
+```
+
+三条沿用旧页的约定：
+
+1. **只发这一句**：整段历史在服务端（`data/ai_chat.json`），前端不回传 messages——
+   回传会让上下文和摘要各算一遍。
+2. **失败把那句撤回去**：模型没答上时不留孤立提问。
+3. **归档部分只留一行提示**：原文还在服务端，气泡里不堆 30 条。
+
+引导问题（`hints`）也在服务端（`native.CHAT_HINTS`）：它和教练的提示词是一套
+话术，两边各写一份早晚会出现「页面问的问题教练答不上」。
+
 ### `GET /api/v1/training`、`POST /api/v1/training/{action}`
 
 ```json

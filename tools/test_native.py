@@ -386,6 +386,27 @@ def main() -> int:
     check("坏数据被拒且不写盘", (got.get("b") or {}).get("ok") is False,
           str(got.get("b"))[:120])
 
+    print("\n12. 教练对话（历史在服务端）")
+    st, js, _, _ = req("GET", "/api/v1/ai/chat?offset=0&limit=5")
+    check("对话历史 200", st == 200 and js.get("ok") is True, str(js)[:160])
+    check("每条消息有 role 与 content",
+          all({"role", "content"} <= set(m) for m in (js.get("messages") or [])),
+          str((js.get("messages") or [{}])[0])[:120])
+    check("带分页字段与总数",
+          isinstance(js.get("total"), int) and "has_more" in js
+          and isinstance(js.get("offset"), int), str(js)[:160])
+    check("空对话时有引导问题（服务端下发）",
+          isinstance(js.get("hints"), list), str(js.get("hints"))[:120])
+    st, jc, _, _ = req("GET", "/api/v1/ai/chat?offset=0&limit=9999")
+    check("limit 被服务端夹住", st == 200
+          and len(jc.get("messages") or []) <= 500, str(st))
+    st, jd, _ = post("/api/v1/ai/chat", {"text": "   "})
+    check("空问题被拒（不发模型）", st == 400 and "没有要问" in str(jd.get("error")),
+          f"{st} {str(jd)[:120]}")
+    st, je, _ = post("/api/v1/ai/chat", {"text": "x" * 2001})
+    check("超长问题被拒", st == 400 and "2000" in str(je.get("error")),
+          str(je)[:120])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

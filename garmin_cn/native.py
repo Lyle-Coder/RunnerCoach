@@ -256,6 +256,45 @@ def ai_meal_add(payload: dict) -> dict:
     return {"ok": True, "meal": A.meal_today(str(body.get("date") or ""))}
 
 
+# 空对话时的引导问题。放在服务端而不是页面里：这三句和教练的提示词是一套话术，
+# 两边各写一份，早晚会出现「页面问的问题教练答不上」。
+CHAT_HINTS = (
+    "今天的心率区间怎么控制？",
+    "这周跑量是不是加太快了？",
+    "比赛前两周该怎么减量？",
+)
+
+
+def ai_chat_history(offset: int = 0, limit: int = 80) -> dict:
+    """对话历史（在服务端，切页面回来还接得上）。只在本地文件里，不联网。"""
+    from . import aiapi
+
+    j = aiapi.dispatch("chat_history", {"offset": offset, "limit": limit})
+    if not j.get("ok"):
+        return j
+    j["hints"] = list(CHAT_HINTS)
+    return j
+
+
+def ai_chat(text: str) -> dict:
+    """问一句。**会等模型**（几秒），所以单独一条接口、单独一块转圈。"""
+    from . import aiapi
+
+    txt = str(text or "").strip()
+    if not txt:
+        return {"ok": False, "error": "没有要问的内容"}
+    if len(txt) > 2000:
+        return {"ok": False, "error": "一次最多 2000 字"}
+    j = aiapi.dispatch("chat", {"text": txt})
+    return {"ok": True, "data": j}
+
+
+def ai_chat_clear() -> dict:
+    from . import aiapi
+
+    return aiapi.dispatch("chat_clear", {})
+
+
 def ai_action(action: str, payload: dict) -> dict:
     """会花钱/联网的那几个：今日建议、训练解读。"""
     from . import aiapi

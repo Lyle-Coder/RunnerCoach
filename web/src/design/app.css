@@ -1960,3 +1960,121 @@ a {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------------- 对话（/next/ai/chat） ---------------- */
+/* 输入条固定在导航之上，正文要给它让出位置，否则最后一条永远被压住 */
+.chatpage {
+  /* 导航（约 52px）+ 输入条（约 56px）+ 余量 */
+  padding-bottom: calc(140px + env(safe-area-inset-bottom, 0px));
+}
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.moreold {
+  align-self: center;
+  margin: 0 0 4px;
+}
+.msg {
+  max-width: 88%;
+  padding: 10px 13px;
+  border-radius: var(--r-2);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.msg.a {
+  align-self: flex-start;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  border-bottom-left-radius: 6px;
+}
+.msg.u {
+  align-self: flex-end;
+  background: var(--brand-soft);
+  border: 1px solid var(--line-brand);
+  color: var(--brand-ink);
+  border-bottom-right-radius: 6px;
+}
+.msg.sys {
+  align-self: center;
+  max-width: 100%;
+  background: transparent;
+  border: 1px dashed var(--line-strong);
+  color: var(--ink-3);
+  font-size: var(--fs-micro);
+  padding: 6px 10px;
+}
+.msg.think {
+  color: var(--ink-3);
+}
+/* 空对话时的引导问题：竖排，点一下直接问 */
+.hints {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.hint {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: var(--r-1);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-cap);
+}
+.hint:active {
+  border-color: var(--line-brand);
+  color: var(--brand-ink);
+}
+.composer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(52px + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(7, 11, 18, 0.96);
+  border-top: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+}
+.composer textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 110px;
+  padding: 10px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  resize: none;
+}
+.composer textarea:focus {
+  outline: none;
+  border-color: var(--line-brand);
+}
+.composer .send {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--line-brand);
+  background: var(--brand);
+  color: var(--ink-inv);
+  font-size: 17px;
+  line-height: 1;
+}
+.composer .send:disabled {
+  opacity: 0.45;
+}

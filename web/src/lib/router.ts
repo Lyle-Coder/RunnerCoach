@@ -90,6 +90,9 @@ export function metaOf(path: string): RouteMeta {
       return { tab: "group", title: "小组" };
     case "/me":
       return { tab: "me", title: "我的" };
+    case "/ai/chat":
+      // 对话是教练下面的二级页：一页一件事（消息流 + 输入框要吃满一屏）
+      return { tab: "coach", title: "对话", parent: { href: `${BASE}/ai`, label: "教练" } };
     case "/ai":
       // 教练是 tab 根：没有返回按钮，靠底部导航切换
       return { tab: "coach", title: "教练" };

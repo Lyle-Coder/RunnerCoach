@@ -2365,6 +2365,10 @@ class _Handler(SimpleHTTPRequestHandler):
             if path == "/api/v1/ai":
                 # 教练页首屏：只读本地（开关 / 快捷食物 / 今日饮食）。秒回。
                 return self._json(N.ai_home())
+            if path == "/api/v1/ai/chat":
+                # 对话历史：服务端存着，切页面回来还接得上。读文件，不联网。
+                return self._json(N.ai_chat_history(_int(one("offset")),
+                                                    _int(one("limit"), 80)))
             if path == "/api/v1/training":
                 return self._json(N.training())
             if path == "/api/v1/privacy":
@@ -2429,6 +2433,10 @@ class _Handler(SimpleHTTPRequestHandler):
                 act = path.rsplit("/", 1)[-1]
                 if act == "meal":
                     out = N.ai_meal_add(body)
+                elif act == "chat":
+                    out = N.ai_chat(str(body.get("text") or ""))
+                elif act == "chat_clear":
+                    out = N.ai_chat_clear()
                 else:
                     out = N.ai_action(act, body)
                 return self._json(out, 200 if out.get("ok") else 400)

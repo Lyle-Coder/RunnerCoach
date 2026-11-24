@@ -11,6 +11,7 @@ import { Files } from "./pages/Files";
 import { Privacy } from "./pages/Privacy";
 import { Training } from "./pages/Training";
 import { Ai } from "./pages/Ai";
+import { Chat } from "./pages/Chat";
 import { Day } from "./pages/Day";
 import { PlanDay } from "./pages/PlanDay";
 import { BASE, installRouter, metaOf, usePath } from "./lib/router";
@@ -57,6 +58,7 @@ export function App() {
   else if (path === "/privacy") page = <Privacy />;
   else if (path === "/training") page = <Training />;
   else if (path === "/ai") page = <Ai />;
+  else if (path === "/ai/chat") page = <Chat />;
 
   return (
     <>

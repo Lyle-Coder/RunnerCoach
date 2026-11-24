@@ -10,7 +10,8 @@
  * 2. **饮食**（本地，毫秒）：快捷一次点击 / 手填名称热量，直接落盘，不等模型。
  * 3. **今日建议**（模型，几秒）：**只在自己的卡里转圈**，失败只影响这张卡。
  * 4. **训练解读**（模型，按需）：以前占一整张卡的按钮，现在收成一行入口。
- * 5. 对话 / 体重 / 备赛 / 力量 / 设置：还在旧页，给明确入口而不是让 tab 藏着。
+ * 5. 对话是二级页（`/next/ai/chat`）；体重 / 备赛 / 力量 / 设置还在旧页，
+ *    给明确入口而不是让 tab 藏着。
  *
  * 顺序按「使用频率 × 等待代价」排：一天记三次饮食 vs 一天看一次建议。
  */
@@ -365,7 +366,7 @@ export function Ai() {
         <span className="eyebrow">更多</span>
         <div className="grid2">
           {[
-            { label: "对话", hint: "问教练", href: "/ai#chat", icon: "💬" },
+            { label: "对话", hint: "问教练", href: "/next/ai/chat", icon: "💬" },
             { label: "体重", hint: "趋势复盘", href: "/ai#weight", icon: "⚖️" },
             { label: "备赛", hint: "赛事准备", href: "/ai#event", icon: "🏁" },
             { label: "力量", hint: "体态评估", href: "/ai#posture", icon: "🏋️" },
@@ -391,7 +392,7 @@ export function Ai() {
           </span>
           <i className="chev">›</i>
         </button>
-        <p className="note">对话、备赛、力量、体重还在旧版页面里，正在搬。</p>
+        <p className="note">备赛、力量、体重还在旧版页面里，正在搬。</p>
       </section>
 
       <p className="note" style={{ padding: "0 4px 8px" }}>

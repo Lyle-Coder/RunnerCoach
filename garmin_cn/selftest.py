@@ -8882,7 +8882,9 @@ def run() -> int:
     assert "def ai_home(" in _na and "def ai_meal_add(" in _na, \
         "native 缺教练页接口"
     # 手记一条不许调模型：ai_meal_add 里不能出现 aiapi / llm.chat
-    _aiadd = _na[_na.index("def ai_meal_add("):_na.index("def ai_action(")]
+    # 取到下一个顶层 def 为止（中间插了新函数也不会把别的函数算进来）
+    _aiadd = _na[_na.index("def ai_meal_add("):]
+    _aiadd = _aiadd[:_aiadd.index("\ndef ")]
     for _bad in ("aiapi", "llm.chat", "estimate"):
         assert _bad not in _aiadd, f"手记饮食里调了模型（{_bad}），又变回「等几秒」"
     assert "/api/v1/ai" in _sv2, "App 本地服务没有 /api/v1/ai"
@@ -8893,6 +8895,21 @@ def run() -> int:
     assert 'path.startswith("/api/v1/ai")' in (
         ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
         "云端没有明确回 501 的 /api/v1/ai"
+    # ---- 对话页（M6）：历史在服务端，确认不走 window.confirm -----------
+    _ch = (ROOT / "web/src/pages/Chat.tsx").read_text(encoding="utf-8")
+    assert "fetchChat(" in _ch and "sendChat(" in _ch, "对话页没走 api/ai"
+    # WebView 没挂 WebChromeClient，confirm 点了没反应（旧页踩过）
+    # 只认调用（带括号）：注释里解释「为什么不用 confirm」是应该留的
+    assert "window.confirm(" not in _ch, \
+        "对话页用了 window.confirm（WebView 里没反应）"
+    assert "确认清空" in _ch, "清空没有两步确认"
+    # 只发这一句：整段 messages 由服务端存，前端回传会让上下文和摘要各算一遍
+    assert "messages:" not in _ch.split("sendChat(")[1][:200], \
+        "对话页把整段历史回传给模型了"
+    assert '"/next/ai/chat"' in (ROOT / "web/src/pages/Ai.tsx").read_text(
+        encoding="utf-8"), "教练页的「对话」入口还指着旧 /ai#chat"
+    assert "/api/v1/ai/chat" in _sv2, "App 本地服务没有对话接口"
+    assert "chat_clear" in _sv2, "对话没有清空入口"
     assert '"/api/v1/files"' in (ROOT / "server/api/__init__.py").read_text(
         encoding="utf-8"), "云端没有明确回 501 的 /api/v1/files"
 
