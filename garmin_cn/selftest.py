@@ -203,7 +203,7 @@ def run() -> int:
 
     # 间歇版式只看佳明的训练模式标记（hasIntensityIntervals），不再靠速度猜：
     # 标记为间歇才切底部双栏，未标记一律原样保留分圈表。
-    from garmin_cn import interval as IV
+    from kernel import interval as IV
 
     IV.check()
     iv_pts: list[dict] = []
@@ -353,7 +353,7 @@ def run() -> int:
     assert IV.band_split([{"dur_s": 60, "spd": 4.0, "dist_m": 240, "t0": 0}]) is None
 
     # ---- 「完美渐加速」彩蛋：两条判定路径 + 两种版式的彩虹渲染 --------------
-    from garmin_cn import easteregg as EG
+    from kernel import easteregg as EG
 
     EG.check()
     _ramp = [330.0, 325.0, 320.0, 315.0, 310.0, 305.0, 300.0, 295.0, 290.0, 285.0]
@@ -8732,6 +8732,31 @@ def run() -> int:
     # 清理任务必须挂上分享过期，否则「90 天」只是一句承诺
     assert "clean_shares" in (ROOT / "deploy/cleanup.py").read_text(encoding="utf-8"), \
         "deploy/cleanup.py 没清理过期分享"
+
+    # ---- 内核边界（M6 起不再有兼容垫片）------------------------------
+    _kdir = ROOT / "kernel"
+    assert (_kdir / "interval.py").is_file(), "内核缺 interval.py"
+    for _gone in ("interval.py", "easteregg.py"):
+        assert not (ROOT / "garmin_cn" / _gone).exists(), \
+            f"garmin_cn/{_gone} 是 M6 删掉的垫片，别又长回来"
+    # 内核不许 import 上层、不许做 I/O：它是依赖图的最底层
+    for _f in _kdir.glob("*.py"):
+        _src = _f.read_text(encoding="utf-8")
+        for _bad in ("import garmin_cn", "from garmin_cn", "from .. ",
+                     "import sqlite3", "import urllib", "import requests",
+                     "import socket", "import subprocess"):
+            assert _bad not in _src, f"kernel/{_f.name} 里出现了「{_bad}」"
+    # 全仓库只许从 kernel 引这两个模块（旧路径已经不存在了）
+    for _f in list((ROOT / "garmin_cn").glob("*.py")) + \
+            list((ROOT / "server").glob("*.py")) + \
+            list((ROOT / "tools").glob("*.py")):
+        if _f.name == "selftest.py":
+            continue      # 本文件里就有这两句话（断言文案），自己会撞自己
+        _src = _f.read_text(encoding="utf-8")
+        assert "from . import interval" not in _src, \
+            f"{_f.name} 还在用已删除的垫片 garmin_cn.interval"
+        assert "from . import easteregg" not in _src, \
+            f"{_f.name} 还在用已删除的垫片 garmin_cn.easteregg"
 
     # ---- 内嵌 SPA（APK 里的新版界面）---------------------------------
     _srv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")

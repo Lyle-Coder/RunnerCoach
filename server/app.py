@@ -1593,7 +1593,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.split("?")[0] == "/v1/app/latest":
                 return self._json(api_app_latest())
             if self.path.split("?")[0] == "/v1/code/latest":
-                return self._json(api_code_latest())
+                # `?base=2.0.3` 让老 APK 拿到「给它那个版本打的最新包」。不带
+                # 参数＝老客户端，走 latest.json（行为完全不变）。
+                _q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                return self._json(api_code_latest(
+                    (_q.get("base") or [""])[0]))
             if self.path.split("?")[0].startswith("/v1/code/"):
                 return self._send_code(self.path.split("?")[0][len("/v1/code/"):])
             if self.path.split("?")[0].startswith("/v1/apk/"):
@@ -1833,9 +1837,23 @@ def api_content_index() -> dict:
     return {"ok": True, "files": [dict(name=k, **v) for k, v in _content_index.items()]}
 
 
-def api_code_latest() -> dict:
-    """最新代码包的元数据。没发布过就 ok=False，客户端按「没有更新」处理。"""
+def api_code_latest(base: str = "") -> dict:
+    """最新代码包的元数据。没发布过就 ok=False，客户端按「没有更新」处理。
+
+    `base` 是客户端当前 APK 的版本号。**为什么需要它**：代码包是覆盖式的，
+    只该盖在同一个 APK 版本上。以前只有一个 `latest.json`，于是「发一次新版
+    APK」就等于「老设备从此收不到任何代码包」——它们会一直看到「线上包适配
+    X，当前 Y」，界面还看不出原因。
+
+    现在发布脚本会按 base 各存一份索引（`by-base/<版本>.json`），客户端带上
+    自己的版本就能拿到「给自己的那份」。没带参数、或这个 base 没有包时，
+    仍然回 `latest.json`——老客户端行为不变。
+    """
     meta_path = CODEPACK_DIR / "latest.json"
+    if base:
+        cand = CODEPACK_DIR / "by-base" / f"{os.path.basename(base)}.json"
+        if cand.is_file():
+            meta_path = cand
     if not meta_path.is_file():
         return {"ok": False, "error": "还没有发布过代码包"}
     try:
@@ -1857,6 +1875,8 @@ def api_code_latest() -> dict:
             "partial": bool(meta.get("partial")),
             # 客户端据此判断「这个包能不能装在我这个 APK 上」
             "base_version": str(meta.get("base_version") or ""),
+            # 客户端带 base 来问时，告诉它这份是给谁的（诊断/日志用）
+            "asked_base": base,
             # 走加密端口：下载是 Python 干的，它信任内置那张证书。
             # 不像 APK 那样受系统下载管理器限制。
             "url": f"/v1/code/{fname}"}

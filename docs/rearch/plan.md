@@ -115,10 +115,18 @@ PNG」，而不是「两份实现碰巧长得一样」。
 - iOS：只用网页版 + 分享链接，不装 Python 运行时
 - 详见 `docs/rearch/native.md`
 
-### M6 收尾
+### M6 收尾（进行中）
 
-- 删兼容垫片、删 `serve.py` 的 HTML 渲染、退役代码包（换签名 JS 包 + 灰度）
-- 验收：删掉旧路径后所有指标不退化
+- ✅ **删兼容垫片**（2026-11-24）：`garmin_cn/{interval,easteregg}.py` 已删，
+  全仓库只剩 `kernel/` 一份；selftest 加内核边界断言（不 import 上层、不 I/O、
+  垫片不许长回来）
+- ✅ **代码包多 base 并存**：`by-base/<版本>.json` + 客户端 `?base=`；修掉
+  「发一次新版 APK，老设备从此收不到任何代码包」
+- ❌ **删旧 HTML 渲染**：还有 14 个页面只有旧实现（小组/教练/我的/远征/赛事…），
+  删了就是功能消失。搬一页删一页，清单与顺序见 `docs/rearch/m6.md` §2
+- ❌ **退役代码包**：三条候选（签名 JS 包 / 只发 CSS 与文案 / 缩到最小）在
+  `docs/rearch/m6.md` §3，等决定
+- 验收口径：搬走的页面功能不缺、旧路由 302 到 SPA（不是 404）、审计与首屏不退化
 
 ## 2. 迁移期必须遵守的三条
 
@@ -136,7 +144,7 @@ PNG」，而不是「两份实现碰巧长得一样」。
 python cli.py selftest              # 2034 条断言
 python tools/kernel_golden.py       # 83 条真实明细的行为锁定
 server/test_groups.py               # 324 项
-server/test_web.py                  # 99 项（含 /api/v1、/next、SSE、分享）
+server/test_web.py                  # 104 项（含 /api/v1、/next、SSE、分享、多 base）
 server/test_sync.py                 # 36 项（合并语义 / 冲突 / 幂等）
 tools/test_bgsync.py                # 20 项
 python tools/text_audit.py          # 基线 54 处，不得新增

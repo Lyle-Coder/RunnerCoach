@@ -55,8 +55,9 @@ from .card import _find_browser
 from .exportspec import probe as _export_probe
 from .metrics import num
 from . import privacy as PV
-from . import interval as IV
-from . import easteregg as EG
+# 间歇切分与彩蛋判定都在内核里（纯函数，App 与服务端同一份）。
+from kernel import easteregg as EG
+from kernel import interval as IV
 from . import hrzones as HRZ
 from . import sports as SP
 

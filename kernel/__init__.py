@@ -24,6 +24,6 @@ App（Android 上的 Chaquopy）、服务端、桌面自检跑的都是同一套
 - `interval`：间歇切分（快慢两栏）
 - `easteregg`：彩蛋判定与配色
 
-`garmin_cn/interval.py`、`garmin_cn/easteregg.py` 现在是**兼容垫片**，
-保留旧 import 路径，实际实现都在这里。迁移期两边同时存在，M6 收尾时删垫片。
+原来的兼容垫片（`garmin_cn/interval.py`、`garmin_cn/easteregg.py`）已在 M6
+删掉，全仓库只从这里引——依赖方向保持单向：上层 → 内核。
 """

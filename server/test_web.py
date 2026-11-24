@@ -21,6 +21,7 @@ TMP = Path(tempfile.mkdtemp(prefix="rc-web-"))
 os.environ["DB_PATH"] = str(TMP / "app.db")
 os.environ["GROUPS_DB"] = str(TMP / "groups.db")
 os.environ["RC_SHARE_DIR"] = str(TMP / "shares")
+os.environ["RC_CODEPACK_DIR"] = str(TMP / "codepack")
 os.environ["SMS_PROVIDER"] = "dev"
 os.environ.pop("SMTP_HOST", None)
 
@@ -435,6 +436,37 @@ def main() -> int:
 
         st, _, page, _ = req("GET", "/s/not-a-real-token")
         check("坏 token 404", st == 404, str(st))
+
+        print("\n3.61 代码包按 APK 版本各存一份")
+
+        # 造两份索引：最新的是给 2.0.4 的，另外单独给 2.0.3 留一份。
+        # 真实场景就是这样——升级 APK 之后，还没升级的机器要继续收到「给它打的包」。
+        _cp = TMP / "codepack"
+        (_cp / "by-base").mkdir(parents=True, exist_ok=True)
+        for _name in ("code-2.0.4-1.zip", "code-2.0.3-9.zip"):
+            (_cp / _name).write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+        _m1 = {"version": "2.0.4-1", "file": "code-2.0.4-1.zip", "size": 22,
+               "sha256": "a" * 64, "base_version": "2.0.4", "partial": False}
+        _m2 = {"version": "2.0.3-9", "file": "code-2.0.3-9.zip", "size": 22,
+               "sha256": "b" * 64, "base_version": "2.0.3", "partial": False}
+        (_cp / "latest.json").write_text(json.dumps(_m1), encoding="utf-8")
+        (_cp / "by-base" / "2.0.3.json").write_text(json.dumps(_m2),
+                                                    encoding="utf-8")
+
+        st, js, _, _ = req("GET", "/v1/code/latest")
+        check("不带 base 回最新那份（老客户端不变）",
+              st == 200 and js.get("version") == "2.0.4-1", str(js)[:160])
+        st, js, _, _ = req("GET", "/v1/code/latest?base=2.0.3")
+        check("带 base 回给那个版本打的包",
+              st == 200 and js.get("version") == "2.0.3-9", str(js)[:160])
+        check("回执里写明问的是哪个 base",
+              js.get("asked_base") == "2.0.3", str(js)[:160])
+        st, js, _, _ = req("GET", "/v1/code/latest?base=1.9.0")
+        check("该版本没有包时回落最新（客户端自己判版本不符）",
+              st == 200 and js.get("version") == "2.0.4-1", str(js)[:160])
+        st, js, _, _ = req("GET", "/v1/code/latest?base=../latest")
+        check("base 参数不能穿越目录",
+              st == 200 and js.get("version") == "2.0.4-1", str(js)[:160])
 
         print("\n3.6 新版静态页与灰度开关")
         st, _, txt, hdrs = req("GET", "/next")
