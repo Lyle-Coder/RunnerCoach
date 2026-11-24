@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { revertPlanDay, savePlanDay } from "../sync/engine";
+import { BackLink } from "../components/BackLink";
+import { metaOf } from "../lib/router";
 import { useSync } from "../sync/useSync";
 import { planWeek } from "../store/repo";
 import type { PlanDayRec } from "../store/types";
@@ -14,6 +16,7 @@ import { md, n, todayISO } from "../lib/fmt";
 export function Plan() {
   const s = useSync();
   const local = s.mode === "native";
+  const meta = metaOf("/plan");
   const [days, setDays] = useState<PlanDayRec[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<string | null>(null);
@@ -36,6 +39,7 @@ export function Plan() {
     return (
       <main className="app">
         <header className="top">
+          <BackLink meta={meta} />
           <div className="kicker">计划</div>
           <h1 className="sk" style={{ width: "40%", height: 26 }} />
         </header>
@@ -48,6 +52,7 @@ export function Plan() {
     return (
       <main className="app">
         <header className="top">
+          <BackLink meta={meta} />
           <div className="kicker">计划</div>
           <h1>本周计划</h1>
         </header>

@@ -8733,6 +8733,22 @@ def run() -> int:
     assert "clean_shares" in (ROOT / "deploy/cleanup.py").read_text(encoding="utf-8"), \
         "deploy/cleanup.py 没清理过期分享"
 
+    # ---- 路由页面树（M6）---------------------------------------------
+    _rt = (ROOT / "web/src/lib/router.ts").read_text(encoding="utf-8")
+    _app = (ROOT / "web/src/app.tsx").read_text(encoding="utf-8")
+    for _need in ("export function metaOf", "export function navigate",
+                  "export function back", "__rcBack", "popstate"):
+        assert _need in _rt, f"路由缺 {_need}"
+    # 页面树里有的路径，app.tsx 里必须能画出来（新增页容易只改一边）
+    _paths = re.findall(r'case "([^"]+)"', _rt)
+    for _c in _paths:
+        assert f'path === "{_c}"' in _app, f"路由表有 {_c}，app.tsx 里没有对应页面"
+    # 正则里斜杠是转义的（`\/day\/`），别拿未转义的字面量去撞
+    for _re_need in (r"\/day\/", r"\/group\/"):
+        assert _re_need in _rt, f"路由表缺正则 {_re_need}"
+    assert "usePath" in _app and "installRouter" in _app, \
+        "app 没接路由（不接就等于每次点链接都整页重载）"
+
     # ---- 界面覆盖包（只发 CSS，不发脚本）------------------------------
     from garmin_cn import uipack as _UP
 

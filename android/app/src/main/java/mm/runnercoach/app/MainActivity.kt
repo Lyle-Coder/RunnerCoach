@@ -557,6 +557,20 @@ class MainActivity : Activity() {
         }
         val path = uri?.path ?: "/"
         when {
+            // 新版 SPA（/next/*）：历史栈由页面自己管（pushState），返回必须先问它。
+            //   "1"    已消费（逐级上退，滚动锚点会恢复）
+            //   "exit" 在今日根页 → 退出 App（交互树 §三）
+            //   "0"    不是 SPA 页/没装路由 → 兜底回今日 tab
+            // 不先问它的话，下面那些按旧路径写死的分支会把 /next/day/… 当成
+            // 「其它 tab」直接 goTab(今日)，等于从二级页一步飞回旧首页。
+            path.startsWith("/next") -> web.evaluateJavascript(
+                "(function(){try{return (window.__rcBack&&window.__rcBack())||'0'}" +
+                    "catch(e){return '0'}})()"
+            ) { raw ->
+                val v = (raw ?: "").trim().trim('"')
+                if (v == "exit") finish()
+                else if (v != "1") goTab(TAB_TODAY)
+            }
             // 看板默认回历史；从今日页进来的（from=today）回今日
             path.startsWith("/view") -> goTab(
                 if (uri?.getQueryParameter("from") == "today") TAB_TODAY else TAB_HISTORY)

@@ -816,6 +816,7 @@ a {
   color: inherit;
   font: inherit;
   text-align: left;
+  text-decoration: none;
 }
 .histrow .hd {
   display: flex;
@@ -1138,4 +1139,109 @@ a {
   font-variant-numeric: tabular-nums;
   color: var(--ink);
   margin-right: 3px;
+}
+
+/* ---------------- 二级页：返回 + 某一天 ---------------- */
+/* 「‹ 上一级」：只在有上级时出现（页面树决定），点它是真回退，滚动位置会恢复 */
+.backlink {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0 0 6px -2px;
+  padding: 4px 2px;
+  background: none;
+  border: 0;
+  color: var(--brand-ink);
+  font: inherit;
+  font-size: var(--fs-cap);
+}
+.backlink span {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.dgrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 8px;
+  margin-top: 10px;
+}
+.dcell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.dcell .dim {
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+.dcell b {
+  font-size: var(--fs-title);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dcell b i {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--ink-3);
+  margin-left: 2px;
+}
+.dcell .dsub {
+  font-size: 10px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dacts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dacts li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.dacts li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.da-hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.da-hd b {
+  font-size: var(--fs-lead);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.da-num {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.da-num span {
+  font-size: var(--fs-cap);
+  white-space: nowrap;
+}
+.da-num i {
+  display: block;
+  font-style: normal;
+  font-size: 10px;
+  color: var(--ink-3);
+}
+
+@media (max-width: 359px) {
+  .dgrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .da-num {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

@@ -81,6 +81,12 @@ def main() -> int:
     check("深链接回 index（前端路由自己画）", st == 200 and "/next/assets/" in txt,
           str(st))
 
+    st, _, txt, _ = req("GET", "/next/day/2026-11-22")
+    check("二级页深链接能开（刷新/分享链接都靠它）",
+          st == 200 and "/next/assets/" in txt, str(st))
+    check("二级页也拿到运行时配置（否则底部导航会指错）",
+          "RC_NATIVE" in txt, txt[:120])
+
     st, js, _, _ = req("GET", "/api/v1/me")
     check("我的页状态 200", st == 200 and js.get("ok"), str(js)[:160])
     check("版本号与代码一致", js.get("version") == VER, str(js.get("version")))

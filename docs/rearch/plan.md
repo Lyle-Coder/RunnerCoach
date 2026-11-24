@@ -128,6 +128,10 @@ PNG」，而不是「两份实现碰巧长得一样」。
   App 本地服务原来零测试）
 - ✅ **界面覆盖包（只发 CSS）**：`garmin_cn/uipack.py` + `server/ui_override.py` +
   `tools/publish_ui.py`；硬校验禁 `url()`/`@import`/`expression()`，改不了文案
+- ✅ **路由带页面树 + 返回恢复锚点**：`web/src/lib/router.ts`（`metaOf` 定上一级、
+  站内跳转走 pushState、`popstate` 恢复 scrollY、`window.__rcBack()` 给原生返回键）；
+  第一个二级页 `/next/day/{date}`（历史行点进去）；`tools/test_spa_nav.py` 真浏览器
+  验证「点进→返回→滚动回到原处」
 - ❌ **删旧 HTML 渲染**：还剩 13 个页面只有旧实现（活动详情/计划编辑/教练/远征/
   赛事/体态/训练导入/文件/运动设置/账号/隐私/本机小组），搬一页删一页，
   清单与顺序见 `docs/rearch/m6.md` §2
@@ -151,7 +155,7 @@ PNG」，而不是「两份实现碰巧长得一样」。
 python cli.py selftest              # 2034 条断言
 python tools/kernel_golden.py       # 83 条真实明细的行为锁定
 server/test_groups.py               # 324 项
-server/test_web.py                  # 108 项（含 /api/v1、/next、SSE、分享、多 base、界面包）\ntools/test_native.py                # 23 项（App 本地服务：/next、/api/v1、旧路由 302）
+server/test_web.py                  # 108 项（含 /api/v1、/next、SSE、分享、多 base、界面包）\ntools/test_native.py                # 24 项（App 本地服务：/next、/api/v1、旧路由 302）\ntools/test_spa_nav.py               # 7 项（真浏览器：跳转不刷新、返回恢复锚点）
 server/test_sync.py                 # 36 项（合并语义 / 冲突 / 幂等）
 tools/test_bgsync.py                # 20 项
 python tools/text_audit.py          # 基线 54 处，不得新增

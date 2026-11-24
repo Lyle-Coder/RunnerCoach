@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useSync } from "../sync/useSync";
 import { acts, days } from "../store/repo";
 import type { ActRec, DayRec } from "../store/types";
-import { DASH, dow, dur, km, md, n, pace, sportCn, todayISO } from "../lib/fmt";
+import { DASH, dow, md, n, todayISO } from "../lib/fmt";
 
 /** 历史：本地库直接出，断网照看。
  *
@@ -13,7 +13,7 @@ export function History() {
   const s = useSync();
   const [rows, setRows] = useState<{ day: DayRec; acts: ActRec[] }[]>([]);
   const [loading, setLoading] = useState(true);
-  const [open, setOpen] = useState<string | null>(null);
+
 
   useEffect(() => {
     let alive = true;
@@ -72,13 +72,12 @@ export function History() {
         <ul className="hist">
           {rows.map(({ day, acts: list }) => {
             const dayKm = list.reduce((a, x) => a + (x.distance_m || 0) / 1000, 0);
-            const isOpen = open === day.date;
             return (
               <li key={day.date} data-today={day.date === todayISO() || undefined}>
-                <button
-                  className="histrow"
-                  onClick={() => setOpen(isOpen ? null : day.date)}
-                >
+                {/* 整行进「这一天」（二级页）。以前是就地展开：那样「看那天」没有
+                    地址、不能分享、返回也没处可回；交互树 §二 规定日期行是看板页
+                    的入口，不是折叠区。 */}
+                <a className="histrow" href={`/next/day/${day.date}`}>
                   <span className="hd">
                     <b>{md(day.date)}</b>
                     <i>{dow(day.date).slice(1)}</i>
@@ -98,26 +97,7 @@ export function History() {
                   <span className="hk">
                     {list.length ? `${n(dayKm, 1)} km` : DASH}
                   </span>
-                </button>
-                {isOpen && list.length ? (
-                  <ul className="histacts">
-                    {list.map((a) => (
-                      <li key={a.activity_id}>
-                        <span className="tag">{sportCn(a.type)}</span>
-                        <b>{km((a.distance_m || 0) / 1000)}</b>
-                        <span className="dim">
-                          {a.pace_s_km ? pace(a.pace_s_km) : dur(a.duration_s)}
-                        </span>
-                        <span className="dim">{a.name.slice(0, 14)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-                {isOpen && !list.length ? (
-                  <p className="note" style={{ padding: "0 0 8px" }}>
-                    这天没有活动记录。
-                  </p>
-                ) : null}
+                </a>
               </li>
             );
           })}

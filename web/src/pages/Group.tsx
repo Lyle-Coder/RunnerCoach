@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchBoard, listGroups, type Board, type BoardRow, type GroupBrief } from "../api/group";
+import { BackLink } from "../components/BackLink";
+import { metaOf } from "../lib/router";
 import { useLive, type LiveEvent } from "../sync/live";
 import { DASH, km, md, n } from "../lib/fmt";
 
@@ -12,6 +14,8 @@ import { DASH, km, md, n } from "../lib/fmt";
  * 知道**哪一行动过**。所以收到 `board` 事件后对比新旧数据，变的行闪 3 秒。
  */
 export function Group({ gid }: { gid: number | null }) {
+  // 上一级由页面树决定：组详情 → 组列表（带 list=1，见交互树 §三）
+  const meta = metaOf(gid ? `/group/${gid}` : "/group");
   const [groups, setGroups] = useState<GroupBrief[] | null>(null);
   const [cur, setCur] = useState<number | null>(gid);
   const [board, setBoard] = useState<Board | null>(null);
@@ -101,6 +105,7 @@ export function Group({ gid }: { gid: number | null }) {
     return (
       <main className="app">
         <header className="top">
+          <BackLink meta={meta} />
           <div className="kicker">小组</div>
           <h1>还没有加入小组</h1>
         </header>
@@ -115,6 +120,7 @@ export function Group({ gid }: { gid: number | null }) {
     return (
       <main className="app">
         <header className="top">
+          <BackLink meta={meta} />
           <div className="kicker">小组</div>
           <h1 className="sk" style={{ width: "44%", height: 26 }} />
         </header>
@@ -129,6 +135,7 @@ export function Group({ gid }: { gid: number | null }) {
   return (
     <main className="app">
       <header className="top">
+        <BackLink meta={meta} />
         <div className="kicker">
           小组 · {board.range === "month" ? "本月" : "本周"}
           <span className={`live ${live}`} title="实时更新">
