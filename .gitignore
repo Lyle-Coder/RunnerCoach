@@ -47,7 +47,8 @@ __pycache__/
 *.pyc
 
 # Android：python 包是 sync_python 生成的，别提交
-android/app/src/main/python/garmin_cn/
+# 构建时由 android/sync_python.* 生成的副本，不提交（garmin_cn 与 kernel 都算）
+android/app/src/main/python/
 android/.gradle/
 android/build/
 android/app/build/
