@@ -13,6 +13,7 @@ import { md, n, todayISO } from "../lib/fmt";
  */
 export function Plan() {
   const s = useSync();
+  const local = s.mode === "native";
   const [days, setDays] = useState<PlanDayRec[]>([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<string | null>(null);
@@ -173,7 +174,7 @@ export function Plan() {
 
       <p className="note" style={{ padding: "0 4px" }}>
         改课次内容（距离、配速）仍在 App 里做；这里只处理「今天休不休息」和备注。
-        改动先存在本机，联网后自动同步。
+        {local ? "改动直接写在本机。" : "改动先存在本机，联网后自动同步。"}
       </p>
     </main>
   );

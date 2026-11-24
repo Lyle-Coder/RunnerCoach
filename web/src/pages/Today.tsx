@@ -253,7 +253,7 @@ export function Today() {
       <section className="card">
         <header>
           <span className="eyebrow">最近</span>
-          <a className="win" href="/app/history">
+          <a className="win" href="/next/history">
             全部 ›
           </a>
         </header>

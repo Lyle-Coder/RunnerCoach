@@ -37,6 +37,8 @@ import type { NoteRec, OutboxOp, PlanDayRec, PlanItemRec } from "../store/types"
 import type { Conflict, SyncPull, SyncPush } from "./types";
 
 export interface SyncState {
+  /** cloud = 有云端参与；native = 服务器就在这台手机里（App 内嵌 SPA） */
+  mode: "cloud" | "native";
   online: boolean;
   syncing: boolean;
   /** 待推送（含冲突/失败） */
@@ -51,6 +53,7 @@ export interface SyncState {
 }
 
 const state: SyncState = {
+  mode: "cloud",
   online: typeof navigator === "undefined" ? true : navigator.onLine,
   syncing: false,
   pending: 0,
@@ -204,7 +207,9 @@ export async function applyPull(p: SyncPull): Promise<void> {
   }
 
   await metaSet("cursor", String(p.cursor));
-  emit({ dataRev: state.dataRev + 1 });
+  // 状态条要说清「这次没有云端」：否则 App 里会写「已同步」，让人以为改动
+  // 已经传到别的设备上了。
+  emit({ dataRev: state.dataRev + 1, mode: p.native ? "native" : "cloud" });
 }
 
 async function refreshToday(): Promise<void> {

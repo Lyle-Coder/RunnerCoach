@@ -8,6 +8,8 @@
  *    没有超时的话页面会一直转圈，比报错更糟。
  */
 
+import { isNative } from "../lib/native";
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status = 0) {
@@ -68,7 +70,9 @@ async function request<T>(
   const obj = (body ?? {}) as { ok?: boolean; error?: string; login?: string };
 
   if (res.status === 401) {
-    goLogin(obj.login);
+    // 装进 App 时没有登录页（那台「服务器」就在手机里），跳 /app/login 只会
+    // 404。直接把原因抛给界面，状态条上会写出来。
+    if (!isNative()) goLogin(obj.login);
     throw new ApiError("登录已过期", 401);
   }
   if (!res.ok || obj.ok === false) {

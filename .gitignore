@@ -83,3 +83,6 @@ deploy/certs/
 web/node_modules/
 web/*.tsbuildinfo
 server/web/spa/
+
+# 内嵌进 APK 的前端产物（sync_python.* 从 server/web/spa 拷过来）
+garmin_cn/spaweb/

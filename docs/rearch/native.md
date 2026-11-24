@@ -1,15 +1,15 @@
 # 原生壳与 iOS：现在能做什么、卡在哪
 
-对应 `docs/理想架构.md` §2（一个前端覆盖四端）。**这一份是判断与待办，不是
-「已完成」的说明。**
+对应 `docs/理想架构.md` §2（一个前端覆盖四端）。Android 这一半**已经做完了**
+（2026-11-24，未发布）；iOS 按「网页版 + 分享链接」定档。
 
 ## 1. 现状
 
 | 端 | 状态 |
 |---|---|
 | 浏览器（网页版） | ✅ SPA 跑在 `/next`，服务端同源、Cookie 登录 |
-| Android | ⚠️ App 里仍是旧 HTML 页面（`garmin_cn/serve.py` 本地服务）；SPA 还没打进 APK |
-| iOS | ❌ 没有壳，也没有打包链路 |
+| Android | ✅ SPA 打进 APK，由 App 自带本地服务托管（`/next` + `/api/v1/*`）；默认首页仍是旧页面，「我的 → 试用新版界面」进 |
+| iOS | ◻ 不做原生壳：用 Safari 打开网页版，活动图用分享链接（见 §6） |
 
 ## 2. 两条路，选一条
 
@@ -47,19 +47,52 @@ Capacitor 把 SPA 打进 `capacitor://localhost`，接口指回服务器
 `web/src/api/client.ts` 支持 `VITE_API_BASE`（默认空 = 同源）。这样路 A 之外
 的实验不用改代码就能试，但也把限制写在了注释里：**前缀不解决 Cookie**。
 
-## 4. 卡点（需要你决定）
+## 4. 落地（Android，已完成）
 
-1. **要不要为 SPA 重打 APK？** 这是路 A 的入场券。涉及 `android/`、要抬版本号，
-   按项目规矩必须你点头。
-2. **iOS 要做到什么程度？** 「能在 iPhone 上打开并看今日/历史」和「能同步、
-   能进小组」是两件事：前者一个 WebView + 服务端地址就够（本质是网页版），
-   后者需要把 Python 运行时搬过去。
+决定：走**路 A**。实现只有三块，都不改协议：
 
-我的建议：先做「iOS = 网页版 + 分享链接」这一档（零成本、立刻可用），把
-「iOS 装 Python」留到真有 iOS 用户再说——现在连一个 iOS 设备都没有，做完也
-没法验证。
+1. **静态托管一处实现**：`garmin_cn/spaserve.py`（白名单取文件、history 回退、
+   目录穿越校验）。云端 `server/spa.py` 与 App `garmin_cn/serve.py::_spa()` 都调它，
+   只是根目录不同（`server/web/spa` / `garmin_cn/spaweb`）。
+2. **接口复用**：`garmin_cn/native.py` 提供 `/api/v1/{today,sync,me}`，数据来自本机。
+   同步协议**没有第二份**——`garmin_cn/syncapi.py` 就是云端那份
+   （`server/api/sync.py` 只剩转发），所以 App 的笔记/计划覆盖写的就是本机
+   `coach_notes` 与 `plan_overrides.json`。
+3. **产物随包**：`android/sync_python.{sh,bat}` 把 `server/web/spa` 拷成
+   `garmin_cn/spaweb`，一起编译进 `assets/chaquopy/app.imy`。没构建会打一行警告。
 
-## 5. 分享（M5 已完成的部分）
+几个只有装进 App 才需要处理的细节：
+
+- **同源页面不知道自己是 App**：`serve.py` 往 `index.html` 里插一段
+  `window.RC_NATIVE`，前端据此把底部导航的教练/小组/我的指向 `/ai`、`/groups`、
+  `/me`（云端是 `/app/ai`、`/w`、`/app/me`）。
+- **状态条不能说「已同步」**：App 里那台「服务器」就在手机里，没有云端参与，
+  所以 `/api/v1/sync` 回 `native: true`，界面写「本机数据 · 15:57」。
+- **小组仍是旧页面**：组数据要云端那份共享状态，本机的 `/api/v1/groups` 明确回
+  501（带一句「原生版的小组在旧页面」），而不是假装成功给个空榜单。
+- **401 不跳登录页**：App 里没有登录页，跳过去只会 404。
+
+**没发布的验证做到了哪一步**：构建通过（APK 23.0 MB，+0.13 MB）、
+`app.imy` 里能看到 `garmin_cn/spaweb/index.html` 与两个 assets、
+`garmin_cn/native.pyc`；同一套 `_Handler` 在桌面上用真实数据跑过
+`/next`、`/api/v1/today`、`/api/v1/sync`（含写入笔记落库）。
+**没有在真机上验证**（手上没有设备），第一次装包时要看的就是「我的 → 试用新版界面」
+能否打开——打不开会显示「找的是：<路径>」，那一行就是诊断信息。
+
+## 5. iOS：定档「网页版 + 分享链接」
+
+不装原生壳：iPhone 上用 Safari 打开网页版（`/next` 是响应式的），活动图用
+`/s/<token>` 分享链接看。理由：现在没有一台 iOS 设备可验证，而「iOS 装 Python
+运行时」是一次独立的技术验证（Briefcase / Kivy-iOS 各自都有坑），做完也无法
+确认可用。真有 iOS 用户、并且反馈「必须装个 App」时再评估。
+
+## 6. 卡点（已解决的那部分留档）
+
+原来的两个卡点都清了：重打 APK 已做（未发布）、iOS 定档不需要壳。
+剩下的是**发版**：`versionName/versionCode` 现在仍是 `2.0.3 / 171`（与线上一致，
+这样能覆盖安装），正式发布前要抬版本号——这一项按项目规矩等你定。
+
+## 7. 分享（M5 已完成的部分）
 
 和原生壳无关，但同属 M5：活动图现在能变成一条链接。
 

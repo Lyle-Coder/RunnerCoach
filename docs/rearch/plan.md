@@ -84,7 +84,7 @@
   （实测 <100ms）；`test_web` 90 项、`test_groups` 324 项全绿
 - 设计说明与边界：`docs/rearch/live.md`
 
-### M5 分享（已完成）/ 原生壳（待决策）
+### M5 分享（已完成）/ 原生壳（Android 已内嵌，未发布）
 
 分享部分：
 
@@ -102,12 +102,18 @@
 实现两遍——正是这轮重构要消灭的东西。三端一致现在靠「同一段渲染代码 + 同一张
 PNG」，而不是「两份实现碰巧长得一样」。
 
-原生壳（未做，需决策）：
+原生壳（Android 已做，未发布；iOS 定档不做壳）：
 
-- 判断写在 `docs/rearch/native.md`：走「SPA 放进 App 自带本地服务」，不走
-  Capacitor + 远程接口（Cookie 不通、离线没了、两套鉴权）
-- 卡点：要重打 APK（代码包只打 `*.py`）；iOS 要 Python 运行时，且没有设备验证
-- 接口层已支持 `VITE_API_BASE`，为实验留口子（注释里写清了它不解决 Cookie）
+- 走「SPA 放进 App 自带本地服务」，不走 Capacitor + 远程接口（Cookie 不通、
+  离线没了、两套鉴权）
+- `garmin_cn/spaserve.py`：静态托管**一处实现**，云端 `server/spa.py` 与 App 都调它
+- `garmin_cn/native.py`：`/api/v1/{today,sync,me}` 读本机；同步协议复用
+  `garmin_cn/syncapi.py`（`server/api/sync.py` 已降为转发），**没有第二份实现**
+- 产物随包：`sync_python.*` 把 `server/web/spa` 拷成 `garmin_cn/spaweb`
+- 入口：我的 → 试用新版界面（Beta）；默认首页仍是旧页面
+- 版本号沿用 `2.0.3 / 171`（未发布，可覆盖安装）；正式发版前要抬
+- iOS：只用网页版 + 分享链接，不装 Python 运行时
+- 详见 `docs/rearch/native.md`
 
 ### M6 收尾
 
@@ -155,6 +161,6 @@ web/               SPA（M2 起）：Android/iOS/浏览器共用
   src/components/  导航与三个手写 SVG 图
   src/pages/       页面（M2 只有 today）
   src/design/      tokens.css（生成）+ app.css（布局）
-  src/lib/         格式化（缺值一律画「—」）
+  src/lib/         格式化（缺值一律画「—」）+ native.ts（宿主编译期注入的配置）
 tools/             门禁与发布脚本
 ```

@@ -2743,7 +2743,13 @@ def me_page() -> str:
             sec("账号与数据", sources) +
             sec("常用", tool_tiles) +
             sec("数据与备份", data_tiles) +
-            sec("本地数据", stat_line) +
+            sec("本地数据", stat_line +
+                # 重构中的新前端（SPA）。放成这一组末尾的一个按钮，不做成
+                # 竖排行也不占 2 列网格：行数有上限（多了这页就变成长列表），
+                # 网格是成对的（单数最后一行会只挂一张卡）。
+                # 试用完从新页面底部的「我的」能回来。
+                '<div class="pager"><a class="btn" href="/next">'
+                '试用新版界面（Beta）</a></div>') +
             sec("关于", about) +
             '</div>')
     return page("ME · 我的", "数据与设置", "管理账号、数据备份和隐私", body, chips)

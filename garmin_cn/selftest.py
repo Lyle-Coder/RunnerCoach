@@ -8673,10 +8673,16 @@ def run() -> int:
         assert _D.TOKENS.strip() in _tok.read_text(encoding="utf-8"), \
             "web/src/design/tokens.css 和 design.py 不同步，跑 tools/gen_tokens.py --write"
     # ---- M3 同步层护栏 ------------------------------------------------
-    _ssync = (ROOT / "server/api/sync.py").read_text(encoding="utf-8")
+    # 协议实现在 garmin_cn/syncapi.py：App 内嵌的 SPA 用同一份（服务器在手机里）。
+    _ssync = (ROOT / "garmin_cn/syncapi.py").read_text(encoding="utf-8")
     assert "def pull(" in _ssync and "def push(" in _ssync, "同步协议缺 pull/push"
     assert "base_rev" in _ssync, "同步没做 OCC，冲突会被静默覆盖"
     assert "applied" in _ssync, "推送没做幂等，弱网重试会被判成冲突"
+    # 云端的 `server/api/sync.py` 只能是转发，不许再长出一份实现
+    _shim = (ROOT / "server/api/sync.py").read_text(encoding="utf-8")
+    assert "from garmin_cn import syncapi as _impl" in _shim, \
+        "server/api/sync.py 不是垫片了，会出现两份同步协议"
+    assert "def pull(" not in _shim, "垫片里又写了一遍 pull，改一处漏一处"
     # 客户端：只有 store/db.ts 能碰 indexedDB，页面只认 repo / engine
     _bad = []
     for _f in (ROOT / "web/src").rglob("*.ts*"):
@@ -8726,6 +8732,27 @@ def run() -> int:
     # 清理任务必须挂上分享过期，否则「90 天」只是一句承诺
     assert "clean_shares" in (ROOT / "deploy/cleanup.py").read_text(encoding="utf-8"), \
         "deploy/cleanup.py 没清理过期分享"
+
+    # ---- 内嵌 SPA（APK 里的新版界面）---------------------------------
+    _srv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert 'u.path == "/next"' in _srv, "App 本地服务没有 /next 路由"
+    assert "_SPA_RUNTIME" in _srv, \
+        "没给内嵌 SPA 注入运行时配置：底部导航会指向 /app/ai（云端才有）"
+    assert "def _native_api(" in _srv and "def _native_post(" in _srv, \
+        "App 没有实现 /api/v1/*，内嵌 SPA 会一片空白"
+    # 静态托管只能有一份：云端与 App 都走 garmin_cn/spaserve.py
+    _spa_srv = (ROOT / "server/spa.py").read_text(encoding="utf-8")
+    assert "spaserve.serve(" in _spa_srv and "def handle" in _spa_srv, \
+        "server/spa.py 没走共用实现，静态托管又变成两份"
+    # 构建产物必须随 Python 进 APK，否则 App 里点「新版界面」只有「还没构建」
+    for _f in ("android/sync_python.sh", "android/sync_python.bat"):
+        assert "spaweb" in (ROOT / _f).read_text(encoding="utf-8"), \
+            f"{_f} 没把前端产物同步进 APK"
+    # 原生接口不许自己算指标：算法只在 metrics / todayapi
+    _nat = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")
+    assert "import metrics" not in _nat and "metrics." not in _nat, \
+        "native.py 自己算了指标"
+    assert "syncapi" in _nat, "native.py 没复用共用同步协议"
 
     # 有构建产物时，index.html 必须指向 /next 下的 assets（base 写错会全 404）
     _idx = ROOT / "server/web/spa/index.html"

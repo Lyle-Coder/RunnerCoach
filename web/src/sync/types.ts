@@ -1,8 +1,10 @@
-/** `/api/v1/sync` 的线上契约（和服务端 `server/api/sync.py` 一一对应）。 */
+/** `/api/v1/sync` 的线上契约（和服务端 `garmin_cn/syncapi.py` 一一对应）。 */
 import type { ActRec, DayRec, NoteRec, PlanDayRec, PlanOverrideRec } from "../store/types";
 
 export interface SyncPull {
   ok: true;
+  /** App 内嵌时为 true：这次没有云端参与，数据就是本机那份。 */
+  native?: boolean;
   cursor: number;
   server_time: number;
   window: { from: string; to: string; days: number };

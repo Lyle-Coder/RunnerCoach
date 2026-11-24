@@ -1,17 +1,31 @@
 /** 底部 5 tab。和 App 一致：今日 / 教练 / 小组 / 历史 / 我的。
  *
- * 迁移期：今日、计划、小组、历史是 SPA 页；教练、我的仍是旧页面
- * （/app/ai、/app/me）。逐页搬过来时只改这里的 href，导航结构不动。
+ * 迁移期：今日、计划、历史是 SPA 页；教练、小组、我的还是旧页面。旧页面的
+ * 地址「装了 App」和「在浏览器里」不一样，所以带 `legacy` 的那几个走
+ * `legacyHref()`：App 注入 `/ai`、`/groups`、`/me`，浏览器用 `/app/ai`、`/w`。
+ *
+ * 小组在浏览器里是 SPA（M4 做的实时榜单），App 里暂时回旧页面——组数据要云端
+ * 那份共享状态，本机没有。等 M6 把旧小组页拆掉时一起解决。
  */
-const TABS = [
-  { key: "today", label: "今日", href: "/next", icon: "ic-today" },
-  { key: "coach", label: "教练", href: "/app/ai", icon: "ic-coach" },
-  { key: "group", label: "小组", href: "/next/group", icon: "ic-group" },
-  { key: "history", label: "历史", href: "/next/history", icon: "ic-history" },
-  { key: "me", label: "我的", href: "/app/me", icon: "ic-me" },
-] as const;
+import { legacyHref } from "../lib/native";
 
-export type TabKey = (typeof TABS)[number]["key"] | "plan";
+type Tab = {
+  key: string;
+  label: string;
+  href: string;
+  icon: string;
+  legacy?: "coach" | "group" | "me";
+};
+
+const TABS: Tab[] = [
+  { key: "today", label: "今日", href: "/next", icon: "ic-today" },
+  { key: "coach", label: "教练", href: "/app/ai", icon: "ic-coach", legacy: "coach" },
+  { key: "group", label: "小组", href: "/next/group", icon: "ic-group", legacy: "group" },
+  { key: "history", label: "历史", href: "/next/history", icon: "ic-history" },
+  { key: "me", label: "我的", href: "/app/me", icon: "ic-me", legacy: "me" },
+];
+
+export type TabKey = "today" | "coach" | "group" | "history" | "me" | "plan";
 
 export function Nav({ active }: { active: TabKey }) {
   return (
@@ -19,7 +33,7 @@ export function Nav({ active }: { active: TabKey }) {
       {TABS.map((t) => (
         <a
           key={t.key}
-          href={t.href}
+          href={t.legacy ? legacyHref(t.legacy, t.href) : t.href}
           className={t.key === active ? "on" : ""}
           aria-current={t.key === active ? "page" : undefined}
         >

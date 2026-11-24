@@ -171,6 +171,22 @@ def _plan_days_from_form(values: dict) -> list[dict]:
     return days
 
 
+# 注入给内嵌 SPA 的运行时配置。`legacy` 是底部导航里还没搬进 SPA 的几页：
+# 它们只存在于 App 的本地服务（云端是 `/app/ai`、`/w`、`/app/me`）。
+_SPA_RUNTIME = (
+    '<script>window.RC_NATIVE={"legacy":{'
+    '"coach":"/ai","group":"/groups","me":"/me"},'
+    '"api":"/api/v1"};</script>'
+)
+
+
+def _int(v, default: int = 0) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
 class _Handler(SimpleHTTPRequestHandler):
     server_version = "garmin-coach/0.1"
 
@@ -354,6 +370,12 @@ class _Handler(SimpleHTTPRequestHandler):
         token = getattr(self.server, "token", "")
         if token and not self._gate(u, token):
             return
+        # 新版界面（重构中的 SPA）与它要的只读/写入接口。都放在 gate 之后：
+        # 局域网带访问码访问时，这条通道受同一套保护。
+        if u.path == "/next" or u.path.startswith("/next/"):
+            return self._spa()
+        if u.path.startswith("/api/v1/"):
+            return self._native_api(u)
         # 五个 tab 的页面：同源、只读本地库，App 的 JS 桥照常挂在上面。
         # 放在 gate 之后，局域网带访问码的访问也受同一套保护。
         root = Path(self.directory)
@@ -1441,6 +1463,11 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         u = urlparse(self.path)
+        if u.path.startswith("/api/v1/"):
+            token = getattr(self.server, "token", "")
+            if token and not self._gate(u, token):
+                return
+            return self._native_post(u)
         if u.path == "/__route/note":
             # 批注带 base64 照片，body 远大于通用上限，这里自己读
             return self._route_note_post()
@@ -2322,6 +2349,81 @@ class _Handler(SimpleHTTPRequestHandler):
         self.send_response(303)
         self.send_header("Location", f"{back}?msg={quote(msg)}")
         self.end_headers()
+
+    # ---------------------------------------------------------------- 新版界面
+    def _spa(self) -> None:
+        """`/next`：内嵌的 SPA（构建产物随 Python 一起打进 APK）。
+
+        注入一小段运行时配置：同源页面没法自己知道「我被装进了 App」，
+        而底部导航里的教练 / 小组 / 我的仍是旧页面（M6 之前不搬）。
+        不注入的话那些 tab 会指向 `/app/ai` 这种只有云端才有的地址。
+        """
+        from . import spaserve
+
+        root = Path(__file__).resolve().parent / "spaweb"
+        if not (root / "index.html").is_file():
+            # 桌面调试（`cli.py serve`）没跑过 sync_python：退回仓库里那份构建
+            # 产物，免得非要打一次包才能看新版页面。APK 里走不到这一支。
+            alt = root.parent.parent / "server" / "web" / "spa"
+            if (alt / "index.html").is_file():
+                root = alt
+        spaserve.serve(self, root, inject=_SPA_RUNTIME)
+
+    def _native_api(self, u) -> None:
+        """`/api/v1/*`：内嵌 SPA 要的那几个接口，数据来自本机。"""
+        qs = parse_qs(u.query)
+        path = u.path.rstrip("/") or "/api/v1"
+
+        def one(key: str, default: str = "") -> str:
+            return (qs.get(key) or [default])[0]
+
+        try:
+            from . import native as N
+
+            if path == "/api/v1/today":
+                return self._json(N.today(one("date") or None))
+            if path == "/api/v1/sync":
+                return self._json(N.sync_pull(_int(one("cursor")),
+                                              _int(one("window"), 35)))
+            if path == "/api/v1/me":
+                # 本机没有账号体系：昵称用不上，但接口在，前端不会 404。
+                return self._json({"ok": True, "native": True,
+                                   "user": {"id": 0, "nickname": "本机",
+                                            "phone": ""}})
+            if path in ("/api/v1/groups", "/api/v1/live") \
+                    or path.startswith("/api/v1/group/"):
+                # 小组要云端那份共享状态。原生版底部导航指向旧页面 `/groups`，
+                # 这里如实回一句，而不是假装成功给个空榜单。
+                return self._json({"ok": False, "native": True,
+                                   "error": "原生版的小组在旧页面",
+                                   "hint": "/groups"}, 501)
+        except Exception as e:      # noqa: BLE001 - 接口坏了也要回 JSON，别断连
+            return self._json({"ok": False,
+                               "error": f"{type(e).__name__}: {e}"}, 503)
+        return self._json({"ok": False, "error": "not_found"}, 404)
+
+    def _native_post(self, u) -> None:
+        """写操作只有一条：`POST /api/v1/sync`（笔记 / 计划覆盖）。"""
+        path = u.path.rstrip("/")
+        if path != "/api/v1/sync":
+            return self._json({"ok": False, "error": "not_found"}, 404)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 1024 * 1024:
+                raise ValueError("请求体为空或过大")
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError("请求体必须是对象")
+        except (ValueError, OSError) as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
+        try:
+            from . import native as N
+
+            return self._json(N.sync_push(body.get("ops") or [],
+                                          _int(body.get("cursor"))))
+        except Exception as e:      # noqa: BLE001
+            return self._json({"ok": False,
+                               "error": f"{type(e).__name__}: {e}"}, 503)
 
     def _json(self, obj, code: int = 200) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")

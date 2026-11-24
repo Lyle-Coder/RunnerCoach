@@ -26,15 +26,27 @@ export function SyncBar() {
   }, [open, s.conflicts, s.dataRev]);
 
   const tone = !s.online ? "off" : s.conflicts ? "warn" : s.pending ? "busy" : "ok";
+  const at = s.lastAt ? new Date(s.lastAt).toTimeString().slice(0, 5) : "";
+  const local = s.mode === "native";
   const label = !s.online
-    ? "离线 · 改动先存在本机"
+    ? local
+      ? "离线 · 读的是本机数据"
+      : "离线 · 改动先存在本机"
     : s.syncing
-      ? "同步中…"
+      ? local
+        ? "读取中…"
+        : "同步中…"
       : s.pending
-        ? `${s.pending} 条待同步`
+        ? local
+          ? `${s.pending} 条待保存`
+          : `${s.pending} 条待同步`
         : s.lastAt
-          ? `已同步 ${new Date(s.lastAt).toTimeString().slice(0, 5)}`
-          : "还没有同步过";
+          ? local
+            ? `本机数据 · ${at}`
+            : `已同步 ${at}`
+          : local
+            ? "本机数据"
+            : "还没有同步过";
 
   return (
     <div className="syncbar" data-tone={tone}>
@@ -44,7 +56,7 @@ export function SyncBar() {
         {s.error ? <span className="serr">{s.error}</span> : null}
         {s.pending > 0 || s.error ? (
           <button className="slink" onClick={() => void syncNow()}>
-            立即同步
+            {local ? "重试" : "立即同步"}
           </button>
         ) : null}
         {s.conflicts > 0 ? (
