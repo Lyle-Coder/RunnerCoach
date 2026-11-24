@@ -13,6 +13,7 @@ import { Training } from "./pages/Training";
 import { Ai } from "./pages/Ai";
 import { Chat } from "./pages/Chat";
 import { Weight } from "./pages/Weight";
+import { Posture } from "./pages/Posture";
 import { Day } from "./pages/Day";
 import { PlanDay } from "./pages/PlanDay";
 import { BASE, installRouter, metaOf, usePath } from "./lib/router";
@@ -61,6 +62,7 @@ export function App() {
   else if (path === "/ai") page = <Ai />;
   else if (path === "/ai/chat") page = <Chat />;
   else if (path === "/ai/weight") page = <Weight />;
+  else if (path === "/posture") page = <Posture />;
 
   return (
     <>

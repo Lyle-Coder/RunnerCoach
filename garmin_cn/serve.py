@@ -494,6 +494,18 @@ class _Handler(SimpleHTTPRequestHandler):
             # 和 AI 页面同一条闸门：它会把照片发给模型服务商，只许本机打开
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "姿态评估只允许本机打开"}, 403)
+            # 已经搬进 SPA：旧路由 303 过去（书签、旧链接还指着 /posture）。
+            # 和 /me 一样留 `?legacy=1` 与「没有构建产物」两条退路——一个没跑
+            # `npm run build` 的包不该把这一页整个关掉。
+            want_legacy = (parse_qs(u.query).get("legacy") or [""])[0] == "1"
+            if (not want_legacy
+                    and (Path(_spa_root()) / "index.html").is_file()):
+                self.send_response(303)
+                self.send_header("Location", "/next/posture")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.close_connection = True
+                return
             from . import postureui
             return self._html(postureui.render())
         if u.path.startswith("/event-file/"):
@@ -2362,6 +2374,9 @@ class _Handler(SimpleHTTPRequestHandler):
                 out = N.me()
                 out["user"] = {"id": 0, "nickname": "本机", "phone": ""}
                 return self._json(out)
+            if path == "/api/v1/posture":
+                # 体态评估页首屏：动作表 + 已评 + 方案 + 趋势。只读本地，秒回。
+                return self._json(N.posture_home())
             if path == "/api/v1/ai":
                 # 教练页首屏：只读本地（开关 / 快捷食物 / 今日饮食）。秒回。
                 return self._json(N.ai_home())
@@ -2412,13 +2427,17 @@ class _Handler(SimpleHTTPRequestHandler):
         path = u.path.rstrip("/")
         training = path.startswith("/api/v1/training/")
         ai = path.startswith("/api/v1/ai/")
-        if not (training or ai) and path not in (
+        posture = path.startswith("/api/v1/posture/")
+        if not (training or ai or posture) and path not in (
                 "/api/v1/sync", "/api/v1/plan/check", "/api/v1/sports",
                 "/api/v1/files/delete"):
             return self._json({"ok": False, "error": "not_found"}, 404)
+        # 判读要带一张照片（base64）：上限单独放宽。客户端会先压到 1280px，
+        # 这里留 12 MB 是给「压缩失败、原图直传」留的余量，不是鼓励原图。
+        cap = 12 * 1024 * 1024 if posture else 1024 * 1024
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            if not 0 < n <= 1024 * 1024:
+            if not 0 < n <= cap:
                 raise ValueError("请求体为空或过大")
             body = json.loads(self.rfile.read(n).decode("utf-8"))
             if not isinstance(body, dict):
@@ -2442,6 +2461,19 @@ class _Handler(SimpleHTTPRequestHandler):
                     out = N.ai_chat_clear()
                 else:
                     out = N.ai_action(act, body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if posture:
+                # 照片会发给用户自己配的模型服务商：和 AI 页同一条闸门，只许本机。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "体态判读只允许在本机操作"}, 403)
+                act = path.rsplit("/", 1)[-1]
+                if act == "assess":
+                    out = N.posture_assess(body)
+                elif act == "clear":
+                    out = N.posture_clear()
+                else:
+                    out = {"ok": False, "error": f"不支持的操作：{act}"}
                 return self._json(out, 200 if out.get("ok") else 400)
             if training:
                 # 导入会拿本机的高驰凭据往用户账号里写课程，和 AI 页同一条闸门：

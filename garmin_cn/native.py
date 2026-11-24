@@ -333,6 +333,111 @@ def ai_action(action: str, payload: dict) -> dict:
     return {"ok": True, "data": j}
 
 
+def posture_home() -> dict:
+    """体态评估页：动作清单 + 当前这一轮的判读 + 方案 + 趋势 + 历史。
+
+    只读本地（动作表是常量，判读记录在 `posture.json`），毫秒级。判读本身
+    是另一个接口——一次要等模型几秒，混在这里会让整页跟着转圈。
+    """
+    from . import llm
+    from . import posture as P
+    from . import posturestore as PS
+
+    try:
+        _cfg = llm.public_config() or {}
+    except Exception:      # noqa: BLE001 - 配置坏了也要能打开这页
+        _cfg = {}
+    cur = PS.current()
+    hist = PS.load()["history"][:12]
+    rows = []
+    for r in cur:
+        txt, lvl = P.brief(r)
+        rows.append({**{k: r.get(k) for k in
+                        ("move", "name", "checks", "shot_quality", "coverage",
+                         "observed", "note", "via")},
+                     "brief": {"text": txt, "level": lvl}})
+    return {
+        "ok": True,
+        "moves": P.moves_payload(),
+        "groups": list(P.GROUPS),
+        "current": rows,
+        "plan": P.plan(cur),
+        "trend": P.trend(PS.load()["history"]),
+        "history": [{"at": h.get("at") or "", "move": h.get("move") or "",
+                     "name": h.get("name") or "",
+                     "brief": {"text": P.brief(h.get("result") or {})[0],
+                               "level": P.brief(h.get("result") or {})[1]}}
+                    for h in hist],
+        "enabled": bool(llm.is_enabled()),
+        "configured": bool(_cfg.get("configured")),
+        "model": str(_cfg.get("model") or ""),
+        "today": dt.date.today().isoformat(),
+        # 顺手给一份「评估说明」，页面不用自己编
+        "note": "一张照片只评一个动作、一个角度。照片只用于这一次判读，不存本机。",
+    }
+
+
+def posture_assess(payload: dict) -> dict:
+    """一张照片 + 一个动作 → 判读，并把结果记进本机历史。
+
+    两层返回：外层 `ok` 是这次请求跑通没有，内层 `data` 是判读结果。
+    `posture.assess` 失败时带的是人话（哪一步没成、可以怎么办），
+    原样给页面显示，别在这里包一层「评估失败」。
+    """
+    import base64
+
+    from . import llm
+    from . import posture as P
+    from . import posturestore as PS
+
+    body = payload or {}
+    move = str(body.get("move") or "").strip()
+    if move not in P.MOVES:
+        return {"ok": False, "error": "未知动作"}
+    raw = body.get("image") or ""
+    if isinstance(raw, str) and raw.startswith("data:"):
+        head, _, raw = raw.partition(",")          # 页面偶尔会直接丢 dataURL 过来
+        if "base64" not in head:
+            raw = ""
+    try:
+        blob = base64.b64decode(raw, validate=True) if raw else b""
+    except Exception:                              # noqa: BLE001
+        return {"ok": False, "error": "照片不是有效的 base64"}
+    # 6 MB：1280px 的 JPEG 通常 200–400 KB，超过这个数说明客户端没压缩，
+    # 再往上发只会让上游超时——不如直接说清楚。
+    if not blob:
+        return {"ok": False, "error": "没收到照片"}
+    if len(blob) > 6 * 1024 * 1024:
+        return {"ok": False, "error": "照片太大了（超过 6 MB），换一张或先裁剪"}
+    mime = str(body.get("mime") or "image/jpeg").split(";")[0].strip()
+    if not mime.startswith("image/"):
+        mime = "image/jpeg"
+    try:
+        res = P.assess(raw, move, str(body.get("note") or ""), mime)
+    except llm.LLMError as e:
+        d = e.as_dict()
+        d["error"] = (d.get("error") or "模型调用失败") + \
+            "。确认这个模型支持图片输入（deepseek-v4.1-flash / mimo-v2.5 / kimi-k3）"
+        return {"ok": False, **d}
+    except ValueError as e:
+        return {"ok": False, "kind": "data", "error": str(e)}
+    try:
+        PS.save_result(move, res)
+    except Exception:                              # noqa: BLE001
+        pass                                       # 存历史失败不该让判读白跑
+    txt, lvl = P.brief(res)
+    return {"ok": True, "data": {"result": res,
+                                 "brief": {"text": txt, "level": lvl}}}
+
+
+def posture_clear() -> dict:
+    """清空本机的判读记录（照片本来就没存）。"""
+    from . import posturestore as PS
+
+    PS.clear()
+    return {"ok": True}
+
+
 def training() -> dict:
     """高驰课表导入：授权状态 + 最近的导入记录。
 

@@ -8068,6 +8068,11 @@ def run() -> int:
         for cid, c in _PO.CHECKS.items():
             assert c["weak"] in _PO.WEAK, f"观察点 {cid} 指向未知弱项 {c['weak']}"
         for wid, w in _PO.WEAK.items():
+            if w.get("outside_pool"):
+                # 活动度类（胸椎伸展）不进力量课表：POWER 只放能被手表按组计数
+                # 的力量动作。它们仍然要出现在方案里，只是不和课表对齐。
+                assert w["moves"], f"弱项 {wid} 一个动作都没有"
+                continue
             assert any(n in pool for n, *_ in w["moves"]), \
                 f"弱项 {wid} 的动作全都不在课表动作池里（会和课表打架）"
 
@@ -8895,6 +8900,54 @@ def run() -> int:
     assert 'path.startswith("/api/v1/ai")' in (
         ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
         "云端没有明确回 501 的 /api/v1/ai"
+
+    # ---- 体态评估（M6）：判据只有一份，判读不许硬要 JSON ------------------
+    _po = (ROOT / "garmin_cn/posture.py").read_text(encoding="utf-8")
+    _mvs = _po[_po.index("MOVES: dict"):_po.index("GROUPS = [")]
+    assert _mvs.count('"name":') >= 10, \
+        "可评估动作少于 10 个（这一页的价值靠覆盖面，不是靠三个动作）"
+    assert "GROUPS = [" in _po and _po.count('"group": "') >= 10, \
+        "动作没分组（页面会变成一张长列表）"
+    # 每个观察点必须有三档判据：只有 see 的话模型只能自己发挥
+    assert _po.count('"levels": {"ok"') >= 15, \
+        "观察点缺三档判据（模型会忽轻忽重）"
+    assert "def _parse_lines(" in _po and "def moves_payload(" in _po, \
+        "posture 缺文本兜底 / 动作表导出"
+    # 提示词里必须有「示例」与「看不清一律 unclear」——这两句是判读稳定性的锚
+    assert "## 示例" in _po and "看不清一律 unclear" in _po, \
+        "系统提示缺示例或「看不清不许猜」"
+    assert "via" in _po and "attempts" in _po, \
+        "判读没记录是哪一层成功的（出问题时无从下手）"
+    assert "def brief(" in _po, "posture 缺 brief（摘要文案会有第二份）"
+    _pu = (ROOT / "garmin_cn/postureui.py").read_text(encoding="utf-8")
+    assert "return P.brief(r)" in _pu, \
+        "旧体态页没复用 posture.brief（同一张照片会说两种话）"
+
+    _pg = (ROOT / "web/src/pages/Posture.tsx").read_text(encoding="utf-8")
+    assert "fetchPosture(" in _pg and "assessPosture(" in _pg, \
+        "体态页没走 api/posture"
+    # 观察点的中文名与判据由服务端下发，页面抄一份就会漂
+    assert "膝内扣" not in _pg, "体态页抄了观察点名字（应该在 posture.CHECKS）"
+    # 先压缩再上传：原图 base64 动辄 8–10 MB，上游经常直接超时
+    assert _pg.index("compress(") < _pg.index("assessPosture("), \
+        "体态页没先压缩就上传（大图容易超时）"
+    assert "AiError" in _pg, "体态页没复用共用的失败提示"
+    assert "window.confirm(" not in _pg, "体态页用了 window.confirm（WebView 里没反应）"
+    _art = (ROOT / "web/src/components/PostureArt.tsx").read_text(encoding="utf-8")
+    for _g in ("lower", "ankle", "core", "upper", "posterior"):
+        assert _g in _art, f"示例图缺分组 {_g}"
+    assert '"coverage"' not in _pg and "coverage" in _pg, \
+        "体态页自己在算覆盖率（服务端已经给了 coverage）"
+    assert '"/next/posture"' in (ROOT / "web/src/pages/Ai.tsx").read_text(
+        encoding="utf-8"), "教练页的「力量」入口还指着旧 /posture"
+    _sv3 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "/api/v1/posture" in _sv3, "App 本地服务没有体态接口"
+    assert "体态判读只允许在本机操作" in _sv3, \
+        "体态判读没做本机限制（照片会发给模型服务商）"
+    assert '"/next/posture"' in _sv3, "旧 /posture 没 303 到 SPA（书签会落到旧页）"
+    assert 'path.startswith("/api/v1/posture")' in (
+        ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
+        "云端没有明确回 501 的 /api/v1/posture"
     # ---- 对话页（M6）：历史在服务端，确认不走 window.confirm -----------
     _ch = (ROOT / "web/src/pages/Chat.tsx").read_text(encoding="utf-8")
     assert "fetchChat(" in _ch and "sendChat(" in _ch, "对话页没走 api/ai"

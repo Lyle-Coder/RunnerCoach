@@ -427,6 +427,99 @@ def main() -> int:
     else:
         check("没有记录时给的是人话", bool(js.get("error")), str(js)[:160])
 
+    print("\n14. 体态评估（动作表 / 判读入口 / 判读的文本兜底）")
+    st, js, _, _ = req("GET", "/api/v1/posture")
+    moves = js.get("moves") or []
+    groups = js.get("groups") or []
+    check("体态页 200", st == 200 and js.get("ok") is True, str(js)[:160])
+    check("动作 ≥ 10 个且都分了组",
+          len(moves) >= 10 and all(m.get("group") for m in moves), str(len(moves)))
+    check("分组 ≥ 4 且都有中文名",
+          len(groups) >= 4 and all(g.get("label") for g in groups),
+          str(groups)[:120])
+    # 每个观察点都要有三档判据：这是「识别忽轻忽重」的直接对策
+    bad_lv = [c.get("id") for m in moves for c in (m.get("checks") or [])
+              if set((c.get("levels") or {})) != {"ok", "mild", "clear"}]
+    check("每个观察点都有 ok/mild/clear 三档判据", not bad_lv, str(bad_lv)[:160])
+    check("动作卡片带一句话要点（不是三段说明）",
+          all(m.get("brief") and len(m["brief"]) <= 40 for m in moves),
+          str([m.get("brief") for m in moves][:2]))
+    check("返回已评 / 方案 / 趋势 / 历史",
+          all(k in js for k in ("current", "plan", "trend", "history")),
+          str(list(js))[:160])
+
+    t0 = time.time()
+    req("GET", "/api/v1/posture")
+    check("首屏是本地速度（<1.5s）", time.time() - t0 < 1.5, f"{time.time() - t0:.2f}s")
+
+    st, jb, _ = post("/api/v1/posture/assess", {"move": "nope", "image": ""})
+    check("未知动作 400", st == 400 and "未知动作" in str(jb.get("error")),
+          f"{st} {str(jb)[:120]}")
+    st, jb2, _ = post("/api/v1/posture/assess", {"move": "plank", "image": ""})
+    check("没照片 400", st == 400 and "没收到照片" in str(jb2.get("error")),
+          str(jb2)[:120])
+    st, jb3, _ = post("/api/v1/posture/assess",
+                      {"move": "plank", "image": "这不是 base64"})
+    check("坏 base64 被拒（不会拿它去调模型）",
+          st == 400 and "base64" in str(jb3.get("error")), str(jb3)[:120])
+    st, jb4, _ = post("/api/v1/posture/nonsense", {})
+    check("未知操作 400", st == 400 and "不支持" in str(jb4.get("error")),
+          str(jb4)[:120])
+
+    # 纯函数：文本兜底与状态折算（这次「老是没结果」的核心对策）
+    from garmin_cn import posture as _P
+
+    raw = _P._parse_lines("我的判断：\nknee_valgus: clear 膝盖越过内侧\n"
+                          "heel_lift = mild\n其他看不出", "ohs_front")
+    norm = _P.normalize(raw or {}, "ohs_front")
+    check("文本兜底能抠出观察点",
+          norm["checks"]["knee_valgus"]["state"] == "clear"
+          and norm["checks"]["heel_lift"]["state"] == "mild",
+          str(norm["checks"])[:160])
+    check("抠不出来时不冒充结果", _P._parse_lines("照片太黑了", "ohs_front") is None)
+    cnlab = _P._parse_lines("膝内扣：明显，足弓塌陷轻度", "ohs_front")
+    check("中文标签也能抠（模型常这么答）",
+          (cnlab or {}).get("checks", {}).get("knee_valgus", {}).get("state") == "明显",
+          str(cnlab)[:160])
+    check("coverage 只数真判出来的",
+          norm["coverage"] == "2/4", norm["coverage"])
+    cn = _P.normalize({"checks": {"knee_valgus": {"state": "明显"}}}, "ohs_front")
+    check("中文状态被折算成 clear", cn["checks"]["knee_valgus"]["state"] == "clear",
+          str(cn["checks"])[:120])
+    junk = _P.normalize({"checks": {"fake_one": {"state": "ok"}}}, "ohs_front")
+    check("模型编出来的观察点被丢掉并记账",
+          junk["extra_ignored"] == ["fake_one"], str(junk["extra_ignored"]))
+
+    print("\n15. 体态记录：清空只删本机文件（临时目录）")
+    tmp3 = Path(tempfile.mkdtemp(prefix="rc-posture-"))
+    env3 = os.environ.copy()
+    env3["GARMIN_HOME"] = str(tmp3)
+    env3["PYTHONPATH"] = str(ROOT)
+    code3 = (
+        "import json;"
+        "from garmin_cn import posturestore as PS, native as N;"
+        "PS.save_result('plank', {'move':'plank','name':'平板支撑 · 侧面',"
+        "'checks':{'hip_sag':{'state':'mild','evidence':'髋略沉'}},"
+        "'shot_quality':'good','coverage':'1/3'});"
+        "a=N.posture_home();"
+        "b=N.posture_clear();"
+        "c=PS.current();"
+        "print(json.dumps({'n':len(a['current']),'brief':a['current'][0]['brief'],"
+        "'b':b,'after':len(c)},ensure_ascii=False))"
+    )
+    r = subprocess.run([sys.executable, "-c", code3], env=env3, cwd=str(ROOT),
+                       capture_output=True, text=True, timeout=60)
+    try:
+        got = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got = {}
+    check("存一条之后首页能读到（带结论文案）",
+          got.get("n") == 1 and (got.get("brief") or {}).get("text"),
+          str(got)[:200])
+    check("清空后记录真的没了",
+          (got.get("b") or {}).get("ok") is True and got.get("after") == 0,
+          str(got)[:160])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

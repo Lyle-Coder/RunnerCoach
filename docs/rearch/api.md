@@ -108,6 +108,49 @@
 「轻松跑」，`detail`（比如 10×400m）也一起没了。`server/test_sync.py` 第 11 节
 守着这条往返。
 
+### `GET /api/v1/posture`、`POST /api/v1/posture/{assess,clear}`
+
+```json
+// GET 200 —— 只读本地（动作表是常量，判读记录在 posture.json）
+{"ok": true, "moves": [{"id": "ohs_front", "name": "过头深蹲 · 正面",
+  "group": "lower", "brief": "蹲到大腿水平，看膝盖有没有往里塌",
+  "how": "…", "shot": "…",
+  "checks": [{"id": "knee_valgus", "label": "膝内扣", "see": "…",
+              "levels": {"ok": "膝盖在脚尖外侧或正上方",
+                         "mild": "膝盖略向内，但仍在脚尖以内",
+                         "clear": "膝盖明显越过脚的内侧边"}}]}],
+ "groups": [{"id": "lower", "label": "下肢对齐"}],
+ "current": [{"move": "ohs_front", "checks": {"knee_valgus": {"state": "clear",
+   "evidence": "…"}}, "coverage": "3/4", "brief": {"text": "膝内扣明显", "level": "clear"}}],
+ "plan": {"weak": [], "moves": [], "weeks": [], "unclear": 1, "empty": false},
+ "trend": [], "history": [], "enabled": true, "configured": false}
+
+// POST assess {"move": "plank", "image": "<base64>", "mime": "image/jpeg"}
+// 200 {"ok": true, "data": {"result": {…}, "brief": {"text": "…", "level": "mild"}}}
+// 400 {"ok": false, "error": "照片太大了（超过 6 MB），换一张或先裁剪"}
+```
+
+**判读为什么要三层降级**（`posture.assess`）：一次请求里模型要「看图 + 组织
+JSON」，上游偶发只回半截或干脆回一段中文说明。第一版硬要 JSON，于是失败率很高，
+用户看到的是「没有结果」或者「全是看不清」。现在：
+
+1. `json_mode` + 完整判据 → 拿 JSON；
+2. 同提示、不带 `json_mode` → 有的服务在多模态 + json_object 一起用时会回空；
+3. 最短信提示，只要 `id=状态` 一行一项 → `_parse_lines` 抠。
+
+任何一层拿到至少一项非 unclear 就返回，`via` 记着是哪一层成功的。三层都失败才
+报错，错误里写清楚「换图 / 换模型 / 稍后再试」。
+
+**判据只有一份**：`posture.CHECKS[..]["levels"]`（ok/mild/clear 三句话）既进提示
+词，也会随接口下发。`brief()`（一句话结论 + 色档）也是只有一份——旧页、历史、
+SPA 三处共用。
+
+**照片在客户端压到 1280px**（`web/src/api/posture.compress`，canvas → JPEG 0.82）：
+原图 base64 接近 10 MB，上游经常直接超时。服务端上限 6 MB，超过就明确说，不硬发。
+
+**只在本机**：照片会发给用户自己配的模型服务商，结果存在那台手机的本机文件里。
+云端 501 并指向「App 里打开 教练 → 力量」。
+
 ### `GET /api/v1/ai`、`POST /api/v1/ai/{advice,activity,meal}`
 
 ```json

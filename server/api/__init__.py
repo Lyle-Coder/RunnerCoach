@@ -255,6 +255,13 @@ def handle(handler) -> None:
         except Exception:      # noqa: BLE001 - 没有就是空样式，不是错误
             return _json(handler, {"ok": True, "version": "", "css": ""})
 
+    if path.startswith("/api/v1/posture"):
+        # 体态判读要把照片发给用户自己配的模型、结果存在那台手机的本机文件里，
+        # 云端两样都没有。说清楚，并指向能在哪儿做。
+        return _json(handler, {"ok": False, "native": True,
+                               "error": "体态评估只在那台手机上",
+                               "hint": "在 App 里打开「教练 → 力量」"}, 501)
+
     if path.startswith("/api/v1/ai"):
         # 云端用户用的是旧版 /app/ai（带平台额度、短信登录那套）。新版教练页只在
         # App 里——这里说清楚，而不是回一个空建议让人以为模型坏了。

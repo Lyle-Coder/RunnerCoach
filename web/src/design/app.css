@@ -2103,3 +2103,249 @@ a {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------------- 体态评估（/next/posture） ---------------- */
+/* 分组：5 个一屏放得下，横向滚动只在极窄屏出现 */
+.gsel {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  margin: 0 calc(var(--sp-4) * -1) 4px;
+  padding-left: var(--sp-4);
+  padding-right: var(--sp-4);
+  scrollbar-width: none;
+}
+.gsel::-webkit-scrollbar {
+  display: none;
+}
+.gsel button {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-cap);
+  white-space: nowrap;
+}
+.gsel button.on {
+  background: var(--brand-soft);
+  border-color: var(--line-brand);
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+.gsel button i {
+  font-style: normal;
+  font-size: 10px;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+.mvlist {
+  margin-top: 2px;
+}
+/* 展开的那一条给个浅底，让「现在在弄哪个」有个位置感 */
+.mv.on {
+  background: rgba(255, 255, 255, 0.03);
+  margin: 0 calc(var(--sp-4) * -1);
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-2);
+}
+.mvbody {
+  padding: 4px 0 14px;
+}
+.mline {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.mline > b {
+  flex: none;
+  width: 46px;
+  color: var(--ink-3);
+  font-weight: 500;
+  font-size: var(--fs-micro);
+  padding-top: 2px;
+}
+/* 示例图：左边画、右边一句话。图上不写字，说明放旁边 */
+.partwrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.partwrap .part {
+  flex: none;
+  width: 108px;
+  height: 78px;
+}
+.partwrap > span {
+  font-size: var(--fs-micro);
+  line-height: 1.6;
+  color: var(--ink-3);
+}
+.mini {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.mini > summary {
+  cursor: pointer;
+  font-size: var(--fs-cap);
+  color: var(--ink-3);
+  list-style: none;
+}
+.mini > summary::-webkit-details-marker {
+  display: none;
+}
+.mini > summary::before {
+  content: "＋ ";
+  color: var(--brand-ink);
+}
+.mini[open] > summary::before {
+  content: "− ";
+}
+/* 观察点清单：左名字，右状态，依据换行在下面 */
+.chklist {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.chklist li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--line);
+}
+.chklist li:last-child {
+  border-bottom: 0;
+}
+.chklist b {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  color: var(--ink);
+}
+.chklist span,
+.chklist .rep {
+  font-size: var(--fs-cap);
+  color: var(--ink-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.chklist em {
+  grid-column: 1 / -1;
+  font-style: normal;
+  font-size: var(--fs-micro);
+  line-height: 1.55;
+  color: var(--ink-3);
+}
+.chklist.solid li {
+  border-bottom: 1px solid var(--line);
+}
+.chklist em.lv,
+.lv {
+  white-space: nowrap;
+}
+.lv-ok {
+  color: var(--ok);
+}
+.lv-mild {
+  color: var(--warn);
+}
+.lv-clear {
+  color: var(--bad);
+}
+.lv-unclear {
+  color: var(--ink-3);
+}
+.lv-none {
+  color: var(--ink-3);
+}
+/* 一条判读：标题 + 结论一行，点开看依据 */
+.rcitem {
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+}
+.rcitem:last-of-type {
+  border-bottom: 0;
+}
+.rcitem > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  cursor: pointer;
+  list-style: none;
+}
+.rcitem > summary::-webkit-details-marker {
+  display: none;
+}
+.rcitem b {
+  font-size: var(--fs-lead);
+  font-weight: 600;
+}
+.rcitem summary > span {
+  font-size: var(--fs-cap);
+  text-align: right;
+}
+.rcitem summary > em {
+  grid-column: 1 / -1;
+  font-style: normal;
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+/* 趋势行：名字 + 折线 + 结论 */
+.trrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+.trrow:last-of-type {
+  border-bottom: 0;
+}
+.trrow > span {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-cap);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trrow em {
+  font-style: normal;
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+}
+/* 折叠卡：summary 就是标题，点开才占地方 */
+.card.fold {
+  padding: var(--sp-3) var(--sp-4);
+}
+.card.fold > summary {
+  cursor: pointer;
+  font-size: var(--fs-cap);
+  color: var(--ink-2);
+  list-style: none;
+}
+.card.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.card.fold > summary::after {
+  content: " ›";
+  color: var(--ink-3);
+}
+.card.fold[open] > summary {
+  margin-bottom: 6px;
+  color: var(--ink);
+}

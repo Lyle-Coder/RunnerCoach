@@ -90,6 +90,9 @@ export function metaOf(path: string): RouteMeta {
       return { tab: "group", title: "小组" };
     case "/me":
       return { tab: "me", title: "我的" };
+    case "/posture":
+      // 旧页是从「教练 → 力量」整页跳过去的；这里保持同一条来路
+      return { tab: "coach", title: "体态评估", parent: { href: `${BASE}/ai`, label: "教练" } };
     case "/ai/weight":
       return { tab: "coach", title: "体重", parent: { href: `${BASE}/ai`, label: "教练" } };
     case "/ai/chat":
