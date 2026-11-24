@@ -186,6 +186,93 @@ def sync_push(ops: list, cursor: int = 0) -> dict:
     return out
 
 
+def ai_home() -> dict:
+    """教练页首屏：**全部本地、秒回**。
+
+    刻意只放「不花钱也不联网」的东西：AI 开关、模型名、快捷食物、今日饮食合计。
+    今日建议是一次会等几秒的模型调用，它单独一条接口——页面把饮食放在它前面，
+    用户想记一口吃的不用等建议回来（这正是旧页最别扭的地方：整页骨架屏，连
+    「今天吃了什么」都跟着一起转圈）。
+    """
+    from . import appapi as A
+    from . import llm
+    from . import nutrition as N
+
+    try:
+        cfg = llm.public_config()
+    except Exception:      # noqa: BLE001 - 配置坏了也要能打开这页
+        cfg = {}
+    try:
+        enabled = bool(llm.is_enabled())
+    except Exception:      # noqa: BLE001
+        enabled = False
+    try:
+        simple = bool(A.simple_mode())
+    except Exception:      # noqa: BLE001
+        simple = False
+    meal = {}
+    try:
+        meal = A.meal_today()
+    except Exception as e:      # noqa: BLE001
+        meal = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    return {"ok": True,
+            "enabled": enabled,
+            "configured": bool(cfg.get("configured")),
+            "model": str(cfg.get("model") or ""),
+            "host": str(cfg.get("base_url") or "").split("//")[-1].split("/")[0],
+            "simple": simple,
+            "today": dt.date.today().isoformat(),
+            "meal": meal,
+            "quick": N.quick_foods()}
+
+
+def ai_meal_add(payload: dict) -> dict:
+    """手记一条饮食。**不调模型**：名称 + 热量在手，就直接落盘。
+
+    旧流程只有「拍照 / 描述」，两者都要过一遍 AI；想快就得等。这里把「已知热量
+    的一条」做成同步写，AI 留给真正需要估算的场合。
+    """
+    from . import appapi as A
+
+    body = payload or {}
+    name = str(body.get("name") or "").strip()[:30]
+    if not name:
+        return {"ok": False, "error": "先写吃了什么"}
+    try:
+        kcal = float(body.get("kcal") or 0)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "热量要填数字"}
+    if not 0 < kcal <= 3000:
+        return {"ok": False, "error": "热量看起来不对（1–3000 kcal）"}
+    protein = body.get("protein_g")
+    try:
+        protein = float(protein) if protein not in (None, "") else 0
+    except (TypeError, ValueError):
+        protein = 0
+    out = A.meal_add([{"name": name, "kcal": kcal, "protein_g": protein}],
+                     str(body.get("date") or ""))
+    if not out.get("ok"):
+        return out
+    return {"ok": True, "meal": A.meal_today(str(body.get("date") or ""))}
+
+
+def ai_action(action: str, payload: dict) -> dict:
+    """会花钱/联网的那几个：今日建议、训练解读。"""
+    from . import aiapi
+
+    body = payload or {}
+    if action == "advice":
+        j = aiapi.dispatch("daily", {"force": bool(body.get("force"))})
+    elif action == "activity":
+        j = aiapi.dispatch("activity", {"id": str(body.get("id") or "")})
+    else:
+        return {"ok": False, "error": f"不支持的操作：{action}"}
+    # 两层返回（和训练导入同一个理由）：`aiapi` 的 ok:false 里带着 kind（off /
+    # config / rate / net…），页面据此给「去打开」还是「重试」。混在外层的话
+    # `api/client` 直接抛，kind 就丢了，所有失败只能显示一句话。
+    return {"ok": True, "data": j}
+
+
 def training() -> dict:
     """高驰课表导入：授权状态 + 最近的导入记录。
 

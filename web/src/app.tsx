@@ -10,6 +10,7 @@ import { Sports } from "./pages/Sports";
 import { Files } from "./pages/Files";
 import { Privacy } from "./pages/Privacy";
 import { Training } from "./pages/Training";
+import { Ai } from "./pages/Ai";
 import { Day } from "./pages/Day";
 import { PlanDay } from "./pages/PlanDay";
 import { BASE, installRouter, metaOf, usePath } from "./lib/router";
@@ -55,6 +56,7 @@ export function App() {
   else if (path === "/files") page = <Files />;
   else if (path === "/privacy") page = <Privacy />;
   else if (path === "/training") page = <Training />;
+  else if (path === "/ai") page = <Ai />;
 
   return (
     <>

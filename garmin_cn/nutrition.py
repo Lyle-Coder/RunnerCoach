@@ -88,6 +88,26 @@ def load_meals() -> dict:
         return {}
 
 
+# 「一键记」的常见份量。数值是常见中位数：目的是把记录变成**一次点击**，
+# 不是当营养数据库用。要更准就走拍照识别或手填。
+# 放在这里而不是页面里，是为了以后调整份量不用重新发前端包。
+QUICK = (
+    ("米饭 一碗", 230, 4.3),
+    ("鸡蛋 一个", 78, 6.3),
+    ("牛奶 250ml", 135, 8.0),
+    ("全麦面包 两片", 160, 6.0),
+    ("鸡胸肉 100g", 165, 31.0),
+    ("香蕉 一根", 105, 1.3),
+    ("酸奶 一盒", 110, 5.0),
+    ("蛋白粉 一勺", 120, 24.0),
+)
+
+
+def quick_foods() -> list[dict]:
+    """快捷记录的候选（页面直接渲染成一行按钮）。"""
+    return [{"name": n, "kcal": k, "protein_g": p} for n, k, p in QUICK]
+
+
 def add_meal(date: str, name: str, kcal: float, protein_g: float | None = None,
              carb_g: float | None = None, fat_g: float | None = None,
              clock: str | None = None) -> dict:

@@ -108,6 +108,35 @@
 「轻松跑」，`detail`（比如 10×400m）也一起没了。`server/test_sync.py` 第 11 节
 守着这条往返。
 
+### `GET /api/v1/ai`、`POST /api/v1/ai/{advice,activity,meal}`
+
+```json
+// GET 200 —— 只读本地，毫秒级
+{"ok": true, "enabled": true, "configured": false, "model": "deepseek-chat",
+ "host": "api.deepseek.com", "simple": false, "today": "2026-11-24",
+ "meal": {"ok": true, "has": false, "kcal": 0, "protein_g": 0, "items": []},
+ "quick": [{"name": "米饭 一碗", "kcal": 230, "protein_g": 4.3}]}
+
+// POST meal {"name": "两个鸡蛋", "kcal": 156} → 200 {"ok": true, "meal": {…}}
+// POST advice {"force": false} → 200 {"ok": true, "data": {<aicoach 原样>}}
+```
+
+| 动作 | 干什么 | 会不会等模型 |
+|---|---|---|
+| `meal` | 手记一条（名称 + 热量已知） | **不会**，直接落盘 |
+| `advice` | 今日建议 | 会（几秒，有缓存） |
+| `activity` | 最近一次训练解读 | 会 |
+
+这一页的重排就是为了把「等」关在自己那一块：旧 `/ai` 是整页骨架屏，先 await 建议
+才拼 DOM，连「今天吃了什么」都在里面。现在首屏先到本地数据（开关/快捷食物/今日
+合计），建议单独一条接口、单独一块 skeleton、单独的重试。
+
+`advice` / `activity` 也是**两层返回**（外层 ok＝请求跑通，内层 data＝模型结果，
+带 `kind`：off/config/auth/quota/rate/net/data/upstream…）——失败要能分「去设置」
+还是「重试」。
+
+快捷食物在 `nutrition.QUICK`（常见份量的粗略中位数），页面不抄热量。
+
 ### `GET /api/v1/training`、`POST /api/v1/training/{action}`
 
 ```json

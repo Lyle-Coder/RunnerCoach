@@ -255,6 +255,13 @@ def handle(handler) -> None:
         except Exception:      # noqa: BLE001 - 没有就是空样式，不是错误
             return _json(handler, {"ok": True, "version": "", "css": ""})
 
+    if path.startswith("/api/v1/ai"):
+        # 云端用户用的是旧版 /app/ai（带平台额度、短信登录那套）。新版教练页只在
+        # App 里——这里说清楚，而不是回一个空建议让人以为模型坏了。
+        return _json(handler, {"ok": False, "native": True,
+                               "error": "新版教练页只在那台手机上",
+                               "hint": "/app/ai"}, 501)
+
     if path.startswith("/api/v1/training"):
         # 高驰课表导入要用本机存的高驰凭据往用户账号里写课程，云端没有这份凭据。
         return _json(handler, {"ok": False, "native": True,

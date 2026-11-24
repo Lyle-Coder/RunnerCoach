@@ -18,6 +18,7 @@ from __future__ import annotations
 import http.client
 import json
 import sys
+import time
 from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -326,6 +327,64 @@ def main() -> int:
     st, js5, _ = post("/api/v1/training/nonsense", {})
     check("不支持的训练操作 400", st == 400 and "不支持" in str(js5.get("error")),
           str(js5)[:160])
+
+    print("\n10. 教练页（本地秒回的部分）")
+    st, js, _, _ = req("GET", "/api/v1/ai")
+    check("教练页状态 200", st == 200 and js.get("ok") is True, str(js)[:160])
+    check("带了开关、模型名与快捷食物",
+          isinstance(js.get("enabled"), bool) and "model" in js
+          and len(js.get("quick") or []) >= 4, str(js)[:200])
+    check("快捷食物是「名字 + 热量」",
+          all({"name", "kcal"} <= set(q) for q in js.get("quick") or []),
+          str((js.get("quick") or [{}])[0])[:120])
+    check("带上了今日饮食合计", "meal" in js and "kcal" in (js.get("meal") or {}),
+          str(js.get("meal"))[:160])
+
+    # 这条接口绝不能被模型拖慢：它只读本地
+    t0 = time.time()
+    req("GET", "/api/v1/ai")
+    check("首屏接口是本地速度（<1.5s）", time.time() - t0 < 1.5,
+          f"{time.time() - t0:.2f}s")
+
+    st, jb, _ = post("/api/v1/ai/meal", {"name": "米饭", "kcal": "0"})
+    check("热量为 0 被拒（人话）", st == 400 and "热量" in str(jb.get("error")),
+          f"{st} {str(jb)[:160]}")
+    st, jb2, _ = post("/api/v1/ai/meal", {"name": "", "kcal": "200"})
+    check("没写名字被拒", st == 400 and "吃了什么" in str(jb2.get("error")),
+          str(jb2)[:120])
+    st, jb3, _ = post("/api/v1/ai/nonsense", {})
+    check("不支持的 AI 操作 400", st == 400 and "不支持" in str(jb3.get("error")),
+          str(jb3)[:120])
+
+    # 真正写饮食放临时 GARMIN_HOME：这是用户自己的 meals.json，测试不能碰
+    print("\n11. 教练页：手记一条（临时目录，不调模型）")
+    tmp2 = Path(tempfile.mkdtemp(prefix="rc-ai-"))
+    env2 = os.environ.copy()
+    env2["GARMIN_HOME"] = str(tmp2)
+    env2["PYTHONPATH"] = str(ROOT)
+    code = (
+        "import json,sys;"
+        "from garmin_cn import native as N;"
+        "a=N.ai_meal_add({'name':'两个鸡蛋','kcal':156,'protein_g':12.6});"
+        "b=N.ai_meal_add({'name':'x','kcal':0});"
+        "print(json.dumps({'a':a,'b':b},ensure_ascii=False))"
+    )
+    r = subprocess.run([sys.executable, "-c", code], env=env2, cwd=str(ROOT),
+                       capture_output=True, text=True, timeout=60)
+    try:
+        got = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got = {}
+    a = got.get("a") or {}
+    check("记一条不调模型也能落盘（立即回合计）",
+          a.get("ok") is True and (a.get("meal") or {}).get("kcal") == 156,
+          str(a)[:200])
+    check("合计里带上刚记的那条",
+          any(x.get("name") == "两个鸡蛋"
+              for x in (a.get("meal") or {}).get("items") or []),
+          str(a.get("meal"))[:200])
+    check("坏数据被拒且不写盘", (got.get("b") or {}).get("ok") is False,
+          str(got.get("b"))[:120])
 
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1

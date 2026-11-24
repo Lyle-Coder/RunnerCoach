@@ -1,0 +1,114 @@
+/** 教练页（`/next/ai`）的数据。
+ *
+ * 两条路刻意分开：
+ * - **本地即时**：`GET /api/v1/ai`（开关 / 快捷食物 / 今日饮食）——毫秒级。
+ * - **会等几秒**：建议与训练解读，各走一条，互不阻塞。
+ *
+ * 建议/解读是「两层返回」：外层 ok 是请求跑通了，内层 `data` 是模型结果（可能
+ * 仍是失败，带 kind）。`api/client` 见到 ok:false 会抛，kind 就丢了，页面也就
+ * 没法区分「没配密钥」和「网络到不了」。
+ */
+import { getJSON, postJSON } from "./client";
+
+export interface QuickFood {
+  name: string;
+  kcal: number;
+  protein_g: number;
+}
+
+export interface MealRow {
+  time?: string;
+  name?: string;
+  kcal?: number;
+  protein_g?: number;
+}
+
+export interface MealTotal {
+  ok: boolean;
+  date?: string;
+  has?: boolean;
+  kcal?: number;
+  protein_g?: number;
+  carb_g?: number;
+  fat_g?: number;
+  items?: MealRow[];
+  error?: string;
+}
+
+export interface AiHome {
+  ok: boolean;
+  enabled: boolean;
+  configured: boolean;
+  model: string;
+  host: string;
+  simple: boolean;
+  today: string;
+  meal: MealTotal;
+  quick: QuickFood[];
+}
+
+/** 今日建议（`aicoach.daily_advice` 的原样）。 */
+export interface Advice {
+  ok: boolean;
+  kind?: string;
+  off?: boolean;
+  headline?: string;
+  focus?: string;
+  dos?: string[];
+  donts?: string[];
+  watch?: string;
+  why?: string;
+  cached?: boolean;
+  model?: string;
+  elapsed?: number;
+  error?: string;
+  detail?: string;
+}
+
+/** 一次训练解读。 */
+export interface ActReview {
+  ok: boolean;
+  kind?: string;
+  title?: string;
+  summary?: string;
+  good?: string[];
+  improve?: string[];
+  next?: string;
+  error?: string;
+}
+
+export function fetchAiHome(): Promise<AiHome> {
+  return getJSON<AiHome>("/api/v1/ai");
+}
+
+/** 手记一条：本地落盘，不调模型。 */
+export async function addMeal(body: {
+  name: string;
+  kcal: number;
+  protein_g?: number;
+}): Promise<MealTotal> {
+  const r = await postJSON<{ ok: boolean; meal: MealTotal }>(
+    "/api/v1/ai/meal",
+    body,
+    15_000,
+  );
+  return r.meal;
+}
+
+export async function loadAdvice(force = false): Promise<Advice> {
+  const r = await postJSON<{ ok: boolean; data: Advice }>(
+    "/api/v1/ai/advice",
+    { force },
+    120_000, // 模型慢的时候能到几十秒；超时由服务端先返回错误
+  );
+  return r.data;
+}
+
+export async function analyzeActivity(id = ""): Promise<ActReview> {
+  const r = await postJSON<{ ok: boolean; data: ActReview }>(
+    "/api/v1/ai/activity",
+    { id },
+    120_000,
+  );
+  return r.data;
+}

@@ -8865,6 +8865,34 @@ def run() -> int:
     assert "/api/v1/training" in _sv2, "App 本地服务没有 /api/v1/training"
     assert "导入高驰只允许在本机操作" in _sv2, \
         "训练导入的写操作没做本机限制（它会往用户高驰账号写课程）"
+    # ---- 教练页（M6）：快的在前，慢的各转各的 ---------------------------
+    _ai = (ROOT / "web/src/pages/Ai.tsx").read_text(encoding="utf-8")
+    # 这是这一页重排的全部意义：饮食（本地落盘）必须在「今日建议」（模型）前面，
+    # 否则记一口吃的还得先等一段推理。
+    assert _ai.index("今天吃了什么") < _ai.index("今日建议"), \
+        "教练页把饮食放到了今日建议后面（又要等着建议才能记）"
+    assert "addMeal(" in _ai and "loadAdvice(" in _ai, "教练页没走 api/ai"
+    # 快捷食物由服务端下发，页面不许抄热量
+    assert "米饭" not in _ai, "教练页抄了快捷食物的名字/热量（应该在 nutrition.QUICK）"
+    assert '"kcal"' in _ai, "快捷按钮没显示热量"
+    _nu = (ROOT / "garmin_cn/nutrition.py").read_text(encoding="utf-8")
+    assert "def quick_foods(" in _nu and "QUICK = (" in _nu, \
+        "nutrition 缺快捷食物清单"
+    _na = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")
+    assert "def ai_home(" in _na and "def ai_meal_add(" in _na, \
+        "native 缺教练页接口"
+    # 手记一条不许调模型：ai_meal_add 里不能出现 aiapi / llm.chat
+    _aiadd = _na[_na.index("def ai_meal_add("):_na.index("def ai_action(")]
+    for _bad in ("aiapi", "llm.chat", "estimate"):
+        assert _bad not in _aiadd, f"手记饮食里调了模型（{_bad}），又变回「等几秒」"
+    assert "/api/v1/ai" in _sv2, "App 本地服务没有 /api/v1/ai"
+    assert "AI 接口只允许本机调用" in _sv2, \
+        "AI 接口没做本机限制（会花钱、会把健康数据发出去）"
+    assert '"coach":"/next/ai"' in _sv2, \
+        "App 里教练 tab 还指着旧 /ai（新页白做了）"
+    assert 'path.startswith("/api/v1/ai")' in (
+        ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
+        "云端没有明确回 501 的 /api/v1/ai"
     assert '"/api/v1/files"' in (ROOT / "server/api/__init__.py").read_text(
         encoding="utf-8"), "云端没有明确回 501 的 /api/v1/files"
 
