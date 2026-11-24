@@ -112,6 +112,20 @@ class GroupError(Exception):
         self.message = message
 
 
+def _notify(gid: int, what: str, **extra) -> None:
+    """发一条实时事件给正在看这个组的人。
+
+    **推送失败绝不能影响写入**：实时只是体验，数据落盘才是本分。所以这里
+    吞掉所有异常（包括 live 模块不存在——单测环境里可能没加载）。
+    """
+    try:
+        from live import publish_group
+
+        publish_group(int(gid), what, **extra)
+    except Exception:      # noqa: BLE001
+        pass
+
+
 # ---------------------------------------------------------------- 存储
 @contextmanager
 def db(immediate: bool = False):
@@ -847,6 +861,8 @@ def api_me_update(me, gid: int, body: dict) -> dict:
         c.execute("UPDATE group_members SET alias=? WHERE group_id=? AND user_id=?",
                   (alias, gid, uid))
         _audit(c, gid, uid, "alias", uid)
+    # 没变的那条在上面已经 return 了，走到这里说明真改过
+    _notify(gid, "member", by=uid)
     return {"ok": True, "alias": alias, "changed": True}
 
 
@@ -1130,6 +1146,8 @@ def api_report(me, gid: int, body: dict) -> dict:
         out["clamped_elev"] = clamped_elev
     if clamped_explorer:
         out["clamped_explorer"] = clamped_explorer
+    if out["saved"]:
+        _notify(gid, "board", by=uid, alias=str(m["alias"] or ""))
     return out
 
 
@@ -2278,6 +2296,7 @@ def api_comment(me, gid: int, body: dict) -> dict:
         c.execute("INSERT INTO group_comment(group_id,act_id,user_id,text,emoji,created_at)"
                   " VALUES(?,?,?,?,?,?)", (gid, act_id, uid, text, emoji, _now()))
         cid = c.execute("SELECT last_insert_rowid() id").fetchone()["id"]
+    _notify(gid, "feed", by=uid)
     return {"ok": True, "id": int(cid), "text": text, "emoji": emoji}
 
 
@@ -2896,6 +2915,7 @@ def api_challenge_create(me, gid: int, body: dict) -> dict:
         cid = int(cur.lastrowid)
         _audit(c, gid, uid, "challenge_create", cid)
         ch = c.execute("SELECT * FROM group_challenges WHERE id=?", (cid,)).fetchone()
+    _notify(gid, "challenge", by=uid)
     return {"ok": True, "challenge": _challenge_view(ch, today, 0)}
 
 

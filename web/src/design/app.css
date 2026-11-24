@@ -878,3 +878,143 @@ a {
     display: none;
   }
 }
+
+/* ---------------- 小组榜单 ---------------- */
+.live {
+  margin-left: 8px;
+  font-size: 10px;
+  letter-spacing: 0;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  color: var(--ink-3);
+}
+.live.live {
+  color: var(--ok);
+  border-color: rgba(63, 211, 154, 0.3);
+}
+.live.live::before {
+  content: "●";
+  margin-right: 3px;
+  font-size: 7px;
+  vertical-align: 1px;
+}
+.live.lost {
+  color: var(--warn);
+  border-color: rgba(245, 165, 36, 0.3);
+}
+
+/* 周/月切换 + 切组 */
+.seg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: var(--sp-3);
+}
+.seg button {
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-cap);
+}
+.seg button.on {
+  background: var(--brand-soft);
+  border-color: var(--line-brand);
+  color: var(--brand-ink);
+}
+.gsel {
+  margin-left: auto;
+  padding: 6px 10px;
+  border-radius: var(--r-1);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-cap);
+}
+
+.board {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.grow {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "rank name km"
+    "rank sub sub";
+  align-items: center;
+  gap: 0 8px;
+  padding: 9px 8px;
+  border-radius: var(--r-1);
+  border-bottom: 1px solid var(--line);
+}
+.grow:last-child {
+  border-bottom: 0;
+}
+.grow .grank {
+  grid-area: rank;
+  font-size: var(--fs-cap);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.grow .gname {
+  grid-area: name;
+  font-size: var(--fs-lead);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grow .gexp {
+  margin-left: 6px;
+  font-style: normal;
+  font-size: 10px;
+  color: var(--cyan);
+}
+.grow .gkm {
+  grid-area: km;
+  font-size: var(--fs-title);
+  font-variant-numeric: tabular-nums;
+}
+.grow .gkm i {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--ink-3);
+  margin-left: 2px;
+}
+.grow .gsub {
+  grid-area: sub;
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+.grow.me {
+  background: var(--brand-soft);
+}
+.grow.me .gname {
+  color: var(--brand-ink);
+}
+/* 刚变过的行：背景亮 3 秒，让「谁刚上报」一眼看得到 */
+.grow.flash {
+  animation: flashrow 3s ease-out;
+}
+@keyframes flashrow {
+  0% {
+    background: rgba(34, 211, 238, 0.22);
+  }
+  70% {
+    background: rgba(34, 211, 238, 0.1);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .grow.flash {
+    animation: none;
+    outline: 1px solid var(--cyan);
+  }
+}

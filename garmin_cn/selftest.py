@@ -8693,6 +8693,28 @@ def run() -> int:
         _src = _pg.read_text(encoding="utf-8")
         assert "fetch(" not in _src, f"{_pg.name} 里直接 fetch 了，写操作要经 engine"
 
+    # ---- M4 实时护栏 --------------------------------------------------
+    _live = ROOT / "server/live.py"
+    assert _live.is_file(), "缺事件总线 server/live.py"
+    _lsrc = _live.read_text(encoding="utf-8")
+    for _need in ("def publish(", "def listen(", "def since("):
+        assert _need in _lsrc, f"事件总线缺 {_need}"
+    _gsrc = (ROOT / "server/groups.py").read_text(encoding="utf-8")
+    assert "def _notify(" in _gsrc, "组写入没挂实时通知"
+    # 上报 / 评论 / 建赛事 三处必须各有，少一处就是「别人看不到更新」
+    assert _gsrc.count("_notify(gid,") >= 3, \
+        "实时通知漏了写入点（上报/评论/赛事至少三处）"
+    # 页面不许自己 new EventSource：重连与 resync 只在 sync/live.ts 里处理
+    for _f in (ROOT / "web/src").rglob("*.ts*"):
+        _norm = str(_f).replace("\\", "/")
+        if _norm.endswith("sync/live.ts") or "node_modules" in _norm:
+            continue
+        assert "new EventSource" not in _f.read_text(encoding="utf-8"), \
+            f"{_f.name} 自己建了 EventSource，订阅要经 useLive"
+    # 两个模块各有一份灰度开关（互相 import 会成环），两边都得在
+    assert "_spa_on" in (ROOT / "server/web.py").read_text(encoding="utf-8")
+    assert "_spa_on" in (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+
     # 有构建产物时，index.html 必须指向 /next 下的 assets（base 写错会全 404）
     _idx = ROOT / "server/web/spa/index.html"
     if _idx.is_file():

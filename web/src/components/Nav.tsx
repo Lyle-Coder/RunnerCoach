@@ -1,12 +1,12 @@
 /** 底部 5 tab。和 App 一致：今日 / 教练 / 小组 / 历史 / 我的。
  *
- * 迁移期：今日、历史是 SPA 页；教练、小组、我的仍是旧页面（/app/ai、/w、
- * /app/me）。逐页搬过来时只改这里的 href，导航结构不动。
+ * 迁移期：今日、计划、小组、历史是 SPA 页；教练、我的仍是旧页面
+ * （/app/ai、/app/me）。逐页搬过来时只改这里的 href，导航结构不动。
  */
 const TABS = [
   { key: "today", label: "今日", href: "/next", icon: "ic-today" },
   { key: "coach", label: "教练", href: "/app/ai", icon: "ic-coach" },
-  { key: "group", label: "小组", href: "/w", icon: "ic-group" },
+  { key: "group", label: "小组", href: "/next/group", icon: "ic-group" },
   { key: "history", label: "历史", href: "/next/history", icon: "ic-history" },
   { key: "me", label: "我的", href: "/app/me", icon: "ic-me" },
 ] as const;

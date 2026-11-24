@@ -4,6 +4,7 @@ import { SyncBar, FailedOps } from "./components/SyncBar";
 import { Today } from "./pages/Today";
 import { Plan } from "./pages/Plan";
 import { History } from "./pages/History";
+import { Group } from "./pages/Group";
 import { start } from "./sync/engine";
 
 /** 路由：手写 40 行，不引 router 库。
@@ -33,6 +34,7 @@ const TAB: Record<string, TabKey> = {
   "/": "today",
   "/plan": "plan",
   "/history": "history",
+  "/group": "group",
 };
 
 export function App() {
@@ -43,10 +45,13 @@ export function App() {
     void start();
   }, []);
 
+  const gidMatch = path.match(/^\/group\/(\d+)$/);
   let page = <NotFound path={path} />;
   if (path === "/") page = <Today />;
   else if (path === "/plan") page = <Plan />;
   else if (path === "/history") page = <History />;
+  else if (path === "/group") page = <Group gid={null} />;
+  else if (gidMatch) page = <Group gid={Number(gidMatch[1])} />;
 
   return (
     <>
@@ -63,7 +68,7 @@ function NotFound({ path }: { path: string }) {
     <main className="app">
       <div className="card empty">
         <b>这一页还没搬过来</b>
-        <p className="note">新版目前有今日、计划、历史（{path}）。</p>
+        <p className="note">新版目前有今日、计划、小组、历史（{path}）。</p>
         <a className="btn" href="/next" style={{ display: "inline-block" }}>
           回到今日
         </a>

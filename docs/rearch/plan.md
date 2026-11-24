@@ -64,11 +64,25 @@
 - 契约与边界：`docs/rearch/sync.md`
 - **没做**：改课次内容（留 App）、SQLite 适配器（M5 随 Capacitor）、SSE（M4）
 
-### M4 小组与实时
+### M4 小组与实时（已完成）
 
-- 服务端把小组/远征的物化视图独立出来，SSE 推送共享状态变化
-- 小组页迁到 SPA；旧 `/w` 改为 302
-- 验收：队友上报后 2s 内上榜并高亮
+- 事件总线 `server/live.py`：进程内频道 + 每订阅者 32 深队列 + 32 条环形补发；
+  慢消费者置 `overflow` → 前端 `resync`
+- `groups._notify()` 挂在四个写入点（上报 / 评论 / 建赛事 / 改名），**推送失败
+  不影响写**；上报后立刻 publish `board`
+- SSE `GET /api/v1/live?gid=N`（`server/api/live.py`）：先验成员身份再发头，
+  20 秒心跳，支持 `Last-Event-ID` 补发
+- 组只读 JSON `server/api/groupapi.py`：`/api/v1/groups`、
+  `/api/v1/group/{gid}/board?range=week|month`，数值全部来自 `groups.api_*`
+- 小组页 `/next/group[/{gid}]`：实时徽标（实时 / 重连中）、周月切换、
+  变动的行闪 3 秒；断线由浏览器自动重连，不用点按钮
+- 灰度：`/w` 与 `/w/g/{id}` 在 `RC_SPA=1` 或 `?spa=1` 时 303 到 SPA，`?spa=0`
+  回旧页面
+- **没做「物化视图」**：实测 `api_board` 只要 10~20ms，而缓存不失效正好会制造
+  「队友上报了榜单不动」——那正是 M4 要治的症状。选择「不缓存 + 事件驱动重取」
+- 验收：`test_web.py` 里 A 挂 SSE、B 上报 5.2km，**2 秒内收到 `event: board`**
+  （实测 <100ms）；`test_web` 90 项、`test_groups` 324 项全绿
+- 设计说明与边界：`docs/rearch/live.md`
 
 ### M5 iOS 与分享
 
@@ -97,7 +111,7 @@
 python cli.py selftest              # 2034 条断言
 python tools/kernel_golden.py       # 83 条真实明细的行为锁定
 server/test_groups.py               # 324 项
-server/test_web.py                  # 78 项（含 /api/v1 与 /next）
+server/test_web.py                  # 90 项（含 /api/v1、/next、SSE）
 server/test_sync.py                 # 36 项（合并语义 / 冲突 / 幂等）
 tools/test_bgsync.py                # 20 项
 python tools/text_audit.py          # 基线 54 处，不得新增

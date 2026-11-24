@@ -306,6 +306,80 @@ def main() -> int:
         st, js, _, _ = req("POST", "/api/v1/sync", "not-an-object", cookie=ck_a)
         check("body 不是对象时 400", st == 400, f"{st} {js}")
 
+        print("\n3.58 小组只读接口")
+
+        st, js, txt, _ = req("GET", "/api/v1/groups", cookie=ck_a)
+        check("组列表 200", st == 200 and js.get("ok"), f"{st} {txt[:120]}")
+        check("列表里有这个组",
+              any(int(g["id"]) == gid for g in js.get("groups") or []),
+              str(js)[:200])
+
+        st, js, _, _ = req("GET", f"/api/v1/group/{gid}/board?range=week",
+                           cookie=ck_a)
+        check("榜单 200", st == 200 and js.get("ok"), str(js)[:160])
+        check("榜榜单行有 rank 与 km",
+              all("rank" in r and "km" in r for r in js.get("rows") or []),
+              str(js.get("rows"))[:200])
+        check("榜单里能认自己",
+              any(r.get("is_me") for r in js.get("rows") or []), str(js)[:200])
+
+        st, js, _, _ = req("GET", "/api/v1/group/999999/board", cookie=ck_a)
+        check("不存在的组 404/403", st in (403, 404), str(st))
+
+        print("\n3.59 实时推送（SSE）")
+
+        st, js, _, _ = req("GET", f"/api/v1/live?gid={gid}")
+        check("未登录订阅 401", st == 401, str(st))
+
+        # 起一个读者线程挂住 SSE，主线程用另一个人的身份上报，看多久能收到
+        import threading
+        import time
+
+        box: dict = {"events": [], "status": 0, "error": ""}
+        stop = threading.Event()
+
+        def _listen() -> None:
+            try:
+                c2 = http.client.HTTPConnection("127.0.0.1", PORT, timeout=6)
+                c2.request("GET", f"/api/v1/live?gid={gid}",
+                           headers={"Cookie": ck_a,
+                                    "Accept": "text/event-stream"})
+                r2 = c2.getresponse()
+                box["status"] = r2.status
+                while not stop.is_set():
+                    line = r2.readline()
+                    if not line:
+                        break
+                    if line.startswith(b"event:"):
+                        box["events"].append(line.decode().strip())
+                try:
+                    c2.close()
+                except OSError:
+                    pass
+            except Exception as e:      # noqa: BLE001
+                box["error"] = f"{type(e).__name__}: {e}"
+
+        th = threading.Thread(target=_listen, daemon=True)
+        th.start()
+        time.sleep(0.6)      # 等订阅建好
+        check("订阅连上了", box["status"] == 200 and not box["error"],
+              f"{box['status']} {box['error']}")
+
+        _t0 = time.time()
+        req("POST", f"/v1/group/{gid}/report", {"days": [
+            {"date": __import__("datetime").date.today().isoformat(),
+             "distance_m": 5200, "duration_s": 1800, "acts": 1}]}, b)
+        _got = ""
+        while time.time() - _t0 < 2.0:
+            if box["events"]:
+                _got = box["events"][0]
+                break
+            time.sleep(0.05)
+        check("2 秒内收到 board 事件", _got == "event: board",
+              f"{box['events']} {box['error']}")
+        stop.set()
+        th.join(timeout=3)
+
         print("\n3.6 新版静态页与灰度开关")
         st, _, txt, hdrs = req("GET", "/next")
         check("/next 可访问", st == 200 and "root" in txt, f"{st}")
@@ -320,6 +394,17 @@ def main() -> int:
               f"{st} {hdrs.get('Location')}")
         # 这个测试用户没连数据源，旧页面自己会 303 到「连接数据源」——重要的是
         # 别被送去 /next。所以只断言「没跳新版」，不硬要求 200。
+        st, _, txt, hdrs = req("GET", "/w?spa=1", cookie=ck_a)
+        check("小组旧页在开关下跳新版",
+              st in (302, 303) and hdrs.get("Location") == "/next/group",
+              f"{st} {hdrs.get('Location')}")
+        st, _, txt, hdrs = req("GET", f"/w/g/{gid}?spa=1", cookie=ck_a)
+        check("组页旧路径也跳新版",
+              st in (302, 303) and hdrs.get("Location") == f"/next/group/{gid}",
+              f"{st} {hdrs.get('Location')}")
+        st, _, txt, _ = req("GET", f"/w/g/{gid}?spa=0", cookie=ck_a)
+        check("?spa=0 仍是旧组页", st == 200 and "本周榜" in txt, f"{st}")
+
         st, _, txt, hdrs0 = req("GET", "/app?spa=0", cookie=ck_a)
         if st in (302, 303):
             check("?spa=0 不回新版", hdrs0.get("Location") != "/next",

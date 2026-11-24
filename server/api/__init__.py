@@ -175,6 +175,43 @@ def handle(handler) -> None:
             "phone": _mask(str(_field(me, "phone") or "")),
         }})
 
+    if path == "/api/v1/groups":
+        try:
+            from api import groupapi
+
+            return _json(handler, groupapi.list_groups(_me_dict(me)))
+        except Exception as e:      # noqa: BLE001 - 组模块坏了也要回 JSON
+            return _json(handler, {"ok": False, "error": _group_err(e)}, 503)
+
+    if path.startswith("/api/v1/group/"):
+        try:
+            from api import groupapi
+
+            parts = [x for x in path.split("/") if x]
+            if parts[-1] == "board":
+                return _json(handler, groupapi.board(
+                    _me_dict(me), groupapi._gid(path),
+                    str(qs.get("range") or "week")))
+        except Exception as e:      # noqa: BLE001
+            return _json(handler, {"ok": False, "error": _group_err(e)},
+                         _group_code(e))
+        return _json(handler, {"ok": False, "error": "not_found"}, 404)
+
+    if path == "/api/v1/live":
+        # SSE：这个请求不结束，别再说 Content-Length、别关连接
+        from api import live as liveapi
+        from groups import GroupError
+
+        try:
+            return liveapi.stream(handler, _me_dict(me),
+                                  int(qs.get("gid") or 0),
+                                  _int(handler.headers.get("Last-Event-ID")
+                                       or qs.get("last") or 0))
+        except GroupError as e:
+            return _json(handler, {"ok": False, "error": e.message}, e.code)
+        except ValueError as e:
+            return _json(handler, {"ok": False, "error": str(e)}, 400)
+
     if path == "/api/v1/sync":
         try:
             return _json(handler, sync_pull(
@@ -190,6 +227,29 @@ def handle(handler) -> None:
             return _json(handler, {"ok": False, "error": str(e)}, 503)
 
     return _json(handler, {"ok": False, "error": "not_found"}, 404)
+
+
+def _me_dict(me) -> dict:
+    """sqlite3.Row → dict：groups 里到处用 me.get()，Row 没有这个方法。"""
+    try:
+        return {k: me[k] for k in me.keys()}
+    except AttributeError:
+        return dict(me or {})
+
+
+def _int(v, default: int = 0) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _group_code(e) -> int:
+    return int(getattr(e, "code", 503) or 503)
+
+
+def _group_err(e) -> str:
+    return str(getattr(e, "message", "") or e)
 
 
 def _field(row, key: str):
