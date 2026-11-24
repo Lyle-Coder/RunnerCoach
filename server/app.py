@@ -1575,6 +1575,14 @@ class Handler(BaseHTTPRequestHandler):
             if _p0 == "/app" or _p0.startswith("/app/"):
                 import webapp
                 return webapp.handle_get(self)
+            # 新版 SPA：静态产物 + 只读 JSON 接口。两者都不碰设备接口，
+            # 老路径原样保留，出问题把开关关掉就退回旧页面。
+            if _p0 == "/next" or _p0.startswith("/next/"):
+                import spa
+                return spa.handle(self)
+            if _p0 == "/api" or _p0.startswith("/api/"):
+                import api
+                return api.handle(self)
             if self.path.split("?")[0] == "/v1/app/latest":
                 return self._json(api_app_latest())
             if self.path.split("?")[0] == "/v1/code/latest":

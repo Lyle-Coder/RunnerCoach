@@ -86,6 +86,17 @@ def main() -> int:
         return 1
     app.group_api.init_db()
 
+    # 网页版的表（web_creds / web_jobs …）平时由 app.main() 里的
+    # webapp.init() 建。这个测试自己起服务、不走 main()，以前只测 /w 与
+    # /v1 所以没暴露；现在要测 /app 的今日页和新接口，得先把表建出来。
+    try:
+        import webapp
+
+        webapp.init()
+    except Exception as e:      # noqa: BLE001
+        print(f"webapp.init 失败：{type(e).__name__}: {e}")
+        return 1
+
     srv = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
     srv.daemon_threads = True
     PORT = srv.server_address[1]
@@ -212,6 +223,61 @@ def main() -> int:
         print("\n3d. 活动图下载按钮")
         st, _, txt, _ = req("GET", "/app/act?aid=deadbeef", cookie=ck_a)
         check("活动图缺数据时给说明", st == 200 and "活动" in txt, f"{st}")
+
+        print("\n3.5 新版接口（SPA 用的只读 JSON）")
+
+        st, js, txt, _ = req("GET", "/api/v1/today")
+        check("未登录 401", st == 401 and js.get("error") == "unauthorized",
+              f"{st} {txt[:120]}")
+        check("401 里带登录地址", js.get("login") == "/app/login", str(js))
+
+        st, js, txt, _ = req("GET", "/api/v1/today", cookie=ck_a)
+        check("登录后 200", st == 200 and js.get("ok") is True, f"{st} {txt[:160]}")
+        for _k in ("date", "data_date", "stale_days", "readiness", "load",
+                   "sleep", "body", "vitals", "plan", "advice", "flags",
+                   "recent", "meta"):
+            check(f"接口有 {_k}", _k in js, txt[:160])
+        check("数字是 JSON 数字或 null",
+              js["readiness"]["score"] is None
+              or isinstance(js["readiness"]["score"], int), str(js["readiness"]))
+        # 口径对拍：接口给的结论句必须原样出现在旧页面里（两边同一份实现）
+        st, _, old_html, _ = req("GET", "/app", cookie=ck_a)
+        check("结论与原页面一致",
+              js["readiness"]["verdict"] in old_html or js["readiness"]["score"] is None,
+              js["readiness"]["verdict"])
+        if js["readiness"]["score"] is not None:
+            check("恢复度分数与原页面一致",
+                  str(js["readiness"]["score"]) in old_html,
+                  str(js["readiness"]["score"]))
+
+        st, js2, _, _ = req("GET", "/api/v1/me", cookie=ck_a)
+        check("/api/v1/me 回昵称与打码手机号",
+              st == 200 and js2.get("ok") and "user" in js2
+              and "*" in str(js2["user"].get("phone") or ""), str(js2)[:160])
+
+        st, js3, _, _ = req("GET", "/api/v1/nope", cookie=ck_a)
+        check("未知接口 404", st == 404 and js3.get("error") == "not_found", str(st))
+
+        print("\n3.6 新版静态页与灰度开关")
+        st, _, txt, hdrs = req("GET", "/next")
+        check("/next 可访问", st == 200 and "root" in txt, f"{st}")
+        st, _, txt, _ = req("GET", "/next/history")
+        check("深链接回 index（history 回退）", st == 200 and "root" in txt, str(st))
+        st, _, txt, _ = req("GET", "/next/assets/nope-123.js")
+        check("找不到的资产不抛 500", st == 200, str(st))
+
+        st, _, txt, hdrs = req("GET", "/app?spa=1", cookie=ck_a)
+        check("?spa=1 跳到 /next",
+              st in (302, 303) and hdrs.get("Location") == "/next",
+              f"{st} {hdrs.get('Location')}")
+        # 这个测试用户没连数据源，旧页面自己会 303 到「连接数据源」——重要的是
+        # 别被送去 /next。所以只断言「没跳新版」，不硬要求 200。
+        st, _, txt, hdrs0 = req("GET", "/app?spa=0", cookie=ck_a)
+        if st in (302, 303):
+            check("?spa=0 不回新版", hdrs0.get("Location") != "/next",
+                  str(hdrs0.get("Location")))
+        else:
+            check("?spa=0 仍是旧页面", st == 200 and "恢复度" in txt, str(st))
 
         print("\n4. 权限")
         st, _, txt, _ = req("GET", f"/w/g/{gid}", cookie="")

@@ -76,3 +76,10 @@ deploy/certs/
 
 # 素材下载缓存（开发时 HOME 就是仓库根，contentpack 会写这里）
 /content/
+
+# SPA（web/）：依赖与构建产物都不入库。
+# 产物由 `cd web && npm run build` 写到 server/web/spa/，部署时连同服务端一起
+# scp 上去；仓库里没有产物时 /next 会提示「还没构建」，而不是 404。
+web/node_modules/
+web/*.tsbuildinfo
+server/web/spa/

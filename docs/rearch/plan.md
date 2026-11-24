@@ -33,13 +33,20 @@
 
 验收：`cli.py selftest` 通过、`tools/kernel_golden.py` 一致、APK 同步脚本能跑。
 
-### M2 前端骨架 + 只读「今日」（下一步）
+### M2 前端骨架 + 只读「今日」（已完成）
 
-- `web/`：Vite + React + TS，设计令牌、路由、查询层
-- `server/api/`：新增只读 JSON 接口（今日、历史），先包着现有 Python 逻辑，
-  不重写
-- APK 里用特性开关让内测用户进 SPA 路由，其余人仍是旧 HTML
-- 验收：TTI < 1.5s、今日页数据与旧页面一致（截图 + 数字对拍）
+- `web/`：Vite + React + TS（**零 UI 库**），设计令牌由 `design.py` 生成，
+  手写 30 行路由、一个 fetch 封装、一个 45 秒查询缓存
+- `server/api/`：只读 JSON 接口 `/api/v1/{me,today}`，子进程 + Cookie 鉴权
+- 口径收敛：`garmin_cn/todayapi.py` 是新的一份视图模型，结论/基线/建议三件
+  文案搬过去，`ui.py` 里那三个函数降级为转发——**同一份口径两种渲染**
+- `server/spa.py`：`/next/*` 静态托管 + history 回退
+- 灰度：`RC_SPA=1` 或 `?spa=1` 让 `/app` 303 到 `/next`，`?spa=0` 回旧版
+- 验收：本地 40ms 出骨架（骨架先出、数据后到）、`test_web.py` 67 项全绿、
+  接口与原页面逐项对拍（结论句/分数一致）
+- **APK 内嵌推迟到 M5**：代码包只覆盖 `*.py`，静态资源塞不进热更新；
+  Capacitor 壳本来就在 M5，那时一起做，不做「把 JS 塞进 Python 模块」这种绕法
+- 契约文档：`docs/rearch/api.md`
 
 ### M3 同步层（本地优先）
 
@@ -81,14 +88,18 @@
 python cli.py selftest              # 2034 条断言
 python tools/kernel_golden.py       # 83 条真实明细的行为锁定
 server/test_groups.py               # 324 项
-server/test_web.py                  # 42 项
+server/test_web.py                  # 67 项（含 /api/v1 与 /next）
 tools/test_bgsync.py                # 20 项
 python tools/text_audit.py          # 基线 54 处，不得新增
 python tools/audit_ui.py --width 360 390 430
 ```
 
-M2 起再加两条：SPA 的 `npm run build` 必须无错、契约测试（内核 Python ↔ TS
-子集对拍）。
+M2 起再加两条：
+
+```bash
+cd web && npm run build            # 必须无错（tsc + vite）
+python tools/gen_tokens.py         # 设计令牌与 design.py 同步
+```
 
 ## 4. 目录约定（目标形态）
 
@@ -97,9 +108,10 @@ kernel/            纯函数，无 I/O，唯一一份计算
 garmin_cn/         现有业务层（I/O、连接器、旧 HTML 渲染）——迁移期继续存在
 server/            网关：设备 API、网页、组、后台
 web/               SPA（M2 起）：Android/iOS/浏览器共用
-  src/api/         接口层（fetch + SSE）
-  src/store/       本地库与查询缓存
-  src/pages/       页面
-  src/design/      设计令牌
+  src/api/         接口层（client / types / today 查询缓存）
+  src/components/  导航与三个手写 SVG 图
+  src/pages/       页面（M2 只有 today）
+  src/design/      tokens.css（生成）+ app.css（布局）
+  src/lib/         格式化（缺值一律画「—」）
 tools/             门禁与发布脚本
 ```

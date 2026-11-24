@@ -760,6 +760,12 @@ def _me_page(handler, me, qs: dict) -> None:
                     '网页端的小组是只读页：名次、榜、六件衫、足迹、赛事、动态。'
                     '建赛事、审核、开关共享仍在 App。'
                     '</p><div class="pager"><a class="btn" href="/w">打开小组页</a></div></div>')
+            + U.sec("新版界面（Beta）", '<div class="card"><p class="note">'
+                    '新前端把「今日」重写成单页应用：打开先出骨架、切换不整页刷新。'
+                    '旧页面一直保留，随时可以回来。'
+                    '</p><div class="pager">'
+                    '<a class="btn" href="/next">进入新版</a>'
+                    '<a class="btn" href="/app?spa=0">留在旧版</a></div></div>')
             + U.sec("关于", '<div class="card"><p class="note">'
                     '网页版由服务器代为同步，数据保存在这台服务器上。'
                     '删除数据源会移除加密账密与佳明会话，训练数据保留在账号目录。'
@@ -2248,6 +2254,21 @@ def start_worker() -> None:
 
 
 # ---------------------------------------------------------------- 路由入口
+def _spa_on(qs: dict) -> bool:
+    """要不要进新版（SPA）。
+
+    优先级：URL 上的 `?spa=1/0` > 环境变量 `RC_SPA=1`。这样内测用户拿一个
+    链接就能自己进退，不用等发版；出问题把 env 去掉、或让他点 `?spa=0`
+    就回到旧页面。**旧路径一直在**，这是灰度能成立的前提。
+    """
+    v = (qs.get("spa") or [""])[-1]
+    if v == "1":
+        return True
+    if v == "0":
+        return False
+    return os.environ.get("RC_SPA", "") == "1"
+
+
 def handle_get(handler) -> None:
     u = urllib.parse.urlsplit(handler.path)
     path = u.path.rstrip("/") or "/app"
@@ -2276,6 +2297,8 @@ def handle_get(handler) -> None:
         return _redirect(handler, "/app/login")
 
     if path == "/app":
+        if _spa_on(qs):
+            return _redirect(handler, "/next")
         return _today_page(handler, me, qs)
     if path == "/app/history":
         return _history_page(handler, me, qs)

@@ -8643,6 +8643,41 @@ def run() -> int:
     assert "action=\"/__event/remind\"" in _up_html or not _EV.upcoming(days=30), \
         "首页临近块没有提醒开关"
 
+    # ---- 重构护栏：一份口径、一份令牌、一处计算 ------------------------
+    # 这几个断言不是测功能，是防「重构之后又长出第二份实现」——那正是
+    # docs/架构评审.md 里列的第一个问题。
+    _api_src = (ROOT / "garmin_cn/todayapi.py").read_text(encoding="utf-8")
+    assert "from . import ui" not in _api_src and "from .ui import" not in _api_src, \
+        "todayapi 反向依赖了 ui：口径会绕回来，网页版与 App 又会各说各话"
+    _ui_src = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    for _fn in ("_verdict", "_baseline_delta", "_session"):
+        _i = _ui_src.index(f"def {_fn}(")
+        _body = _ui_src[_i:_i + 400]
+        assert f"return T.{_fn.lstrip('_')}(" in _body, \
+            f"ui.{_fn} 不是转发而是自己算了一遍，口径分叉了"
+    # 接口层不许直接算指标：算的地方只有 metrics / todayapi 一处
+    _sapi = (ROOT / "server/api/__init__.py").read_text(encoding="utf-8")
+    assert "import metrics" not in _sapi and "metrics." not in _sapi, \
+        "接口层自己算了指标，应该交给 todayapi"
+    assert "api_worker.py" in _sapi, "接口没走子进程，多用户会串号"
+    # 部署脚本必须带上新模块，漏了线上就是 ImportError / 503
+    _inst = (ROOT / "deploy/install.sh").read_text(encoding="utf-8")
+    for _need in ("api_worker.py", "spa.py", "server/api"):
+        assert _need in _inst, f"deploy/install.sh 漏了 {_need}"
+    assert "\r\n" not in _inst, "install.sh 是 CRLF 行尾，远程 sh 会报错"
+    # SPA 的设计令牌是生成的：和 design.py 不一致就说明有人手改了
+    _tok = ROOT / "web/src/design/tokens.css"
+    if _tok.is_file():
+        import garmin_cn.design as _D
+
+        assert _D.TOKENS.strip() in _tok.read_text(encoding="utf-8"), \
+            "web/src/design/tokens.css 和 design.py 不同步，跑 tools/gen_tokens.py --write"
+    # 有构建产物时，index.html 必须指向 /next 下的 assets（base 写错会全 404）
+    _idx = ROOT / "server/web/spa/index.html"
+    if _idx.is_file():
+        _h = _idx.read_text(encoding="utf-8")
+        assert "/next/assets/" in _h, "SPA 的 base 不是 /next/，静态资源会 404"
+
     print(f"√ 自检通过：恢复度 {res['readiness']['score']}，CTL {res['load']['ctl']}，"
           f"ACWR {res['load']['acwr']}，输出 {out.stat().st_size // 1024} KB")
     for p in (tmp_db, tmp_html):

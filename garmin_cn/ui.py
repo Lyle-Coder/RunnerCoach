@@ -24,6 +24,7 @@ from pathlib import Path
 from . import brand as BR
 from . import design as D
 from . import screen as SC
+from . import todayapi as T
 from .icons import ico
 
 # 与 android values/colors.xml、aiui.CSS、report.CSS 保持同一组色值。
@@ -1577,10 +1578,7 @@ def home_page() -> str:
     # 原来页首还有一条独立的「结论条」，和 hero 说的是同一句话，等于把
     # 同一个结论写两遍；参考稿是「一句结论 + 一段解释 + 环」同处一卡。
     delta = _baseline_delta(hist, score)
-    if delta is None:
-        meta = "记录不足，还没有 28 天基准"
-    else:
-        meta = f"比近 28 天基准{'低' if delta < 0 else '高'} {abs(delta)}"
+    meta = T.delta_text(delta)
 
     # ---- 恢复 hero ≈176：一句结论 + 一句解释 + 环 + 3 条分解 + 建议 ---
     # 常态不发光；只有 <50 / >90 的异常日才点亮，辉光才有意义。
@@ -1591,18 +1589,13 @@ def home_page() -> str:
         _sc0 = None
     _tone = ("bad" if (_sc0 is not None and _sc0 < 50)
              else "warn" if (_sc0 is not None and _sc0 < 70) else "ok")
-    para = (f"恢复度 {_sc0:.0f}，{meta}。" if _sc0 is not None else meta + "。")
+    para = T.para_text(_sc0, delta)
 
     # 建议从一整句改成几个胶囊：一句话里塞「St24×2 · 优先补觉」时，
     # 谁都会把它当成一段说明文读过去，而不是三个可执行的动作。
-    _pills: list[str] = [_session(res)]
-    for _f in flags:
-        _t = str(_f.get("text") or "")
-        if "，" in _t:
-            _t = _t.split("，", 1)[1]
-        _t = _t.strip("。 ")
-        if _t and len(_t) <= 8 and _t not in _pills:
-            _pills.append(_t)
+    # 口径（处方 + 从 flags 挑两条短的）在 todayapi 里，网页版调的是同一个
+    # 函数；这里只负责把它排成 HTML。
+    _pills = T.advice(res)
     advice = ('<div class="rc-advice"><b>今日建议</b>'
               '<div class="rc-advice-list">' + "".join(
         f'<span class="pill ghost">{esc(x)}</span>' for x in _pills[:3])
@@ -1926,58 +1919,18 @@ _AUTO_SYNC_JS = """<script>(function(){
 
 
 def _verdict(score) -> str:
-    """结论条的一句话判断：先给答案，再给数字。"""
-    if score is None:
-        return "同步设备后查看训练建议"
-    try:
-        s = float(score)
-    except (TypeError, ValueError):
-        return "同步设备后查看训练建议"
-    if s >= 85:
-        return "今天可以按计划练"
-    if s >= 70:
-        return "可以练，别加量"
-    if s >= 55:
-        return "今天轻松活动就好"
-    return "今天先休息"
+    """结论条的一句话判断。口径在 `todayapi.verdict`，这里只转发。"""
+    return T.verdict(score)
 
 
 def _baseline_delta(hist: list, score) -> int | None:
-    """近 28 天恢复度中位数作基线，返回今天相对它的差。
-
-    每天都用「当天之前的历史」重算一次 readiness，口径和 derive() 一致；
-    样本不足就直接不给这个数，绝不编一个「+9」出来。
-    """
-    if score is None or len(hist) < 8:
-        return None
-    try:
-        from . import metrics as M
-
-        vals = []
-        for i in range(max(0, len(hist) - 28), len(hist)):
-            got = M.readiness(hist[i], hist[:i + 1]).get("score")
-            if got is not None:
-                vals.append(got)
-        if len(vals) < 5:
-            return None
-        base = sorted(vals)[len(vals) // 2]
-        return int(round(float(score) - base))
-    except Exception:
-        return None
+    """相对近 28 天基线的差。口径在 `todayapi.baseline_delta`。"""
+    return T.baseline_delta(hist, score)
 
 
 def _session(res: dict) -> str:
-    """今日处方：一句能直接执行的动作。
-
-    以前这里调 `brief.brief(res)`，但 brief 模块是「把一次活动压成推送
-    短消息」，既没有 `brief()` 也没有 `session` 字段；异常被吞掉后首页
-    永远显示「按恢复度安排」，结论条要的「今天怎么练」其实一直没接上。
-    """
-    s = (res.get("readiness") or {}).get("score")
-    if s is None:
-        return "先同步数据"
-    from .coach import pick_session
-    return pick_session(res)["type"]
+    """今日处方。口径在 `todayapi.session`（网页版调同一个）。"""
+    return T.session(res)
 
 
 def _mask_email(v) -> str:

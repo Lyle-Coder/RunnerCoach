@@ -1,0 +1,185 @@
+# -*- coding: utf-8 -*-
+"""只读 JSON 接口（SPA 用）。
+
+设计约束
+--------
+1. **不在服务进程里 import `garmin_cn`**：`garmin_cn.appapi` 把 `HOME`/`DB`
+   做成模块级常量，一个进程只能指一个用户，直接 import 会串数据。
+   （和 `web_render.py` 同一个理由，同一个解法：短命子进程。）
+2. **不重写算法**：DTO 由 `garmin_cn.todayapi` 组装，服务端只负责鉴权、
+   调用、缓存、序列化。哪天算法改了，接口跟着改，不存在「两份」。
+3. **契约稳定**：字段名就是前端类型定义，改字段等于改协议，要在
+   `web/src/api/types.ts` 同步，并在 `docs/rearch/api.md` 记一笔。
+
+路由由 `server/app.py` 分派到 `handle()`。
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parent.parent
+
+# 每个用户每种视图缓存 45 秒：SPA 切 tab 回来不该再起一个子进程（约 300ms），
+# 但也不能把「刚同步完、回来还是旧数」放大成一分钟。
+_TTL = {"today": 45}
+_CACHE: dict[tuple[int, str], tuple[float, dict]] = {}
+_LOCK = threading.Lock()
+
+
+def _cache_get(uid: int, kind: str) -> dict | None:
+    ttl = _TTL.get(kind, 0)
+    if ttl <= 0:
+        return None
+    with _LOCK:
+        got = _CACHE.get((int(uid), kind))
+    if not got:
+        return None
+    at, data = got
+    if time.time() - at > ttl:
+        return None
+    return data
+
+
+def _cache_put(uid: int, kind: str, data: dict) -> None:
+    if _TTL.get(kind, 0) <= 0:
+        return
+    with _LOCK:
+        # 顺手清掉别的用户的过期项，避免常驻内存无限长
+        now = time.time()
+        for k, (at, _v) in list(_CACHE.items()):
+            if now - at > 600:
+                _CACHE.pop(k, None)
+        _CACHE[(int(uid), kind)] = (now, data)
+
+
+def invalidate(uid: int, kind: str | None = None) -> None:
+    """同步完成 / 改过数据后调一下，别让用户看到缓存的旧数字。"""
+    with _LOCK:
+        for k in list(_CACHE):
+            if k[0] == int(uid) and (kind is None or k[1] == kind):
+                _CACHE.pop(k, None)
+
+
+def _home(uid: int) -> Path:
+    import webapp
+
+    return webapp._home(uid)
+
+
+def call(uid: int, kind: str, payload: dict | None = None,
+         timeout: int = 40) -> dict:
+    """起一个短命子进程算好 DTO，返回 dict。失败时抛 RuntimeError。"""
+    env = os.environ.copy()
+    env["GARMIN_HOME"] = str(_home(uid))
+    env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
+    env["PYTHONUNBUFFERED"] = "1"
+    try:
+        p = subprocess.run(
+            [sys.executable, str(APP_DIR / "api_worker.py"), kind,
+             json.dumps(payload or {}, ensure_ascii=False)],
+            env=env, cwd=str(APP_DIR), capture_output=True, text=True,
+            timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError("数据组装超时") from e
+    out = (p.stdout or "").strip()
+    if p.returncode != 0 or not out:
+        err = (p.stderr or "").strip().splitlines()
+        raise RuntimeError(err[-1] if err else "数据组装失败")
+    try:
+        return json.loads(out.splitlines()[-1])
+    except ValueError as e:
+        raise RuntimeError("接口返回的不是 JSON") from e
+
+
+def today(uid: int, date: str | None = None) -> dict:
+    """今日视图。带 45 秒缓存。"""
+    kind = "today"
+    if date:
+        # 指定日期（回看）不进缓存，免得把「今天」的位置占了
+        return call(uid, kind, {"date": date})
+    got = _cache_get(uid, kind)
+    if got is not None:
+        return got
+    t0 = time.time()
+    data = call(uid, kind, {})
+    data.setdefault("meta", {})["elapsed_ms"] = int((time.time() - t0) * 1000)
+    _cache_put(uid, kind, data)
+    return data
+
+
+# --------------------------------------------------------------------------
+# 路由
+# --------------------------------------------------------------------------
+def _json(handler, obj, code: int = 200) -> None:
+    raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    handler.send_response(code)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Length", str(len(raw)))
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Connection", "close")
+    handler.end_headers()
+    try:
+        handler.wfile.write(raw)
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    handler.close_connection = True
+
+
+def _qs(handler) -> dict:
+    import urllib.parse
+
+    q = urllib.parse.urlparse(handler.path).query
+    return {k: v[-1] for k, v in urllib.parse.parse_qs(q).items() if v}
+
+
+def handle(handler) -> None:
+    """`/api/v1/*` 的分派。未登录一律 401（SPA 据此跳登录页）。"""
+    import webapp
+
+    path = handler.path.split("?")[0].rstrip("/") or "/api/v1"
+    me = webapp._me(handler)
+    if not me:
+        return _json(handler, {"ok": False, "error": "unauthorized",
+                               "login": "/app/login"}, 401)
+    uid = int(me["user_id"])
+    qs = _qs(handler)
+
+    if path == "/api/v1/me":
+        # `webapp._me()` 回的是 sqlite3.Row（不是 dict）：取字段要用键索引，
+        # 用 .get() 会直接 AttributeError，连接被服务器关掉、前端看到的是
+        # 「网络不可用」而不是 500——这种错最难查，所以在这里按行取值。
+        return _json(handler, {"ok": True, "user": {
+            "id": uid,
+            "nickname": str(_field(me, "nickname") or ""),
+            "phone": _mask(str(_field(me, "phone") or "")),
+        }})
+
+    if path == "/api/v1/today":
+        date = str(qs.get("date") or "")[:10] or None
+        try:
+            return _json(handler, today(uid, date))
+        except RuntimeError as e:
+            return _json(handler, {"ok": False, "error": str(e)}, 503)
+
+    return _json(handler, {"ok": False, "error": "not_found"}, 404)
+
+
+def _field(row, key: str):
+    """sqlite3.Row 没有 .get()，这里统一成「取不到就是空串」。"""
+    try:
+        return row[key]
+    except (IndexError, KeyError, TypeError):
+        return ""
+
+
+def _mask(phone: str) -> str:
+    """手机号打码：和网页版其它地方一个口径，别在接口里漏全号。"""
+    if len(phone) >= 11:
+        return phone[:3] + "****" + phone[-4:]
+    return phone

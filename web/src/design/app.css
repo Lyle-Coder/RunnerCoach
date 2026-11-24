@@ -1,0 +1,534 @@
+/* SPA 的基础样式：只做布局与组件，颜色/字号/间距全部来自 tokens.css。
+ * 页面里不写裸色值——和 App 那边同一个纪律（docs/设计语言.md §3）。
+ */
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+/* 一页一处辉光：只把顶部压出一点冷色，主数据卡的辉光交给 .hero */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(
+    900px 520px at 78% -8%,
+    rgba(59, 130, 246, 0.09),
+    transparent 62%
+  );
+}
+a {
+  color: var(--brand-ink);
+  text-decoration: none;
+}
+
+.app {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 0 var(--sp-4) calc(84px + env(safe-area-inset-bottom));
+}
+
+/* ---------------- 页头 ---------------- */
+.top {
+  padding: var(--sp-5) 0 var(--sp-3);
+}
+.kicker {
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 2px;
+  color: var(--cyan);
+}
+.top h1 {
+  margin: 6px 0 0;
+  font-size: var(--fs-h1);
+  font-weight: 600;
+  letter-spacing: -0.5px;
+  line-height: 1.25;
+}
+.chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 9px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-cap);
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  background: rgba(15, 22, 34, 0.72);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.chip.warn {
+  border-color: rgba(245, 165, 36, 0.34);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+/* ---------------- 卡片 ---------------- */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  box-shadow: var(--e1);
+  padding: var(--sp-4);
+  margin-bottom: var(--sp-3);
+}
+.card > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: var(--sp-3);
+}
+.eyebrow {
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 1.6px;
+  color: var(--ink-3);
+}
+.win {
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+.note {
+  margin: 8px 0 0;
+  font-size: var(--fs-cap);
+  color: var(--ink-3);
+}
+.btn {
+  margin-top: 12px;
+  padding: 9px 16px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line-brand);
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+  font-size: var(--fs-body);
+  font-family: inherit;
+}
+.empty {
+  margin-top: 40px;
+  text-align: center;
+}
+
+/* ---------------- 结论卡 ---------------- */
+.hero {
+  background: linear-gradient(
+    180deg,
+    var(--surface-2) 0%,
+    var(--surface) 62%
+  );
+  box-shadow: var(--e2);
+}
+.hero-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+}
+.hero-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--ink-3);
+}
+.dot.ok {
+  background: var(--ok);
+  box-shadow: 0 0 10px rgba(63, 211, 154, 0.5);
+}
+.dot.warn {
+  background: var(--warn);
+  box-shadow: 0 0 10px rgba(245, 165, 36, 0.45);
+}
+.dot.bad {
+  background: var(--bad);
+  box-shadow: 0 0 10px rgba(242, 85, 90, 0.45);
+}
+.para {
+  margin: 6px 0 10px;
+  font-size: var(--fs-cap);
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+.pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pill {
+  font-size: var(--fs-micro);
+  padding: 4px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line-brand);
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+  white-space: nowrap;
+}
+.parts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.part .k {
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+.part b {
+  font-size: var(--fs-title);
+  font-variant-numeric: tabular-nums;
+}
+.part .d {
+  font-size: 10px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 分数环 */
+.ring {
+  position: relative;
+  flex: 0 0 auto;
+}
+.ring svg {
+  display: block;
+}
+.ring-txt {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.ring-txt b {
+  font-size: 26px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.ring-txt span {
+  font-size: 10px;
+  color: var(--ink-3);
+  margin-top: 3px;
+}
+
+/* ---------------- 负荷 ---------------- */
+.trio {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.trio-cell .k,
+.trio-cell .w {
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+.trio-cell .v {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.loadchart {
+  display: block;
+  width: 100%;
+  height: 64px;
+  margin-top: var(--sp-3);
+}
+
+/* ---------------- 身体 2×2 ---------------- */
+.grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.cell {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.cell .k {
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+.cell .v {
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.cell .v i {
+  font-style: normal;
+  font-size: var(--fs-micro);
+  font-weight: 400;
+  color: var(--ink-3);
+  margin-left: 3px;
+}
+.cell .sub {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+  /* 两行封顶：一行装不下「28 天基线 72 · 较上周 +7.1」，硬截会把最有用
+     的那半句吃掉；三行又会让 2×2 的四格高度不齐。 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.spark {
+  display: block;
+  margin-top: 4px;
+}
+.nutline {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: var(--sp-3);
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-micro);
+  color: var(--ink-2);
+}
+.nutline i {
+  font-style: normal;
+  color: var(--ink-3);
+}
+
+/* ---------------- 计划 ---------------- */
+.plan {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.plan li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+}
+.plan li b {
+  font-size: var(--fs-lead);
+}
+.plan .meta-line {
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+.weekstrip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: var(--sp-3);
+}
+.day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 0;
+  border-radius: var(--r-1);
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.day i {
+  font-style: normal;
+  font-size: var(--fs-cap);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.day.done i {
+  color: var(--ok);
+}
+.day.today {
+  border-color: var(--line-brand);
+  background: var(--brand-soft);
+}
+.day.today i {
+  color: var(--brand-ink);
+}
+
+/* ---------------- 提示 / 记录 ---------------- */
+.flags {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.flags li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+  font-size: var(--fs-cap);
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line);
+}
+.flags li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.flags i {
+  width: 5px;
+  height: 5px;
+  margin-top: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--ink-3);
+}
+.flags li[data-level="warn"] i {
+  background: var(--warn);
+}
+.flags li[data-level="bad"] i {
+  background: var(--bad);
+}
+
+.acts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.acts li {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.acts li:last-child {
+  border-bottom: 0;
+}
+.acts .tag {
+  font-size: 10px;
+  text-align: center;
+  padding: 2px 0;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  color: var(--cyan);
+}
+.acts b {
+  font-size: var(--fs-lead);
+  font-variant-numeric: tabular-nums;
+}
+.dim {
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- 底部导航 ---------------- */
+.nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  background: rgba(7, 11, 18, 0.94);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.nav a {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 0 6px;
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.nav a.on {
+  color: var(--brand-ink);
+}
+.nav a:active {
+  opacity: 0.6;
+}
+
+/* ---------------- 骨架 ---------------- */
+.sk {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.035),
+    rgba(255, 255, 255, 0.075),
+    rgba(255, 255, 255, 0.035)
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.2s linear infinite;
+  border-radius: var(--r-2);
+  color: transparent;
+}
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk {
+    animation: none;
+  }
+}
+
+/* 平板 / 桌面：身体数据和计划并排，别把一张卡拉成一条长条 */
+@media (min-width: 720px) {
+  .app {
+    max-width: 880px;
+  }
+  .grid2 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .parts {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

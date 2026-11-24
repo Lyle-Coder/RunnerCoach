@@ -1,0 +1,66 @@
+# -*- coding: utf-8 -*-
+"""接口子进程：一个进程只服务一个用户，输出一行 JSON。
+
+    GARMIN_HOME=/opt/runnercoach/users/7 python3 api_worker.py today '{}'
+
+为什么是子进程
+--------------
+`garmin_cn.appapi` 的 `HOME` / `DB` 是模块级常量，一个进程只能指一个
+`GARMIN_HOME`。网页版是多用户的，父进程直接 import 会串号——和
+`web_render.py` 完全同一个理由，所以也是同一个解法。
+
+出错时往 stderr 写一行原因、退出码非 0，父进程把它变成 503 的 error 字段。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+
+
+def main() -> int:
+    kind = sys.argv[1] if len(sys.argv) > 1 else "today"
+    try:
+        payload = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
+    except ValueError:
+        payload = {}
+
+    if kind != "today":
+        print(f"unknown view: {kind}", file=sys.stderr)
+        return 2
+
+    from garmin_cn import appapi as A
+    from garmin_cn import store as ST
+    from garmin_cn import todayapi as T
+
+    today = dt.date.today().isoformat()
+    want = str(payload.get("date") or "")[:10]
+    # 指定日期＝回看：那天如果有数据就用那天，没有就退回「最后一天」，
+    # 但 data_date 会如实告诉前端「这是哪天的数」。
+    day = want or today
+    s = ST.Store(A.DB)
+    try:
+        row = s.conn.execute(
+            "SELECT MAX(date) FROM activities WHERE date<=?", (day,)).fetchone()
+        have = s.conn.execute(
+            "SELECT MAX(date) FROM daily WHERE date<=?", (day,)).fetchone()
+        last = max([x[0] for x in (row, have) if x and x[0]] or [""]) or ""
+        if last:
+            day = last
+        try:
+            plan = A.plan(False) or {}
+        except Exception:      # noqa: BLE001 - 计划坏了不该让整页空着
+            plan = {}
+        dto = T.build(s, day, today=today if not want else day, plan=plan)
+    finally:
+        try:
+            s.conn.close()
+        except Exception:      # noqa: BLE001
+            pass
+
+    sys.stdout.write(json.dumps(dto, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

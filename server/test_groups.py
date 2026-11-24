@@ -1382,7 +1382,7 @@ def main() -> int:
 
     st, r = req("POST", f"/v1/group/{gid}/joinmode", {"mode": "approve"}, a)
     st, r = req("POST", f"/v1/group/join", {"code": _code_now, "alias": "小六"}, _t6)
-    check("申请先挂起，不直接进组", st == 200 and r.get("pending") is True, f"{st} {r}")
+    check("申请进待审列表，等组长批准", st == 200 and r.get("pending") is True, f"{st} {r}")
     st, r = req("GET", f"/v1/group/{gid}", None, _t6)
     check("挂起期间看不到组（403）", st == 403, f"{st} {r}")
 

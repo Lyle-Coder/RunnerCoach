@@ -1,0 +1,63 @@
+/** 接口层：一个 fetch 封装，够用就好。
+ *
+ * 三条约定：
+ * 1. 同源 + Cookie（服务端会话），不带 token，也不放 localStorage。
+ * 2. 401 一律跳登录页：服务端在 `login` 字段里告诉前端该跳哪，
+ *    前端不猜路径。
+ * 3. 超时用 AbortSignal：跑步的人在地铁里，请求可能永远不返回；
+ *    没有超时的话页面会一直转圈，比报错更糟。
+ */
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status = 0) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+const TIMEOUT_MS = 15_000;
+
+function goLogin(login?: string) {
+  const to = login || "/app/login";
+  // 已经在登录页就别再跳，避免登录页自己 401 时无限循环
+  if (location.pathname.startsWith("/app/login")) return;
+  location.href = `${to}?next=${encodeURIComponent(location.pathname)}`;
+}
+
+export async function getJSON<T>(path: string): Promise<T> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+      signal: ctrl.signal,
+    });
+  } catch (e) {
+    throw new ApiError(
+      (e as Error)?.name === "AbortError" ? "请求超时，检查网络" : "网络不可用",
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
+  let body: unknown = null;
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+  const obj = (body ?? {}) as { ok?: boolean; error?: string; login?: string };
+
+  if (res.status === 401) {
+    goLogin(obj.login);
+    throw new ApiError("登录已过期", 401);
+  }
+  if (!res.ok || obj.ok === false) {
+    throw new ApiError(obj.error || `请求失败（${res.status}）`, res.status);
+  }
+  return body as T;
+}
