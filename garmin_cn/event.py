@@ -382,6 +382,10 @@ def load_event(slug: str | None = None) -> dict:
         ev["slug"] = slug
         _write(slug, "event.json", ev)
         seed_gear(slug)
+    # 磁盘上的 event.json 一般带 slug，但手改过/旧版本写出来的可能没有。
+    # `countdown()` 等一串函数都读 `ev["slug"]`，缺一个就是整页 KeyError。
+    if isinstance(ev, dict):
+        ev.setdefault("slug", slug)
     return ev
 
 
@@ -586,7 +590,15 @@ def _cutoff_dt(ev: dict, seg: dict) -> dt.datetime | None:
     if not seg.get("cutoff"):
         return None
     d = dt.date.fromisoformat(ev["date"]) + dt.timedelta(days=(seg.get("cutoff_day") or 1) - 1)
-    h, m = map(int, seg["cutoff"].split(":"))
+    # 只认 "HH:MM"。手改过的 course.json 可能写成 "8:30"、"2026-12-20T08:30"
+    # 甚至一个空串——以前这里直接抛，整个余量表跟着打不开，
+    # 而「这一行没有关门」本来就是合法状态（返回 None）。
+    try:
+        h, m = map(int, str(seg["cutoff"]).strip().split(":")[:2])
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        return None
     return dt.datetime(d.year, d.month, d.day, h, m)
 
 

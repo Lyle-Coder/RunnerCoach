@@ -2349,3 +2349,182 @@ a {
   margin-bottom: 6px;
   color: var(--ink);
 }
+
+/* ---------------- 备赛（/next/event） ---------------- */
+/* 赛事切换：横向滚动，按钮里带「还有几天」 */
+.chsel {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin: 0 calc(var(--sp-4) * -1) 12px;
+  padding: 0 var(--sp-4);
+  scrollbar-width: none;
+}
+.chsel::-webkit-scrollbar {
+  display: none;
+}
+.chsel button {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-cap);
+  white-space: nowrap;
+}
+.chsel button.on {
+  background: var(--brand-soft);
+  border-color: var(--line-brand);
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+.chsel button i {
+  font-style: normal;
+  font-size: 10px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
+}
+.evname {
+  display: block;
+  font-size: var(--fs-title);
+  font-weight: 650;
+  line-height: 1.35;
+  margin-bottom: 10px;
+}
+/* 四格数据：和今日页的 kv 一样，只是名字不同（避免和别的页样式互相覆盖） */
+.kv4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.kv4 > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.kv4 b {
+  font-size: 19px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.2px;
+}
+.kv4 b small {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ink-3);
+  margin-left: 2px;
+}
+.kv4 span {
+  font-size: 10px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.warnline {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--r-1);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+}
+/* 目标行：一句说明 + 输入 + 按钮，一行放不下时按钮换行也不挤 */
+.goalrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.goalrow > span {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-cap);
+  color: var(--ink-3);
+}
+.goalrow > span b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.goalrow > span i {
+  font-style: normal;
+  display: block;
+  font-size: 10px;
+  opacity: 0.8;
+}
+.goalrow .input.num {
+  flex: none;
+  width: 68px;
+  text-align: center;
+}
+.goalrow .btn {
+  flex: none;
+  margin-top: 0;
+}
+/* 检查点余量：左边位置、右边关门与计划，余量单独一列上色 */
+.cplist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cplist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.cplist li:last-child {
+  border-bottom: 0;
+}
+.cpleft {
+  flex: 1;
+  min-width: 0;
+}
+.cpleft b {
+  display: block;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cpleft b i {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--ink-3);
+  margin-left: 6px;
+}
+.cpleft span {
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.cpright {
+  flex: none;
+  text-align: right;
+}
+.cpright em {
+  display: block;
+  font-style: normal;
+  font-size: var(--fs-lead);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.cpright span {
+  font-size: 10px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}

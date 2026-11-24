@@ -108,6 +108,43 @@
 「轻松跑」，`detail`（比如 10×400m）也一起没了。`server/test_sync.py` 第 11 节
 守着这条往返。
 
+### `GET /api/v1/event`、`POST /api/v1/event/{goal,status}`
+
+```json
+// GET ?slug=qinling-43k-2026 —— 只读本机 data/events/<slug>/
+{"ok": true, "today": "2026-11-25",
+ "events": [{"slug": "…", "name": "…", "short": "秦岭 43K", "date": "2026-11-29",
+             "days": 4, "status": "confirmed", "status_cn": "已中签"}],
+ "slug": "…", "event": {"name": "…", "date": "…", "start_time": "08:00",
+   "distance_km": 43.0, "ascent_m": 1500, "duration_h": null,
+   "goal_s": 19800, "goal_text": "5:30:00", "has_course": true, "cps": 8,
+   "cutoffs": 0, "gear_done": 0, "gear_total": 9},
+ "rows": [{"idx": 1, "name": "补给 10 km", "km": 10.0, "cutoff": "",
+           "arrive": "11-29 09:16", "margin_s": null, "margin_text": "—",
+           "level": "none", "dropbag": false}],
+ "fuel": {"totals": {"hours": 5.5, "carb_g": 413, "fluid_l": 2.8, "gels": 9},
+          "rows": [{"idx": 1, "carb_g": 94, "carry_g": 47, "fluid_ml": 400, …}],
+          "cfg": {"carb_g_h": 75, "fluid_ml_h": 500, "carry_ml": 1200}},
+ "goal_range": {"lo_h": 1.9, "hi_h": 21.5}}
+
+// POST goal {"slug": "…", "goal_h": 5.5} → {"ok": true, "data": {"goal_text": "5:30:00"}}
+// POST status {"slug": "…", "status": "confirmed"} → 已中签
+```
+
+**余量与补给都在服务端算**（`event.plan_and_margin` / `fuel_plan`），页面只排版。
+这不是偷懒：同一套算法还给 CLI（`run.bat event`）和教练上下文用，页面再算一遍
+就会出现「App 说要 5:30，命令行说要 5:40」。
+
+`cutoffs` 与 `cps` 是分开的：有 CP 表不等于有关门时间。两者都缺时页面要说不同
+的话——「没有检查点表」和「有表但没填关门」是两件事。
+
+`_cutoff_dt` 对非法格式返回 `None`（不是抛异常）：手改过的 `course.json` 写成
+`"8:30"`、`"2026-12-20T08:30"` 都见过，一行写坏不该让整张表打不开。
+
+只搬了「看」这一层。轨迹地图、赛事资料、GPX 导入、检查点表 OCR、附件上传仍在
+旧页（`/event?slug=…&legacy=1`）；`?new=1` 新建流程也留在旧页（表单 + 上传）。
+云端 501（赛事档案在本机 `data/events/`）。
+
 ### `GET /api/v1/account`、`POST /api/v1/account/{send,login,nickname,logout,delete}`
 
 ```json

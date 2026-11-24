@@ -148,7 +148,7 @@ export function Posture() {
   const judged = home?.current.length || 0;
 
   return (
-    <div>
+    <main className="app">
       <BackLink meta={meta} />
       <h1>体态评估</h1>
 
@@ -456,6 +456,6 @@ export function Posture() {
         判读只能看「对齐关系」，看不出疼不疼，也不给度数。有疼痛或旧伤请找医生或
         康复师；这里的方案是通用的力量训练，不针对伤病。
       </p>
-    </div>
+    </main>
   );
 }

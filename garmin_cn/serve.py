@@ -496,6 +496,20 @@ class _Handler(SimpleHTTPRequestHandler):
         if u.path in ("/privacy", "/privacy.html"):
             return self._html(ui.privacy_page())
         if u.path in ("/event", "/event.html"):
+            # 已经搬进 SPA 的「看赛事」这一层（概览 / 余量 / 补给）。轨迹地图、
+            # 资料、GPX 导入仍在旧页，所以这里给 `?legacy=1` 的退路；`new=1`
+            # 是新建流程，留在旧页（表单 + 文件上传）。
+            _q = parse_qs(u.query)
+            _slug = (_q.get("slug") or [""])[0].strip()
+            if (not (_q.get("new") or _q.get("legacy"))
+                    and (Path(_spa_root()) / "index.html").is_file()):
+                self.send_response(303)
+                self.send_header(
+                    "Location", "/next/event" + (f"?slug={_slug}" if _slug else ""))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.close_connection = True
+                return
             from . import eventui
             return self._html(eventui.render_page(parse_qs(u.query)))
         if u.path in ("/event-doc", "/event-doc.html"):
@@ -2385,6 +2399,9 @@ class _Handler(SimpleHTTPRequestHandler):
                 out = N.me()
                 out["user"] = {"id": 0, "nickname": "本机", "phone": ""}
                 return self._json(out)
+            if path == "/api/v1/event":
+                # 备赛页第一层：列表 / 概览 / 检查点余量 / 补给。只读本地。
+                return self._json(N.event_home(one("slug") or None))
             if path == "/api/v1/account":
                 # 账号页：登录状态 + 昵称。只读本机配置（外加一次 /v1/me）。
                 return self._json(N.account_home())
@@ -2440,10 +2457,11 @@ class _Handler(SimpleHTTPRequestHandler):
         """
         path = u.path.rstrip("/")
         account = path.startswith("/api/v1/account/")
+        ev_act = path.startswith("/api/v1/event/")
         training = path.startswith("/api/v1/training/")
         ai = path.startswith("/api/v1/ai/")
         posture = path.startswith("/api/v1/posture/")
-        if not (training or ai or posture or account) and path not in (
+        if not (training or ai or posture or account or ev_act) and path not in (
                 "/api/v1/sync", "/api/v1/plan/check", "/api/v1/sports",
                 "/api/v1/files/delete"):
             return self._json({"ok": False, "error": "not_found"}, 404)
@@ -2476,6 +2494,13 @@ class _Handler(SimpleHTTPRequestHandler):
                     out = N.ai_chat_clear()
                 else:
                     out = N.ai_action(act, body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if ev_act:
+                # 改目标 / 改状态都会写 events/<slug>/event.json，只许本机。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "赛事设置只允许在本机"}, 403)
+                out = N.event_action(path.rsplit("/", 1)[-1], body)
                 return self._json(out, 200 if out.get("ok") else 400)
             if account:
                 # 登录 / 退出 / 注销都会改这台机器上的账号令牌，和小组同一条闸门：

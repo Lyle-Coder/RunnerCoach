@@ -566,6 +566,94 @@ def main() -> int:
           (got.get("act") or {}).get("ok") is True
           and got.get("after") is False and got.get("label2") == "", str(got)[:200])
 
+    print("\n18. 备赛（列表 / 概览 / 余量 / 补给）")
+    st, js, _, _ = req("GET", "/api/v1/event")
+    check("备赛页 200", st == 200 and js.get("ok") is True, str(js)[:160])
+    check("带 today 与赛事列表", "today" in js and isinstance(js.get("events"), list),
+          str(list(js))[:160])
+    if js.get("event"):
+        ev = js["event"]
+        check("概览字段齐（日期/起跑/目标/CP 数）",
+              all(k in ev for k in ("date", "start_time", "goal_text", "cps",
+                                    "cutoffs", "has_course")), str(list(ev))[:200])
+        check("余量行有等级与文案",
+              all({"level", "margin_text", "km"} <= set(r) for r in (js.get("rows") or [])),
+              str((js.get("rows") or [{}])[0])[:200])
+        check("补给带合计与参数（页面不自己算）",
+              isinstance((js.get("fuel") or {}).get("totals"), dict)
+              and "carb_g_h" in ((js.get("fuel") or {}).get("cfg") or {}),
+              str((js.get("fuel") or {})).__len__())
+
+    st, jb, _ = post("/api/v1/event/goal", {"slug": "__nope__", "goal_h": 5})
+    check("未知赛事的改目标被拒（不 500）",
+          st == 400 and "没有这个赛事" in str(jb.get("error")), str(jb)[:120])
+    st, jb2, _ = post("/api/v1/event/goal", {"slug": "__nope__", "goal_h": "abc"})
+    check("目标不是数字时说清怎么填",
+          st == 400 and "小时数" in str(jb2.get("error")), str(jb2)[:120])
+    st, jb3, _ = post("/api/v1/event/nope", {})
+    check("未知赛事操作 400", st == 400 and "不支持" in str(jb3.get("error")),
+          str(jb3)[:120])
+
+    print("\n19. 备赛：临时赛事里算余量 / 改目标（临时目录）")
+    tmp5 = Path(tempfile.mkdtemp(prefix="rc-event-"))
+    evdir = tmp5 / "data" / "events" / "demo-42k"
+    evdir.mkdir(parents=True)
+    (evdir / "event.json").write_text(json.dumps({
+        "name": "测试 42K", "short": "测试 42K", "date": "2026-12-20",
+        "start_time": "06:00", "distance_km": 42.0, "ascent_m": 800,
+        "goal_s": 4 * 3600, "status": "confirmed"}, ensure_ascii=False),
+        encoding="utf-8")
+    # 第二行故意写坏的关门（"12:xx"）：容忍成「没有关门」，不能让整页打不开
+    (evdir / "course.json").write_text(json.dumps({"segments": [
+        {"idx": 1, "name": "CP1", "km": 10.5, "dplus": 120, "cutoff": "08:30"},
+        {"idx": 2, "name": "CP2", "km": 21.1, "dplus": 300, "cutoff": "12:xx"},
+        {"idx": 3, "name": "终点", "km": 42.195, "dplus": 380, "finish": True,
+         "cutoff": "16:00"}]}, ensure_ascii=False), encoding="utf-8")
+    env5 = os.environ.copy()
+    env5["GARMIN_HOME"] = str(tmp5)
+    env5["PYTHONPATH"] = str(ROOT)
+    code5 = (
+        "import json;"
+        "from garmin_cn import native as N;"
+        "a=N.event_home('demo-42k');"
+        "b=N.event_action('goal', {'slug':'demo-42k','goal_h':99});"
+        "c=N.event_action('goal', {'slug':'demo-42k','goal_h':3.5});"
+        "d=N.event_home('demo-42k');"
+        "e=N.event_action('status', {'slug':'demo-42k','status':'done'});"
+        "print(json.dumps({'n':len(a['events']),'cps':a['event']['cps'],"
+        "'cut':a['event']['cutoffs'],'rows':[(r['name'],r['level'],r['margin_text'])"
+        " for r in a['rows']],'hours':a['fuel']['totals'].get('hours'),"
+        "'bad':b,'goal':c,'after':d['event']['goal_text'],'st':e},ensure_ascii=False))"
+    )
+    r = subprocess.run([sys.executable, "-c", code5], env=env5, cwd=str(ROOT),
+                       capture_output=True, text=True, timeout=60)
+    try:
+        got = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got = {}
+    check("临时赛事被列出来", got.get("n") == 1, str(got)[:160])
+    check("有 CP 表 → CP 数与任关门数分开算",
+          got.get("cps") == 3 and got.get("cut") == 2, str(got.get("cut"))[:80])
+    rows = got.get("rows") or []
+    check("坏格式的那一行降级成「没有关门」，其余照算",
+          len(rows) == 3 and rows[1][2] == "—" and rows[0][2] != "—",
+          str(rows)[:200])
+    check("余量给出正数（目标比关门早）",
+          all(r[1] in ("ok", "warn") for r in rows if r[2] != "—"),
+          str(rows)[:160])
+    check("补给按目标成绩算出来了", (got.get("hours") or 0) > 0,
+          str(got.get("hours")))
+    check("离谱目标被拒（不是静默写入）",
+          (got.get("bad") or {}).get("ok") is False
+          and "之间" in str((got.get("bad") or {}).get("error")),
+          str(got.get("bad"))[:160])
+    check("正常目标改成功并落盘",
+          (got.get("goal") or {}).get("ok") is True
+          and got.get("after") == "3:30:00", str(got.get("after")))
+    check("赛事状态能改（已完赛）",
+          (got.get("st") or {}).get("data", {}).get("status_cn") == "已完赛",
+          str(got.get("st"))[:120])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

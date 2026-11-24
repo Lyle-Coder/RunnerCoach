@@ -333,6 +333,165 @@ def ai_action(action: str, payload: dict) -> dict:
     return {"ok": True, "data": j}
 
 
+def _hm_text(sec) -> str:
+    """秒 → 「6h32m」。余量表要的是「差多少」，h:mm:ss 多两位没人读。"""
+    s = int(round(float(sec or 0)))
+    sign = "-" if s < 0 else ""
+    s = abs(s)
+    return f"{sign}{s // 3600}h{s % 3600 // 60:02d}m"
+
+
+def _clock(d) -> str:
+    return d.strftime("%m-%d %H:%M") if d else ""
+
+
+def event_home(slug: str | None = None) -> dict:
+    """备赛页第一层：列表 + 概览 + 检查点余量 + 补给。
+
+    只读本地（`events/<slug>/*.json`），不联网、不调模型。轨迹地图、资料、
+    GPX 导入这些重活在旧页，这里给一个明确入口。
+    """
+    from . import event as E
+
+    evs = E.list_events()
+    today = dt.date.today().isoformat()
+    if not evs:
+        return {"ok": True, "today": today, "events": [], "empty": True,
+                "note": "还没有赛事。新建一场就能按关门时间算余量和补给。"}
+    try:
+        ev = E.load_event(slug)
+    except ValueError:
+        ev = E.load_event()
+    cd = E.countdown(ev)
+    try:
+        rows = E.plan_and_margin(ev["slug"])
+    except Exception:      # noqa: BLE001 - 数据缺字段不该让整页打不开
+        rows = []
+    try:
+        fuel = E.fuel_plan(ev["slug"])
+    except Exception:      # noqa: BLE001
+        fuel = {"rows": [], "totals": {}, "cfg": {}}
+
+    out_rows = []
+    for r in rows:
+        m = r.get("margin_s")
+        if m is None:
+            level = "none"
+        elif m < 0:
+            level = "bad"
+        elif m < 1800:
+            level = "warn"
+        else:
+            level = "ok"
+        out_rows.append({
+            "idx": r["idx"], "name": r["name"], "km": r["km"],
+            "dplus": r.get("dplus") or 0,
+            "cutoff": _clock(r.get("cutoff")),
+            "arrive": _clock(r.get("arrive")),
+            "margin_s": None if m is None else int(round(m)),
+            "margin_text": "—" if m is None else _hm_text(m),
+            "level": level,
+            "dropbag": bool(r.get("dropbag")), "finish": bool(r.get("finish")),
+            "features": list(r.get("features") or [])[:3],
+        })
+
+    out_fuel = []
+    for f in fuel.get("rows") or []:
+        out_fuel.append({
+            "idx": f["idx"], "name": f["name"], "km": f["km"],
+            "leg_h": f["leg_h"], "carb_g": f["carb_g"],
+            "carry_g": f["carry_g"], "carb_station_g": f["carb_station_g"],
+            "fluid_ml": f["fluid_ml"], "carry_ml": f["carry_ml"],
+            "sodium_mg": f["sodium_mg"], "gels": f["gels"],
+            "stop_min": f["stop_min"], "dropbag": bool(f["dropbag"]),
+            "night": bool(f["night"]), "warn": list(f.get("warn") or []),
+        })
+
+    # 目标范围与 `set_target` 的校验一致：页面只做提示，真校验仍在服务端
+    dist = float(ev.get("distance_km") or 0)
+    lo = max(0.5, dist * 0.045)
+    hi = float(ev.get("duration_h") or max(2.0, dist * 0.5))
+    hi = max(hi, lo * 2)
+
+    return {
+        "ok": True,
+        "today": today,
+        "events": [{"slug": e["slug"], "name": e["name"], "short": e["short"],
+                    "date": e["date"], "days": e["days"],
+                    "status": e["status"],
+                    "status_cn": E.STATUS_CN.get(e["status"], e["status"]),
+                    "distance_km": e["distance_km"], "ascent_m": e["ascent_m"],
+                    "done": bool(e["done"])} for e in evs],
+        "slug": ev["slug"],
+        "event": {
+            "slug": ev["slug"], "name": ev["name"],
+            "short": ev.get("short") or ev["name"],
+            "date": ev.get("date") or "", "start_time": ev.get("start_time") or "",
+            "venue": ev.get("venue") or "", "notes": ev.get("notes") or "",
+            "distance_km": ev.get("distance_km") or 0,
+            "ascent_m": ev.get("ascent_m") or 0,
+            "duration_h": ev.get("duration_h"),
+            "goal_s": int(ev.get("goal_s") or 0),
+            "goal_text": _hms(ev.get("goal_s") or 0),
+            "priority": ev.get("priority") or "C",
+            "role": ev.get("role") or "",
+            "status": ev.get("status") or "announced",
+            "status_cn": E.STATUS_CN.get(ev.get("status"), "未报名"),
+            "days": cd["days"],
+            "has_course": bool(cd["has_course"]),
+            "cps": cd["cps"],
+            # 有 CP 表不等于有关门时间：两者都缺时页面要说不同的话
+            "cutoffs": sum(1 for r in out_rows if r["cutoff"]),
+            "gear_done": cd["gear_done"], "gear_total": cd["gear_total"],
+            "gear_missing": list(cd.get("gear_missing") or [])[:6],
+        },
+        "rows": out_rows,
+        "fuel": {"rows": out_fuel, "totals": fuel.get("totals") or {},
+                 "cfg": {k: fuel.get("cfg", {}).get(k) for k in
+                         ("carb_g_h", "fluid_ml_h", "sodium_mg_h", "gel_g",
+                          "stop_min", "carry_ml")}},
+        "goal_range": {"lo_h": round(lo, 1), "hi_h": round(hi, 1)},
+        "note": "余量 = 关门时刻 − 计划到达。计划按目标成绩分摊到每段，"
+                "夜间段和长段会自动放慢。",
+    }
+
+
+def _hms(sec) -> str:
+    t = int(round(float(sec or 0)))
+    return "%d:%02d:%02d" % (t // 3600, t % 3600 // 60, t % 60)
+
+
+def event_action(action: str, payload: dict) -> dict:
+    """目前只有一个写动作：改目标完赛。校验在 `event.set_target`。"""
+    from . import event as E
+
+    body = payload or {}
+    slug = str(body.get("slug") or "") or None
+    if action == "goal":
+        try:
+            goal_h = float(body.get("goal_h") or 0)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "目标要填小时数，比如 5.5"}
+        try:
+            ev = E.set_target(slug, goal_h=goal_h)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "data": {"slug": ev["slug"],
+                                     "goal_s": int(ev.get("goal_s") or 0),
+                                     "goal_text": _hms(ev.get("goal_s") or 0)}}
+    if action == "status":
+        st = str(body.get("status") or "").strip()
+        try:
+            ev = E.set_target(slug, status=st or None)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "data": {"slug": ev["slug"],
+                                     "status": ev.get("status") or "",
+                                     "status_cn": E.STATUS_CN.get(
+                                         ev.get("status"), "")}}
+    return {"ok": False, "error": f"不支持的操作：{action}"}
+
+
 def account_home() -> dict:
     """账号页：登录状态 + 昵称。只读本机配置，外加一次 `/v1/me`（拿昵称）。
 

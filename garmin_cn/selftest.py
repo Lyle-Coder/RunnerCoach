@@ -8978,6 +8978,46 @@ def run() -> int:
     assert 'path.startswith("/api/v1/account")' in (
         ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
         "云端没有明确回 501 的 /api/v1/account"
+
+    # ---- 备赛页（M6 第一步）：余量与补给都由服务端算 ------------------
+    _ev = (ROOT / "garmin_cn/event.py").read_text(encoding="utf-8")
+    _cut = _ev[_ev.index("def _cutoff_dt("):]
+    _cut = _cut[:_cut.index("\ndef ")]
+    assert "except (TypeError, ValueError)" in _cut, \
+        "关门时间解析又把非法格式抛出去了（一行写坏整张表打不开）"
+    assert 'ev.setdefault("slug"' in _ev, \
+        "load_event 没给缺 slug 的 event.json 兜底（countdown 会 KeyError）"
+    _eg = (ROOT / "web/src/pages/Event.tsx").read_text(encoding="utf-8")
+    assert "fetchEvent(" in _eg and "setGoal(" in _eg, "备赛页没走 api/event"
+    # 余量、补给合计、目标范围全部由服务端算：页面自己算就会和旧页/CLI 对不上
+    assert "margin_text" in _eg and "goal_range" in _eg, \
+        "备赛页没接服务端算好的余量 / 目标范围"
+    assert "carb_g_h" in _eg, "补给说明没引用服务端下发的参数"
+    assert "window.confirm(" not in _eg, "备赛页用了 window.confirm（WebView 里没反应）"
+    assert "legacy=1" in _eg, "备赛页没有「完整赛事页」的退路（地图/资料/GPX 还在旧页）"
+    assert '"/next/event"' in (ROOT / "web/src/pages/Ai.tsx").read_text(
+        encoding="utf-8"), "教练页的「备赛」入口还指着旧 /ai#event"
+    _na3 = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")
+    assert "def event_home(" in _na3 and "def event_action(" in _na3, \
+        "native 缺备赛接口"
+    _sv5 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "/api/v1/event" in _sv5, "App 本地服务没有备赛接口"
+    assert "赛事设置只允许在本机" in _sv5, "改目标 / 改状态没做本机限制"
+    assert '"/next/event"' in _sv5, "旧 /event 没 303 到 SPA"
+    assert '_q.get("new")' in _sv5, \
+        "新建赛事（?new=1）被 303 走了（表单和上传还在旧页）"
+    assert 'path.startswith("/api/v1/event")' in (
+        ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
+        "云端没有明确回 501 的 /api/v1/event"
+
+    # ---- 每个 SPA 页面都要套 <main className="app"> ---------------------
+    # 这个类负责左右 16px 内边距与底部导航的让位。漏了它不会有报错，
+    # 表现是「内容贴边 + 全出血横滑条往外溢出 16px」（posture/account/event
+    # 三个页面都漏过一次，实测 document.scrollWidth 比 clientWidth 大 16）。
+    for _pg in sorted((ROOT / "web/src/pages").glob("*.tsx")):
+        _src = _pg.read_text(encoding="utf-8")
+        assert 'className="app' in _src, \
+            f"{_pg.name} 没套 <main className=\"app\">（内容会贴边、横滑条溢出）"
     # ---- 对话页（M6）：历史在服务端，确认不走 window.confirm -----------
     _ch = (ROOT / "web/src/pages/Chat.tsx").read_text(encoding="utf-8")
     assert "fetchChat(" in _ch and "sendChat(" in _ch, "对话页没走 api/ai"

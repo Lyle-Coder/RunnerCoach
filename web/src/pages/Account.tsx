@@ -109,7 +109,7 @@ export function Account() {
 
   if (!native) {
     return (
-      <div>
+      <main className="app">
         <BackLink meta={meta} />
         <h1>账号</h1>
         <section className="card">
@@ -119,14 +119,14 @@ export function Account() {
             「我的 → 账号」。
           </p>
         </section>
-      </div>
+      </main>
     );
   }
 
   const on = Boolean(home?.logged_in);
 
   return (
-    <div>
+    <main className="app">
       <BackLink meta={meta} />
       <h1>账号</h1>
 
@@ -333,6 +333,6 @@ export function Account() {
         账号只用于小组、榜单和平台额度。健康数据一直在本机，注销账号不会删除本机
         训练记录。
       </p>
-    </div>
+    </main>
   );
 }

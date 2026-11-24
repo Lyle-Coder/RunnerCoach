@@ -348,7 +348,7 @@ export function Ai() {
           {[
             { label: "对话", hint: "问教练", href: "/next/ai/chat", icon: "💬" },
             { label: "体重", hint: "趋势复盘", href: "/next/ai/weight", icon: "⚖️" },
-            { label: "备赛", hint: "赛事准备", href: "/ai#event", icon: "🏁" },
+            { label: "备赛", hint: "赛事准备", href: "/next/event", icon: "🏁" },
             { label: "力量", hint: "体态评估", href: "/next/posture", icon: "🏋️" },
           ].map((it) => (
             <a className="tile" key={it.label} href={it.href}>
@@ -372,7 +372,7 @@ export function Ai() {
           </span>
           <i className="chev">›</i>
         </button>
-        <p className="note">备赛还在旧版页面里，正在搬。</p>
+        <p className="note">赛事的地图、资料、GPX 仍在旧版页面，其余已搬。</p>
       </section>
 
       <p className="note" style={{ padding: "0 4px 8px" }}>

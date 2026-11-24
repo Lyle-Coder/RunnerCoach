@@ -15,6 +15,7 @@ import { Chat } from "./pages/Chat";
 import { Weight } from "./pages/Weight";
 import { Posture } from "./pages/Posture";
 import { Account } from "./pages/Account";
+import { Event } from "./pages/Event";
 import { Day } from "./pages/Day";
 import { PlanDay } from "./pages/PlanDay";
 import { BASE, installRouter, metaOf, usePath } from "./lib/router";
@@ -65,6 +66,7 @@ export function App() {
   else if (path === "/ai/weight") page = <Weight />;
   else if (path === "/posture") page = <Posture />;
   else if (path === "/account") page = <Account />;
+  else if (path === "/event") page = <Event />;
 
   return (
     <>

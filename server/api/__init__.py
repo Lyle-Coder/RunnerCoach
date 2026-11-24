@@ -255,6 +255,13 @@ def handle(handler) -> None:
         except Exception:      # noqa: BLE001 - 没有就是空样式，不是错误
             return _json(handler, {"ok": True, "version": "", "css": ""})
 
+    if path.startswith("/api/v1/event"):
+        # 赛事档案在 App 本机的 events/ 目录里（含真实 CP 表与装备清单），
+        # 云端没有这批文件。
+        return _json(handler, {"ok": False, "native": True,
+                               "error": "备赛页只在那台手机上",
+                               "hint": "在 App 里打开「教练 → 备赛」"}, 501)
+
     if path.startswith("/api/v1/account"):
         # 账号令牌存在那台手机上（本机配置文件），云端只有会话 Cookie。
         return _json(handler, {"ok": False, "native": True,
