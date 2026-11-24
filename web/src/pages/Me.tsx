@@ -206,11 +206,13 @@ export function Me() {
           <span className="msub">遇到问题时，可以复制日志帮助排查</span>
           <i className="chev">›</i>
         </button>
-        <button className="mrow" onClick={() => (location.href = "/privacy")} type="button">
+        {/* 站内链接用 <a>：路由会拦下来 pushState，不整页重载（隐私页回来时
+            这一页的滚动位置还在）。`location.href=` 会当成新文档，等于退回 M2 之前 */}
+        <a className="mrow" href="/next/privacy">
           <b>隐私说明</b>
           <span className="msub">数据怎么存、怎么用</span>
           <i className="chev">›</i>
-        </button>
+        </a>
       </section>
 
       <p className="note" style={{ padding: "0 4px 8px" }}>

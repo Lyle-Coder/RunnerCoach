@@ -107,6 +107,20 @@
 「轻松跑」，`detail`（比如 10×400m）也一起没了。`server/test_sync.py` 第 11 节
 守着这条往返。
 
+### `GET /api/v1/privacy`
+
+```json
+{"ok": true, "title": "隐私说明", "lede": "…", "chip": "本地优先",
+ "sections": [{"title": "收集哪些数据", "text": "**不收集。**…\n…"}]}
+```
+
+正文**只有一份**：`garmin_cn/privacytext.py`。旧页 `/privacy` 与 SPA 的
+`/next/privacy` 都从这里渲染（`**粗体**` + 换行，两边各十行解析，不引 Markdown
+库）。这是对外承诺，多一份抄写就多一份「两个说法」的风险。
+
+这个接口在云端**直接读模块**，不起子进程：`privacytext` 是纯常量，不读
+HOME/DB，和 `appapi` 不是一类东西。
+
 ### `GET /api/v1/files`、`POST /api/v1/files/delete`
 
 ```json

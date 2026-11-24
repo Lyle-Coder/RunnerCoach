@@ -90,6 +90,8 @@ export function metaOf(path: string): RouteMeta {
       return { tab: "group", title: "小组" };
     case "/me":
       return { tab: "me", title: "我的" };
+    case "/privacy":
+      return { tab: "me", title: "隐私说明", parent: { href: `${BASE}/me`, label: "我的" } };
     case "/files":
       // 产物清单：只在那台手机上有（output 目录），云端回 501 并说明原因
       return { tab: "me", title: "导出文件", parent: { href: `${BASE}/me`, label: "我的" } };

@@ -1656,3 +1656,14 @@ a {
 .ovft .btn {
   margin-top: 0;
 }
+/* 隐私正文：行距比正文松一点，这是要读的一段承诺，不是数据 */
+.ptext {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-body);
+  line-height: 1.85;
+  color: var(--ink-2);
+}
+.ptext b {
+  color: var(--ink);
+  font-weight: 600;
+}

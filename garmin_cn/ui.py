@@ -2756,43 +2756,24 @@ def me_page() -> str:
 def privacy_page() -> str:
     """隐私说明：App 内可独立引用的一页。
 
-    内容与 docs/隐私说明.md 同口径。改这里记得同步那份，反之亦然 ——
-    公开分发时用户/审核看到的必须是同一套说法。
+    正文只有一份，在 `garmin_cn/privacytext.py`（SPA 的 `/next/privacy` 读的是
+    同一份）。这里只负责把它渲染成旧版页面，改文案别改这里。
     """
-    def p(txt: str) -> str:
-        return f'<div class="card"><div class="note" style="line-height:1.85">{txt}</div></div>'
+    from . import privacytext as PT
 
-    collect = p(
-        "<b>不收集。</b>没有账号体系、没有遥测、没有崩溃上报。<br>"
-        "「诊断日志」只写在这台设备上，发不发由你决定。")
+    def _rich(txt: str) -> str:
+        # `**粗体**` 与换行：先转义再套标签，顺序反了就会把用户文本当 HTML
+        out = esc(txt)
+        bits = out.split("**")
+        out = "".join(f"<b>{x}</b>" if i % 2 else x for i, x in enumerate(bits))
+        return out.replace("\n", "<br>")
 
-    where = p(
-        "每日数据、活动记录、体成分和回放素材清单都保存在 App 的本地数据库中，"
-        "卸载 App 后会清除这些数据。佳明、高驰的登录状态保存在 App 私有目录，"
-        "Android 版使用系统的 Keystore 保护密码。")
-
-    net = p(
-        "以下三类服务需要联网，由你选择使用。<br>"
-        "1. <b>官方接口</b>：佳明国区、高驰、小米健康云，用你自己的账号登录后同步；<br>"
-        "2. <b>AI 服务</b>（可选）：你填自己的 base_url 与 key，提问内容直连你选的服务商；<br>"
-        "3. <b>高德底图</b>（可选）：只请求地图瓦片，用于活动图与回放底图。<br>"
-        "没有中间服务器，任何数据都不经过本项目作者。")
-
-    share = p(
-        "活动图与轨迹回放<b>包含 GPS 轨迹</b>，起终点可能暴露住址。"
-        "生成前可以选择裁剪起点和终点，或隐藏整条轨迹。"
-        "导出文件只包含你选择保留的轨迹。")
-
-    never = p(
-        "不做代登录服务（佳明条款不允许把凭据交给第三方）；"
-        "不把任何数据托管到服务器；不转卖、不用于训练模型。")
-
-    body = (sec("收集哪些数据", collect) + sec("存在哪里", where) +
-            sec("什么时候会联网", net) + sec("分享前", share) +
-            sec("不会做的事", never))
-    return page("PRIVACY · 隐私", "隐私说明",
-                "数据保存在这台设备上，以下是联网和分享时的处理方式",
-                body, chip("本地优先"), back=("返回我的", "/me"))
+    cards = "".join(
+        sec(title, '<div class="card"><div class="note" style="line-height:1.85">'
+                   + _rich(body) + "</div></div>")
+        for title, body in PT.SECTIONS)
+    return page("PRIVACY · 隐私", PT.TITLE, PT.LEDE, cards, chip(PT.CHIP),
+                back=("返回我的", "/me"))
 
 
 def files_page(root: Path) -> str:

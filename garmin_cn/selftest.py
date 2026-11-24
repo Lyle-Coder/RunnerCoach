@@ -8835,6 +8835,16 @@ def run() -> int:
         "文件页没有页内浮层（点开产物会整页跳走）"
     assert 'href="/next/files"' in (ROOT / "web/src/pages/Me.tsx").read_text(
         encoding="utf-8"), "我的页的导出文件还指着旧 /files"
+    # 隐私正文只能有一份：旧页与 SPA 页都从 privacytext 取
+    _pt = (ROOT / "garmin_cn/privacytext.py").read_text(encoding="utf-8")
+    assert "SECTIONS" in _pt and "不收集" in _pt, "privacytext 缺正文"
+    _pr = (ROOT / "web/src/pages/Privacy.tsx").read_text(encoding="utf-8")
+    assert "不收集" not in _pr, "SPA 隐私页抄了正文（应该只排版）"
+    assert "/api/v1/privacy" in _pr, "SPA 隐私页没走接口"
+    assert "PT.SECTIONS" in (ROOT / "garmin_cn/ui.py").read_text(
+        encoding="utf-8"), "旧隐私页没复用 privacytext"
+    assert 'href="/next/privacy"' in (ROOT / "web/src/pages/Me.tsx").read_text(
+        encoding="utf-8"), "我的页的隐私说明还整页跳到旧页"
     assert '"/api/v1/files"' in (ROOT / "server/api/__init__.py").read_text(
         encoding="utf-8"), "云端没有明确回 501 的 /api/v1/files"
 

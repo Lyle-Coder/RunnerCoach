@@ -255,6 +255,14 @@ def handle(handler) -> None:
         except Exception:      # noqa: BLE001 - 没有就是空样式，不是错误
             return _json(handler, {"ok": True, "version": "", "css": ""})
 
+    if path == "/api/v1/privacy":
+        # 纯静态正文，没有用户数据：直接读模块，不起子进程。
+        # （`garmin_cn.privacytext` 不读 HOME/DB，和 appapi 不是一类东西。）
+        from garmin_cn import privacytext as PT
+
+        return _json(handler, {"ok": True, "title": PT.TITLE, "lede": PT.LEDE,
+                               "chip": PT.CHIP, "sections": PT.sections()})
+
     if path == "/api/v1/files" or path == "/api/v1/files/delete":
         # 产物只存在于那台手机上（output 目录随 App 走），云端没有这批文件。
         # 如实回 501 并给出路，而不是回一个空列表让人以为「文件都丢了」。

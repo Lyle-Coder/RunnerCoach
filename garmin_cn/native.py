@@ -186,6 +186,14 @@ def sync_push(ops: list, cursor: int = 0) -> dict:
     return out
 
 
+def privacy() -> dict:
+    """隐私说明的正文（静态）。旧页与 SPA 页读的是 `privacytext` 同一份。"""
+    from . import privacytext as PT
+
+    return {"ok": True, "title": PT.TITLE, "lede": PT.LEDE, "chip": PT.CHIP,
+            "sections": PT.sections()}
+
+
 def sports() -> dict:
     """运动设置的表单值（心率阈值 / FTP / 骑行模板 / 区间名称）。
 

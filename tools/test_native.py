@@ -269,6 +269,21 @@ def main() -> int:
         PORT = keep
         srv2.shutdown()
 
+    print("\n8. 隐私说明（正文只有一份）")
+    st, js, _, _ = req("GET", "/api/v1/privacy")
+    check("隐私正文 200", st == 200 and js.get("ok") is True, str(js)[:160])
+    titles = [s.get("title") for s in (js.get("sections") or [])]
+    check("五段都在", len(titles) == 5 and "什么时候会联网" in titles, str(titles))
+    check("正文带粗体标记与换行",
+          any("**" in (s.get("text") or "") for s in js.get("sections") or [])
+          and any("\n" in (s.get("text") or "")
+                  for s in js.get("sections") or []), str(titles))
+    # 旧页与接口必须同源：旧页里也得有同一句话
+    from garmin_cn import ui as _UI
+
+    check("旧 /privacy 页用的是同一份正文",
+          "GPS 轨迹" in _UI.privacy_page(), "旧页缺关键句")
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

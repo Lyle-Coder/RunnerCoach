@@ -2362,6 +2362,8 @@ class _Handler(SimpleHTTPRequestHandler):
                 out = N.me()
                 out["user"] = {"id": 0, "nickname": "本机", "phone": ""}
                 return self._json(out)
+            if path == "/api/v1/privacy":
+                return self._json(N.privacy())
             if path == "/api/v1/files":
                 # 产物清单（output 里的 html / png / mp4）。列什么、怎么命名、
                 # 删哪些，规则都在 `outfiles.py` 一处。
