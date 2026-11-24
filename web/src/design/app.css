@@ -532,3 +532,349 @@ a {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+/* ---------------- 同步状态条 ---------------- */
+/* 常驻顶部：离线 / 待同步 / 冲突三种状态必须一直被看见，否则用户会以为
+   「我改了但没生效」是丢数据。sticky 占位，不遮内容。 */
+.syncbar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  background: rgba(7, 11, 18, 0.92);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+.syncrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 7px var(--sp-4);
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+.sdot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex: 0 0 auto;
+}
+.syncbar[data-tone="off"] .sdot {
+  background: var(--ink-3);
+}
+.syncbar[data-tone="busy"] .sdot {
+  background: var(--warn);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.syncbar[data-tone="warn"] .sdot {
+  background: var(--bad);
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.stxt {
+  color: var(--ink-2);
+}
+.syncbar[data-tone="off"] .stxt {
+  color: var(--ink-3);
+}
+.serr {
+  color: var(--bad);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40%;
+}
+.slink {
+  margin-left: auto;
+  background: none;
+  border: 0;
+  padding: 4px 2px;
+  font: inherit;
+  color: var(--brand-ink);
+  font-size: var(--fs-micro);
+}
+.slink.warn {
+  color: var(--warn);
+  margin-left: 6px;
+}
+
+/* 冲突：左边我的、右边服务器的，并排看 */
+.conflist {
+  list-style: none;
+  margin: 0;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 0 var(--sp-4) var(--sp-3);
+}
+.conflist li {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.chd {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-cap);
+  margin-bottom: 8px;
+}
+.cmp {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.cmp p {
+  margin: 2px 0 0;
+  font-size: var(--fs-cap);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.cbtns {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* ---------------- 笔记 ---------------- */
+.notebox {
+  width: 100%;
+  resize: vertical;
+  min-height: 62px;
+  padding: 10px 12px;
+  border-radius: var(--r-1);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-body);
+  line-height: 1.6;
+}
+.notebox:focus {
+  outline: none;
+  border-color: var(--line-brand);
+}
+.notebox::placeholder {
+  color: var(--ink-3);
+}
+.notefoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+/* ---------------- 计划 ---------------- */
+.plandays {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.plandays li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.plandays li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.plandays li[data-today] {
+  background: linear-gradient(90deg, var(--brand-soft), transparent 70%);
+  margin: 0 calc(var(--sp-4) * -1);
+  padding: 10px var(--sp-4);
+  border-radius: var(--r-1);
+}
+.pd-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-cap);
+}
+.pd-head b {
+  font-size: var(--fs-lead);
+  font-variant-numeric: tabular-nums;
+}
+.pd-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.pi {
+  font-size: var(--fs-cap);
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.pi i {
+  font-style: normal;
+  color: var(--ink-3);
+  margin-left: 5px;
+}
+.rest {
+  font-size: var(--fs-cap);
+  color: var(--cyan);
+}
+.pd-note {
+  margin: 6px 0 0;
+  font-size: var(--fs-cap);
+  color: var(--ink-2);
+}
+.pd-btns {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.pd-edit {
+  margin-top: 8px;
+}
+.btn.sm {
+  margin-top: 0;
+  padding: 6px 12px;
+  font-size: var(--fs-cap);
+  background: var(--brand-soft);
+}
+.btn.ghost {
+  background: transparent;
+  border-color: var(--line-strong);
+  color: var(--ink-2);
+}
+.btn.sm:disabled {
+  opacity: 0.5;
+}
+.input {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: var(--r-1);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-cap);
+}
+.input:focus {
+  outline: none;
+  border-color: var(--line-brand);
+}
+
+/* 小标签：待同步 / 改过 / 已完成 / 没跑 */
+.tag {
+  font-size: 10px;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.tag.pend {
+  color: var(--warn);
+  border-color: rgba(245, 165, 36, 0.34);
+  background: var(--warn-soft);
+}
+.tag.ok {
+  color: var(--ok);
+  border-color: rgba(63, 211, 154, 0.3);
+}
+.tag.bad {
+  color: var(--bad);
+  border-color: rgba(242, 85, 90, 0.3);
+}
+.acts .tag {
+  color: var(--cyan);
+}
+
+/* ---------------- 历史 ---------------- */
+.hist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hist > li {
+  border-bottom: 1px solid var(--line);
+}
+.hist > li:last-child {
+  border-bottom: 0;
+}
+.histrow {
+  display: grid;
+  grid-template-columns: 68px repeat(3, minmax(0, 1fr)) 62px;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.histrow .hd {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+.histrow .hd b {
+  font-size: var(--fs-lead);
+  font-variant-numeric: tabular-nums;
+}
+.histrow .hd i {
+  font-style: normal;
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+.histrow .hm {
+  font-size: var(--fs-cap);
+  font-variant-numeric: tabular-nums;
+}
+.histrow .hm i {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--ink-3);
+  margin-right: 4px;
+}
+.histrow .hk {
+  text-align: right;
+  font-size: var(--fs-cap);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.hist > li[data-today] .histrow .hd b {
+  color: var(--brand-ink);
+}
+.histacts {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  background: var(--surface-2);
+  border-radius: var(--r-1);
+}
+.histacts li {
+  display: grid;
+  grid-template-columns: 34px 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: var(--fs-cap);
+}
+.histacts b {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 窄屏：历史行去掉「静息」一列（信息密度换可读性） */
+@media (max-width: 360px) {
+  .histrow {
+    grid-template-columns: 62px repeat(2, minmax(0, 1fr)) 56px;
+  }
+  .histrow .hm:nth-of-type(3) {
+    display: none;
+  }
+}

@@ -25,13 +25,44 @@ def main() -> int:
     except ValueError:
         payload = {}
 
-    if kind != "today":
+    if kind not in ("today", "sync_pull", "sync_push"):
         print(f"unknown view: {kind}", file=sys.stderr)
         return 2
 
     from garmin_cn import appapi as A
     from garmin_cn import store as ST
     from garmin_cn import todayapi as T
+
+    if kind in ("sync_pull", "sync_push"):
+        from pathlib import Path
+
+        from api import sync as SY
+
+        s = ST.Store(A.DB)
+        try:
+            plan = {}
+            try:
+                plan = A.plan(False) or {}
+            except Exception:      # noqa: BLE001 - 计划坏了不该让同步整体失败
+                plan = {}
+            if kind == "sync_pull":
+                out = SY.pull(s, Path(A.HOME), int(payload.get("cursor") or 0),
+                              int(payload.get("window") or 35), plan=plan)
+            else:
+                out = SY.push(s, Path(A.HOME), payload.get("ops") or [],
+                              int(payload.get("cursor") or 0))
+                # 推完顺手把最新状态带回去：客户端少一次往返，弱网下差别明显。
+                out["pull"] = SY.pull(s, Path(A.HOME),
+                                      int(payload.get("cursor") or 0),
+                                      int(payload.get("window") or 35),
+                                      plan=A.plan(False) or plan)
+        finally:
+            try:
+                s.conn.close()
+            except Exception:      # noqa: BLE001
+                pass
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
 
     today = dt.date.today().isoformat()
     want = str(payload.get("date") or "")[:10]

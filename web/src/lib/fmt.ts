@@ -30,6 +30,13 @@ export function pace(sec: number | null | undefined): string {
   return `${Math.floor(s / 60)}'${String(s % 60).padStart(2, "0")}"`;
 }
 
+/** 本地日历今天（YYYY-MM-DD）。不用 toISOString：那是 UTC，东八区早上 8 点前会差一天。 */
+export function todayISO(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 const DOW = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
 export function dow(iso: string): string {

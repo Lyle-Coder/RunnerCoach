@@ -26,14 +26,18 @@ function goLogin(login?: string) {
   location.href = `${to}?next=${encodeURIComponent(location.pathname)}`;
 }
 
-export async function getJSON<T>(path: string): Promise<T> {
+async function request<T>(
+  path: string,
+  init: RequestInit & { timeoutMs?: number } = {},
+): Promise<T> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? TIMEOUT_MS);
   let res: Response;
   try {
     res = await fetch(path, {
       credentials: "same-origin",
-      headers: { Accept: "application/json" },
+      headers: { Accept: "application/json", ...(init.headers || {}) },
+      ...init,
       signal: ctrl.signal,
     });
   } catch (e) {
@@ -60,4 +64,18 @@ export async function getJSON<T>(path: string): Promise<T> {
     throw new ApiError(obj.error || `请求失败（${res.status}）`, res.status);
   }
   return body as T;
+}
+
+export function getJSON<T>(path: string): Promise<T> {
+  return request<T>(path);
+}
+
+export function postJSON<T>(path: string, body: unknown,
+                            timeoutMs = 20_000): Promise<T> {
+  return request<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    timeoutMs,
+  });
 }

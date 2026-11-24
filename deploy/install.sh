@@ -63,7 +63,10 @@ fi
 # 只读 JSON 接口是个包（server/api/），整目录拷；漏了的表现是所有 /api 请求
 # 都是 ImportError → 500，SPA 打开就是「没拿到数据」。
 if [ -d server/api ]; then
-  cp -rf server/api "$APP/"
+  # 先删再拷：`cp -r server/api $APP/` 在目标已存在时会变成 $APP/api/api，
+  # 于是 ImportError: cannot import name 'sync' from 'api'（线上真发生过）。
+  rm -rf "$APP/api"
+  cp -rf server/api "$APP/api"
   find "$APP/api" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
 fi
 mkdir -p "$APP/users"

@@ -48,12 +48,21 @@
   Capacitor 壳本来就在 M5，那时一起做，不做「把 JS 塞进 Python 模块」这种绕法
 - 契约文档：`docs/rearch/api.md`
 
-### M3 同步层（本地优先）
+### M3 同步层（本地优先）（已完成）
 
-- 本地库 schema（活动 / 日汇总 / 计划 / 笔记），op-sqlite + IndexedDB 双适配
-- `push/pull` 游标协议与三种合并语义（追加 / 字段 LWW / 集合并集）
-- 离线队列与冲突可见
-- 验收：飞行模式下改计划、写笔记、看历史，恢复网络后一致
+- 本地库 `web/src/store/`：适配器接口（5 个方法）+ IndexedDB 实现 + 内存兜底；
+  表：`days` / `acts` / `plan` / `notes` / `outbox` / `meta` / `today`
+- 协议 `/api/v1/sync`：GET 拉（整窗口 + rev 游标）、POST 推（OCC `base_rev`）；
+  服务端 `server/api/sync.py`，`sync.db` 存 `revs` / `changes` / `tombstones` /
+  `applied`（幂等）
+- 合并语义只有两种：`note`、`plan`，都是「整条替换 / 撤销」，冲突判定看
+  `base_rev` 是否等于服务端 rev。**不用时间戳定胜负**（客户端时钟不可信）
+- 冲突可见：并排显示「我的 / 服务器的」，两个按钮；校验失败单独一栏只能丢弃
+- 页面：今日（本地优先 + 笔记卡）、`/next/plan`（休息 / 备注）、`/next/history`
+- 验收：断网模拟（接口全 503）下今日/历史照常渲染、写笔记进 outbox 并显示
+  「1 条待同步」；`test_sync.py` 36 项、`test_web.py` 78 项全绿
+- 契约与边界：`docs/rearch/sync.md`
+- **没做**：改课次内容（留 App）、SQLite 适配器（M5 随 Capacitor）、SSE（M4）
 
 ### M4 小组与实时
 
@@ -88,7 +97,8 @@
 python cli.py selftest              # 2034 条断言
 python tools/kernel_golden.py       # 83 条真实明细的行为锁定
 server/test_groups.py               # 324 项
-server/test_web.py                  # 67 项（含 /api/v1 与 /next）
+server/test_web.py                  # 78 项（含 /api/v1 与 /next）
+server/test_sync.py                 # 36 项（合并语义 / 冲突 / 幂等）
 tools/test_bgsync.py                # 20 项
 python tools/text_audit.py          # 基线 54 处，不得新增
 python tools/audit_ui.py --width 360 390 430

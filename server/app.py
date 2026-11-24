@@ -1675,6 +1675,9 @@ class Handler(BaseHTTPRequestHandler):
             if _mp == "/app" or _mp.startswith("/app/"):
                 import webapp
                 return webapp.handle_post(self)
+            if _mp == "/api" or _mp.startswith("/api/"):
+                import api
+                return api.handle_post(self)
             body = self._read_body()
             ip = self.headers.get("X-Forwarded-For", "").split(",")[0].strip() \
                 or self.client_address[0]

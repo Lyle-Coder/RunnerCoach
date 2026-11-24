@@ -8672,6 +8672,27 @@ def run() -> int:
 
         assert _D.TOKENS.strip() in _tok.read_text(encoding="utf-8"), \
             "web/src/design/tokens.css 和 design.py 不同步，跑 tools/gen_tokens.py --write"
+    # ---- M3 同步层护栏 ------------------------------------------------
+    _ssync = (ROOT / "server/api/sync.py").read_text(encoding="utf-8")
+    assert "def pull(" in _ssync and "def push(" in _ssync, "同步协议缺 pull/push"
+    assert "base_rev" in _ssync, "同步没做 OCC，冲突会被静默覆盖"
+    assert "applied" in _ssync, "推送没做幂等，弱网重试会被判成冲突"
+    # 客户端：只有 store/db.ts 能碰 indexedDB，页面只认 repo / engine
+    _bad = []
+    for _f in (ROOT / "web/src").rglob("*.ts*"):
+        _norm = str(_f).replace("\\", "/")
+        if _norm.endswith("store/db.ts") or "node_modules" in _norm:
+            continue
+        if "indexedDB" in _f.read_text(encoding="utf-8"):
+            _bad.append(_f.name)
+    assert not _bad, f"这些文件绕过了本地库适配器直接用 indexedDB：{_bad}"
+    # 页面不许自己 fetch：写操作必须走 outbox，否则断网就丢
+    _engine = (ROOT / "web/src/sync/engine.ts").read_text(encoding="utf-8")
+    assert "api/client" in _engine, "同步引擎没走统一的请求封装"
+    for _pg in (ROOT / "web/src/pages").glob("*.tsx"):
+        _src = _pg.read_text(encoding="utf-8")
+        assert "fetch(" not in _src, f"{_pg.name} 里直接 fetch 了，写操作要经 engine"
+
     # 有构建产物时，index.html 必须指向 /next 下的 assets（base 写错会全 404）
     _idx = ROOT / "server/web/spa/index.html"
     if _idx.is_file():

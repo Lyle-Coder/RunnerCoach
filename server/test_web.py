@@ -258,6 +258,54 @@ def main() -> int:
         st, js3, _, _ = req("GET", "/api/v1/nope", cookie=ck_a)
         check("未知接口 404", st == 404 and js3.get("error") == "not_found", str(st))
 
+        print("\n3.55 同步接口（/api/v1/sync）")
+
+        st, js, txt, _ = req("GET", "/api/v1/sync")
+        check("未登录拉取 401", st == 401 and js.get("error") == "unauthorized",
+              f"{st} {txt[:120]}")
+
+        st, js, txt, _ = req("GET", "/api/v1/sync?cursor=0&window=7", cookie=ck_a)
+        check("拉取 200", st == 200 and js.get("ok") is True, f"{st} {txt[:160]}")
+        check("拉取有游标与窗口",
+              isinstance(js.get("cursor"), int) and js.get("window", {}).get("days") == 7,
+              str(js)[:160])
+        check("拉取有计划与笔记字段",
+              "plan" in js and "notes" in js and "deleted_notes" in js, str(js)[:160])
+
+        st, js, txt, _ = req("POST", "/api/v1/sync", {
+            "cursor": 0,
+            "ops": [{"id": "w-1", "kind": "note", "key": "2026-11-24",
+                     "payload": {"text": "网页端写的笔记"}, "base_rev": 0}],
+        }, cookie=ck_a)
+        check("推一条笔记成功",
+              st == 200 and js.get("applied") and not js.get("conflicts"),
+              f"{st} {txt[:200]}")
+        check("推完带回最新状态", isinstance(js.get("pull"), dict)
+              and js["pull"].get("notes"), str(js)[:200])
+
+        st, js, _, _ = req("GET", "/api/v1/sync?cursor=0&window=7", cookie=ck_a)
+        note = (js.get("notes") or [{}])[0]
+        check("拉回来能看到那条笔记", note.get("text") == "网页端写的笔记", str(note))
+
+        st, js, _, _ = req("POST", "/api/v1/sync", {
+            "cursor": 1,
+            "ops": [{"id": "w-2", "kind": "note", "key": "2026-11-24",
+                     "payload": {"text": "另一台设备"}, "base_rev": 0}],
+        }, cookie=ck_a)
+        check("旧 base_rev 判冲突",
+              st == 200 and js.get("conflicts") and not js.get("applied"),
+              str(js)[:200])
+        check("冲突带回服务端内容",
+              (js.get("conflicts") or [{}])[0].get("text") == "网页端写的笔记",
+              str(js)[:200])
+
+        st, js, _, _ = req("POST", "/api/v1/sync", {"cursor": 0, "ops": []},
+                           cookie=ck_a)
+        check("空 ops 不报错", st == 200 and js.get("ok") is True, str(js)[:120])
+
+        st, js, _, _ = req("POST", "/api/v1/sync", "not-an-object", cookie=ck_a)
+        check("body 不是对象时 400", st == 400, f"{st} {js}")
+
         print("\n3.6 新版静态页与灰度开关")
         st, _, txt, hdrs = req("GET", "/next")
         check("/next 可访问", st == 200 and "root" in txt, f"{st}")

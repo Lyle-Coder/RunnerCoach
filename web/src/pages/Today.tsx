@@ -1,6 +1,12 @@
+import { useEffect, useState } from "react";
 import { LoadChart, Ring, Spark, toneOf } from "../components/charts";
-import { useToday } from "../api/today";
-import { DASH, dow, dur, km, md, monthDay, n, pace, sportCn, staleText } from "../lib/fmt";
+import { NoteCard } from "../components/NoteCard";
+import { latestToday, todayCache } from "../store/repo";
+import { useSync } from "../sync/useSync";
+import type { TodayData } from "../api/types";
+import {
+  DASH, dow, dur, km, md, monthDay, n, pace, sportCn, staleText, todayISO,
+} from "../lib/fmt";
 
 /** 「今日」：一页回答「今天怎么样、今天怎么练」。
  *
@@ -9,23 +15,39 @@ import { DASH, dow, dur, km, md, monthDay, n, pace, sportCn, staleText } from ".
  * `garmin_cn/metrics.py` 一处，否则又会出现两端数字对不上。
  */
 export function Today() {
-  const { data, error, loading, reload } = useToday();
+  // 先读本地：有缓存就立刻画出来，网络回来再更新。断网时这一页照样能看，
+  // 只是顶部会写清「这是几点的数据」。
+  const sync = useSync();
+  const [data, setData] = useState<TodayData | null>(null);
+  const [savedAt, setSavedAt] = useState(0);
+  const today = todayISO();
 
-  if (error) {
-    return (
-      <main className="app">
-        <div className="card empty">
-          <b>没拿到数据</b>
-          <p className="note">{error}</p>
-          <button className="btn" onClick={reload}>
-            重试
-          </button>
-        </div>
-      </main>
-    );
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const hit = (await todayCache(today)) ?? (await latestToday());
+      if (!alive || !hit) return;
+      setData(hit.data);
+      setSavedAt(hit.savedAt);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [today, sync.dataRev]);
+
+  if (!data) {
+    if (sync.error) {
+      return (
+        <main className="app">
+          <div className="card empty">
+            <b>没拿到数据</b>
+            <p className="note">{sync.error}</p>
+          </div>
+        </main>
+      );
+    }
+    return <Skeleton />;
   }
-  if (loading && !data) return <Skeleton />;
-  if (!data) return null;
 
   const r = data.readiness;
   const l = data.load;
@@ -42,6 +64,14 @@ export function Today() {
         <h1>{monthDay(data.date)}</h1>
         <div className="chips">
           {stale ? <span className="chip warn">{stale}</span> : null}
+          {!sync.online ? (
+            <span className="chip warn">
+              离线{savedAt ? ` · 缓存 ${new Date(savedAt).toTimeString().slice(0, 5)}` : ""}
+            </span>
+          ) : null}
+          {data.date !== today ? (
+            <span className="chip">显示 {md(data.date)} 的快照</span>
+          ) : null}
           <span className="chip">近 {data.meta.stats_days} 天数据</span>
         </div>
       </header>
@@ -201,6 +231,8 @@ export function Today() {
           </div>
         ) : null}
       </section>
+
+      <NoteCard date={today} />
 
       {data.flags.length ? (
         <section className="card">

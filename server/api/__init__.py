@@ -97,6 +97,21 @@ def call(uid: int, kind: str, payload: dict | None = None,
         raise RuntimeError("接口返回的不是 JSON") from e
 
 
+def sync_pull(uid: int, cursor: int = 0, window: int = 35) -> dict:
+    """拉一次：设备数据整窗口 + 计划整周 + 我还没见过的笔记改动。
+
+    不进缓存：同步要的是「此刻」，缓存会让客户端以为已经是最新。
+    """
+    return call(uid, "sync_pull", {"cursor": int(cursor or 0),
+                                   "window": int(window or 35)}, timeout=45)
+
+
+def sync_push(uid: int, ops: list, cursor: int = 0) -> dict:
+    """推一批 ops。成功/冲突/失败分开回，冲突带上服务端版本。"""
+    return call(uid, "sync_push", {"ops": ops, "cursor": int(cursor or 0)},
+                timeout=60)
+
+
 def today(uid: int, date: str | None = None) -> dict:
     """今日视图。带 45 秒缓存。"""
     kind = "today"
@@ -160,6 +175,13 @@ def handle(handler) -> None:
             "phone": _mask(str(_field(me, "phone") or "")),
         }})
 
+    if path == "/api/v1/sync":
+        try:
+            return _json(handler, sync_pull(
+                uid, int(qs.get("cursor") or 0), int(qs.get("window") or 35)))
+        except (RuntimeError, ValueError) as e:
+            return _json(handler, {"ok": False, "error": str(e)}, 503)
+
     if path == "/api/v1/today":
         date = str(qs.get("date") or "")[:10] or None
         try:
@@ -176,6 +198,29 @@ def _field(row, key: str):
         return row[key]
     except (IndexError, KeyError, TypeError):
         return ""
+
+
+def handle_post(handler) -> None:
+    """`POST /api/v1/sync`：把客户端攒下的改动落盘。"""
+    import webapp
+
+    path = handler.path.split("?")[0].rstrip("/") or "/api/v1"
+    me = webapp._me(handler)
+    if not me:
+        return _json(handler, {"ok": False, "error": "unauthorized",
+                               "login": "/app/login"}, 401)
+    uid = int(me["user_id"])
+    try:
+        body = handler._read_body()
+    except Exception as e:      # noqa: BLE001 - Gate(400/413) 也走这里
+        return _json(handler, {"ok": False, "error": str(e)}, 400)
+    if path != "/api/v1/sync":
+        return _json(handler, {"ok": False, "error": "not_found"}, 404)
+    try:
+        return _json(handler, sync_push(
+            uid, body.get("ops") or [], int(body.get("cursor") or 0)))
+    except RuntimeError as e:
+        return _json(handler, {"ok": False, "error": str(e)}, 503)
 
 
 def _mask(phone: str) -> str:
