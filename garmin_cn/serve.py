@@ -393,6 +393,25 @@ class _Handler(SimpleHTTPRequestHandler):
             # output/_progress/<run>.json，这里只负责读和清理残留。
             return self._json(self._progress(root))
         if u.path == "/view":
+            # 旧页的「某一天看板」＝新版 `/next/day/{date}`，按日期直接换过去。
+            # 没有 date 参数（或格式不对）就回历史列表——`/view` 只在这两个地方
+            # 被链接（历史行、首页赛事提醒），落在这两页都对得上。
+            _q = parse_qs(u.query)
+            _d = (_q.get("date") or [""])[0].strip()
+            if ((_q.get("legacy") or [""])[0] != "1"
+                    and (Path(_spa_root()) / "index.html").is_file()):
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", _d):
+                    _to = "/next/day/" + _d
+                elif (_q.get("from") or [""])[0] == "today":
+                    _to = "/next"
+                else:
+                    _to = "/next/history"
+                self.send_response(303)
+                self.send_header("Location", _to)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.close_connection = True
+                return
             return self._html(history.view_page(parse_qs(u.query)))
         if u.path in ("/history", "/history.html"):
             return self._html(history.history_page(parse_qs(u.query)))
