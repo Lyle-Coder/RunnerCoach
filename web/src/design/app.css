@@ -3094,3 +3094,122 @@ a {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------------- 行程增删与装备清单（EventTrip / EventGear） ---------------- */
+/* 手填的那几条多一行：「地点 + 定位 / 删」。资料里认出来的行程没有这一行
+   ——它们删了也会下一轮再冒出来，给按钮只是骗人 */
+.tplist li {
+  flex-wrap: wrap;
+}
+.tacts {
+  flex: 0 0 100%;
+  /* 用 padding 对齐而不是 margin：basis 100% 再加外侧 margin，
+     这一行会比卡片宽 84px，按钮整个跑到屏幕外（真踩过） */
+  box-sizing: border-box;
+  padding-left: 84px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+}
+.tplace {
+  flex: 1;
+  min-width: 0;
+  font-style: normal;
+  font-size: 10px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 没认出地址时补一个：一行输入 + 定位，不弹窗不换页 */
+.tripgeo {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.tripgeo .input {
+  flex: 1;
+  min-width: 0;
+}
+/* 加行程：类型段选 + 三个字段 */
+.tripform {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.tripform label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tripform label > span {
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.tripkinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tripkinds button {
+  padding: 6px 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-cap);
+}
+.tripkinds button.on {
+  background: var(--brand-soft);
+  border-color: var(--line-brand);
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+/* 装备进度条：和老页一样细，不抢勾选的注意力 */
+.gwrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 2px;
+}
+.gwrap .gbar {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.gwrap .gbar i {
+  display: block;
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--ok);
+}
+.gwrap span {
+  font-size: 10px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+/* 删按钮挂在行右侧：分隔线挪到外层，否则每行会多一条 */
+.gerow {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.gerow:last-child {
+  border-bottom: 0;
+}
+.gerow .gearrow {
+  flex: 1;
+  min-width: 0;
+  border-bottom: 0;
+}
+.gerow .btn.xs {
+  margin-top: 9px;
+}

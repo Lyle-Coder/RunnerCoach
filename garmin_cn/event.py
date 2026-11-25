@@ -2188,6 +2188,58 @@ def set_gear(slug: str | None, idx: int, done: bool) -> bool:
     return False
 
 
+def _gear_write(slug: str, lines: list[str]) -> None:
+    p = _dir(slug) / "gear.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    io.open(p, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+
+
+def gear_add(slug: str | None, text: str) -> list[dict]:
+    """在清单末尾加一条要备的东西。
+
+    「末尾」指的是**最后一条勾选项之后**，不是文件末尾：gear.md 用户可以
+    在结尾写备注，把新条目塞到备注后面，看清单时就成了最后一行散字。
+    """
+    slug = active_slug(slug)
+    t = str(text or "").strip()[:60]
+    if not t:
+        raise ValueError("写一下要加什么装备")
+    p = _dir(slug) / "gear.md"
+    if not p.exists():
+        seed_gear(slug)
+    lines = io.open(p, encoding="utf-8").read().splitlines()
+    last = -1
+    for i, line in enumerate(lines):
+        if re.match(r"^- \[[ xX]\]\s*.+$", line.strip()):
+            last = i
+    row = "- [ ] %s" % t
+    if last >= 0:
+        lines.insert(last + 1, row)
+    else:
+        lines.append(row)
+    _gear_write(slug, lines)
+    return gear_items(slug)
+
+
+def gear_del(slug: str | None, idx: int) -> list[dict]:
+    """删掉第 idx 项（idx 是第几个**勾选项**，不是文件第几行）。"""
+    slug = active_slug(slug)
+    p = _dir(slug) / "gear.md"
+    if not p.exists():
+        raise ValueError("这场还没有装备清单")
+    lines = io.open(p, encoding="utf-8").read().splitlines()
+    n = 0
+    for i, line in enumerate(lines):
+        if not re.match(r"^- \[[ xX]\]\s*.+$", line.strip()):
+            continue
+        if n == int(idx):
+            lines.pop(i)
+            _gear_write(slug, lines)
+            return gear_items(slug)
+        n += 1
+    raise ValueError("清单里没有这一项（重新打开页面再试）")
+
+
 def gear_progress(slug: str | None = None) -> dict:
     slug = active_slug(slug)
     p = _dir(slug) / "gear.md"

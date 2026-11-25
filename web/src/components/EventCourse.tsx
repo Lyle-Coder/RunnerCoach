@@ -57,7 +57,7 @@ export function EventCourse({
   const [newKm, setNewKm] = useState("");
   const [newCut, setNewCut] = useState("");
   // 删除两步确认（WebView 里 window.confirm 没反应）
-  const [armed, setArmed] = useState(0);
+  const [armed, setArmed] = useState<number | null>(null);
   const [paste, setPaste] = useState("");
   const [pasting, setPasting] = useState(false);
   const timer = useRef(0);
@@ -66,7 +66,7 @@ export function EventCourse({
   useEffect(() => {
     setEditing(false);
     setAdding(false);
-    setArmed(0);
+    setArmed(null);
   }, [slug, meta.points, rows.length]);
 
   function startEdit() {
@@ -142,10 +142,10 @@ export function EventCourse({
     if (armed !== idx) {
       setArmed(idx);
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setArmed(0), 4000);
+      timer.current = window.setTimeout(() => setArmed(null), 4000);
       return;
     }
-    setArmed(0);
+    setArmed(null);
     void (async () => {
       const r = await run(() => delCp(slug, idx));
       if (r.ok) {

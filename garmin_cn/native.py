@@ -372,7 +372,11 @@ def _trips_payload(slug: str) -> list[dict]:
                     "place": x.get("place") or "",
                     "manual": bool(x.get("manual")),
                     "booked": bool(x.get("booked")),
-                    "source": x.get("source") or ""})
+                    "source": x.get("source") or "",
+                    # 只有手填的能删、能补地址：资料里认出来的那些删了也会
+                    # 下一轮重新出现，给了按钮只是骗人
+                    "idx": x.get("idx") if x.get("manual") else None,
+                    "pinned": bool(x.get("lat") and x.get("lon"))})
     return out
 
 
@@ -1112,6 +1116,55 @@ def event_action(action: str, payload: dict) -> dict:
             return {"ok": False, "error": "清单里没有这一项（重新打开页面再试）"}
         g = E.gear_progress(slug)
         return {"ok": True, "data": {"done": g["done"], "total": g["total"],
+                                     "missing": g["missing"][:6]}}
+    if action == "trip":
+        # 行程的增 / 删 / 补地址。地址解析要联网（高德），失败也照存文字——
+        # 不能因为定位没成功就把用户订好的酒店信息丢掉。
+        act = str(body.get("act") or "add")
+        s = ev_slug(E, slug)
+        try:
+            if act == "add":
+                item = E.trip_add(s, str(body.get("kind") or "other"),
+                                  str(body.get("at") or ""),
+                                  str(body.get("label") or ""),
+                                  str(body.get("place") or ""))
+                msg = "已加进行程"
+                if item.get("kind") in E.BOOKING_KINDS:
+                    msg += "，这一类不用再催预订了"
+                if str(body.get("place") or "").strip() and not item.get("lat"):
+                    msg += "；地址没定位到（写具体一点，或确认配了高德 Key）"
+            elif act == "geo":
+                got = E.trip_geo(s, int(body.get("idx")),
+                                 str(body.get("place") or ""))
+                msg = ("已定位，赛道图上会标出来" if got and got.get("lat")
+                       else "地址还是没定位到（写具体一点，比如「彭州市 白鹿镇」）")
+            elif act == "del":
+                if not E.trip_del(s, int(body.get("idx"))):
+                    raise ValueError("这条行程已经不存在了")
+                msg = "已删除这条行程"
+            else:
+                raise ValueError(f"不认识的行程操作：{act}")
+        except (TypeError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        # 填了航班/住宿会连带把那一类预订标成已订，所以两样一起回
+        return {"ok": True, "data": {"msg": msg,
+                                     "trips": _trips_payload(s),
+                                     "bookings": _bookings_payload(s)}}
+    if action in ("gear_add", "gear_del"):
+        # 清单条目的增删。勾选还是走原来的 "gear"（只改一行，解析快）
+        s = ev_slug(E, slug)
+        try:
+            if action == "gear_add":
+                items = E.gear_add(s, str(body.get("text") or ""))
+                msg = "加了一条"
+            else:
+                items = E.gear_del(s, int(body.get("idx")))
+                msg = "删掉了"
+        except (TypeError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        g = E.gear_progress(s)
+        return {"ok": True, "data": {"msg": msg, "items": items[:40],
+                                     "done": g["done"], "total": g["total"],
                                      "missing": g["missing"][:6]}}
     if action == "booking":
         # 标「已订 / 不用提醒」或「仍需提醒」。按类型，不按行程下标（会漂）。

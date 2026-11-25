@@ -9020,8 +9020,13 @@ def run() -> int:
         assert _act in _na3, f"native 缺动作 {_act}"
     for _ui in ("home?.bookings", "home?.gear.items", "home?.trips", "home?.docs"):
         assert _ui in _eg, f"备赛页没渲染 {_ui}"
-    assert "setGear(" in _eg and "setBooking(" in _eg, \
-        "备赛页没走 api/event 的写动作"
+    # 行程与装备各自一个组件，写动作在那两个文件里
+    _egt = (ROOT / "web/src/components/EventTrip.tsx").read_text(encoding="utf-8")
+    _egg = (ROOT / "web/src/components/EventGear.tsx").read_text(encoding="utf-8")
+    assert "setBooking(" in _egt and "addTrip(" in _egt and "delTrip(" in _egt, \
+        "行程卡没走 api/event 的写动作"
+    assert "setGear(" in _egg and "addGear(" in _egg and "delGear(" in _egg, \
+        "装备卡没走 api/event 的写动作"
     # 勾选后必须重读，不能在前端自己「减一」——合计在服务端算
     assert "await load(home.event.slug)" in _eg, \
         "勾完没重读（前端自己改数字会和磁盘对不上）"

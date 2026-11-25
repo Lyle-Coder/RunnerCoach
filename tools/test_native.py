@@ -1007,6 +1007,87 @@ def main() -> int:
     check("接口层：未知赛事改补给被拒（不 500）",
           st == 400 and "没有这个赛事" in str(jf.get("error")), str(jf)[:120])
 
+    print("\n24. 备赛：行程增删与装备清单增删（临时目录）")
+    code10 = (
+        "import json;"
+        "from garmin_cn import native as N;"
+        "a=N.event_action('trip', {'slug':'demo-42k','act':'add','kind':'stay',"
+        "'at':'2026-12-19 15:00','label':'入住 都江堰锦江之星','place':''});"
+        "b=N.event_home('demo-42k');"
+        "c=N.event_action('trip', {'slug':'demo-42k','act':'geo','idx':0,'place':''});"
+        "d=N.event_action('trip', {'slug':'demo-42k','act':'del','idx':0});"
+        "e=N.event_home('demo-42k');"
+        # 时间认不出来 / 名字空：都要报错，不能猜一个日期存进去
+        "f=N.event_action('trip', {'slug':'demo-42k','act':'add','kind':'flight',"
+        "'at':'下周三','label':'x'});"
+        "g=N.event_action('trip', {'slug':'demo-42k','act':'add','kind':'flight',"
+        "'at':'2026-12-19 08:00','label':''});"
+        # 装备：加一条、勾一条、删一条、删不存在的、加空的
+        "h=N.event_action('gear_add', {'slug':'demo-42k','text':'备用电池 2 组'});"
+        "i=N.event_home('demo-42k');"
+        "k=N.event_action('gear_del', {'slug':'demo-42k','idx':999});"
+        "m=N.event_action('gear_add', {'slug':'demo-42k','text':'   '});"
+        "print(json.dumps({'a':a,'trips':b['trips'],'c':c,'d':d,"
+        "'n2':len(e['trips']),'f':f,'g':g,'h':h,'gear':i['gear'],"
+        "'k':k,'m':m},ensure_ascii=False))"
+    )
+    r = subprocess.run([sys.executable, "-c", code10], env=env5, cwd=str(ROOT),
+                       capture_output=True, text=True, timeout=90)
+    try:
+        got10 = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got10 = {}
+    a10 = got10.get("a") or {}
+    tr = got10.get("trips") or []
+    check("加一条行程成功", a10.get("ok") is True
+          and len(tr) == 1 and tr[0].get("label") == "入住 都江堰锦江之星",
+          str(tr)[:200])
+    check("行程带上可删的下标（手填的才有）",
+          tr and tr[0].get("idx") == 0 and tr[0].get("manual") is True,
+          str(tr[:1])[:160])
+    check("填了住宿 → 那一类预订自动视为已订",
+          a10.get("ok") is True
+          and "不用再催" in str((a10.get("data") or {}).get("msg")),
+          str((a10.get("data") or {}).get("msg"))[:120])
+    c10 = got10.get("c") or {}
+    check("补地址没认出来也照常返回（不报错、不丢行程）",
+          c10.get("ok") is True and "没定位到" in str(c10.get("data", {}).get("msg")),
+          str(c10.get("data"))[:120])
+    check("删一条行程成功", (got10.get("d") or {}).get("ok") is True
+          and got10.get("n2") == 0, str(got10.get("n2")))
+    check("认不出的时间被拒（不替人猜日期）",
+          (got10.get("f") or {}).get("ok") is False
+          and "时间" in str((got10.get("f") or {}).get("error")),
+          str(got10.get("f"))[:120])
+    check("行程不写名字被拒",
+          (got10.get("g") or {}).get("ok") is False
+          and "写一句" in str((got10.get("g") or {}).get("error")),
+          str(got10.get("g"))[:120])
+    h10 = got10.get("h") or {}
+    gear = got10.get("gear") or {}
+    items = gear.get("items") or []
+    check("加一条装备成功，落在清单末尾",
+          h10.get("ok") is True and items
+          and items[-1].get("text") == "备用电池 2 组", str(items[-1:])[:160])
+    # 第 19 节勾过第 1 项，所以 done 是 1；这里只看总数有没有跟着加
+    check("装备合计跟着变", gear.get("total") == len(items)
+          and gear.get("total") == 12,
+          "%s/%s" % (gear.get("done"), gear.get("total")))
+    check("删不存在的装备项被拒（说人话）",
+          (got10.get("k") or {}).get("ok") is False
+          and "没有这一项" in str((got10.get("k") or {}).get("error")),
+          str(got10.get("k"))[:120])
+    check("空装备名被拒",
+          (got10.get("m") or {}).get("ok") is False
+          and "写一下" in str((got10.get("m") or {}).get("error")),
+          str(got10.get("m"))[:120])
+
+    st, jt3, _ = post("/api/v1/event/trip",
+                      {"slug": "__nope__", "act": "add", "kind": "stay",
+                       "at": "2026-12-19 15:00", "label": "x"})
+    check("接口层：未知赛事加行程被拒（不 500）",
+          st == 400 and "没有这个赛事" in str(jt3.get("error")), str(jt3)[:120])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

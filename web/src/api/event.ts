@@ -116,6 +116,10 @@ export interface TripRow {
   manual: boolean;
   booked: boolean;
   source: string;
+  /** 手填行程在 trip.json 里的下标；资料里认出来的那条是 null（不能删/定位） */
+  idx: number | null;
+  /** 有没有落到坐标上（落到才会在赛道图上打点） */
+  pinned: boolean;
 }
 
 export interface BookingRow {
@@ -464,4 +468,56 @@ export function saveFuel(
   cfg: Partial<FuelCfg>,
 ): Promise<FuelReply> {
   return postJSON<FuelReply>("/api/v1/event/fuel", { slug, ...cfg });
+}
+
+/* ---------------------------------------------------------------- 行程与装备 */
+
+export interface TripReply {
+  ok: boolean;
+  data?: { msg: string; trips: TripRow[]; bookings: BookingRow[] };
+  error?: string;
+}
+
+/** 加一条行程。`place` 填了会顺便解析坐标（要联网，慢一点）。 */
+export function addTrip(
+  slug: string,
+  t: { kind: string; at: string; label: string; place: string },
+): Promise<TripReply> {
+  // 地址解析走高德 Web 服务，给 20 秒：超时不代表没存，服务端先存文字再定位
+  return postJSON<TripReply>("/api/v1/event/trip", { slug, act: "add", ...t }, 20_000);
+}
+
+/** 补/改地点并重新定位。第一次没认出地址时用，不用删了重加。 */
+export function geoTrip(
+  slug: string,
+  idx: number,
+  place: string,
+): Promise<TripReply> {
+  return postJSON<TripReply>("/api/v1/event/trip", { slug, act: "geo", idx, place }, 20_000);
+}
+
+export function delTrip(slug: string, idx: number): Promise<TripReply> {
+  return postJSON<TripReply>("/api/v1/event/trip", { slug, act: "del", idx });
+}
+
+export interface GearReply {
+  ok: boolean;
+  data?: {
+    msg: string;
+    items: GearRow[];
+    done: number;
+    total: number;
+    missing: string[];
+  };
+  error?: string;
+}
+
+/** 加一条强制装备（写进 gear.md 的最后一条勾选项之后）。 */
+export function addGear(slug: string, text: string): Promise<GearReply> {
+  return postJSON<GearReply>("/api/v1/event/gear_add", { slug, text });
+}
+
+/** 删一条。`idx` 是第几个勾选项（不是文件第几行）。 */
+export function delGear(slug: string, idx: number): Promise<GearReply> {
+  return postJSON<GearReply>("/api/v1/event/gear_del", { slug, idx });
 }
