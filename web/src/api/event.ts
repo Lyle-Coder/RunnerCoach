@@ -77,6 +77,51 @@ export interface FuelTotals {
   gels?: number;
 }
 
+export interface TripRow {
+  at: string;
+  label: string;
+  kind: string;
+  days: number;
+  place: string;
+  manual: boolean;
+  booked: boolean;
+  source: string;
+}
+
+export interface BookingRow {
+  kind: string;
+  label: string;
+  due: string;
+  days: number;
+  lead: number;
+  booked: boolean;
+  auto: boolean;
+  reason: string;
+  overdue: boolean;
+}
+
+export interface GearRow {
+  idx: number;
+  done: boolean;
+  text: string;
+}
+
+export interface DocItem {
+  title: string;
+  kind_cn: string;
+  body: string;
+  url: string;
+  at: string;
+}
+
+export interface DocFile {
+  name: string;
+  ext: string;
+  size_text: string;
+  at: string;
+  url: string;
+}
+
 export interface EventHome {
   ok: boolean;
   today: string;
@@ -84,6 +129,10 @@ export interface EventHome {
   slug?: string;
   event?: EventDetail;
   rows: CpRow[];
+  trips: TripRow[];
+  bookings: BookingRow[];
+  gear: { items: GearRow[]; done: number; total: number };
+  docs: { items: DocItem[]; files: DocFile[] };
   fuel: { rows: FuelRow[]; totals: FuelTotals; cfg: Record<string, number> };
   goal_range: { lo_h: number; hi_h: number };
   note: string;
@@ -105,4 +154,24 @@ export interface GoalReply {
 
 export function setGoal(slug: string, goalH: number): Promise<GoalReply> {
   return postJSON<GoalReply>("/api/v1/event/goal", { slug, goal_h: goalH });
+}
+
+export interface ActReply {
+  ok: boolean;
+  data?: Record<string, unknown>;
+  error?: string;
+}
+
+/** 勾选强制装备。`idx` 是清单里的第几项（不含说明行）。 */
+export function setGear(slug: string, idx: number, done: boolean): Promise<ActReply> {
+  return postJSON<ActReply>("/api/v1/event/gear", { slug, idx, done });
+}
+
+/** 标「已订 / 不用提醒」（done=true）或「仍需提醒」（done=false）。 */
+export function setBooking(
+  slug: string,
+  kind: string,
+  done: boolean,
+): Promise<ActReply> {
+  return postJSON<ActReply>("/api/v1/event/booking", { slug, kind, done });
 }

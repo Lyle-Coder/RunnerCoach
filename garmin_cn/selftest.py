@@ -9000,6 +9000,19 @@ def run() -> int:
     _na3 = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")
     assert "def event_home(" in _na3 and "def event_action(" in _na3, \
         "native 缺备赛接口"
+    # 第二步（准备）：行程 / 预订 / 装备 / 资料都在同一个接口里，页面不另取
+    for _fn in ("def _trips_payload(", "def _bookings_payload(",
+                "def _gear_items(", "def _docs_payload("):
+        assert _fn in _na3, f"native 缺 {_fn}（第二步的数据没进接口）"
+    for _act in ('if action == "gear":', 'if action == "booking":'):
+        assert _act in _na3, f"native 缺动作 {_act}"
+    for _ui in ("home?.bookings", "home?.gear.items", "home?.trips", "home?.docs"):
+        assert _ui in _eg, f"备赛页没渲染 {_ui}"
+    assert "setGear(" in _eg and "setBooking(" in _eg, \
+        "备赛页没走 api/event 的写动作"
+    # 勾选后必须重读，不能在前端自己「减一」——合计在服务端算
+    assert "await load(home.event.slug)" in _eg, \
+        "勾完没重读（前端自己改数字会和磁盘对不上）"
     _sv5 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
     assert "/api/v1/event" in _sv5, "App 本地服务没有备赛接口"
     assert "赛事设置只允许在本机" in _sv5, "改目标 / 改状态没做本机限制"

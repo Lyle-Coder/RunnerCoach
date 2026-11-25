@@ -2528,3 +2528,112 @@ a {
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
+
+/* 行程与预订：左边是什么、右边一个动作 */
+.bkrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.bkrow:last-of-type {
+  border-bottom: 0;
+}
+.bkinfo {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 8px;
+  align-items: baseline;
+}
+.bkinfo b {
+  font-size: var(--fs-lead);
+  font-weight: 600;
+}
+.bkinfo span {
+  font-size: var(--fs-cap);
+  font-variant-numeric: tabular-nums;
+}
+.bkinfo em {
+  grid-column: 1 / -1;
+  font-style: normal;
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+  line-height: 1.5;
+}
+.bkrow .btn {
+  flex: none;
+  margin-top: 0;
+  white-space: nowrap;
+}
+/* 行程：时间 + 事情 + 还有几天，一行一条 */
+.tplist {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--line);
+}
+.tplist li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+}
+.tplist .twhen {
+  flex: none;
+  width: 76px;
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.tplist .tlabel {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-cap);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tplist em {
+  flex: none;
+  font-style: normal;
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+}
+/* 强制装备：整行可点，勾选框在左 */
+.gearlist {
+  display: flex;
+  flex-direction: column;
+}
+.gearrow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.gearrow:last-child {
+  border-bottom: 0;
+}
+.gearrow .ck {
+  flex: none;
+  margin-top: 1px;
+}
+.gearrow .gtx {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-cap);
+  line-height: 1.5;
+}
+.gearrow[aria-pressed="true"] .gtx {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}

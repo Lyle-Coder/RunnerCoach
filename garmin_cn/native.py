@@ -345,6 +345,80 @@ def _clock(d) -> str:
     return d.strftime("%m-%d %H:%M") if d else ""
 
 
+def _trips_payload(slug: str) -> list[dict]:
+    """行程与预订里的行程：手填 + 从资料正文认出来的，按时间排好。
+
+    出错就给空表：赛事资料是用户手写的，一条格式不对不该让整页打不开。
+    """
+    from . import event as E
+
+    try:
+        rows = E.trips(slug)
+    except Exception:      # noqa: BLE001
+        return []
+    out = []
+    for x in rows[:16]:
+        out.append({"at": x.get("at") or "", "label": x.get("label") or "",
+                    "kind": x.get("kind") or "other", "days": x.get("days") or 0,
+                    "place": x.get("place") or "",
+                    "manual": bool(x.get("manual")),
+                    "booked": bool(x.get("booked")),
+                    "source": x.get("source") or ""})
+    return out
+
+
+def _bookings_payload(slug: str) -> list[dict]:
+    """按比赛日倒推的预订提醒（机票 / 高铁 / 住宿）。"""
+    from . import event as E
+
+    try:
+        rows = E.bookings(slug)
+    except Exception:      # noqa: BLE001
+        return []
+    return [{"kind": b["kind"], "label": b["label"], "due": b["due"],
+             "days": b["days"], "lead": b["lead"], "booked": bool(b["booked"]),
+             "auto": bool(b["auto"]), "reason": b.get("reason") or "",
+             "overdue": bool(b["overdue"])} for b in rows]
+
+
+def _gear_items(slug: str) -> list[dict]:
+    from . import event as E
+
+    try:
+        return E.gear_items(slug)[:40]
+    except Exception:      # noqa: BLE001
+        return []
+
+
+def _docs_payload(slug: str) -> dict:
+    """资料条目 + 目录附件。正文只给一小段预览，长文在旧页。
+
+    附件链接走老的 `/event-file/<slug>/<name>`（那边已经做了路径防护），
+    不在这里重写一份读取逻辑。
+    """
+    import urllib.parse
+
+    from . import event as E
+
+    try:
+        d = E.docs(slug)
+    except Exception:      # noqa: BLE001
+        return {"items": [], "files": []}
+    items = [{"title": str(i.get("title") or "")[:80],
+              "kind_cn": str(i.get("kind_cn") or ""),
+              "body": str(i.get("body") or "").strip()[:240],
+              "url": str(i.get("url") or ""),
+              "at": str(i.get("at") or "")} for i in (d.get("items") or [])[:12]]
+    files = [{"name": str(f.get("name") or ""),
+              "ext": str(f.get("ext") or ""),
+              "size_text": E.human_size(f.get("size") or 0),
+              "at": str(f.get("at") or ""),
+              "url": "/event-file/%s/%s" % (urllib.parse.quote(slug),
+                                            urllib.parse.quote(str(f.get("name") or "")))}
+             for f in (d.get("files") or [])[:12]]
+    return {"items": items, "files": files}
+
+
 def event_home(slug: str | None = None) -> dict:
     """备赛页第一层：列表 + 概览 + 检查点余量 + 补给。
 
@@ -446,6 +520,11 @@ def event_home(slug: str | None = None) -> dict:
             "gear_missing": list(cd.get("gear_missing") or [])[:6],
         },
         "rows": out_rows,
+        "trips": _trips_payload(ev["slug"]),
+        "bookings": _bookings_payload(ev["slug"]),
+        "gear": {"items": _gear_items(ev["slug"]), "done": cd["gear_done"],
+                 "total": cd["gear_total"]},
+        "docs": _docs_payload(ev["slug"]),
         "fuel": {"rows": out_fuel, "totals": fuel.get("totals") or {},
                  "cfg": {k: fuel.get("cfg", {}).get(k) for k in
                          ("carb_g_h", "fluid_ml_h", "sodium_mg_h", "gel_g",
@@ -479,6 +558,30 @@ def event_action(action: str, payload: dict) -> dict:
         return {"ok": True, "data": {"slug": ev["slug"],
                                      "goal_s": int(ev.get("goal_s") or 0),
                                      "goal_text": _hms(ev.get("goal_s") or 0)}}
+    if action == "gear":
+        # 勾选强制装备：只改 gear.md 里那一行，说明行原样保留（event.set_gear）
+        try:
+            idx = int(body.get("idx"))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "第几项不对"}
+        try:
+            ok = E.set_gear(slug, idx, bool(body.get("done")))
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        if not ok:
+            return {"ok": False, "error": "清单里没有这一项（重新打开页面再试）"}
+        g = E.gear_progress(slug)
+        return {"ok": True, "data": {"done": g["done"], "total": g["total"],
+                                     "missing": g["missing"][:6]}}
+    if action == "booking":
+        # 标「已订 / 不用提醒」或「仍需提醒」。按类型，不按行程下标（会漂）。
+        kind = str(body.get("kind") or "")
+        done = bool(body.get("done"))
+        try:
+            E.set_booking_done(slug, kind, done)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "data": {"kind": kind, "booked": done}}
     if action == "status":
         st = str(body.get("status") or "").strip()
         try:

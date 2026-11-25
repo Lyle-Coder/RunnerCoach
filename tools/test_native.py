@@ -593,6 +593,15 @@ def main() -> int:
     st, jb3, _ = post("/api/v1/event/nope", {})
     check("未知赛事操作 400", st == 400 and "不支持" in str(jb3.get("error")),
           str(jb3)[:120])
+    st, jb4, _ = post("/api/v1/event/gear", {"slug": "__nope__", "idx": 0})
+    check("未知赛事勾装备被拒（不 500）",
+          st == 400 and "没有这个赛事" in str(jb4.get("error")), str(jb4)[:120])
+    st, jb5, _ = post("/api/v1/event/booking",
+                      {"slug": "__nope__", "kind": "flight"})
+    check("未知赛事标预订被拒（不 500）",
+          st == 400 and "没有这个赛事" in str(jb5.get("error")), str(jb5)[:120])
+    check("未知赛事操作 400", st == 400 and "不支持" in str(jb3.get("error")),
+          str(jb3)[:120])
 
     print("\n19. 备赛：临时赛事里算余量 / 改目标（临时目录）")
     tmp5 = Path(tempfile.mkdtemp(prefix="rc-event-"))
@@ -620,10 +629,18 @@ def main() -> int:
         "c=N.event_action('goal', {'slug':'demo-42k','goal_h':3.5});"
         "d=N.event_home('demo-42k');"
         "e=N.event_action('status', {'slug':'demo-42k','status':'done'});"
+        "f=N.event_action('gear', {'slug':'demo-42k','idx':0,'done':True});"
+        "g=N.event_home('demo-42k');"
+        "h=N.event_action('gear', {'slug':'demo-42k','idx':999,'done':True});"
+        "i=N.event_action('booking', {'slug':'demo-42k','kind':'flight','done':True});"
+        "k=N.event_home('demo-42k');"
         "print(json.dumps({'n':len(a['events']),'cps':a['event']['cps'],"
         "'cut':a['event']['cutoffs'],'rows':[(r['name'],r['level'],r['margin_text'])"
         " for r in a['rows']],'hours':a['fuel']['totals'].get('hours'),"
-        "'bad':b,'goal':c,'after':d['event']['goal_text'],'st':e},ensure_ascii=False))"
+        "'bad':b,'goal':c,'after':d['event']['goal_text'],'st':e,"
+        "'gear':f,'gearn':g['gear']['done'],'gearbad':h,"
+        "'book':i,'booked':[x['booked'] for x in k['bookings'] if x['kind']=='flight']"
+        "},ensure_ascii=False))"
     )
     r = subprocess.run([sys.executable, "-c", code5], env=env5, cwd=str(ROOT),
                        capture_output=True, text=True, timeout=60)
@@ -650,6 +667,16 @@ def main() -> int:
     check("正常目标改成功并落盘",
           (got.get("goal") or {}).get("ok") is True
           and got.get("after") == "3:30:00", str(got.get("after")))
+    check("勾装备成功且合计跟着变",
+          (got.get("gear") or {}).get("ok") is True and (got.get("gearn") or 0) >= 1,
+          str(got.get("gear"))[:120])
+    check("勾不存在的第几项被拒",
+          (got.get("gearbad") or {}).get("ok") is False
+          and "没有这一项" in str((got.get("gearbad") or {}).get("error")),
+          str(got.get("gearbad"))[:120])
+    check("标「已订」之后那一类变成已订",
+          (got.get("book") or {}).get("ok") is True
+          and got.get("booked") == [True], str(got.get("booked")))
     check("赛事状态能改（已完赛）",
           (got.get("st") or {}).get("data", {}).get("status_cn") == "已完赛",
           str(got.get("st"))[:120])

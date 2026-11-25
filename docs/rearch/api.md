@@ -127,9 +127,29 @@
           "cfg": {"carb_g_h": 75, "fluid_ml_h": 500, "carry_ml": 1200}},
  "goal_range": {"lo_h": 1.9, "hi_h": 21.5}}
 
+ "trips": [{"at": "2026-11-27T08:30", "label": "航班 CZ3xxx", "kind": "flight",
+            "days": 2, "place": "西安", "manual": true, "booked": true}],
+ "bookings": [{"kind": "flight", "label": "订机票", "due": "2026-09-30", "days": -56,
+               "lead": 60, "booked": false, "auto": false, "overdue": true}],
+ "gear": {"items": [{"idx": 0, "done": false, "text": "号码布 + 计时芯片"}],
+          "done": 0, "total": 9},
+ "docs": {"items": [{"title": "…", "kind_cn": "规则 / 关门 / 罚则", "body": "…"}],
+          "files": [{"name": "course.pdf", "ext": "pdf", "size_text": "1.2 MB",
+                     "url": "/event-file/<slug>/course.pdf"}]}}
+
 // POST goal {"slug": "…", "goal_h": 5.5} → {"ok": true, "data": {"goal_text": "5:30:00"}}
 // POST status {"slug": "…", "status": "confirmed"} → 已中签
+// POST gear {"slug": "…", "idx": 0, "done": true} → {"done": 1, "total": 9}
+// POST booking {"slug": "…", "kind": "flight", "done": true} → 已订
 ```
+
+第二步（准备）的四块也在这一个 GET 里：行程、预订提醒、强制装备、赛事资料。
+理由和余量一样：`trips()` / `bookings()` / `gear_progress()` / `docs()` 本来就是
+一套逻辑（资料正文会被 `trips()` 反过来识别成行程），拆成四个接口只会让
+「填了行程 → 提醒自动消失」这种联动在页面上断掉。
+
+**勾选后必须重读整页**：合计（`gear.done/total`）、待订数、缺失项都在服务端算，
+前端自己「减一」就会出现「页面 8/9、磁盘 7/9」。
 
 **余量与补给都在服务端算**（`event.plan_and_margin` / `fuel_plan`），页面只排版。
 这不是偷懒：同一套算法还给 CLI（`run.bat event`）和教练上下文用，页面再算一遍

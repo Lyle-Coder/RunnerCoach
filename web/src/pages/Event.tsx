@@ -16,6 +16,8 @@ import { metaOf } from "../lib/router";
 import { isNative } from "../lib/native";
 import {
   fetchEvent,
+  setBooking,
+  setGear,
   setGoal,
   type CpRow,
   type EventHome,
@@ -69,6 +71,23 @@ export function Event() {
     // 只在首次挂载时读一次；切换赛事走 pick()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [native]);
+
+  /** 勾装备 / 标预订：写完重读一次。合计、余量、缺失项都在服务端算，
+   *  在前端「自己减一」就会出现页面 8/9、磁盘 7/9 这种对不上的状态。 */
+  async function act(fn: () => Promise<{ ok: boolean; error?: string }>) {
+    if (!home?.event) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const r = await fn();
+      if (!r.ok) setErr(r.error || "没保存成功");
+      else await load(home.event.slug);
+    } catch (e) {
+      setErr((e as Error).message || "没保存成功");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function pick(s: string) {
     setSlug(s);
@@ -353,6 +372,133 @@ export function Event() {
                 算；默认每个 CP 有水和热食，到站补满。要改这些假设在「完整赛事页」。
               </p>
             </section>
+          ) : null}
+
+          {(() => {
+            const trips = home?.trips || [];
+            const books = home?.bookings || [];
+            const pending = books.filter((b) => !b.booked).length;
+            if (!trips.length && !books.length) return null;
+            return (
+              <section className="card">
+                <header>
+                  <span className="eyebrow">行程与预订</span>
+                  <span className="win">
+                    {pending ? `${pending} 项待订` : "都已处理"}
+                  </span>
+                </header>
+                {books.map((b) => (
+                  <div className="bkrow" key={b.kind}>
+                    <div className="bkinfo">
+                      <b>{b.label}</b>
+                      <span
+                        className={`lv ${
+                          b.booked ? "lv-ok" : b.overdue ? "lv-clear" : "lv-mild"
+                        }`}
+                      >
+                        {b.booked
+                          ? "已订"
+                          : b.overdue
+                            ? `已过期 ${-b.days} 天`
+                            : `还有 ${b.days} 天`}
+                      </span>
+                      <em>
+                        建议 {b.due} 前（赛前 {b.lead} 天）
+                        {b.auto ? " · 已填行程，自动视为已订" : ""}
+                      </em>
+                    </div>
+                    <button
+                      type="button"
+                      className={`btn sm${b.booked ? " ghost" : ""}`}
+                      disabled={busy}
+                      onClick={() =>
+                        void act(() =>
+                          setBooking(ev.slug, b.kind, !b.booked),
+                        )
+                      }
+                    >
+                      {b.booked ? "仍需提醒" : "标为已订"}
+                    </button>
+                  </div>
+                ))}
+                {trips.length ? (
+                  <ul className="tplist">
+                    {trips.map((x, i) => (
+                      <li key={`${x.at}-${i}`}>
+                        <span className="twhen">{x.at.slice(5).replace("T", " ")}</span>
+                        <span className="tlabel">{x.label}</span>
+                        <em>{x.days >= 0 ? `${x.days} 天后` : "已过"}</em>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="note">
+                    还没填行程。航班、酒店、领物时间写在「完整赛事页 → 行程与预订」里，
+                    这里会显示倒计时；填了同类行程，上面的提醒会自动消失。
+                  </p>
+                )}
+              </section>
+            );
+          })()}
+
+          {home?.gear.items.length ? (
+            <section className="card">
+              <header>
+                <span className="eyebrow">强制装备</span>
+                <span className="win">
+                  {home.gear.done}/{home.gear.total}
+                </span>
+              </header>
+              <div className="gearlist">
+                {home.gear.items.map((g) => (
+                  <button
+                    type="button"
+                    className="gearrow"
+                    key={g.idx}
+                    aria-pressed={g.done}
+                    disabled={busy}
+                    onClick={() =>
+                      void act(() => setGear(ev.slug, g.idx, !g.done))
+                    }
+                  >
+                    <span className="ck" aria-pressed={g.done} aria-hidden="true">
+                      {g.done ? "✓" : ""}
+                    </span>
+                    <span className="gtx">{g.text}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="note">
+                清单是这场比赛的组委会要求，勾一下记在这台手机上；增删条目在完整赛事页。
+              </p>
+            </section>
+          ) : null}
+
+          {(home?.docs.items.length || 0) + (home?.docs.files.length || 0) ? (
+            <details className="card fold">
+              <summary>
+                赛事资料（
+                {(home?.docs.items.length || 0) + (home?.docs.files.length || 0)} 项）
+              </summary>
+              <ul className="chklist">
+                {(home?.docs.items || []).map((d, i) => (
+                  <li key={`${d.title}-${i}`}>
+                    <b>{d.title}</b>
+                    <span>{d.kind_cn}</span>
+                    {d.body ? <em>{d.body}</em> : null}
+                  </li>
+                ))}
+                {(home?.docs.files || []).map((f) => (
+                  <li key={f.name}>
+                    <b>
+                      <a href={f.url}>{f.name}</a>
+                    </b>
+                    <span>{f.size_text}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="note">加资料、上传附件在完整赛事页。</p>
+            </details>
           ) : null}
 
           <section className="card">
