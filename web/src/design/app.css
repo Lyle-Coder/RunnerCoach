@@ -751,6 +751,10 @@ a {
 .btn.sm:disabled {
   opacity: 0.5;
 }
+/* .xs 的「删」在终点那行是禁用的：不压暗就看不出点不动 */
+.btn.xs:disabled {
+  opacity: 0.45;
+}
 .input {
   width: 100%;
   padding: 9px 12px;
@@ -2877,4 +2881,93 @@ a {
   font-style: normal;
   font-weight: 600;
   text-align: right;
+}
+
+/* ---------------- 检查点表编辑（备赛页里的 EventCourse） ---------------- */
+/* 四列：地点吃满，里程/关门定宽，删字按钮只占一个方块。
+   数字框居中 + 等宽数字，一列扫下来就能看出「哪一站跳得太远」 */
+.cpedit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 62px 44px;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.cpedit.head {
+  padding: 0 0 4px;
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.cpedit.head span:nth-child(2),
+.cpedit.head span:nth-child(3) {
+  text-align: center;
+}
+.cpedit .input {
+  padding: 7px 5px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.cpen {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.cpen b {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.cpen i {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 行内的小按钮：只放「删」「加」，做成 28px 见方才不会把整行撑高 */
+.btn.xs {
+  margin-top: 0;
+  padding: 5px 6px;
+  font-size: 10px;
+  line-height: 1.2;
+}
+.cpadd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 62px 60px 42px;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.cpadd .input {
+  padding: 7px 5px;
+  text-align: center;
+}
+
+/* 校验结果：错的红、警告的橙。文案原样来自服务端，页面不改写 */
+.cpiss {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cpiss li {
+  font-size: var(--fs-micro);
+  line-height: 1.55;
+  padding: 5px 8px;
+  border-radius: var(--r-1);
+}
+.cpiss li.error {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.cpiss li.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
 }

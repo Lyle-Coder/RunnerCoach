@@ -8988,10 +8988,17 @@ def run() -> int:
     assert 'ev.setdefault("slug"' in _ev, \
         "load_event 没给缺 slug 的 event.json 兜底（countdown 会 KeyError）"
     _eg = (ROOT / "web/src/pages/Event.tsx").read_text(encoding="utf-8")
+    # 检查点表是独立组件（余量 + 编辑同一张卡），断言要连它一起看
+    _egc = (ROOT / "web/src/components/EventCourse.tsx").read_text(encoding="utf-8")
     assert "fetchEvent(" in _eg and "setGoal(" in _eg, "备赛页没走 api/event"
     # 余量、补给合计、目标范围全部由服务端算：页面自己算就会和旧页/CLI 对不上
-    assert "margin_text" in _eg and "goal_range" in _eg, \
+    assert "margin_text" in _egc and "goal_range" in _eg, \
         "备赛页没接服务端算好的余量 / 目标范围"
+    # 检查点表的三条写入口必须都走接口：写盘的校验只有 event/ingest 一份
+    assert "saveCps(" in _egc and "addCp(" in _egc \
+        and "importCpsText(" in _egc, "检查点表编辑没走 api/event"
+    assert "can_edit_structure" in _egc, \
+        "检查点表没把「起跑后不能增删」的闸门画出来"
     assert "carb_g_h" in _eg, "补给说明没引用服务端下发的参数"
     assert "window.confirm(" not in _eg, "备赛页用了 window.confirm（WebView 里没反应）"
     assert "legacy=1" in _eg, "备赛页没有「完整赛事页」的退路（地图/资料/GPX 还在旧页）"

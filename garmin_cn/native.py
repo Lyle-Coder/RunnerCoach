@@ -432,6 +432,95 @@ def _docs_payload(slug: str) -> dict:
             "accept": list(E.ATTACH_EXT)}
 
 
+def _cp_rows(slug: str, course: dict | None = None) -> list[dict]:
+    """检查点表 + 关门余量：只算 CP 这一段。
+
+    页面改完一格要立刻看到余量变化，所以这段单独拎出来——`event_home`
+    和「保存检查点表」的返回都从这里取，不然两边迟早算出两套数字。
+
+    `cutoff_in` 是**可编辑的原始值**（"08:05"）：`cutoff` 那份是给人看的
+    「12-19 08:05」，塞回输入框会变成一堆没人想看的日期。
+    """
+    from . import event as E
+
+    try:
+        rows = E.plan_and_margin(slug)
+    except Exception:      # noqa: BLE001 - 数据缺字段不该让整页打不开
+        rows = []
+    if course is None:
+        try:
+            course = E.load_course(slug)
+        except Exception:      # noqa: BLE001
+            course = {}
+    by_idx = {int(s.get("idx") or 0): s for s in (course.get("segments") or [])}
+
+    out = []
+    for r in rows:
+        m = r.get("margin_s")
+        if m is None:
+            level = "none"
+        elif m < 0:
+            level = "bad"
+        elif m < 1800:
+            level = "warn"
+        else:
+            level = "ok"
+        seg = by_idx.get(int(r["idx"])) or {}
+        out.append({
+            "idx": r["idx"], "name": r["name"], "km": r["km"],
+            "dplus": r.get("dplus") or 0,
+            "cutoff": _clock(r.get("cutoff")),
+            "cutoff_in": str(seg.get("cutoff") or ""),
+            "arrive": _clock(r.get("arrive")),
+            "margin_s": None if m is None else int(round(m)),
+            "margin_text": "—" if m is None else _hm_text(m),
+            "level": level,
+            "dropbag": bool(r.get("dropbag")), "finish": bool(r.get("finish")),
+            "features": list(r.get("features") or [])[:3],
+        })
+    return out
+
+
+def _course_payload(slug: str, ev: dict, course: dict) -> dict:
+    """检查点表的「可编辑」部分：来源、待核对项、能不能增删。
+
+    校验规则在 `ingest.validate`（里程递增、末点等于总距离、关门递增、
+    等效速度在人区间）——页面只显示它给的结果，不再自己写一套判据。
+    """
+    from . import event as E
+    from . import ingest as I
+
+    prov = course.get("provenance") or {}
+    src = str(prov.get("source") or "")
+    src_cn = {"poster-2027": "2027 官方海报", "manual": "手工填写",
+              "text": "从规程文字导入", "gpx": "GPX 解析"}.get(src, src)
+    if src.startswith("copy:"):
+        src_cn = "沿用 %s 的赛道" % src.split(":", 1)[1]
+    issues = []
+    try:
+        issues = [{"level": i["level"], "msg": i["msg"]}
+                  for i in I.validate(ev, course)][:8]
+    except Exception:      # noqa: BLE001 - 校验自己坏了不该挡住编辑
+        issues = []
+    segs = course.get("segments") or []
+    return {
+        "provenance": {"source": src_cn or "手工填写",
+                       "at": str(prov.get("at") or ""),
+                       "by": {"user": "本人确认", "ocr": "截图识别",
+                              "official": "官方页面"}.get(
+                                  str(prov.get("by") or ""),
+                                  str(prov.get("by") or "")),
+                       "pending": len(prov.get("checked") or [])},
+        "issues": issues,
+        "can_edit_structure": E.can_edit_cps(slug),
+        "distance_km": float(ev.get("distance_km") or 0),
+        "duration_h": ev.get("duration_h"),
+        "start_time": str(ev.get("start_time") or ""),
+        "cutoffs": sum(1 for s in segs if s.get("cutoff")),
+        "points": len(segs),
+    }
+
+
 def event_home(slug: str | None = None) -> dict:
     """备赛页第一层：列表 + 概览 + 检查点余量 + 补给 + 行程 + 装备 + 资料。
 
@@ -451,36 +540,14 @@ def event_home(slug: str | None = None) -> dict:
         ev = E.load_event()
     cd = E.countdown(ev)
     try:
-        rows = E.plan_and_margin(ev["slug"])
-    except Exception:      # noqa: BLE001 - 数据缺字段不该让整页打不开
-        rows = []
+        course = E.load_course(ev["slug"])
+    except Exception:      # noqa: BLE001
+        course = {}
+    out_rows = _cp_rows(ev["slug"], course)
     try:
         fuel = E.fuel_plan(ev["slug"])
     except Exception:      # noqa: BLE001
         fuel = {"rows": [], "totals": {}, "cfg": {}}
-
-    out_rows = []
-    for r in rows:
-        m = r.get("margin_s")
-        if m is None:
-            level = "none"
-        elif m < 0:
-            level = "bad"
-        elif m < 1800:
-            level = "warn"
-        else:
-            level = "ok"
-        out_rows.append({
-            "idx": r["idx"], "name": r["name"], "km": r["km"],
-            "dplus": r.get("dplus") or 0,
-            "cutoff": _clock(r.get("cutoff")),
-            "arrive": _clock(r.get("arrive")),
-            "margin_s": None if m is None else int(round(m)),
-            "margin_text": "—" if m is None else _hm_text(m),
-            "level": level,
-            "dropbag": bool(r.get("dropbag")), "finish": bool(r.get("finish")),
-            "features": list(r.get("features") or [])[:3],
-        })
 
     out_fuel = []
     for f in fuel.get("rows") or []:
@@ -533,6 +600,8 @@ def event_home(slug: str | None = None) -> dict:
             "gear_missing": list(cd.get("gear_missing") or [])[:6],
         },
         "rows": out_rows,
+        # 检查点表的可编辑信息（来源 / 待核对 / 能不能增删）
+        "course": _course_payload(ev["slug"], ev, course),
         "trips": _trips_payload(ev["slug"]),
         "bookings": _bookings_payload(ev["slug"]),
         "gear": {"items": _gear_items(ev["slug"]), "done": cd["gear_done"],
@@ -821,6 +890,90 @@ def event_action(action: str, payload: dict) -> dict:
         if not gone:
             return {"ok": False, "error": "还没有导入轨迹"}
         return {"ok": True, "data": {"has": False, "slug": s}}
+    if action == "cp":
+        # 检查点表：改里程/关门、加点、删点、粘贴规程文字。四条入口写的是
+        # 同一份 course.json，校验也都在 event / ingest 里，页面只管排版。
+        act = str(body.get("act") or "save")
+        s = ev_slug(E, slug)
+        if act == "text":
+            from . import ingest as I
+
+            text = str(body.get("text") or "").strip()
+            if not text:
+                return {"ok": False, "error": "先粘贴规程里的检查点表"}
+            ev = E.load_event(s)
+            try:
+                draft = I.from_text(text, ev)
+            except Exception as e:      # noqa: BLE001
+                return {"ok": False, "error": "这段文字读不出来：%s" % e}
+            if not draft.get("segments"):
+                return {"ok": False,
+                        "error": "没认出 CP 表：要「CP1 仙山雅宿 10.9km 08:05」"
+                                 "这样的行，整段粘贴规程里的表格最稳"}
+            r = I.apply(ev, draft, by="user")
+            if not r.get("ok"):
+                bad = "；".join(i["msg"] for i in I.errors(
+                    r.get("issues") or [])[:2])
+                return {"ok": False, "error": "数据没通过校验，未写入：" + bad}
+            return {"ok": True, "data": {"msg": "已导入 %d 个检查点" % r["n_segments"],
+                                         "points": r["n_segments"]}}
+        if act in ("add", "del") and not E.can_edit_cps(s):
+            return {"ok": False,
+                    "error": "比赛已经开始，不能再增删检查点：编号一挪，"
+                             "已经记录过的到达时间就挂到别的点上了。"
+                             "现在还能改里程和关门。"}
+        try:
+            if act == "save":
+                course = E.load_course(s)
+                by = {int(x.get("idx") or 0): x
+                      for x in (course.get("segments") or [])}
+                changes = {}
+                for r in body.get("rows") or []:
+                    try:
+                        idx = int(r.get("idx"))
+                    except (TypeError, ValueError):
+                        continue
+                    seg = by.get(idx)
+                    if seg is None:
+                        continue
+                    ch = {}
+                    raw_km = r.get("km")
+                    if raw_km not in (None, ""):
+                        try:
+                            km = round(float(raw_km), 1)
+                        except (TypeError, ValueError):
+                            return {"ok": False, "error": "CP%d 的里程要填数字" % idx}
+                        if abs(km - float(seg.get("km") or 0)) > 0.001:
+                            ch["km"] = km
+                    cut = str(r.get("cutoff") or "").strip().replace("：", ":")
+                    if cut != str(seg.get("cutoff") or ""):
+                        ch["cutoff"] = cut
+                    # 只发真正改过的那几格：全表重发会把「官方海报」的
+                    # 来源标记全刷成 manual，分不清哪些是自己填的
+                    if ch:
+                        changes[str(idx)] = ch
+                if not changes:
+                    return {"ok": True, "data": {"msg": "没有改动"}}
+                E.set_cps(s, changes)
+                return {"ok": True,
+                        "data": {"msg": "已保存 %d 个点，余量已重算" % len(changes),
+                                 "changed": len(changes)}}
+            if act == "add":
+                course = E.add_cp(s, str(body.get("name") or ""),
+                                  body.get("km"), str(body.get("cutoff") or ""))
+                return {"ok": True, "data": {"msg": "加了一个检查点，编号已重排",
+                                             "points": len(course["segments"])}}
+            if act == "del":
+                try:
+                    idx = int(body.get("idx"))
+                except (TypeError, ValueError):
+                    return {"ok": False, "error": "删第几个点没说清"}
+                course = E.del_cp(s, idx)
+                return {"ok": True, "data": {"msg": "删掉了，编号已重排",
+                                             "points": len(course["segments"])}}
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": f"不认识的检查点操作：{act}"}
     if action == "gear":
         # 勾选强制装备：只改 gear.md 里那一行，说明行原样保留（event.set_gear）
         try:

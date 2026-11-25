@@ -14,8 +14,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { BackLink } from "../components/BackLink";
+import { EventCourse } from "../components/EventCourse";
 import { EventTrack } from "../components/EventTrack";
 import { metaOf } from "../lib/router";
+import { km } from "../lib/fmt";
 import { isNative } from "../lib/native";
 import {
   addDoc,
@@ -27,20 +29,8 @@ import {
   setGear,
   setGoal,
   uploadFile,
-  type CpRow,
   type EventHome,
 } from "../api/event";
-
-const LV: Record<string, string> = {
-  ok: "lv-ok",
-  warn: "lv-mild",
-  bad: "lv-clear",
-  none: "lv-unclear",
-};
-
-function km(v: number): string {
-  return v >= 100 ? v.toFixed(0) : v.toFixed(1);
-}
 
 export function Event() {
   const meta = metaOf("/event");
@@ -310,13 +300,13 @@ export function Event() {
             {ev.notes ? <p className="note">{ev.notes}</p> : null}
             {!ev.has_course ? (
               <p className="warnline">
-                这场还没有检查点表：只按整段算总用时与补给。拿到官方关门时间后，
-                在「完整赛事页」里补填，再回来看能提前多少。
+                这场还没有检查点表：只按整段算总用时与补给。拿到官方关门表后，
+                粘贴到下面「检查点表」里，就能看到每段能提前多少。
               </p>
             ) : ev.cutoffs === 0 ? (
               <p className="warnline">
                 有 {ev.cps} 个检查点，但都还没填关门时间，所以余量算不出来。
-                在「完整赛事页 → 检查点表」补上后，这里会显示每段能提前多少。
+                在下面「检查点表 → 改里程与关门」补上后，这里会显示每段能提前多少。
               </p>
             ) : null}
 
@@ -356,39 +346,13 @@ export function Event() {
             ) : null}
           </section>
 
-          {rows.length > 1 ? (
-            <section className="card">
-              <header>
-                <span className="eyebrow">检查点余量</span>
-                <span className="win">{rows.length} 个点</span>
-              </header>
-              <ul className="cplist">
-                {rows.map((r: CpRow) => (
-                  <li key={`${r.idx}-${r.km}`}>
-                    <div className="cpleft">
-                      <b>
-                        {r.finish ? "终点" : `CP${r.idx}`}
-                        <i>{r.name}</i>
-                      </b>
-                      <span>
-                        {km(r.km)} km
-                        {r.dplus ? ` · +${r.dplus}m` : ""}
-                        {r.dropbag ? " · 换装" : ""}
-                      </span>
-                    </div>
-                    <div className="cpright">
-                      <em className={LV[r.level]}>{r.margin_text}</em>
-                      <span>
-                        关门 {r.cutoff ? r.cutoff.slice(-5) : "—"} · 计划{" "}
-                        {r.arrive ? r.arrive.slice(-5) : "—"}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-              <p className="note">{home?.note}</p>
-            </section>
-          ) : null}
+          <EventCourse
+            slug={ev.slug}
+            rows={rows}
+            meta={home!.course}
+            note={home?.note}
+            onSaved={() => load(ev.slug)}
+          />
 
           {fuel && fuel.rows.length ? (
             <section className="card">

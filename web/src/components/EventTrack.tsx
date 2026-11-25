@@ -17,14 +17,11 @@ import {
   type TrackHome,
   type TrackMap,
 } from "../api/event";
+import { km } from "../lib/fmt";
 
 /** 20 MB：GPX 是纯文本，42 km 的官方轨迹通常 1–3 MB；base64 后约 27 MB，
  *  刚好在接口 40 MB 的请求体上限内。选到视频才会超过这条线。 */
 const MAX_GPX = 20 * 1024 * 1024;
-
-function kmText(v: number): string {
-  return v >= 100 ? v.toFixed(0) : v.toFixed(1);
-}
 
 function signed(v: number): string {
   const a = Math.abs(v);
@@ -195,7 +192,7 @@ export function EventTrack({ slug }: { slug: string }) {
         } else {
           setData({ ...r.data, ok: true });
           setMsg(
-            `已导入 ${kmText(r.data.km || 0)} km / 爬升 +${r.data.ascent || 0} m`,
+            `已导入 ${km(r.data.km || 0)} km / 爬升 +${r.data.ascent || 0} m`,
           );
         }
       } catch (e) {
@@ -311,7 +308,7 @@ export function EventTrack({ slug }: { slug: string }) {
       <div className="kv4 kv3">
         <div>
           <b>
-            {kmText(data.km || 0)}
+            {km(data.km || 0)}
             <small>km</small>
           </b>
           <span>轨迹里程</span>
@@ -369,8 +366,8 @@ export function EventTrack({ slug }: { slug: string }) {
               <div className="tcmpr" key={r.idx}>
                 <span className="tcpn">CP{r.idx}</span>
                 <span className="tcpl">{r.name}</span>
-                <span>{kmText(r.km_official)}</span>
-                <span>{kmText(r.km_gpx)}</span>
+                <span>{km(r.km_official)}</span>
+                <span>{km(r.km_gpx)}</span>
                 <em className={`lv-${r.level}`}>{signed(r.d_km)}</em>
               </div>
             ))}

@@ -805,6 +805,118 @@ def main() -> int:
     check("接口层也挡不是 GPX 的文件",
           st == 400 and "GPX" in str(jt2.get("error")), str(jt2)[:120])
 
+    print("\n22. 备赛：检查点表编辑（改里程/关门、加点、删点、粘贴导入）")
+    code8 = (
+        "import json;"
+        "from garmin_cn import native as N, event as E;"
+        "a=N.event_home('demo-42k');"
+        # 1) 改一格：CP1 10.5 → 11.2，关门清空
+        "b=N.event_action('cp', {'slug':'demo-42k','act':'save','rows':["
+        "{'idx':1,'km':11.2,'cutoff':''}]});"
+        "c=N.event_home('demo-42k');"
+        # 2) 改成倒序：必须拒绝，且一个字节都不写
+        "d=N.event_action('cp', {'slug':'demo-42k','act':'save','rows':["
+        "{'idx':2,'km':5.0,'cutoff':'11:00'}]});"
+        "e=N.event_home('demo-42k');"
+        # 3) 加一个点（15.5 km）→ 编号按里程重排
+        "f=N.event_action('cp', {'slug':'demo-42k','act':'add',"
+        "'name':'水源','km':15.5,'cutoff':'09:10'});"
+        "g=N.event_home('demo-42k');"
+        "h=N.event_action('cp', {'slug':'demo-42k','act':'add',"
+        "'name':'越界','km':99});"
+        # 4) 删掉刚加的那个（现在它是 CP2）
+        "i=N.event_action('cp', {'slug':'demo-42k','act':'del','idx':2});"
+        "j=N.event_home('demo-42k');"
+        "k=N.event_action('cp', {'slug':'demo-42k','act':'del','idx':3});"
+        # 5) 起跑之后不许增删
+        "E.set_race('demo-42k','start');"
+        "l=N.event_action('cp', {'slug':'demo-42k','act':'add',"
+        "'name':'赛后','km':18});"
+        "m=N.event_action('cp', {'slug':'demo-42k','act':'save','rows':["
+        "{'idx':1,'km':12.0,'cutoff':'08:40'}]});"
+        "E.set_race('demo-42k','reset');"
+        # 6) 粘贴规程文字（整表替换，走 ingest 校验）
+        "n=N.event_action('cp', {'slug':'demo-42k','act':'text','text':"
+        "'CP1 仙山雅宿 10.9km 关门 08:05\\nCP2 冰川瀑布 22.3km 关门 10:10\\n"
+        "CP3 终点 42.2km 关门 16:00\\n总里程 42.2km'});"
+        "o=N.event_home('demo-42k');"
+        "p=N.event_action('cp', {'slug':'demo-42k','act':'text','text':'今天天气不错'});"
+        "print(json.dumps({"
+        "'course':a['course'],'save':b,'rows1':[(r['idx'],r['km'],r['cutoff_in'])"
+        " for r in c['rows']],"
+        "'bad':d,'rows2':[(r['idx'],r['km']) for r in e['rows']],"
+        "'add':f,'rows3':[(r['idx'],r['name'],r['km'],r['cutoff_in']) for r in g['rows']],"
+        "'addbad':h,'del':i,'rows4':[(r['idx'],r['name']) for r in j['rows']],"
+        "'delfin':k,'locked':l,'race_save':m,"
+        "'text':n,'rows5':[(r['idx'],r['name'],r['km']) for r in o['rows']],"
+        "'textbad':p},ensure_ascii=False))"
+    )
+    r = subprocess.run([sys.executable, "-c", code8], env=env5, cwd=str(ROOT),
+                       capture_output=True, text=True, timeout=90)
+    try:
+        got8 = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got8 = {}
+    co = got8.get("course") or {}
+    check("检查点表带来源与可编辑标记",
+          bool((co.get("provenance") or {}).get("source"))
+          and "can_edit_structure" in co and co.get("points") == 3,
+          str(co)[:220])
+    check("校验问题原话交给页面（坏关门被标出来）",
+          any("12:xx" in (i.get("msg") or "") for i in (co.get("issues") or [])),
+          str(co.get("issues"))[:200])
+    check("改里程成功，余量跟着重算",
+          (got8.get("save") or {}).get("ok") is True
+          and [x[1:] for x in got8.get("rows1") or []][0] == [11.2, ""],
+          str(got8.get("rows1"))[:160])
+    check("倒序的里程被拒（不是静默写进去）",
+          (got8.get("bad") or {}).get("ok") is False
+          and "没有比前一个点大" in str((got8.get("bad") or {}).get("error")),
+          str(got8.get("bad"))[:160])
+    check("被拒之后磁盘上还是原值",
+          [x[1] for x in got8.get("rows2") or []][1] == 21.1,
+          str(got8.get("rows2"))[:160])
+    rows3 = got8.get("rows3") or []
+    check("加一个点后按里程重排编号",
+          len(rows3) == 4 and rows3[1][1] == "水源" and rows3[2][1] == "CP2",
+          str(rows3)[:200])
+    check("新点的关门生效",
+          rows3[1][2] == 15.5 and rows3[1][3] == "09:10", str(rows3[:2])[:160])
+    check("超出身位里程的点被拒",
+          (got8.get("addbad") or {}).get("ok") is False
+          and "超出赛道范围" in str((got8.get("addbad") or {}).get("error")),
+          str(got8.get("addbad"))[:120])
+    check("删点成功", (got8.get("del") or {}).get("ok") is True,
+          str(got8.get("del"))[:120])
+    check("删完编号接上（CP2 就是原来的 CP3）",
+          [x[1] for x in (got8.get("rows4") or [])]
+          == ["CP1", "CP2", "终点"], str(got8.get("rows4"))[:160])
+    check("终点不能删",
+          (got8.get("delfin") or {}).get("ok") is False
+          and "终点不能删" in str((got8.get("delfin") or {}).get("error")),
+          str(got8.get("delfin"))[:120])
+    check("起跑之后不许增删（编号会挪）",
+          (got8.get("locked") or {}).get("ok") is False
+          and "已经开始" in str((got8.get("locked") or {}).get("error")),
+          str(got8.get("locked"))[:160])
+    check("起跑之后仍能改里程与关门（不挪编号）",
+          (got8.get("race_save") or {}).get("ok") is True,
+          str(got8.get("race_save"))[:120])
+    check("粘贴规程文字导入三个点",
+          (got8.get("text") or {}).get("ok") is True
+          and len(got8.get("rows5") or []) == 3
+          and (got8.get("rows5") or [{}])[0][2] == 10.9,
+          str(got8.get("rows5"))[:200])
+    check("认不出的文字不写盘",
+          (got8.get("textbad") or {}).get("ok") is False
+          and "没认出" in str((got8.get("textbad") or {}).get("error")),
+          str(got8.get("textbad"))[:120])
+
+    st, jc, _ = post("/api/v1/event/cp",
+                     {"slug": "__nope__", "act": "save", "rows": []})
+    check("接口层：未知赛事改检查点被拒（不 500）",
+          st == 400 and "没有这个赛事" in str(jc.get("error")), str(jc)[:120])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

@@ -744,11 +744,29 @@ def set_target(slug: str | None, *, goal_h: float | None = None,
     return ev
 
 
+def _check_order(segs: list[dict]) -> None:
+    """CP 里程必须严格递增，否则整条赛道的「第几段」全乱。
+
+    单点改错了也必须拦住：这是手工校对，宁可让人重填一次，也不要写进一份
+    「CP4 在 CP3 前面」的赛道，那会让余量、补给、赛况全都错位。
+    """
+    prev = 0.0
+    for seg in sorted(segs, key=lambda x: x["idx"]):
+        km = float(seg.get("km") or 0)
+        if km <= prev:
+            raise ValueError("CP%d 里程 %.1f 没有比前一个点大，赛道顺序会乱"
+                             % (seg["idx"], km))
+        prev = km
+
+
 def set_cps(slug: str | None, changes: dict) -> dict:
     """批量改 CP 里程与关门时间：{idx: {"km": 10.9, "cutoff": "08:05"}}。
 
     校验很严：里程必须严格递增、不能超过终点里程，关门时间必须能解析。
     这是手工校对用的入口，宁可报错也不写进一份自相矛盾的赛道。
+
+    `cutoff` 传空串＝**清掉**这一站的关门（还没打听到 / 记错了）：光靠
+    「有值才写」会让错误的时间永远删不掉，救援点也一直显示一个假的余量。
     """
     slug = active_slug(slug)
     course = load_course(slug)
@@ -760,27 +778,129 @@ def set_cps(slug: str | None, changes: dict) -> dict:
             raise ValueError("没有 CP%d" % idx)
         seg = by_idx[idx]
         if "km" in ch and ch["km"] is not None:
-            km = float(ch["km"])
+            try:
+                km = float(ch["km"])
+            except (TypeError, ValueError):
+                raise ValueError("CP%d 的里程要填数字" % idx) from None
             # 终点 CP 的里程本来就等于赛道总长，不能要求「严格小于」
             if not 0 < km <= float(course.get("distance_km") or 200) + 0.05:
                 raise ValueError("CP%d 的里程 %.1f 超出赛道范围" % (idx, km))
             seg["km"] = round(km, 1)
-        if ch.get("cutoff"):
-            m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", str(ch["cutoff"]).strip())
-            if not m:
-                raise ValueError("CP%d 的关门时间要写成 HH:MM" % idx)
-            seg["cutoff"] = "%02d:%02d" % (int(m.group(1)), int(m.group(2)))
+        if "cutoff" in ch:
+            raw = str(ch.get("cutoff") or "").strip()
+            if raw:
+                m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)",
+                                 raw.replace("：", ":"))
+                if not m:
+                    raise ValueError("CP%d 的关门时间要写成 HH:MM" % idx)
+                seg["cutoff"] = "%02d:%02d" % (int(m.group(1)), int(m.group(2)))
+            else:
+                seg.pop("cutoff", None)
         seg["source"] = "manual"
 
-    prev = 0.0
-    for seg in sorted(segs, key=lambda x: x["idx"]):
-        if seg["km"] <= prev:
-            raise ValueError("CP%d 里程 %.1f 没有比前一个点大，赛道顺序会乱"
-                             % (seg["idx"], seg["km"]))
-        prev = seg["km"]
+    _check_order(segs)
     course["segments"] = segs
     _write(slug, "course.json", course)
     return course
+
+
+def can_edit_cps(slug: str | None = None) -> bool:
+    """能不能加/删检查点（会重编 CP 编号）。
+
+    赛中打点把到达时间按 CP 编号存在 race.json 里，编号一挪，之前记的
+    「CP4 13:20」就挂到别人身上了。所以起跑之后只许改里程和关门。
+    """
+    try:
+        return not (race_state(slug).get("start") or None)
+    except Exception:      # noqa: BLE001 - 读不到就当作不能动
+        return False
+
+
+def _reindex(segs: list[dict]) -> list[dict]:
+    """按里程排序后重编编号：第 n 个到的点就该叫 CPn。
+
+    终点（finish=True）永远排在最后——它本就该是里程最大的那个点。
+    """
+    segs = [s for s in segs if isinstance(s, dict)]
+    fin = [s for s in segs if s.get("finish")]
+    rest = sorted([s for s in segs if not s.get("finish")],
+                  key=lambda s: float(s.get("km") or 0))
+    if fin:
+        rest.append(sorted(fin, key=lambda s: float(s.get("km") or 0))[-1])
+    for i, s in enumerate(rest, 1):
+        s["idx"] = i
+    return rest
+
+
+def add_cp(slug: str | None, name: str, km: float, cutoff: str = "") -> dict:
+    """加一个检查点。按里程插进去，编号整体重排。
+
+    编号会变（新点在中间时后面的 CP 全部 +1），所以只在起跑前允许——
+    这条闸门在 `can_edit_cps`，接口层调用前先问一次。
+    """
+    slug = active_slug(slug)
+    course = load_course(slug)
+    segs = list(course.get("segments") or [])
+    if len(segs) >= 60:
+        raise ValueError("检查点太多了（上限 60 个）")
+    try:
+        km = round(float(km), 1)
+    except (TypeError, ValueError):
+        raise ValueError("里程要填数字") from None
+    # 赛道总长：course.json 有就用它，没有就退回 event.json——手工建的赛事
+    # 往往只填了「这场多少公里」，赛道文件是后补的，两边都没填才用 200 兜底
+    dist = float(course.get("distance_km") or 0)
+    if dist <= 0:
+        try:
+            dist = float(load_event(slug).get("distance_km") or 0)
+        except Exception:      # noqa: BLE001
+            dist = 0.0
+    if dist <= 0:
+        dist = 200.0
+    if not 0 < km <= dist + 0.05:
+        raise ValueError("里程 %.1f 超出赛道范围（0–%.1f km）" % (km, dist))
+    fin = next((s for s in segs if s.get("finish")), None)
+    if fin and km >= float(fin.get("km") or 0) - 0.05:
+        raise ValueError("新检查点要排在终点（%.1f km）之前" % float(fin["km"]))
+    seg = {"idx": len(segs) + 1, "name": (name or "").strip()[:24] or "补给站",
+           "km": km, "source": "manual"}
+    raw = str(cutoff or "").strip()
+    if raw:
+        m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", raw.replace("：", ":"))
+        if not m:
+            raise ValueError("关门时间要写成 HH:MM，留空表示这站没有关门")
+        seg["cutoff"] = "%02d:%02d" % (int(m.group(1)), int(m.group(2)))
+    segs.append(seg)
+    segs = _reindex(segs)
+    # 终点在中间说明用户填的里程越过了终点，_reindex 会把它排到末尾但与
+    # 新点的大小关系已经不成立了——交给 _check_order 报出来
+    _check_order(segs)
+    course["segments"] = segs
+    course["provenance"] = {"source": "manual", "by": "user",
+                            "at": dt.date.today().isoformat(), "checked": []}
+    _write(slug, "course.json", course)
+    return course
+
+
+def del_cp(slug: str | None, idx: int) -> dict:
+    """删一个检查点，编号重排。终点不能删（删了就没有完赛点了）。"""
+    slug = active_slug(slug)
+    course = load_course(slug)
+    segs = list(course.get("segments") or [])
+    hit = next((s for s in segs if int(s.get("idx") or 0) == int(idx)), None)
+    if hit is None:
+        raise ValueError("没有 CP%d" % int(idx))
+    if hit.get("finish"):
+        raise ValueError("终点不能删：它是完赛与总里程的锚点")
+    if len(segs) <= 2:
+        raise ValueError("至少留起点和终点两个点")
+    segs.remove(hit)
+    segs = _reindex(segs)
+    _check_order(segs)
+    course["segments"] = segs
+    _write(slug, "course.json", course)
+    return course
+
 
 
 # ---------------------------------------------------------------- 资料条目

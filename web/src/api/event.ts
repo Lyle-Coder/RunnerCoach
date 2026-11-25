@@ -42,6 +42,8 @@ export interface CpRow {
   km: number;
   dplus: number;
   cutoff: string;
+  /** 可编辑的原始关门（"08:05"）；`cutoff` 那份是带日期的给人看的 */
+  cutoff_in: string;
   arrive: string;
   margin_s: number | null;
   margin_text: string;
@@ -49,6 +51,18 @@ export interface CpRow {
   dropbag: boolean;
   finish: boolean;
   features: string[];
+}
+
+export interface CourseMeta {
+  provenance: { source: string; at: string; by: string; pending: number };
+  issues: { level: "error" | "warn"; msg: string }[];
+  /** 起跑之后不能增删（编号会挪，已记录的到达时间会挂错点） */
+  can_edit_structure: boolean;
+  distance_km: number;
+  duration_h: number | null;
+  start_time: string;
+  cutoffs: number;
+  points: number;
 }
 
 export interface FuelRow {
@@ -141,6 +155,7 @@ export interface EventHome {
     kinds: { id: string; label: string }[];
     accept: string[];
   };
+  course: CourseMeta;
   fuel: { rows: FuelRow[]; totals: FuelTotals; cfg: Record<string, number> };
   goal_range: { lo_h: number; hi_h: number };
   note: string;
@@ -326,3 +341,36 @@ export function clearGpx(slug: string): Promise<TrackReply> {
   return postJSON<TrackReply>("/api/v1/event/gpx_del", { slug });
 }
 
+
+/* ---------------------------------------------------------------- 检查点表 */
+
+export interface CpReply {
+  ok: boolean;
+  data?: { msg: string; points?: number; changed?: number };
+  error?: string;
+}
+
+/** 保存改过的里程与关门。服务端只写真正变了的格，其余保留原来源标记。 */
+export function saveCps(
+  slug: string,
+  rows: { idx: number; km: string; cutoff: string }[],
+): Promise<CpReply> {
+  return postJSON<CpReply>("/api/v1/event/cp", { slug, act: "save", rows });
+}
+
+/** 加一个检查点（会按里程重排编号，只在起跑前允许）。 */
+export function addCp(
+  slug: string,
+  cp: { name: string; km: string; cutoff: string },
+): Promise<CpReply> {
+  return postJSON<CpReply>("/api/v1/event/cp", { slug, act: "add", ...cp });
+}
+
+export function delCp(slug: string, idx: number): Promise<CpReply> {
+  return postJSON<CpReply>("/api/v1/event/cp", { slug, act: "del", idx });
+}
+
+/** 粘贴规程表格文字：整表替换，校验不过一个字节都不写。 */
+export function importCpsText(slug: string, text: string): Promise<CpReply> {
+  return postJSON<CpReply>("/api/v1/event/cp", { slug, act: "text", text });
+}
