@@ -281,6 +281,35 @@ def to_px(lat: float, lon: float, meta: dict) -> tuple[float, float]:
     return x - cx + meta["w"] / 2, y - cy + meta["h"] / 2
 
 
+def frame(track: list, meta: dict, w: int, h: int):
+    """底图 → 画幅的变换 `p' = p*s + t`，返回 (经纬度映射函数, 几何)。
+
+    底图是按「回缩后的画幅」取的（meta 的 w/h 是**图片**尺寸），所以叠轨迹
+    只有一个变换：s 是 fit 定下的回缩比例（永远 ≤1，底图只缩不放），t 把轨迹
+    外框中心对到画幅中心，再夹住保证图四边盖满。
+
+    `t` 先按「bbox 中心对到画幅中心」算，再夹住——早前用 translate/scale/
+    translate 三段串联，缩放锚点落在图像角上，结果底图只覆盖画幅一角。
+    旧页的 SVG 和新页的接口都从这里取，几何只写一遍。
+    """
+    iw, ih = meta["w"], meta["h"]
+    s = meta.get("s") or min(w / iw, h / ih)
+    pts0 = [to_px(p[0], p[1], meta) for p in track]
+    xs = [p[0] for p in pts0]
+    ys = [p[1] for p in pts0]
+    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    tx = min(0.0, max(w - iw * s, w / 2 - cx * s))
+    ty = min(0.0, max(h - ih * s, h / 2 - cy * s))
+
+    def at(lat: float, lon: float) -> tuple[float, float]:
+        x, y = to_px(lat, lon, meta)
+        return x * s + tx, y * s + ty
+
+    return at, {"s": s, "tx": tx, "ty": ty, "w": iw, "h": ih,
+                "pts": [(x * s + tx, y * s + ty) for x, y in pts0],
+                "transform": "translate(%.2f,%.2f) scale(%.4f)" % (tx, ty, s)}
+
+
 # ------------------------------------------------------------------ 地名
 _SUF = ("维吾尔自治区", "壮族自治区", "回族自治区", "自治区",
         "特别行政区", "省", "市")

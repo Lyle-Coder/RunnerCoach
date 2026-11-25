@@ -176,20 +176,8 @@ def _plan_html(results: list[dict]) -> str:
 
 
 def _brief(r: dict) -> tuple[str, str]:
-    """一张判读压成一句话 + 颜色类。摘要行和历史列表都复用它。"""
-    checks = r.get("checks") or {}
-    bad = [(c, it) for c, it in checks.items() if it.get("state") in ("mild", "clear")]
-    un = [c for c, it in checks.items() if it.get("state") == "unclear"]
-    if bad:
-        txt = "、".join(f'{P.CHECKS[c]["label"]}{P.STATES[it["state"]]}' for c, it in bad)
-        cls = "s-clear" if any(it["state"] == "clear" for _, it in bad) else "s-mild"
-    elif un:
-        txt = "看不清：" + "、".join(P.CHECKS[c]["label"] for c in un)
-        cls = "s-unclear"
-    else:
-        txt = "未发现明显代偿"
-        cls = "s-ok"
-    return txt, cls
+    """摘要行与历史列表共用；文案与色档在 `posture.brief`（SPA 用的是同一份）。"""
+    return P.brief(r)
 
 
 def _summary_row(r: dict) -> str:

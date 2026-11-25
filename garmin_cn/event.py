@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import collections
 import datetime as dt
+import hashlib
 import io
 import json
 import math
@@ -382,6 +383,10 @@ def load_event(slug: str | None = None) -> dict:
         ev["slug"] = slug
         _write(slug, "event.json", ev)
         seed_gear(slug)
+    # 磁盘上的 event.json 一般带 slug，但手改过/旧版本写出来的可能没有。
+    # `countdown()` 等一串函数都读 `ev["slug"]`，缺一个就是整页 KeyError。
+    if isinstance(ev, dict):
+        ev.setdefault("slug", slug)
     return ev
 
 
@@ -586,7 +591,15 @@ def _cutoff_dt(ev: dict, seg: dict) -> dt.datetime | None:
     if not seg.get("cutoff"):
         return None
     d = dt.date.fromisoformat(ev["date"]) + dt.timedelta(days=(seg.get("cutoff_day") or 1) - 1)
-    h, m = map(int, seg["cutoff"].split(":"))
+    # 只认 "HH:MM"。手改过的 course.json 可能写成 "8:30"、"2026-12-20T08:30"
+    # 甚至一个空串——以前这里直接抛，整个余量表跟着打不开，
+    # 而「这一行没有关门」本来就是合法状态（返回 None）。
+    try:
+        h, m = map(int, str(seg["cutoff"]).strip().split(":")[:2])
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        return None
     return dt.datetime(d.year, d.month, d.day, h, m)
 
 
@@ -731,11 +744,29 @@ def set_target(slug: str | None, *, goal_h: float | None = None,
     return ev
 
 
+def _check_order(segs: list[dict]) -> None:
+    """CP 里程必须严格递增，否则整条赛道的「第几段」全乱。
+
+    单点改错了也必须拦住：这是手工校对，宁可让人重填一次，也不要写进一份
+    「CP4 在 CP3 前面」的赛道，那会让余量、补给、赛况全都错位。
+    """
+    prev = 0.0
+    for seg in sorted(segs, key=lambda x: x["idx"]):
+        km = float(seg.get("km") or 0)
+        if km <= prev:
+            raise ValueError("CP%d 里程 %.1f 没有比前一个点大，赛道顺序会乱"
+                             % (seg["idx"], km))
+        prev = km
+
+
 def set_cps(slug: str | None, changes: dict) -> dict:
     """批量改 CP 里程与关门时间：{idx: {"km": 10.9, "cutoff": "08:05"}}。
 
     校验很严：里程必须严格递增、不能超过终点里程，关门时间必须能解析。
     这是手工校对用的入口，宁可报错也不写进一份自相矛盾的赛道。
+
+    `cutoff` 传空串＝**清掉**这一站的关门（还没打听到 / 记错了）：光靠
+    「有值才写」会让错误的时间永远删不掉，救援点也一直显示一个假的余量。
     """
     slug = active_slug(slug)
     course = load_course(slug)
@@ -747,27 +778,129 @@ def set_cps(slug: str | None, changes: dict) -> dict:
             raise ValueError("没有 CP%d" % idx)
         seg = by_idx[idx]
         if "km" in ch and ch["km"] is not None:
-            km = float(ch["km"])
+            try:
+                km = float(ch["km"])
+            except (TypeError, ValueError):
+                raise ValueError("CP%d 的里程要填数字" % idx) from None
             # 终点 CP 的里程本来就等于赛道总长，不能要求「严格小于」
             if not 0 < km <= float(course.get("distance_km") or 200) + 0.05:
                 raise ValueError("CP%d 的里程 %.1f 超出赛道范围" % (idx, km))
             seg["km"] = round(km, 1)
-        if ch.get("cutoff"):
-            m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", str(ch["cutoff"]).strip())
-            if not m:
-                raise ValueError("CP%d 的关门时间要写成 HH:MM" % idx)
-            seg["cutoff"] = "%02d:%02d" % (int(m.group(1)), int(m.group(2)))
+        if "cutoff" in ch:
+            raw = str(ch.get("cutoff") or "").strip()
+            if raw:
+                m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)",
+                                 raw.replace("：", ":"))
+                if not m:
+                    raise ValueError("CP%d 的关门时间要写成 HH:MM" % idx)
+                seg["cutoff"] = "%02d:%02d" % (int(m.group(1)), int(m.group(2)))
+            else:
+                seg.pop("cutoff", None)
         seg["source"] = "manual"
 
-    prev = 0.0
-    for seg in sorted(segs, key=lambda x: x["idx"]):
-        if seg["km"] <= prev:
-            raise ValueError("CP%d 里程 %.1f 没有比前一个点大，赛道顺序会乱"
-                             % (seg["idx"], seg["km"]))
-        prev = seg["km"]
+    _check_order(segs)
     course["segments"] = segs
     _write(slug, "course.json", course)
     return course
+
+
+def can_edit_cps(slug: str | None = None) -> bool:
+    """能不能加/删检查点（会重编 CP 编号）。
+
+    赛中打点把到达时间按 CP 编号存在 race.json 里，编号一挪，之前记的
+    「CP4 13:20」就挂到别人身上了。所以起跑之后只许改里程和关门。
+    """
+    try:
+        return not (race_state(slug).get("start") or None)
+    except Exception:      # noqa: BLE001 - 读不到就当作不能动
+        return False
+
+
+def _reindex(segs: list[dict]) -> list[dict]:
+    """按里程排序后重编编号：第 n 个到的点就该叫 CPn。
+
+    终点（finish=True）永远排在最后——它本就该是里程最大的那个点。
+    """
+    segs = [s for s in segs if isinstance(s, dict)]
+    fin = [s for s in segs if s.get("finish")]
+    rest = sorted([s for s in segs if not s.get("finish")],
+                  key=lambda s: float(s.get("km") or 0))
+    if fin:
+        rest.append(sorted(fin, key=lambda s: float(s.get("km") or 0))[-1])
+    for i, s in enumerate(rest, 1):
+        s["idx"] = i
+    return rest
+
+
+def add_cp(slug: str | None, name: str, km: float, cutoff: str = "") -> dict:
+    """加一个检查点。按里程插进去，编号整体重排。
+
+    编号会变（新点在中间时后面的 CP 全部 +1），所以只在起跑前允许——
+    这条闸门在 `can_edit_cps`，接口层调用前先问一次。
+    """
+    slug = active_slug(slug)
+    course = load_course(slug)
+    segs = list(course.get("segments") or [])
+    if len(segs) >= 60:
+        raise ValueError("检查点太多了（上限 60 个）")
+    try:
+        km = round(float(km), 1)
+    except (TypeError, ValueError):
+        raise ValueError("里程要填数字") from None
+    # 赛道总长：course.json 有就用它，没有就退回 event.json——手工建的赛事
+    # 往往只填了「这场多少公里」，赛道文件是后补的，两边都没填才用 200 兜底
+    dist = float(course.get("distance_km") or 0)
+    if dist <= 0:
+        try:
+            dist = float(load_event(slug).get("distance_km") or 0)
+        except Exception:      # noqa: BLE001
+            dist = 0.0
+    if dist <= 0:
+        dist = 200.0
+    if not 0 < km <= dist + 0.05:
+        raise ValueError("里程 %.1f 超出赛道范围（0–%.1f km）" % (km, dist))
+    fin = next((s for s in segs if s.get("finish")), None)
+    if fin and km >= float(fin.get("km") or 0) - 0.05:
+        raise ValueError("新检查点要排在终点（%.1f km）之前" % float(fin["km"]))
+    seg = {"idx": len(segs) + 1, "name": (name or "").strip()[:24] or "补给站",
+           "km": km, "source": "manual"}
+    raw = str(cutoff or "").strip()
+    if raw:
+        m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", raw.replace("：", ":"))
+        if not m:
+            raise ValueError("关门时间要写成 HH:MM，留空表示这站没有关门")
+        seg["cutoff"] = "%02d:%02d" % (int(m.group(1)), int(m.group(2)))
+    segs.append(seg)
+    segs = _reindex(segs)
+    # 终点在中间说明用户填的里程越过了终点，_reindex 会把它排到末尾但与
+    # 新点的大小关系已经不成立了——交给 _check_order 报出来
+    _check_order(segs)
+    course["segments"] = segs
+    course["provenance"] = {"source": "manual", "by": "user",
+                            "at": dt.date.today().isoformat(), "checked": []}
+    _write(slug, "course.json", course)
+    return course
+
+
+def del_cp(slug: str | None, idx: int) -> dict:
+    """删一个检查点，编号重排。终点不能删（删了就没有完赛点了）。"""
+    slug = active_slug(slug)
+    course = load_course(slug)
+    segs = list(course.get("segments") or [])
+    hit = next((s for s in segs if int(s.get("idx") or 0) == int(idx)), None)
+    if hit is None:
+        raise ValueError("没有 CP%d" % int(idx))
+    if hit.get("finish"):
+        raise ValueError("终点不能删：它是完赛与总里程的锚点")
+    if len(segs) <= 2:
+        raise ValueError("至少留起点和终点两个点")
+    segs.remove(hit)
+    segs = _reindex(segs)
+    _check_order(segs)
+    course["segments"] = segs
+    _write(slug, "course.json", course)
+    return course
+
 
 
 # ---------------------------------------------------------------- 资料条目
@@ -811,10 +944,14 @@ def docs(slug: str | None = None) -> dict:
     slug = active_slug(slug)
     data = _read(slug, "docs.json") or {}
     items = []
-    for it in data.get("items") or []:
+    for i, it in enumerate(data.get("items") or []):
         if not isinstance(it, dict) or not it.get("title"):
             continue
         items.append({
+            # `idx` = 它在 docs.json 里的原始位置。删/改必须用它：
+            # 页面按「列表第几个」会错——坏条目被跳过、notes.md 是追加进来的，
+            # 下标一会儿就不对，删错条目的代价是用户写的规程没了。
+            "idx": i,
             "kind": it.get("kind") or "misc",
             "kind_cn": DOC_KINDS.get(it.get("kind") or "misc", "其它"),
             "title": it.get("title"),
@@ -828,6 +965,7 @@ def docs(slug: str | None = None) -> dict:
     if np.exists():
         try:
             items.append({"kind": "misc", "kind_cn": DOC_KINDS["misc"],
+                          "idx": None,
                           "title": "备注（notes.md）", "locked": True, "url": "",
                           "body": io.open(np, encoding="utf-8").read().strip(),
                           "at": dt.date.fromtimestamp(np.stat().st_mtime).isoformat()})
@@ -1882,6 +2020,19 @@ FUEL_DEFAULT = {
 }
 
 
+# 允许范围：页面渲染输入框的 min/max 也读这一份（`native._fuel_payload`），
+# 免得前端另抄一套数字，出现「输入框允许 150、后端只认 120」
+FUEL_LIMITS = {
+    "carb_g_h": (30, 120), "fluid_ml_h": (200, 1000),
+    "sodium_mg_h": (200, 1500), "gel_g": (10, 40),
+    "stop_min": (0, 30), "dropbag_stop_min": (0, 60),
+    "temp_c": (-20, 40), "carry_ratio": (0.2, 1.0),
+    # 下限给 0：路跑补给站密，本来就不用带水；以前卡 500，
+    # 想填 0 的人会被原生校验直接顶回来（用户反馈）。
+    "carry_ml": (0, 3000),
+}
+
+
 def fuel_cfg(slug: str | None = None) -> dict:
     ev = load_event(slug)
     cfg = dict(FUEL_DEFAULT)
@@ -1895,14 +2046,7 @@ def set_fuel(slug: str | None, **kw) -> dict:
     ev = load_event(slug)
     cfg = dict(FUEL_DEFAULT)
     cfg.update(ev.get("fuel") or {})
-    limits = {"carb_g_h": (30, 120), "fluid_ml_h": (200, 1000),
-              "sodium_mg_h": (200, 1500), "gel_g": (10, 40),
-              "stop_min": (0, 30), "dropbag_stop_min": (0, 60),
-              "temp_c": (-20, 40), "carry_ratio": (0.2, 1.0),
-              # 下限给 0：路跑补给站密，本来就不用带水；以前卡 500，
-              # 想填 0 的人会被原生校验直接顶回来（用户反馈）。
-              "carry_ml": (0, 3000)}
-    for k, (lo, hi) in limits.items():
+    for k, (lo, hi) in FUEL_LIMITS.items():
         if kw.get(k) is None:
             continue
         v = float(kw[k])
@@ -1977,6 +2121,36 @@ def fuel_plan(slug: str | None = None, goal_s: int | None = None) -> dict:
 
 # ---------------------------------------------------------------- 装备
 
+def save_attachment(slug: str | None, name: str, data: bytes) -> dict:
+    """把附件写进赛事目录，返回新文件名与大小。
+
+    这个目录会通过 `/event-file/` 对外提供下载，所以文件名必须在这里就洗干净：
+    只保留 basename、只允许白名单扩展名、重名加序号（不覆盖）。
+    旧表单页和新版页面都调这一个函数——两份清洗逻辑迟早有一份忘了挡 `..`。
+    """
+    slug = active_slug(slug)
+    if not data:
+        raise ValueError("文件为空")
+    base = os.path.basename(str(name or "").replace("\\", "/"))
+    base = re.sub(r"[^\w.\-\u4e00-\u9fa5 ]+", "_", base).strip() or "附件"
+    ext = os.path.splitext(base)[1].lower()
+    if ext not in ATTACH_EXT:
+        raise ValueError("不支持这个文件类型：%s" % (ext or "无扩展名"))
+    stem = os.path.splitext(base)[0]
+    dst = _dir(slug) / base
+    k = 2
+    while dst.exists():
+        dst = _dir(slug) / ("%s (%d)%s" % (stem, k, ext))
+        k += 1
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(data)
+    except OSError as e:
+        raise ValueError("写入失败：%s" % e) from None
+    return {"name": dst.name, "size": dst.stat().st_size,
+            "size_text": human_size(dst.stat().st_size)}
+
+
 def gear_items(slug: str | None = None) -> list[dict]:
     """装备清单逐条读出：idx 是「第几个勾选项」（不含说明行），用于页面回写。"""
     slug = active_slug(slug)
@@ -2012,6 +2186,58 @@ def set_gear(slug: str | None, idx: int, done: bool) -> bool:
             return True
         n += 1
     return False
+
+
+def _gear_write(slug: str, lines: list[str]) -> None:
+    p = _dir(slug) / "gear.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    io.open(p, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+
+
+def gear_add(slug: str | None, text: str) -> list[dict]:
+    """在清单末尾加一条要备的东西。
+
+    「末尾」指的是**最后一条勾选项之后**，不是文件末尾：gear.md 用户可以
+    在结尾写备注，把新条目塞到备注后面，看清单时就成了最后一行散字。
+    """
+    slug = active_slug(slug)
+    t = str(text or "").strip()[:60]
+    if not t:
+        raise ValueError("写一下要加什么装备")
+    p = _dir(slug) / "gear.md"
+    if not p.exists():
+        seed_gear(slug)
+    lines = io.open(p, encoding="utf-8").read().splitlines()
+    last = -1
+    for i, line in enumerate(lines):
+        if re.match(r"^- \[[ xX]\]\s*.+$", line.strip()):
+            last = i
+    row = "- [ ] %s" % t
+    if last >= 0:
+        lines.insert(last + 1, row)
+    else:
+        lines.append(row)
+    _gear_write(slug, lines)
+    return gear_items(slug)
+
+
+def gear_del(slug: str | None, idx: int) -> list[dict]:
+    """删掉第 idx 项（idx 是第几个**勾选项**，不是文件第几行）。"""
+    slug = active_slug(slug)
+    p = _dir(slug) / "gear.md"
+    if not p.exists():
+        raise ValueError("这场还没有装备清单")
+    lines = io.open(p, encoding="utf-8").read().splitlines()
+    n = 0
+    for i, line in enumerate(lines):
+        if not re.match(r"^- \[[ xX]\]\s*.+$", line.strip()):
+            continue
+        if n == int(idx):
+            lines.pop(i)
+            _gear_write(slug, lines)
+            return gear_items(slug)
+        n += 1
+    raise ValueError("清单里没有这一项（重新打开页面再试）")
 
 
 def gear_progress(slug: str | None = None) -> dict:
@@ -2056,6 +2282,44 @@ def thin_track(rows: list, n: int = 240) -> list:
         step = (len(rows) - 1) / (n - 1)
         pick = [rows[int(round(i * step))] for i in range(n)]
     return [[round(float(a), 5), round(float(b), 5)] for a, b, _ in pick]
+
+
+def track_line(slug: str | None = None, stats: dict | None = None) -> list:
+    """俯视图要的那串抽稀点，顺带补写老数据。
+
+    `polyline` 是后加的字段，早先导入的 `track_stats.json` 里没有。缺了就现读
+    一次 GPX 并写回去——不然每次打开赛事页都要解析一遍几 MB 的 XML。
+    新页（SPA）和旧页共用这一处，两边画出来的轨迹才是同一条。
+    """
+    stats = _read(slug, "track_stats.json") if stats is None else stats
+    line = list((stats or {}).get("polyline") or [])
+    if len(line) >= 2:
+        return line
+    try:
+        g = _dir(slug) / "track.gpx"
+        if not g.is_file():
+            return []
+        r = parse_gpx(g, slug=slug, save=False)
+    except Exception:      # noqa: BLE001 - 老数据坏了就当没有轨迹
+        return []
+    line = list(r.get("polyline") or [])
+    if line:
+        s2 = dict(stats or {})
+        s2["polyline"] = line
+        _write(slug, "track_stats.json", s2)
+    return line
+
+
+def pin_tag(coords: list) -> str:
+    """POI 变了就换一张底图：取景里要装下酒店，缓存名必须跟着坐标变。
+
+    不带这层的话，加完住宿仍命中导入 GPX 时那张「只按轨迹取景」的缓存，
+    酒店会落在画幅外，看一眼像是没标上。
+    """
+    if not coords:
+        return ""
+    raw = "|".join("%.5f,%.5f" % (float(a), float(b)) for a, b in coords)
+    return "-p" + hashlib.md5(raw.encode("utf-8")).hexdigest()[:6]
 
 
 # ---------------------------------------------------------------- GPX

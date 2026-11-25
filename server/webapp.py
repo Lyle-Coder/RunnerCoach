@@ -760,6 +760,12 @@ def _me_page(handler, me, qs: dict) -> None:
                     '网页端的小组是只读页：名次、榜、六件衫、足迹、赛事、动态。'
                     '建赛事、审核、开关共享仍在 App。'
                     '</p><div class="pager"><a class="btn" href="/w">打开小组页</a></div></div>')
+            + U.sec("新版界面（Beta）", '<div class="card"><p class="note">'
+                    '新前端把「今日」重写成单页应用：打开先出骨架、切换不整页刷新。'
+                    '旧页面一直保留，随时可以回来。'
+                    '</p><div class="pager">'
+                    '<a class="btn" href="/next">进入新版</a>'
+                    '<a class="btn" href="/app?spa=0">留在旧版</a></div></div>')
             + U.sec("关于", '<div class="card"><p class="note">'
                     '网页版由服务器代为同步，数据保存在这台服务器上。'
                     '删除数据源会移除加密账密与佳明会话，训练数据保留在账号目录。'
@@ -1186,9 +1192,13 @@ def _act_page(handler, me, qs: dict) -> None:
     if raw:
         # 卡片自身用 meta viewport width=1080 排版，父页用 transform 缩放。
         # 这里只负责把真实高度报给父页（卡片高度随数据条数变化）。
-        report = ("<script>(function(){function P(){try{var w=Math.max("
-                  "document.documentElement.scrollWidth,document.body.scrollWidth,1080);"
-                  "parent.postMessage({h:document.documentElement.scrollHeight,w:w},'*');}"
+        # 高度量 body，不量 documentElement：后者会被 iframe 的 2250 垫底，
+        # 报上去的是视口高度而不是卡片高度，父页就会给卡片留一大片空白。
+        report = ("<script>(function(){function P(){try{var b=document.body;"
+                  "var w=Math.max(document.documentElement.scrollWidth,"
+                  "b.scrollWidth,1080);"
+                  "var h=Math.max(b.getBoundingClientRect().height,b.scrollHeight);"
+                  "parent.postMessage({h:Math.ceil(h),w:w},'*');}"
                   "catch(e){}}window.addEventListener('load',P);setTimeout(P,200);"
                   "setTimeout(P,800);})();</script>")
         if "</body>" in html:
@@ -1210,7 +1220,7 @@ html,body{margin:0;background:#0F1319}
 #box{position:relative;overflow:hidden;width:100%}
 #box iframe{position:absolute;left:0;top:0;width:1080px;height:2250px;border:0;
   transform-origin:top left}
-#back,#save{position:fixed;bottom:14px;z-index:9;display:inline-flex;
+#back,#save,#share{position:fixed;bottom:14px;z-index:9;display:inline-flex;
   align-items:center;gap:6px;padding:9px 14px;border-radius:999px;
   background:rgba(10,16,26,.86);border:1px solid rgba(255,255,255,.18);
   color:#E9F0F8;font:13px/1 -apple-system,system-ui,sans-serif;
@@ -1218,10 +1228,21 @@ html,body{margin:0;background:#0F1319}
 #back{left:12px}
 #save{right:12px;background:rgba(78,161,255,.9);border-color:rgba(78,161,255,.9);
   color:#06121f;font-weight:600;cursor:pointer}
-#save[disabled]{opacity:.6}
+#share{right:12px;bottom:62px;background:rgba(10,16,26,.86);cursor:pointer}
+#save[disabled],#share[disabled]{opacity:.6}
+#link{position:fixed;left:12px;right:12px;bottom:112px;z-index:9;display:none;
+  padding:10px 12px;border-radius:12px;background:rgba(10,16,26,.94);
+  border:1px solid rgba(96,165,250,.34);color:#E9F0F8;
+  font:12px/1.5 -apple-system,system-ui,sans-serif;word-break:break-all}
+#link b{color:#9CC6FF}
+#link button{margin-top:6px;padding:5px 10px;border-radius:999px;
+  border:1px solid rgba(96,165,250,.4);background:rgba(59,130,246,.16);
+  color:#9CC6FF;font:12px/1 -apple-system,system-ui,sans-serif}
 </style></head><body>
 <div id="box"></div>
 <a id="back" href="/app/history">‹ 返回</a>
+<div id="link"></div>
+<button id="share" type="button">分享链接</button>
 <button id="save" type="button">存成图片</button>
 <script>
 (function(){
@@ -1255,6 +1276,8 @@ html,body{margin:0;background:#0F1319}
   // 光栅化。html2canvas 本地托管（/app/static/），不走 CDN——出门在外
   // 网络不好时那一步最不该失败。
   var btn = document.getElementById('save');
+  var btnShare = document.getElementById('share');
+  var linkBox = document.getElementById('link');
   var fixEl = null;
   function unfix(){
     try { if (fixEl && fixEl.parentNode) fixEl.parentNode.removeChild(fixEl); }
@@ -1267,7 +1290,7 @@ html,body{margin:0;background:#0F1319}
     btn.textContent = '没出成图，重试';
     console.log('save png failed: ' + msg);
   }
-  function shoot(){
+  function shoot(mode){
     var doc = f.contentDocument, win = f.contentWindow;
     if (!doc || !doc.body) return fail('no body');
     // html2canvas 不支持 `background-clip:text`，大数字（距离/配速）那两格
@@ -1275,20 +1298,36 @@ html,body{margin:0;background:#0F1319}
     var fix = doc.createElement('style');
     fix.id = 'h2c-fix';
     fix.textContent = '.hval{background:none!important;' +
-      '-webkit-text-fill-color:currentColor!important;color:#F2F7FF!important}';
+      '-webkit-text-fill-color:currentColor!important;color:#F2F7FF!important}' +
+      'html,body{overflow:hidden!important;' +
+      // iOS 的字体自动放大（font boosting）会作用在 html2canvas 的克隆
+      // 文档上（它没有 viewport meta），文字被放大后标题就换行。
+      '-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}';
     doc.head.appendChild(fix);
     fixEl = fix;
-    var cw = parseFloat(f.getAttribute('data-w') || '0') || W;
-    var ch = parseFloat(f.getAttribute('data-h') || '0') || 2250;
+    // 尺寸必须在**点下去这一刻**量 body，不能用 data-h：
+    //   1. 卡片页报的是 documentElement.scrollHeight，它被 iframe 高度
+    //      （2250）垫底，长得比内容大 → 图底部拖一大片黑；
+    //   2. 同一张卡在不同字体下高度不一样，缓存一个数字必然对不上。
+    var rect = doc.body.getBoundingClientRect();
+    var cw = Math.max(1080, Math.round(rect.width));
+    var ch = Math.max(600, Math.ceil(rect.height) + 2);
     // 长图按比例降采样：1080×2600 两倍图是 2160×5200，iPhone 上会占掉
     // 一百多 MB 内存，出图反而更容易失败。
-    var scale = Math.min(2, 2400 / Math.max(cw, 1), 5200 / Math.max(ch, 1));
+    // 分享上传用 1 倍：1080 宽的 PNG 已经够清楚，2 倍图 base64 后
+    // 能到 5 MB，手机上既慢又容易超时。
+    var scale = mode === 'share' ? 1 : Math.min(2, 2400 / cw, 5200 / ch);
     win.html2canvas(doc.body, {
       backgroundColor: '#0F1319', scale: Math.max(1, scale),
-      width: cw, height: ch, windowWidth: cw, useCORS: true, logging: false
+      width: cw, height: ch,
+      // 克隆视口比画布大一圈：小了会出现滚动条，那 15px 是从正文里挤出来的，
+      // 标题会被挤到换行——图看着和页面上不一样就是这么来的。
+      windowWidth: cw + 24, windowHeight: ch + 24,
+      scrollX: 0, scrollY: 0, useCORS: true, logging: false
     }).then(function(canvas){
       canvas.toBlob(function(blob){
         if (!blob) return fail('blob');
+        if (mode === 'share') { upload(blob); return; }
         var name = 'runnercoach-__AID__.png';
         var file = null;
         try { file = new File([blob], name, {type: 'image/png'}); } catch (e) {}
@@ -1304,6 +1343,34 @@ html,body{margin:0;background:#0F1319}
       }, 'image/png');
     }).catch(function(e){ fail(e && e.message); });
   }
+  function upload(blob){
+    var rd = new FileReader();
+    rd.onload = function(){
+      fetch('/api/v1/share', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({aid: '__AID__', png: rd.result})
+      }).then(function(r){ return r.json(); }).then(function(j){
+        unfix();
+        btnShare.disabled = false; btnShare.textContent = '分享链接';
+        if (!j || !j.ok) { showLink('<b>没建成</b>' + (j && j.error || '')); return; }
+        var url = location.origin + j.url;
+        showLink('<b>链接好了</b>，谁点都能看这张图：<br>' + url +
+                 '<br><button type="button" id="copylink">复制链接</button>');
+        var cp = document.getElementById('copylink');
+        if (cp) cp.onclick = function(){
+          try { navigator.clipboard.writeText(url); cp.textContent = '已复制'; }
+          catch (e) { cp.textContent = '长按上面的链接复制'; }
+        };
+      }).catch(function(){ unfix(); btnShare.disabled = false;
+        btnShare.textContent = '分享链接'; showLink('<b>上传失败</b>，检查网络再试'); });
+    };
+    rd.readAsDataURL(blob);
+  }
+  function showLink(html){
+    linkBox.innerHTML = html;
+    linkBox.style.display = 'block';
+  }
   function dl(blob, name){
     unfix();
     var url = URL.createObjectURL(blob);
@@ -1313,17 +1380,25 @@ html,body{margin:0;background:#0F1319}
     setTimeout(function(){ URL.revokeObjectURL(url); a.remove(); }, 4000);
     btn.disabled = false; btn.textContent = '存成图片';
   }
+  function start(mode){
+    var doc = f.contentDocument, win = f.contentWindow;
+    if (!win) return fail('no frame');
+    if (win.html2canvas) return shoot(mode);
+    var s = doc.createElement('script');
+    s.src = '/app/static/html2canvas.min.js';
+    s.onload = function(){ shoot(mode); };
+    s.onerror = function(){ fail('script'); };
+    doc.head.appendChild(s);
+  }
   btn.addEventListener('click', function(){
     if (btn.disabled) return;
     btn.disabled = true; btn.textContent = '正在出图…';
-    var doc = f.contentDocument, win = f.contentWindow;
-    if (!win) return fail('no frame');
-    if (win.html2canvas) return shoot();
-    var s = doc.createElement('script');
-    s.src = '/app/static/html2canvas.min.js';
-    s.onload = shoot;
-    s.onerror = function(){ fail('script'); };
-    doc.head.appendChild(s);
+    start('save');
+  });
+  btnShare.addEventListener('click', function(){
+    if (btnShare.disabled) return;
+    btnShare.disabled = true; btnShare.textContent = '正在上传…';
+    start('share');
   });
 })();
 </script></body></html>"""
@@ -2231,6 +2306,21 @@ def start_worker() -> None:
 
 
 # ---------------------------------------------------------------- 路由入口
+def _spa_on(qs: dict) -> bool:
+    """要不要进新版（SPA）。
+
+    优先级：URL 上的 `?spa=1/0` > 环境变量 `RC_SPA=1`。这样内测用户拿一个
+    链接就能自己进退，不用等发版；出问题把 env 去掉、或让他点 `?spa=0`
+    就回到旧页面。**旧路径一直在**，这是灰度能成立的前提。
+    """
+    v = (qs.get("spa") or [""])[-1]
+    if v == "1":
+        return True
+    if v == "0":
+        return False
+    return os.environ.get("RC_SPA", "") == "1"
+
+
 def handle_get(handler) -> None:
     u = urllib.parse.urlsplit(handler.path)
     path = u.path.rstrip("/") or "/app"
@@ -2259,6 +2349,8 @@ def handle_get(handler) -> None:
         return _redirect(handler, "/app/login")
 
     if path == "/app":
+        if _spa_on(qs):
+            return _redirect(handler, "/next")
         return _today_page(handler, me, qs)
     if path == "/app/history":
         return _history_page(handler, me, qs)

@@ -164,6 +164,10 @@ APK_PORT = int(os.environ.get("RC_APK_PORT", "0") or 0)
 CODEPACK_DIR = Path(os.environ.get(
     "RC_CODEPACK_DIR", str(Path(__file__).resolve().parent / "codepack")))
 
+# 界面覆盖包（只有 CSS）：目录分开，和代码包各自发布、各自回滚
+UIPACK_DIR = Path(os.environ.get(
+    "RC_UIPACK_DIR", str(Path(__file__).resolve().parent / "uipack")))
+
 APK_DIR = Path(os.environ.get("RC_APK_DIR",
                               str(Path(__file__).resolve().parent / "apk")))
 
@@ -1382,6 +1386,27 @@ class Handler(BaseHTTPRequestHandler):
             pass
         self.close_connection = True
 
+    def _send_uipack(self, name: str) -> None:
+        """界面覆盖包下载。只有 CSS，体积几十 KB。"""
+        base = os.path.basename(name)
+        if not base or base != name or not base.endswith(".zip"):
+            return self._json({"ok": False, "error": "没有这个文件"}, 404)
+        f = UIPACK_DIR / base
+        if not f.is_file():
+            return self._json({"ok": False, "error": "没有这个文件"}, 404)
+        data = f.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        self.close_connection = True
+
     def _send_code(self, name: str) -> None:
         """代码包下载。只认目录里真实存在的 .zip，不做路径拼接。"""
         base = os.path.basename(name)
@@ -1530,7 +1555,10 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
-        if n > 2 * 1024 * 1024:
+        # 4 MB：分享链接要把一张 1080 宽的 PNG 以 base64 传上来（约 3.4 MB）。
+        # 别的接口远用不到这么多，但这一条上限对所有 /v1、/api 生效，
+        # 统一放宽比给一条路由单开读取简单，也少一处会漏的地方。
+        if n > 4 * 1024 * 1024:
             raise Gate(413, "请求过大")
         raw = self.rfile.read(n) if n else b""
         if not raw:
@@ -1575,12 +1603,34 @@ class Handler(BaseHTTPRequestHandler):
             if _p0 == "/app" or _p0.startswith("/app/"):
                 import webapp
                 return webapp.handle_get(self)
+            # 新版 SPA：静态产物 + 只读 JSON 接口。两者都不碰设备接口，
+            # 老路径原样保留，出问题把开关关掉就退回旧页面。
+            if _p0 == "/next" or _p0.startswith("/next/"):
+                import spa
+                return spa.handle(self)
+            if _p0 == "/api" or _p0.startswith("/api/"):
+                import api
+                return api.handle(self)
+            # 公开分享页：不登录也能看，但页面带 noindex，内容只有那张图
+            if _p0 == "/s" or _p0.startswith("/s/"):
+                import sharepage
+                return sharepage.handle(self)
             if self.path.split("?")[0] == "/v1/app/latest":
                 return self._json(api_app_latest())
             if self.path.split("?")[0] == "/v1/code/latest":
-                return self._json(api_code_latest())
+                # `?base=2.0.3` 让老 APK 拿到「给它那个版本打的最新包」。不带
+                # 参数＝老客户端，走 latest.json（行为完全不变）。
+                _q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                return self._json(api_code_latest(
+                    (_q.get("base") or [""])[0]))
             if self.path.split("?")[0].startswith("/v1/code/"):
                 return self._send_code(self.path.split("?")[0][len("/v1/code/"):])
+            if self.path.split("?")[0] == "/v1/ui/latest":
+                _q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                return self._json(api_ui_latest((_q.get("base") or [""])[0]))
+            if self.path.split("?")[0].startswith("/v1/ui/"):
+                return self._send_uipack(
+                    self.path.split("?")[0][len("/v1/ui/"):])
             if self.path.split("?")[0].startswith("/v1/apk/"):
                 return self._send_apk(self.path.split("?")[0][len("/v1/apk/"):])
             if self.path.split("?")[0] == "/v1/content/index":
@@ -1667,6 +1717,9 @@ class Handler(BaseHTTPRequestHandler):
             if _mp == "/app" or _mp.startswith("/app/"):
                 import webapp
                 return webapp.handle_post(self)
+            if _mp == "/api" or _mp.startswith("/api/"):
+                import api
+                return api.handle_post(self)
             body = self._read_body()
             ip = self.headers.get("X-Forwarded-For", "").split(",")[0].strip() \
                 or self.client_address[0]
@@ -1815,9 +1868,23 @@ def api_content_index() -> dict:
     return {"ok": True, "files": [dict(name=k, **v) for k, v in _content_index.items()]}
 
 
-def api_code_latest() -> dict:
-    """最新代码包的元数据。没发布过就 ok=False，客户端按「没有更新」处理。"""
+def api_code_latest(base: str = "") -> dict:
+    """最新代码包的元数据。没发布过就 ok=False，客户端按「没有更新」处理。
+
+    `base` 是客户端当前 APK 的版本号。**为什么需要它**：代码包是覆盖式的，
+    只该盖在同一个 APK 版本上。以前只有一个 `latest.json`，于是「发一次新版
+    APK」就等于「老设备从此收不到任何代码包」——它们会一直看到「线上包适配
+    X，当前 Y」，界面还看不出原因。
+
+    现在发布脚本会按 base 各存一份索引（`by-base/<版本>.json`），客户端带上
+    自己的版本就能拿到「给自己的那份」。没带参数、或这个 base 没有包时，
+    仍然回 `latest.json`——老客户端行为不变。
+    """
     meta_path = CODEPACK_DIR / "latest.json"
+    if base:
+        cand = CODEPACK_DIR / "by-base" / f"{os.path.basename(base)}.json"
+        if cand.is_file():
+            meta_path = cand
     if not meta_path.is_file():
         return {"ok": False, "error": "还没有发布过代码包"}
     try:
@@ -1839,9 +1906,42 @@ def api_code_latest() -> dict:
             "partial": bool(meta.get("partial")),
             # 客户端据此判断「这个包能不能装在我这个 APK 上」
             "base_version": str(meta.get("base_version") or ""),
+            # 客户端带 base 来问时，告诉它这份是给谁的（诊断/日志用）
+            "asked_base": base,
             # 走加密端口：下载是 Python 干的，它信任内置那张证书。
             # 不像 APK 那样受系统下载管理器限制。
             "url": f"/v1/code/{fname}"}
+
+
+def api_ui_latest(base: str = "") -> dict:
+    """界面覆盖包的清单。没有就是 ok=False（客户端当「没有更新」）。
+
+    和代码包一样按 `base` 分索引：界面覆盖只对得上同一个 APK 版本的 DOM 结构。
+    没有对应索引时回落 `latest.json`，客户端自己判断 `base_version`。
+    """
+    meta_path = UIPACK_DIR / "latest.json"
+    if base:
+        cand = UIPACK_DIR / "by-base" / f"{os.path.basename(base)}.json"
+        if cand.is_file():
+            meta_path = cand
+    if not meta_path.is_file():
+        return {"ok": False, "error": "还没有发布过界面包"}
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception as e:      # noqa: BLE001
+        return {"ok": False, "error": f"latest.json 读不出来：{type(e).__name__}"}
+    fname = str(meta.get("file") or "")
+    if not fname or not (UIPACK_DIR / fname).is_file():
+        return {"ok": False, "error": "界面包文件不存在"}
+    return {"ok": True,
+            "version": str(meta.get("version") or ""),
+            "size": int(meta.get("size") or 0),
+            "sha256": str(meta.get("sha256") or ""),
+            "base_version": str(meta.get("base_version") or ""),
+            "notes": str(meta.get("notes") or "")[:400],
+            "published": str(meta.get("published") or ""),
+            "asked_base": base,
+            "url": f"/v1/ui/{fname}"}
 
 
 def api_app_latest() -> dict:

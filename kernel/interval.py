@@ -720,7 +720,7 @@ def from_laps(laps: list[dict] | None, forced: bool = False) -> dict | None:
 
 # 只有跑步类活动才谈得上间歇版式；力量训练、骑行等的 hasIntensityIntervals
 # 语义不同（力量训练也可能是 True），不能套同一套双栏。
-from .sports import RUN_TYPES
+from .constants import RUN_TYPES
 
 
 def training_mode(detail: dict | None) -> dict:

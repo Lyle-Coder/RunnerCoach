@@ -20,6 +20,9 @@ from pathlib import Path
 TMP = Path(tempfile.mkdtemp(prefix="rc-web-"))
 os.environ["DB_PATH"] = str(TMP / "app.db")
 os.environ["GROUPS_DB"] = str(TMP / "groups.db")
+os.environ["RC_SHARE_DIR"] = str(TMP / "shares")
+os.environ["RC_CODEPACK_DIR"] = str(TMP / "codepack")
+os.environ["RC_UIPACK_DIR"] = str(TMP / "uipack")
 os.environ["SMS_PROVIDER"] = "dev"
 os.environ.pop("SMTP_HOST", None)
 
@@ -85,6 +88,17 @@ def main() -> int:
         print("groups 模块没加载")
         return 1
     app.group_api.init_db()
+
+    # 网页版的表（web_creds / web_jobs …）平时由 app.main() 里的
+    # webapp.init() 建。这个测试自己起服务、不走 main()，以前只测 /w 与
+    # /v1 所以没暴露；现在要测 /app 的今日页和新接口，得先把表建出来。
+    try:
+        import webapp
+
+        webapp.init()
+    except Exception as e:      # noqa: BLE001
+        print(f"webapp.init 失败：{type(e).__name__}: {e}")
+        return 1
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
     srv.daemon_threads = True
@@ -212,6 +226,320 @@ def main() -> int:
         print("\n3d. 活动图下载按钮")
         st, _, txt, _ = req("GET", "/app/act?aid=deadbeef", cookie=ck_a)
         check("活动图缺数据时给说明", st == 200 and "活动" in txt, f"{st}")
+
+        print("\n3.5 新版接口（SPA 用的只读 JSON）")
+
+        st, js, txt, _ = req("GET", "/api/v1/today")
+        check("未登录 401", st == 401 and js.get("error") == "unauthorized",
+              f"{st} {txt[:120]}")
+        check("401 里带登录地址", js.get("login") == "/app/login", str(js))
+
+        st, js, txt, _ = req("GET", "/api/v1/today", cookie=ck_a)
+        check("登录后 200", st == 200 and js.get("ok") is True, f"{st} {txt[:160]}")
+        for _k in ("date", "data_date", "stale_days", "readiness", "load",
+                   "sleep", "body", "vitals", "plan", "advice", "flags",
+                   "recent", "meta"):
+            check(f"接口有 {_k}", _k in js, txt[:160])
+        check("数字是 JSON 数字或 null",
+              js["readiness"]["score"] is None
+              or isinstance(js["readiness"]["score"], int), str(js["readiness"]))
+        # 口径对拍：接口给的结论句必须原样出现在旧页面里（两边同一份实现）
+        st, _, old_html, _ = req("GET", "/app", cookie=ck_a)
+        check("结论与原页面一致",
+              js["readiness"]["verdict"] in old_html or js["readiness"]["score"] is None,
+              js["readiness"]["verdict"])
+        if js["readiness"]["score"] is not None:
+            check("恢复度分数与原页面一致",
+                  str(js["readiness"]["score"]) in old_html,
+                  str(js["readiness"]["score"]))
+
+        st, js2, _, _ = req("GET", "/api/v1/me", cookie=ck_a)
+        check("/api/v1/me 回昵称与打码手机号",
+              st == 200 and js2.get("ok") and "user" in js2
+              and "*" in str(js2["user"].get("phone") or ""), str(js2)[:160])
+
+        st, js3, _, _ = req("GET", "/api/v1/nope", cookie=ck_a)
+        check("未知接口 404", st == 404 and js3.get("error") == "not_found", str(st))
+
+        print("\n3.55 同步接口（/api/v1/sync）")
+
+        st, js, txt, _ = req("GET", "/api/v1/sync")
+        check("未登录拉取 401", st == 401 and js.get("error") == "unauthorized",
+              f"{st} {txt[:120]}")
+
+        st, js, txt, _ = req("GET", "/api/v1/sync?cursor=0&window=7", cookie=ck_a)
+        check("拉取 200", st == 200 and js.get("ok") is True, f"{st} {txt[:160]}")
+        check("拉取有游标与窗口",
+              isinstance(js.get("cursor"), int) and js.get("window", {}).get("days") == 7,
+              str(js)[:160])
+        check("拉取有计划与笔记字段",
+              "plan" in js and "notes" in js and "deleted_notes" in js, str(js)[:160])
+
+        st, js, txt, _ = req("POST", "/api/v1/sync", {
+            "cursor": 0,
+            "ops": [{"id": "w-1", "kind": "note", "key": "2026-11-24",
+                     "payload": {"text": "网页端写的笔记"}, "base_rev": 0}],
+        }, cookie=ck_a)
+        check("推一条笔记成功",
+              st == 200 and js.get("applied") and not js.get("conflicts"),
+              f"{st} {txt[:200]}")
+        check("推完带回最新状态", isinstance(js.get("pull"), dict)
+              and js["pull"].get("notes"), str(js)[:200])
+
+        st, js, _, _ = req("GET", "/api/v1/sync?cursor=0&window=7", cookie=ck_a)
+        note = (js.get("notes") or [{}])[0]
+        check("拉回来能看到那条笔记", note.get("text") == "网页端写的笔记", str(note))
+
+        st, js, _, _ = req("POST", "/api/v1/sync", {
+            "cursor": 1,
+            "ops": [{"id": "w-2", "kind": "note", "key": "2026-11-24",
+                     "payload": {"text": "另一台设备"}, "base_rev": 0}],
+        }, cookie=ck_a)
+        check("旧 base_rev 判冲突",
+              st == 200 and js.get("conflicts") and not js.get("applied"),
+              str(js)[:200])
+        check("冲突带回服务端内容",
+              (js.get("conflicts") or [{}])[0].get("text") == "网页端写的笔记",
+              str(js)[:200])
+
+        st, js, _, _ = req("POST", "/api/v1/sync", {"cursor": 0, "ops": []},
+                           cookie=ck_a)
+        check("空 ops 不报错", st == 200 and js.get("ok") is True, str(js)[:120])
+
+        st, js, _, _ = req("POST", "/api/v1/sync", "not-an-object", cookie=ck_a)
+        check("body 不是对象时 400", st == 400, f"{st} {js}")
+
+        print("\n3.58 小组只读接口")
+
+        st, js, txt, _ = req("GET", "/api/v1/groups", cookie=ck_a)
+        check("组列表 200", st == 200 and js.get("ok"), f"{st} {txt[:120]}")
+        check("列表里有这个组",
+              any(int(g["id"]) == gid for g in js.get("groups") or []),
+              str(js)[:200])
+
+        st, js, _, _ = req("GET", f"/api/v1/group/{gid}/board?range=week",
+                           cookie=ck_a)
+        check("榜单 200", st == 200 and js.get("ok"), str(js)[:160])
+        check("榜榜单行有 rank 与 km",
+              all("rank" in r and "km" in r for r in js.get("rows") or []),
+              str(js.get("rows"))[:200])
+        check("榜单里能认自己",
+              any(r.get("is_me") for r in js.get("rows") or []), str(js)[:200])
+
+        st, js, _, _ = req("GET", "/api/v1/group/999999/board", cookie=ck_a)
+        check("不存在的组 404/403", st in (403, 404), str(st))
+
+        print("\n3.59 实时推送（SSE）")
+
+        st, js, _, _ = req("GET", f"/api/v1/live?gid={gid}")
+        check("未登录订阅 401", st == 401, str(st))
+
+        # 起一个读者线程挂住 SSE，主线程用另一个人的身份上报，看多久能收到
+        import threading
+        import time
+
+        box: dict = {"events": [], "status": 0, "error": ""}
+        stop = threading.Event()
+
+        def _listen() -> None:
+            try:
+                c2 = http.client.HTTPConnection("127.0.0.1", PORT, timeout=6)
+                c2.request("GET", f"/api/v1/live?gid={gid}",
+                           headers={"Cookie": ck_a,
+                                    "Accept": "text/event-stream"})
+                r2 = c2.getresponse()
+                box["status"] = r2.status
+                while not stop.is_set():
+                    line = r2.readline()
+                    if not line:
+                        break
+                    if line.startswith(b"event:"):
+                        box["events"].append(line.decode().strip())
+                try:
+                    c2.close()
+                except OSError:
+                    pass
+            except Exception as e:      # noqa: BLE001
+                box["error"] = f"{type(e).__name__}: {e}"
+
+        th = threading.Thread(target=_listen, daemon=True)
+        th.start()
+        time.sleep(0.6)      # 等订阅建好
+        check("订阅连上了", box["status"] == 200 and not box["error"],
+              f"{box['status']} {box['error']}")
+
+        _t0 = time.time()
+        req("POST", f"/v1/group/{gid}/report", {"days": [
+            {"date": __import__("datetime").date.today().isoformat(),
+             "distance_m": 5200, "duration_s": 1800, "acts": 1}]}, b)
+        _got = ""
+        while time.time() - _t0 < 2.0:
+            if box["events"]:
+                _got = box["events"][0]
+                break
+            time.sleep(0.05)
+        check("2 秒内收到 board 事件", _got == "event: board",
+              f"{box['events']} {box['error']}")
+        stop.set()
+        th.join(timeout=3)
+
+        print("\n3.57 分享链接")
+
+        # 一张 1×1 的真 PNG：分享接口只认 PNG，拿假字节测不出「收错了格式」
+        import struct
+        import zlib
+
+        def _png() -> bytes:
+            def chunk(t: bytes, d: bytes) -> bytes:
+                return (struct.pack(">I", len(d)) + t + d
+                        + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF))
+
+            return (b"\x89PNG\r\n\x1a\n"
+                    + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress(b"\x00\x00"))
+                    + chunk(b"IEND", b""))
+
+        _img = _png()
+        import base64
+
+        st, js, _, _ = req("POST", "/api/v1/share",
+                           {"aid": "1", "png": base64.b64encode(_img).decode()})
+        check("未登录不能建分享", st == 401, str(st))
+
+        st, js, _, _ = req("POST", "/api/v1/share",
+                           {"aid": "1", "png": "bm90LWEtcG5n"}, cookie=ck_a)
+        check("非 PNG 被拒", st == 400 and not js.get("ok"), str(js))
+
+        st, js, _, _ = req("POST", "/api/v1/share", {
+            "aid": "664867544",
+            "png": base64.b64encode(_img).decode(),
+            "title": "周日的 6 公里", "km": 6.01, "pace_s": 317}, cookie=ck_a)
+        check("建分享返回 url", st == 200 and str(js.get("url", "")).startswith("/s/"),
+              str(js))
+        _tok = str(js.get("url", "")).rsplit("/", 1)[-1]
+
+        st, _, page, hdrs = req("GET", f"/s/{_tok}")
+        check("分享页 200", st == 200 and "周日的 6 公里" in page, f"{st}")
+        check("分享页有 og:image 且是绝对地址",
+              f'/s/{_tok}/card.png' in page and "og:image" in page, page[:200])
+        check("分享页不被收录",
+              "noindex" in (hdrs.get("X-Robots-Tag") or "")
+              and "noindex" in page, str(hdrs.get("X-Robots-Tag")))
+        check("分享页不需要登录也能看", st == 200, str(st))
+
+        _c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
+        _c.request("GET", f"/s/{_tok}/card.png")
+        _r = _c.getresponse()
+        _body = _r.read()
+        _c.close()
+        check("图片原样返回", _r.status == 200 and _body == _img,
+              f"{_r.status} {len(_body)}B")
+
+        st, _, page, _ = req("GET", "/s/not-a-real-token")
+        check("坏 token 404", st == 404, str(st))
+
+        print("\n3.61 代码包按 APK 版本各存一份")
+
+        # 造两份索引：最新的是给 2.0.4 的，另外单独给 2.0.3 留一份。
+        # 真实场景就是这样——升级 APK 之后，还没升级的机器要继续收到「给它打的包」。
+        _cp = TMP / "codepack"
+        (_cp / "by-base").mkdir(parents=True, exist_ok=True)
+        for _name in ("code-2.0.4-1.zip", "code-2.0.3-9.zip"):
+            (_cp / _name).write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+        _m1 = {"version": "2.0.4-1", "file": "code-2.0.4-1.zip", "size": 22,
+               "sha256": "a" * 64, "base_version": "2.0.4", "partial": False}
+        _m2 = {"version": "2.0.3-9", "file": "code-2.0.3-9.zip", "size": 22,
+               "sha256": "b" * 64, "base_version": "2.0.3", "partial": False}
+        (_cp / "latest.json").write_text(json.dumps(_m1), encoding="utf-8")
+        (_cp / "by-base" / "2.0.3.json").write_text(json.dumps(_m2),
+                                                    encoding="utf-8")
+
+        st, js, _, _ = req("GET", "/v1/code/latest")
+        check("不带 base 回最新那份（老客户端不变）",
+              st == 200 and js.get("version") == "2.0.4-1", str(js)[:160])
+        st, js, _, _ = req("GET", "/v1/code/latest?base=2.0.3")
+        check("带 base 回给那个版本打的包",
+              st == 200 and js.get("version") == "2.0.3-9", str(js)[:160])
+        check("回执里写明问的是哪个 base",
+              js.get("asked_base") == "2.0.3", str(js)[:160])
+        st, js, _, _ = req("GET", "/v1/code/latest?base=1.9.0")
+        check("该版本没有包时回落最新（客户端自己判版本不符）",
+              st == 200 and js.get("version") == "2.0.4-1", str(js)[:160])
+        st, js, _, _ = req("GET", "/v1/code/latest?base=../latest")
+        check("base 参数不能穿越目录",
+              st == 200 and js.get("version") == "2.0.4-1", str(js)[:160])
+
+        print("\n3.62 界面覆盖包（只有 CSS）")
+
+        st, js, _, _ = req("GET", "/v1/ui/latest")
+        check("没发布过时回 ok=false", st == 200 and js.get("ok") is False,
+              str(js)[:160])
+
+        _up = TMP / "uipack"
+        (_up / "by-base").mkdir(parents=True, exist_ok=True)
+        _css = ".card{--brand:#7dd3fc}"
+        import io as _io
+        import zipfile as _zip
+        _buf = _io.BytesIO()
+        with _zip.ZipFile(_buf, "w") as _z:
+            _z.writestr("ui/override.css", _css)
+        _zb = _buf.getvalue()
+        (_up / "ui-2.0.3-ui1.zip").write_bytes(_zb)
+        (_up / "override.css").write_text(_css, encoding="utf-8")
+        _um = {"version": "2.0.3-ui1", "file": "ui-2.0.3-ui1.zip",
+               "size": len(_zb), "sha256": __import__("hashlib").sha256(_zb).hexdigest(),
+               "base_version": "2.0.3"}
+        (_up / "latest.json").write_text(json.dumps(_um), encoding="utf-8")
+        (_up / "by-base" / "2.0.3.json").write_text(json.dumps(_um),
+                                                    encoding="utf-8")
+
+        st, js, _, _ = req("GET", "/v1/ui/latest?base=2.0.3")
+        check("清单 200 且有下载地址",
+              st == 200 and js.get("ok") and js.get("url") == "/v1/ui/ui-2.0.3-ui1.zip",
+              str(js)[:200])
+        st, js, _, _ = req("GET", "/api/v1/ui", cookie=ck_a)
+        check("/api/v1/ui 给出样式（浏览器 SPA 用同一份）",
+              st == 200 and js.get("css") == _css and js.get("version") == "2.0.3-ui1",
+              str(js)[:200])
+
+        # 带 url() 的样式：服务端读出时就必须拒掉，别指望客户端兜底
+        (_up / "override.css").write_text(
+            ".x{background:url(https://evil.example/a.png)}", encoding="utf-8")
+        st, js, _, _ = req("GET", "/api/v1/ui", cookie=ck_a)
+        check("含 url() 的样式被拒（返回空）", st == 200 and js.get("css") == "",
+              str(js)[:160])
+
+        print("\n3.6 新版静态页与灰度开关")
+        st, _, txt, hdrs = req("GET", "/next")
+        check("/next 可访问", st == 200 and "root" in txt, f"{st}")
+        st, _, txt, _ = req("GET", "/next/history")
+        check("深链接回 index（history 回退）", st == 200 and "root" in txt, str(st))
+        st, _, txt, _ = req("GET", "/next/assets/nope-123.js")
+        check("找不到的资产不抛 500", st == 200, str(st))
+
+        st, _, txt, hdrs = req("GET", "/app?spa=1", cookie=ck_a)
+        check("?spa=1 跳到 /next",
+              st in (302, 303) and hdrs.get("Location") == "/next",
+              f"{st} {hdrs.get('Location')}")
+        # 这个测试用户没连数据源，旧页面自己会 303 到「连接数据源」——重要的是
+        # 别被送去 /next。所以只断言「没跳新版」，不硬要求 200。
+        st, _, txt, hdrs = req("GET", "/w?spa=1", cookie=ck_a)
+        check("小组旧页在开关下跳新版",
+              st in (302, 303) and hdrs.get("Location") == "/next/group",
+              f"{st} {hdrs.get('Location')}")
+        st, _, txt, hdrs = req("GET", f"/w/g/{gid}?spa=1", cookie=ck_a)
+        check("组页旧路径也跳新版",
+              st in (302, 303) and hdrs.get("Location") == f"/next/group/{gid}",
+              f"{st} {hdrs.get('Location')}")
+        st, _, txt, _ = req("GET", f"/w/g/{gid}?spa=0", cookie=ck_a)
+        check("?spa=0 仍是旧组页", st == 200 and "本周榜" in txt, f"{st}")
+
+        st, _, txt, hdrs0 = req("GET", "/app?spa=0", cookie=ck_a)
+        if st in (302, 303):
+            check("?spa=0 不回新版", hdrs0.get("Location") != "/next",
+                  str(hdrs0.get("Location")))
+        else:
+            check("?spa=0 仍是旧页面", st == 200 and "恢复度" in txt, str(st))
 
         print("\n4. 权限")
         st, _, txt, _ = req("GET", f"/w/g/{gid}", cookie="")

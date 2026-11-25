@@ -37,7 +37,9 @@ from urllib.parse import parse_qs, quote, urlencode, urlparse
 from . import history, ui
 
 SERVE_EXT = {".html", ".htm", ".png", ".jpg", ".jpeg", ".mp4", ".json", ".csv"}
-LIST_EXT = {".html", ".htm", ".png", ".mp4"}   # 手机上值得点开的；json/csv 只服务不列
+# 产物清单的口径只有一份，在 `outfiles.py`（旧 /files 页、SPA、删除接口共用）。
+# 这里保留这三个别名，是因为 `ui.files_page` 与历史调用点写的是 `serve._title`。
+from .outfiles import LIST_EXT, size_text as _size, title_of as _title  # noqa: E402,F401
 
 # 首页自动同步的节流（秒）。一次增量同步约 8 个请求、两秒，
 # 但每进一次首页都跑会白耗电，佳明那边也会觉得异常。
@@ -57,43 +59,6 @@ def _lan_ip() -> str:
         return "127.0.0.1"
     finally:
         s.close()
-
-
-def _size(n: int) -> str:
-    if n >= 1024 * 1024:
-        return f"{n / 1024 / 1024:.1f} MB"
-    return f"{max(1, n // 1024)} KB"
-
-
-def _title(name: str) -> tuple[str, str, str]:
-    """文件名 → (标题, 组, 类型)。同一天既有 PNG 又有 HTML 时靠标题区分用途。"""
-    stem, _, ext = name.rpartition(".")
-    ext = "." + ext.lower()
-    kind = "网页" if ext in (".html", ".htm") else ("视频" if ext == ".mp4" else "图片")
-
-    if name == "latest.html":
-        return "今天的看板", "今日", kind
-    if stem == "demo":
-        return "演示看板（仿真数据）", "今日", kind
-    if stem == "card":
-        return "最新每日看板", "今日", kind
-    if stem == "act":
-        return "最新活动图", "今日", kind
-    if stem.startswith("dashboard-"):
-        return f"看板 {stem[10:]}", "看板", kind
-    if stem.startswith("card-"):
-        tail = "" if ext == ".png" else " · 网页"
-        return f"每日看板 {stem[5:]}{tail}", "图", kind
-    if stem.startswith("act-"):
-        day = stem[4:].rsplit("-", 1)[0]
-        label = "活动图" if ext == ".png" else "活动详情"
-        return f"{label} {day}", "活动", kind
-    if stem.startswith("motion-"):
-        label = "回放视频" if ext == ".mp4" else "轨迹回放"
-        return f"{label} {stem[7:]}", "活动", kind
-    if stem.startswith("plan-"):
-        return f"105K 计划 {stem[5:]}", "计划", kind
-    return name, "其它", kind
 
 
 def _with_fix(doc: str, css: str) -> str:
@@ -169,6 +134,54 @@ def _plan_days_from_form(values: dict) -> list[dict]:
             item.update({"sport": "跑步", "sport_key": "running"})
         days.append({"date": date, "items": [item], "rest": False})
     return days
+
+
+# 注入给内嵌 SPA 的运行时配置。`legacy` 是底部导航里还没搬进 SPA 的几页：
+# 它们只存在于 App 的本地服务（云端是 `/app/ai`、`/w`、`/app/me`）。
+_SPA_RUNTIME = (
+    '<script>window.RC_NATIVE={"legacy":{'
+    '"coach":"/next/ai","group":"/groups","me":"/next/me"},'
+    '"api":"/api/v1"};</script>'
+)
+
+
+# 已经搬进 SPA 的页面：旧路由 303 过去。书签、外部链接、Kotlin 里的旧地址都
+# 还指着这些路径，直接 404 等于把入口删了。
+#
+# 留两条例外：`?legacy=1`（内测期万一新版出问题，能立刻退回旧页对照）与「没有
+# 构建产物」（一个没跑过 npm build 的包不该把整站关掉）。`/ai` 不在表里——
+# 模型服务的设置抽屉还在旧页，`gcAction("aiSettings")` 的兜底是 `/ai#settings`。
+_SPA_MOVED = {
+    "/": "/next",
+    "/history": "/next/history",
+    "/plan": "/next/plan",
+    "/plan/edit": "/next/plan",
+    "/plan/draft": "/next/plan",
+    "/sports": "/next/sports",
+    "/files": "/next/files",
+    "/privacy": "/next/privacy",
+    "/training": "/next/training",
+}
+
+
+def _spa_root() -> Path:
+    """内嵌 SPA 的根目录；没有构建产物时返回那个不存在的位置。
+
+    桌面调试（`cli.py serve`）没跑过 sync_python，退回仓库里那份产物——
+    免得非要打一次包才能看新版页面。APK 里走不到这一支。
+    """
+    root = Path(__file__).resolve().parent / "spaweb"
+    if (root / "index.html").is_file():
+        return root
+    alt = root.parent.parent / "server" / "web" / "spa"
+    return alt if (alt / "index.html").is_file() else root
+
+
+def _int(v, default: int = 0) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
 
 
 class _Handler(SimpleHTTPRequestHandler):
@@ -338,6 +351,18 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def _do_GET(self) -> None:
         u = urlparse(self.path)
+        # 早于各个页面分支：搬走的页面统一 303，免得每个分支自己写一遍
+        _p = u.path[:-5] if u.path.endswith(".html") else (u.path or "/")
+        _to = _SPA_MOVED.get(_p or "/")
+        if (_to
+                and (parse_qs(u.query).get("legacy") or [""])[0] != "1"
+                and (Path(_spa_root()) / "index.html").is_file()):
+            self.send_response(303)
+            self.send_header("Location", _to)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.close_connection = True
+            return
         if u.path == "/__sync/today":
             return self._auto_sync()
         if u.path in self._AI_PAGES:
@@ -354,6 +379,12 @@ class _Handler(SimpleHTTPRequestHandler):
         token = getattr(self.server, "token", "")
         if token and not self._gate(u, token):
             return
+        # 新版界面（重构中的 SPA）与它要的只读/写入接口。都放在 gate 之后：
+        # 局域网带访问码访问时，这条通道受同一套保护。
+        if u.path == "/next" or u.path.startswith("/next/"):
+            return self._spa()
+        if u.path.startswith("/api/v1/"):
+            return self._native_api(u)
         # 五个 tab 的页面：同源、只读本地库，App 的 JS 桥照常挂在上面。
         # 放在 gate 之后，局域网带访问码的访问也受同一套保护。
         root = Path(self.directory)
@@ -362,10 +393,41 @@ class _Handler(SimpleHTTPRequestHandler):
             # output/_progress/<run>.json，这里只负责读和清理残留。
             return self._json(self._progress(root))
         if u.path == "/view":
+            # 旧页的「某一天看板」＝新版 `/next/day/{date}`，按日期直接换过去。
+            # 没有 date 参数（或格式不对）就回历史列表——`/view` 只在这两个地方
+            # 被链接（历史行、首页赛事提醒），落在这两页都对得上。
+            _q = parse_qs(u.query)
+            _d = (_q.get("date") or [""])[0].strip()
+            if ((_q.get("legacy") or [""])[0] != "1"
+                    and (Path(_spa_root()) / "index.html").is_file()):
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", _d):
+                    _to = "/next/day/" + _d
+                elif (_q.get("from") or [""])[0] == "today":
+                    _to = "/next"
+                else:
+                    _to = "/next/history"
+                self.send_response(303)
+                self.send_header("Location", _to)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.close_connection = True
+                return
             return self._html(history.view_page(parse_qs(u.query)))
         if u.path in ("/history", "/history.html"):
             return self._html(history.history_page(parse_qs(u.query)))
         if u.path in ("/me", "/me.html"):
+            # 已经搬进 SPA 了。旧路由改成 302（书签、外部链接、Kotlin 底部 tab
+            # 都还指着 /me）。**没有构建产物时仍渲染旧页面**——否则一个没跑
+            # `npm run build` 的包会把人挡在账号与诊断外面。
+            want_legacy = (parse_qs(u.query).get("legacy") or [""])[0] == "1"
+            if (not want_legacy
+                    and (Path(_spa_root()) / "index.html").is_file()):
+                self.send_response(303)
+                self.send_header("Location", "/next/me")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.close_connection = True
+                return
             return self._html(ui.me_page())
         if u.path in ("/run", "/run.html"):
             return self._html(self._run_page(parse_qs(u.query)))
@@ -381,6 +443,17 @@ class _Handler(SimpleHTTPRequestHandler):
             msg = (q.get("msg") or [""])[0]
             from . import groupui
             if u.path.startswith("/account"):
+                # 已经搬进 SPA（`/next/account`）。但**从小组进来的**仍回旧页：
+                # 旧小组页还在用，它的返回按钮写的是「返回小组」，换成 SPA 会断链。
+                _from = (q.get("from") or [""])[0]
+                if (_from != "groups" and not (q.get("legacy") or [""])[0] == "1"
+                        and (Path(_spa_root()) / "index.html").is_file()):
+                    self.send_response(303)
+                    self.send_header("Location", "/next/account")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.close_connection = True
+                    return
                 return self._html(groupui.account_page(
                     tok, msg, (q.get("account") or [""])[0],
                     (q.get("code") or [""])[0], (q.get("from") or [""])[0]))
@@ -473,15 +546,47 @@ class _Handler(SimpleHTTPRequestHandler):
         if u.path in ("/privacy", "/privacy.html"):
             return self._html(ui.privacy_page())
         if u.path in ("/event", "/event.html"):
-            from . import eventui
-            return self._html(eventui.render_page(parse_qs(u.query)))
+            # 备赛页整体搬进 SPA 了（概览 / 检查点 / 补给 / 赛况 / 轨迹 / 行程 /
+            # 装备 / 资料 / 设置 / 新建），旧页不再渲染：`?legacy=1` 也一起收回，
+            # 留着它只会让「改了没生效」的排查多一条岔路。
+            # `?new=1` 也要转过去——新建现在是独立页 `/next/event/new`。
+            _q = parse_qs(u.query)
+            _slug = (_q.get("slug") or [""])[0].strip()
+            if (_q.get("new") or [""])[0] in ("1", "on"):
+                _to = "/next/event/new"
+            else:
+                _to = "/next/event" + (f"?slug={_slug}" if _slug else "")
+            self.send_response(303)
+            self.send_header("Location", _to)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.close_connection = True
+            return
         if u.path in ("/event-doc", "/event-doc.html"):
-            from . import eventui
-            return self._html(eventui.render_doc_page(parse_qs(u.query)))
+            # 附件详情页是旧页的一部分，跟着一起退休：附件本身仍由
+            # `/event-file/...` 直接给（PDF/图片由 WebView 自己打开）
+            self.send_response(303)
+            self.send_header("Location", "/next/event")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.close_connection = True
+            return
         if u.path in ("/posture", "/posture.html"):
             # 和 AI 页面同一条闸门：它会把照片发给模型服务商，只许本机打开
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "姿态评估只允许本机打开"}, 403)
+            # 已经搬进 SPA：旧路由 303 过去（书签、旧链接还指着 /posture）。
+            # 和 /me 一样留 `?legacy=1` 与「没有构建产物」两条退路——一个没跑
+            # `npm run build` 的包不该把这一页整个关掉。
+            want_legacy = (parse_qs(u.query).get("legacy") or [""])[0] == "1"
+            if (not want_legacy
+                    and (Path(_spa_root()) / "index.html").is_file()):
+                self.send_response(303)
+                self.send_header("Location", "/next/posture")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.close_connection = True
+                return
             from . import postureui
             return self._html(postureui.render())
         if u.path.startswith("/event-file/"):
@@ -863,25 +968,15 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": False, "error": "缺少赛事参数"}, 400)
 
         ev = E.load_event(slug)
-        base = os.path.basename(name.replace("\\", "/"))
-        base = re.sub(r"[^\w.\-\u4e00-\u9fa5 ]+", "_", base).strip() or "附件"
-        ext = os.path.splitext(base)[1].lower()
-        if ext not in E.ATTACH_EXT:
-            return self._json({"ok": False, "error": "不支持这个文件类型：%s" % (ext or "无扩展名")}, 400)
-        stem = os.path.splitext(base)[0]
-        dst = E._dir(ev["slug"]) / base
-        k = 2
-        while dst.exists():                      # 重名不覆盖，加序号
-            dst = E._dir(ev["slug"]) / ("%s (%d)%s" % (stem, k, ext))
-            k += 1
         try:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_bytes(data)
-        except OSError as e:
-            return self._json({"ok": False, "error": "写入失败：%s" % e}, 500)
+            # 文件名清洗只有一份：`event.save_attachment`。这里不再自己写一遍
+            # （两份清洗逻辑，迟早有一份忘了挡 `..`）
+            got = E.save_attachment(ev["slug"], name, data)
+        except ValueError as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
         return self._back(ev["slug"], anchor="docs",
                           ok="已添加附件 %s（%s）"
-                             % (dst.name, E.human_size(dst.stat().st_size)))
+                             % (got["name"], got["size_text"]))
 
     def _posture_assess(self, u) -> None:
         """一张照片 + 一个动作 → 判读 + 方案。返回 JSON，由页面自己插进 DOM。
@@ -1394,11 +1489,10 @@ class _Handler(SimpleHTTPRequestHandler):
         })
 
     def _files_delete(self) -> None:
-        """批量删除产物。只允许本机，且只认 output 一层的产物后缀。
+        """批量删除产物。只允许本机。
 
-        校验全部放在服务端：页面上的勾选只是 UI，真正决定删什么的在这里。
-        三个拒绝条件 —— 非本机、带路径分隔符或 `..`、不是产物后缀 ——
-        保证最坏情况也只是删掉 output 里的一个 html/png/mp4。
+        规则（能删哪些、怎么挡 `..`）在 `outfiles.delete_files` 一处，和列表用的
+        是同一套判断——否则会出现「列表里有、点了删不掉」或者更糟的反过来。
         """
         if not self._is_loopback():
             return self._json({"ok": False, "error": "只允许在本机删除"}, 403)
@@ -1410,37 +1504,23 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": False, "error": "请求过大"}, 413)
         try:
             payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
-            names = payload.get("names") or []
-            if not isinstance(names, list) or not names:
-                raise ValueError("names 必须是非空数组")
-        except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        except (ValueError, UnicodeDecodeError):
             return self._json({"ok": False, "error": "参数不合法"}, 400)
+        from . import outfiles as OF
 
-        root = Path(self.directory).resolve()
-        removed: list[str] = []
-        freed = 0
-        skipped: list[str] = []
-        for raw in names[:200]:
-            name = str(raw or "")
-            if (not name or name.startswith("_") or "/" in name
-                    or "\\" in name or ".." in name):
-                skipped.append(name)
-                continue
-            p = (root / name).resolve()
-            if p.parent != root or p.suffix.lower() not in LIST_EXT or not p.is_file():
-                skipped.append(name)
-                continue
-            try:
-                freed += p.stat().st_size
-                p.unlink()
-                removed.append(name)
-            except OSError:
-                skipped.append(name)
-        self._json({"ok": True, "removed": removed, "skipped": skipped,
-                    "freed": freed})
+        try:
+            out = OF.delete_files(self.directory, payload.get("names") or [])
+        except ValueError as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
+        return self._json(out)
 
     def do_POST(self) -> None:  # noqa: N802
         u = urlparse(self.path)
+        if u.path.startswith("/api/v1/"):
+            token = getattr(self.server, "token", "")
+            if token and not self._gate(u, token):
+                return
+            return self._native_post(u)
         if u.path == "/__route/note":
             # 批注带 base64 照片，body 远大于通用上限，这里自己读
             return self._route_note_post()
@@ -2322,6 +2402,236 @@ class _Handler(SimpleHTTPRequestHandler):
         self.send_response(303)
         self.send_header("Location", f"{back}?msg={quote(msg)}")
         self.end_headers()
+
+    # ---------------------------------------------------------------- 新版界面
+    def _spa(self) -> None:
+        """`/next`：内嵌的 SPA（构建产物随 Python 一起打进 APK）。
+
+        注入一小段运行时配置：同源页面没法自己知道「我被装进了 App」，
+        而底部导航里的教练 / 小组 / 我的仍是旧页面（M6 之前不搬）。
+        不注入的话那些 tab 会指向 `/app/ai` 这种只有云端才有的地址。
+        """
+        from . import spaserve
+
+        spaserve.serve(self, _spa_root(), inject=_SPA_RUNTIME)
+
+    def _native_api(self, u) -> None:
+        """`/api/v1/*`：内嵌 SPA 要的那几个接口，数据来自本机。"""
+        qs = parse_qs(u.query)
+        path = u.path.rstrip("/") or "/api/v1"
+
+        def one(key: str, default: str = "") -> str:
+            return (qs.get(key) or [default])[0]
+
+        try:
+            from . import native as N
+
+            if path == "/api/v1/today":
+                return self._json(N.today(one("date") or None))
+            if path == "/api/v1/sync":
+                return self._json(N.sync_pull(_int(one("cursor")),
+                                              _int(one("window"), 35)))
+            if path == "/api/v1/ui":
+                # 只下发 CSS（见 garmin_cn/uipack.py）。没有就回空串，
+                # 前端不用判断 404 和「空样式」的区别。
+                from . import uipack
+
+                return self._json({"ok": True,
+                                   "version": uipack.current_version(),
+                                   "css": uipack.current_css()})
+            if path == "/api/v1/me":
+                # 「我的」页的全部状态（版本 / 覆盖 / 数据源 / AI / 两个开关）。
+                # 页面只排版，口径留在 native.me() 一处。
+                out = N.me()
+                out["user"] = {"id": 0, "nickname": "本机", "phone": ""}
+                return self._json(out)
+            if path == "/api/v1/event":
+                # 备赛页第一层：列表 / 概览 / 检查点余量 / 补给。只读本地。
+                return self._json(N.event_home(one("slug") or None))
+            if path == "/api/v1/event/track":
+                # 赛道轨迹（俯视图 + 剖面 + CP 对照）：慢块，页面自己带骨架屏。
+                return self._json(N.track_home(one("slug") or None))
+            if path == "/api/v1/account":
+                # 账号页：登录状态 + 昵称。只读本机配置（外加一次 /v1/me）。
+                return self._json(N.account_home())
+            if path == "/api/v1/posture":
+                # 体态评估页首屏：动作表 + 已评 + 方案 + 趋势。只读本地，秒回。
+                return self._json(N.posture_home())
+            if path == "/api/v1/ai":
+                # 教练页首屏：只读本地（开关 / 快捷食物 / 今日饮食）。秒回。
+                return self._json(N.ai_home())
+            if path == "/api/v1/ai/weight":
+                # 体重页的即时部分：折线与数字。读本地库，不联网。
+                return self._json(N.ai_weight_local(_int(one("days"), 60)))
+            if path == "/api/v1/ai/chat":
+                # 对话历史：服务端存着，切页面回来还接得上。读文件，不联网。
+                return self._json(N.ai_chat_history(_int(one("offset")),
+                                                    _int(one("limit"), 80)))
+            if path == "/api/v1/training":
+                return self._json(N.training())
+            if path == "/api/v1/privacy":
+                return self._json(N.privacy())
+            if path == "/api/v1/files":
+                # 产物清单（output 里的 html / png / mp4）。列什么、怎么命名、
+                # 删哪些，规则都在 `outfiles.py` 一处。
+                from . import outfiles as OF
+
+                return self._json({"ok": True,
+                                   "items": OF.list_files(self.directory)})
+            if path == "/api/v1/sports":
+                # 运动设置（心率 / FTP / 骑行模板）。只读配置，不碰网络。
+                return self._json(N.sports())
+            if path == "/api/v1/groups":
+                # 组是共享状态，只能在云端；本机用账号令牌代取一次，
+                # 形状映射在 `groupview`（和云端网页版同一份）。
+                return self._json(N.group_list())
+            if path.startswith("/api/v1/group/"):
+                # /api/v1/group/{gid}/board?range=week
+                seg = [x for x in path.split("/") if x]
+                try:
+                    gid = int(seg[3])
+                except (IndexError, ValueError):
+                    return self._json({"ok": False, "error": "路径里没有组号"}, 400)
+                if len(seg) < 5 or seg[4] != "board":
+                    return self._json({"ok": False, "error": "not_found"}, 404)
+                return self._json(N.group_board(
+                    gid, (parse_qs(u.query).get("range") or ["week"])[0]))
+            if path == "/api/v1/live":
+                # 实时推送要云端会话（SSE 走 Cookie），App 只有账号令牌。
+                # 这里明说「没有实时」，页面据此改成定时刷新，而不是每 3 秒
+                # 重连一次把电池耗掉（EventSource 的默认重连就是 3 秒）。
+                return self._json({"ok": False, "native": True, "poll": True,
+                                   "error": "原生版没有实时推送，改为定时刷新"}, 200)
+        except Exception as e:      # noqa: BLE001 - 接口坏了也要回 JSON，别断连
+            return self._json({"ok": False,
+                               "error": f"{type(e).__name__}: {e}"}, 503)
+        return self._json({"ok": False, "error": "not_found"}, 404)
+
+    def _native_post(self, u) -> None:
+        """写操作：`POST /api/v1/sync`（笔记 / 计划覆盖）、`POST /api/v1/plan/check`、
+        `POST /api/v1/sports`（运动设置）。
+
+        `plan/check` **不写盘**：它只是把草稿交给 `planedit.clean_day` 过一遍，
+        让编辑页在保存前就能说清「哪儿填错了」。放在这里而不是在 JS 里再写一套
+        上下限，是因为规则一分为二之后必然走样。
+
+        `/api/v1/sports` 同理：校验在 `sports.save_settings`，旧表单页
+        （`/__sports`）走的也是它。
+        """
+        path = u.path.rstrip("/")
+        account = path.startswith("/api/v1/account/")
+        ev_act = path.startswith("/api/v1/event/")
+        training = path.startswith("/api/v1/training/")
+        ai = path.startswith("/api/v1/ai/")
+        posture = path.startswith("/api/v1/posture/")
+        if not (training or ai or posture or account or ev_act) and path not in (
+                "/api/v1/sync", "/api/v1/plan/check", "/api/v1/sports",
+                "/api/v1/files/delete"):
+            return self._json({"ok": False, "error": "not_found"}, 404)
+        # 判读要带一张照片（base64）：上限单独放宽。客户端会先压到 1280px，
+        # 这里留 12 MB 是给「压缩失败、原图直传」留的余量，不是鼓励原图。
+        if path == "/api/v1/event/attach":
+            # 附件走 base64 上传：旧页允许 20 MB，编码后约 27 MB，
+            # 再留一点 JSON 与字段的余量。
+            cap = 40 * 1024 * 1024
+        elif path == "/api/v1/event/cp_ocr":
+            # 检查点表截图：客户端已压到 1280px，12 MB 是「压缩失败、原图直传」的余量
+            cap = 12 * 1024 * 1024
+        elif path == "/api/v1/event/gpx":
+            # GPX 是纯文本，42 km 的官方轨迹通常 1–3 MB；40 MB 是上限不是常态
+            cap = 40 * 1024 * 1024
+        elif posture:
+            cap = 12 * 1024 * 1024
+        else:
+            cap = 1024 * 1024
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= cap:
+                raise ValueError("请求体为空或过大")
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError("请求体必须是对象")
+        except (ValueError, OSError) as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
+        try:
+            from . import native as N
+
+            if ai:
+                # AI 会花钱、会把健康数据发出去：和旧 /ai 页同一条闸门，只许本机。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "AI 接口只允许本机调用"}, 403)
+                act = path.rsplit("/", 1)[-1]
+                if act == "meal":
+                    out = N.ai_meal_add(body)
+                elif act == "chat":
+                    out = N.ai_chat(str(body.get("text") or ""))
+                elif act == "chat_clear":
+                    out = N.ai_chat_clear()
+                else:
+                    out = N.ai_action(act, body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if ev_act:
+                # 改目标 / 改状态都会写 events/<slug>/event.json，只许本机。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "赛事设置只允许在本机"}, 403)
+                out = N.event_action(path.rsplit("/", 1)[-1], body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if account:
+                # 登录 / 退出 / 注销都会改这台机器上的账号令牌，和小组同一条闸门：
+                # 只许本机。局域网访客不该能把主人的账号退掉。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "账号操作只允许在本机"}, 403)
+                out = N.account_action(path.rsplit("/", 1)[-1], body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if posture:
+                # 照片会发给用户自己配的模型服务商：和 AI 页同一条闸门，只许本机。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "体态判读只允许在本机操作"}, 403)
+                act = path.rsplit("/", 1)[-1]
+                if act == "assess":
+                    out = N.posture_assess(body)
+                elif act == "clear":
+                    out = N.posture_clear()
+                else:
+                    out = {"ok": False, "error": f"不支持的操作：{act}"}
+                return self._json(out, 200 if out.get("ok") else 400)
+            if training:
+                # 导入会拿本机的高驰凭据往用户账号里写课程，和 AI 页同一条闸门：
+                # 只许本机。局域网访客即便拿到访问码也不该能往里写。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "导入高驰只允许在本机操作"}, 403)
+                out = N.training_action(path.rsplit("/", 1)[-1], body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if path == "/api/v1/files/delete":
+                from . import outfiles as OF
+
+                try:
+                    out = OF.delete_files(self.directory,
+                                          body.get("names") or [])
+                except ValueError as e:
+                    return self._json({"ok": False, "error": str(e)}, 400)
+                return self._json(out)
+            if path == "/api/v1/sports":
+                # 和云端 `api.handle_post` 取同一个位置：请求体是
+                # `{"values": {...}}`，不是裸的字段表
+                out = N.sports_save(body.get("values") or body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if path == "/api/v1/plan/check":
+                out = N.plan_check(str(body.get("date") or ""),
+                                   body.get("items") or [],
+                                   rest=bool(body.get("rest")),
+                                   note=str(body.get("note") or ""))
+                return self._json(out, 200 if out.get("ok") else 400)
+            return self._json(N.sync_push(body.get("ops") or [],
+                                          _int(body.get("cursor"))))
+        except Exception as e:      # noqa: BLE001
+            return self._json({"ok": False,
+                               "error": f"{type(e).__name__}: {e}"}, 503)
 
     def _json(self, obj, code: int = 200) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")

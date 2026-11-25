@@ -24,6 +24,7 @@ from pathlib import Path
 from . import brand as BR
 from . import design as D
 from . import screen as SC
+from . import todayapi as T
 from .icons import ico
 
 # 与 android values/colors.xml、aiui.CSS、report.CSS 保持同一组色值。
@@ -1577,10 +1578,7 @@ def home_page() -> str:
     # 原来页首还有一条独立的「结论条」，和 hero 说的是同一句话，等于把
     # 同一个结论写两遍；参考稿是「一句结论 + 一段解释 + 环」同处一卡。
     delta = _baseline_delta(hist, score)
-    if delta is None:
-        meta = "记录不足，还没有 28 天基准"
-    else:
-        meta = f"比近 28 天基准{'低' if delta < 0 else '高'} {abs(delta)}"
+    meta = T.delta_text(delta)
 
     # ---- 恢复 hero ≈176：一句结论 + 一句解释 + 环 + 3 条分解 + 建议 ---
     # 常态不发光；只有 <50 / >90 的异常日才点亮，辉光才有意义。
@@ -1591,18 +1589,13 @@ def home_page() -> str:
         _sc0 = None
     _tone = ("bad" if (_sc0 is not None and _sc0 < 50)
              else "warn" if (_sc0 is not None and _sc0 < 70) else "ok")
-    para = (f"恢复度 {_sc0:.0f}，{meta}。" if _sc0 is not None else meta + "。")
+    para = T.para_text(_sc0, delta)
 
     # 建议从一整句改成几个胶囊：一句话里塞「St24×2 · 优先补觉」时，
     # 谁都会把它当成一段说明文读过去，而不是三个可执行的动作。
-    _pills: list[str] = [_session(res)]
-    for _f in flags:
-        _t = str(_f.get("text") or "")
-        if "，" in _t:
-            _t = _t.split("，", 1)[1]
-        _t = _t.strip("。 ")
-        if _t and len(_t) <= 8 and _t not in _pills:
-            _pills.append(_t)
+    # 口径（处方 + 从 flags 挑两条短的）在 todayapi 里，网页版调的是同一个
+    # 函数；这里只负责把它排成 HTML。
+    _pills = T.advice(res)
     advice = ('<div class="rc-advice"><b>今日建议</b>'
               '<div class="rc-advice-list">' + "".join(
         f'<span class="pill ghost">{esc(x)}</span>' for x in _pills[:3])
@@ -1926,58 +1919,18 @@ _AUTO_SYNC_JS = """<script>(function(){
 
 
 def _verdict(score) -> str:
-    """结论条的一句话判断：先给答案，再给数字。"""
-    if score is None:
-        return "同步设备后查看训练建议"
-    try:
-        s = float(score)
-    except (TypeError, ValueError):
-        return "同步设备后查看训练建议"
-    if s >= 85:
-        return "今天可以按计划练"
-    if s >= 70:
-        return "可以练，别加量"
-    if s >= 55:
-        return "今天轻松活动就好"
-    return "今天先休息"
+    """结论条的一句话判断。口径在 `todayapi.verdict`，这里只转发。"""
+    return T.verdict(score)
 
 
 def _baseline_delta(hist: list, score) -> int | None:
-    """近 28 天恢复度中位数作基线，返回今天相对它的差。
-
-    每天都用「当天之前的历史」重算一次 readiness，口径和 derive() 一致；
-    样本不足就直接不给这个数，绝不编一个「+9」出来。
-    """
-    if score is None or len(hist) < 8:
-        return None
-    try:
-        from . import metrics as M
-
-        vals = []
-        for i in range(max(0, len(hist) - 28), len(hist)):
-            got = M.readiness(hist[i], hist[:i + 1]).get("score")
-            if got is not None:
-                vals.append(got)
-        if len(vals) < 5:
-            return None
-        base = sorted(vals)[len(vals) // 2]
-        return int(round(float(score) - base))
-    except Exception:
-        return None
+    """相对近 28 天基线的差。口径在 `todayapi.baseline_delta`。"""
+    return T.baseline_delta(hist, score)
 
 
 def _session(res: dict) -> str:
-    """今日处方：一句能直接执行的动作。
-
-    以前这里调 `brief.brief(res)`，但 brief 模块是「把一次活动压成推送
-    短消息」，既没有 `brief()` 也没有 `session` 字段；异常被吞掉后首页
-    永远显示「按恢复度安排」，结论条要的「今天怎么练」其实一直没接上。
-    """
-    s = (res.get("readiness") or {}).get("score")
-    if s is None:
-        return "先同步数据"
-    from .coach import pick_session
-    return pick_session(res)["type"]
+    """今日处方。口径在 `todayapi.session`（网页版调同一个）。"""
+    return T.session(res)
 
 
 def _mask_email(v) -> str:
@@ -2605,9 +2558,7 @@ def sports_page(token: str, message: str = "") -> str:
     body = (f'<p class="note">{esc(message)}</p>' if message else '')
     body += (f'<form action="/__sports" method="post"><input type="hidden" name="token" value="{esc(token)}">'
              + sec("训练偏好", '<div class="card">' + select + '</div>') + ''.join(fields)
-             + '<div class="note">跑步与骑行共用睡眠、心率变异性（HRV）和体重数据。App 用各项目的最大心率估算训练负荷，骑行课表会参考阈值心率。'
-               '各心率区间的时长以设备记录为准。设置 FTP 后，App 会按当前数值计算历史骑行的强度系数（IF）和训练压力分数（TSS）。'
-               '每日汇总中的最大摄氧量（VO₂max）目前只有一个数值，供一般参考。</div>'
+             + f'<div class="note">{esc(S.NOTE)}</div>'
                '<div class="pager"><button class="btn primary" type="submit">保存运动设置</button></div></form>')
     return page("SPORTS · 运动设置", "运动设置", "可以分别设置跑步和骑行的参数", body, back=("返回我的", "/me"))
 
@@ -2790,7 +2741,13 @@ def me_page() -> str:
             sec("账号与数据", sources) +
             sec("常用", tool_tiles) +
             sec("数据与备份", data_tiles) +
-            sec("本地数据", stat_line) +
+            sec("本地数据", stat_line +
+                # 重构中的新前端（SPA）。放成这一组末尾的一个按钮，不做成
+                # 竖排行也不占 2 列网格：行数有上限（多了这页就变成长列表），
+                # 网格是成对的（单数最后一行会只挂一张卡）。
+                # 试用完从新页面底部的「我的」能回来。
+                '<div class="pager"><a class="btn" href="/next">'
+                '试用新版界面（Beta）</a></div>') +
             sec("关于", about) +
             '</div>')
     return page("ME · 我的", "数据与设置", "管理账号、数据备份和隐私", body, chips)
@@ -2799,43 +2756,24 @@ def me_page() -> str:
 def privacy_page() -> str:
     """隐私说明：App 内可独立引用的一页。
 
-    内容与 docs/隐私说明.md 同口径。改这里记得同步那份，反之亦然 ——
-    公开分发时用户/审核看到的必须是同一套说法。
+    正文只有一份，在 `garmin_cn/privacytext.py`（SPA 的 `/next/privacy` 读的是
+    同一份）。这里只负责把它渲染成旧版页面，改文案别改这里。
     """
-    def p(txt: str) -> str:
-        return f'<div class="card"><div class="note" style="line-height:1.85">{txt}</div></div>'
+    from . import privacytext as PT
 
-    collect = p(
-        "<b>不收集。</b>没有账号体系、没有遥测、没有崩溃上报。<br>"
-        "「诊断日志」只写在这台设备上，发不发由你决定。")
+    def _rich(txt: str) -> str:
+        # `**粗体**` 与换行：先转义再套标签，顺序反了就会把用户文本当 HTML
+        out = esc(txt)
+        bits = out.split("**")
+        out = "".join(f"<b>{x}</b>" if i % 2 else x for i, x in enumerate(bits))
+        return out.replace("\n", "<br>")
 
-    where = p(
-        "每日数据、活动记录、体成分和回放素材清单都保存在 App 的本地数据库中，"
-        "卸载 App 后会清除这些数据。佳明、高驰的登录状态保存在 App 私有目录，"
-        "Android 版使用系统的 Keystore 保护密码。")
-
-    net = p(
-        "以下三类服务需要联网，由你选择使用。<br>"
-        "1. <b>官方接口</b>：佳明国区、高驰、小米健康云，用你自己的账号登录后同步；<br>"
-        "2. <b>AI 服务</b>（可选）：你填自己的 base_url 与 key，提问内容直连你选的服务商；<br>"
-        "3. <b>高德底图</b>（可选）：只请求地图瓦片，用于活动图与回放底图。<br>"
-        "没有中间服务器，任何数据都不经过本项目作者。")
-
-    share = p(
-        "活动图与轨迹回放<b>包含 GPS 轨迹</b>，起终点可能暴露住址。"
-        "生成前可以选择裁剪起点和终点，或隐藏整条轨迹。"
-        "导出文件只包含你选择保留的轨迹。")
-
-    never = p(
-        "不做代登录服务（佳明条款不允许把凭据交给第三方）；"
-        "不把任何数据托管到服务器；不转卖、不用于训练模型。")
-
-    body = (sec("收集哪些数据", collect) + sec("存在哪里", where) +
-            sec("什么时候会联网", net) + sec("分享前", share) +
-            sec("不会做的事", never))
-    return page("PRIVACY · 隐私", "隐私说明",
-                "数据保存在这台设备上，以下是联网和分享时的处理方式",
-                body, chip("本地优先"), back=("返回我的", "/me"))
+    cards = "".join(
+        sec(title, '<div class="card"><div class="note" style="line-height:1.85">'
+                   + _rich(body) + "</div></div>")
+        for title, body in PT.SECTIONS)
+    return page("PRIVACY · 隐私", PT.TITLE, PT.LEDE, cards, chip(PT.CHIP),
+                back=("返回我的", "/me"))
 
 
 def files_page(root: Path) -> str:

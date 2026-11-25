@@ -25,6 +25,7 @@ import os
 import shutil
 import threading
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -205,7 +206,11 @@ def _manifest(force: bool = False) -> dict:
     try:
         from . import tlstrust
         tlstrust.install()
-        req = urllib.request.Request(f"{base}/v1/code/latest",
+        # 带上自己的 APK 版本：服务端按 base 各存一份索引，老 APK 才拿得到
+        # 「给它打的包」。不带这个参数时服务端行为不变（回最新那份）。
+        cur = _app_version()
+        url = f"{base}/v1/code/latest?base={urllib.parse.quote(cur, safe='')}"
+        req = urllib.request.Request(url,
                                      headers={"User-Agent": "RunnerCoach/code"})
         with urllib.request.urlopen(req, timeout=8) as r:
             data = json.loads(r.read().decode("utf-8", "replace"))

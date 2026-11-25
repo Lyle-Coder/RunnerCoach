@@ -521,12 +521,15 @@ def coach_note(date: str | None = None, *, wait: int = 0,
 
 
 # ---------------------------------------------------------------- 体重复盘
-def weight_review(days: int = 60, date: str | None = None,
-                  force: bool = False) -> dict:
-    """体重与体成分复盘：趋势、速率是否合理、和训练负荷是否匹配。
+def weight_series(days: int = 60, date: str | None = None) -> dict:
+    """体重与体脂的逐日序列 + 变化速率。**纯本地计算，不调模型。**
 
-    数据来自本地 body 表，按用户的体重来源偏好逐日筛选。秤不一定在佳明云里，
-    所以这段经常是「只有体重没有体脂」——提示词要求模型区分，别假装有体脂数据。
+    单独一份的原因是页面要分两段：折线和数字立刻出（这一份，几十毫秒），
+    解读慢慢来（`weight_review`）。两处各算一遍的话，早晚出现「图上是这条线、
+    文字说的是另一条」。
+
+    返回里带 `_res` / `_nutrition` 给 `weight_review` 复用，接口层要剥掉
+    （带下划线的东西不对外）。
     """
     from . import body as B
     from . import nutrition as N
@@ -542,38 +545,64 @@ def weight_review(days: int = 60, date: str | None = None,
     # 按日聚合，同一天多次称重取均值（和 body 模块口径一致）
     daily: dict[str, list[float]] = {}
     fat: dict[str, list[float]] = {}
-    muscle: dict[str, list[float]] = {}
     for r in rows:
         w = num(r.get("weight_kg"))
         if w:
             daily.setdefault(r["date"], []).append(w)
-    for r in rows:
-        # body 表的列名是 body_fat_pct / muscle_kg（不是 fat_pct）
+        # body 表的列名是 body_fat_pct（不是 fat_pct）
         f = num(r.get("body_fat_pct"))
         if f:
             fat.setdefault(r["date"], []).append(f)
-        m = num(r.get("muscle_kg"))
-        if m:
-            muscle.setdefault(r["date"], []).append(m)
 
     if not daily:
         return {"ok": False, "kind": "data",
                 "error": "还没有体重记录。请同步已连接的体重来源，或手动导入 CSV。"}
 
-    pts = [{"date": k, "weight": round(sum(v) / len(v), 1)} for k, v in sorted(daily.items())]
+    pts = [{"date": k, "weight": round(sum(v) / len(v), 1)}
+           for k, v in sorted(daily.items())]
     first, last = pts[0], pts[-1]
     span_days = max(1, (dt.date.fromisoformat(last["date"])
                         - dt.date.fromisoformat(first["date"])).days)
     delta = round(last["weight"] - first["weight"], 1)
-    per_week = round(delta / span_days * 7, 2)
-
-    bd = res.get("body") or {}
-    nt = {}
     try:
         nt = N.targets(store, d, res)
     except Exception:
         nt = {}
+    return {"ok": True, "date": d, "days": span_days,
+            "points": pts[-60:],
+            "fat_points": [{"date": k, "fat": round(sum(v) / len(v), 1)}
+                           for k, v in sorted(fat.items())][-60:],
+            "delta_total": delta,
+            "delta_per_week": round(delta / span_days * 7, 2),
+            "latest": last, "first": first,
+            # 秤不一定会每天同步：页面要说「已 N 天没称」，别把旧体重说成现在的
+            "stale_days": int((res.get("body") or {}).get("stale_days") or 0),
+            "target": {k: nt.get(k) for k in
+                       ("target_kcal", "protein_g", "carb_g", "fat_g",
+                        "goal_label") if nt.get(k) is not None},
+            "_res": res, "_nutrition": nt}
 
+
+def weight_review(days: int = 60, date: str | None = None,
+                  force: bool = False) -> dict:
+    """体重与体成分复盘：趋势、速率是否合理、和训练负荷是否匹配。
+
+    数据来自本地 body 表，按用户的体重来源偏好逐日筛选。秤不一定在佳明云里，
+    所以这段经常是「只有体重没有体脂」——提示词要求模型区分，别假装有体脂数据。
+    """
+    ser = weight_series(days, date)
+    if not ser.get("ok"):
+        return ser
+    d = ser["date"]
+    res = ser["_res"]
+    nt = ser["_nutrition"]
+    pts = ser["points"]
+    fat_points = ser["fat_points"]
+    span_days = ser["days"]
+    delta = ser["delta_total"]
+    per_week = ser["delta_per_week"]
+
+    bd = res.get("body") or {}
     # 传进模型前先清掉「同一台秤的重复读数」：body_fat 已经有值时，
     # body_fat_any 只是同一份数据的另一种取法。两个都传，模型会当成两个来源
     # （旧提示词还明写着「另一台秤」），于是凭空说出「肌肉来自另一台秤」这种
@@ -658,9 +687,8 @@ def weight_review(days: int = 60, date: str | None = None,
         return e.as_dict()
 
     out = {"ok": True, "date": d, "days": span_days,
-           "points": pts[-60:],
-           "fat_points": [{"date": k, "fat": round(sum(v) / len(v), 1)}
-                          for k, v in sorted(fat.items())][-60:],
+           "points": pts,
+           "fat_points": fat_points,
            "delta_total": delta, "delta_per_week": per_week,
            "summary": str(obj.get("summary") or "")[:60],
            "trend": str(obj.get("trend") or "flat")[:10],

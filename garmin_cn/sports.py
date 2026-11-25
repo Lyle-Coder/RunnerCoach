@@ -8,11 +8,9 @@ import threading
 import uuid
 from pathlib import Path
 
-RUN_TYPES = frozenset(("running", "trail_running", "treadmill_running", "track_running",
-                       "virtual_run", "indoor_running", "obstacle_run", "ultra_run"))
-BIKE_TYPES = frozenset(("cycling", "road_biking", "mountain_biking", "gravel_cycling",
-                        "indoor_cycling", "virtual_ride", "e_bike_fitness"))
-SWIM_TYPES = frozenset(("swimming", "lap_swimming", "open_water_swimming"))
+# 这三个集合的唯一一份在 `kernel/constants.py`：内核和上层都要用，
+# 放在内核里，依赖方向就只有「上层 → 内核」一条。
+from kernel.constants import BIKE_TYPES, RUN_TYPES, SWIM_TYPES  # noqa: F401
 HOME = Path(os.environ.get("GARMIN_HOME") or Path(__file__).resolve().parent.parent)
 _CONFIG_LOCK = threading.Lock()
 
@@ -147,8 +145,61 @@ def completion(items: list, activities: list) -> bool:
     return True
 
 
+# 说明文案：旧表单页（`ui.sports_page`）和 SPA 页都从这里取。两处各写一份的
+# 结局是「网页说设置 FTP 会算 TSS，App 里却没这句话」——同口径比排版重要。
+NOTE = ("跑步与骑行共用睡眠、心率变异性（HRV）和体重数据。App 用各项目的最大心率"
+        "估算训练负荷，骑行课表会参考阈值心率。各心率区间的时长以设备记录为准。"
+        "设置 FTP 后，App 会按当前数值计算历史骑行的强度系数（IF）和训练压力分数"
+        "（TSS）。每日汇总中的最大摄氧量（VO₂max）目前只有一个数值，供一般参考。")
+
+# 没填过区间名时的占位（只是提示，保存时不落盘）
+ZONE_HINT = "热身,轻松,有氧,阈值,极限"
+WORKOUTS = (("endurance", "有氧耐力骑行"), ("recovery", "轻松恢复骑行"),
+            ("intervals", "功率间歇"))
+
+
+def settings_payload() -> dict:
+    """表单值的唯一一份形状：GET 回它、POST 收它、`save_settings` 吃它。
+
+    键是**扁平的**（`run_max_hr`，不是 `{"run": {"max_hr": …}}`）。网页表单本来
+    就是扁平的，中间多一层嵌套等于多一层翻译；那层一旦和 `save_settings` 里的
+    键名对不上，表现出来的就是「填了不生效」，最难查。
+
+    没设置的项给 `None`（不是 0）：页面据此显示「未设置」，而不是假装设成了 0。
+    """
+    def _out(v):
+        # 190.0 显示成「190」：表单里带小数点看着像精度，其实只是 JSON 的 float
+        return int(v) if isinstance(v, float) and v.is_integer() else v
+
+    cfg = config()
+    out: dict = {"preferred_sport": preferred()}
+    for key in ("run", "bike"):
+        p = profile(key, cfg)
+        for field in ("max_hr", "lthr"):
+            out[f"{key}_{field}"] = _out(p.get(field))
+        if key == "bike":
+            out["bike_ftp_w"] = _out(p.get("ftp_w"))
+            out["bike_workout"] = p.get("workout") or "endurance"
+        out[f"{key}_hr_zone_names"] = ",".join(p.get("hr_zone_names") or [])
+    # 文案与选项一起下发：页面不抄第二份（抄了就会和旧表单页说的不是一回事）
+    out["note"] = NOTE
+    out["zone_hint"] = ZONE_HINT
+    out["workouts"] = [{"key": k, "label": v} for k, v in WORKOUTS]
+    return out
+
+
 def save_settings(values: dict) -> None:
-    """Validate the complete form before atomically preserving unrelated settings."""
+    """Validate the complete form before atomically preserving unrelated settings.
+
+    第一句是防「静默清空」的：只收到一个 `{"values": {...}}` 这种包错层的对象时，
+    每个字段都取不到值，旧逻辑会把它们一路写成 `null` ——页面显示「已保存」，
+    用户的 FTP 却没了。宁可报错。
+    """
+    known = {"preferred_sport", "run_max_hr", "run_lthr", "run_hr_zone_names",
+             "bike_max_hr", "bike_lthr", "bike_ftp_w", "bike_hr_zone_names",
+             "bike_workout"}
+    if not (set(values or {}) & known):
+        raise ValueError("没收到运动设置的字段，请求形状不对")
     preferred_key = values.get("preferred_sport", "run")
     if preferred_key not in ("run", "bike"):
         raise ValueError("请选择跑步或骑行")

@@ -131,9 +131,12 @@ def _client(email: str | None = None, password: str | None = None,
     # 本地存了凭据就当场续期，不用再让用户手输密码。
     if ok and revalidate:
         if not auth.ensure_session():
-            ok = False
-        else:
-            # 校验过程中服务端可能轮换过 Cookie，重新从磁盘读一次最新值
+            # JWT 几小时就过期，但 SSO 会话还在的话能自己续回来（不碰密码）。
+            # 以前这里直接落到「用密码重登」，现在密码要人机验证，所以必须先
+            # 试这条免密码的路，否则每次 JWT 到期都会弹一次登录框。
+            ok = auth.renew()
+        if ok:
+            # 校验/续期过程中服务端可能轮换过 Cookie，重新从磁盘读一次最新值
             net = Net(auth.session_path, min_interval=min_interval)
 
     if not ok and email and password:
@@ -194,7 +197,7 @@ _API = {
     "hw_status", "hw_import", "hw_login", "hw_probe", "hw_sync", "hw_logout",
     "hw_login_start", "hw_login_finish", "hw_login_cancel",
     "body_sources", "body_set_source", "check_update",
-    "account_info", "garmin_logout", "data_source",
+    "account_info", "garmin_logout", "garmin_adopt", "data_source",
     "coros_status", "coros_login", "coros_logout", "coros_sync",
     "coros_mcp_status", "coros_mcp_login_url", "coros_mcp_finish",
     "coros_mcp_sleep", "coros_mcp_logout",
@@ -381,6 +384,38 @@ def login(email: str, password: str) -> dict:
     p = result.get("profile") or {}
     name = " ".join(x for x in (p.get("displayName"), p.get("fullName")) if x) or email
     return {"ok": True, "need_mfa": False, "name": name}
+
+
+def garmin_adopt(cookies_json: str) -> dict:
+    """接住应用内浏览器登录拿回来的 Cookie。
+
+    佳明登录页上了 reCAPTCHA 复选框之后，密码登录在程序里过不去，只能由人在
+    WebView 里点一次。Kotlin 那边把 `.garmin.cn` 的 Cookie 收成
+    `[{name,value,domain}]` 交过来，这里交给 `auth.adopt_cookies()`：补 CSRF、
+    落盘、用数据接口验一遍，验证不过就不算登录成功。
+    """
+    try:
+        items = json.loads(cookies_json or "[]")
+    except ValueError:
+        return {"ok": False, "error": "登录态格式不对，重开一次浏览器登录"}
+    if not isinstance(items, list) or not items:
+        return {"ok": False, "error": "浏览器里没拿到任何 Cookie，登录可能没做完"}
+    names = {str(x.get("name") or "") for x in items if isinstance(x, dict)}
+    if "JWT_WEB" not in names:
+        return {"ok": False,
+                "error": "登录态里没有 JWT_WEB，佳明那边可能还没登录成功"}
+
+    auth = GarminCNAuth(HOME)
+    try:
+        result = auth.adopt_cookies(items)
+    except AuthError as e:
+        return {"ok": False, "error": str(e)}
+    except Exception as e:      # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    p = result.get("profile") or {}
+    name = " ".join(x for x in (p.get("displayName"), p.get("fullName")) if x)
+    return {"ok": True, "name": name, "fresh": bool(result.get("fresh"))}
 
 
 def submit_mfa(code: str) -> dict:

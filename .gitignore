@@ -3,7 +3,7 @@ config.json
 .github_token
 mi_cookie.txt
 mi_login.json
-# 本机私有脚本：coros-local.bat 是模板，真实账号写在这里
+# 本机私有脚本：coros-local.bat 是模板，真实账号写在这里（2026-11 泄露过一次）
 coros-local.private.bat
 session.json
 mi_auth.json
@@ -49,7 +49,8 @@ __pycache__/
 *.pyc
 
 # Android：python 包是 sync_python 生成的，别提交
-android/app/src/main/python/garmin_cn/
+# 构建时由 android/sync_python.* 生成的副本，不提交（garmin_cn 与 kernel 都算）
+android/app/src/main/python/
 android/.gradle/
 android/build/
 android/app/build/
@@ -77,3 +78,13 @@ deploy/certs/
 
 # 素材下载缓存（开发时 HOME 就是仓库根，contentpack 会写这里）
 /content/
+
+# SPA（web/）：依赖与构建产物都不入库。
+# 产物由 `cd web && npm run build` 写到 server/web/spa/，部署时连同服务端一起
+# scp 上去；仓库里没有产物时 /next 会提示「还没构建」，而不是 404。
+web/node_modules/
+web/*.tsbuildinfo
+server/web/spa/
+
+# 内嵌进 APK 的前端产物（sync_python.* 从 server/web/spa 拷过来）
+garmin_cn/spaweb/

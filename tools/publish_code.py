@@ -107,10 +107,19 @@ def main(argv=None) -> int:
         return 1
 
     payload = json.dumps(meta, ensure_ascii=False)
+    # 两份索引：
+    # - latest.json：最新那份，给**不带 base 参数**的老客户端（行为不变）
+    # - by-base/<base>.json：这个 APK 版本的最新包，给新客户端按版本索取。
+    #   没有它的话，「发一次新版 APK」等于让老设备从此收不到任何代码包
+    #   （它们只会看到「线上包适配 X，当前 Y」，还不知道为什么）。
+    base_ver = meta["base_version"]
     cmd = (f"sudo install -d -o runnercoach -g runnercoach {REMOTE_DIR} && "
+           f"sudo install -d -o runnercoach -g runnercoach {REMOTE_DIR}/by-base && "
            f"sudo mv -f {remote_tmp} {REMOTE_DIR}/{fname} && "
            f"sudo chmod 644 {REMOTE_DIR}/{fname} && "
-           f"printf '%s' '{payload}' | sudo tee {REMOTE_DIR}/latest.json >/dev/null")
+           f"printf '%s' '{payload}' | sudo tee {REMOTE_DIR}/latest.json >/dev/null && "
+           f"printf '%s' '{payload}' | sudo tee "
+           f"{REMOTE_DIR}/by-base/{base_ver}.json >/dev/null")
     r = _ssh(a, cmd)
     if r.returncode != 0:
         print("× 远端写失败：", (r.stderr or r.stdout or "").strip()[:300])
@@ -125,6 +134,7 @@ def main(argv=None) -> int:
         return 1
     print("\n发布完成。客户端下次启动会取到：")
     print(f"  {ver} / {len(data) / 1024:.0f} KB")
+    print(f"  适用 APK {base_ver}（其它版本按 by-base/ 各自的索引取，互不影响）")
     print("  已下载的包**下次启动**生效，运行中不热替换。")
     return 0
 

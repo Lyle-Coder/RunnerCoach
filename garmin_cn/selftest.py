@@ -203,7 +203,7 @@ def run() -> int:
 
     # 间歇版式只看佳明的训练模式标记（hasIntensityIntervals），不再靠速度猜：
     # 标记为间歇才切底部双栏，未标记一律原样保留分圈表。
-    from garmin_cn import interval as IV
+    from kernel import interval as IV
 
     IV.check()
     iv_pts: list[dict] = []
@@ -353,7 +353,7 @@ def run() -> int:
     assert IV.band_split([{"dur_s": 60, "spd": 4.0, "dist_m": 240, "t0": 0}]) is None
 
     # ---- 「完美渐加速」彩蛋：两条判定路径 + 两种版式的彩虹渲染 --------------
-    from garmin_cn import easteregg as EG
+    from kernel import easteregg as EG
 
     EG.check()
     _ramp = [330.0, 325.0, 320.0, 315.0, 310.0, 305.0, 300.0, 295.0, 290.0, 285.0]
@@ -881,6 +881,22 @@ def run() -> int:
         assert _days["2026-11-16"]["plan_done"] is None, \
             "没有计划的日子 plan_done 应为 None，不能伪造成 False"
 
+        # 休息日必须出现在上报里，否则休整点永远发不出去：
+        # 那天没有任何活动，既不在 agg 也不在 plan（_plan_flags 给 None），
+        # 只并前两个集合的话，vigor=1 会被整批丢掉。
+        (_gdir / "data").mkdir(parents=True, exist_ok=True)
+        (_gdir / "data" / "plan.json").write_text(json.dumps({"week": [
+            {"date": "2026-11-19", "items": []},
+            {"date": "2026-11-20", "items": [{"name": "轻松跑", "km": 5}]},
+        ]}, ensure_ascii=False), encoding="utf-8")
+        _days2 = {d["date"]: d for d in GG.build_days(_gs, "2026-11-20", 7)}
+        assert _days2["2026-11-19"]["vigor"] == 1, \
+            "安排了休息又确实没动，这一行要上报 vigor=1"
+        assert _days2["2026-11-19"]["acts"] == 0, "休息日不能凭空有次数"
+        assert _days2["2026-11-19"]["plan_done"] is None, \
+            "休息日不进完成率分母，plan_done 要留 None"
+        assert _days2["2026-11-20"]["vigor"] == 0, "有课的日子不给休整点"
+
         # 队列：同组只留最新一批；退避到上限后不再往后推
         _box = GG.Outbox(_gs)
         _box.put(3, {"days": [{"date": "2026-11-16"}]})
@@ -892,6 +908,21 @@ def run() -> int:
         assert _box.bump(3, GG.MAX_TRIES) == 0, "超过上限后应立刻可重试"
         _box.drop(3)
         assert not _box.pending(now=0), "清空后队列还有残留"
+
+        # 小米会话续期：没登录就一个请求都不发；刚续过就跳过（两条都不联网）。
+        # 真去换票的那条路要打小米，selftest 里不碰网络。
+        from garmin_cn import mi as _MI
+
+        _ka0 = _MI.keepalive(_gdir, store=_gs)
+        assert _ka0.get("skip") == "no_auth", f"没登录时不该去换票：{_ka0}"
+        (_gdir / "data").mkdir(parents=True, exist_ok=True)
+        (_gdir / "data" / "mi_auth.json").write_text(
+            '{"userId":"1","passToken":"x"}', encoding="utf-8")
+        _gs.set_meta(_MI.KA_AT, dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        _ka1 = _MI.keepalive(_gdir, store=_gs)
+        assert _ka1.get("skip") == "recent", f"刚续过不该再打小米：{_ka1}"
+        assert "keepalive" in (ROOT / "garmin_cn/bg.py").read_text(
+            encoding="utf-8"), "后台补传没挂小米续期，等于没做"
 
         # ---------------- 后台补传 ----------------
         # 三个出口全部替换掉（拉组列表 / 上报 / 拉详情），只看调度与记账：
@@ -5661,9 +5692,12 @@ def run() -> int:
     _srv_src = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
     assert "def _files_delete" in _srv_src and '"/__files/delete"' in _srv_src, \
         "服务端没有删除接口"
-    # 破坏性操作的三道闸：本机、纯文件名、产物后缀，缺一个都可能删到别的东西
-    assert '".." in name' in _srv_src and "p.parent != root" in _srv_src, \
+    # 破坏性操作的三道闸：本机、纯文件名、产物后缀，缺一个都可能删到别的东西。
+    # 后两道在 `outfiles.delete_files`（旧页 / SPA / 接口三个入口共用一份）
+    _ofsrc = (ROOT / "garmin_cn/outfiles.py").read_text(encoding="utf-8")
+    assert '".." in name' in _ofsrc and "p.parent != base" in _ofsrc, \
         "删除接口没做路径逃逸防护"
+    assert "_is_loopback()" in _srv_src, "删除接口没挡住局域网访客"
     assert "_is_loopback()" in _srv_src.split("def _files_delete")[1][:900], \
         "删除接口没有限制本机调用"
 
@@ -6018,8 +6052,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.0.2 → 170）。
-    assert 'versionCode = 170' in (
+    # 每次发版要同步改这里（本次 2.1.0 → 172，新前端成为默认入口）。
+    assert 'versionCode = 172' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
 
     # 1.3.0 回归：REQ_ATTACH 与 REQ_CP_IMG 都写成 1006。
@@ -6133,6 +6167,14 @@ def run() -> int:
         "横屏没把样本/双线图收起，或身体面板仍是 2×2"
     assert _css.count('"h h h h l l l l b b b b"') == 1, \
         "宽屏栅格被复制成两份"
+    # 赛事提醒 / 延伸阅读没进命名区域：横屏与宽屏栅格都会把它们塞进隐式列，
+    # 挤成十几像素一条。这里是全文件唯一的权威规则，必须带 !important
+    # （短横屏断点里还有一条 .rc-panel{display:flex}，会把它们捞回来）。
+    assert _css.count(".rc-up-panel,.rc-rd-panel{display:none!important}") == 2, \
+        "临近块可见性规则丢了或被拆回多份"
+    assert _css.rfind(".rc-up-panel,.rc-rd-panel{display:none!important}") > \
+        _css.rfind(".rc-panel{display:flex;flex-direction:column}"), \
+        "权威规则排在了短横屏断点之前，会被 .rc-panel{display:flex} 捞回来"
     _u_src = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
     assert 'BR.badge_html(26' not in _u_src and 'BR.badge_html(18' in _u_src, \
         "页头角标没删干净，或页脚字标被一起删了"
@@ -6152,6 +6194,10 @@ def run() -> int:
         "横屏没有把上下两栏收起来 / 竖屏没有恢复"
     for _v in ("toolbar", "topDivider", "bottomDivider", "tabBar"):
         assert f"chromeBars.add({_v})" in _kt3, f"{_v} 没进横屏收纳列表"
+    # 2.1.0：/next 自带底部导航，原生那条要收起来，否则屏幕上是两条 62dp 的栏
+    assert "applySpaChrome()" in _kt3 and 'startsWith("/next")' in _kt3, \
+        "进 /next 没有收掉原生底部栏（会叠两条导航）"
+    assert "spaChrome" in _kt3, "原生底部栏没有跟随 SPA 状态"
     assert _kt3.count("applyChromeForOrientation()") >= 3, \
         "onCreate 初始化与方向回调里都要应用栏状态"
     # 栏收掉后 WebView 变高，但 720p 小屏横过来只剩 264px，极矮档还得
@@ -6550,6 +6596,21 @@ def run() -> int:
     _asrc = (ROOT / "garmin_cn/auth.py").read_text(encoding="utf-8")
     assert "def verify_state" in _asrc and 'state != "expired"' in _asrc
     assert "return None  # 网络异常" not in _asrc
+
+    # JWT 几小时就过期。以前过期就静默用存的密码重登；登录页上了人机验证之后
+    # 那条路走不通，于是每次到期都弹登录框（用户：「过一会就要重新登录」）。
+    # 所以过期后必须**先试一次不碰密码的续期**，别直接去找用户。
+    assert "def renew(self) -> bool:" in _asrc, "会话过期没有免密码续期"
+    _client_src = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "ok = auth.renew()" in _client_src, \
+        "_client 过期后没先试 renew，会直接落到密码/人机验证"
+    assert _client_src.index("ok = auth.renew()") < \
+        _client_src.index("auth.login(email, password)"), \
+        "renew 排在了密码登录之后，等于白写"
+    # 没有任何会话 Cookie 时不该去访问登录页（白请求，还容易换来一个死票）
+    _fresh = _AUTH.GarminCNAuth.__new__(_AUTH.GarminCNAuth)
+    _fresh.net = _types.SimpleNamespace(get_cookie=lambda n: "")
+    assert _fresh.renew() is False, "没有会话 Cookie 时 renew 应该直接返回 False"
 
     # ---- 2026-11：佳明国区把登录从 /sso/login 迁到 SSO Portal ------------
     # 老接口仍返回 SUCCESSFUL + serviceTicketId，但那张票在 /app?ticket= 换
@@ -8011,6 +8072,11 @@ def run() -> int:
         for cid, c in _PO.CHECKS.items():
             assert c["weak"] in _PO.WEAK, f"观察点 {cid} 指向未知弱项 {c['weak']}"
         for wid, w in _PO.WEAK.items():
+            if w.get("outside_pool"):
+                # 活动度类（胸椎伸展）不进力量课表：POWER 只放能被手表按组计数
+                # 的力量动作。它们仍然要出现在方案里，只是不和课表对齐。
+                assert w["moves"], f"弱项 {wid} 一个动作都没有"
+                continue
             assert any(n in pool for n, *_ in w["moves"]), \
                 f"弱项 {wid} 的动作全都不在课表动作池里（会和课表打架）"
 
@@ -8588,6 +8654,585 @@ def run() -> int:
             "有临近时间点，首页却没出现「临近」块"
     assert "action=\"/__event/remind\"" in _up_html or not _EV.upcoming(days=30), \
         "首页临近块没有提醒开关"
+
+    # ---- 重构护栏：一份口径、一份令牌、一处计算 ------------------------
+    # 这几个断言不是测功能，是防「重构之后又长出第二份实现」——那正是
+    # docs/架构评审.md 里列的第一个问题。
+    _api_src = (ROOT / "garmin_cn/todayapi.py").read_text(encoding="utf-8")
+    assert "from . import ui" not in _api_src and "from .ui import" not in _api_src, \
+        "todayapi 反向依赖了 ui：口径会绕回来，网页版与 App 又会各说各话"
+    _ui_src = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    for _fn in ("_verdict", "_baseline_delta", "_session"):
+        _i = _ui_src.index(f"def {_fn}(")
+        _body = _ui_src[_i:_i + 400]
+        assert f"return T.{_fn.lstrip('_')}(" in _body, \
+            f"ui.{_fn} 不是转发而是自己算了一遍，口径分叉了"
+    # 接口层不许直接算指标：算的地方只有 metrics / todayapi 一处
+    _sapi = (ROOT / "server/api/__init__.py").read_text(encoding="utf-8")
+    assert "import metrics" not in _sapi and "metrics." not in _sapi, \
+        "接口层自己算了指标，应该交给 todayapi"
+    assert "api_worker.py" in _sapi, "接口没走子进程，多用户会串号"
+    # 部署脚本必须带上新模块，漏了线上就是 ImportError / 503
+    _inst = (ROOT / "deploy/install.sh").read_text(encoding="utf-8")
+    for _need in ("api_worker.py", "spa.py", "server/api"):
+        assert _need in _inst, f"deploy/install.sh 漏了 {_need}"
+    assert "\r\n" not in _inst, "install.sh 是 CRLF 行尾，远程 sh 会报错"
+    # SPA 的设计令牌是生成的：和 design.py 不一致就说明有人手改了
+    _tok = ROOT / "web/src/design/tokens.css"
+    if _tok.is_file():
+        import garmin_cn.design as _D
+
+        assert _D.TOKENS.strip() in _tok.read_text(encoding="utf-8"), \
+            "web/src/design/tokens.css 和 design.py 不同步，跑 tools/gen_tokens.py --write"
+    # ---- M3 同步层护栏 ------------------------------------------------
+    # 协议实现在 garmin_cn/syncapi.py：App 内嵌的 SPA 用同一份（服务器在手机里）。
+    _ssync = (ROOT / "garmin_cn/syncapi.py").read_text(encoding="utf-8")
+    assert "def pull(" in _ssync and "def push(" in _ssync, "同步协议缺 pull/push"
+    assert "base_rev" in _ssync, "同步没做 OCC，冲突会被静默覆盖"
+    assert "applied" in _ssync, "推送没做幂等，弱网重试会被判成冲突"
+    # 云端的 `server/api/sync.py` 只能是转发，不许再长出一份实现
+    _shim = (ROOT / "server/api/sync.py").read_text(encoding="utf-8")
+    assert "from garmin_cn import syncapi as _impl" in _shim, \
+        "server/api/sync.py 不是垫片了，会出现两份同步协议"
+    assert "def pull(" not in _shim, "垫片里又写了一遍 pull，改一处漏一处"
+    # 客户端：只有 store/db.ts 能碰 indexedDB，页面只认 repo / engine
+    _bad = []
+    for _f in (ROOT / "web/src").rglob("*.ts*"):
+        _norm = str(_f).replace("\\", "/")
+        if _norm.endswith("store/db.ts") or "node_modules" in _norm:
+            continue
+        if "indexedDB" in _f.read_text(encoding="utf-8"):
+            _bad.append(_f.name)
+    assert not _bad, f"这些文件绕过了本地库适配器直接用 indexedDB：{_bad}"
+    # 页面不许自己 fetch：写操作必须走 outbox，否则断网就丢
+    _engine = (ROOT / "web/src/sync/engine.ts").read_text(encoding="utf-8")
+    assert "api/client" in _engine, "同步引擎没走统一的请求封装"
+    for _pg in (ROOT / "web/src/pages").glob("*.tsx"):
+        _src = _pg.read_text(encoding="utf-8")
+        assert "fetch(" not in _src, f"{_pg.name} 里直接 fetch 了，写操作要经 engine"
+
+    # ---- M4 实时护栏 --------------------------------------------------
+    _live = ROOT / "server/live.py"
+    assert _live.is_file(), "缺事件总线 server/live.py"
+    _lsrc = _live.read_text(encoding="utf-8")
+    for _need in ("def publish(", "def listen(", "def since("):
+        assert _need in _lsrc, f"事件总线缺 {_need}"
+    _gsrc = (ROOT / "server/groups.py").read_text(encoding="utf-8")
+    assert "def _notify(" in _gsrc, "组写入没挂实时通知"
+    # 上报 / 评论 / 建赛事 三处必须各有，少一处就是「别人看不到更新」
+    assert _gsrc.count("_notify(gid,") >= 3, \
+        "实时通知漏了写入点（上报/评论/赛事至少三处）"
+    # 页面不许自己 new EventSource：重连与 resync 只在 sync/live.ts 里处理
+    for _f in (ROOT / "web/src").rglob("*.ts*"):
+        _norm = str(_f).replace("\\", "/")
+        if _norm.endswith("sync/live.ts") or "node_modules" in _norm:
+            continue
+        assert "new EventSource" not in _f.read_text(encoding="utf-8"), \
+            f"{_f.name} 自己建了 EventSource，订阅要经 useLive"
+    # 两个模块各有一份灰度开关（互相 import 会成环），两边都得在
+    assert "_spa_on" in (ROOT / "server/web.py").read_text(encoding="utf-8")
+    assert "_spa_on" in (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+
+    # ---- M5 分享护栏 --------------------------------------------------
+    _sh = (ROOT / "server/share.py").read_text(encoding="utf-8")
+    assert "secrets.token_urlsafe" in _sh, "分享 token 不是随机生成的"
+    assert "PNG_MAGIC" in _sh, "分享接口没校验图片格式"
+    assert "def prune(" in _sh, "分享没有过期清理，图片会一直堆着"
+    _sp = (ROOT / "server/sharepage.py").read_text(encoding="utf-8")
+    assert "noindex" in _sp, "分享页没挡住搜索引擎（健康数据不该被收录）"
+    assert "og:image" in _sp, "分享页没有 og:image，转发出去没缩略图"
+    # 清理任务必须挂上分享过期，否则「90 天」只是一句承诺
+    assert "clean_shares" in (ROOT / "deploy/cleanup.py").read_text(encoding="utf-8"), \
+        "deploy/cleanup.py 没清理过期分享"
+
+    # ---- 路由页面树（M6）---------------------------------------------
+    _rt = (ROOT / "web/src/lib/router.ts").read_text(encoding="utf-8")
+    _app = (ROOT / "web/src/app.tsx").read_text(encoding="utf-8")
+    for _need in ("export function metaOf", "export function navigate",
+                  "export function back", "__rcBack", "popstate"):
+        assert _need in _rt, f"路由缺 {_need}"
+    # 页面树里有的路径，app.tsx 里必须能画出来（新增页容易只改一边）
+    _paths = re.findall(r'case "([^"]+)"', _rt)
+    for _c in _paths:
+        assert f'path === "{_c}"' in _app, f"路由表有 {_c}，app.tsx 里没有对应页面"
+    # 正则里斜杠是转义的（`\/day\/`），别拿未转义的字面量去撞
+    for _re_need in (r"\/day\/", r"\/plan\/", r"\/group\/"):
+        assert _re_need in _rt, f"路由表缺正则 {_re_need}"
+    assert "usePath" in _app and "installRouter" in _app, \
+        "app 没接路由（不接就等于每次点链接都整页重载）"
+    # 返回按钮的字与去处必须来自 `useBack()`（先看「从哪来」，再退页面树）：
+    # 页面自己写死上一级，就会出现「从某一天进来、返回却回计划页」
+    _back = (ROOT / "web/src/components/BackLink.tsx").read_text(encoding="utf-8")
+    assert "useBack(" in _rt, "路由没有 useBack：多入口页面的返回标签会写死"
+    assert "useBack(" in _back, "BackLink 没用 useBack（返回标签会跟页面树不一致）"
+
+    # ---- 计划编辑页（M6）：校验只有一份 ---------------------------------
+    _pday = (ROOT / "web/src/pages/PlanDay.tsx").read_text(encoding="utf-8")
+    # 课次类型的键名必须和 planedit.KIND 对齐（少一个就等于「选不到那一类」）
+    from garmin_cn import planedit as _PE
+
+    for _k, _label in _PE.KIND.items():
+        if _k == "rest":
+            continue      # 休息日是开关，不是一条课次
+        assert f'"{_k}"' in _pday, f"计划编辑页缺类型 {_k}（{_label}）"
+    # 保存前必须校验：绕过 check 直接 save，等于把规则又搬回客户端
+    assert "checkPlanDay" in _pday and "savePlanDay" in _pday, \
+        "计划编辑页没走 check → save 两步"
+    assert _pday.index("await checkPlanDay(") < _pday.index("await savePlanDay("), \
+        "计划编辑页先存后校验（顺序反了，校验等于没有）"
+    # 两个入口都得有：计划列表的整行、某一天底部的「改这天的课」
+    assert "/plan/${d.date}" in (ROOT / "web/src/pages/Plan.tsx").read_text(
+        encoding="utf-8"), "本周计划的行没链到编辑页"
+    assert "/next/plan/${date}" in (ROOT / "web/src/pages/Day.tsx").read_text(
+        encoding="utf-8"), "某一天没有进编辑页的入口"
+    # 课次过 wire 的字段只能有白名单那一份（别再手写一个子集）
+    _sy = (ROOT / "garmin_cn/syncapi.py").read_text(encoding="utf-8")
+    assert "PE.item_payload(" in _sy, "同步没按白名单发课次字段（会丢 kind）"
+    assert "PE.raw_days(" in _sy, \
+        "同步读了 list_overrides 的展示版（detail/sport 会在往返里消失）"
+    # 校验接口两条路都要在（原生在手机里，云端在服务器上）
+    assert "/api/v1/plan/check" in (ROOT / "garmin_cn/serve.py").read_text(
+        encoding="utf-8"), "App 里的本地服务没有 plan/check"
+    assert '"/api/v1/plan/check"' in (ROOT / "server/api/__init__.py").read_text(
+        encoding="utf-8"), "云端没有 plan/check"
+    assert "plan_check" in (ROOT / "server/api_worker.py").read_text(
+        encoding="utf-8"), "云端子进程没有 plan_check（路由会 503）"
+
+    # ---- 运动设置页（M6）：校验与文案都只有一份 -------------------------
+    _sp = (ROOT / "web/src/pages/Sports.tsx").read_text(encoding="utf-8")
+    # 页面不许自己写上下限：那套规则在 sports.save_settings
+    for _bad_num in ("240", "1000", "min={", "max={"):
+        assert _bad_num not in _sp, f"运动设置页把校验抄进来了（{_bad_num}）"
+    assert "fetchSports" in _sp and "saveSports" in _sp, \
+        "运动设置页没走 api/sports 那层"
+    # 文案与骑行模板由服务端下发，页面不抄第二份
+    assert "note" in _sp and "workouts" in _sp, "设置页没接服务端下发的文案/选项"
+    _spapi = (ROOT / "web/src/api/sports.ts").read_text(encoding="utf-8")
+    assert "toForm" in _spapi, "运动设置少了一层「服务端值 → 输入框值」的转换"
+    _sports = (ROOT / "garmin_cn/sports.py").read_text(encoding="utf-8")
+    assert "def settings_payload(" in _sports, "sports 缺 settings_payload"
+    assert "def save_settings(" in _sports and "没收到运动设置的字段" in _sports, \
+        "save_settings 少了「形状不对就报错」的护栏（会静默清空配置）"
+    # 旧表单页与 SPA 页说的是同一段话
+    _ui = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert "S.NOTE" in _ui, "旧表单页没复用 sports.NOTE（两处文案会漂）"
+    assert "sports_get" in (ROOT / "server/api_worker.py").read_text(
+        encoding="utf-8"), "云端子进程没有 sports_get"
+    assert '"/api/v1/sports"' in (ROOT / "server/api/__init__.py").read_text(
+        encoding="utf-8"), "云端没有 /api/v1/sports"
+    assert "/api/v1/sports" in (ROOT / "garmin_cn/serve.py").read_text(
+        encoding="utf-8"), "App 里的本地服务没有 /api/v1/sports"
+    # 「我的」那颗磁贴必须指向新页，否则又从新界面跳回旧壳
+    assert 'href="/next/sports"' in (ROOT / "web/src/pages/Me.tsx").read_text(
+        encoding="utf-8"), "我的页的运动设置还指着旧 /sports"
+
+    # ---- 导出文件页（M6）：列/删的规则只有一份 --------------------------
+    _of = (ROOT / "garmin_cn/outfiles.py").read_text(encoding="utf-8")
+    assert "def list_files(" in _of and "def delete_files(" in _of, \
+        "outfiles 缺 list/delete"
+    # 删除判断必须和列表用同一套（`_visible`），否则「列得出来删不掉」
+    assert _of.count("_visible(") >= 3, "outfiles 里列表和删除没用同一套判断"
+    _sv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "def _title(" not in _sv, \
+        "serve.py 里又长出一份文件名→标题的映射（应该在 outfiles.py）"
+    assert _sv.count("OF.delete_files(") >= 2, \
+        "serve 里还有一处删除没走 outfiles（旧 /__files/delete 与 /api/v1 各一条）"
+    _fl = (ROOT / "web/src/pages/Files.tsx").read_text(encoding="utf-8")
+    assert "fetchFiles" in _fl and "deleteFiles" in _fl, "文件页没走 api/files"
+    # 产物在页内浮层里看：跳走就等于把列表状态（含滚动锚点）扔掉
+    assert "overlay" in _fl and 'role="dialog"' in _fl, \
+        "文件页没有页内浮层（点开产物会整页跳走）"
+    assert 'href="/next/files"' in (ROOT / "web/src/pages/Me.tsx").read_text(
+        encoding="utf-8"), "我的页的导出文件还指着旧 /files"
+    # 隐私正文只能有一份：旧页与 SPA 页都从 privacytext 取
+    _pt = (ROOT / "garmin_cn/privacytext.py").read_text(encoding="utf-8")
+    assert "SECTIONS" in _pt and "不收集" in _pt, "privacytext 缺正文"
+    _pr = (ROOT / "web/src/pages/Privacy.tsx").read_text(encoding="utf-8")
+    assert "不收集" not in _pr, "SPA 隐私页抄了正文（应该只排版）"
+    assert "/api/v1/privacy" in _pr, "SPA 隐私页没走接口"
+    assert "PT.SECTIONS" in (ROOT / "garmin_cn/ui.py").read_text(
+        encoding="utf-8"), "旧隐私页没复用 privacytext"
+    assert 'href="/next/privacy"' in (ROOT / "web/src/pages/Me.tsx").read_text(
+        encoding="utf-8"), "我的页的隐私说明还整页跳到旧页"
+    # ---- 高驰课表导入（M6）：课次文案只有一份 --------------------------
+    _tu = (ROOT / "garmin_cn/trainingui.py").read_text(encoding="utf-8")
+    assert "def step_rows(" in _tu and "def _step_html(" in _tu, \
+        "trainingui 缺 step_rows/_step_html（课次文案的唯一样式）"
+    assert "_step_html(step_rows(" in _tu, \
+        "旧训练导入页没有走 step_rows（等于又写了一遍格式化）"
+    assert "def preview_payload(" in _tu and "def status_payload(" in _tu, \
+        "trainingui 缺给接口用的 payload"
+    _tr = (ROOT / "web/src/pages/Training.tsx").read_text(encoding="utf-8")
+    # 只认「字符串字面量」：注释里举例说明这些单位是对的，代码里拼才是问题
+    for _unit in ('"bpm"', '"/km"', '"重复 "'):
+        assert _unit not in _tr, f"训练导入页自己拼了课次文案（{_unit}）"
+    assert "previewWorkout" in _tr and "submitWorkout" in _tr, \
+        "训练导入页没走 api/training"
+    assert 'href="/next/training"' in (ROOT / "web/src/pages/Me.tsx").read_text(
+        encoding="utf-8"), "我的页的导入到高驰还指着旧 /training"
+    _sv2 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "/api/v1/training" in _sv2, "App 本地服务没有 /api/v1/training"
+    assert "导入高驰只允许在本机操作" in _sv2, \
+        "训练导入的写操作没做本机限制（它会往用户高驰账号写课程）"
+    # ---- 教练页（M6）：快的在前，慢的各转各的 ---------------------------
+    _ai = (ROOT / "web/src/pages/Ai.tsx").read_text(encoding="utf-8")
+    # 这是这一页重排的全部意义：饮食（本地落盘）必须在「今日建议」（模型）前面，
+    # 否则记一口吃的还得先等一段推理。
+    assert _ai.index("今天吃了什么") < _ai.index("今日建议"), \
+        "教练页把饮食放到了今日建议后面（又要等着建议才能记）"
+    assert "addMeal(" in _ai and "loadAdvice(" in _ai, "教练页没走 api/ai"
+    # 快捷食物由服务端下发，页面不许抄热量
+    assert "米饭" not in _ai, "教练页抄了快捷食物的名字/热量（应该在 nutrition.QUICK）"
+    assert '"kcal"' in _ai, "快捷按钮没显示热量"
+    _nu = (ROOT / "garmin_cn/nutrition.py").read_text(encoding="utf-8")
+    assert "def quick_foods(" in _nu and "QUICK = (" in _nu, \
+        "nutrition 缺快捷食物清单"
+    _na = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")
+    assert "def ai_home(" in _na and "def ai_meal_add(" in _na, \
+        "native 缺教练页接口"
+    # 手记一条不许调模型：ai_meal_add 里不能出现 aiapi / llm.chat
+    # 取到下一个顶层 def 为止（中间插了新函数也不会把别的函数算进来）
+    _aiadd = _na[_na.index("def ai_meal_add("):]
+    _aiadd = _aiadd[:_aiadd.index("\ndef ")]
+    for _bad in ("aiapi", "llm.chat", "estimate"):
+        assert _bad not in _aiadd, f"手记饮食里调了模型（{_bad}），又变回「等几秒」"
+    assert "/api/v1/ai" in _sv2, "App 本地服务没有 /api/v1/ai"
+    assert "AI 接口只允许本机调用" in _sv2, \
+        "AI 接口没做本机限制（会花钱、会把健康数据发出去）"
+    assert '"coach":"/next/ai"' in _sv2, \
+        "App 里教练 tab 还指着旧 /ai（新页白做了）"
+    assert 'path.startswith("/api/v1/ai")' in (
+        ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
+        "云端没有明确回 501 的 /api/v1/ai"
+
+    # ---- 体态评估（M6）：判据只有一份，判读不许硬要 JSON ------------------
+    _po = (ROOT / "garmin_cn/posture.py").read_text(encoding="utf-8")
+    _mvs = _po[_po.index("MOVES: dict"):_po.index("GROUPS = [")]
+    assert _mvs.count('"name":') >= 10, \
+        "可评估动作少于 10 个（这一页的价值靠覆盖面，不是靠三个动作）"
+    assert "GROUPS = [" in _po and _po.count('"group": "') >= 10, \
+        "动作没分组（页面会变成一张长列表）"
+    # 每个观察点必须有三档判据：只有 see 的话模型只能自己发挥
+    assert _po.count('"levels": {"ok"') >= 15, \
+        "观察点缺三档判据（模型会忽轻忽重）"
+    assert "def _parse_lines(" in _po and "def moves_payload(" in _po, \
+        "posture 缺文本兜底 / 动作表导出"
+    # 提示词里必须有「示例」与「看不清一律 unclear」——这两句是判读稳定性的锚
+    assert "## 示例" in _po and "看不清一律 unclear" in _po, \
+        "系统提示缺示例或「看不清不许猜」"
+    assert "via" in _po and "attempts" in _po, \
+        "判读没记录是哪一层成功的（出问题时无从下手）"
+    assert "def brief(" in _po, "posture 缺 brief（摘要文案会有第二份）"
+    _pu = (ROOT / "garmin_cn/postureui.py").read_text(encoding="utf-8")
+    assert "return P.brief(r)" in _pu, \
+        "旧体态页没复用 posture.brief（同一张照片会说两种话）"
+
+    _pg = (ROOT / "web/src/pages/Posture.tsx").read_text(encoding="utf-8")
+    assert "fetchPosture(" in _pg and "assessPosture(" in _pg, \
+        "体态页没走 api/posture"
+    # 观察点的中文名与判据由服务端下发，页面抄一份就会漂
+    assert "膝内扣" not in _pg, "体态页抄了观察点名字（应该在 posture.CHECKS）"
+    # 先压缩再上传：原图 base64 动辄 8–10 MB，上游经常直接超时
+    assert _pg.index("compress(") < _pg.index("assessPosture("), \
+        "体态页没先压缩就上传（大图容易超时）"
+    assert "AiError" in _pg, "体态页没复用共用的失败提示"
+    assert "window.confirm(" not in _pg, "体态页用了 window.confirm（WebView 里没反应）"
+    _art = (ROOT / "web/src/components/PostureArt.tsx").read_text(encoding="utf-8")
+    for _g in ("lower", "ankle", "core", "upper", "posterior"):
+        assert _g in _art, f"示例图缺分组 {_g}"
+    assert '"coverage"' not in _pg and "coverage" in _pg, \
+        "体态页自己在算覆盖率（服务端已经给了 coverage）"
+    assert '"/next/posture"' in (ROOT / "web/src/pages/Ai.tsx").read_text(
+        encoding="utf-8"), "教练页的「力量」入口还指着旧 /posture"
+    _sv3 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "/api/v1/posture" in _sv3, "App 本地服务没有体态接口"
+    assert "体态判读只允许在本机操作" in _sv3, \
+        "体态判读没做本机限制（照片会发给模型服务商）"
+    assert '"/next/posture"' in _sv3, "旧 /posture 没 303 到 SPA（书签会落到旧页）"
+    assert 'path.startswith("/api/v1/posture")' in (
+        ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
+        "云端没有明确回 501 的 /api/v1/posture"
+
+    # ---- 账号页（M6）：站内跳转、两步注销 ------------------------------
+    _ac2 = (ROOT / "web/src/pages/Account.tsx").read_text(encoding="utf-8")
+    # `logoutAccount` / `deleteAccount` 是直接当回调传的（没有括号），只认名字
+    for _fn in ("fetchAccount(", "sendCode(", "login(", "logoutAccount",
+                "deleteAccount"):
+        assert _fn in _ac2, f"账号页没走 api/account（缺 {_fn}）"
+    # WebView 没挂 WebChromeClient，confirm 点了没反应
+    assert "window.confirm(" not in _ac2, "账号页用了 window.confirm（WebView 里没反应）"
+    assert "再点一次确认注销" in _ac2, "注销没有两步确认"
+    assert "我知道注销不能恢复" in _ac2, "注销前没有勾选确认"
+    _me2 = (ROOT / "web/src/pages/Me.tsx").read_text(encoding="utf-8")
+    assert 'href="/next/account"' in _me2, "我的页的账号入口还整页跳到旧页"
+    assert 'location.href = "/account"' not in _me2, \
+        "我的页还在用 location.href 跳账号（整页重载）"
+    _na2 = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")
+    assert "def account_home(" in _na2 and "def account_action(" in _na2, \
+        "native 缺账号接口"
+    # 令牌不能出现在接口返回里
+    assert '"hint":' in _na2 and '"token": str' not in _na2, \
+        "账号接口把令牌本身返回了（只需要 hint）"
+    _sv4 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "/api/v1/account" in _sv4, "App 本地服务没有账号接口"
+    assert "账号操作只允许在本机" in _sv4, "账号操作没做本机限制"
+    assert '"/next/account"' in _sv4, "旧 /account 没 303 到 SPA"
+    assert '_from != "groups"' in _sv4, \
+        "从小组进来的账号页被 303 走了（旧小组页的返回会断链）"
+    assert 'path.startswith("/api/v1/account")' in (
+        ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
+        "云端没有明确回 501 的 /api/v1/account"
+
+    # ---- 备赛页（M6 第一步）：余量与补给都由服务端算 ------------------
+    _ev = (ROOT / "garmin_cn/event.py").read_text(encoding="utf-8")
+    _cut = _ev[_ev.index("def _cutoff_dt("):]
+    _cut = _cut[:_cut.index("\ndef ")]
+    assert "except (TypeError, ValueError)" in _cut, \
+        "关门时间解析又把非法格式抛出去了（一行写坏整张表打不开）"
+    assert 'ev.setdefault("slug"' in _ev, \
+        "load_event 没给缺 slug 的 event.json 兜底（countdown 会 KeyError）"
+    _eg = (ROOT / "web/src/pages/Event.tsx").read_text(encoding="utf-8")
+    # 检查点表是独立组件（余量 + 编辑同一张卡），断言要连它一起看
+    _egc = (ROOT / "web/src/components/EventCourse.tsx").read_text(encoding="utf-8")
+    assert "fetchEvent(" in _eg and "setGoal(" in _eg, "备赛页没走 api/event"
+    # 余量、补给合计、目标范围全部由服务端算：页面自己算就会和旧页/CLI 对不上
+    assert "margin_text" in _egc and "goal_range" in _eg, \
+        "备赛页没接服务端算好的余量 / 目标范围"
+    # 检查点表的三条写入口必须都走接口：写盘的校验只有 event/ingest 一份
+    assert "saveCps(" in _egc and "addCp(" in _egc \
+        and "importCpsText(" in _egc, "检查点表编辑没走 api/event"
+    assert "can_edit_structure" in _egc, \
+        "检查点表没把「起跑后不能增删」的闸门画出来"
+    _egf = (ROOT / "web/src/components/EventFuel.tsx").read_text(encoding="utf-8")
+    assert "carb_g_h" in _egf, "补给说明没引用服务端下发的参数"
+    # 输入范围也必须来自服务端：页面写死上下限，就会出现「允许 150、后端只认 120」
+    assert "fuel.edit.limits" in _egf, "补给输入框的 min/max 没取服务端给的 limits"
+    _egr = (ROOT / "web/src/components/EventRace.tsx").read_text(encoding="utf-8")
+    assert "setRace(" in _egr, "赛中打点没走 api/event"
+    assert "window.confirm(" not in _eg, "备赛页用了 window.confirm（WebView 里没反应）"
+    # 旧页整体退休了：不允许再从 SPA 指回去（`/event` 一律 303 到 `/next/event`）
+    assert "legacy=1" not in _eg, "备赛页还留着旧页的退路，旧 /event 已经不再渲染"
+    assert "eventui.render_page" not in (ROOT / "garmin_cn/serve.py").read_text(
+        encoding="utf-8"), "serve.py 还在渲染旧备赛页"
+    assert '"/next/event"' in (ROOT / "web/src/pages/Ai.tsx").read_text(
+        encoding="utf-8"), "教练页的「备赛」入口还指着旧 /ai#event"
+    _na3 = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")
+    assert "def event_home(" in _na3 and "def event_action(" in _na3, \
+        "native 缺备赛接口"
+    # 第二步（准备）：行程 / 预订 / 装备 / 资料都在同一个接口里，页面不另取
+    for _fn in ("def _trips_payload(", "def _bookings_payload(",
+                "def _gear_items(", "def _docs_payload("):
+        assert _fn in _na3, f"native 缺 {_fn}（第二步的数据没进接口）"
+    for _act in ('if action == "gear":', 'if action == "booking":'):
+        assert _act in _na3, f"native 缺动作 {_act}"
+    for _ui in ("home?.bookings", "home?.gear.items", "home?.trips", "home?.docs"):
+        assert _ui in _eg, f"备赛页没渲染 {_ui}"
+    # 行程与装备各自一个组件，写动作在那两个文件里
+    _egt = (ROOT / "web/src/components/EventTrip.tsx").read_text(encoding="utf-8")
+    _egg = (ROOT / "web/src/components/EventGear.tsx").read_text(encoding="utf-8")
+    assert "setBooking(" in _egt and "addTrip(" in _egt and "delTrip(" in _egt, \
+        "行程卡没走 api/event 的写动作"
+    assert "setGear(" in _egg and "addGear(" in _egg and "delGear(" in _egg, \
+        "装备卡没走 api/event 的写动作"
+    # 勾选后必须重读，不能在前端自己「减一」——合计在服务端算
+    assert "await load(home.event.slug)" in _eg, \
+        "勾完没重读（前端自己改数字会和磁盘对不上）"
+    # 第三步（资料 / 附件）：删改必须用服务端给的原始下标
+    assert "def save_attachment(" in _ev, \
+        "event 缺 save_attachment（文件名清洗会有第二份）"
+    _ev_docs = _ev[_ev.index("def docs("):]
+    _ev_docs = _ev_docs[:_ev_docs.index("\ndef ")]
+    assert '"idx": i,' in _ev_docs, \
+        "docs() 没返回原始下标（页面按列表位置删会删错条目）"
+    _sv6 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "E.save_attachment(" in _sv6, \
+        "旧附件上传没走 event.save_attachment（两套清洗逻辑）"
+    for _fn in ("addDoc(", "delDoc(", "delFile(", "uploadFile(", "fileToBase64("):
+        assert _fn in _eg, f"备赛页缺 {_fn}（资料增删 / 传附件没接上）"
+    assert "确认删" in _eg, "资料删除没有两步确认"
+    assert "window.confirm(" not in _eg, "备赛页用了 window.confirm（WebView 里没反应）"
+    # 附件体积上限单独放宽（base64 之后约 1.33 倍）
+    assert 'path == "/api/v1/event/attach"' in _sv6, \
+        "附件上传没单独放宽请求体上限（20 MB 会被 1 MB 顶回来）"
+    assert '"kinds"' in _na3 and '"accept"' in _na3, \
+        "资料接口没下发分类与允许的扩展名（页面会自己抄一份）"
+    _sv5 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "/api/v1/event" in _sv5, "App 本地服务没有备赛接口"
+    assert "赛事设置只允许在本机" in _sv5, "改目标 / 改状态没做本机限制"
+    assert '"/next/event"' in _sv5, "旧 /event 没 303 到 SPA"
+    assert '_q.get("new")' in _sv5, \
+        "新建赛事（?new=1）被 303 走了（表单和上传还在旧页）"
+    assert 'path.startswith("/api/v1/event")' in (
+        ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
+        "云端没有明确回 501 的 /api/v1/event"
+
+    # ---- 每个 SPA 页面都要套 <main className="app"> ---------------------
+    # 这个类负责左右 16px 内边距与底部导航的让位。漏了它不会有报错，
+    # 表现是「内容贴边 + 全出血横滑条往外溢出 16px」（posture/account/event
+    # 三个页面都漏过一次，实测 document.scrollWidth 比 clientWidth 大 16）。
+    for _pg in sorted((ROOT / "web/src/pages").glob("*.tsx")):
+        _src = _pg.read_text(encoding="utf-8")
+        assert 'className="app' in _src, \
+            f"{_pg.name} 没套 <main className=\"app\">（内容会贴边、横滑条溢出）"
+    # ---- 对话页（M6）：历史在服务端，确认不走 window.confirm -----------
+    _ch = (ROOT / "web/src/pages/Chat.tsx").read_text(encoding="utf-8")
+    assert "fetchChat(" in _ch and "sendChat(" in _ch, "对话页没走 api/ai"
+    # WebView 没挂 WebChromeClient，confirm 点了没反应（旧页踩过）
+    # 只认调用（带括号）：注释里解释「为什么不用 confirm」是应该留的
+    assert "window.confirm(" not in _ch, \
+        "对话页用了 window.confirm（WebView 里没反应）"
+    assert "确认清空" in _ch, "清空没有两步确认"
+    # 只发这一句：整段 messages 由服务端存，前端回传会让上下文和摘要各算一遍
+    assert "messages:" not in _ch.split("sendChat(")[1][:200], \
+        "对话页把整段历史回传给模型了"
+    assert '"/next/ai/chat"' in (ROOT / "web/src/pages/Ai.tsx").read_text(
+        encoding="utf-8"), "教练页的「对话」入口还指着旧 /ai#chat"
+    assert "/api/v1/ai/chat" in _sv2, "App 本地服务没有对话接口"
+    assert "chat_clear" in _sv2, "对话没有清空入口"
+    # ---- 体重页（M6）：线条本地算，解读再问模型 -------------------------
+    _ac = (ROOT / "garmin_cn/aicoach.py").read_text(encoding="utf-8")
+    assert "def weight_series(" in _ac, "aicoach 缺 weight_series（本地序列）"
+    # 复盘必须复用同一份序列，别再算一遍（否则图上是这条线、文字说另一条）
+    _wr = _ac[_ac.index("def weight_review("):]
+    _wr = _wr[:_wr.index("\ndef ")]
+    assert "weight_series(" in _wr, "weight_review 没复用 weight_series"
+    _wt = (ROOT / "web/src/pages/Weight.tsx").read_text(encoding="utf-8")
+    assert "fetchWeightLocal(" in _wt and "loadWeightReview(" in _wt, \
+        "体重页没走 api/ai"
+    # 先给数字（本地），再问模型：顺序反了就是「进来先看两秒骨架屏」
+    assert _wt.index("fetchWeightLocal(") < _wt.index("loadWeightReview("), \
+        "体重页先问模型再画线"
+    assert "stale_days" in _wt, "体重页没提示「已 N 天没称」"
+    # 失败卡只有一份（教练首页 / 体重 / 对话共用）
+    assert "AiError" in _wt and "AiError" in _ai, "体重页/教练页没用共用的失败卡"
+    assert "AI_ERR" not in _wt, "体重页又抄了一份错误映射"
+    assert "/api/v1/ai/weight" in _sv2, "App 本地服务没有体重接口"
+    assert '"/next/ai/weight"' in (ROOT / "web/src/pages/Ai.tsx").read_text(
+        encoding="utf-8"), "教练页的「体重」入口还指着旧 /ai#weight"
+    assert '"/api/v1/files"' in (ROOT / "server/api/__init__.py").read_text(
+        encoding="utf-8"), "云端没有明确回 501 的 /api/v1/files"
+
+    # ---- 凭据不出仓库（2026-11 高驰账号泄露的复盘）----------------------
+    # 扫描器单独一个文件（`tools/secret_scan.py`），这里只负责「跑它并断言
+    # 没有命中」。扫描只看 git 跟踪的文件：本机配置本来就该有明文。
+    import importlib.util as _ilu
+
+    _spec = _ilu.spec_from_file_location("rc_secret_scan",
+                                         ROOT / "tools/secret_scan.py")
+    _ss = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_ss)
+    _leaks = _ss.scan(ROOT)
+    assert not _leaks, "仓库里有明文凭据：" + "；".join(_leaks[:3])
+    # 这两个文件是一对：模板在库里，真账号在本机（.gitignore 挡着）
+    _bat = (ROOT / "coros-local.bat").read_text(encoding="utf-8", errors="replace")
+    assert "YOUR_COROS_PASSWORD" in _bat and "COROS_PASSWORD=Yy" not in _bat, \
+        "coros-local.bat 里又写进真口令了（应留占位符 + 读本机私有文件）"
+    assert "coros-local.private.bat" in (ROOT / ".gitignore").read_text(
+        encoding="utf-8"), "私密脚本没被 .gitignore 挡住"
+
+    # ---- 界面覆盖包（只发 CSS，不发脚本）------------------------------
+    from garmin_cn import uipack as _UP
+
+    assert _UP._check(".card{--brand:#7dd3fc}") == ".card{--brand:#7dd3fc}"
+    for _bad in (".a{background:url(https://x/a.png)}",
+                 "@import 'x.css';",
+                 ".a{width:expression(1)}",
+                 ".a{background:javascript:1}"):
+        try:
+            _UP._check(_bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"界面包里放行了危险写法：{_bad}")
+    # 安装只认 `ui/override.css`，包里多一个 .py 也不会被落盘
+    import io as _io
+    import tempfile as _tf
+    import zipfile as _zip
+
+    _old_dir, _old_ptr = _UP.DIR, _UP.POINTER
+    _tmp = Path(_tf.mkdtemp(prefix="rc-ui-"))
+    # DIR 与 POINTER 都是模块级常量，两个都得换：只换 DIR 会把指针写到旧目录
+    _UP.DIR = _tmp
+    _UP.POINTER = _tmp / "current"
+    try:
+        _buf = _io.BytesIO()
+        with _zip.ZipFile(_buf, "w") as _z:
+            _z.writestr("ui/override.css", ".a{color:#fff}")
+            _z.writestr("ui/evil.py", "print('nope')")
+        _UP.install(_buf.getvalue(), {"version": "t-1"})
+        _got = _tmp / "t-1"
+        assert (_got / "override.css").is_file(), "装完没落盘"
+        assert not (_got / "evil.py").exists(), "界面包里混进了非样式文件"
+        assert _UP.current_css() == ".a{color:#fff}", "current_css 读不到刚装的那份"
+        _badbuf = _io.BytesIO()
+        with _zip.ZipFile(_badbuf, "w") as _z:
+            _z.writestr("ui/other.css", ".a{}")
+        try:
+            _UP.install(_badbuf.getvalue(), {"version": "t-2"})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("没有 ui/override.css 的包也被装上了")
+    finally:
+        _UP.DIR, _UP.POINTER = _old_dir, _old_ptr
+        import shutil as _sh
+
+        _sh.rmtree(_tmp, ignore_errors=True)
+    # 后台要真的去取，否则「能下发样式」只是纸面功能
+    assert "uipack" in (ROOT / "garmin_cn/bg.py").read_text(encoding="utf-8"), \
+        "后台补传没挂界面包刷新"
+
+    # ---- 内核边界（M6 起不再有兼容垫片）------------------------------
+    _kdir = ROOT / "kernel"
+    assert (_kdir / "interval.py").is_file(), "内核缺 interval.py"
+    for _gone in ("interval.py", "easteregg.py"):
+        assert not (ROOT / "garmin_cn" / _gone).exists(), \
+            f"garmin_cn/{_gone} 是 M6 删掉的垫片，别又长回来"
+    # 内核不许 import 上层、不许做 I/O：它是依赖图的最底层
+    for _f in _kdir.glob("*.py"):
+        _src = _f.read_text(encoding="utf-8")
+        for _bad in ("import garmin_cn", "from garmin_cn", "from .. ",
+                     "import sqlite3", "import urllib", "import requests",
+                     "import socket", "import subprocess"):
+            assert _bad not in _src, f"kernel/{_f.name} 里出现了「{_bad}」"
+    # 全仓库只许从 kernel 引这两个模块（旧路径已经不存在了）
+    for _f in list((ROOT / "garmin_cn").glob("*.py")) + \
+            list((ROOT / "server").glob("*.py")) + \
+            list((ROOT / "tools").glob("*.py")):
+        if _f.name == "selftest.py":
+            continue      # 本文件里就有这两句话（断言文案），自己会撞自己
+        _src = _f.read_text(encoding="utf-8")
+        assert "from . import interval" not in _src, \
+            f"{_f.name} 还在用已删除的垫片 garmin_cn.interval"
+        assert "from . import easteregg" not in _src, \
+            f"{_f.name} 还在用已删除的垫片 garmin_cn.easteregg"
+
+    # ---- 内嵌 SPA（APK 里的新版界面）---------------------------------
+    _srv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert 'u.path == "/next"' in _srv, "App 本地服务没有 /next 路由"
+    assert "_SPA_RUNTIME" in _srv, \
+        "没给内嵌 SPA 注入运行时配置：底部导航会指向 /app/ai（云端才有）"
+    assert "def _native_api(" in _srv and "def _native_post(" in _srv, \
+        "App 没有实现 /api/v1/*，内嵌 SPA 会一片空白"
+    # 静态托管只能有一份：云端与 App 都走 garmin_cn/spaserve.py
+    _spa_srv = (ROOT / "server/spa.py").read_text(encoding="utf-8")
+    assert "spaserve.serve(" in _spa_srv and "def handle" in _spa_srv, \
+        "server/spa.py 没走共用实现，静态托管又变成两份"
+    # 构建产物必须随 Python 进 APK，否则 App 里点「新版界面」只有「还没构建」
+    for _f in ("android/sync_python.sh", "android/sync_python.bat"):
+        assert "spaweb" in (ROOT / _f).read_text(encoding="utf-8"), \
+            f"{_f} 没把前端产物同步进 APK"
+    # 原生接口不许自己算指标：算法只在 metrics / todayapi
+    _nat = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")
+    assert "import metrics" not in _nat and "metrics." not in _nat, \
+        "native.py 自己算了指标"
+    assert "syncapi" in _nat, "native.py 没复用共用同步协议"
+
+    # 有构建产物时，index.html 必须指向 /next 下的 assets（base 写错会全 404）
+    _idx = ROOT / "server/web/spa/index.html"
+    if _idx.is_file():
+        _h = _idx.read_text(encoding="utf-8")
+        assert "/next/assets/" in _h, "SPA 的 base 不是 /next/，静态资源会 404"
 
     print(f"√ 自检通过：恢复度 {res['readiness']['score']}，CTL {res['load']['ctl']}，"
           f"ACWR {res['load']['acwr']}，输出 {out.stat().st_size // 1024} KB")

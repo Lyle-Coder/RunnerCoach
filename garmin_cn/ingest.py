@@ -292,6 +292,12 @@ def from_prev(src_slug: str, ev: dict | None = None) -> dict:
     from . import event as E
 
     src_ev = E.load_event(src_slug)
+    # 先看有没有**真的**赛道文件：`load_course` 对空档案会造一条单段“整场”
+    # 兜底，照它沿用就会得到「1 段、没关门」的假赛道，还显示成功
+    raw = E._read(src_slug, "course.json") or {}
+    if len(raw.get("segments") or []) < 2:
+        raise ValueError("「%s」还没有检查点表，没得沿用"
+                         % (src_ev.get("short") or src_ev.get("name") or src_slug))
     src = E.load_course(src_slug)
     segs = []
     for s in src.get("segments") or []:

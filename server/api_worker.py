@@ -1,0 +1,165 @@
+# -*- coding: utf-8 -*-
+"""接口子进程：一个进程只服务一个用户，输出一行 JSON。
+
+    GARMIN_HOME=/opt/runnercoach/users/7 python3 api_worker.py today '{}'
+
+为什么是子进程
+--------------
+`garmin_cn.appapi` 的 `HOME` / `DB` 是模块级常量，一个进程只能指一个
+`GARMIN_HOME`。网页版是多用户的，父进程直接 import 会串号——和
+`web_render.py` 完全同一个理由，所以也是同一个解法。
+
+出错时往 stderr 写一行原因、退出码非 0，父进程把它变成 503 的 error 字段。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+
+
+def main() -> int:
+    kind = sys.argv[1] if len(sys.argv) > 1 else "today"
+    try:
+        payload = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
+    except ValueError:
+        payload = {}
+
+    if kind not in ("today", "sync_pull", "sync_push", "share_meta",
+                    "plan_check", "sports_get", "sports_save"):
+        print(f"unknown view: {kind}", file=sys.stderr)
+        return 2
+
+    from garmin_cn import appapi as A
+    from garmin_cn import store as ST
+    from garmin_cn import todayapi as T
+
+    if kind in ("sports_get", "sports_save"):
+        # 运动设置：读/写用户目录下的 config.json。校验在 sports.save_settings
+        # 一处，App 里的表单（/__sports）和这里调的是同一个函数。
+        from garmin_cn import sports as S
+
+        if kind == "sports_get":
+            out = {"ok": True, "values": S.settings_payload()}
+        else:
+            vals = payload.get("values") or {}
+            try:
+                S.save_settings({str(k): ("" if v is None else str(v))
+                                 for k, v in vals.items()})
+            except (ValueError, OSError) as e:
+                out = {"ok": False, "error": str(e)}
+            else:
+                out = {"ok": True, "values": S.settings_payload()}
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    if kind == "plan_check":
+        # 只校验不落盘：编辑页保存前问一句「这样填行不行」。
+        from garmin_cn import planedit as PE
+
+        try:
+            day = PE.check_day(str(payload.get("date") or ""),
+                               payload.get("items") or [],
+                               rest=bool(payload.get("rest")),
+                               note=str(payload.get("note") or ""))
+        except (ValueError, TypeError) as e:
+            out = {"ok": False, "error": str(e) or "这一天的安排不合法"}
+        else:
+            out = {"ok": True, "day": day}
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    if kind == "share_meta":
+        # 分享页要显示「标题 / 公里 / 配速」，这些只在用户自己的库里。
+        # 建链接时取一次存进 shares 表，之后每次打开分享页都不用再算。
+        aid = str(payload.get("aid") or "")
+        s2 = ST.Store(A.DB)
+        try:
+            row = None
+            for call in (lambda: s2.get_activity(activity_id=aid),
+                         lambda: s2.get_activity(aid)):
+                try:
+                    row = call()
+                    break
+                except TypeError:
+                    continue
+            if not row:
+                out = {"ok": False, "error": "库里没有这条活动"}
+            else:
+                try:
+                    km = float(row.get("distance_m") or 0) / 1000.0
+                except (TypeError, ValueError):
+                    km = None
+                out = {"ok": True, "title": str(row.get("name") or "")[:80],
+                       "km": round(km, 2) if km else None,
+                       "pace_s": row.get("pace_s_km")}
+        finally:
+            try:
+                s2.conn.close()
+            except Exception:      # noqa: BLE001
+                pass
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    if kind in ("sync_pull", "sync_push"):
+        from pathlib import Path
+
+        from api import sync as SY
+
+        s = ST.Store(A.DB)
+        try:
+            plan = {}
+            try:
+                plan = A.plan(False) or {}
+            except Exception:      # noqa: BLE001 - 计划坏了不该让同步整体失败
+                plan = {}
+            if kind == "sync_pull":
+                out = SY.pull(s, Path(A.HOME), int(payload.get("cursor") or 0),
+                              int(payload.get("window") or 35), plan=plan)
+            else:
+                out = SY.push(s, Path(A.HOME), payload.get("ops") or [],
+                              int(payload.get("cursor") or 0))
+                # 推完顺手把最新状态带回去：客户端少一次往返，弱网下差别明显。
+                out["pull"] = SY.pull(s, Path(A.HOME),
+                                      int(payload.get("cursor") or 0),
+                                      int(payload.get("window") or 35),
+                                      plan=A.plan(False) or plan)
+        finally:
+            try:
+                s.conn.close()
+            except Exception:      # noqa: BLE001
+                pass
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    today = dt.date.today().isoformat()
+    want = str(payload.get("date") or "")[:10]
+    # 指定日期＝回看：那天如果有数据就用那天，没有就退回「最后一天」，
+    # 但 data_date 会如实告诉前端「这是哪天的数」。
+    day = want or today
+    s = ST.Store(A.DB)
+    try:
+        row = s.conn.execute(
+            "SELECT MAX(date) FROM activities WHERE date<=?", (day,)).fetchone()
+        have = s.conn.execute(
+            "SELECT MAX(date) FROM daily WHERE date<=?", (day,)).fetchone()
+        last = max([x[0] for x in (row, have) if x and x[0]] or [""]) or ""
+        if last:
+            day = last
+        try:
+            plan = A.plan(False) or {}
+        except Exception:      # noqa: BLE001 - 计划坏了不该让整页空着
+            plan = {}
+        dto = T.build(s, day, today=today if not want else day, plan=plan)
+    finally:
+        try:
+            s.conn.close()
+        except Exception:      # noqa: BLE001
+            pass
+
+    sys.stdout.write(json.dumps(dto, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

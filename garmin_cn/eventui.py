@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import io
 import re
 import urllib.parse as _up
@@ -374,69 +373,33 @@ def _spark(profile: list, tick_km: float = 0) -> str:
 
 
 def _amap_gcj(lat, lon, name: str = ""):
-    """返回 (GCJ 纬, GCJ 经, 清洗过的名称)，转不了就返回 None。
+    """旧页的薄别名：真实现已挪到 `garmin_cn/amap.py`（SPA 共用一份）。"""
+    from . import amap as AM
 
-    轨迹和 trip.json 存的都是 WGS-84，高德 App 的 `androidamap://` 和网页
-    URI 都要 GCJ-02；直接塞 WGS 会偏 400~500 m，导航导到隔壁街。
-    两种入口共用这一处转换，别各写一遍。名称里的逗号换成空格：动作串用
-    逗号分隔，Kotlin 侧 split(",", 3) 才不会把地名切开。
-    """
-    try:
-        from . import basemap as BM
-
-        glat, glon = BM.to_gcj(float(lat), float(lon))
-    except Exception:
-        return None
-    return glat, glon, str(name or "位置").replace(",", " ")[:30]
+    return AM.gcj(lat, lon, name)
 
 
 def _amap_url(lat, lon, name: str, nav: bool = True) -> str:
-    """高德网页 URI：桌面浏览器直接用，App 里给「没装高德」兜底。
+    """高德网页 URI：桌面浏览器直接用，App 里给「没装高德」兜底。"""
+    from . import amap as AM
 
-    `nav=True` **不传 from**：高德在移动端会自动把当前位置填成起点；
-    `nav=False` 是单点标注，只定位不规划路线。
-    """
-    g = _amap_gcj(lat, lon, name)
-    if not g:
-        return ""
-    glat, glon, label = g
-    if nav:
-        q = _up.urlencode({"to": f"{glon:.6f},{glat:.6f},{label}",
-                           "mode": "car", "coordinate": "gaode",
-                           "callnative": "1", "src": "RunnerCoach"}, safe=",")
-        return "https://uri.amap.com/navigation?" + q
-    q = _up.urlencode({"position": f"{glon:.6f},{glat:.6f}",
-                       "name": label, "coordinate": "gaode",
-                       "callnative": "1", "src": "RunnerCoach"}, safe=",")
-    return "https://uri.amap.com/marker?" + q
+    return AM.nav_url(lat, lon, name) if nav else AM.marker_url(lat, lon, name)
 
 
 def _amap_act(lat, lon, name: str, nav: bool = True) -> str:
-    """原生动作载荷：让 Kotlin 用 `androidamap://` 直接拉起高德 App。
+    """原生动作载荷：让 Kotlin 用 `androidamap://` 直接拉起高德 App。"""
+    from . import amap as AM
 
-    格式 `amapNav|amapView:经度,纬度,URL编码的名称`。以前走网页 URI 的
-    `callnative=1`，要浏览器先打开高德网页再由网页唤起 App，多一跳且常被
-    国产 ROM / 浏览器拦掉，用户看到的就是「打开网页」。现在 WebView 里点
-    一下直接发 Intent；桌面浏览器没有 GC 桥，仍走 href 的网页兜底。
-    """
-    g = _amap_gcj(lat, lon, name)
-    if not g:
-        return ""
-    glat, glon, label = g
-    kind = "amapNav" if nav else "amapView"
-    return f"{kind}:{glon:.6f},{glat:.6f},{_up.quote(label, safe='')}"
+    return AM.act(lat, lon, name, nav=nav)
 
 
 def _pin_tag(coords: list) -> str:
     """POI 变了就换一张底图：取景里要装下酒店，缓存名必须跟着坐标变。
 
-    不带这层的话，加完住宿仍命中导入 GPX 时那张「只按轨迹取景」的缓存，
-    酒店会落在画幅外，看一眼像是没标上。
+    这段连同映射都挪到了 `event.pin_tag`：新页（SPA）也要拼同一个缓存名，
+    各写一份的话，两个页面会互相把对方的底图挤掉。
     """
-    if not coords:
-        return ""
-    raw = "|".join("%.5f,%.5f" % (float(a), float(b)) for a, b in coords)
-    return "-p" + hashlib.md5(raw.encode("utf-8")).hexdigest()[:6]
+    return E.pin_tag(coords)
 
 
 def _course_pins(slug: str, line: list) -> list[dict]:
@@ -491,21 +454,7 @@ def _course_map(slug: str, stats: dict) -> str:
     剖面回答「哪一段在爬」，俯视图回答「它在哪儿」；起点、终点、住哪儿
     是赛前真正要找的三个点：点一下只为「看位置」，导航走图下那排按钮。
     """
-    line = stats.get("polyline") or []
-    if len(line) < 2:
-        # 加 polyline 之前导的老数据：现读一次 GPX，顺便补写回 stats，
-        # 免得每次打开赛事页都解析一遍几 MB 的 XML
-        try:
-            g = E._dir(slug) / "track.gpx"
-            if g.is_file():
-                r = E.parse_gpx(g, slug=slug, save=False)
-                line = r.get("polyline") or []
-                if line:
-                    _s2 = dict(stats)
-                    _s2["polyline"] = line
-                    E._write(slug, "track_stats.json", _s2)
-        except Exception:
-            line = []
+    line = E.track_line(slug, stats)
     if len(line) < 2:
         return ""
 
@@ -1224,16 +1173,16 @@ def render_page(qs: dict | None = None) -> str:
     except (TypeError, ValueError):
         _yr = 0
     _yr = _yr or dt.date.today().year
-    docs_rows, _idx = [], 0
+    docs_rows = []
     for _k in E.DOC_KINDS:
         part = [x for x in dcs["items"] if x["kind"] == _k]
         if not part:
             continue
         docs_rows.append(f'<div class="dg">{ui.esc(E.DOC_KINDS[_k])}</div>')
         for it in part:
-            i_now = None if it.get("locked") else _idx
-            if not it.get("locked"):
-                _idx += 1
+            # 用 docs() 给的原始下标，不再自己数：按分类分组后自己数出来的
+            # 序号和 docs.json 里的位置对不上，删一次就会删错条目
+            i_now = None if it.get("locked") else it.get("idx")
             body = ui.esc(it["body"]).replace("\n", "<br>")
             link = (f'<a class="dlink" href="{ui.esc(it["url"])}">{ui.esc(it["url"])}</a>'
                     if it.get("url") else "")

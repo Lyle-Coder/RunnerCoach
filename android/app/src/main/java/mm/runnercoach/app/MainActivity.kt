@@ -119,6 +119,13 @@ class MainActivity : Activity() {
     // 2dp 进度条不收：同步时还得看得见进度，占高可以忽略。
     private val chromeBars = mutableListOf<View>()
 
+    // 新版 SPA 自带底部导航：进 /next 时把原生那条收起来，否则屏幕上会叠两条
+    // 62dp 的导航条（一条原生、一条页面里的），把内容挤成一条缝。
+    // 只收「底部那两件」——顶栏和进度线在两边都要用。
+    private var tabBar: View? = null
+    private var bottomDivider: View? = null
+    private var spaChrome = false
+
     // 开屏：windowBackground 先给静态品牌底，这一层负责渐进辉光的呼吸动画。
     // 首屏 onPageFinished 后淡出；9 秒兜底，服务起不来也不会把界面糊住。
     private var splash: FrameLayout? = null
@@ -325,6 +332,9 @@ class MainActivity : Activity() {
         shell.addView(pull, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         val bottomDivider = View(this).apply { setBackgroundColor(0xFF16202F.toInt()) }
         val tabBar = buildTabBar()
+        // 存一份引用：进 /next 时要单独把它收掉（SPA 自己有底部导航）
+        this.tabBar = tabBar
+        this.bottomDivider = bottomDivider
         chromeBars.add(bottomDivider)
         chromeBars.add(tabBar)
         shell.addView(bottomDivider, LinearLayout.LayoutParams(MATCH_PARENT, 1))
@@ -411,6 +421,16 @@ class MainActivity : Activity() {
         val land = resources.configuration.orientation ==
             Configuration.ORIENTATION_LANDSCAPE
         for (v in chromeBars) v.visibility = if (land) View.GONE else View.VISIBLE
+        applySpaChrome()
+    }
+
+    /** SPA 页里隐藏原生底部栏。横屏本来就全收，这里只补「竖屏 + /next」那条。 */
+    private fun applySpaChrome() {
+        val land = resources.configuration.orientation ==
+            Configuration.ORIENTATION_LANDSCAPE
+        val vis = if (spaChrome || land) View.GONE else View.VISIBLE
+        tabBar?.visibility = vis
+        bottomDivider?.visibility = vis
     }
 
     /** 开屏动画层：渐进底 + 呼吸辉光 + 品牌图块放大浮现 + 跑动进度线。 */
@@ -557,6 +577,20 @@ class MainActivity : Activity() {
         }
         val path = uri?.path ?: "/"
         when {
+            // 新版 SPA（/next/*）：历史栈由页面自己管（pushState），返回必须先问它。
+            //   "1"    已消费（逐级上退，滚动锚点会恢复）
+            //   "exit" 在今日根页 → 退出 App（交互树 §三）
+            //   "0"    不是 SPA 页/没装路由 → 兜底回今日 tab
+            // 不先问它的话，下面那些按旧路径写死的分支会把 /next/day/… 当成
+            // 「其它 tab」直接 goTab(今日)，等于从二级页一步飞回旧首页。
+            path.startsWith("/next") -> web.evaluateJavascript(
+                "(function(){try{return (window.__rcBack&&window.__rcBack())||'0'}" +
+                    "catch(e){return '0'}})()"
+            ) { raw ->
+                val v = (raw ?: "").trim().trim('"')
+                if (v == "exit") finish()
+                else if (v != "1") goTab(TAB_TODAY)
+            }
             // 看板默认回历史；从今日页进来的（from=today）回今日
             path.startsWith("/view") -> goTab(
                 if (uri?.getQueryParameter("from") == "today") TAB_TODAY else TAB_HISTORY)
@@ -622,7 +656,11 @@ class MainActivity : Activity() {
         } catch (t: Throwable) {
             return false
         }
-        return path == "/" || path == "/history" || path == "/ai" || path == "/me"
+        // tab 根：落到这些地址就把 WebView 的历史栈清掉，免得「今日→历史→今日」
+        // 堆成三层、返回键在 tab 之间来回跳。新版 SPA 的二级页也算栈里的，别清。
+        return path == "/" || path == "/history" || path == "/ai" || path == "/me" ||
+            path == "/next" || path == "/next/ai" || path == "/next/group" ||
+            path == "/next/history" || path == "/next/me"
     }
 
     /** 本机页面只有两个入口：点活动行出图、点卡片触发原生动作。
@@ -691,7 +729,10 @@ class MainActivity : Activity() {
     // 小组插在教练后面：它是主打功能，而底部是「一天里会主动点进去」的地方；
     // 之前塞在顶栏右上角做成一枚胶囊，位置既不像入口也不像按钮，用户找不到。
     private val TAB_NAMES = arrayOf("今日", "教练", "小组", "历史", "我的")
-    private val TAB_URLS = arrayOf("/", "/ai", "/groups", "/history", "/me")
+    // 2.1.0 起默认进新版 SPA。旧页面仍在（上传/审核/远征这些还没搬），
+    // 从组页底部那条入口进去，回来按 tab 又回到 SPA。
+    private val TAB_URLS = arrayOf(
+        "/next", "/next/ai", "/next/group", "/next/history", "/next/me")
     private val TAB_ICONS = intArrayOf(
         R.drawable.ic_tab_today, R.drawable.ic_tab_coach,
         R.drawable.ic_tab_group, R.drawable.ic_tab_history, R.drawable.ic_tab_me)
@@ -799,7 +840,22 @@ class MainActivity : Activity() {
     /** 页面内链接也会切分区，底部高亮跟着 URL 走，不能只认 tab 点击。 */
     private fun syncTabByUrl(url: String) {
         val path = url.substringAfter(":$port", url)
+        // /next/* 用自己的底部导航；其余旧页面靠原生那条。
+        val spa = path.startsWith("/next")
+        if (spa != spaChrome) {
+            spaChrome = spa
+            applySpaChrome()
+        }
         val t = when {
+            // 新版 SPA 的五个 tab 根（底部栏在 /next 里是收起的，这里只影响
+            // 顶栏副标题与「从旧页返回时高亮哪一格」）
+            path == "/next" || path == "/next/" -> TAB_TODAY
+            path.startsWith("/next/ai") -> TAB_COACH
+            path.startsWith("/next/group") -> TAB_GROUP
+            path.startsWith("/next/history") -> TAB_HISTORY
+            path.startsWith("/next/me") || path.startsWith("/next/sports") ||
+                path.startsWith("/next/files") || path.startsWith("/next/privacy") -> TAB_ME
+            path.startsWith("/next/plan") || path.startsWith("/next/day") -> TAB_TODAY
             // 小组这条线包括列表、组详情、远征（/run）——从组详情点进远征时
             // 底部应该停在「小组」，否则用户会以为自己掉出来了。
             path.startsWith("/groups") || path.startsWith("/run") -> TAB_GROUP
@@ -1373,7 +1429,33 @@ class MainActivity : Activity() {
                 }
             }
             .setNegativeButton("取消", null)
+            // 佳明登录页有人机验证（reCAPTCHA 复选框），密码登录只能由人在
+            // 真页面里点一次。这条入口把登录交给 WebView，我们只收 Cookie。
+            .setNeutralButton("用浏览器登录") { _, _ -> openGarminWebLogin() }
             .show()
+    }
+
+    private fun openGarminWebLogin() {
+        startActivityForResult(
+            Intent(this, GarminLoginActivity::class.java), 7303
+        )
+    }
+
+    private fun finishGarminWebLogin(cookies: String) {
+        val card = showLoginCard("正在校验佳明登录", "来自应用内浏览器")
+        thread {
+            val r = apiCall("garmin_adopt", cookies)
+            ui {
+                card.dismiss()
+                if (r.optBoolean("ok")) {
+                    toast("登录成功")
+                    doSync()
+                } else {
+                    askGarminLogin(err = r.optString("error")
+                        .ifBlank { "登录态没通过校验" })
+                }
+            }
+        }
     }
 
     private fun doLogin(email: String, pwd: String) {
@@ -2664,6 +2746,15 @@ class MainActivity : Activity() {
             } else {
                 thread { apiCall("hw_login_cancel") }
                 toast("已取消华为登录")
+            }
+            return
+        }
+        if (requestCode == 7303) {
+            val cookies = data?.getStringExtra("cookies")
+            if (resultCode == RESULT_OK && !cookies.isNullOrBlank()) {
+                finishGarminWebLogin(cookies)
+            } else {
+                toast("已取消佳明登录")
             }
             return
         }

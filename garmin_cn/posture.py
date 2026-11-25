@@ -26,86 +26,278 @@ import re
 from typing import Any
 
 # ---- 可评估的动作 -----------------------------------------------------------
-# 选这三个是因为：它们有公开的观察点标准（FMS 过头深蹲、NASM-CES 单腿蹲），
+# 选动作的标准：有公开的观察点判据（FMS 七项 / NASM-CES 过顶深蹲），
 # 且都是跑者薄弱项的直接投影。每张照片只评一个动作、一个角度。
+# `group` 只用于页面分组，不参与判读；`brief` 是卡片上那一行（别写长）。
 MOVES: dict[str, dict] = {
     "ohs_front": {
         "name": "过头深蹲 · 正面",
+        "group": "lower",
+        "brief": "蹲到大腿水平，看膝盖有没有往里塌",
         "how": "双脚与肩同宽，脚尖朝前，双手举过头顶；蹲到大腿接近水平，停 2 秒。",
         "shot": "手机放膝盖高度、正前方 2–3 米，全身入镜；穿短裤或紧身裤，别穿宽腿裤。",
         "checks": ["knee_valgus", "arch_collapse", "heel_lift", "pelvis_level"],
     },
     "ohs_side": {
         "name": "过头深蹲 · 侧面",
+        "group": "lower",
+        "brief": "看躯干前倾、蹲的深度、腰有没有塌",
         "how": "同上，但侧对镜头做一次，蹲到最低停 2 秒。",
         "shot": "手机放膝盖高度、正侧方 2–3 米，拍到整个人（含头顶和脚）。",
         "checks": ["torso_lean", "depth", "heel_lift", "lumbar_arch"],
     },
     # 单腿蹲拆成左右两条：一张照片只能判一条支撑腿，合成一条却写
     # 「左右各拍一张」会让用户以为能传多张（2026-11-12 用户反馈）。
-    # 骨盆侧倾要左右两张对比才有意义，单张判不出来，所以不在这两条的观察点里。
     "sls_left": {
         "name": "单腿蹲 · 左腿支撑",
+        "group": "lower",
+        "brief": "抬右腿慢慢下蹲，看骨盆和膝盖",
         "how": "双手前平举，抬起右腿伸直；左腿慢慢蹲到大腿接近水平，停 1 秒再站起。",
         "shot": "正前方 2–3 米，膝盖高度；这一张只拍左腿支撑那一次。",
-        "checks": ["knee_valgus", "trunk_lateral", "heel_lift"],
+        "checks": ["knee_valgus", "pelvis_drop", "trunk_lateral", "heel_lift"],
     },
     "sls_right": {
         "name": "单腿蹲 · 右腿支撑",
+        "group": "lower",
+        "brief": "抬左腿慢慢下蹲，看骨盆和膝盖",
         "how": "双手前平举，抬起左腿伸直；右腿慢慢蹲到大腿接近水平，停 1 秒再站起。",
         "shot": "正前方 2–3 米，膝盖高度；这一张只拍右腿支撑那一次。",
-        "checks": ["knee_valgus", "trunk_lateral", "heel_lift"],
+        "checks": ["knee_valgus", "pelvis_drop", "trunk_lateral", "heel_lift"],
+    },
+    "inline_lunge": {
+        "name": "直线弓步 · 侧面",
+        "group": "lower",
+        "brief": "前后脚踩一条线，下沉时看躯干有没有歪",
+        "how": "前后脚踩在一条直线上（像走钢丝），下蹲到后膝接近地面再站起。",
+        "shot": "正侧方 2–3 米，膝盖高度；前后脚都要在画面里。",
+        "checks": ["trunk_lateral", "torso_lean", "knee_valgus"],
+    },
+    "hurdle_left": {
+        "name": "跨栏步 · 左腿支撑",
+        "group": "lower",
+        "brief": "左腿站稳，抬右腿跨过膝盖高的栏",
+        "how": "左腿支撑站直，抬右腿屈髋屈膝跨过膝盖高度的栏（或一根绳），再慢慢放下。",
+        "shot": "正前方 2–3 米，膝盖高度；支撑脚和抬起的膝盖都要拍到。",
+        "checks": ["pelvis_drop", "trunk_lateral", "knee_valgus"],
+    },
+    "hurdle_right": {
+        "name": "跨栏步 · 右腿支撑",
+        "group": "lower",
+        "brief": "右腿站稳，抬左腿跨过膝盖高的栏",
+        "how": "右腿支撑站直，抬左腿屈髋屈膝跨过膝盖高度的栏（或一根绳），再慢慢放下。",
+        "shot": "正前方 2–3 米，膝盖高度；支撑脚和抬起的膝盖都要拍到。",
+        "checks": ["pelvis_drop", "trunk_lateral", "knee_valgus"],
+    },
+    "calf_left": {
+        "name": "单腿提踵 · 左腿",
+        "group": "ankle",
+        "brief": "单脚站到最高，看脚跟正不正",
+        "how": "左脚单脚站立，慢慢提到最高，停 1 秒再数 3 秒落下；可轻扶墙保持平衡。",
+        "shot": "正后方 2 米、小腿高度，跟腱和脚跟要清楚；别穿长裤。",
+        "checks": ["ankle_track", "arch_collapse", "stability"],
+    },
+    "calf_right": {
+        "name": "单腿提踵 · 右腿",
+        "group": "ankle",
+        "brief": "单脚站到最高，看脚跟正不正",
+        "how": "右脚单脚站立，慢慢提到最高，停 1 秒再数 3 秒落下；可轻扶墙保持平衡。",
+        "shot": "正后方 2 米、小腿高度，跟腱和脚跟要清楚；别穿长裤。",
+        "checks": ["ankle_track", "arch_collapse", "stability"],
+    },
+    "plank": {
+        "name": "平板支撑 · 侧面",
+        "group": "core",
+        "brief": "撑住 30 秒，看腰有没有塌",
+        "how": "肘撑地，身体撑成一条线，保持 30 秒；正常呼吸，别憋气。",
+        "shot": "正侧方 2 米、与身体同高；肩到脚要全在画面里。",
+        "checks": ["hip_sag", "lumbar_arch", "scapula"],
+    },
+    "wall_angel": {
+        "name": "靠墙滑臂 · 侧面",
+        "group": "upper",
+        "brief": "背贴墙上滑手臂，看腰会不会代偿",
+        "how": "后脑、上背、臀贴墙站好，手臂贴墙上滑到最高再回来；腰不要离开墙。",
+        "shot": "正侧方 2 米，与胸同高；手臂举到最高那一下拍下来。",
+        "checks": ["thoracic_ext", "rib_flare", "lumbar_arch"],
+    },
+    "aslr_left": {
+        "name": "直腿上抬 · 左腿",
+        "group": "posterior",
+        "brief": "躺着直腿抬高，看能到哪、腰离不离地",
+        "how": "仰卧，双腿伸直；左腿保持直膝慢慢抬到最高，右腿始终贴地。",
+        "shot": "正侧方 2 米、地面高度；抬起的脚和另一条腿都要拍到。",
+        "checks": ["knee_bend", "pelvis_lift", "low_back_lift"],
+    },
+    "aslr_right": {
+        "name": "直腿上抬 · 右腿",
+        "group": "posterior",
+        "brief": "躺着直腿抬高，看能到哪、腰离不离地",
+        "how": "仰卧，双腿伸直；右腿保持直膝慢慢抬到最高，左腿始终贴地。",
+        "shot": "正侧方 2 米、地面高度；抬起的脚和另一条腿都要拍到。",
+        "checks": ["knee_bend", "pelvis_lift", "low_back_lift"],
     },
 }
 
+# 页面分组顺序。放在这里而不是页面里：新增动作只改这一份，前端自动归位。
+GROUPS = [
+    {"id": "lower", "label": "下肢对齐"},
+    {"id": "ankle", "label": "足踝"},
+    {"id": "core", "label": "核心"},
+    {"id": "upper", "label": "肩背"},
+    {"id": "posterior", "label": "后链"},
+]
+
 # ---- 观察点 ----------------------------------------------------------------
-# `see` 是给模型看的「判读依据」，也直接显示给用户——用户要能自己复核，
-# 不能只有一个结论没有理由。
+# `see` 是「看什么」（给用户复核，也给模型定位）；`levels` 是三档判据，
+# 会原样进提示词。第一版只有 see，模型只能自己发挥——同一张照片两次判读
+# 一轻一重，多半就是这里没有标尺（2026-11-24 反馈「识别有问题」）。
+#
+# 三档的写法要求：ok/mild/clear 都必须是一句能在照片上核对的话，
+# 而且 mild 与 clear 的差别是「要不要仔细看」，不是程度形容词。
 CHECKS: dict[str, dict] = {
     "knee_valgus": {
         "label": "膝内扣",
-        "see": "膝盖连线是否落在第二、三脚趾内侧（膝往中间塌）",
+        "see": "膝盖中心与同侧第二脚趾的连线（膝往中间塌）",
+        "levels": {"ok": "膝盖在脚尖外侧或正上方",
+                   "mild": "膝盖略向内，但仍在脚尖以内",
+                   "clear": "膝盖明显越过脚的内侧边"},
         "weak": "hip_abduct",
     },
     "arch_collapse": {
         "label": "足弓塌陷",
-        "see": "内侧足弓是否贴地、脚踝是否向内倒",
+        "see": "内侧足弓离地的高度、脚踝是否向内倒",
+        "levels": {"ok": "内侧足弓离地、脚踝直立",
+                   "mild": "足弓略低但脚踝还正",
+                   "clear": "足弓贴平、脚踝明显内倒"},
         "weak": "ankle_rom",
     },
     "heel_lift": {
         "label": "足跟离地",
-        "see": "蹲到最低时足跟是否离开地面",
+        "see": "足跟与地面之间有没有缝",
+        "levels": {"ok": "全程足跟贴地",
+                   "mild": "最低点足跟刚离开一点",
+                   "clear": "明显抬起，靠前掌撑"},
         "weak": "ankle_rom",
     },
     "pelvis_level": {
         "label": "骨盆不平",
-        "see": "两侧髂前上棘是否一高一低（腰带线是否水平）",
+        "see": "两侧裤腰 / 髂前上棘是否等高",
+        "levels": {"ok": "两侧腰带线水平",
+                   "mild": "略有一高一低，需要细看",
+                   "clear": "一眼看出明显倾斜"},
         "weak": "hip_abduct",
     },
     "torso_lean": {
         "label": "躯干过度前倾",
-        "see": "躯干与小腿是否明显不平行（上身快趴到大腿上）",
+        "see": "躯干与小腿是否大致平行",
+        "levels": {"ok": "躯干与小腿接近平行",
+                   "mild": "上身略多前倾，胸口还在膝前上方",
+                   "clear": "上身快趴到大腿上"},
         "weak": "eccentric",
     },
     "depth": {
         "label": "蹲不到深度",
-        "see": "大腿是否没到水平线（髋褶高于膝盖）",
-        "weak": "eccentric",
+        "see": "髋褶（大腿根）与膝盖的高度关系",
+        "levels": {"ok": "大腿到水平或更低",
+                   "mild": "略高于水平线",
+                   "clear": "只蹲到半程"},
+        "weak": "ankle_rom",
     },
     "lumbar_arch": {
         "label": "腰椎过度前凸",
-        "see": "下背部是否塌成一个大弧、肋骨外翻",
+        "see": "下背的弧度、肋骨是否外翻",
+        "levels": {"ok": "下背是自然弧度",
+                   "mild": "腰略塌、肋骨略外翻",
+                   "clear": "腰塌成明显弧线"},
         "weak": "core_anti",
     },
     "pelvis_drop": {
         "label": "骨盆侧倾",
-        "see": "抬起那侧的骨盆是否往下掉（非支撑侧髋下沉）",
+        "see": "抬起那侧的骨盆有没有往下掉",
+        "levels": {"ok": "两侧骨盆同高",
+                   "mild": "非支撑侧略低一点",
+                   "clear": "非支撑侧明显掉下去"},
         "weak": "hip_abduct",
     },
     "trunk_lateral": {
         "label": "躯干侧倾",
-        "see": "上身是否明显倒向支撑腿一侧",
+        "see": "肩线与髋线是否竖直、身体有没有倒向一侧",
+        "levels": {"ok": "躯干竖直",
+                   "mild": "略偏向一侧",
+                   "clear": "明显倒向支撑腿一侧"},
         "weak": "core_anti",
+    },
+    "hip_sag": {
+        "label": "髋部下沉",
+        "see": "肩—髋—踝是否成一条直线",
+        "levels": {"ok": "三点成一条线",
+                   "mild": "髋略低于这条线",
+                   "clear": "腰明显塌下去"},
+        "weak": "core_anti",
+    },
+    "scapula": {
+        "label": "肩胛塌陷",
+        "see": "上背两肩之间是否凹下去",
+        "levels": {"ok": "上背平",
+                   "mild": "肩胛略向外突",
+                   "clear": "上背明显塌在两手之间"},
+        "weak": "thoracic",
+    },
+    "thoracic_ext": {
+        "label": "胸椎伸展不足",
+        "see": "手臂上滑时能否贴墙、腰是否代偿",
+        "levels": {"ok": "手臂上滑时腰不离开墙",
+                   "mild": "上滑到高处腰略离墙",
+                   "clear": "手臂抬不到水平就得塌腰"},
+        "weak": "thoracic",
+    },
+    "rib_flare": {
+        "label": "肋骨外翻",
+        "see": "胸廓下缘是否向前翘起、离墙",
+        "levels": {"ok": "肋骨不外翻",
+                   "mild": "略外翻",
+                   "clear": "明显外翻、下背离墙"},
+        "weak": "core_anti",
+    },
+    "ankle_track": {
+        "label": "脚跟内外翻",
+        "see": "跟腱与小腿的连线是否垂直",
+        "levels": {"ok": "跟腱垂直向上",
+                   "mild": "跟腱略向内或向外偏",
+                   "clear": "明显内外翻，脚踝歪"},
+        "weak": "ankle_rom",
+    },
+    "stability": {
+        "label": "支撑不稳",
+        "see": "身体晃动、脚趾抓地、是否需要扶墙",
+        "levels": {"ok": "整个过程稳定",
+                   "mild": "轻微晃动但能完成",
+                   "clear": "明显晃、抓脚趾或扶墙才能完成"},
+        "weak": "single_leg",
+    },
+    "knee_bend": {
+        "label": "抬腿膝屈",
+        "see": "抬起那条腿的膝盖是否伸直",
+        "levels": {"ok": "膝盖伸直",
+                   "mild": "膝盖略弯",
+                   "clear": "明显屈膝才能抬到这个高度"},
+        "weak": "posterior",
+    },
+    "pelvis_lift": {
+        "label": "对侧腿离地",
+        "see": "贴地那条腿的脚跟 / 膝窝是否离开地面",
+        "levels": {"ok": "对侧腿始终贴地",
+                   "mild": "对侧腿略微抬起",
+                   "clear": "对侧腿明显抬起或屈膝"},
+        "weak": "posterior",
+    },
+    "low_back_lift": {
+        "label": "腰背离地",
+        "see": "下背与地面之间的空隙是否变大",
+        "levels": {"ok": "下背贴近地面",
+                   "mild": "空隙略变大",
+                   "clear": "腰明显拱起离地"},
+        "weak": "posterior",
     },
 }
 
@@ -165,6 +357,28 @@ WEAK: dict[str, dict] = {
             ("台阶上步", 3, "10 次/侧", "下去那一下控制住"),
         ],
     },
+    "thoracic": {
+        "label": "胸椎活动度",
+        "why": "胸椎伸展不开，手臂上举就得靠塌腰代偿；摆臂和呼吸都会跟着变浅。",
+        # 活动度矫正不进课表动作池：`workout.POWER` 只放力量动作（要能被手表
+        # 按组计数），胸椎伸展是牵伸/激活，硬塞进去会让手表显示成「开始」。
+        # 所以这一项单独标注，selftest 只对力量类弱项要求「和课表同一批动作」。
+        "outside_pool": True,
+        "moves": [
+            ("泡沫轴胸椎伸展", 3, "8 次", "滚轴垫在上背，向后展开，别塌腰"),
+            ("靠墙滑臂", 3, "10 次", "腰贴墙，手臂只到不代偿的高度"),
+            ("弹力带面拉", 3, "12 次", "拉到眼睛高度，肩胛往后下方收"),
+        ],
+    },
+    "posterior": {
+        "label": "后链柔韧与髋分离",
+        "why": "后链紧会限制步幅，直腿上抬不够的人，跑起来骨盆会被拽着后倾。",
+        "moves": [
+            ("罗马尼亚硬拉", 3, "10 次", "髋往后推，背保持平，别蹲成硬拉"),
+            ("单腿硬拉", 3, "10 次/侧", "支撑腿微屈，骨盆不转"),
+            ("站姿体前屈", 3, "30 秒", "膝微屈，从髋折，不追求摸地"),
+        ],
+    },
 }
 
 # 4 周周期：第 4 周减量并复测，避免「练满四周直接加量」把疲劳堆上去
@@ -175,20 +389,37 @@ WEEKS = [
     {"wk": 4, "note": "减量 + 复测：同一套动作重拍对比", "sets": 2, "reps": "8"},
 ]
 
-SYSTEM = """你是跑步力量教练，正在看一张「静态动作筛查」照片。任务不是夸人，是找代偿。
+SYSTEM = """你是跑步力量教练，正在看一张「静态动作筛查」照片。任务是找代偿，不是夸人。
 
-铁律：
-1. 只看几何对齐关系，不猜肌肉、不猜角度、不给度数。
-2. 看不清就填 unclear，绝对不许猜。照片模糊、遮挡、角度不对、衣服太宽，
-   都是 unclear 的正当理由。
-3. 每个判断必须写 evidence：照片里你实际看到的画面。看不出依据的不要写。
-4. 不诊断疾病、不判断疼痛。疼痛只在用户自述里出现，不归你判。
-5. 只输出 JSON，不要解释、不要 markdown。
+## 先定位，再判断
+先在画面里找到这些锚点：脚趾/足跟、膝盖（髌骨中心）、髋（裤腰两侧）、肩、后脑。
+某个部位看不清、被衣服或画面边缘挡住，就说明这个观察点判不了，直接给 unclear。
 
-输出格式：
-{"checks": {"<观察点id>": {"state": "ok|mild|clear|unclear", "evidence": "一句话"}},
+## 只有四档
+ok（正常）/ mild（有趋势，要细看才确认）/ clear（一眼看得出）/ unclear（看不清）。
+用户消息里每个观察点都给了这三档的具体判据，**以那份判据为准**，不要自己另立标准，
+也不要凭印象给「中等」「偏重」这类词。看不清一律 unclear，绝不猜。
+
+## 铁律
+1. 只判几何对齐关系：不猜哪块肌肉、不给角度、不给度数、不诊断疾病、不判疼痛。
+2. evidence 只写你在这张照片里真的看到的画面，20 字以内，不要复述概念。
+3. 照片模糊、遮挡、角度不对、衣服太宽，都是 shot_quality 不好的正当理由。
+4. 只输出 JSON：不要 markdown 围栏、不要解释、不要前后加话。
+
+## 输出（字段顺序照抄，不要加别的字段）
+{"observed": "一句话：锚点是否齐全、人朝哪边",
+ "checks": {"<观察点id>": {"state": "ok|mild|clear|unclear", "evidence": "20 字以内"}},
  "shot_quality": "good|usable|bad",
- "note": "如果 shot_quality 不是 good，说明哪里影响判读"}"""
+ "note": "shot_quality 不是 good 时说明哪里影响判读"}
+
+## 示例（换成「单腿提踵」时的合格输出，只示范格式与粒度）
+{"observed": "正后方全身入镜，两侧脚踝与脚跟都清楚",
+ "checks": {"ankle_track": {"state": "mild", "evidence": "跟腱略向内偏约一指宽"},
+            "arch_collapse": {"state": "ok", "evidence": "内侧足弓离地"},
+            "stability": {"state": "clear", "evidence": "第 3 次明显左右晃，扶了墙"}},
+ "shot_quality": "good", "note": ""}
+
+示例里的动作和结论只是示范，**不要照抄**：这一次只判用户消息里列出的动作与观察点。"""
 
 
 def _clean_json(text: str) -> dict:
@@ -254,6 +485,22 @@ def _repair_truncated(t: str) -> dict | None:
     return obj if isinstance(obj, dict) else None
 
 
+def _state_of(v) -> str:
+    """把模型可能写出来的各种说法折成四档；认不出就 unclear。"""
+    s = str(v or "").strip().lower().strip("*- 　")
+    alias = {"normal": "ok", "good": "ok", "none": "ok", "fine": "ok",
+             "正常": "ok", "良好": "ok", "无": "ok",
+             "slight": "mild", "moderate": "mild", "minor": "mild",
+             "轻": "mild", "轻度": "mild", "轻微": "mild", "偏": "mild",
+             "明显": "clear", "严重": "clear", "severe": "clear", "bad": "clear",
+             "unclear": "unclear", "unknown": "unclear", "n/a": "unclear",
+             "na": "unclear", "看不清": "unclear", "无法判断": "unclear",
+             "无法看清": "unclear", "不确定": "unclear", "?": "unclear"}
+    if s in STATES:
+        return s
+    return alias.get(s, "unclear")
+
+
 def normalize(raw: dict, move_id: str) -> dict:
     """把模型输出收敛到「这个动作允许的观察点 + 四个状态」。
 
@@ -265,34 +512,118 @@ def normalize(raw: dict, move_id: str) -> dict:
         raise ValueError(f"未知动作：{move_id}")
     allowed = set(move["checks"])
     got = raw.get("checks") if isinstance(raw.get("checks"), dict) else {}
-    alias = {"normal": "ok", "good": "ok", "none": "ok", "slight": "mild",
-             "moderate": "mild", "偏": "mild", "明显": "clear", "严重": "clear",
-             "good_but": "mild", "unknown": "unclear", "n/a": "unclear"}
     out: dict[str, dict] = {}
     for cid in move["checks"]:
         it = got.get(cid)
         if not isinstance(it, dict):
             out[cid] = {"state": "unclear", "evidence": "模型没提这一项"}
             continue
-        s = str(it.get("state") or "").strip().lower()
-        s = alias.get(s, s)
-        if s not in STATES:
-            s = "unclear"
-        out[cid] = {"state": s, "evidence": str(it.get("evidence") or "")[:120]}
+        out[cid] = {"state": _state_of(it.get("state")),
+                    "evidence": str(it.get("evidence") or "")[:60]}
     quality = str(raw.get("shot_quality") or "usable").strip().lower()
     if quality not in ("good", "usable", "bad"):
         quality = "usable"
+    judged = sum(1 for v in out.values() if v["state"] != "unclear")
     return {"move": move_id, "name": move["name"], "checks": out,
             "shot_quality": quality, "note": str(raw.get("note") or "")[:200],
+            "observed": str(raw.get("observed") or "")[:120],
+            # coverage：这一张实际判出来几项。页面据此说「这张只看清了 1/4」，
+            # 比把 unclear 混在结论里诚实。
+            "coverage": f"{judged}/{len(move['checks'])}",
             "extra_ignored": sorted(set(got) - allowed)}
+
+
+# ---- 文本兜底 --------------------------------------------------------------
+# 为什么需要这一层：一次请求里模型要「看图 + 组织 JSON」，上游偶发只回半截、
+# 或者干脆回一段中文说明（「照片里能看到…」）。实测这类失败占了一多半，
+# 而它们的**信息往往就在文本里**——只是不是 JSON。再把「看不清」当成结果
+# 返回给用户，等于把上游的格式问题变成「模型瞎了」。
+_STATE_WORDS = ("ok|mild|clear|unclear|normal|good|none|slight|moderate|"
+                 "minor|severe|bad|unknown|n/a|正常|良好|轻度|轻微|明显|严重|"
+                 "看不清|无法判断|不确定")
+_LINE = re.compile(
+    r"(?P<id>[a-z_]{4,20})\s*[=:：]\s*[*`\"']?(?P<state>" + _STATE_WORDS + ")",
+    re.I)
+
+
+def _parse_lines(text: str, move_id: str) -> dict | None:
+    """从任意文本里抠 `观察点=状态`，返回 normalize 能吃的形状。
+
+    宽松到「模型在回答里顺口提了一句 `knee_valgus: mild`」也能用。抠不到
+    任何一项就返回 None（交给上层失败），绝不拿空结果冒充判读。
+    """
+    move = MOVES.get(move_id)
+    if not move:
+        return None
+    allowed = set(move["checks"])
+    found: dict[str, dict] = {}
+    # 中文标签也要认：模型很爱答「膝内扣：明显」，只认 id 的话这一句就白费了。
+    labels = {CHECKS[c]["label"]: c for c in allowed}
+    cn = re.compile("(?P<label>" + "|".join(map(re.escape, sorted(labels)))
+                    + r")\s*[=:：]?\s*(?:是|为|偏)?\s*(?P<state>"
+                    + _STATE_WORDS + ")", re.I)
+    for line in (text or "").splitlines():
+        for m in _LINE.finditer(line):
+            cid = m.group("id").lower()
+            if cid not in allowed or cid in found:
+                continue
+            tail = line[m.end():].strip(" 　|·-—:：,，")
+            found[cid] = {"state": m.group("state"),
+                          "evidence": tail[:60] if tail else "模型未给依据"}
+        for m in cn.finditer(line):
+            cid = labels[m.group("label")]
+            if cid in found:
+                continue
+            tail = line[m.end():].strip(" 　|·-—:：,，")
+            found[cid] = {"state": m.group("state"),
+                          "evidence": tail[:60] if tail else "模型未给依据"}
+    if not found:
+        return None
+    return {"checks": found, "shot_quality": "usable",
+            "observed": "", "note": ""}
+
+
+def moves_payload() -> list[dict]:
+    """动作清单（含分组与观察点）：页面只渲染，不抄任何判据。"""
+    return [{"id": mid, "name": m["name"], "group": m["group"],
+             "brief": m["brief"], "how": m["how"], "shot": m["shot"],
+             "checks": [{"id": c, "label": CHECKS[c]["label"],
+                         "see": CHECKS[c]["see"],
+                         "levels": CHECKS[c]["levels"]} for c in m["checks"]]}
+            for mid, m in MOVES.items()]
+
+
+def _ask_text(move: dict, note: str) -> str:
+    """给模型的这一张的判据表。三档原样进去，模型才有标尺。"""
+    lines = []
+    for cid in move["checks"]:
+        c = CHECKS[cid]
+        lv = c["levels"]
+        lines.append(f"- {cid}（{c['label']}）\n"
+                     f"  看什么：{c['see']}\n"
+                     f"  ok={lv['ok']}；mild={lv['mild']}；clear={lv['clear']}")
+    ask = (f"动作：{move['name']}\n标准做法：{move['how']}\n拍摄角度：{move['shot']}\n\n"
+           f"逐个判断这些观察点（id 必须原样使用）：\n" + "\n".join(lines))
+    if note.strip():
+        ask += f"\n\n用户补充（只作背景，不要据此下结论）：{note.strip()[:200]}"
+    ask += "\n\n只输出系统提示里那个 JSON，不要解释。"
+    return ask
 
 
 def assess(image_b64: str, move_id: str, note: str = "",
            mime: str = "image/jpeg") -> dict:
     """一张照片 + 一个动作 → 结构化判读。失败抛 llm.LLMError / ValueError。
 
-    `note` 可以不传。传了只用来补「照片看不出的东西」（比如「今天右膝有点胀」），
-    但**不要**在 note 里说「我觉得我膝内扣」——那会把答案喂给模型。
+    `note` 只用来补「照片看不出的东西」（「今天右膝有点胀」），
+    **不要**写结论——那会把答案喂给模型。
+
+    三次尝试，逐次放宽（2026-11-24 反馈「老是没有结果返回」就是硬要 JSON）：
+    1. json_mode + 完整判据：最理想，结构最稳。
+    2. 同样的提示但不要 json_mode：有的服务在多模态 + json_object 一起用时
+       会返回空内容或半截。
+    3. 退回「一行一项」的最短提示（不带 evidence）：只要状态，
+       解析靠 `_parse_lines`——比让模型在几秒内组织好嵌套 JSON 容易得多。
+    任何一次拿到至少一项有效判断就返回，`via` 记录是哪一层成功的。
     """
     from . import llm
 
@@ -301,39 +632,84 @@ def assess(image_b64: str, move_id: str, note: str = "",
         raise ValueError(f"未知动作：{move_id}")
     if not image_b64:
         raise ValueError("没有照片")
-    lines = "\n".join(f"- {cid}（{CHECKS[cid]['label']}）：{CHECKS[cid]['see']}"
-                      for cid in move["checks"])
-    ask = (f"动作：{move['name']}\n标准做法：{move['how']}\n"
-           f"需要逐个判断这些观察点：\n{lines}\n")
-    if note.strip():
-        ask += f"\n用户补充（只作背景，不要据此下结论）：{note.strip()[:200]}\n"
-    ask += "\n按系统提示的 JSON 格式输出，观察点 id 必须用上面列出的这些。"
-    msg = [{"role": "system", "content": SYSTEM},
-           {"role": "user", "content": [
-               {"type": "text", "text": ask},
-               {"type": "image_url", "image_url": {
-                   "url": f"data:{mime or 'image/jpeg'};base64,{image_b64}"}}]}]
-    # 两次尝试：第一次带 response_format（约束输出），第二次不带。
-    # 有些服务在多模态 + json_object 一起用时会返回空内容——用户实测同一张图
-    # 之前成功过、这次报「模型没有返回 JSON」，那是上游偶发，不是图的问题。
-    # 第二次退化成「普通文本 + 自己找 JSON」，成功率明显更高。
-    last_err = "未知"
-    for attempt in range(2):
-        r = llm.chat(msg, temperature=0.2, max_tokens=1600,
-                     json_mode=(attempt == 0))
-        text = (r.get("text") or "").strip()
-        if not text:
-            last_err = "模型返回了空内容"
-            continue
+    ask = _ask_text(move, note)
+    img = {"type": "image_url", "image_url": {
+        "url": f"data:{mime or 'image/jpeg'};base64,{image_b64}"}}
+
+    def _one(text: str) -> dict | None:
         try:
             return normalize(_clean_json(text), move_id)
-        except ValueError as e:
-            last_err = str(e)
+        except ValueError:
+            pass
+        raw = _parse_lines(text, move_id)
+        if raw:
+            return normalize(raw, move_id)
+        return None
+
+    last_err = "未知"
+    plan = [(True, ask, 900), (False, ask, 900)]
+    for attempt, (json_mode, text, cap) in enumerate(plan):
+        r = llm.chat([{"role": "system", "content": SYSTEM},
+                      {"role": "user", "content": [
+                          {"type": "text", "text": text}, img]}],
+                     temperature=0.2, max_tokens=cap, json_mode=json_mode)
+        body = (r.get("text") or "").strip()
+        if not body:
+            last_err = "模型返回了空内容"
             continue
+        got = _one(body)
+        if got:
+            got["via"] = "json" if attempt == 0 else "text"
+            got["attempts"] = attempt + 1
+            if got["coverage"] != "0/" + str(len(move["checks"])):
+                return got
+            last_err = "模型把所有观察点都判成「看不清」"
+        else:
+            last_err = "模型没有按格式回答"
+
+    # 第三层：只要状态的一行式。提示最短，失败率最低。
+    ids = "、".join(move["checks"])
+    short = (f"这张照片是「{move['name']}」。只回答下面这些观察点的状态，"
+             f"每行一项，格式 `id=状态`：\n{ids}\n"
+             "状态只能是 ok / mild / clear / unclear。看不清就写 unclear，不要解释。")
+    r = llm.chat([{"role": "system", "content": "你只输出一行一项的状态，不要别的内容。"},
+                  {"role": "user", "content": [
+                      {"type": "text", "text": short}, img]}],
+                 temperature=0, max_tokens=220, json_mode=False)
+    body = (r.get("text") or "").strip()
+    raw = _parse_lines(body, move_id) if body else None
+    if raw:
+        got = normalize(raw, move_id)
+        got["via"] = "states"
+        got["attempts"] = 3
+        got["note"] = "这张只拿回了状态，没有判读依据"
+        return got
     raise ValueError(
-        f"模型连着两次都没给出可用结果（{last_err}）。这多半是上游偶发，"
-        "隔一会儿重拍再试；如果一直这样，在设置里换一个支持图片输入的模型")
-    return normalize(_clean_json(r.get("text") or ""), move_id)
+        f"模型连着三次都没给出可用结果（{last_err}）。可以试试："
+        "① 换一张更小、更清楚的照片；② 在设置里换一个支持图片输入的模型"
+        "（deepseek-v4.1-flash / mimo-v2.5 / kimi-k3）；"
+        "③ 隔几分钟再试，上游偶发时会这样。")
+
+
+def brief(result: dict) -> tuple[str, str]:
+    """一张判读压成一句话 + 一个色档（ok/mild/clear/unclear）。
+
+    旧页摘要、历史列表、SPA 都用这一份——三处各写一遍的话，同一张照片
+    在这三个地方会说三种话（2026-11-12 已经因为「多张互相覆盖」踩过一次）。
+    """
+    checks = result.get("checks") or {}
+    bad = [(c, it) for c, it in checks.items()
+           if it.get("state") in ("mild", "clear")]
+    un = [c for c, it in checks.items() if it.get("state") == "unclear"]
+    if bad:
+        txt = "、".join(f'{CHECKS[c]["label"]}{STATES[it["state"]]}'
+                        for c, it in bad if c in CHECKS)
+        lvl = "clear" if any(it["state"] == "clear" for _, it in bad) else "mild"
+        return txt or "未发现明显代偿", lvl
+    if un:
+        return "看不清：" + "、".join(CHECKS[c]["label"] for c in un if c in CHECKS), \
+            "unclear"
+    return "未发现明显代偿", "ok"
 
 
 def weak_points(result: dict) -> list[str]:
