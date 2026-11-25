@@ -20,6 +20,7 @@
  */
 import { useEffect, useState } from "react";
 import type { TabKey } from "../components/Nav";
+import { legacyHref } from "./native";
 
 export const BASE = "/next";
 
@@ -83,7 +84,9 @@ export function metaOf(path: string): RouteMeta {
   }
   switch (path) {
     case "/plan":
-      return { tab: "plan", title: "本周计划", parent: { href: BASE, label: "今日" } };
+      // 今日页已放弃（2.1.10）：返回回旧首页，别把人送回新版今日。
+      return { tab: "plan", title: "本周计划",
+               parent: { href: legacyHref("today", "/app"), label: "今日" } };
     case "/history":
       return { tab: "history", title: "历史" };
     case "/group":

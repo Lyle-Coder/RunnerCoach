@@ -23,7 +23,7 @@ type Tab = {
 };
 
 const TABS: Tab[] = [
-  { key: "today", label: "今日", href: "/next", icon: "ic-today", legacy: "today" },
+  { key: "today", label: "今日", href: "/app", icon: "ic-today", legacy: "today" },
   { key: "coach", label: "教练", href: "/app/ai", icon: "ic-coach", legacy: "coach" },
   { key: "group", label: "小组", href: "/next/group", icon: "ic-group", legacy: "group" },
   { key: "history", label: "历史", href: "/next/history", icon: "ic-history", legacy: "history" },
