@@ -2802,6 +2802,22 @@ a {
 .tmap .note {
   margin: 6px 0 0;
 }
+/* 图上标记可点：透明热区 32px，手指按得中；按下时给一点反馈 */
+.tpin.tap {
+  cursor: pointer;
+}
+.tpin.tap .thit {
+  fill: transparent;
+}
+.tpin.tap:active circle:not(.thit) {
+  opacity: 0.6;
+}
+.tpin.tap:focus-visible {
+  outline: none;
+}
+.tpin.tap:focus-visible .thit {
+  fill: rgba(96, 165, 250, 0.18);
+}
 
 /* 海拔剖面：宽度吃满，高度固定 100，纵向就该压扁——剖面看的是形状 */
 .tprof {

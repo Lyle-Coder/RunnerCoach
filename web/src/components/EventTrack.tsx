@@ -71,8 +71,27 @@ function TrackMapView({ map }: { map: TrackMap }) {
           const dx = p.kind === "stay" ? 0 : up ? -4 : 4;
           const x = Math.max(24, Math.min(map.w - 24, p.x + dx));
           const y = Math.max(13, Math.min(map.h - 4, p.y + (up ? -6 : 13)));
+          const open = p.view_act || p.view_url;
           return (
-            <g className={`tpin ${p.kind}`} key={`${p.kind}-${p.x}-${p.y}`}>
+            <g
+              className={`tpin ${p.kind}${open ? " tap" : ""}`}
+              key={`${p.kind}-${p.x}-${p.y}`}
+              role={open ? "button" : undefined}
+              tabIndex={open ? 0 : undefined}
+              aria-label={open ? `看${p.label}的位置` : undefined}
+              onClick={open ? () => openPin(p, false) : undefined}
+              onKeyDown={
+                open
+                  ? (e) => {
+                      if (e.key === "Enter" || e.key === " ") openPin(p, false);
+                    }
+                  : undefined
+              }
+            >
+              {/* 透明热区：点本身只有 4px 半径，手指按不中 */}
+              {open ? (
+                <circle className="thit" cx={p.x} cy={p.y} r={16} />
+              ) : null}
               <circle cx={p.x} cy={p.y} r={p.kind === "stay" ? 3.4 : 4.4} />
               <text x={x} y={y} textAnchor={side}>
                 {p.label}
@@ -96,17 +115,24 @@ function TrackMapView({ map }: { map: TrackMap }) {
   );
 }
 
-/** 到起点 / 终点 / 住宿的一键导航。
+/** 打开一个点：`nav=true` 是导航（规划路线），`false` 是只看位置。
  *
- * App 里发原生 Intent（`amapNav:…`）直接拉起高德；浏览器没有这个桥，
- * 退回网页 URI。两者都由 `amap.py` 算好并转了 GCJ——页面不碰坐标系。
+ * App 里发原生 Intent（`amapNav:` / `amapView:`）直接拉起高德；浏览器没有
+ * 这个桥，退回网页 URI。两者都由 `amap.py` 算好并转了 GCJ——页面不碰坐标系。
  */
+function openPin(p: TrackPin, nav: boolean): void {
+  const act = nav ? p.nav_act : p.view_act;
+  const url = nav ? p.nav_url : p.view_url;
+  if (isNative() && act && gcAction(act)) return;
+  if (url) window.open(url, "_blank");
+}
+
+/** 到起点 / 终点 / 住宿的一键导航。 */
 function NavRow({ pins }: { pins: TrackPin[] }) {
   const usable = pins.filter((p) => p.nav_url || p.nav_act);
   if (!usable.length) return null;
   function go(p: TrackPin) {
-    if (isNative() && p.nav_act && gcAction(p.nav_act)) return;
-    if (p.nav_url) window.open(p.nav_url, "_blank");
+    openPin(p, true);
   }
   return (
     <div className="tnav">
