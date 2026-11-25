@@ -2439,6 +2439,10 @@ class _Handler(SimpleHTTPRequestHandler):
             if path == "/api/v1/ai/weight":
                 # 体重页的即时部分：折线与数字。读本地库，不联网。
                 return self._json(N.ai_weight_local(_int(one("days"), 60)))
+            if path == "/api/v1/ai/config":
+                # 模型服务设置（key 只回显前 4 位）。关掉 AI 也要能读，
+                # 否则设置页打不开、开关点不回来。
+                return self._json(N.ai_config())
             if path == "/api/v1/ai/chat":
                 # 对话历史：服务端存着，切页面回来还接得上。读文件，不联网。
                 return self._json(N.ai_chat_history(_int(one("offset")),

@@ -40,8 +40,9 @@ export function AiError(props: {
             type="button"
             className="btn sm primary"
             onClick={() => {
-              // App 里走原生设置页；浏览器里退回旧页的设置抽屉
-              if (!gcAction("aiSettings")) window.location.href = "/ai#settings";
+              // 先进新版的模型服务设置页（两边都能用）；它里面再给一条
+              // 「在旧版设置里管理」给平台额度/充值那些还没搬的东西
+              if (!gcAction("aiSettings")) window.location.href = "/next/ai/settings";
             }}
           >
             去设置

@@ -105,6 +105,9 @@ export function metaOf(path: string): RouteMeta {
       return { tab: "coach", title: "体态评估", parent: { href: `${BASE}/ai`, label: "教练" } };
     case "/ai/weight":
       return { tab: "coach", title: "体重", parent: { href: `${BASE}/ai`, label: "教练" } };
+    case "/ai/settings":
+      // 模型服务：从教练页进，返回回教练
+      return { tab: "coach", title: "模型服务", parent: { href: `${BASE}/ai`, label: "教练" } };
     case "/ai/chat":
       // 对话是教练下面的二级页：一页一件事（消息流 + 输入框要吃满一屏）
       return { tab: "coach", title: "对话", parent: { href: `${BASE}/ai`, label: "教练" } };
