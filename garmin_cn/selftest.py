@@ -6052,8 +6052,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.4 → 176，首屏按旧首页版式重排）。
-    assert 'versionCode = 176' in (
+    # 每次发版要同步改这里（本次 2.1.5 → 177，首屏逐块对齐旧首页）。
+    assert 'versionCode = 177' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
 
     # 1.3.0 回归：REQ_ATTACH 与 REQ_CP_IMG 都写成 1006。
