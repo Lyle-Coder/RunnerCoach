@@ -11,6 +11,7 @@ import { Files } from "./pages/Files";
 import { Privacy } from "./pages/Privacy";
 import { Training } from "./pages/Training";
 import { Ai } from "./pages/Ai";
+import { AiSettings } from "./pages/AiSettings";
 import { Chat } from "./pages/Chat";
 import { Weight } from "./pages/Weight";
 import { Posture } from "./pages/Posture";
@@ -63,6 +64,7 @@ export function App() {
   else if (path === "/privacy") page = <Privacy />;
   else if (path === "/training") page = <Training />;
   else if (path === "/ai") page = <Ai />;
+  else if (path === "/ai/settings") page = <AiSettings />;
   else if (path === "/ai/chat") page = <Chat />;
   else if (path === "/ai/weight") page = <Weight />;
   else if (path === "/posture") page = <Posture />;

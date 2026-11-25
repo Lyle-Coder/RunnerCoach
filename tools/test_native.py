@@ -1292,6 +1292,20 @@ def main() -> int:
     check("组号不是数字时回 400",
           st == 400 and "组号" in str(jbad.get("error")), str(jbad)[:120])
 
+    print("\n28. 教练：模型设置接口（只读）")
+    st, jc, _, _ = req("GET", "/api/v1/ai/config")
+    check("模型配置能读（key 只回显前 4 位）",
+          st == 200 and jc.get("ok") is True
+          and isinstance(jc.get("providers"), list) and jc.get("providers")
+          and "api_key" not in jc, str(jc)[:160])
+    check("配置页要的字段都在",
+          all(k in jc for k in ("mode", "provider", "model", "has_key",
+                                "ai_enabled", "configured", "temperature",
+                                "platform_quota")), str(sorted(jc))[:200])
+    check("密钥只给提示不给明文",
+          (not jc.get("has_key")) or ("…" in str(jc.get("api_key_hint"))),
+          str(jc.get("api_key_hint"))[:60])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

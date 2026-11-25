@@ -358,12 +358,7 @@ export function Ai() {
             </a>
           ))}
         </div>
-        <button
-          type="button"
-          className="mrow"
-          style={{ marginTop: 6 }}
-          onClick={() => gcAction("aiSettings")}
-        >
+        <a className="mrow" style={{ marginTop: 6 }} href="/next/ai/settings">
           <b>模型设置</b>
           <span className="msub">
             {home
@@ -371,7 +366,7 @@ export function Ai() {
               : "读不到配置"}
           </span>
           <i className="chev">›</i>
-        </button>
+        </a>
         <p className="note">赛事的地图、资料、GPX 仍在旧版页面，其余已搬。</p>
       </section>
 

@@ -220,3 +220,77 @@ export async function loadWeightReview(days = 60, force = false): Promise<Weight
   );
   return r.data;
 }
+
+/* ---------------------------------------------------------------- 模型服务设置 */
+
+export interface AiProvider {
+  id: string;
+  label: string;
+  base_url: string;
+  model: string;
+  key_url: string;
+  note: string;
+  session?: boolean;
+}
+
+export interface AiConfig {
+  ok: boolean;
+  mode: "own" | "platform";
+  provider: string;
+  provider_label: string;
+  base_url: string;
+  base_url_custom: boolean;
+  auth_style: string;
+  auth_effective?: string;
+  session_on?: boolean;
+  model: string;
+  model_custom: boolean;
+  api_key_hint: string;
+  has_key: boolean;
+  platform_base: string;
+  platform_auto: boolean;
+  platform_source?: string;
+  platform_hint: string;
+  platform_quota: boolean;
+  has_platform_token: boolean;
+  temperature: number;
+  auto_advice: boolean;
+  configured: boolean;
+  ai_enabled: boolean;
+  providers: AiProvider[];
+  msg?: string;
+}
+
+export function fetchAiConfig(): Promise<AiConfig> {
+  return getJSON("/api/v1/ai/config");
+}
+
+/** 保存设置。只传改过的字段：`api_key` 不传＝保持原密钥不动。 */
+export async function saveAiConfig(
+  patch: Record<string, unknown>,
+): Promise<AiConfig> {
+  try {
+    return await postJSON<AiConfig>("/api/v1/ai/config", patch, 20_000);
+  } catch (e) {
+    // 服务端会把 aiapi 的原话当 error 返回，这里原样抛给页面显示
+    throw e;
+  }
+}
+
+export interface AiTest {
+  ok: boolean;
+  reply?: string;
+  model?: string;
+  elapsed?: number;
+  error?: string;
+  kind?: string;
+}
+
+/** 连通性测试：发一句最短的问候。失败不抛，页面要能显示原因。 */
+export async function testAi(): Promise<AiTest> {
+  try {
+    return await postJSON<AiTest>("/api/v1/ai/test", {}, 60_000);
+  } catch (e) {
+    return { ok: false, error: (e as Error)?.message || "连不上" };
+  }
+}

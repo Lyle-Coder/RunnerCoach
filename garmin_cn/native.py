@@ -310,6 +310,16 @@ def ai_chat_clear() -> dict:
     return aiapi.dispatch("chat_clear", {})
 
 
+def ai_config() -> dict:
+    """模型服务设置的当前值（key 只回显前 4 位）。
+
+    读取不走闸门：AI 关着的时候也要能打开设置页把它开回来。
+    """
+    from . import aiapi
+
+    return aiapi.dispatch("config.get", {})
+
+
 def ai_action(action: str, payload: dict) -> dict:
     """会花钱/联网的那几个：今日建议、训练解读。"""
     from . import aiapi
@@ -326,6 +336,13 @@ def ai_action(action: str, payload: dict) -> dict:
         j = aiapi.dispatch("daily", {"force": bool(body.get("force"))})
     elif action == "activity":
         j = aiapi.dispatch("activity", {"id": str(body.get("id") or "")})
+    elif action == "config":
+        # 模型服务设置：可写字段的校验与「切供应商要清掉手填地址」都在
+        # `aiapi` 的 config.set 里，页面只负责收集。
+        j = aiapi.dispatch("config.set", body)
+    elif action == "test":
+        # 连通性测试：发一句最短的问候，把耗时与模型名带回来
+        j = aiapi.dispatch("test", {})
     else:
         return {"ok": False, "error": f"不支持的操作：{action}"}
     # 两层返回（和训练导入同一个理由）：`aiapi` 的 ok:false 里带着 kind（off /
