@@ -35,6 +35,34 @@ python tools/page_golden.py --check   # 改动后比对
 `tools/fixtures/pagehome`（只有 schema + 30 天假日汇总，无个人数据），
 所以任何机器上跑结果都一样。
 
+**纯重构要过更严的一关：整页逐字节。**
+
+```
+python tools/page_golden.py --full --save    # 动代码之前
+python tools/page_golden.py --full --check   # 动完，一字不差才过
+```
+
+结构快照对文字数字不敏感，所以「抽数据包时把某个格式化写错」它抓不到；
+`--full` 抓得到（1 个字符的差异都会报出偏移和上下文）。整页基线在
+`tools/fixtures/page_full/`，唯一归一化的是「延伸阅读」那张卡（内部有
+`random.shuffle`，是产品行为）。
+
+### 0.2 逐页抽数据包（进行中）
+
+口径：**取数在 `*_model()`，排版在模板里，模板不出现 `Store` / `A.` / `M.`**。
+这样换前端只是换模板，改版式也不会顺手改算法。`todayapi` 是这条路的第一块。
+
+| 页面 | 数据包 | 状态 |
+|---|---|---|
+| 今日 `/` | `ui.home_model()` → `ui._home_html(m)` | 完成（两份数据逐字节一致） |
+| 计划 `/plan` | `ui.plan_model()` → `ui.plan_page(m)` | 完成（同上） |
+| 我的 `/me` | — | 待做 |
+| 历史 `/history` | — | 待做（`history.py`） |
+
+selftest 里有断言：`_home_html` 体内出现 `Store(` / `M.derive` / `A.plan` /
+`A.status` 就直接红——防止口径又漏回排版层。
+
+
 
 真机试 2.1.0/2.1.1 的结论：**新版还不能当默认**——「很多功能都消失了、排版乱、
 返回基本没用」。2.1.2 把默认入口退回旧页面（五个 tab 指 `/`、`/ai`、`/groups`、

@@ -28,6 +28,7 @@ import re
 import secrets
 import socket
 import sys
+import threading
 import time
 from functools import partial
 from http.cookies import SimpleCookie
@@ -2732,6 +2733,7 @@ class _Handler(SimpleHTTPRequestHandler):
 # 又不会每次切 tab 都把 30 天指标重算一遍。
 _HOME_CACHE: dict = {"key": None, "html": "", "at": 0.0}
 _RENDER_CACHE: dict[str, tuple] = {}
+_HOME_LOCK = threading.Lock()
 _HOME_TTL = 120.0
 _HOME_FILES = ("data/garmin.db", "data/sync.db", "data/plan.json",
                "data/plan_overrides.json", "data/coach_notes.json",
@@ -2784,8 +2786,16 @@ def home_html() -> str:
     if (_HOME_CACHE["html"] and _HOME_CACHE["key"] == stamp
             and now - _HOME_CACHE["at"] < _HOME_TTL):
         return _HOME_CACHE["html"]
-    html = ui.home_page()
-    _HOME_CACHE.update(key=stamp, html=html, at=now)
+    # 服务启动时会有一个线程预热这张页（见 run_server）。两个调用方同时
+    # 渲染就是白算两遍 30 天指标，所以未命中时排队，进门后再查一次缓存。
+    with _HOME_LOCK:
+        stamp = _home_stamp(A.HOME)
+        now = time.time()
+        if (_HOME_CACHE["html"] and _HOME_CACHE["key"] == stamp
+                and now - _HOME_CACHE["at"] < _HOME_TTL):
+            return _HOME_CACHE["html"]
+        html = ui.home_page()
+        _HOME_CACHE.update(key=stamp, html=html, at=now)
     return html
 
 
@@ -2814,6 +2824,18 @@ def run_server(root: Path, lan: bool = False, port: int = 8765,
         return 3
     srv.token = token or ""  # type: ignore[attr-defined]
     srv.daemon_threads = True
+
+    # 首屏预热：从 loadUrl 到浏览器真的发出 `/` 请求，中间还要建进程、初始化
+    # 网络栈（真机上这是几百毫秒）。这段时间用来把首页算出来，请求到达时直接
+    # 读缓存——桌面 curl 看不出差别，但 Chaquopy 里编译 3000 行 ui.py 加算 30
+    # 天指标是秒级的，重叠掉就是首屏少等一秒。失败一律吞掉，不影响服务。
+    def _warm() -> None:
+        try:
+            home_html()
+        except Exception:      # noqa: BLE001 - 预热失败只是没省下时间
+            pass
+
+    threading.Thread(target=_warm, name="rc-home-warm", daemon=True).start()
 
     # 素材（远征字体 / 结局插画）后台补。放在服务起来之后：先让首屏能开，
     # 再慢慢下那 1.7 MB。失败也不影响任何页面（有兜底）。

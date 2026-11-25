@@ -4346,6 +4346,19 @@ def start_server(port: int = 0) -> dict:
     srv.daemon_threads = True
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
+    # 首屏预热：从 loadUrl 到浏览器真的发出 `/` 请求，中间还要建 WebView 进程、
+    # 初始化网络栈（真机上几百毫秒）。这段时间把首页算出来，请求到达时直接读
+    # 缓存——Chaquopy 里 import 一遍 ui.py 加算 30 天指标是秒级的，重叠掉就是
+    # 首屏少等一秒。失败一律吞掉：预热只是没省下时间，不影响服务。
+    def _warm() -> None:
+        try:
+            from .serve import home_html
+
+            home_html()
+        except Exception:      # noqa: BLE001
+            pass
+
+    threading.Thread(target=_warm, name="rc-home-warm", daemon=True).start()
     # 赛事数据每天抓一次（后台线程，失败静默）。放在这里而不是首页渲染里：
     # 服务起来就说明用户在用，晚 6 秒抓不会和首屏抢带宽。
     try:

@@ -6066,6 +6066,12 @@ def run() -> int:
     # 体态示意图必须按**动作**取图：按 group 取会让同组 7 个动作长一样
     _po = (ROOT / "web/src/pages/Posture.tsx").read_text(encoding="utf-8")
     assert "<PostureArt move={m.id}" in _po, "体态示意图又按分组取了（同组会一模一样）"
+    # 今日页的取数只能在 home_model：模板里出现 Store/A.plan/derive，就是口径
+    # 又漏回了排版层——那正是「改版式顺手改算法」这类 bug 的入口。
+    _ui = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    _tpl = _ui[_ui.index("def _home_html("):_ui.index("def _verdict(")]
+    for _bad in ("Store(", "M.derive", "A.plan", "A.status"):
+        assert _bad not in _tpl, "今日页模板里出现取数：" + _bad
 
     # 1.3.0 回归：REQ_ATTACH 与 REQ_CP_IMG 都写成 1006。
     # onActivityResult 里 REQ_CP_IMG 分支在前，「传附件」选完文件会直接
