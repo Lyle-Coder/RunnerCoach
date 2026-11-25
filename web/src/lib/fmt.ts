@@ -30,6 +30,16 @@ export function pace(sec: number | null | undefined): string {
   return `${Math.floor(s / 60)}'${String(s % 60).padStart(2, "0")}"`;
 }
 
+/** 课名清洗：去掉「W2 周二」这种内部周标签（手表把课名写进活动名时会带上）。
+ *  规则和 `garmin_cn/ui.py::_plan_name` 一致——同一个名字在两套界面里不能一遍
+ *  干净一遍露开发口径。 */
+export function cleanName(name: string | null | undefined): string {
+  const t = String(name || "").trim();
+  if (!t) return "训练";
+  const out = t.replace(/W\d+\s*周[一二三四五六日]\s*/g, "").replace(/^[-·—\s]+|[-·—\s]+$/g, "");
+  return out || "训练";
+}
+
 /** 本地日历今天（YYYY-MM-DD）。不用 toISOString：那是 UTC，东八区早上 8 点前会差一天。 */
 export function todayISO(): string {
   const d = new Date();

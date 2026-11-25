@@ -238,8 +238,12 @@ def main() -> int:
         check("登录后 200", st == 200 and js.get("ok") is True, f"{st} {txt[:160]}")
         for _k in ("date", "data_date", "stale_days", "readiness", "load",
                    "sleep", "body", "vitals", "plan", "advice", "flags",
-                   "recent", "meta"):
+                   "recent", "week_act", "meta"):
             check(f"接口有 {_k}", _k in js, txt[:160])
+        # 首屏那排柱子靠它：dates 和 km 必须一一对齐，否则柱子会串位
+        check("week_act 对齐",
+              len(js["week_act"]["dates"]) == len(js["week_act"]["km"]),
+              str(js.get("week_act"))[:120])
         check("数字是 JSON 数字或 null",
               js["readiness"]["score"] is None
               or isinstance(js["readiness"]["score"], int), str(js["readiness"]))

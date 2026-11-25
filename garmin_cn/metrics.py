@@ -350,8 +350,9 @@ def flags(res: dict) -> list[dict]:
     try:
         from . import event as _ev
         _e = _ev.load_event()
-        _days = (dt.date.fromisoformat(_e["date"])
-                 - dt.date.fromisoformat(res["date"])).days
+        # 「距起跑还有几天」是**现在**的事，不能拿数据日期算：数据停在前几天
+        # 时会出现「赛事提醒：就是今天」和「强制装备：距起跑 3 天」同屏打架。
+        _days = (dt.date.fromisoformat(_e["date"]) - dt.date.today()).days
         _lead = int(_e.get("gear_due_days", 7))
         if 0 <= _days <= _lead:
             _g = _ev.gear_progress(_e["slug"])
@@ -359,10 +360,11 @@ def flags(res: dict) -> list[dict]:
                 _miss = "、".join(_g["missing"][:4])
                 if len(_g["missing"]) > 4:
                     _miss += " 等 %d 项" % len(_g["missing"])
+                _when = "今天起跑" if _days <= 0 else "距起跑 %d 天" % _days
                 out.insert(0, {
                     "level": "alert" if _days <= 3 else "warn",
-                    "text": '强制装备 %d/%d，距起跑 %d 天，还差：%s'
-                            % (_g["done"], _g["total"], _days, _miss),
+                    "text": '强制装备 %d/%d，%s，还差：%s'
+                            % (_g["done"], _g["total"], _when, _miss),
                 })
     except Exception:
         pass

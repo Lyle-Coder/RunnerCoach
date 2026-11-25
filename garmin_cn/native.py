@@ -53,7 +53,7 @@ def today(date: str | None = None) -> dict:
     try:
         day = _last_day(store, want or today_s)
         try:
-            plan = A.plan(False) or {}
+            plan = A.plan(False, fetch_missing=False) or {}
         except Exception:      # noqa: BLE001 - 计划坏了不该让整页空着
             plan = {}
         dto = T.build(store, day, today=today_s if not want else day, plan=plan)
@@ -1669,7 +1669,7 @@ def plan_check(date: str, items=None, rest: bool = False, note: str = "") -> dic
 def _plan() -> dict:
     A, _, _ = _deps()
     try:
-        return A.plan(False) or {}
+        return A.plan(False, fetch_missing=False) or {}
     except Exception:      # noqa: BLE001 - 计划坏了不该让同步整体失败
         return {}
 

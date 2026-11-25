@@ -14,6 +14,7 @@
  * 程序替人做决定等于悄悄丢一半。冲突少而可见，比多而无声好。
  */
 import { getJSON, postJSON } from "../api/client";
+import { fetchToday } from "../api/today";
 import type { TodayData } from "../api/types";
 import {
   clearPlan,
@@ -213,7 +214,9 @@ export async function applyPull(p: SyncPull): Promise<void> {
 }
 
 async function refreshToday(): Promise<void> {
-  const data = await getJSON<TodayData>("/api/v1/today");
+  // 走 `api/today` 那份 45 秒缓存：首屏自己也会请求一次，两边共用同一个
+  // in-flight，别让手机把同一套指标算两遍（本机服务真的会算两遍）。
+  const data: TodayData = await fetchToday();
   await putToday({ date: data.date, savedAt: Date.now(), data });
   emit({ dataRev: state.dataRev + 1 });
 }

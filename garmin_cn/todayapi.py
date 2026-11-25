@@ -134,6 +134,20 @@ def _int(v):
     return None if n is None else int(n)
 
 
+def _total_days(store) -> int | None:
+    """库里一共攒了多少天记录（旧首页那颗「300 天数据」胶囊）。
+
+    `stats_days` 只说明「这次算指标用了近 30 天」，不是用户的积累量；两个数
+    并排会被读成「我的数据只剩 30 天了」。拿不到就返回 None，页面少显示一颗。
+    """
+    try:
+        row = store.conn.execute(
+            "SELECT COUNT(DISTINCT date) FROM daily").fetchone()
+        return int(row[0]) if row and row[0] is not None else None
+    except Exception:      # noqa: BLE001 - 老库没有 daily 表也不该让整页失败
+        return None
+
+
 def _text(v, limit: int = 0) -> str:
     s = str(v or "").strip()
     return s[:limit] if limit else s
@@ -243,7 +257,33 @@ def build(store, day: str, today: str | None = None,
             "dur_s": _int(a.get("duration_s")),
             "pace_s": _int(a.get("pace_s_km")),
             "hr": _int(a.get("avg_hr")),
+            # 旧首页每条活动右边写着「负荷 76」。列表里没有这个数，用户就得
+            # 点进活动才知道今天练得重不重——那就不是首屏了。
+            "load": _int(a.get("load") or a.get("training_load")),
         })
+
+    # 「最近活动」的一周汇总：旧首页是一行大字（68.1 km · 最近 7 天 +
+    # 10 次 · 13h39 · 爬升 1636 m）+ 七根按天的柱。**终点是数据最后一天**，
+    # 不是今天：数据停了两天时按今天画会多出两根空柱，看着像这两天没练。
+    try:
+        _end = dt.date.fromisoformat(data_date)
+        _dates = [(_end - dt.timedelta(days=6 - i)).isoformat() for i in range(7)]
+    except (TypeError, ValueError):
+        _dates = []
+    _wacts = [a for a in (res.get("activities") or [])
+              if _dates and _dates[0] <= str(a.get("date") or "") <= _dates[-1]]
+    _by_day = {d: 0.0 for d in _dates}
+    for a in _wacts:
+        _d = str(a.get("date") or "")
+        if _d in _by_day:
+            _by_day[_d] += float(a.get("distance_m") or 0) / 1000.0
+    week_act = {
+        "dates": _dates,
+        "km": [round(_by_day[d], 2) for d in _dates],
+        "count": len(_wacts),
+        "dur_s": int(sum(float(a.get("duration_s") or 0) for a in _wacts)),
+        "ascent": int(sum(float(a.get("ascent") or 0) for a in _wacts)),
+    }
 
     nut = res.get("nutrition") or {}
     nut_dto = {"ok": bool(nut.get("ok"))}
@@ -338,6 +378,8 @@ def build(store, day: str, today: str | None = None,
                    "text": _text(f.get("text"), 60)}
                   for f in (res.get("flags") or [])][:6],
         "recent": recent,
+        "week_act": week_act,
         "nutrition": nut_dto,
-        "meta": {"stats_days": len(hist)},
+        "meta": {"stats_days": len(hist),
+                 "total_days": _total_days(store)},
     }

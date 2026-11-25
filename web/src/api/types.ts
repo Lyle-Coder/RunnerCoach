@@ -122,6 +122,18 @@ export interface RecentAct {
   dur_s: number | null;
   pace_s: number | null;
   hr: number | null;
+  /** 训练负荷（旧首页每条活动右边的「负荷 76」） */
+  load: number | null;
+}
+
+/** 最近 7 天的按天汇总。终点是 `data_date`，不是今天——数据停几天时，
+ *  按今天画会多出空柱，看起来像这几天没练。 */
+export interface WeekAct {
+  dates: string[];
+  km: number[];
+  count: number;
+  dur_s: number;
+  ascent: number;
 }
 
 export interface Nutrition {
@@ -153,6 +165,7 @@ export interface TodayData {
   advice: string[];
   flags: Flag[];
   recent: RecentAct[];
+  week_act: WeekAct;
   /** 未来 30 天里最近的 3 条赛事时间点（首屏「赛事提醒」用；老数据没有这个字段） */
   upcoming?: {
     at: string;
@@ -164,5 +177,10 @@ export interface TodayData {
     due: string;
   }[];
   nutrition: Nutrition;
-  meta: { stats_days: number; elapsed_ms?: number };
+  meta: {
+    stats_days: number;
+    /** 库里一共有多少天记录（旧首页「300 天数据」那颗胶囊） */
+    total_days?: number | null;
+    elapsed_ms?: number;
+  };
 }

@@ -110,7 +110,7 @@ def main() -> int:
         try:
             plan = {}
             try:
-                plan = A.plan(False) or {}
+                plan = A.plan(False, fetch_missing=False) or {}
             except Exception:      # noqa: BLE001 - 计划坏了不该让同步整体失败
                 plan = {}
             if kind == "sync_pull":
@@ -123,7 +123,7 @@ def main() -> int:
                 out["pull"] = SY.pull(s, Path(A.HOME),
                                       int(payload.get("cursor") or 0),
                                       int(payload.get("window") or 35),
-                                      plan=A.plan(False) or plan)
+                                      plan=A.plan(False, fetch_missing=False) or plan)
         finally:
             try:
                 s.conn.close()
@@ -147,7 +147,7 @@ def main() -> int:
         if last:
             day = last
         try:
-            plan = A.plan(False) or {}
+            plan = A.plan(False, fetch_missing=False) or {}
         except Exception:      # noqa: BLE001 - 计划坏了不该让整页空着
             plan = {}
         dto = T.build(s, day, today=today if not want else day, plan=plan)

@@ -2413,12 +2413,15 @@ def _plan_local(today: str, days: set[str], note: str = "") -> dict:
 
 
 def plan(refresh: bool = False, date: str | None = None,
-         source: str = "auto") -> dict:
+         source: str = "auto", fetch_missing: bool = True) -> dict:
     """训练安排（佳明日历优先，Garmin Coach 兜底）。
 
     默认读同步时落下的 `data/plan.json`——零请求，断网也能看。
     `refresh=True` 才联网拉一次，失败不影响已有快照。
     `source`：auto / calendar / coach，见 `plan.fetch()`。
+    `fetch_missing=False`：快照不存在时**不联网**，直接走本地课表。首屏的
+    `/api/v1/today` 必须用这个——没同步过的人一开 App 就等佳明日历，
+    网络稍差就是十几秒的白屏。
     此读取入口只处理佳明快照与本地兜底；高驰导入在 coros_workout_*。
     """
     from .plan import annotate, fetch, load
@@ -2427,6 +2430,8 @@ def plan(refresh: bool = False, date: str | None = None,
     path = HOME / "data" / "plan.json"
     days = _activity_days(today)
     data = None if refresh else load(path)
+    if not data and not fetch_missing:
+        return _plan_local(today, days, note="课表还没同步")
     if not data:
         try:
             client = _client()
