@@ -1,4 +1,8 @@
-/** 底部 5 tab：今日 / 教练 / 小组 / 历史 / 我的，五个都是 SPA 页。
+/** 底部 5 tab：今日 / 教练 / 小组 / 历史 / 我的。
+ *
+ * 2.1.6 起**在 App 里五格全部回旧页**：新版收窄成「备赛 / 计划 / 今日」
+ * 三个试验页，不再当第二个 App。底部栏因此是一条随时能退回去的路，而不是
+ * 把人困在只做了一半的界面里。浏览器版没有旧页，仍按 SPA 页走。
  *
  * `legacyHref()` 只留给还没有 SPA 版的入口（教练段控那几块、账号页从组里进来
  * 的那条老路径）：旧页面地址在「装了 App」和「在浏览器里」不一样，App 注入
@@ -15,14 +19,14 @@ type Tab = {
   label: string;
   href: string;
   icon: string;
-  legacy?: "coach" | "group" | "me";
+  legacy?: "today" | "coach" | "group" | "history" | "me";
 };
 
 const TABS: Tab[] = [
-  { key: "today", label: "今日", href: "/next", icon: "ic-today" },
+  { key: "today", label: "今日", href: "/next", icon: "ic-today", legacy: "today" },
   { key: "coach", label: "教练", href: "/app/ai", icon: "ic-coach", legacy: "coach" },
-  { key: "group", label: "小组", href: "/next/group", icon: "ic-group" },
-  { key: "history", label: "历史", href: "/next/history", icon: "ic-history" },
+  { key: "group", label: "小组", href: "/next/group", icon: "ic-group", legacy: "group" },
+  { key: "history", label: "历史", href: "/next/history", icon: "ic-history", legacy: "history" },
   { key: "me", label: "我的", href: "/app/me", icon: "ic-me", legacy: "me" },
 ];
 

@@ -89,8 +89,10 @@ def main() -> int:
     print("\n1. 内嵌 SPA")
     st, _, txt, _ = req("GET", "/next/me")
     check("/next/me 200", st == 200, str(st))
-    check("注入的运行时配置指向 /next/me",
-          '"me":"/next/me"' in txt, txt[:120])
+    check("注入的运行时配置把底部五格指回旧页",
+          all(f'"{k}":"{v}"' in txt for k, v in (
+              ("today", "/"), ("coach", "/ai"), ("group", "/groups"),
+              ("history", "/history"), ("me", "/me?legacy=1"))), txt[:200])
     check("脚本用的是 /next 前缀（否则资产全 404）",
           "/next/assets/" in txt, txt[:200])
 
@@ -124,7 +126,7 @@ def main() -> int:
           f"{st} {hdrs.get('location')}")
     st, _, txt, _ = req("GET", "/me?legacy=1")
     check("?legacy=1 还能打开旧页面（回退通道）",
-          st == 200 and "试用新版界面" in txt, str(st))
+          st == 200 and "新版备赛" in txt, str(st))
 
     print("\n3. 本地接口")
     st, js, _, _ = req("GET", "/api/v1/today")

@@ -9,7 +9,13 @@
  */
 export interface NativeRuntime {
   /** 还在旧页面上的几页 */
-  legacy?: { coach?: string; group?: string; me?: string };
+  legacy?: {
+    today?: string;
+    coach?: string;
+    group?: string;
+    history?: string;
+    me?: string;
+  };
   /** 接口前缀（本机就是 /api/v1） */
   api?: string;
 }
@@ -31,7 +37,7 @@ export function isNative(): boolean {
 
 /** 旧页面地址：App 里用宿主注入的，浏览器里用云端的。 */
 export function legacyHref(
-  key: "coach" | "group" | "me",
+  key: "today" | "coach" | "group" | "history" | "me",
   fallback: string,
 ): string {
   return nativeRuntime()?.legacy?.[key] || fallback;

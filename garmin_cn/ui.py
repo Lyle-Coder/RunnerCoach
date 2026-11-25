@@ -1735,7 +1735,7 @@ def home_page() -> str:
     # 真实今天算的：没同步的日子里两者错开一天，今天的课就被写成「明天」。
     # 恢复度/身体指标仍看最新有数据的那天，只有训练计划看日历今天。
     try:
-        pl = A.plan(False) or {}
+        pl = A.plan(False, fetch_missing=False) or {}
     except Exception:
         pl = {}
     tday = dt.date.today()
@@ -2746,8 +2746,13 @@ def me_page() -> str:
                 # 竖排行也不占 2 列网格：行数有上限（多了这页就变成长列表），
                 # 网格是成对的（单数最后一行会只挂一张卡）。
                 # 试用完从新页面底部的「我的」能回来。
-                '<div class="pager"><a class="btn" href="/next">'
-                '试用新版界面（Beta）</a></div>') +
+                # 2.1.6：新版不再是「另一个 App」，只留三个确实更好的试验页。
+                # 其余页面留在旧版，从这里进；进去后底部五格也回旧页。
+                '<div class="pager">'
+                '<a class="btn" href="/next/event">新版备赛（试验）</a>'
+                '<a class="btn" href="/next/plan">新版计划（试验）</a>'
+                '<a class="btn ghost" href="/next">新版今日（试验）</a>'
+                '</div>') +
             sec("关于", about) +
             '</div>')
     return page("ME · 我的", "数据与设置", "管理账号、数据备份和隐私", body, chips)

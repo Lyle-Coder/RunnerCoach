@@ -138,9 +138,13 @@ def _plan_days_from_form(values: dict) -> list[dict]:
 
 # 注入给内嵌 SPA 的运行时配置。`legacy` 是底部导航里还没搬进 SPA 的几页：
 # 它们只存在于 App 的本地服务（云端是 `/app/ai`、`/w`、`/app/me`）。
+# 2.1.6：新版收窄成「几个试验页」。底部导航五格全部指回旧页——这才是
+# 「不再把 SPA 当第二个 App」的落点：在任何新版页面上点 tab 都能回到
+# 有全部功能的旧界面，不会被困在只做了一半的地方。
 _SPA_RUNTIME = (
     '<script>window.RC_NATIVE={"legacy":{'
-    '"coach":"/next/ai","group":"/groups","me":"/next/me"},'
+    '"today":"/","coach":"/ai","group":"/groups","history":"/history",'
+    '"me":"/me?legacy=1"},'
     '"api":"/api/v1"};</script>'
 )
 
@@ -356,6 +360,10 @@ class _Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.close_connection = True
             return
+        if u.path == "/__ping":
+            # App 启动时先用它确认服务真的能应答，再让 WebView loadUrl。
+            # 只看 bind 成功不够：真机上偶发「先加载后 accept」，那一下就是黑屏。
+            return self._json({"ok": True})
         if u.path == "/__sync/today":
             return self._auto_sync()
         if u.path in self._AI_PAGES:

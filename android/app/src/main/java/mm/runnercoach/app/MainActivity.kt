@@ -37,6 +37,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceError
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.CheckBox
@@ -55,6 +56,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -131,6 +134,7 @@ class MainActivity : Activity() {
     private var splash: FrameLayout? = null
     private var splashStack: View? = null
     private var splashGlow: View? = null
+    private var splashText: TextView? = null
     private var splashAnim: ObjectAnimator? = null
     private var splashAt = 0L
     private var splashGone = false
@@ -275,6 +279,23 @@ class MainActivity : Activity() {
                 }
             }
             webViewClient = object : WebViewClient() {
+                // 首屏「真的画出来了」才算加载完成。onPageFinished 在 500 页
+                // 和空响应上也会来一发，用它撤开屏会出现「撤了但黑着」。
+                override fun onPageCommitVisible(v: WebView, u: String) {
+                    if (u.startsWith("http://127.0.0.1:$port/")) hideSplash()
+                }
+
+                // 本机服务连不上时 WebView 只会留一片黑（没有任何提示）。
+                // 真机上「进去是黑屏」就是这么来的：撤了开屏、页面没来。
+                override fun onReceivedError(
+                    v: WebView, req: WebResourceRequest, err: WebResourceError
+                ) {
+                    if (!req.isForMainFrame) return
+                    hideSplash()
+                    showLoadError(
+                        "错误 ${err.errorCode}：${err.description}", req.url.toString())
+                }
+
                 override fun onPageFinished(v: WebView, u: String) {
                     if (u.startsWith("http://127.0.0.1:$port/")) {
                         v.evaluateJavascript(BIND_JS, null)
@@ -352,7 +373,11 @@ class MainActivity : Activity() {
         applyChromeForOrientation()
         splashAt = SystemClock.elapsedRealtime()
         startSplashAnim()
-        sp.postDelayed({ hideSplash() }, 9000L)
+        // 开屏**不再**到点盲撤：以前 9 秒一到就撤，页面还没画完就是一片黑。
+        // 现在只有「首屏真的可见」才撤（onPageCommitVisible / onPageFinished），
+        // 6 秒没动静就换一句提示，20 秒还没动静就给一张能点重试的错误卡。
+        sp.postDelayed({ splashSlowHint() }, 6000L)
+        sp.postDelayed({ splashGiveUp() }, 20000L)
 
         // 签名校验放在 UI 挂好之后、服务启动之前：不阻塞冷启动，
         // 也不会因为弹窗盖在开屏上而看不见。
@@ -479,12 +504,13 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setShadowLayer(20f, 0f, 0f, 0x993B82F6.toInt())
         }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(24) })
-        stack.addView(TextView(this).apply {
+        splashText = TextView(this).apply {
             text = "正在准备今日数据…"
             textSize = 12.5f
             setTextColor(0xFF8FA4BF.toInt())
             letterSpacing = 0.06f
-        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        }
+        stack.addView(splashText, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         stack.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
             progressTintList = android.content.res.ColorStateList.valueOf(0xFF3B82F6.toInt())
@@ -504,6 +530,35 @@ class MainActivity : Activity() {
             repeatMode = ValueAnimator.REVERSE
             start()
         }
+    }
+
+    /** 6 秒还没出来：换一句提示，别让人以为卡死了。 */
+    private fun splashSlowHint() {
+        if (splashGone) return
+        splashText?.text = "本地服务启动较慢，再等一下…"
+    }
+
+    /** 20 秒还没出来：给一张能点重试的卡。以前这里直接撤开屏，结果是黑屏。 */
+    private fun splashGiveUp() {
+        if (splashGone) return
+        hideSplash()
+        showLoadError("本地服务 20 秒没有响应", "http://127.0.0.1:$port/")
+    }
+
+    private fun showLoadError(detail: String, url: String) {
+        val retry = "http://127.0.0.1:$port/"
+        val safe = detail.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        val html = """<!doctype html><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<body style="margin:0;background:#070B12;color:#dbe3ee;font:15px/1.7 system-ui,-apple-system,'PingFang SC',sans-serif">
+<div style="padding:56px 24px">
+<div style="font-size:17px;font-weight:600;margin-bottom:8px">这一页没打开</div>
+<p style="color:#8fa4bf;font-size:13px;margin:0 0 20px;word-break:break-all">
+本地服务返回：$safe<br>$url</p>
+<a href="$retry" style="display:inline-block;padding:10px 18px;border-radius:10px;
+background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">重试</a>
+</div></body>"""
+        web.loadUrl("data:text/html;charset=utf-8," + android.net.Uri.encode(html))
     }
 
     /** 最短展示 0.95 秒，避免首屏秒开时一闪而过；淡出后把整层摘掉。 */
@@ -732,7 +787,10 @@ class MainActivity : Activity() {
     // 2.1.2 起默认仍是旧页面：新版还在补功能（教练设置抽屉、组内上传审核、
     // 远征、活动详情），真机上「功能少了、返回不好使」，所以先退回去。
     // 新版从「我的 → 试用新版界面」进，进去之后底部换 SPA 那一套。
-    private val TAB_URLS = arrayOf("/", "/ai", "/groups", "/history", "/me")
+    // 「我的」走 `?legacy=1`：`/me` 现在 303 到 SPA 的我的页，而 2.1.6 起
+    // 旧页面才是本体——底部五格都该落在旧页上。
+    private val TAB_URLS =
+        arrayOf("/", "/ai", "/groups", "/history", "/me?legacy=1")
 
     /** 在**新版 SPA 里**按 tab 该去哪。
      *
@@ -740,8 +798,9 @@ class MainActivity : Activity() {
      * 点 tab 会被拽回新版，手上流程断掉。所以两套目标必须分开，按当前所在
      * 世界（`spaChrome`）挑一套。
      */
-    private val TAB_URLS_SPA = arrayOf(
-        "/next", "/next/ai", "/next/group", "/next/history", "/next/me")
+    // 2.1.6：新版收窄成「几个试验页」，不再当第二个 App。SPA 里点底部
+    // 五格一律回旧页——那条路才不会把人困在只做了一半的界面里。
+    private val TAB_URLS_SPA = arrayOf("/", "/ai", "/groups", "/history", "/me")
     private val TAB_ICONS = intArrayOf(
         R.drawable.ic_tab_today, R.drawable.ic_tab_coach,
         R.drawable.ic_tab_group, R.drawable.ic_tab_history, R.drawable.ic_tab_me)
@@ -979,6 +1038,31 @@ class MainActivity : Activity() {
     }
 
     // ------------------------------------------------------------ 启动
+    /** 等服务真的能应答：HTTP 200 才算。最多等 ms 毫秒。 */
+    private fun waitForServer(p: Int, ms: Int): Boolean {
+        val end = SystemClock.elapsedRealtime() + ms
+        while (SystemClock.elapsedRealtime() < end) {
+            var c: HttpURLConnection? = null
+            try {
+                c = (URL("http://127.0.0.1:" + p + "/__ping").openConnection()
+                        as HttpURLConnection)
+                c.connectTimeout = 400
+                c.readTimeout = 400
+                if (c.responseCode == 200) return true
+            } catch (_: Throwable) {
+                // 还没起来，继续等
+            } finally {
+                c?.disconnect()
+            }
+            try {
+                Thread.sleep(120)
+            } catch (_: InterruptedException) {
+                return false
+            }
+        }
+        return false
+    }
+
     private fun bootServer() {
         val r = apiCall("start_server", 0)
         if (!r.optBoolean("ok")) {
@@ -986,6 +1070,16 @@ class MainActivity : Activity() {
             return
         }
         port = r.optInt("port")
+        // 服务返回 ok 只代表 bind 成功，不代表已经能 accept。真机上偶发
+        // 「先 loadUrl 再起来」，浏览器拿到 ERR_CONNECTION_REFUSED，留一片黑。
+        // 这里先真发一次 HTTP，通了再交给 WebView。
+        if (!waitForServer(port, 4000)) {
+            ui {
+                hideSplash()
+                showLoadError("本地服务没有响应", "http://127.0.0.1:$port/")
+            }
+            return
+        }
         ui { goTab(0) }
         // 冷启动阶段接到的 GPX：服务已就绪，这里补一次导入
         pendingGpx?.let { u ->

@@ -6052,8 +6052,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.5 → 177，首屏逐块对齐旧首页）。
-    assert 'versionCode = 177' in (
+    # 每次发版要同步改这里（本次 2.1.6 → 178，新版收窄 + 黑屏诊断）。
+    assert 'versionCode = 178' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
 
     # 1.3.0 回归：REQ_ATTACH 与 REQ_CP_IMG 都写成 1006。
@@ -8899,8 +8899,12 @@ def run() -> int:
     assert "/api/v1/ai" in _sv2, "App 本地服务没有 /api/v1/ai"
     assert "AI 接口只允许本机调用" in _sv2, \
         "AI 接口没做本机限制（会花钱、会把健康数据发出去）"
-    assert '"coach":"/next/ai"' in _sv2, \
-        "App 里教练 tab 还指着旧 /ai（新页白做了）"
+    # 2.1.6：新版收窄成「备赛 / 计划 / 今日」三个试验页，底部五格一律回旧页。
+    # 这是「不再把 SPA 当第二个 App」的硬约束：任何一格漏回旧页，用户就会
+    # 困在只做了一半的界面里。
+    for _seg in ('"today":"/"', '"coach":"/ai"', '"group":"/groups"',
+                 '"history":"/history"', '"me":"/me?legacy=1"'):
+        assert _seg in _sv2, "App 底部导航没有回旧页：" + _seg
     assert 'path.startswith("/api/v1/ai")' in (
         ROOT / "server/api/__init__.py").read_text(encoding="utf-8"), \
         "云端没有明确回 501 的 /api/v1/ai"
