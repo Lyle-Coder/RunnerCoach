@@ -332,6 +332,11 @@ export interface TrackPin {
   lon: number;
   x: number;
   y: number;
+  /** 高德导航（GCJ 已转好）：App 里发原生 Intent，浏览器里开网页 */
+  nav_url?: string;
+  nav_act?: string;
+  view_url?: string;
+  view_act?: string;
 }
 
 export interface TrackMap {

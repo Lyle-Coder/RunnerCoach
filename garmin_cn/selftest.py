@@ -9006,7 +9006,10 @@ def run() -> int:
     _egr = (ROOT / "web/src/components/EventRace.tsx").read_text(encoding="utf-8")
     assert "setRace(" in _egr, "赛中打点没走 api/event"
     assert "window.confirm(" not in _eg, "备赛页用了 window.confirm（WebView 里没反应）"
-    assert "legacy=1" in _eg, "备赛页没有「完整赛事页」的退路（地图/资料/GPX 还在旧页）"
+    # 旧页整体退休了：不允许再从 SPA 指回去（`/event` 一律 303 到 `/next/event`）
+    assert "legacy=1" not in _eg, "备赛页还留着旧页的退路，旧 /event 已经不再渲染"
+    assert "eventui.render_page" not in (ROOT / "garmin_cn/serve.py").read_text(
+        encoding="utf-8"), "serve.py 还在渲染旧备赛页"
     assert '"/next/event"' in (ROOT / "web/src/pages/Ai.tsx").read_text(
         encoding="utf-8"), "教练页的「备赛」入口还指着旧 /ai#event"
     _na3 = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")

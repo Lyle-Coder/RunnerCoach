@@ -16,8 +16,10 @@ import {
   importGpx,
   type TrackHome,
   type TrackMap,
+  type TrackPin,
 } from "../api/event";
 import { km } from "../lib/fmt";
+import { gcAction, isNative } from "../lib/native";
 
 /** 20 MB：GPX 是纯文本，42 km 的官方轨迹通常 1–3 MB；base64 后约 27 MB，
  *  刚好在接口 40 MB 的请求体上限内。选到视频才会超过这条线。 */
@@ -89,6 +91,35 @@ function TrackMapView({ map }: { map: TrackMap }) {
           ? "含高德底图，只作地形参考；赛前以现场公告为准。"
           : "矢量轨迹。在「我的 → 地图底图」填高德密钥后，这里会换成真实地图。"}
       </p>
+      <NavRow pins={map.pins} />
+    </div>
+  );
+}
+
+/** 到起点 / 终点 / 住宿的一键导航。
+ *
+ * App 里发原生 Intent（`amapNav:…`）直接拉起高德；浏览器没有这个桥，
+ * 退回网页 URI。两者都由 `amap.py` 算好并转了 GCJ——页面不碰坐标系。
+ */
+function NavRow({ pins }: { pins: TrackPin[] }) {
+  const usable = pins.filter((p) => p.nav_url || p.nav_act);
+  if (!usable.length) return null;
+  function go(p: TrackPin) {
+    if (isNative() && p.nav_act && gcAction(p.nav_act)) return;
+    if (p.nav_url) window.open(p.nav_url, "_blank");
+  }
+  return (
+    <div className="tnav">
+      {usable.map((p) => (
+        <button
+          type="button"
+          className="btn sm ghost"
+          key={`${p.kind}-${p.lat}`}
+          onClick={() => go(p)}
+        >
+          导航到{p.label}
+        </button>
+      ))}
     </div>
   );
 }

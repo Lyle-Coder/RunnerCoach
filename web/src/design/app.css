@@ -3279,3 +3279,15 @@ a {
   flex: 1;
   min-width: 0;
 }
+
+/* 轨迹图下面的一键导航：一排小按钮，比赛当天在起点找它 */
+.tnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.tnav .btn {
+  flex: 1 1 0;
+  min-width: 96px;
+}

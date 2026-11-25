@@ -564,18 +564,8 @@ export function Event() {
           <section className="card">
             <header>
               <span className="eyebrow">更多</span>
-              <span className="win">还在旧版页面</span>
+              <span className="win">赛季</span>
             </header>
-            <a
-              className="mrow"
-              href={`/event?slug=${encodeURIComponent(ev.slug)}&legacy=1`}
-            >
-              <b>完整赛事页</b>
-              <span className="msub">
-                检查点表截图识别、沿用上一届的赛道
-              </span>
-              <i className="chev">›</i>
-            </a>
             <a className="mrow" href="/next/event/new">
               <b>新建赛事</b>
               <span className="msub">填名字、日期、距离，再补检查点表</span>

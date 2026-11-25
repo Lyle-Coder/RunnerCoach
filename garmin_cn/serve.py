@@ -496,25 +496,31 @@ class _Handler(SimpleHTTPRequestHandler):
         if u.path in ("/privacy", "/privacy.html"):
             return self._html(ui.privacy_page())
         if u.path in ("/event", "/event.html"):
-            # 已经搬进 SPA 的「看赛事」这一层（概览 / 余量 / 补给）。轨迹地图、
-            # 资料、GPX 导入仍在旧页，所以这里给 `?legacy=1` 的退路；`new=1`
-            # 是新建流程，留在旧页（表单 + 文件上传）。
+            # 备赛页整体搬进 SPA 了（概览 / 检查点 / 补给 / 赛况 / 轨迹 / 行程 /
+            # 装备 / 资料 / 设置 / 新建），旧页不再渲染：`?legacy=1` 也一起收回，
+            # 留着它只会让「改了没生效」的排查多一条岔路。
+            # `?new=1` 也要转过去——新建现在是独立页 `/next/event/new`。
             _q = parse_qs(u.query)
             _slug = (_q.get("slug") or [""])[0].strip()
-            if (not (_q.get("new") or _q.get("legacy"))
-                    and (Path(_spa_root()) / "index.html").is_file()):
-                self.send_response(303)
-                self.send_header(
-                    "Location", "/next/event" + (f"?slug={_slug}" if _slug else ""))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.close_connection = True
-                return
-            from . import eventui
-            return self._html(eventui.render_page(parse_qs(u.query)))
+            if (_q.get("new") or [""])[0] in ("1", "on"):
+                _to = "/next/event/new"
+            else:
+                _to = "/next/event" + (f"?slug={_slug}" if _slug else "")
+            self.send_response(303)
+            self.send_header("Location", _to)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.close_connection = True
+            return
         if u.path in ("/event-doc", "/event-doc.html"):
-            from . import eventui
-            return self._html(eventui.render_doc_page(parse_qs(u.query)))
+            # 附件详情页是旧页的一部分，跟着一起退休：附件本身仍由
+            # `/event-file/...` 直接给（PDF/图片由 WebView 自己打开）
+            self.send_response(303)
+            self.send_header("Location", "/next/event")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.close_connection = True
+            return
         if u.path in ("/posture", "/posture.html"):
             # 和 AI 页面同一条闸门：它会把照片发给模型服务商，只许本机打开
             if not self._is_loopback():

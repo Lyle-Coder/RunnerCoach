@@ -816,11 +816,18 @@ def _track_payload(slug: str) -> dict:
 
             pts, xy = A.projector(line + extra, W, H, pad=16)
             pts = pts[:len(line)]
+        from . import amap as AM
+
         for p in pins:
             try:
                 p["x"], p["y"] = (round(v, 1) for v in xy(p["lat"], p["lon"]))
             except Exception:      # noqa: BLE001
                 p["x"] = p["y"] = 0
+            # 导航链接在这里算好：坐标→GCJ 的转换只该有一处（`amap.gcj`），
+            # 页面不碰坐标系，点一下就能拉起高德
+            p.update({k: v for k, v in
+                      AM.pin(p["lat"], p["lon"], p["name"]).items()
+                      if k.endswith("url") or k.endswith("act")})
         path = "M " + " L ".join("%.1f,%.1f" % (x, y) for x, y in pts)
 
     return {

@@ -758,7 +758,9 @@ def main() -> int:
         "h=N.event_action('gpx_del', {'slug':'demo-42k'});"
         "print(json.dumps({'a':a,'b':b,'c':{k:v for k,v in c.items() if k!='profile'},"
         "'d':d,'e':e,'f':f,'g':g,'h':h,'prof':len(c.get('profile') or []),"
-        "'oldsvg':'<svg' in m},ensure_ascii=False))" % gpx_xml.replace("'", "\\'")
+        "'oldsvg':'<svg' in m,"
+        "'pin0':(c.get('map') or {}).get('pins') and (c['map']['pins'] or [{}])[0]},"
+        "ensure_ascii=False))" % gpx_xml.replace("'", "\\'")
     )
     r = subprocess.run([sys.executable, "-c", code7], env=env5, cwd=str(ROOT),
                        capture_output=True, text=True, timeout=90)
@@ -782,6 +784,20 @@ def main() -> int:
           str(((c.get("map") or {}).get("pins") or [])[:1]))
     check("旧页俯视图还能画出来（同一套几何没被改坏）",
           got7.get("oldsvg") is True, str(got7.get("oldsvg")))
+    pin0 = got7.get("pin0") or {}
+    check("起点带导航动作（App 里直接拉起高德）",
+          str(pin0.get("nav_act") or "").startswith("amapNav:"),
+          str(pin0.get("nav_act"))[:80])
+    # 点在图上仍用 WGS（要跟轨迹对齐），但导航链接里必须是 GCJ
+    nav7 = str(pin0.get("nav_url") or "")
+    try:
+        nav_lon = float(nav7.split("to=")[1].split(",")[0])
+    except (IndexError, ValueError):
+        nav_lon = 0.0
+    check("导航链接里的坐标转成了 GCJ（直接塞 WGS 会偏 400 m）",
+          nav7.startswith("https://uri.amap.com/navigation?")
+          and abs(nav_lon - 103.9) > 0.0005,
+          "%s / %s" % (nav_lon, nav7[:60]))
     check("文件里没有 <gpx> 就拒（说清原因）",
           (got7.get("d") or {}).get("ok") is False
           and "GPX" in str((got7.get("d") or {}).get("error")),

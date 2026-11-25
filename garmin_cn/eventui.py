@@ -373,57 +373,24 @@ def _spark(profile: list, tick_km: float = 0) -> str:
 
 
 def _amap_gcj(lat, lon, name: str = ""):
-    """返回 (GCJ 纬, GCJ 经, 清洗过的名称)，转不了就返回 None。
+    """旧页的薄别名：真实现已挪到 `garmin_cn/amap.py`（SPA 共用一份）。"""
+    from . import amap as AM
 
-    轨迹和 trip.json 存的都是 WGS-84，高德 App 的 `androidamap://` 和网页
-    URI 都要 GCJ-02；直接塞 WGS 会偏 400~500 m，导航导到隔壁街。
-    两种入口共用这一处转换，别各写一遍。名称里的逗号换成空格：动作串用
-    逗号分隔，Kotlin 侧 split(",", 3) 才不会把地名切开。
-    """
-    try:
-        from . import basemap as BM
-
-        glat, glon = BM.to_gcj(float(lat), float(lon))
-    except Exception:
-        return None
-    return glat, glon, str(name or "位置").replace(",", " ")[:30]
+    return AM.gcj(lat, lon, name)
 
 
 def _amap_url(lat, lon, name: str, nav: bool = True) -> str:
-    """高德网页 URI：桌面浏览器直接用，App 里给「没装高德」兜底。
+    """高德网页 URI：桌面浏览器直接用，App 里给「没装高德」兜底。"""
+    from . import amap as AM
 
-    `nav=True` **不传 from**：高德在移动端会自动把当前位置填成起点；
-    `nav=False` 是单点标注，只定位不规划路线。
-    """
-    g = _amap_gcj(lat, lon, name)
-    if not g:
-        return ""
-    glat, glon, label = g
-    if nav:
-        q = _up.urlencode({"to": f"{glon:.6f},{glat:.6f},{label}",
-                           "mode": "car", "coordinate": "gaode",
-                           "callnative": "1", "src": "RunnerCoach"}, safe=",")
-        return "https://uri.amap.com/navigation?" + q
-    q = _up.urlencode({"position": f"{glon:.6f},{glat:.6f}",
-                       "name": label, "coordinate": "gaode",
-                       "callnative": "1", "src": "RunnerCoach"}, safe=",")
-    return "https://uri.amap.com/marker?" + q
+    return AM.nav_url(lat, lon, name) if nav else AM.marker_url(lat, lon, name)
 
 
 def _amap_act(lat, lon, name: str, nav: bool = True) -> str:
-    """原生动作载荷：让 Kotlin 用 `androidamap://` 直接拉起高德 App。
+    """原生动作载荷：让 Kotlin 用 `androidamap://` 直接拉起高德 App。"""
+    from . import amap as AM
 
-    格式 `amapNav|amapView:经度,纬度,URL编码的名称`。以前走网页 URI 的
-    `callnative=1`，要浏览器先打开高德网页再由网页唤起 App，多一跳且常被
-    国产 ROM / 浏览器拦掉，用户看到的就是「打开网页」。现在 WebView 里点
-    一下直接发 Intent；桌面浏览器没有 GC 桥，仍走 href 的网页兜底。
-    """
-    g = _amap_gcj(lat, lon, name)
-    if not g:
-        return ""
-    glat, glon, label = g
-    kind = "amapNav" if nav else "amapView"
-    return f"{kind}:{glon:.6f},{glat:.6f},{_up.quote(label, safe='')}"
+    return AM.act(lat, lon, name, nav=nav)
 
 
 def _pin_tag(coords: list) -> str:
