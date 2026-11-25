@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Ring, Spark, toneOf } from "../components/charts";
 import { NoteCard } from "../components/NoteCard";
+import { legacyHref } from "../lib/native";
 import { fetchToday } from "../api/today";
 import { latestToday, todayCache } from "../store/repo";
 import { useSync } from "../sync/useSync";
@@ -241,14 +242,14 @@ export function Today() {
         <section className="card">
           <header>
             <span className="eyebrow">赛事提醒</span>
-            <a className="win" href="/next/event">
+            <a className="win" href={legacyHref("event", "/app/event")}>
               全部 ›
             </a>
           </header>
           <ul className="up">
             {data.upcoming.map((u) => (
               <li key={`${u.slug}-${u.at}-${u.label}`}>
-                <a href={u.slug ? `/next/event?slug=${u.slug}` : "/next/event"}>
+                <a href={u.slug ? `${legacyHref("event", "/app/event")}?slug=${u.slug}` : legacyHref("event", "/app/event")}>
                   <b>
                     {u.event} · {u.booking ? "该订了" : u.label}
                   </b>

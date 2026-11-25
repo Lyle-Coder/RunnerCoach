@@ -144,7 +144,7 @@ def _plan_days_from_form(values: dict) -> list[dict]:
 _SPA_RUNTIME = (
     '<script>window.RC_NATIVE={"legacy":{'
     '"today":"/","coach":"/ai","group":"/groups","history":"/history",'
-    '"me":"/me?legacy=1"},'
+    '"event":"/event","me":"/me?legacy=1"},'
     '"api":"/api/v1"};</script>'
 )
 

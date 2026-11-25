@@ -126,7 +126,7 @@ def main() -> int:
           f"{st} {hdrs.get('location')}")
     st, _, txt, _ = req("GET", "/me?legacy=1")
     check("?legacy=1 还能打开旧页面（回退通道）",
-          st == 200 and "新版备赛" in txt, str(st))
+          st == 200 and "新版计划" in txt, str(st))
 
     print("\n3. 本地接口")
     st, js, _, _ = req("GET", "/api/v1/today")

@@ -244,7 +244,7 @@ export function Posture() {
 
                 {isOpen ? (
                   <div className="mvbody">
-                    <PostureArt group={m.group} />
+                    <PostureArt move={m.id} group={m.group} />
                     <p className="mline">
                       <b>怎么做</b>
                       {m.how}
