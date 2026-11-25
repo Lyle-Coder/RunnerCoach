@@ -272,10 +272,15 @@ class _Handler(SimpleHTTPRequestHandler):
             # 静默过太久是这次报障的根源：会话过期 → 什么都没发生 → 用户以为
             # 「自动同步失效」。现在把这件事交给界面说清楚，让人知道该去重连。
             #
-            # 但**同一条提示 6 小时内只给一次**：佳明 JWT 两小时就过期，
-            # 每次打开都弹会把首页变成告警栏。戳存 meta（不是 localStorage）——
-            # 本地服务每次启动换端口，localStorage 的 origin 跟着变，存不住。
-            # 手动下拉走原生 doSync，不经过这里，所以手动同步永远即时反馈。
+            # **24 小时内只提醒一次**（以前是 6 小时，用户一晚上被弹 3 次）。
+            # 窗口按时间算，不按「哪个源」算：源集合一变（比如 keep 也过期）
+            # 就重新计时，会变成另一种「越弹越勤」。
+            #
+            # 戳存 meta 而不是 localStorage——本地服务每次启动换端口，
+            # localStorage 的 origin 跟着变，存不住。
+            # **同步成功也不清戳**：清了就等于「每次 JWT 到期都提醒一次」，
+            # 而 JWT 只有两小时。清戳只发生在用户手动重连成功时
+            # （`appapi.garmin_adopt` → `_clear_login_nag`）。
             _who = ",".join(sorted(_nl))
             _now = time.time()
             try:
@@ -284,8 +289,7 @@ class _Handler(SimpleHTTPRequestHandler):
                     _raw = str(st3.get_meta("login_nag") or "")
                     _ts, _, _prev = _raw.partition("|")
                     try:
-                        _recent = (_prev == _who
-                                   and _now - float(_ts or 0) < 6 * 3600)
+                        _recent = _now - float(_ts or 0) < 24 * 3600
                     except ValueError:
                         _recent = False
                     if _recent:
@@ -298,16 +302,6 @@ class _Handler(SimpleHTTPRequestHandler):
                 pass
             if _nl:
                 out["need_login"] = _nl
-        else:
-            # 这次没有要重连的源：清戳，下次真过期时立刻提示。
-            try:
-                st4 = Store(A.DB)
-                try:
-                    st4.set_meta("login_nag", "")
-                finally:
-                    st4.conn.close()
-            except Exception:
-                pass
         return self._json(out)
 
     def _do_GET(self) -> None:

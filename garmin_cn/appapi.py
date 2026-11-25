@@ -139,6 +139,14 @@ def _client(email: str | None = None, password: str | None = None,
             # 校验/续期过程中服务端可能轮换过 Cookie，重新从磁盘读一次最新值
             net = Net(auth.session_path, min_interval=min_interval)
 
+    # 票被服务端清掉了，但 SSO 会话还在（浏览器托管登录后很常见）：先免密码续
+    # 一次。少了这一步会直接落到「还没有登录，或会话已过期」——用户明明刚登录过，
+    # 却被要求再登一次。
+    if not ok and auth.has_sso_session():
+        ok = auth.renew()
+        if ok:
+            net = Net(auth.session_path, min_interval=min_interval)
+
     if not ok and email and password:
         auth.login(email, password)      # 可能要验证码，交给上层处理
         net = Net(auth.session_path, min_interval=min_interval)
@@ -388,6 +396,22 @@ def login(email: str, password: str) -> dict:
     return {"ok": True, "need_mfa": False, "name": name}
 
 
+def _clear_login_nag() -> None:
+    """手动重连成功后清掉提示节流戳。
+
+    自动同步的提醒是「同一源 24 小时内只弹一次」；用户按提示重连好了，下一次
+    真过期应该立刻还能提醒，而不是被上一次的戳压住。
+    """
+    try:
+        store = Store(DB)
+        try:
+            store.set_meta("login_nag", "")
+        finally:
+            store.conn.close()
+    except Exception:      # noqa: BLE001 - 清不掉不影响登录
+        pass
+
+
 def garmin_adopt(cookies_json: str) -> dict:
     """接住应用内浏览器登录拿回来的 Cookie。
 
@@ -415,6 +439,7 @@ def garmin_adopt(cookies_json: str) -> dict:
     except Exception as e:      # noqa: BLE001
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
+    _clear_login_nag()
     p = result.get("profile") or {}
     name = " ".join(x for x in (p.get("displayName"), p.get("fullName")) if x)
     return {"ok": True, "name": name, "fresh": bool(result.get("fresh"))}
