@@ -2020,6 +2020,19 @@ FUEL_DEFAULT = {
 }
 
 
+# 允许范围：页面渲染输入框的 min/max 也读这一份（`native._fuel_payload`），
+# 免得前端另抄一套数字，出现「输入框允许 150、后端只认 120」
+FUEL_LIMITS = {
+    "carb_g_h": (30, 120), "fluid_ml_h": (200, 1000),
+    "sodium_mg_h": (200, 1500), "gel_g": (10, 40),
+    "stop_min": (0, 30), "dropbag_stop_min": (0, 60),
+    "temp_c": (-20, 40), "carry_ratio": (0.2, 1.0),
+    # 下限给 0：路跑补给站密，本来就不用带水；以前卡 500，
+    # 想填 0 的人会被原生校验直接顶回来（用户反馈）。
+    "carry_ml": (0, 3000),
+}
+
+
 def fuel_cfg(slug: str | None = None) -> dict:
     ev = load_event(slug)
     cfg = dict(FUEL_DEFAULT)
@@ -2033,14 +2046,7 @@ def set_fuel(slug: str | None, **kw) -> dict:
     ev = load_event(slug)
     cfg = dict(FUEL_DEFAULT)
     cfg.update(ev.get("fuel") or {})
-    limits = {"carb_g_h": (30, 120), "fluid_ml_h": (200, 1000),
-              "sodium_mg_h": (200, 1500), "gel_g": (10, 40),
-              "stop_min": (0, 30), "dropbag_stop_min": (0, 60),
-              "temp_c": (-20, 40), "carry_ratio": (0.2, 1.0),
-              # 下限给 0：路跑补给站密，本来就不用带水；以前卡 500，
-              # 想填 0 的人会被原生校验直接顶回来（用户反馈）。
-              "carry_ml": (0, 3000)}
-    for k, (lo, hi) in limits.items():
+    for k, (lo, hi) in FUEL_LIMITS.items():
         if kw.get(k) is None:
             continue
         v = float(kw[k])

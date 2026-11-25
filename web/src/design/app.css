@@ -1347,12 +1347,22 @@ a {
 }
 .pdsave {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--sp-2);
   margin-bottom: var(--sp-2);
 }
 .pdsave .btn {
   margin-top: 0;
   flex: 1;
+  white-space: nowrap;
+}
+/* 说明文字自己占一行：和按钮挤同一行时，按钮会被压成「一列一个字」
+   （赛况卡的「开始比赛」真被压成四行过） */
+.pdsave .note {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0;
 }
 .btn.primary {
   background: var(--brand);
@@ -2970,4 +2980,117 @@ a {
 .cpiss li.warn {
   background: var(--warn-soft);
   color: var(--warn);
+}
+
+/* ---------------- 赛中打点（备赛页里的 EventRace） ---------------- */
+/* 三格硬指标：完赛/已用时、落后还是领先、还要多少配速 */
+.rvital {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.rvital > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rvital b {
+  font-size: 18px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.2px;
+}
+.rvital span {
+  font-size: 10px;
+  color: var(--ink-3);
+}
+/* 每个 CP 一行：左边时间线，右边余量与「记到达」。已过的行压暗但留着，
+   撤销就在同一行，比赛当天不用翻别处 */
+.rlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.rlist li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rlist li:last-child {
+  border-bottom: 0;
+}
+.rlist li.done {
+  opacity: 0.72;
+}
+.rleft {
+  flex: 1;
+  min-width: 0;
+}
+.rleft b {
+  display: block;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+}
+.rleft b i {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--ink-3);
+  margin-left: 6px;
+}
+.rleft span {
+  display: block;
+  font-size: 10px;
+  line-height: 1.65;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+.rright {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.rright em {
+  font-style: normal;
+  font-size: var(--fs-lead);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- 补给假设（备赛页里的 EventFuel） ---------------- */
+/* 两列：七项假设正好排成四行，手机上不用横滑 */
+.fuelgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.fuelgrid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.fuelgrid label > span {
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.fuelgrid label > span i {
+  font-style: normal;
+  margin-left: 3px;
+  opacity: 0.75;
+}
+.fuelgrid .input {
+  padding: 7px 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }

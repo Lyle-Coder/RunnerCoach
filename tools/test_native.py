@@ -917,6 +917,96 @@ def main() -> int:
     check("接口层：未知赛事改检查点被拒（不 500）",
           st == 400 and "没有这个赛事" in str(jc.get("error")), str(jc)[:120])
 
+    print("\n23. 备赛：赛中打点与补给假设（临时目录）")
+    code9 = (
+        "import json;"
+        "from garmin_cn import native as N;"
+        "a=N.event_home('demo-42k');"
+        # 赛前 25 天：卡不显示，但状态机照样能用（页面只是不给入口）
+        "b=N.event_action('race', {'slug':'demo-42k','act':'pass','idx':1});"
+        "c=N.event_action('race', {'slug':'demo-42k','act':'start'});"
+        "d=N.event_action('race', {'slug':'demo-42k','act':'pass','idx':1});"
+        "e=N.event_action('race', {'slug':'demo-42k','act':'pass','idx':2});"
+        "f=N.event_action('race', {'slug':'demo-42k','act':'unpass','idx':2});"
+        "g=N.event_action('race', {'slug':'demo-42k','act':'finish'});"
+        "h=N.event_action('race', {'slug':'demo-42k','act':'reset'});"
+        "i=N._race_payload('demo-42k', 3);"
+        # 补给假设：改两项、越界一项、空提交
+        "j=N.event_action('fuel', {'slug':'demo-42k','carb_g_h':90,"
+        "'fluid_ml_h':600});"
+        "k=N.event_home('demo-42k');"
+        "l=N.event_action('fuel', {'slug':'demo-42k','carb_g_h':500});"
+        "m=N.event_action('fuel', {'slug':'demo-42k'});"
+        "print(json.dumps({'a':{k2:v for k2,v in a.items() if k2 in ('race','fuel')},"
+        "'b':b,'c':c['data'],'d':d['data'],'e':e['data'],'f':f['data'],"
+        "'g':g['data'],'h':h['data'],'i':{'visible':i['visible'],'total':i['total']},"
+        "'j':j,'k':k['fuel']['cfg'],'l':l,'m':m},ensure_ascii=False))"
+    )
+    r = subprocess.run([sys.executable, "-c", code9], env=env5, cwd=str(ROOT),
+                       capture_output=True, text=True, timeout=90)
+    try:
+        got9 = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got9 = {}
+    a9 = got9.get("a") or {}
+    check("备赛页带赛况与服务端允许范围",
+          "race" in a9 and (a9.get("race") or {}).get("state") == "pre"
+          and (a9.get("fuel") or {}).get("edit", {}).get("limits"),
+          str(a9)[:200])
+    check("还没开始就记到达被拒（说人话）",
+          (got9.get("b") or {}).get("ok") is False
+          and "还没开始" in str((got9.get("b") or {}).get("error")),
+          str(got9.get("b"))[:120])
+    c9 = got9.get("c") or {}
+    check("开始比赛后状态变 racing 且给出已用时",
+          c9.get("state") == "racing" and "elapsed_text" in c9 and c9.get("total") == 3,
+          str(c9)[:200])
+    d9 = got9.get("d") or {}
+    row1 = next((x for x in (d9.get("rows") or []) if x.get("idx") == 1), {})
+    check("记到达后那一行标成已过并带上实际时间",
+          row1.get("done") is True and row1.get("actual"), str(row1)[:200])
+    check("已过 1/3，且预测列有值",
+          d9.get("passed") == 1
+          and all(x.get("projected") for x in (d9.get("rows") or [])),
+          str(d9.get("passed")))
+    check("落后/领先按相对用时算（不会因为跨年变成几千小时）",
+          abs(int(d9.get("delay_s") or 0)) < 24 * 3600, str(d9.get("delay_s")))
+    e9 = got9.get("e") or {}
+    f9 = got9.get("f") or {}
+    check("撤销后那个点回到未过", f9.get("passed") == 1
+          and next((x for x in (f9.get("rows") or []) if x.get("idx") == 2),
+                   {}).get("done") is False, str(f9.get("passed")))
+    g9 = got9.get("g") or {}
+    check("记完赛给出总用时", g9.get("state") == "finished"
+          and bool(g9.get("total_text")), str(g9)[:160])
+    h9 = got9.get("h") or {}
+    check("重置回到赛前", h9.get("state") == "pre" and h9.get("passed") == 0,
+          str(h9)[:160])
+    check("赛前 3 天以内才显示这张卡",
+          (got9.get("i") or {}).get("visible") is True,
+          str(got9.get("i")))
+    check("改补给假设成功，合计随之重算",
+          (got9.get("j") or {}).get("ok") is True
+          and (got9.get("k") or {}).get("carb_g_h") == 90
+          and (got9.get("k") or {}).get("fluid_ml_h") == 600,
+          str(got9.get("k"))[:200])
+    check("超出范围被拒（报出上下限）",
+          (got9.get("l") or {}).get("ok") is False
+          and "之间" in str((got9.get("l") or {}).get("error")),
+          str(got9.get("l"))[:120])
+    check("什么都没填时被拒（不是静默成功）",
+          (got9.get("m") or {}).get("ok") is False
+          and "没有要保存" in str((got9.get("m") or {}).get("error")),
+          str(got9.get("m"))[:120])
+
+    st, jr, _ = post("/api/v1/event/race",
+                     {"slug": "__nope__", "act": "start"})
+    check("接口层：未知赛事开始比赛被拒（不 500）",
+          st == 400 and "没有这个赛事" in str(jr.get("error")), str(jr)[:120])
+    st, jf, _ = post("/api/v1/event/fuel", {"slug": "__nope__", "carb_g_h": 80})
+    check("接口层：未知赛事改补给被拒（不 500）",
+          st == 400 and "没有这个赛事" in str(jf.get("error")), str(jf)[:120])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

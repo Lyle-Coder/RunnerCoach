@@ -15,6 +15,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { BackLink } from "../components/BackLink";
 import { EventCourse } from "../components/EventCourse";
+import { EventFuel } from "../components/EventFuel";
+import { EventRace } from "../components/EventRace";
 import { EventTrack } from "../components/EventTrack";
 import { metaOf } from "../lib/router";
 import { km } from "../lib/fmt";
@@ -346,6 +348,8 @@ export function Event() {
             ) : null}
           </section>
 
+          <EventRace slug={ev.slug} race={home!.race} onSaved={() => load(ev.slug)} />
+
           <EventCourse
             slug={ev.slug}
             rows={rows}
@@ -355,67 +359,7 @@ export function Event() {
           />
 
           {fuel && fuel.rows.length ? (
-            <section className="card">
-              <header>
-                <span className="eyebrow">补给</span>
-                <span className="win">按目标成绩算</span>
-              </header>
-              <div className="kv4">
-                <div>
-                  <b>
-                    {fuel.totals.hours || 0}
-                    <small>h</small>
-                  </b>
-                  <span>预计用时</span>
-                </div>
-                <div>
-                  <b>
-                    {fuel.totals.carb_g || 0}
-                    <small>g</small>
-                  </b>
-                  <span>碳水</span>
-                </div>
-                <div>
-                  <b>
-                    {fuel.totals.fluid_l || 0}
-                    <small>L</small>
-                  </b>
-                  <span>水</span>
-                </div>
-                <div>
-                  <b>
-                    {fuel.totals.gels || 0}
-                    <small>支</small>
-                  </b>
-                  <span>胶</span>
-                </div>
-              </div>
-              <details className="mini">
-                <summary>逐段：吃什么、背多少</summary>
-                <ul className="chklist">
-                  {fuel.rows.map((f) => (
-                    <li key={f.idx}>
-                      <b>
-                        {f.name} · {km(f.km)}km
-                      </b>
-                      <span className="rep">
-                        {f.leg_h}h · {f.carb_g}g · 水 {f.fluid_ml}ml
-                      </span>
-                      <em>
-                        自带 {f.carry_g}g（{f.gels} 支胶）· 站内{" "}
-                        {f.carb_station_g}g · 钠 {f.sodium_mg}mg · 停{" "}
-                        {f.stop_min} 分钟{f.night ? " · 夜间段" : ""}
-                        {f.warn.length ? ` · ${f.warn.join("；")}` : ""}
-                      </em>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-              <p className="note">
-                按 {fuel.cfg.carb_g_h} g 碳水/h、{fuel.cfg.fluid_ml_h} ml 水/h
-                算；默认每个 CP 有水和热食，到站补满。要改这些假设在「完整赛事页」。
-              </p>
-            </section>
+            <EventFuel slug={ev.slug} fuel={fuel} onSaved={() => load(ev.slug)} />
           ) : null}
 
           <EventTrack slug={ev.slug} />
@@ -696,7 +640,7 @@ export function Event() {
             >
               <b>完整赛事页</b>
               <span className="msub">
-                检查点表编辑、补给假设、赛况记录、赛事设置
+                行程逐条添加与定位、强制装备增删、赛事设置、新建与删除赛事
               </span>
               <i className="chev">›</i>
             </a>

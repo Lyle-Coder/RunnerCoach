@@ -8999,7 +8999,12 @@ def run() -> int:
         and "importCpsText(" in _egc, "检查点表编辑没走 api/event"
     assert "can_edit_structure" in _egc, \
         "检查点表没把「起跑后不能增删」的闸门画出来"
-    assert "carb_g_h" in _eg, "补给说明没引用服务端下发的参数"
+    _egf = (ROOT / "web/src/components/EventFuel.tsx").read_text(encoding="utf-8")
+    assert "carb_g_h" in _egf, "补给说明没引用服务端下发的参数"
+    # 输入范围也必须来自服务端：页面写死上下限，就会出现「允许 150、后端只认 120」
+    assert "fuel.edit.limits" in _egf, "补给输入框的 min/max 没取服务端给的 limits"
+    _egr = (ROOT / "web/src/components/EventRace.tsx").read_text(encoding="utf-8")
+    assert "setRace(" in _egr, "赛中打点没走 api/event"
     assert "window.confirm(" not in _eg, "备赛页用了 window.confirm（WebView 里没反应）"
     assert "legacy=1" in _eg, "备赛页没有「完整赛事页」的退路（地图/资料/GPX 还在旧页）"
     assert '"/next/event"' in (ROOT / "web/src/pages/Ai.tsx").read_text(

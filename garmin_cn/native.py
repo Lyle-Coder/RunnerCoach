@@ -457,14 +457,7 @@ def _cp_rows(slug: str, course: dict | None = None) -> list[dict]:
     out = []
     for r in rows:
         m = r.get("margin_s")
-        if m is None:
-            level = "none"
-        elif m < 0:
-            level = "bad"
-        elif m < 1800:
-            level = "warn"
-        else:
-            level = "ok"
+        level = _margin_level(m)
         seg = by_idx.get(int(r["idx"])) or {}
         out.append({
             "idx": r["idx"], "name": r["name"], "km": r["km"],
@@ -518,6 +511,97 @@ def _course_payload(slug: str, ev: dict, course: dict) -> dict:
         "start_time": str(ev.get("start_time") or ""),
         "cutoffs": sum(1 for s in segs if s.get("cutoff")),
         "points": len(segs),
+    }
+
+
+def _margin_level(m) -> str:
+    """余量 → 等级。门槛只写这一处：CP 表和赛中预测必须同一套颜色。"""
+    if m is None:
+        return "none"
+    if m < 0:
+        return "bad"
+    if m < 1800:
+        return "warn"
+    return "ok"
+
+
+def _mmdd(t) -> str:
+    """datetime → 「03-27 08:05」；空值给空串（页面据此显示「—」）。"""
+    return t.strftime("%m-%d %H:%M") if t else ""
+
+
+def _race_payload(slug: str, days: int) -> dict:
+    """赛中状态：开始 / 到达 / 撤销 / 完赛，以及按实际进度重算的预测。
+
+    比赛前三个月就把「开始比赛」摆在备赛页上很吵，所以 `visible` 只在
+    赛前 3 天或已经开赛/完赛时为真。判据留在这里，页面不自作主张。
+    """
+    from . import event as E
+
+    try:
+        r = E.race_projection(slug)
+    except Exception:      # noqa: BLE001 - 赛况算不出来不该让整页打不开
+        return {"visible": False, "state": "pre", "rows": []}
+
+    rows = []
+    for x in r.get("rows") or []:
+        rows.append({
+            "idx": x["idx"], "name": x["name"], "km": x["km"],
+            "done": bool(x["done"]), "dropbag": bool(x.get("dropbag")),
+            "planned": _mmdd(x.get("planned")),
+            "actual": _mmdd(x.get("actual")),
+            "projected": _mmdd(x.get("projected")),
+            "cutoff": _mmdd(x.get("cutoff")),
+            "margin_s": None if x.get("margin_s") is None else int(x["margin_s"]),
+            "margin_text": "—" if x.get("margin_s") is None else _hm_text(x["margin_s"]),
+            "level": _margin_level(x.get("margin_s")),
+            "delta_s": int(x.get("delta_s") or 0),
+        })
+
+    state = str(r.get("state") or "pre")
+    finished = r.get("finished") or ""
+    total_s = 0
+    try:
+        if finished and r.get("start"):
+            total_s = int((dt.datetime.fromisoformat(finished)
+                           - r["start"]).total_seconds())
+    except (TypeError, ValueError):
+        total_s = 0
+    delay = int(r.get("delay_s") or 0)
+    return {
+        "visible": bool(state != "pre" or days <= 3),
+        "state": state,
+        "start": _mmdd(r.get("start")),
+        "finished": _mmdd(dt.datetime.fromisoformat(finished)) if finished else "",
+        "total_text": _hm_text(total_s) if finished else "",
+        "elapsed_s": int(r.get("elapsed_s") or 0),
+        "elapsed_text": _hm_text(r.get("elapsed_s") or 0),
+        "passed": int(r.get("passed_count") or 0),
+        "total": int(r.get("total") or 0),
+        "delay_s": delay,
+        "delay_text": _hm_text(abs(delay)),
+        # 0 = 持平，负 = 领先：颜色与文案都由页面按这个符号决定
+        "req_factor": (None if r.get("req_factor") is None
+                       else round(float(r["req_factor"]), 2)),
+        "warn": str(r.get("warn") or ""),
+        "rows": rows,
+    }
+
+
+def _fuel_payload(slug: str) -> dict:
+    """补给假设：当前值 + 允许范围。
+
+    范围读 `event.FUEL_LIMITS` 那一份（页面渲染 min/max 用它），否则前端
+    迟早抄错一个数，出现「输入框允许 150、后端只认 120」。
+    """
+    from . import event as E
+
+    cfg = E.fuel_cfg(slug)
+    fields = ("carb_g_h", "fluid_ml_h", "sodium_mg_h", "carry_ratio",
+              "carry_ml", "stop_min", "dropbag_stop_min")
+    return {
+        "cfg": {k: cfg.get(k) for k in fields},
+        "limits": {k: list(E.FUEL_LIMITS[k]) for k in fields},
     }
 
 
@@ -610,7 +694,11 @@ def event_home(slug: str | None = None) -> dict:
         "fuel": {"rows": out_fuel, "totals": fuel.get("totals") or {},
                  "cfg": {k: fuel.get("cfg", {}).get(k) for k in
                          ("carb_g_h", "fluid_ml_h", "sodium_mg_h", "gel_g",
-                          "stop_min", "carry_ml")}},
+                          "stop_min", "carry_ml")},
+                 # 可编辑的假设 + 允许范围（页面拿它渲染 min/max）
+                 "edit": _fuel_payload(ev["slug"])},
+        # 赛中打点：只有赛前 3 天或已经开赛才 visible
+        "race": _race_payload(ev["slug"], int(cd["days"])),
         "goal_range": {"lo_h": round(lo, 1), "hi_h": round(hi, 1)},
         "note": "余量 = 关门时刻 − 计划到达。计划按目标成绩分摊到每段，"
                 "夜间段和长段会自动放慢。",
@@ -974,6 +1062,42 @@ def event_action(action: str, payload: dict) -> dict:
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": False, "error": f"不认识的检查点操作：{act}"}
+    if action == "race":
+        # 赛中打点：start / pass / unpass / finish / reset。
+        # 状态机与「点完最后一个 CP 自动完赛」都在 `event.set_race`。
+        act = str(body.get("act") or "")
+        s = ev_slug(E, slug)
+        idx = body.get("idx")
+        try:
+            E.set_race(s, act, idx=(None if idx in (None, "") else int(idx)))
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        try:
+            days = int(E.countdown(E.load_event(s))["days"])
+        except Exception:      # noqa: BLE001
+            days = 0
+        return {"ok": True, "data": _race_payload(s, days)}
+    if action == "fuel":
+        # 补给假设：碳水/水/钠、自带比例、携水量、停留时间。
+        # 范围校验在 `event.set_fuel`，页面把它的原话显示出来。
+        s = ev_slug(E, slug)
+        vals = {}
+        for k in ("carb_g_h", "fluid_ml_h", "sodium_mg_h", "carry_ratio",
+                  "carry_ml", "stop_min", "dropbag_stop_min"):
+            v = body.get(k)
+            if v not in (None, ""):
+                vals[k] = v
+        if not vals:
+            return {"ok": False, "error": "没有要保存的补给参数"}
+        try:
+            E.set_fuel(s, **vals)
+            fuel = E.fuel_plan(s)
+        except (TypeError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True,
+                "data": {"msg": "已保存，下面每段该吃多少都重算了",
+                         "cfg": _fuel_payload(s),
+                         "totals": fuel.get("totals") or {}}}
     if action == "gear":
         # 勾选强制装备：只改 gear.md 里那一行，说明行原样保留（event.set_gear）
         try:

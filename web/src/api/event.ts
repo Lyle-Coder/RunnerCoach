@@ -83,6 +83,22 @@ export interface FuelRow {
   warn: string[];
 }
 
+export interface FuelCfg {
+  carb_g_h: number;
+  fluid_ml_h: number;
+  sodium_mg_h: number;
+  carry_ratio: number;
+  carry_ml: number;
+  stop_min: number;
+  dropbag_stop_min: number;
+}
+
+/** 假设 + 允许范围：范围来自 `event.FUEL_LIMITS`，页面拿它渲染 min/max */
+export interface FuelEdit {
+  cfg: FuelCfg;
+  limits: Record<keyof FuelCfg, [number, number]>;
+}
+
 export interface FuelTotals {
   hours?: number;
   carb_g?: number;
@@ -156,11 +172,53 @@ export interface EventHome {
     accept: string[];
   };
   course: CourseMeta;
-  fuel: { rows: FuelRow[]; totals: FuelTotals; cfg: Record<string, number> };
+  fuel: {
+    rows: FuelRow[];
+    totals: FuelTotals;
+    cfg: Record<string, number>;
+    edit: FuelEdit;
+  };
+  race: RaceState;
   goal_range: { lo_h: number; hi_h: number };
   note: string;
   empty?: boolean;
   error?: string;
+}
+
+export interface RaceRow {
+  idx: number;
+  name: string;
+  km: number;
+  done: boolean;
+  dropbag: boolean;
+  /** 都是「MM-DD HH:MM」；没值给空串 */
+  planned: string;
+  actual: string;
+  projected: string;
+  cutoff: string;
+  margin_s: number | null;
+  margin_text: string;
+  level: "ok" | "warn" | "bad" | "none";
+  delta_s: number;
+}
+
+export interface RaceState {
+  /** 赛前 3 天之前不显示这张卡（服务端判的） */
+  visible: boolean;
+  state: "pre" | "racing" | "finished";
+  start: string;
+  finished: string;
+  total_text: string;
+  elapsed_s: number;
+  elapsed_text: string;
+  passed: number;
+  total: number;
+  delay_s: number;
+  delay_text: string;
+  /** null = 目标已保不住；>1 = 要提速 */
+  req_factor: number | null;
+  warn: string;
+  rows: RaceRow[];
 }
 
 export function fetchEvent(slug?: string): Promise<EventHome> {
@@ -373,4 +431,37 @@ export function delCp(slug: string, idx: number): Promise<CpReply> {
 /** 粘贴规程表格文字：整表替换，校验不过一个字节都不写。 */
 export function importCpsText(slug: string, text: string): Promise<CpReply> {
   return postJSON<CpReply>("/api/v1/event/cp", { slug, act: "text", text });
+}
+
+/* ---------------------------------------------------------------- 赛况与补给 */
+
+export type RaceAct = "start" | "pass" | "unpass" | "finish" | "reset";
+
+export interface RaceReply {
+  ok: boolean;
+  data?: RaceState;
+  error?: string;
+}
+
+/** 打一个点。`pass` 记当前时间，`unpass` 撤销，`reset` 清空（要二次确认）。 */
+export function setRace(
+  slug: string,
+  act: RaceAct,
+  idx?: number,
+): Promise<RaceReply> {
+  return postJSON<RaceReply>("/api/v1/event/race", { slug, act, idx });
+}
+
+export interface FuelReply {
+  ok: boolean;
+  data?: { msg: string; cfg: FuelEdit; totals: FuelTotals };
+  error?: string;
+}
+
+/** 存补给假设。范围校验在服务端，越界会原话返回。 */
+export function saveFuel(
+  slug: string,
+  cfg: Partial<FuelCfg>,
+): Promise<FuelReply> {
+  return postJSON<FuelReply>("/api/v1/event/fuel", { slug, ...cfg });
 }
