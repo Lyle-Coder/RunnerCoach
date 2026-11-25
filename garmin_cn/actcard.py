@@ -462,33 +462,18 @@ def _track_on_map(track: list, w: int, h: int, bm: dict, theme: dict | None = No
     「回缩后的画幅」取的（meta 的 w/h 是**图片**尺寸，不是卡片画幅），所以
     这里只有一个变换 p' = p*s + t：s 取 fit 定下的回缩比例（永远 ≤1，底图
     只缩不放），t 把轨迹外框的中心对到画幅中心，再夹住保证图四边盖满。
+    这套几何在 `basemap.frame` 一处（新页的接口也用同一份）。
     """
     from . import basemap as B
 
     th = theme or theme_for(None)
-    meta = bm["meta"]
-    iw, ih = meta["w"], meta["h"]
-    s = meta.get("s") or min(w / iw, h / ih)
-
-    pts0 = [B.to_px(p[0], p[1], meta) for p in track]
-    xs = [p[0] for p in pts0]
-    ys = [p[1] for p in pts0]
-    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-
-    # 统一用 p' = p*s + t 这一种变换，轨迹点和底图共用，绝不会两套算法打架。
-    # t 先按「bbox 中心对到画幅中心」算，再夹住，保证底图四边始终盖满画幅——
-    # 早前用 translate/scale/translate 三段串联，缩放锚点落在图像角上，
-    # 结果底图只覆盖画幅一角，四周露出卡片底色。
-    tx = min(0.0, max(w - iw * s, w / 2 - cx * s))
-    ty = min(0.0, max(h - ih * s, h / 2 - cy * s))
-    pts = [(x * s + tx, y * s + ty) for x, y in pts0]
-    tf = f"translate({tx:.2f},{ty:.2f}) scale({s:.4f})"
+    _xy, g = B.frame(track, bm["meta"], w, h)
+    pts = g["pts"]
+    tf = g["transform"]
+    iw, ih = g["w"], g["h"]
     d = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
-    # 有带起终点的标注时不再画默认的绿点/红方块：同一个位置两套标记会打架
-    def _xy(lat, lon):
-        px, py = B.to_px(lat, lon, meta)
-        return px * s + tx, py * s + ty
 
+    # 有带起终点的标注时不再画默认的绿点/红方块：同一个位置两套标记会打架
     has_se = bool(pins) and any(p.get("kind") in ("start", "end") for p in pins)
     marks = _poi_pins(pins, _xy, w, h) if has_se else _pins(pts)
     poi = "" if (has_se or not pins) else _poi_pins(pins, _xy, w, h)

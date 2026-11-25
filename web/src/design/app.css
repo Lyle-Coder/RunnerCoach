@@ -2423,6 +2423,11 @@ a {
   color: var(--ink-3);
   margin-left: 2px;
 }
+/* 三格版：轨迹卡用
+   轨迹有三个数，第四格留空会像少了一块 */
+.kv4.kv3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .kv4 span {
   font-size: 10px;
   color: var(--ink-3);
@@ -2697,4 +2702,179 @@ a {
 .dochead span {
   flex: none;
   white-space: nowrap;
+}
+
+/* ---------------- 赛道轨迹（备赛页里的 EventTrack） ---------------- */
+/* 俯视图：底图当背景，轨迹是自己画的折线（两遍：外发光 + 实线）。
+   画幅永远是 720×360，宽高比固定，手机上按宽度等比缩放即可。 */
+.tmap {
+  margin-top: 10px;
+}
+.tmap svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--r-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.tglow,
+.tline {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.tmap image {
+  /* 底图压暗压灰：高德那片浅绿在暗色界面上太抢眼，浅色轨迹线会糊进去 */
+  filter: brightness(0.62) saturate(0.68) contrast(1.04);
+}
+.tveil {
+  fill: rgba(9, 15, 24, 0.28);
+}
+.tglow {
+  stroke: var(--brand);
+  stroke-width: 9;
+  opacity: 0.5;
+  filter: blur(3px);
+}
+.tline {
+  stroke: var(--cyan);
+  stroke-width: 2.6;
+}
+/* 版权署名：用了高德底图就得标出来，位置和旧页一致（右下角） */
+.tsrc {
+  font-size: 9px;
+  fill: rgba(233, 240, 248, 0.62);
+  paint-order: stroke;
+  stroke: rgba(9, 15, 24, 0.5);
+  stroke-width: 2;
+}
+/* 标注：圆点 + 一行小字。字是 11px 固定的，不随画幅缩放，永远读得清 */
+.tpin circle {
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+.tpin.start circle {
+  fill: var(--ok);
+}
+.tpin.end circle {
+  fill: var(--bad);
+}
+.tpin.stay circle {
+  fill: var(--warn);
+}
+.tpin text {
+  font-size: 11px;
+  font-weight: 600;
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+.tmap .note {
+  margin: 6px 0 0;
+}
+
+/* 海拔剖面：宽度吃满，高度固定 100，纵向就该压扁——剖面看的是形状 */
+.tprof {
+  position: relative;
+  margin-top: 12px;
+  height: 100px;
+  border-radius: var(--r-1);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.tprof svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.tarea {
+  /* 剖面和地图上的轨迹同色系：一页里两处「这是赛道」的图形不该一个青一个绿 */
+  fill: rgba(34, 211, 238, 0.16);
+}
+.tcurve {
+  fill: none;
+  stroke: var(--cyan);
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.ttick {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+  vector-effect: non-scaling-stroke;
+}
+.trange {
+  position: absolute;
+  left: 6px;
+  top: 4px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+/* 里程刻度：只有数字，用百分比定位，跟纵轴无关 */
+.taxis {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  height: 12px;
+  pointer-events: none;
+}
+.taxis span {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: 9.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* CP 里程对照：五列定宽，地点那列吃剩下的空间 */
+.tcmp {
+  margin-top: 8px;
+  font-size: var(--fs-cap);
+  font-variant-numeric: tabular-nums;
+}
+.tcmph,
+.tcmpr {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 46px 46px 46px;
+  gap: 4px;
+  align-items: baseline;
+  padding: 5px 0;
+}
+.tcmph {
+  color: var(--ink-3);
+  font-size: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.tcmpr {
+  border-bottom: 1px dashed var(--line);
+}
+.tcmpr:last-child {
+  border-bottom: 0;
+}
+.tcmpr > span {
+  color: var(--ink-2);
+}
+.tcpn {
+  color: var(--ink-3);
+  font-size: 10px;
+}
+.tcpl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tcmpr em {
+  font-style: normal;
+  font-weight: 600;
+  text-align: right;
 }

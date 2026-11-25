@@ -244,3 +244,85 @@ export function fileToBase64(file: File): Promise<string> {
     fr.readAsDataURL(file);
   });
 }
+
+/* ---------------------------------------------------------------- 赛道轨迹 */
+
+export interface TrackPin {
+  kind: "start" | "end" | "stay";
+  label: string;
+  name: string;
+  lat: number;
+  lon: number;
+  x: number;
+  y: number;
+}
+
+export interface TrackMap {
+  w: number;
+  h: number;
+  /** 底图；没配高德密钥、或取景失败时是 null，只剩矢量轨迹 */
+  img: { url: string; w: number; h: number; s: number; tx: number; ty: number } | null;
+  /** 已经算好的 SVG 折线（720×360 画幅） */
+  path: string;
+  pins: TrackPin[];
+}
+
+export interface TrackCmpRow {
+  idx: number;
+  name: string;
+  km_official: number;
+  km_gpx: number;
+  d_km: number;
+  level: "ok" | "warn" | "bad";
+}
+
+export interface TrackHome {
+  ok: boolean;
+  has: boolean;
+  slug: string;
+  km?: number;
+  ascent?: number;
+  descent?: number;
+  points?: number;
+  min_ele?: number;
+  max_ele?: number;
+  tick_km?: number;
+  profile?: [number, number][];
+  waypoints?: number;
+  compare?: TrackCmpRow[];
+  same_course?: boolean;
+  unmatched?: string[];
+  vs?: { km: number | null; up: number | null; off: boolean; edition: string };
+  map?: TrackMap;
+  note?: string;
+  error?: string;
+}
+
+/** 轨迹是慢块（可能要取底图），单独拉，页面先出骨架屏。 */
+export function fetchTrack(slug?: string): Promise<TrackHome> {
+  return getJSON<TrackHome>(
+    `/api/v1/event/track${slug ? `?slug=${encodeURIComponent(slug)}` : ""}`,
+  );
+}
+
+export interface TrackReply {
+  ok: boolean;
+  data?: TrackHome;
+  error?: string;
+}
+
+/** 导入 / 换一条 GPX。解析在服务端，失败会原话返回（点太少、不是轨迹…）。 */
+export function importGpx(
+  slug: string,
+  name: string,
+  data: string,
+): Promise<TrackReply> {
+  // 几十 MB 的轨迹要走 base64，超时给够；解析本身也要几百毫秒
+  return postJSON<TrackReply>("/api/v1/event/gpx", { slug, name, data }, 180_000);
+}
+
+/** 清空轨迹：GPX 与统计一起删，回到「未导入」。 */
+export function clearGpx(slug: string): Promise<TrackReply> {
+  return postJSON<TrackReply>("/api/v1/event/gpx_del", { slug });
+}
+

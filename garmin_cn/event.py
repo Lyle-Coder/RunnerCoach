@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import collections
 import datetime as dt
+import hashlib
 import io
 import json
 import math
@@ -2103,6 +2104,44 @@ def thin_track(rows: list, n: int = 240) -> list:
         step = (len(rows) - 1) / (n - 1)
         pick = [rows[int(round(i * step))] for i in range(n)]
     return [[round(float(a), 5), round(float(b), 5)] for a, b, _ in pick]
+
+
+def track_line(slug: str | None = None, stats: dict | None = None) -> list:
+    """俯视图要的那串抽稀点，顺带补写老数据。
+
+    `polyline` 是后加的字段，早先导入的 `track_stats.json` 里没有。缺了就现读
+    一次 GPX 并写回去——不然每次打开赛事页都要解析一遍几 MB 的 XML。
+    新页（SPA）和旧页共用这一处，两边画出来的轨迹才是同一条。
+    """
+    stats = _read(slug, "track_stats.json") if stats is None else stats
+    line = list((stats or {}).get("polyline") or [])
+    if len(line) >= 2:
+        return line
+    try:
+        g = _dir(slug) / "track.gpx"
+        if not g.is_file():
+            return []
+        r = parse_gpx(g, slug=slug, save=False)
+    except Exception:      # noqa: BLE001 - 老数据坏了就当没有轨迹
+        return []
+    line = list(r.get("polyline") or [])
+    if line:
+        s2 = dict(stats or {})
+        s2["polyline"] = line
+        _write(slug, "track_stats.json", s2)
+    return line
+
+
+def pin_tag(coords: list) -> str:
+    """POI 变了就换一张底图：取景里要装下酒店，缓存名必须跟着坐标变。
+
+    不带这层的话，加完住宿仍命中导入 GPX 时那张「只按轨迹取景」的缓存，
+    酒店会落在画幅外，看一眼像是没标上。
+    """
+    if not coords:
+        return ""
+    raw = "|".join("%.5f,%.5f" % (float(a), float(b)) for a, b in coords)
+    return "-p" + hashlib.md5(raw.encode("utf-8")).hexdigest()[:6]
 
 
 # ---------------------------------------------------------------- GPX

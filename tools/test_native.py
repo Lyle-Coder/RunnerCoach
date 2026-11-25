@@ -730,6 +730,81 @@ def main() -> int:
           and "不支持" in str((got6.get("f") or {}).get("error")),
           str(got6.get("f"))[:120])
 
+    print("\n21. 备赛：赛道轨迹（GPX 导入 / 换一条 / 清空，临时目录）")
+    # 一条 1 km 的折线：20 个点，每点约 50 m，跨 0.01 度纬度
+    gpx_pts = "".join(
+        '<trkpt lat="%.5f" lon="103.90000"><ele>%d</ele></trkpt>'
+        % (31.20000 + i * 0.00048, 900 + i * 5) for i in range(20))
+    gpx_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">'
+        '<trk><trkseg>' + gpx_pts + '</trkseg></trk></gpx>')
+    import base64 as _b64
+
+    code7 = (
+        "import base64, json;"
+        "from garmin_cn import native as N, event as E, eventui as U;"
+        "a=N.track_home('demo-42k');"
+        "b=N.event_action('gpx', {'slug':'demo-42k','name':'官方.gpx',"
+        "'data':base64.b64encode(b'''%s''').decode()});"
+        "c=N.track_home('demo-42k');"
+        # 旧页的俯视图和接口共用同一套几何：这里顺带钉住它没被改坏
+        "m=U._course_map('demo-42k', E._read('demo-42k','track_stats.json'));"
+        "d=N.event_action('gpx', {'slug':'demo-42k','name':'坏.gpx',"
+        "'data':base64.b64encode(b'hello').decode()});"
+        "e=N.event_action('gpx', {'slug':'demo-42k','name':'空.gpx','data':''});"
+        "f=N.event_action('gpx_del', {'slug':'demo-42k'});"
+        "g=N.track_home('demo-42k');"
+        "h=N.event_action('gpx_del', {'slug':'demo-42k'});"
+        "print(json.dumps({'a':a,'b':b,'c':{k:v for k,v in c.items() if k!='profile'},"
+        "'d':d,'e':e,'f':f,'g':g,'h':h,'prof':len(c.get('profile') or []),"
+        "'oldsvg':'<svg' in m},ensure_ascii=False))" % gpx_xml.replace("'", "\\'")
+    )
+    r = subprocess.run([sys.executable, "-c", code7], env=env5, cwd=str(ROOT),
+                       capture_output=True, text=True, timeout=90)
+    try:
+        got7 = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got7 = {}
+    a, b, c = got7.get("a") or {}, got7.get("b") or {}, got7.get("c") or {}
+    check("没导入时先说没有（不报错）",
+          a.get("has") is False and a.get("ok") is True, str(a)[:120])
+    check("导入 GPX 成功并算出里程",
+          b.get("ok") is True and 0.5 < float((b.get("data") or {}).get("km") or 0) < 1.5,
+          str((b.get("data") or {}).get("km")))
+    check("轨迹载荷带俯视图折线与坡度刻度",
+          c.get("has") is True
+          and str((c.get("map") or {}).get("path") or "").startswith("M ")
+          and c.get("tick_km") in (5, 10, 20), str(c.get("tick_km")))
+    check("剖面点数随里程密度给出", (got7.get("prof") or 0) >= 2,
+          str(got7.get("prof")))
+    check("起终点标在图上", len((c.get("map") or {}).get("pins") or []) >= 2,
+          str(((c.get("map") or {}).get("pins") or [])[:1]))
+    check("旧页俯视图还能画出来（同一套几何没被改坏）",
+          got7.get("oldsvg") is True, str(got7.get("oldsvg")))
+    check("文件里没有 <gpx> 就拒（说清原因）",
+          (got7.get("d") or {}).get("ok") is False
+          and "GPX" in str((got7.get("d") or {}).get("error")),
+          str(got7.get("d"))[:120])
+    check("空文件被拒", (got7.get("e") or {}).get("ok") is False,
+          str(got7.get("e"))[:120])
+    check("清空轨迹成功", (got7.get("f") or {}).get("ok") is True,
+          str(got7.get("f"))[:120])
+    check("清空后回到未导入（GPX 和统计一起删）",
+          (got7.get("g") or {}).get("has") is False, str(got7.get("g"))[:120])
+    check("重复清空说「还没有导入轨迹」",
+          (got7.get("h") or {}).get("ok") is False
+          and "没有导入" in str((got7.get("h") or {}).get("error")),
+          str(got7.get("h"))[:120])
+
+    st, jt, _, _ = req("GET", "/api/v1/event/track")
+    check("轨迹接口 200 且带 has", st == 200 and jt.get("ok") is True
+          and "has" in jt, str(jt)[:160])
+    st, jt2, _ = post("/api/v1/event/gpx",
+                      {"slug": "", "name": "x.gpx", "data": _b64.b64encode(b"hi").decode()})
+    check("接口层也挡不是 GPX 的文件",
+          st == 400 and "GPX" in str(jt2.get("error")), str(jt2)[:120])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

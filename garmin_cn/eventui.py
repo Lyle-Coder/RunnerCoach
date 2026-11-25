@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import io
 import re
 import urllib.parse as _up
@@ -430,13 +429,10 @@ def _amap_act(lat, lon, name: str, nav: bool = True) -> str:
 def _pin_tag(coords: list) -> str:
     """POI 变了就换一张底图：取景里要装下酒店，缓存名必须跟着坐标变。
 
-    不带这层的话，加完住宿仍命中导入 GPX 时那张「只按轨迹取景」的缓存，
-    酒店会落在画幅外，看一眼像是没标上。
+    这段连同映射都挪到了 `event.pin_tag`：新页（SPA）也要拼同一个缓存名，
+    各写一份的话，两个页面会互相把对方的底图挤掉。
     """
-    if not coords:
-        return ""
-    raw = "|".join("%.5f,%.5f" % (float(a), float(b)) for a, b in coords)
-    return "-p" + hashlib.md5(raw.encode("utf-8")).hexdigest()[:6]
+    return E.pin_tag(coords)
 
 
 def _course_pins(slug: str, line: list) -> list[dict]:
@@ -491,21 +487,7 @@ def _course_map(slug: str, stats: dict) -> str:
     剖面回答「哪一段在爬」，俯视图回答「它在哪儿」；起点、终点、住哪儿
     是赛前真正要找的三个点：点一下只为「看位置」，导航走图下那排按钮。
     """
-    line = stats.get("polyline") or []
-    if len(line) < 2:
-        # 加 polyline 之前导的老数据：现读一次 GPX，顺便补写回 stats，
-        # 免得每次打开赛事页都解析一遍几 MB 的 XML
-        try:
-            g = E._dir(slug) / "track.gpx"
-            if g.is_file():
-                r = E.parse_gpx(g, slug=slug, save=False)
-                line = r.get("polyline") or []
-                if line:
-                    _s2 = dict(stats)
-                    _s2["polyline"] = line
-                    E._write(slug, "track_stats.json", _s2)
-        except Exception:
-            line = []
+    line = E.track_line(slug, stats)
     if len(line) < 2:
         return ""
 

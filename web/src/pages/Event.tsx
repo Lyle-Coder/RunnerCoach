@@ -1,18 +1,20 @@
 /** 备赛（`/next/event`）：赛前天天要看的那几件事。
  *
  * 旧 `/event` 是一页七个分区（概览 / 轨迹地图 / 赛况 / 补给 / 装备 / 行程 /
- * 资料 / 设置），光首屏就要滑三屏。这一版只搬「看」这一层，顺序按赛前真正
- * 会问的问题排：
+ * 资料 / 设置），光首屏就要滑三屏。这一版按赛前真正会问的问题排：
  *
  * 1. 还有几天、什么状态、目标多少（概览）
  * 2. 每个 CP 到得比关门早多少（余量，最需要盯的一张表）
  * 3. 这一场要吃多少、哪段要背水（补给）
+ * 4. 赛道长什么样、爬升多少（轨迹，单独一个接口，自己带骨架屏）
+ * 5. 机票酒店订了没、强制装备齐了没、规程文件存了没
  *
- * 轨迹地图、资料上传、GPX 导入这些重活留在旧页，底部给一个明确入口。
+ * 还没搬过来的只剩「检查点表编辑」和赛事新建表单，底部给了明确入口。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { BackLink } from "../components/BackLink";
+import { EventTrack } from "../components/EventTrack";
 import { metaOf } from "../lib/router";
 import { isNative } from "../lib/native";
 import {
@@ -452,6 +454,8 @@ export function Event() {
             </section>
           ) : null}
 
+          <EventTrack slug={ev.slug} />
+
           {(() => {
             const trips = home?.trips || [];
             const books = home?.bookings || [];
@@ -728,7 +732,7 @@ export function Event() {
             >
               <b>完整赛事页</b>
               <span className="msub">
-                赛道地图、检查点表、强制装备、行程与预订、赛事资料、GPX 导入
+                检查点表编辑、补给假设、赛况记录、赛事设置
               </span>
               <i className="chev">›</i>
             </a>

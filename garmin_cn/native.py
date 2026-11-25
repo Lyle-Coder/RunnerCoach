@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -432,10 +433,10 @@ def _docs_payload(slug: str) -> dict:
 
 
 def event_home(slug: str | None = None) -> dict:
-    """备赛页第一层：列表 + 概览 + 检查点余量 + 补给。
+    """备赛页第一层：列表 + 概览 + 检查点余量 + 补给 + 行程 + 装备 + 资料。
 
-    只读本地（`events/<slug>/*.json`），不联网、不调模型。轨迹地图、资料、
-    GPX 导入这些重活在旧页，这里给一个明确入口。
+    只读本地（`events/<slug>/*.json`），不联网、不调模型。轨迹（含底图）单独
+    走 `track_home`：取底图可能联网几秒，不该拖住首屏。
     """
     from . import event as E
 
@@ -552,6 +553,151 @@ def _hms(sec) -> str:
     return "%d:%02d:%02d" % (t // 3600, t % 3600 // 60, t % 60)
 
 
+def _track_payload(slug: str) -> dict:
+    """赛道轨迹：俯视图几何 + 海拔剖面 + CP 里程对照。
+
+    单独一个载荷（`GET /api/v1/event/track`），不并进 `event_home`：底图缓存
+    没命中时要联网取图（最多 6 秒），挂在首屏上会让整页等一张图。
+
+    坐标一律在这里算好：底图版走 `basemap.frame`（和旧页同一份几何），没有
+    底图就退成等距圆柱投影——前端只按 720×360 画，不需要知道用没用到高德。
+    """
+    from . import event as E
+
+    try:
+        stats = E._read(slug, "track_stats.json")
+    except Exception:      # noqa: BLE001 - 坏文件当没有，别把整页拖挂
+        stats = {}
+    if not stats:
+        return {"has": False, "slug": slug}
+    try:
+        ev = E._read(slug, "event.json") or {}
+    except Exception:      # noqa: BLE001
+        ev = {}
+
+    line = E.track_line(slug, stats)
+    total = float(stats.get("total_km") or 0)
+    up = int(stats.get("ascent_m") or 0)
+    dist = float(ev.get("distance_km") or 0)
+    asc = int(ev.get("ascent_m") or 0)
+    d_km = round(total - dist, 1) if dist else None
+    d_up = up - asc if asc else None
+    deviated = False
+    edition = ""
+    try:
+        cmp = E.track_compare(slug)
+        deviated = not cmp.get("same_course", True)
+    except Exception:      # noqa: BLE001
+        cmp = {"rows": []}
+    try:
+        # 届次属于赛道（course.json 的 reference），不在 event.json 里
+        ref = (E.load_course(slug).get("reference") or {}).get("track") or {}
+        edition = str(ref.get("edition") or "")
+    except Exception:      # noqa: BLE001
+        edition = ""
+    # 相差 0.3 km / 三成爬升算「对不上」：0.1 的差别是四舍五入，不值得报警
+    off = bool((d_km is not None and abs(d_km) >= 0.3)
+               or (d_up is not None and abs(d_up) > max(50, asc * 0.3)))
+
+    rows = []
+    for x in (cmp.get("rows") or []):
+        if x.get("km_gpx") is None:
+            continue
+        d = x["d_km"]
+        # 差 0.8 km 内算走对了路，1.5 km 以上基本是改线：判据只写在这里
+        rows.append({"idx": x["idx"], "name": x["name"],
+                     "km_official": x["km_official"], "km_gpx": x["km_gpx"],
+                     "d_km": d,
+                     "level": "bad" if abs(d) > 1.5 else
+                              ("warn" if abs(d) > 0.8 else "ok")})
+
+    pins = []
+    if len(line) >= 2:
+        short = str(ev.get("short") or ev.get("name") or "赛事")[:12]
+        for kind, label, p in (("start", "起点", line[0]),
+                               ("end", "终点", line[-1])):
+            pins.append({"kind": kind, "label": label,
+                         "lat": p[0], "lon": p[1], "name": short + " · " + label})
+        try:
+            for p in E.trip_pins(slug):
+                # 只认住宿：机场和车站在几十公里外，一起入画会把赛道压成一小团
+                if p["kind"] != "stay":
+                    continue
+                pins.append({"kind": "stay", "label": "住宿", "lat": p["lat"],
+                             "lon": p["lon"],
+                             "name": str(p.get("place") or p.get("label") or "住宿")})
+        except Exception:      # noqa: BLE001
+            pass
+
+    W, H = E.MAP_W, E.MAP_H
+    img, path = None, ""
+    if len(line) >= 2:
+        extra = [[p["lat"], p["lon"]] for p in pins
+                 if p["kind"] not in ("start", "end")]
+        ident = E.map_ident(slug) + E.pin_tag(extra)
+        bm = None
+        try:
+            from . import basemap as BM
+
+            if BM.available():
+                # 导入时已经预取过一次，这里命中缓存是秒回；没命中最多等 6 秒
+                bm = BM.ensure(line, W, H, ident=ident, timeout=6, extra=extra)
+        except Exception:      # noqa: BLE001 - 取不到底图就画矢量轨迹
+            bm = None
+        if bm:
+            xy, g = BM.frame(line, bm["meta"], W, H)
+            img = {"url": "/basemap/%s-%dx%d.png" % (ident, W, H),
+                   "w": g["w"], "h": g["h"], "s": round(g["s"], 4),
+                   "tx": round(g["tx"], 2), "ty": round(g["ty"], 2)}
+            pts = g["pts"]
+        else:
+            from . import activity as A
+
+            pts, xy = A.projector(line + extra, W, H, pad=16)
+            pts = pts[:len(line)]
+        for p in pins:
+            try:
+                p["x"], p["y"] = (round(v, 1) for v in xy(p["lat"], p["lon"]))
+            except Exception:      # noqa: BLE001
+                p["x"] = p["y"] = 0
+        path = "M " + " L ".join("%.1f,%.1f" % (x, y) for x, y in pts)
+
+    return {
+        "has": bool(len(line) >= 2),
+        "slug": slug,
+        "km": total, "ascent": up,
+        "descent": int(stats.get("descent_m") or 0),
+        "points": int(stats.get("points") or 0),
+        "min_ele": int(stats.get("min_ele") or 0),
+        "max_ele": int(stats.get("max_ele") or 0),
+        # 刻度疏密跟着赛程走：全马 5 km、百公里 10 km、168 用 20 km
+        "tick_km": 5 if total <= 45 else (10 if total <= 120 else 20),
+        "profile": [list(p) for p in (stats.get("profile") or [])],
+        "waypoints": len(stats.get("waypoints") or []),
+        "compare": rows,
+        "same_course": not deviated,
+        "unmatched": list(cmp.get("unmatched") or [])[:6],
+        "vs": {"km": d_km, "up": d_up, "off": off, "edition": edition},
+        "map": {"w": W, "h": H, "img": img, "path": path, "pins": pins},
+    }
+
+
+def track_home(slug: str | None = None) -> dict:
+    """赛道轨迹（`GET /api/v1/event/track`）：慢块，单独一个接口。
+
+    底图可能联网、剖面有几百个点，所以不跟 `event_home` 挤在一起——首屏该
+    秒开，轨迹卡自己带骨架屏。
+    """
+    from . import event as E
+
+    try:
+        s = E.active_slug(slug or None)
+    except ValueError:
+        return {"ok": True, "has": False, "slug": "",
+                "note": "还没有赛事，先建一场再看赛道。"}
+    return dict(ok=True, **_track_payload(s))
+
+
 def event_action(action: str, payload: dict) -> dict:
     """目前只有一个写动作：改目标完赛。校验在 `event.set_target`。"""
     from . import event as E
@@ -624,6 +770,57 @@ def event_action(action: str, payload: dict) -> dict:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "data": {"file": got,
                                      "docs": _docs_payload(ev_slug(E, slug))}}
+    if action == "gpx":
+        # 导入 / 换一条轨迹。先落临时文件再解析：`parse_gpx(save=True)` 只在
+        # 解析成功后才把文件拷进赛事目录，所以选错文件不会把已有轨迹弄没。
+        import base64
+        import tempfile
+
+        name = str(body.get("name") or "track.gpx")
+        raw = body.get("data") or ""
+        if isinstance(raw, str) and raw.startswith("data:"):
+            raw = raw.partition(",")[2]
+        try:
+            blob = base64.b64decode(raw, validate=True) if raw else b""
+        except Exception:      # noqa: BLE001
+            return {"ok": False, "error": "文件内容不是有效的 base64"}
+        if not blob:
+            return {"ok": False, "error": "空文件"}
+        if len(blob) > 30 * 1024 * 1024:
+            # base64 之后约 40 MB，正好撞上接口的请求体上限；客户端拦在 20 MB
+            return {"ok": False, "error": "GPX 太大了（上限 20 MB）"}
+        # 按内容认，不看扩展名：手机分享出来的常常叫 `无标题.gpx` 或 `1.gpx`
+        head = blob[:4096].lower()
+        if b"<gpx" not in head:
+            return {"ok": False,
+                    "error": "这个文件里没有 GPX 轨迹（开头找不到 <gpx>）"}
+        s = ev_slug(E, slug)
+        tmp = Path(tempfile.mkdtemp(prefix="rc-gpx-")) / "track.gpx"
+        try:
+            tmp.write_bytes(blob)
+            try:
+                E.parse_gpx(tmp, slug=s)
+            except ValueError as e:
+                return {"ok": False, "error": str(e)}
+        except (OSError, ET.ParseError) as e:
+            return {"ok": False, "error": "解析失败：%s" % e}
+        return {"ok": True, "data": _track_payload(s),
+                "name": name}
+    if action == "gpx_del":
+        # 清空轨迹：GPX 和统计一起删，只删一个会留下「没有 GPX 却还有剖面」
+        s = ev_slug(E, slug)
+        gone = 0
+        for nm in ("track.gpx", "track_stats.json"):
+            p = E._dir(s) / nm
+            try:
+                if p.is_file():
+                    p.unlink()
+                    gone += 1
+            except OSError:
+                pass
+        if not gone:
+            return {"ok": False, "error": "还没有导入轨迹"}
+        return {"ok": True, "data": {"has": False, "slug": s}}
     if action == "gear":
         # 勾选强制装备：只改 gear.md 里那一行，说明行原样保留（event.set_gear）
         try:

@@ -2392,6 +2392,9 @@ class _Handler(SimpleHTTPRequestHandler):
             if path == "/api/v1/event":
                 # 备赛页第一层：列表 / 概览 / 检查点余量 / 补给。只读本地。
                 return self._json(N.event_home(one("slug") or None))
+            if path == "/api/v1/event/track":
+                # 赛道轨迹（俯视图 + 剖面 + CP 对照）：慢块，页面自己带骨架屏。
+                return self._json(N.track_home(one("slug") or None))
             if path == "/api/v1/account":
                 # 账号页：登录状态 + 昵称。只读本机配置（外加一次 /v1/me）。
                 return self._json(N.account_home())
@@ -2460,6 +2463,9 @@ class _Handler(SimpleHTTPRequestHandler):
         if path == "/api/v1/event/attach":
             # 附件走 base64 上传：旧页允许 20 MB，编码后约 27 MB，
             # 再留一点 JSON 与字段的余量。
+            cap = 40 * 1024 * 1024
+        elif path == "/api/v1/event/gpx":
+            # GPX 是纯文本，42 km 的官方轨迹通常 1–3 MB；40 MB 是上限不是常态
             cap = 40 * 1024 * 1024
         elif posture:
             cap = 12 * 1024 * 1024
