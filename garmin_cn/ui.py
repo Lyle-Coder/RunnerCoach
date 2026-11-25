@@ -2835,18 +2835,7 @@ def me_page() -> str:
             sec("账号与数据", sources) +
             sec("常用", tool_tiles) +
             sec("数据与备份", data_tiles) +
-            sec("本地数据", stat_line +
-                # 重构中的新前端（SPA）。放成这一组末尾的一个按钮，不做成
-                # 竖排行也不占 2 列网格：行数有上限（多了这页就变成长列表），
-                # 网格是成对的（单数最后一行会只挂一张卡）。
-                # 试用完从新页面底部的「我的」能回来。
-                # 2.1.6：新版不再是「另一个 App」，只留三个确实更好的试验页。
-                # 其余页面留在旧版，从这里进；进去后底部五格也回旧页。
-                # 2.1.9 放弃备赛、2.1.10 放弃今日：新版只剩「计划」一个试验页。
-                # 今日/备赛都回旧页——旧的那两页是日常主力，重写的版本不如原来。
-                '<div class="pager">'
-                '<a class="btn" href="/next/plan">新版计划（试验）</a>'
-                '</div>') +
+            sec("本地数据", stat_line) +
             sec("关于", about) +
             '</div>')
     return page("ME · 我的", "数据与设置", "管理账号、数据备份和隐私", body, chips)
@@ -2855,8 +2844,7 @@ def me_page() -> str:
 def privacy_page() -> str:
     """隐私说明：App 内可独立引用的一页。
 
-    正文只有一份，在 `garmin_cn/privacytext.py`（SPA 的 `/next/privacy` 读的是
-    同一份）。这里只负责把它渲染成旧版页面，改文案别改这里。
+    正文只有一份，在 `garmin_cn/privacytext.py`。这里只负责渲染，改文案别改这里。
     """
     from . import privacytext as PT
 

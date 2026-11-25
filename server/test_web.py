@@ -513,37 +513,20 @@ def main() -> int:
         check("含 url() 的样式被拒（返回空）", st == 200 and js.get("css") == "",
               str(js)[:160])
 
-        print("\n3.6 新版静态页与灰度开关")
-        st, _, txt, hdrs = req("GET", "/next")
-        check("/next 可访问", st == 200 and "root" in txt, f"{st}")
-        st, _, txt, _ = req("GET", "/next/history")
-        check("深链接回 index（history 回退）", st == 200 and "root" in txt, str(st))
-        st, _, txt, _ = req("GET", "/next/assets/nope-123.js")
-        check("找不到的资产不抛 500", st == 200, str(st))
-
-        st, _, txt, hdrs = req("GET", "/app?spa=1", cookie=ck_a)
-        check("?spa=1 跳到 /next",
-              st in (302, 303) and hdrs.get("Location") == "/next",
+        print("\n3.6 只有一套界面（SPA 已下线）")
+        st, _, txt, hdrs = req("GET", "/next", cookie=ck_a)
+        check("/next 已下线（303/302 回首页）",
+              st in (302, 303) and hdrs.get("Location") in ("/", "/app"),
               f"{st} {hdrs.get('Location')}")
-        # 这个测试用户没连数据源，旧页面自己会 303 到「连接数据源」——重要的是
-        # 别被送去 /next。所以只断言「没跳新版」，不硬要求 200。
-        st, _, txt, hdrs = req("GET", "/w?spa=1", cookie=ck_a)
-        check("小组旧页在开关下跳新版",
-              st in (302, 303) and hdrs.get("Location") == "/next/group",
+        # 灰度开关一并退休：带 ?spa=1 也只是旧页面，绝不跳新版
+        st, _, txt, hdrs = req("GET", "/app?spa=1", cookie=ck_a)
+        check("?spa=1 不再跳新版",
+              "/next" not in (hdrs.get("Location") or ""),
               f"{st} {hdrs.get('Location')}")
         st, _, txt, hdrs = req("GET", f"/w/g/{gid}?spa=1", cookie=ck_a)
-        check("组页旧路径也跳新版",
-              st in (302, 303) and hdrs.get("Location") == f"/next/group/{gid}",
+        check("组页带 ?spa=1 也留在旧页",
+              "/next" not in (hdrs.get("Location") or ""),
               f"{st} {hdrs.get('Location')}")
-        st, _, txt, _ = req("GET", f"/w/g/{gid}?spa=0", cookie=ck_a)
-        check("?spa=0 仍是旧组页", st == 200 and "本周榜" in txt, f"{st}")
-
-        st, _, txt, hdrs0 = req("GET", "/app?spa=0", cookie=ck_a)
-        if st in (302, 303):
-            check("?spa=0 不回新版", hdrs0.get("Location") != "/next",
-                  str(hdrs0.get("Location")))
-        else:
-            check("?spa=0 仍是旧页面", st == 200 and "恢复度" in txt, str(st))
 
         print("\n4. 权限")
         st, _, txt, _ = req("GET", f"/w/g/{gid}", cookie="")

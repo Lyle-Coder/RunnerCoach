@@ -2306,21 +2306,6 @@ def start_worker() -> None:
 
 
 # ---------------------------------------------------------------- 路由入口
-def _spa_on(qs: dict) -> bool:
-    """要不要进新版（SPA）。
-
-    优先级：URL 上的 `?spa=1/0` > 环境变量 `RC_SPA=1`。这样内测用户拿一个
-    链接就能自己进退，不用等发版；出问题把 env 去掉、或让他点 `?spa=0`
-    就回到旧页面。**旧路径一直在**，这是灰度能成立的前提。
-    """
-    v = (qs.get("spa") or [""])[-1]
-    if v == "1":
-        return True
-    if v == "0":
-        return False
-    return os.environ.get("RC_SPA", "") == "1"
-
-
 def handle_get(handler) -> None:
     u = urllib.parse.urlsplit(handler.path)
     path = u.path.rstrip("/") or "/app"
@@ -2349,8 +2334,6 @@ def handle_get(handler) -> None:
         return _redirect(handler, "/app/login")
 
     if path == "/app":
-        if _spa_on(qs):
-            return _redirect(handler, "/next")
         return _today_page(handler, me, qs)
     if path == "/app/history":
         return _history_page(handler, me, qs)

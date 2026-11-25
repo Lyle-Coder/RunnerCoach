@@ -25,147 +25,198 @@ import html as _h
 import json
 
 CSS = D.TOKENS + D.ALIASES + """
-:root{
-  /* 教练页曾经自带一份色板，和 ui.py 各写各的——已经漂过一次：
-     这里的 --faint 是 #4E6076，比主色板暗两档，副标题在教练页明显更糊。
-     现在统一引用 design.py，只留这几个历史别名。 */
-  --card:var(--surface);
-  --line-2:var(--line);
-  --green:var(--brand); --green-soft:var(--brand-soft);
-}
+/* 教练页（2.1.12 按 `docs/设计语言.md` §4.11 重排）。
+   类名统一 c- 前缀：这里的 hero 是「一句结论 + 一个动作」，和首页那张
+   多格 hero 语义不同，混用会让两页互相牵连。 */
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;color:var(--ink);
-  background:
-    radial-gradient(900px 520px at 78% -8%, rgba(59,130,246,.17), transparent 62%),
-    radial-gradient(680px 420px at 6% 2%, rgba(34,211,238,.10), transparent 60%),
-    var(--bg);
+body{margin:0;color:var(--ink);background:
+  radial-gradient(760px 420px at 82% -6%, rgba(59,130,246,.13), transparent 62%),
+  var(--bg);
   background-attachment:fixed;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
-  -webkit-font-smoothing:antialiased;line-height:1.6;font-size:14px;
+  -webkit-font-smoothing:antialiased;line-height:1.6;font-size:var(--fs-body);
   padding-bottom:env(safe-area-inset-bottom)}
-.wrap{max-width:720px;margin:0 auto;padding:16px 14px 24px}
-.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
-.top h1{margin:0;font-size:20px;font-weight:600;letter-spacing:.2px}
-.top .sub{font-size:12px;color:var(--muted);margin-top:2px}
-.gear{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:var(--card);
-  display:flex;align-items:center;justify-content:center;font-size:16px;color:var(--ink-2);cursor:pointer}
-.tabs{display:flex;gap:6px;background:rgba(9,14,22,.9);border:1px solid rgba(96,165,250,.12);border-radius:14px;padding:4px;margin-bottom:14px}
-.tabs button{flex:1;border:0;background:transparent;color:var(--ink-2);font-size:14px;font-weight:500;
-  padding:8px 0;border-radius:10px;font-family:inherit;cursor:pointer;transition:.15s}
-.tabs button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:12px}
-.card h3{margin:0 0 10px;font-size:12px;font-weight:600;color:var(--muted);letter-spacing:1px}
-.head{font-size:20px;font-weight:600;line-height:1.35;letter-spacing:.2px}
-.focus{font-size:14px;color:var(--ink-2);margin-top:6px}
+.wrap{max-width:720px;margin:0 auto;padding:20px 16px 32px}
+
+/* ---- 页头：kicker → h1 → 导语 → 胶囊（§4.11 第一段） ---- */
+.top{position:relative;margin-bottom:20px;padding-right:44px}
+.kicker{font-size:11px;font-weight:600;letter-spacing:2px;color:var(--brand-ink)}
+.top h1{margin:4px 0 0;font-size:24px;line-height:1.25;font-weight:600;letter-spacing:.2px}
+.lede{margin:6px 0 0;max-width:30em;font-size:14px;color:var(--ink-2)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
-.chip{font-size:12px;padding:3px 9px;border-radius:999px;background:var(--green-soft);color:#8CC2FF}
-.chip.gray{background:var(--line-2);color:var(--ink-2)}
-.chip.amber{background:var(--amber-soft);color:#F5C26B}
+.chip{font-size:11px;padding:4px 9px;border-radius:var(--r-pill);
+  border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2)}
+.chip:empty{display:none}
+.gear{position:absolute;right:0;top:0;width:36px;height:36px;border-radius:10px;
+  border:1px solid var(--line);background:var(--surface-2);
+  display:flex;align-items:center;justify-content:center;font-size:15px;
+  color:var(--ink-2);cursor:pointer}
+
+/* ---- 段控：44 高，选中用 surface-3 + 品牌描边 ---- */
+.tabs{display:flex;gap:4px;margin-bottom:20px}
+.tabs button{flex:1;height:44px;border:1px solid transparent;border-radius:var(--r-1);
+  background:var(--surface-2);color:var(--ink-3);font:inherit;font-size:14px;
+  font-weight:500;cursor:pointer;transition:.12s}
+.tabs button.on{background:var(--surface-3);border-color:var(--line-brand);
+  color:var(--brand-ink)}
+
+/* ---- 卡片 ---- */
+.card{background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-3);padding:16px}
+.card+.card{margin-top:12px}
+
+/* ---- ① hero：本页唯一发光 ---- */
+.c-hero{background:linear-gradient(180deg,var(--surface-2) 0%,var(--surface) 62%);
+  box-shadow:var(--e2)}
+.c-verdict{display:flex;align-items:center;gap:8px;font-size:20px;
+  font-weight:600;line-height:1.3;letter-spacing:-.2px}
+.c-dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--ink-3)}
+.c-dot.ok{background:var(--ok);box-shadow:0 0 10px rgba(63,211,154,.5)}
+.c-dot.warn{background:var(--warn);box-shadow:0 0 10px rgba(245,165,36,.45)}
+.c-dot.bad{background:var(--bad);box-shadow:0 0 10px rgba(242,85,90,.45)}
+.c-para{margin:6px 0 0;font-size:14px;line-height:1.65;color:var(--ink-2)}
+.c-fold{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+.c-fold>summary{cursor:pointer;font-size:12px;color:var(--ink-3);list-style:none}
+.c-fold>summary::-webkit-details-marker{display:none}
+.c-fold>summary::after{content:" ›"}
+.c-fold[open]>summary::after{content:" ⌄"}
+.c-why{margin:8px 0 0;font-size:14px;line-height:1.75;color:var(--ink-2);
+  white-space:pre-wrap}
+.c-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin-top:12px;font-size:11px;color:var(--ink-3);flex-wrap:wrap}
+
+/* ---- ② 二级：16/600 + 3px 品牌竖条 ---- */
+.c-sec{font-size:16px;font-weight:600;margin:0 0 10px;padding-left:9px;position:relative}
+.c-sec::before{content:"";position:absolute;left:0;top:3px;bottom:3px;width:3px;
+  border-radius:2px;background:var(--brand)}
+/* ---- ③ 三级：12/600 灰字，不画竖条 ---- */
+.c-lvl3{font-size:12px;font-weight:600;letter-spacing:1.2px;
+  color:var(--ink-3);margin:0 0 8px}
+.c-sub{font-size:12px;color:var(--ink-3);margin:14px 0 8px}
+
+/* ---- 按钮 ---- */
+.btn{border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2);
+  border-radius:var(--r-1);padding:9px 14px;font-size:14px;font-family:inherit;
+  cursor:pointer;white-space:nowrap}
+.btn:active{opacity:.82}
+.btn.primary{background:var(--brand);border-color:transparent;color:#04121F;
+  font-weight:600}
+.btn.sm{padding:7px 12px;font-size:12px;min-height:36px}
+.btn.wide{display:block;width:100%;text-align:center;margin-top:14px}
+.btn:disabled{opacity:.5}
+
+/* ---- 列表（做 / 不做） ---- */
 ul.list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:9px}
 ul.list li{display:flex;gap:9px;font-size:14px;line-height:1.6;color:var(--ink-2)}
-ul.list li .ic{flex:0 0 auto;width:17px;height:17px;border-radius:50%;font-size:11px;
+ul.list li .ic{flex:none;width:17px;height:17px;border-radius:50%;font-size:11px;
   display:flex;align-items:center;justify-content:center;margin-top:2px;font-weight:600}
-.ic.yes{background:var(--green-soft);color:var(--green)}
-.ic.no{background:var(--line-2);color:var(--muted)}
-.ic.warn{background:var(--amber-soft);color:var(--amber)}
-.watch{display:flex;gap:9px;background:var(--amber-soft);border-radius:14px;padding:11px 13px;
-  font-size:14px;color:#7A5A0E;line-height:1.55}
-.why{font-size:14px;color:var(--ink-2);line-height:1.75;white-space:pre-wrap}
-.meta{font-size:11px;color:var(--faint);margin-top:12px;display:flex;justify-content:space-between;
-  gap:8px;align-items:center;flex-wrap:wrap}
-.btn{border:1px solid var(--line);background:var(--card);color:var(--ink-2);border-radius:10px;
-  padding:8px 13px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap;flex:0 0 auto}
-.btn:active{background:rgba(59,130,246,.14)}
-.btn.primary{background:linear-gradient(135deg,#3B82F6,#22D3EE);border-color:transparent;color:#04121F;font-weight:600}
-.btn.primary:active{background:#2A6FE0}
-.btn:disabled{opacity:.5}
+.ic.yes{background:var(--brand-soft);color:var(--brand-ink)}
+.ic.no{background:var(--surface-3);color:var(--ink-3)}
+.ic.warn{background:var(--warn-soft);color:var(--warn)}
+.focus{font-size:14px;color:var(--ink-2);margin-top:6px}
+.c-warn{display:flex;gap:9px;background:var(--warn-soft);border-radius:10px;
+  padding:10px 12px;font-size:14px;line-height:1.55;color:var(--warn);
+  margin-top:12px}
+.note{font-size:12px;color:var(--ink-3);margin-top:6px;line-height:1.65}
+
+/* ---- 体重页：趋势与营养四格 ---- */
+svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
+.kv{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.kv div{background:var(--surface-2);border-radius:var(--r-1);padding:9px 8px;
+  text-align:center}
+.kv .v{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.kv .k{font-size:11px;color:var(--ink-3);margin-top:2px}
+
+/* ---- 骨架屏 / 错误 / 空态 ---- */
 .skel{height:14px;border-radius:6px;background:linear-gradient(90deg,#16202F 25%,#22304A 37%,#16202F 63%);
   background-size:400% 100%;animation:sh 1.2s ease infinite;margin-bottom:9px}
 @keyframes sh{0%{background-position:100% 50%}100%{background-position:0 50%}}
-.empty{text-align:center;padding:22px 10px;color:var(--muted);font-size:14px;line-height:1.7}
+.empty{text-align:center;padding:22px 10px;color:var(--ink-3);font-size:14px;line-height:1.7}
 .empty b{display:block;color:var(--ink);font-size:15px;font-weight:600;margin-bottom:6px}
-.err{border-left:3px solid var(--red);background:var(--red-soft);border-radius:10px;padding:12px 14px;
-  font-size:14px;color:#8C2F2A;line-height:1.65}
+.err{border-left:3px solid var(--bad);background:var(--bad-soft);border-radius:10px;
+  padding:12px 14px;font-size:14px;color:var(--ink-2);line-height:1.65}
 .err b{display:block;margin-bottom:4px}
-.det{margin-top:8px;font-size:12px;color:var(--faint)}
+.det{margin-top:8px;font-size:12px;color:var(--ink-3)}
 .det summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
-.quote{font-size:12px;color:var(--muted);background:rgba(9,14,22,.9);border-radius:10px;padding:8px 10px;
-  margin-top:8px;white-space:pre-wrap;max-height:160px;overflow:auto}
-.kv{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:4px}
-.kv div{background:rgba(9,14,22,.9);border-radius:10px;padding:9px 8px;text-align:center}
-.kv .v{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
-.kv .k{font-size:11px;color:var(--muted);margin-top:2px}
-/* 聊天 */
+.quote{font-size:12px;color:var(--ink-3);background:var(--surface-2);border-radius:10px;
+  padding:8px 10px;margin-top:8px;white-space:pre-wrap;max-height:160px;overflow:auto}
+
+/* ---- 对话 ---- */
 .chat{display:flex;flex-direction:column;gap:10px;min-height:40vh}
-.msg{max-width:86%;padding:10px 13px;border-radius:14px;font-size:14px;line-height:1.65;
-  white-space:pre-wrap;word-break:break-word}
-.msg.u{align-self:flex-end;background:linear-gradient(135deg,#3B82F6,#2A6FE0);color:#F2F8FF;border-bottom-right-radius:5px}
-.msg.a{align-self:flex-start;background:var(--card);border:1px solid var(--line);
+.msg{max-width:86%;padding:10px 13px;border-radius:14px;font-size:14px;
+  line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.msg.u{align-self:flex-end;background:var(--brand);color:#F2F8FF;
+  border-bottom-right-radius:5px}
+.msg.a{align-self:flex-start;background:var(--surface);border:1px solid var(--line);
   border-bottom-left-radius:5px}
-.msg.a.think{color:var(--muted);font-style:normal}
-/* 归档提示：不是一条对话，是分隔线，所以居中 + 虚线 + 不占气泡宽度 */
-.msg.sys{align-self:center;max-width:92%;background:transparent;border:1px dashed var(--line);
-  color:var(--muted);font-size:12px;padding:5px 10px;border-radius:10px}
-/* 「加载更早」：贴在对话顶部，虚线弱化，别跟气泡抢注意力 */
-.chat .more{align-self:center;margin:2px auto 4px;color:var(--muted);border-style:dashed}
-.quick{display:flex;gap:7px;flex-wrap:wrap;margin-top:4px}
-.quick button{border:1px solid var(--line);background:var(--card);border-radius:999px;
-  padding:7px 12px;font-size:12px;color:var(--ink-2);font-family:inherit}
+.msg.a.think{color:var(--ink-3)}
+.msg.sys{align-self:center;max-width:92%;background:transparent;
+  border:1px dashed var(--line);color:var(--ink-3);font-size:12px;
+  padding:5px 10px;border-radius:10px}
+.chat .more{align-self:center;margin:2px auto 4px;color:var(--ink-3);border-style:dashed}
+.quick{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px;justify-content:center}
+.quick button{border:1px solid var(--line);background:var(--surface-2);
+  border-radius:var(--r-pill);padding:7px 12px;font-size:12px;color:var(--ink-2);
+  font-family:inherit;cursor:pointer}
 .composer{position:sticky;bottom:0;background:linear-gradient(180deg,rgba(7,11,18,0) 0%,var(--bg) 30%);
   padding:10px 0 calc(10px + env(safe-area-inset-bottom))}
-.composer .row{display:flex;gap:8px;align-items:flex-end;background:var(--card);border:1px solid var(--line);
-  border-radius:14px;padding:7px 7px 7px 12px}
-.composer textarea{flex:1;border:0;outline:0;resize:none;font-family:inherit;font-size:14px;
-  line-height:1.5;max-height:110px;background:transparent;color:var(--ink);padding:6px 0}
-.composer .send{width:34px;height:34px;border-radius:10px;border:0;background:linear-gradient(135deg,#3B82F6,#22D3EE);color:#04121F;
-  font-size:15px;flex:0 0 auto;cursor:pointer}
+.composer .row{display:flex;gap:8px;align-items:flex-end;background:var(--surface);
+  border:1px solid var(--line);border-radius:14px;padding:7px 7px 7px 12px}
+.composer textarea{flex:1;border:0;outline:0;resize:none;font-family:inherit;
+  font-size:14px;line-height:1.5;max-height:110px;background:transparent;
+  color:var(--ink);padding:6px 0}
+.composer .send{width:34px;height:34px;border-radius:10px;border:0;
+  background:var(--brand);color:#04121F;font-size:15px;flex:0 0 auto;cursor:pointer}
 .composer .send:disabled{background:#243246}
-/* 设置抽屉 */
+
+/* ---- 设置抽屉 ---- */
 .sheet{position:fixed;inset:0;background:rgba(3,6,11,.62);display:none;z-index:40}
 .sheet.on{display:block}
-.panel{position:absolute;left:0;right:0;bottom:0;max-height:88vh;overflow:auto;background:var(--bg);
-  border-radius:18px 18px 0 0;padding:18px 16px calc(24px + env(safe-area-inset-bottom));
-  animation:up .22s ease}
+.panel{position:absolute;left:0;right:0;bottom:0;max-height:88vh;overflow:auto;
+  background:var(--bg);border-radius:18px 18px 0 0;
+  padding:18px 16px calc(24px + env(safe-area-inset-bottom));animation:up .22s ease}
 @keyframes up{from{transform:translateY(18px);opacity:.6}to{transform:none;opacity:1}}
 .panel h2{margin:0 0 4px;font-size:16px;font-weight:600}
-.panel .hint{font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:14px}
-.seg{display:flex;gap:6px;background:rgba(9,14,22,.9);border:1px solid rgba(96,165,250,.12);border-radius:10px;padding:4px;margin-bottom:14px}
-.seg button{flex:1;border:0;background:transparent;padding:8px 0;border-radius:10px;font-size:14px;
-  font-family:inherit;color:var(--ink-2);font-weight:500}
-.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
-label.f{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
-input.f,select.f,textarea.f{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;
-  font-size:14px;font-family:inherit;background:var(--card);color:var(--ink);outline:0}
-input.f:focus,select.f:focus{border-color:var(--green)}
+.panel .hint{font-size:12px;color:var(--ink-3);line-height:1.6;margin-bottom:14px}
+.seg{display:flex;gap:4px;background:var(--surface-2);border:1px solid var(--line);
+  border-radius:var(--r-1);padding:4px;margin-bottom:14px}
+.seg button{flex:1;border:0;background:transparent;padding:8px 0;border-radius:10px;
+  font-size:14px;font-family:inherit;color:var(--ink-3);font-weight:500;cursor:pointer}
+.seg button.on{background:var(--surface-3);color:var(--ink)}
+label.f{display:block;font-size:12px;color:var(--ink-3);margin:12px 0 5px}
+input.f,select.f,textarea.f{width:100%;border:1px solid var(--line);border-radius:10px;
+  padding:10px 12px;font-size:14px;font-family:inherit;background:var(--surface);
+  color:var(--ink);outline:0}
+input.f:focus,select.f:focus{border-color:var(--line-brand)}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.note{font-size:12px;color:var(--faint);line-height:1.65;margin-top:6px}
 .act{display:flex;gap:8px;margin-top:16px}
 .act .btn{flex:1;text-align:center;padding:11px 0}
-.bal{display:flex;align-items:baseline;gap:8px;background:var(--card);border:1px solid var(--line);
-  border-radius:14px;padding:12px 14px;margin-top:10px}
+.bal{display:flex;align-items:baseline;gap:8px;background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--r-2);padding:12px 14px;margin-top:10px}
 .bal .n{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
-.bal .u{font-size:12px;color:var(--muted)}
+.bal .u{font-size:12px;color:var(--ink-3)}
 details.adv{margin-top:14px;border-top:1px dashed var(--line);padding-top:6px}
-details.adv summary{cursor:pointer;color:var(--muted);font-size:12px;padding:4px 0}
+details.adv summary{cursor:pointer;color:var(--ink-3);font-size:12px;padding:4px 0}
 details.adv[open] summary{margin-bottom:8px}
 .step{display:inline-block;min-width:18px;height:18px;line-height:18px;text-align:center;
-  border-radius:10px;background:var(--green-soft);color:var(--green);font-size:11px;margin-right:6px}
+  border-radius:10px;background:var(--brand-soft);color:var(--brand-ink);
+  font-size:11px;margin-right:6px}
 .spin{display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,.4);
-  border-top-color:#8CC2FF;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-1px}
+  border-top-color:var(--brand-ink);border-radius:50%;animation:sp .7s linear infinite;
+  vertical-align:-1px}
 @keyframes sp{to{transform:rotate(360deg)}}
-svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
-.foot{text-align:center;font-size:11px;color:var(--faint);line-height:1.7;margin-top:18px}
+.foot{text-align:center;font-size:11px;color:var(--ink-3);line-height:1.7;margin-top:24px}
 """
 
 BODY = """
 <div class="wrap">
-  <div class="top">
-    <div>
-      <h1>AI 教练</h1>
-      <div class="sub" id="sub">正在读取状态…</div>
-    </div>
+  <header class="top">
+    <div class="kicker">教练 · AI 建议</div>
+    <h1>AI 教练</h1>
+    <p class="lede">按今天的恢复度、睡眠和负荷给出训练建议，也能就着记录聊。</p>
+    <div class="chips"><span class="chip" id="sub">正在读取状态…</span></div>
     <div class="gear" id="gear" title="模型服务">⚙</div>
-  </div>
+  </header>
 
   <div class="tabs" id="tabs">__TABS__</div>
 
@@ -385,62 +436,77 @@ async function viewToday(force) {
     v.replaceChildren(box);
     return;
   }
-  const card = el('div', 'card');
-  card.appendChild(el('div', 'head', esc(j.headline || '今日建议')));
-  if (j.focus) card.appendChild(el('div', 'focus', esc(j.focus)));
+  const frag = document.createDocumentFragment();
 
-  if ((j.dos || []).length) {
-    card.appendChild(el('h3', null, '今天的安排'));
-    const ul = el('ul', 'list');
-    j.dos.forEach(t => {
-      const li = el('li');
-      li.appendChild(el('span', 'ic yes', '✓'));
-      li.appendChild(el('span', null, esc(t)));
-      ul.appendChild(li);
-    });
-    card.appendChild(ul);
-  }
-  if ((j.donts || []).length) {
-    const h = el('h3', null, '今天先别做'); h.style.marginTop = '16px';
-    card.appendChild(h);
-    const ul = el('ul', 'list');
-    j.donts.forEach(t => {
-      const li = el('li');
-      li.appendChild(el('span', 'ic no', '×'));
-      li.appendChild(el('span', null, esc(t)));
-      ul.appendChild(li);
-    });
-    card.appendChild(ul);
-  }
-  if (j.watch) {
-    const w = el('div', 'watch');
-    w.appendChild(el('span', null, '⚠'));
-    w.appendChild(el('span', null, esc(j.watch)));
-    w.style.marginTop = '16px';
-    card.appendChild(w);
-  }
+  /* ① hero：一句结论 + 一句理由 + **一个**动作。
+        主操作按状态收口：配好模型就「问教练」，没配好就「去设置模型」。
+        以前这里是「结论 + 安排 + 别做 + 为什么」全塞一张卡，四个部分一样重，
+        看完不知道该干嘛。 */
+  const ready = !!(STATE.config && STATE.config.configured);
+  const tone = j.watch ? 'warn' : 'ok';
+  const hero = el('div', 'card c-hero');
+  hero.appendChild(el('div', 'c-verdict',
+    '<i class="c-dot ' + tone + '"></i>' + esc(j.headline || '今日建议')));
+  if (j.focus) hero.appendChild(el('p', 'c-para', esc(j.focus)));
+  const cta = el('button', 'btn primary wide', ready ? '问教练' : '去设置模型');
+  cta.onclick = () => ready ? switchTab('chat') : openSheet();
+  hero.appendChild(cta);
   if (j.why) {
-    const h = el('h3', null, '为什么'); h.style.marginTop = '16px';
-    card.appendChild(h);
-    card.appendChild(el('div', 'why', esc(j.why)));
+    /* 「为什么」是依据，不是结论：默认收起，想核对再点开。 */
+    const d = el('details', 'c-fold');
+    d.appendChild(el('summary', null, '为什么这么建议'));
+    d.appendChild(el('div', 'c-why', esc(j.why)));
+    hero.appendChild(d);
   }
-
-  const meta = el('div', 'meta');
+  const meta = el('div', 'c-meta');
   meta.appendChild(el('span', null,
     (j.cached ? '缓存 · ' : '') + esc(j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : '')));
-  const b = el('button', 'btn', '重新生成');
+  const b = el('button', 'btn sm', '重新生成');
   b.onclick = () => viewToday(true);
   meta.appendChild(b);
-  card.appendChild(meta);
+  hero.appendChild(meta);
+  frag.appendChild(hero);
 
-  const frag = document.createDocumentFragment();
-  frag.appendChild(card);
+  /* ② 二级：今天怎么做。做与不做合在一张卡：它们回答的是同一个问题，
+        分成两块会读成两件事。 */
+  if ((j.dos || []).length || (j.donts || []).length || j.watch) {
+    const act = el('div', 'card');
+    act.appendChild(el('div', 'c-sec', '今天怎么做'));
+    if ((j.dos || []).length) {
+      const ul = el('ul', 'list');
+      j.dos.forEach(t => {
+        const li = el('li');
+        li.appendChild(el('span', 'ic yes', '✓'));
+        li.appendChild(el('span', null, esc(t)));
+        ul.appendChild(li);
+      });
+      act.appendChild(ul);
+    }
+    if ((j.donts || []).length) {
+      act.appendChild(el('div', 'c-sub', '今天先别做'));
+      const ul = el('ul', 'list');
+      j.donts.forEach(t => {
+        const li = el('li');
+        li.appendChild(el('span', 'ic no', '×'));
+        li.appendChild(el('span', null, esc(t)));
+        ul.appendChild(li);
+      });
+      act.appendChild(ul);
+    }
+    if (j.watch) {
+      const w = el('div', 'c-warn');
+      w.appendChild(el('span', null, '⚠'));
+      w.appendChild(el('span', null, esc(j.watch)));
+      act.appendChild(w);
+    }
+    frag.appendChild(act);
+  }
 
-  // 最近一次训练：一句话解读，点开看详情
+  /* ③ 三级：两个入口。灰标题、不画竖条——它们不是这一页的重点。 */
   const last = el('div', 'card');
-  last.appendChild(el('h3', null, '上一次训练'));
+  last.appendChild(el('div', 'c-lvl3', '上一次训练'));
   last.appendChild(el('div', 'focus', '看看这次练得怎么样，下次有什么可以调整。'));
-  const ab = el('button', 'btn', '分析最近一次训练');
+  const ab = el('button', 'btn sm', '分析最近一次训练');
   ab.style.marginTop = '12px';
   ab.onclick = () => analyzeLast(ab, last);
   last.appendChild(ab);
@@ -449,15 +515,13 @@ async function viewToday(force) {
   // 拍照记饮食：识别结果由 App 原生弹框确认；保存后一图流/看板/教练上下文
   // 读的都是同一份 meals.json，不需要在这里再传一遍。
   const mealCard = el('div', 'card');
-  mealCard.appendChild(el('h3', null, '今天吃了什么'));
+  mealCard.appendChild(el('div', 'c-lvl3', '今天吃了什么'));
   mealCard.appendChild(el('div', 'focus',
-    '拍张照，或直接写下吃了什么。补一句份量能让热量和营养估算更准。' +
-    '照片只用于这次识别。保存后可在每日看板和导出的长图里查看。'));
+    '拍张照，或直接写下吃了什么。补一句份量能让热量和营养估算更准。'));
   const mtxt = el('div', 'note', '正在读取今日记录…');
-  mtxt.style.marginTop = '10px';
   mealCard.appendChild(mtxt);
-  const mbtn = el('button', 'btn primary', '记饮食（拍照 / 直接描述）');
-  mbtn.style.marginTop = '12px';
+  const mbtn = el('button', 'btn sm', '记饮食（拍照 / 直接描述）');
+  mbtn.style.marginTop = '10px';
   mbtn.onclick = () => {
     if (window.GC && GC.action) GC.action('mealShot');
     else alert('拍照记饮食需要在 App 里使用');
@@ -474,6 +538,7 @@ async function viewToday(force) {
   cache.today = frag;
   v.replaceChildren(frag);
 }
+
 
 async function analyzeLast(btn, host) {
   btn.disabled = true; btn.textContent = '分析中…';
@@ -548,23 +613,45 @@ async function viewWeight(force) {
   }
   const frag = document.createDocumentFragment();
 
-  const c1 = el('div', 'card');
-  c1.appendChild(el('h3', null, '最近 ' + j.days + ' 天'));
-  c1.appendChild(el('div', 'head', esc(j.summary || '体重趋势')));
-  const chips = el('div', 'chips');
+  /* ① hero：一句结论 + 两个变化数 + 一个动作。 */
   const dl = Number(j.delta_total || 0);
-  chips.appendChild(el('span', 'chip' + (dl > 0 ? ' amber' : ''), (dl > 0 ? '+' : '') + dl.toFixed(1) + ' kg'));
-  chips.appendChild(el('span', 'chip gray', (Number(j.delta_per_week) > 0 ? '+' : '') +
-    Number(j.delta_per_week).toFixed(2) + ' kg/周'));
-  c1.appendChild(chips);
+  const dw = Number(j.delta_per_week || 0);
+  const hero = el('div', 'card c-hero');
+  hero.appendChild(el('div', 'c-verdict',
+    '<i class="c-dot ' + (Math.abs(dw) > 0.7 ? 'warn' : 'ok') + '"></i>'
+    + esc(j.summary || '体重趋势')));
+  const chips = el('div', 'chips');
+  chips.style.marginTop = '10px';
+  chips.appendChild(el('span', 'chip', (dl > 0 ? '+' : '') + dl.toFixed(1) + ' kg'));
+  chips.appendChild(el('span', 'chip', (dw > 0 ? '+' : '') + dw.toFixed(2) + ' kg/周'));
+  chips.appendChild(el('span', 'chip', '最近 ' + j.days + ' 天'));
+  hero.appendChild(chips);
+  const rb = el('button', 'btn primary wide', '重新分析');
+  rb.onclick = () => viewWeight(true);
+  hero.appendChild(rb);
+  if (j.rate_verdict) {
+    const d = el('details', 'c-fold');
+    d.appendChild(el('summary', null, '这个速度合适吗'));
+    d.appendChild(el('div', 'c-why', esc(j.rate_verdict)));
+    hero.appendChild(d);
+  }
+  const meta = el('div', 'c-meta');
+  meta.appendChild(el('span', null,
+    (j.cached ? '缓存 · ' : '') + esc(j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : '')));
+  hero.appendChild(meta);
+  frag.appendChild(hero);
+
+  /* ② 二级：趋势。 */
+  const c1 = el('div', 'card');
+  c1.appendChild(el('div', 'c-sec', '趋势'));
   c1.appendChild(spark(j.points, 'weight'));
-  if (j.rate_verdict) c1.appendChild(el('div', 'why', esc(j.rate_verdict)));
   frag.appendChild(c1);
 
+  /* ③ 三级：接下来两周 / 注意 / 吃法。 */
   if ((j.actions || []).length || (j.cautions || []).length) {
     const c2 = el('div', 'card');
     if ((j.actions || []).length) {
-      c2.appendChild(el('h3', null, '接下来两周'));
+      c2.appendChild(el('div', 'c-lvl3', '接下来两周'));
       const ul = el('ul', 'list');
       j.actions.forEach(t => {
         const li = el('li'); li.appendChild(el('span', 'ic yes', '✓'));
@@ -573,8 +660,7 @@ async function viewWeight(force) {
       c2.appendChild(ul);
     }
     if ((j.cautions || []).length) {
-      const h = el('h3', null, '注意'); h.style.marginTop = '16px';
-      c2.appendChild(h);
+      c2.appendChild(el('div', 'c-sub', '注意'));
       const ul = el('ul', 'list');
       j.cautions.forEach(t => {
         const li = el('li'); li.appendChild(el('span', 'ic warn', '!'));
@@ -587,8 +673,8 @@ async function viewWeight(force) {
 
   if (j.nutrition || (j.target && j.target.target_kcal)) {
     const c3 = el('div', 'card');
-    c3.appendChild(el('h3', null, '吃法'));
-    if (j.nutrition) c3.appendChild(el('div', 'why', esc(j.nutrition)));
+    c3.appendChild(el('div', 'c-lvl3', '吃法'));
+    if (j.nutrition) c3.appendChild(el('div', 'c-why', esc(j.nutrition)));
     const t = j.target || {};
     if (t.target_kcal) {
       const kv = el('div', 'kv');
@@ -599,23 +685,15 @@ async function viewWeight(force) {
         d.appendChild(el('div', 'k', k + ' · ' + u));
         kv.appendChild(d);
       });
-      kv.style.marginTop = '12px';
       c3.appendChild(kv);
     }
     frag.appendChild(c3);
   }
 
-  const meta = el('div', 'meta');
-  meta.appendChild(el('span', null,
-    (j.cached ? '缓存 · ' : '') + esc(j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : '')));
-  const b = el('button', 'btn', '重新分析');
-  b.onclick = () => viewWeight(true);
-  meta.appendChild(b);
-  frag.appendChild(meta);
-
   cache.weight = frag;
   v.replaceChildren(frag);
 }
+
 
 /* ---------------- 对话 ---------------- */
 const QUICK = ['今天的心率区间怎么控制？', '这周跑量是不是加太快了？', '比赛前两周该怎么减量？'];

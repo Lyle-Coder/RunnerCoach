@@ -57,7 +57,7 @@ BASELINE = ROOT / "tools" / "fixtures" / "page_sig.json"
 # `--full` 的整页基线：一页一个文件，肉眼可 diff。
 FULL_DIR = ROOT / "tools" / "fixtures" / "page_full"
 SLUGS = {"/": "home", "/plan": "plan", "/history": "history",
-         "/me?legacy=1": "me", "/privacy": "privacy"}
+         "/me": "me", "/privacy": "privacy", "/posture": "posture"}
 
 # 「延伸阅读」每 6 秒换一条，内部 random.shuffle——这是产品行为，不是抖动。
 # 比对整页时把它抹成一个占位符，其余部分必须逐字节相同。
@@ -69,14 +69,15 @@ def normalize(html: str) -> str:
 
 # 只比对这几页：它们是日常主力，也覆盖了四种页面形态（首屏大屏 / 列表 /
 # 表单 / 设置）。新增页面时在这里加一行，同时 `--save` 一次。
-PAGES = ["/", "/plan", "/history", "/me?legacy=1", "/privacy"]
+PAGES = ["/", "/plan", "/history", "/me", "/privacy", "/posture"]
 
 # `--check` 时额外确认这几句还在：结构没变但文案被换掉时也要有人看一眼。
 ANCHORS = {
     "/": ["今天该怎么练", "rc-hero"],
     "/plan": ["今天练什么"],
     "/history": ["历史数据"],
-    "/me?legacy=1": ["数据与设置"],
+    "/me": ["数据与设置"],
+    "/posture": ["体态评估", "pt-hero"],
 }
 
 SKIP_TAGS = {"script", "style", "svg", "path", "defs", "lineargradient",

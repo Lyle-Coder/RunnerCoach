@@ -86,25 +86,20 @@ def main() -> int:
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print(f"本地服务 127.0.0.1:{PORT}")
 
-    print("\n1. 内嵌 SPA")
-    st, _, txt, _ = req("GET", "/next/me")
-    check("/next/me 200", st == 200, str(st))
-    check("注入的运行时配置把底部五格指回旧页",
-          all(f'"{k}":"{v}"' in txt for k, v in (
-              ("today", "/"), ("coach", "/ai"), ("group", "/groups"),
-              ("history", "/history"), ("me", "/me?legacy=1"))), txt[:200])
-    check("脚本用的是 /next 前缀（否则资产全 404）",
-          "/next/assets/" in txt, txt[:200])
-
-    st, _, txt, _ = req("GET", "/next/nope/deep")
-    check("深链接回 index（前端路由自己画）", st == 200 and "/next/assets/" in txt,
-          str(st))
-
-    st, _, txt, _ = req("GET", "/next/day/2026-11-22")
-    check("二级页深链接能开（刷新/分享链接都靠它）",
-          st == 200 and "/next/assets/" in txt, str(st))
-    check("二级页也拿到运行时配置（否则底部导航会指错）",
-          "RC_NATIVE" in txt, txt[:120])
+    print("\n1. 只有一套界面（SPA 已下线）")
+    st, _, _, hdrs = req("GET", "/next")
+    check("/next 不再存在（302 回首页）",
+          st == 302 and hdrs.get("location") == "/",
+          f"{st} {hdrs.get('location')}")
+    st, _, txt, _ = req("GET", "/me")
+    check("/me 直接出旧页（不再 303 到新版）",
+          st == 200 and "数据与设置" in txt, str(st))
+    st, _, txt, _ = req("GET", "/posture")
+    check("/posture 是服务端渲染那一页",
+          st == 200 and "体态评估" in txt, str(st))
+    st, _, txt, _ = req("GET", "/event")
+    check("/event 回旧版备赛页（不再 303 到新版）",
+          st == 200 and "rc-eyebrow" in txt, str(st))
 
     st, js, _, _ = req("GET", "/api/v1/me")
     check("我的页状态 200", st == 200 and js.get("ok"), str(js)[:160])
@@ -118,15 +113,6 @@ def main() -> int:
     check("覆盖范围是数字",
           isinstance((js.get("coverage") or {}).get("days"), int),
           str(js.get("coverage")))
-
-    print("\n2. 旧路由跳新版")
-    st, _, _, hdrs = req("GET", "/me")
-    check("/me 303 到 /next/me",
-          st == 303 and hdrs.get("location") == "/next/me",
-          f"{st} {hdrs.get('location')}")
-    st, _, txt, _ = req("GET", "/me?legacy=1")
-    check("?legacy=1 还能打开旧页面（回退通道）",
-          st == 200 and "新版计划" in txt, str(st))
 
     print("\n3. 本地接口")
     st, js, _, _ = req("GET", "/api/v1/today")

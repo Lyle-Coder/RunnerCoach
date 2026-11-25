@@ -1603,11 +1603,14 @@ class Handler(BaseHTTPRequestHandler):
             if _p0 == "/app" or _p0.startswith("/app/"):
                 import webapp
                 return webapp.handle_get(self)
-            # 新版 SPA：静态产物 + 只读 JSON 接口。两者都不碰设备接口，
-            # 老路径原样保留，出问题把开关关掉就退回旧页面。
+            # 2.1.12：新版界面整体下线。以前发出去的 `/next/...` 链接回首页，
+            # 不留 404（旧书签、聊天记录里的地址还指着它）。
             if _p0 == "/next" or _p0.startswith("/next/"):
-                import spa
-                return spa.handle(self)
+                self.send_response(302)
+                self.send_header("Location", "/app")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
             if _p0 == "/api" or _p0.startswith("/api/"):
                 import api
                 return api.handle(self)

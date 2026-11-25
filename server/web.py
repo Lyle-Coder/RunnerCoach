@@ -185,32 +185,12 @@ def _msg_box(msg: str) -> str:
 
 
 # ---------------------------------------------------------------- 路由
-def _spa_on(query: dict) -> bool:
-    """和 `webapp._spa_on` 同一套规则：URL 优先，其次环境变量。
-
-    两份实现很讨厌，但这两个模块互相 import 会成环（webapp 已经 import web）。
-    规则只有三行，两边都写了断言（selftest 检查两处都在）。
-    """
-    import os
-
-    v = (query.get("spa") or [""])[0] if isinstance(query, dict) else ""
-    if v == "1":
-        return True
-    if v == "0":
-        return False
-    return os.environ.get("RC_SPA", "") == "1"
-
-
 def handle_get(path: str, query: dict, cookie: str | None) -> tuple:
     html = "text/html; charset=utf-8"
     me = M.me_of(cookie)
     if path in ("", "/w"):
         if me is None:
             return (200, login_page(), html, {})
-        # 灰度：新版（SPA）的小组页是 `/next/group`。只有在开关打开或带
-        # `?spa=1` 时才跳——旧页面一直可用，出问题 `?spa=0` 就回来。
-        if _spa_on(query):
-            return (303, b"", "text/plain", {"Location": "/next/group"})
         lst, err = _my_groups(me)
         # 只有一个组时直达组页，和 App 一样（带 ?list=1 才看列表）。
         # 列表页对单组用户是纯中转，点一下还是进同一个组。
@@ -223,9 +203,6 @@ def handle_get(path: str, query: dict, cookie: str | None) -> tuple:
     if len(parts) >= 3 and parts[0] == "w" and parts[1] == "g" and parts[2].isdigit():
         if me is None:
             return (303, b"", "text/plain", {"Location": "/w"})
-        if _spa_on(query):
-            return (303, b"", "text/plain",
-                    {"Location": f"/next/group/{int(parts[2])}"})
         import webgroup as WG
 
         return WG.handle(me, int(parts[2]), parts[3:], query)

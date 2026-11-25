@@ -138,44 +138,6 @@ def _plan_days_from_form(values: dict) -> list[dict]:
     return days
 
 
-# 注入给内嵌 SPA 的运行时配置。`legacy` 是底部导航里还没搬进 SPA 的几页：
-# 它们只存在于 App 的本地服务（云端是 `/app/ai`、`/w`、`/app/me`）。
-# 2.1.6：新版收窄成「几个试验页」。底部导航五格全部指回旧页——这才是
-# 「不再把 SPA 当第二个 App」的落点：在任何新版页面上点 tab 都能回到
-# 有全部功能的旧界面，不会被困在只做了一半的地方。
-_SPA_RUNTIME = (
-    '<script>window.RC_NATIVE={"legacy":{'
-    '"today":"/","coach":"/ai","group":"/groups","history":"/history",'
-    '"event":"/event","me":"/me?legacy=1"},'
-    '"api":"/api/v1"};</script>'
-)
-
-
-# 已经搬进 SPA 的页面：旧路由 303 过去。书签、外部链接、Kotlin 里的旧地址都
-# 还指着这些路径，直接 404 等于把入口删了。
-#
-# 留两条例外：`?legacy=1`（内测期万一新版出问题，能立刻退回旧页对照）与「没有
-# 构建产物」（一个没跑过 npm build 的包不该把整站关掉）。`/ai` 不在表里——
-# 模型服务的设置抽屉还在旧页，`gcAction("aiSettings")` 的兜底是 `/ai#settings`。
-# 2.1.2：先把默认退回旧页面（真机反馈「功能少了、排版乱、返回不好使」），
-# 新版从「我的 → 试用新版界面」进。这里先清空，补齐一页就往回开一条——
-# 表在，机制在，只是现在不redirect。
-_SPA_MOVED: dict[str, str] = {}
-
-
-def _spa_root() -> Path:
-    """内嵌 SPA 的根目录；没有构建产物时返回那个不存在的位置。
-
-    桌面调试（`cli.py serve`）没跑过 sync_python，退回仓库里那份产物——
-    免得非要打一次包才能看新版页面。APK 里走不到这一支。
-    """
-    root = Path(__file__).resolve().parent / "spaweb"
-    if (root / "index.html").is_file():
-        return root
-    alt = root.parent.parent / "server" / "web" / "spa"
-    return alt if (alt / "index.html").is_file() else root
-
-
 def _int(v, default: int = 0) -> int:
     try:
         return int(v)
@@ -350,18 +312,6 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def _do_GET(self) -> None:
         u = urlparse(self.path)
-        # 早于各个页面分支：搬走的页面统一 303，免得每个分支自己写一遍
-        _p = u.path[:-5] if u.path.endswith(".html") else (u.path or "/")
-        _to = _SPA_MOVED.get(_p or "/")
-        if (_to
-                and (parse_qs(u.query).get("legacy") or [""])[0] != "1"
-                and (Path(_spa_root()) / "index.html").is_file()):
-            self.send_response(303)
-            self.send_header("Location", _to)
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.close_connection = True
-            return
         if u.path == "/__ping":
             # App 启动时先用它确认服务真的能应答，再让 WebView loadUrl。
             # 只看 bind 成功不够：真机上偶发「先加载后 accept」，那一下就是黑屏。
@@ -382,10 +332,15 @@ class _Handler(SimpleHTTPRequestHandler):
         token = getattr(self.server, "token", "")
         if token and not self._gate(u, token):
             return
-        # 新版界面（重构中的 SPA）与它要的只读/写入接口。都放在 gate 之后：
-        # 局域网带访问码访问时，这条通道受同一套保护。
+        # 2.1.12 起没有「新版界面」了。旧书签、外部链接、以前分享出去的
+        # `/next/...` 一律回首页，不留死链。
         if u.path == "/next" or u.path.startswith("/next/"):
-            return self._spa()
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.close_connection = True
+            return
         if u.path.startswith("/api/v1/"):
             return self._native_api(u)
         # 五个 tab 的页面：同源、只读本地库，App 的 JS 桥照常挂在上面。
@@ -404,20 +359,8 @@ class _Handler(SimpleHTTPRequestHandler):
                 "history?" + (u.query or ""),
                 lambda: history.history_page(parse_qs(u.query))))
         if u.path in ("/me", "/me.html"):
-            # 已经搬进 SPA 了。旧路由改成 302（书签、外部链接、Kotlin 底部 tab
-            # 都还指着 /me）。**没有构建产物时仍渲染旧页面**——否则一个没跑
-            # `npm run build` 的包会把人挡在账号与诊断外面。
-            want_legacy = (parse_qs(u.query).get("legacy") or [""])[0] == "1"
-            if (not want_legacy
-                    and (Path(_spa_root()) / "index.html").is_file()):
-                self.send_response(303)
-                self.send_header("Location", "/next/me")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.close_connection = True
-                return
-            return self._html(cached_page(
-                "me" + ("?legacy=1" if want_legacy else ""), ui.me_page))
+            # 2.1.12 起 `/me` 就是这一页本身（以前会 303 到 SPA 的我的页）。
+            return self._html(cached_page("me", ui.me_page))
         if u.path in ("/run", "/run.html"):
             return self._html(self._run_page(parse_qs(u.query)))
         # 训练小组：三个页面共用同一个页面令牌，写操作全部 POST + 303
@@ -432,17 +375,6 @@ class _Handler(SimpleHTTPRequestHandler):
             msg = (q.get("msg") or [""])[0]
             from . import groupui
             if u.path.startswith("/account"):
-                # 已经搬进 SPA（`/next/account`）。但**从小组进来的**仍回旧页：
-                # 旧小组页还在用，它的返回按钮写的是「返回小组」，换成 SPA 会断链。
-                _from = (q.get("from") or [""])[0]
-                if (_from != "groups" and not (q.get("legacy") or [""])[0] == "1"
-                        and (Path(_spa_root()) / "index.html").is_file()):
-                    self.send_response(303)
-                    self.send_header("Location", "/next/account")
-                    self.send_header("Cache-Control", "no-store")
-                    self.end_headers()
-                    self.close_connection = True
-                    return
                 return self._html(groupui.account_page(
                     tok, msg, (q.get("account") or [""])[0],
                     (q.get("code") or [""])[0], (q.get("from") or [""])[0]))
@@ -537,49 +469,20 @@ class _Handler(SimpleHTTPRequestHandler):
         if u.path in ("/privacy", "/privacy.html"):
             return self._html(ui.privacy_page())
         if u.path in ("/event", "/event.html"):
-            # 备赛页整体搬进 SPA 了（概览 / 检查点 / 补给 / 赛况 / 轨迹 / 行程 /
-            # 装备 / 资料 / 设置 / 新建），旧页不再渲染：`?legacy=1` 也一起收回，
-            # 留着它只会让「改了没生效」的排查多一条岔路。
-            # `?new=1` 也要转过去——新建现在是独立页 `/next/event/new`。
-            _q = parse_qs(u.query)
-            _slug = (_q.get("slug") or [""])[0].strip()
-            if (_q.get("new") or [""])[0] in ("1", "on"):
-                _to = "/next/event/new"
-            else:
-                _to = "/next/event" + (f"?slug={_slug}" if _slug else "")
-            self.send_response(303)
-            self.send_header("Location", _to)
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.close_connection = True
-            return
+            # 2.1.12：备赛页回旧版。`6e9c7b4` 曾把它整体交给 SPA，但真机对比
+            # 下来新版不如原来（用户明确要求放弃那一版）。
+            from . import eventui
+            return self._html(eventui.render_page(parse_qs(u.query)))
         if u.path in ("/event-doc", "/event-doc.html"):
-            # 附件详情页是旧页的一部分，跟着一起退休：附件本身仍由
-            # `/event-file/...` 直接给（PDF/图片由 WebView 自己打开）
-            self.send_response(303)
-            self.send_header("Location", "/next/event")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.close_connection = True
-            return
+            from . import eventui
+            return self._html(eventui.render_doc_page(parse_qs(u.query)))
         if u.path in ("/posture", "/posture.html"):
             # 和 AI 页面同一条闸门：它会把照片发给模型服务商，只许本机打开
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "姿态评估只允许本机打开"}, 403)
-            # 已经搬进 SPA：旧路由 303 过去（书签、旧链接还指着 /posture）。
-            # 和 /me 一样留 `?legacy=1` 与「没有构建产物」两条退路——一个没跑
-            # `npm run build` 的包不该把这一页整个关掉。
-            want_legacy = (parse_qs(u.query).get("legacy") or [""])[0] == "1"
-            if (not want_legacy
-                    and (Path(_spa_root()) / "index.html").is_file()):
-                self.send_response(303)
-                self.send_header("Location", "/next/posture")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.close_connection = True
-                return
+            # 2.1.12 起这一页就是普通页面（服务端渲染），不再有「新版」那一份。
             from . import postureui
-            return self._html(postureui.render())
+            return self._html(cached_page("posture", postureui.render))
         if u.path.startswith("/event-file/"):
             return self._event_file(u.path)
         if u.path.startswith("/basemap/"):
@@ -2396,18 +2299,6 @@ class _Handler(SimpleHTTPRequestHandler):
         self.send_header("Location", f"{back}?msg={quote(msg)}")
         self.end_headers()
 
-    # ---------------------------------------------------------------- 新版界面
-    def _spa(self) -> None:
-        """`/next`：内嵌的 SPA（构建产物随 Python 一起打进 APK）。
-
-        注入一小段运行时配置：同源页面没法自己知道「我被装进了 App」，
-        而底部导航里的教练 / 小组 / 我的仍是旧页面（M6 之前不搬）。
-        不注入的话那些 tab 会指向 `/app/ai` 这种只有云端才有的地址。
-        """
-        from . import spaserve
-
-        spaserve.serve(self, _spa_root(), inject=_SPA_RUNTIME)
-
     def _native_api(self, u) -> None:
         """`/api/v1/*`：内嵌 SPA 要的那几个接口，数据来自本机。"""
         qs = parse_qs(u.query)
@@ -2735,9 +2626,15 @@ _HOME_CACHE: dict = {"key": None, "html": "", "at": 0.0}
 _RENDER_CACHE: dict[str, tuple] = {}
 _HOME_LOCK = threading.Lock()
 _HOME_TTL = 120.0
-_HOME_FILES = ("data/garmin.db", "data/sync.db", "data/plan.json",
-               "data/plan_overrides.json", "data/coach_notes.json",
-               "data/posture.json", "data/event.json", "data/settings.json")
+_HOME_FILES = (
+    "data/garmin.db", "data/sync.db", "data/plan.json",
+    "data/plan_overrides.json", "data/coach_notes.json",
+    "data/posture.json", "data/event.json", "data/settings.json",
+    # 这几份也直接决定页面内容：模型配置决定体态页 hero 走哪条分支，
+    # 饮食记录是首页营养行，行程规则决定赛事提醒显不显示。少一个就是
+    # 「改完配置回来看见旧页面」。
+    "data/llm_config.json", "data/meals.json", "data/trip_rules.json",
+)
 
 
 def _home_stamp(home: Path) -> tuple:

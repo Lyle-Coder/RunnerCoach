@@ -7,13 +7,17 @@
   "nodes": 80,
   "sig": "afa1cadfe7db37bb366930a287455eb7d4a40f4e"
  },
- "/me?legacy=1": {
-  "nodes": 150,
-  "sig": "73c77731dec80f82406e430238e55f3edf86107a"
+ "/me": {
+  "nodes": 148,
+  "sig": "5648d3e2ac4e6421f9f44849df1c0755970012ed"
  },
  "/plan": {
   "nodes": 102,
-  "sig": "562fa6b9dfb2a04bd67a1e9b0f6660064618963b"
+  "sig": "538159cc0fb8519f168005522238b214b38f6fec"
+ },
+ "/posture": {
+  "nodes": 460,
+  "sig": "423d90e672c218d1e368908e578c37e844a24f2a"
  },
  "/privacy": {
   "nodes": 56,
