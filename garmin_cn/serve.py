@@ -1916,7 +1916,9 @@ class _Handler(SimpleHTTPRequestHandler):
         store = Store(A.DB)
         client = None
         try:
-            client = A._client()
+            # revalidate=True：票据死了先续一次。否则这一轮补抓全是 401，
+            # 动态里就一片「无轨迹」——上报里程本身不需要佳明，但剪影需要。
+            client = A._client(revalidate=True)
         except Exception:      # noqa: BLE001 - 没客户端就不补抓，上报照常
             client = None
         try:

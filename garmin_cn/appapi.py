@@ -1460,8 +1460,17 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
         res = svc.sync(days=days, end=end, extras=False, progress=cb,
                        force=force, activity_pages=activity_pages, bulk=bulk)
     except SessionExpired:
-        # 会话刚好过期：有凭据就重登一次再试，没有就让界面去登录
-        if not (email and password):
+        # 会话在同步途中过期：**先试免密码续期**，再决定是否让用户登录。
+        #
+        # 这里以前只在「存了邮箱+密码」时才重试，而明文密码早已按安全口径
+        # 删掉（`_save_cfg` 里 pop），于是这个分支永远走到「请重新登录」——
+        # 真机一天被弹好几次，就是它。`renew()` 不碰密码，失败也不比原来糟。
+        renewed = False
+        try:
+            renewed = GarminCNAuth(HOME).renew()
+        except Exception:      # noqa: BLE001 - 续期失败按「需要登录」处理
+            renewed = False
+        if not renewed and not (email and password):
             return {"ok": False, "need_login": True, "error": "会话已过期"}
         try:
             client = _client(email, password, min_interval=_gap)

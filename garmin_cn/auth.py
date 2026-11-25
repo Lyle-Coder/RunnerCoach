@@ -480,6 +480,19 @@ class GarminCNAuth:
         return {"cookies": count, "csrf": csrf, "profile": profile}
 
     # ---------------- 复用 ----------------
+    def _renew_log(self, why: str) -> None:
+        """续期失败的原因写进诊断日志。
+
+        这条日志是「一天被弹五次登录」唯一能远程对账的东西：CAS 是回登录页
+        还是 401、是网络还是真的被拒，只有现场知道。写失败一律吞掉。
+        """
+        try:
+            from . import diag
+
+            diag.log_exc("auth.renew", why)
+        except Exception:      # noqa: BLE001
+            pass
+
     def renew(self) -> bool:
         """不碰密码，看看能不能把过期的票续回来。
 
@@ -497,11 +510,13 @@ class GarminCNAuth:
         """
         if not (self.net.get_cookie("JWT_WEB") or self.net.get_cookie("SESSIONID")
                 or self.net.get_cookie("CASTGC") or self.net.get_cookie("session")):
+            self._renew_log("没有任何会话 Cookie，只能重新登录")
             return False
         before = self._session_sig()
         try:
             self.net.request("GET", PORTAL_SIGNIN_URL, headers=PORTAL_PAGE_HEADERS)
-        except Exception:      # noqa: BLE001 - 网络问题不该被当成「需要重登」
+        except Exception as e:      # noqa: BLE001 - 网络问题不该被当成「需要重登」
+            self._renew_log(f"访问门户失败：{type(e).__name__}: {e}")
             return False
         changed = self._session_sig() != before
         state, _ = self.verify_state()
@@ -509,8 +524,11 @@ class GarminCNAuth:
         # 「服务端明说 401」时一律不写盘——那张死票盖下去，下一次连原始 Cookie
         # 都没了，只能重新登录，比不续还糟。
         if state == "expired":
+            self._renew_log(f"票据没换到且接口明确拒绝：{self.last_verify or '401'}")
             return False
         if state == "unknown" and not changed:
+            self._renew_log(
+                f"门户没下发新票：{self.last_verify or 'unknown'}（可能要求人机验证）")
             return False
         csrf = self._csrf_from_cookies() or self.refresh_csrf()
         if csrf:
