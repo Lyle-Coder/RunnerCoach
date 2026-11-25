@@ -657,10 +657,10 @@ class MainActivity : Activity() {
             return false
         }
         // tab 根：落到这些地址就把 WebView 的历史栈清掉，免得「今日→历史→今日」
-        // 堆成三层、返回键在 tab 之间来回跳。新版 SPA 的二级页也算栈里的，别清。
-        return path == "/" || path == "/history" || path == "/ai" || path == "/me" ||
-            path == "/next" || path == "/next/ai" || path == "/next/group" ||
-            path == "/next/history" || path == "/next/me"
+        // 堆成三层、返回键在 tab 之间来回跳。
+        // **别把 /next 加进来**：SPA 的层级记在 history.state 里，清掉 WebView 的
+        // 栈之后 `__rcBack` 还是会说「已消费」，用户按返回就是没反应。
+        return path == "/" || path == "/history" || path == "/ai" || path == "/me"
     }
 
     /** 本机页面只有两个入口：点活动行出图、点卡片触发原生动作。
@@ -729,19 +729,19 @@ class MainActivity : Activity() {
     // 小组插在教练后面：它是主打功能，而底部是「一天里会主动点进去」的地方；
     // 之前塞在顶栏右上角做成一枚胶囊，位置既不像入口也不像按钮，用户找不到。
     private val TAB_NAMES = arrayOf("今日", "教练", "小组", "历史", "我的")
-    // 2.1.0 起默认进新版 SPA。旧页面仍在（上传/审核/远征这些还没搬）。
-    private val TAB_URLS = arrayOf(
-        "/next", "/next/ai", "/next/group", "/next/history", "/next/me")
+    // 2.1.2 起默认仍是旧页面：新版还在补功能（教练设置抽屉、组内上传审核、
+    // 远征、活动详情），真机上「功能少了、返回不好使」，所以先退回去。
+    // 新版从「我的 → 试用新版界面」进，进去之后底部换 SPA 那一套。
+    private val TAB_URLS = arrayOf("/", "/ai", "/groups", "/history", "/me")
 
-    /** 停在**旧页面**上时按 tab 该去哪。
+    /** 在**新版 SPA 里**按 tab 该去哪。
      *
-     * 用户实际踩到的：从组页底部进了旧 `/groups` 去上传，再点「小组」，
-     * 画面直接跳回新版的榜单页——手上的上传流程断了，还以为是页面自己乱跳。
-     * 旧页面有自己的一套 tab 目标：还在旧世界里的就留在旧页面，已经搬走的
-     * （今日/历史/我的）才回新版。
+     * 2.1.0 反过来过一次：五格全指 `/next*`，结果在旧页面（如 `/groups` 上传）
+     * 点 tab 会被拽回新版，手上流程断掉。所以两套目标必须分开，按当前所在
+     * 世界（`spaChrome`）挑一套。
      */
-    private val TAB_URLS_LEGACY = arrayOf(
-        "/next", "/ai", "/groups", "/next/history", "/next/me")
+    private val TAB_URLS_SPA = arrayOf(
+        "/next", "/next/ai", "/next/group", "/next/history", "/next/me")
     private val TAB_ICONS = intArrayOf(
         R.drawable.ic_tab_today, R.drawable.ic_tab_coach,
         R.drawable.ic_tab_group, R.drawable.ic_tab_history, R.drawable.ic_tab_me)
@@ -843,11 +843,11 @@ class MainActivity : Activity() {
             toast("还在启动，稍等一下")
             return
         }
-        val urls = if (spaChrome) TAB_URLS else TAB_URLS_LEGACY
+        val urls = if (spaChrome) TAB_URLS_SPA else TAB_URLS
         val to = urls[i]
         // 已经在那一页就别整页重载：旧页面上点同一个 tab 是最常见的误触
         val cur = web.url ?: ""
-        if (!spaChrome && cur.substringAfter(":$port", cur).substringBefore("?").trimEnd('/')
+        if (cur.substringAfter(":$port", cur).substringBefore("?").trimEnd('/')
             == to.trimEnd('/')) {
             return
         }
