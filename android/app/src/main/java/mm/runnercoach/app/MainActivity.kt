@@ -729,10 +729,19 @@ class MainActivity : Activity() {
     // 小组插在教练后面：它是主打功能，而底部是「一天里会主动点进去」的地方；
     // 之前塞在顶栏右上角做成一枚胶囊，位置既不像入口也不像按钮，用户找不到。
     private val TAB_NAMES = arrayOf("今日", "教练", "小组", "历史", "我的")
-    // 2.1.0 起默认进新版 SPA。旧页面仍在（上传/审核/远征这些还没搬），
-    // 从组页底部那条入口进去，回来按 tab 又回到 SPA。
+    // 2.1.0 起默认进新版 SPA。旧页面仍在（上传/审核/远征这些还没搬）。
     private val TAB_URLS = arrayOf(
         "/next", "/next/ai", "/next/group", "/next/history", "/next/me")
+
+    /** 停在**旧页面**上时按 tab 该去哪。
+     *
+     * 用户实际踩到的：从组页底部进了旧 `/groups` 去上传，再点「小组」，
+     * 画面直接跳回新版的榜单页——手上的上传流程断了，还以为是页面自己乱跳。
+     * 旧页面有自己的一套 tab 目标：还在旧世界里的就留在旧页面，已经搬走的
+     * （今日/历史/我的）才回新版。
+     */
+    private val TAB_URLS_LEGACY = arrayOf(
+        "/next", "/ai", "/groups", "/next/history", "/next/me")
     private val TAB_ICONS = intArrayOf(
         R.drawable.ic_tab_today, R.drawable.ic_tab_coach,
         R.drawable.ic_tab_group, R.drawable.ic_tab_history, R.drawable.ic_tab_me)
@@ -834,7 +843,15 @@ class MainActivity : Activity() {
             toast("还在启动，稍等一下")
             return
         }
-        web.loadUrl("http://127.0.0.1:$port${TAB_URLS[i]}")
+        val urls = if (spaChrome) TAB_URLS else TAB_URLS_LEGACY
+        val to = urls[i]
+        // 已经在那一页就别整页重载：旧页面上点同一个 tab 是最常见的误触
+        val cur = web.url ?: ""
+        if (!spaChrome && cur.substringAfter(":$port", cur).substringBefore("?").trimEnd('/')
+            == to.trimEnd('/')) {
+            return
+        }
+        web.loadUrl("http://127.0.0.1:$port$to")
     }
 
     /** 页面内链接也会切分区，底部高亮跟着 URL 走，不能只认 tab 点击。 */
