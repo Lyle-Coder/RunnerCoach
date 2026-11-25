@@ -59,6 +59,23 @@ def today(date: str | None = None) -> dict:
         dto = T.build(store, day, today=today_s if not want else day, plan=plan)
     finally:
         _close(store)
+    # 首屏的「赛事提醒」：旧页由 `ui._upcoming_html` 直接渲染，新版只能从这里拿。
+    # 只取最近 3 条、30 天窗口——首页不是赛事列表，多了就把「今天怎么练」挤下去。
+    try:
+        from . import event as E
+
+        rows = E.upcoming(days=30)[:3]
+        dto["upcoming"] = [{
+            "at": str(r.get("at") or ""),
+            "label": str(r.get("label") or ""),
+            "event": str(r.get("event") or ""),
+            "slug": str(r.get("slug") or ""),
+            "days": int(r.get("days") or 0),
+            "booking": bool(r.get("booking")),
+            "due": str(r.get("due") or ""),
+        } for r in rows]
+    except Exception:      # noqa: BLE001 - 赛事档案坏了不该让今日开不了
+        dto["upcoming"] = []
     return dto
 
 

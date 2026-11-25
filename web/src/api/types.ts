@@ -153,6 +153,16 @@ export interface TodayData {
   advice: string[];
   flags: Flag[];
   recent: RecentAct[];
+  /** 未来 30 天里最近的 3 条赛事时间点（首屏「赛事提醒」用；老数据没有这个字段） */
+  upcoming?: {
+    at: string;
+    label: string;
+    event: string;
+    slug: string;
+    days: number;
+    booking: boolean;
+    due: string;
+  }[];
   nutrition: Nutrition;
   meta: { stats_days: number; elapsed_ms?: number };
 }

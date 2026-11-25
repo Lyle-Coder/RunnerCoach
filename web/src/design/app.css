@@ -2802,6 +2802,126 @@ a {
 .tmap .note {
   margin: 6px 0 0;
 }
+/* 首屏三段条：睡眠 / HRV / 静息心率。旧首页是「名字 + 数字 + 细条」，
+   数字一样但要能一眼看出哪一项拖后腿 */
+.tri3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.t3 {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.t3 .k {
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.t3 b {
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.t3 i {
+  display: block;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.t3 i em {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--brand);
+}
+.t3 .d {
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--ink-3);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* 赛事提醒：一行一件，右边是「几天后」 */
+.up {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.up li + li {
+  border-top: 1px solid var(--line);
+}
+.up a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  color: inherit;
+}
+.up b {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.up .upk {
+  flex: none;
+  font-size: 11px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.up .upk i {
+  display: block;
+  font-style: normal;
+  font-size: 10px;
+  color: var(--brand);
+}
+
+/* 最近活动的一周柱：按天，不是按活动。空白天留一根矮线 */
+.upbars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  align-items: end;
+  gap: 6px;
+  height: 74px;
+  margin: 4px 0 10px;
+}
+.ub {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+  gap: 4px;
+}
+.ub i {
+  display: block;
+  width: 100%;
+  max-width: 26px;
+  min-height: 3px;
+  border-radius: 4px 4px 2px 2px;
+  background: var(--surface-3);
+}
+.ub i[data-today] {
+  background: var(--brand);
+}
+.ub span {
+  font-size: 10px;
+  color: var(--ink-3);
+}
 /* 图上标记可点：透明热区 32px，手指按得中；按下时给一点反馈 */
 .tpin.tap {
   cursor: pointer;
