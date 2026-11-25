@@ -1,13 +1,15 @@
 /** 体态评估（`/next/posture`）：选动作 → 拍照 → 判读 → 4 周力量方案。
  *
- * 旧页把「4 个动作 × 怎么做 + 怎么拍 + 看什么」全铺在一屏上，下面再接表格、
- * 趋势、历史——看一眼就觉得「这是一份说明书，不是一件事」。这一版按
- * 「一次只做一件事」重排：
+ * 版式照 `docs/设计语言.md` 的标准页面范式（§4.11）重排：
  *
- * 1. 分组（下肢 / 足踝 / 核心 / 肩背 / 后链），同组里只列动作名 + 一句话；
- * 2. 点开某一个才展开：**示例图**（摆成什么样，不用读三段文字）+ 怎么做/怎么拍
- *    + 一刀「看什么」折叠 + 拍照按钮；
- * 3. 判读完，结果、方案、趋势各归各的卡，历史折在最后。
+ *   页头（kicker → h1 → 导语 → 胶囊）
+ *   hero（唯一发光点）：结论 + 大数（几处代偿）+ **一个主操作**
+ *   二级：选一个动作（本页的主工作区）／4 周力量方案
+ *   三级：这次的判读明细、趋势、历史、免责
+ *
+ * 之前这一页是「页头 + 一排胶囊 + 一张长卡」，所有区块同样重——没有结论、
+ * 没有主操作，进来看不出「我现在该干嘛」。现在 hero 收口到「拍下一个动作」
+ * （或「去设置模型」），选动作区变成纯粹的工作区。
  *
  * 照片在客户端压到 1280px 再上传（`api/posture.compress`）：原图 base64 之后
  * 接近 10 MB，上游经常直接超时——那是「老是没有结果返回」的一半原因。
@@ -15,11 +17,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { BackLink } from "../components/BackLink";
-import { AiError } from "../components/AiError";
 import { PostureArt } from "../components/PostureArt";
 import { Spark } from "../components/charts";
 import { metaOf } from "../lib/router";
-import { isNative } from "../lib/native";
+import { gcAction, isNative } from "../lib/native";
 import {
   assessPosture,
   clearPosture,
@@ -97,6 +98,16 @@ export function Posture() {
     [home, tab],
   );
 
+  const plan = home?.plan;
+  const weak = plan?.weak || [];
+  const total = home?.moves.length || 0;
+  const judged = home?.current.length || 0;
+  const allJudged = total > 0 && judged >= total;
+  const unjudged = (home?.moves || []).find((m) => !done[m.id]);
+  // 没配模型时整页做不了事：hero 直接换成「去设置」，不再单独摆一张错误卡
+  // （两张卡两个动作 = 让人选点哪个，违背「一屏一个主操作」）。
+  const blocked = !!home && (!home.enabled || !home.configured);
+
   function pick(move: string) {
     pending.current = move;
     fileRef.current?.click();
@@ -142,15 +153,85 @@ export function Posture() {
     await load();
   }
 
-  const plan = home?.plan;
-  const weak = plan?.weak || [];
-  const total = home?.moves.length || 0;
-  const judged = home?.current.length || 0;
+  /** 打开某个动作并滚到它：hero 的主按钮点下去要「真的开始」。 */
+  function openMove(id: string) {
+    const mv = (home?.moves || []).find((m) => m.id === id);
+    if (!mv) return;
+    setTab(mv.group);
+    setOpen(id);
+    window.setTimeout(() => {
+      document.getElementById(`mv-${id}`)?.scrollIntoView({
+        block: "center",
+        behavior: "smooth",
+      });
+    }, 60);
+  }
+
+  function scrollTo(id: string) {
+    document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+
+  function toSettings() {
+    if (!gcAction("aiSettings")) window.location.href = "/next/ai/settings";
+  }
+
+  /* hero 的三段式：结论 / 依据 / 动作（设计语言 §4.16） */
+  const headline = !home
+    ? "正在读取体态记录"
+    : blocked
+      ? home.enabled
+        ? "还差一步：配置模型"
+        : "AI 是关着的"
+      : judged === 0
+        ? "先拍三个动作"
+        : weak.length
+          ? `优先练${weak[0].label}`
+          : "这几张没发现明显代偿";
+
+  const reason = !home
+    ? "读的是本机的判读记录。"
+    : blocked
+      ? home.enabled
+        ? "判读要用你自己的模型服务，填一个 API 密钥就能开始。"
+        : "在「我的 → AI 模型服务」里打开就能用。"
+      : judged === 0
+        ? "一张照片只评一个动作。先拍下肢那三个，代偿最容易看出来。"
+        : weak.length
+          ? `${weak.length > 1
+              ? `还有${weak.slice(1).map((w) => w.label).join("、")}。`
+              : ""}四周后重拍对比。`
+          : "可以隔四周再拍同一组动作，看趋势有没有变化。";
+
+  // 大数只在「有结论」时出现：没配模型、还没判读时摆一个「—/0」没有信息量，
+  // 反而和结论句抢位置。
+  const showNum = !!home && !blocked && judged > 0;
+  const heroNum = String(weak.length);
+  const heroTone = weak.length ? "warn" : judged ? "ok" : "";
+
+  const [ctaText, cta] = blocked
+    ? ["去设置模型", toSettings]
+    : allJudged
+      ? ["看四周力量方案", () => scrollTo("plan")]
+      : unjudged
+        ? [`拍下一个：${unjudged.name}`, () => openMove(unjudged.id)]
+        : ["去选动作", () => scrollTo("moves")];
 
   return (
     <main className="app">
       <BackLink meta={meta} />
-      <h1>体态评估</h1>
+
+      <header className="top">
+        <div className="kicker">教练 · 体态评估</div>
+        <h1>体态评估</h1>
+        <p className="lede">拍一张照片，看一个动作的代偿。照片只用于这次判读。</p>
+        <div className="chips">
+          <span className="chip">
+            已评 {judged}/{total}
+          </span>
+          <span className="chip">{home?.model || "模型未设置"}</span>
+          <span className="chip">照片不存本机</span>
+        </div>
+      </header>
 
       {!native ? (
         <section className="card">
@@ -169,33 +250,41 @@ export function Posture() {
         </div>
       ) : null}
 
-      {home && !home.enabled ? <AiError kind="off" /> : null}
-      {home && home.enabled && !home.configured ? <AiError kind="config" /> : null}
+      {/* ---- hero：本页唯一的结论与主操作 ---- */}
+      <section className="card hero" data-tone={heroTone}>
+        <div className="hero-row">
+          <div className="hero-main">
+            <div className="verdict">
+              <i className={`dot ${heroTone}`} />
+              {headline}
+            </div>
+            <p className="para">{reason}</p>
+          </div>
+          {showNum ? (
+            <div className="hn">
+              <b>{heroNum}</b>
+              <span>处代偿</span>
+            </div>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          className="btn primary wide"
+          onClick={cta}
+          disabled={!home && native}
+        >
+          {ctaText}
+        </button>
+      </section>
 
-      <div className="chips" style={{ marginBottom: 12 }}>
-        <span className="chip">
-          已评 {judged}/{total}
-        </span>
-        <span className="chip">{home?.model || "模型未设置"}</span>
-        <span className="chip">照片不存本机</span>
-      </div>
-
-      {/* 一句说明只在需要时出现：与上面那颗「照片不存本机」的胶囊重复的话，
-          这一页第一屏就只剩字了（页脚还有一条完整声明）。 */}
-      {judged === 0 ? (
-        <p className="note" style={{ marginTop: 0, marginBottom: 12 }}>
-          {home?.note || "一张照片只评一个动作、一个角度。照片只用于这一次判读，不存本机。"}
-        </p>
-      ) : null}
-
-      {/* ---- 选动作 ---- */}
-      <section className="card">
+      {/* ---- 二级：选一个动作（本页主工作区） ---- */}
+      <section className="card" id="moves">
         <header>
           <span className="eyebrow">选一个动作</span>
           <span className="win">{moves.length} 项</span>
         </header>
 
-        <div className="gsel">
+        <div className="pseg">
           {groups.map((g) => {
             const n = (home?.moves || []).filter((m) => m.group === g.id).length;
             const hit = (home?.moves || []).filter(
@@ -211,7 +300,7 @@ export function Posture() {
                   setOpen(null);
                 }}
               >
-                {g.label}
+                <b>{g.label}</b>
                 <i>
                   {hit}/{n}
                 </i>
@@ -220,36 +309,33 @@ export function Posture() {
           })}
         </div>
 
-        <div className="mvlist">
+        <div className="pmvs">
           {moves.map((m) => {
             const r = done[m.id];
             const isOpen = open === m.id;
             const isBusy = busy === m.id;
             return (
-              <div className={`mv${isOpen ? " on" : ""}`} key={m.id}>
+              <div className={`pmv${isOpen ? " on" : ""}`} id={`mv-${m.id}`} key={m.id}>
                 <button
                   type="button"
-                  className="mrow"
+                  className="pmrow"
                   onClick={() => setOpen(isOpen ? null : m.id)}
                 >
-                  <b>{m.name}</b>
-                  <span className="msub">{r ? r.brief.text : m.brief}</span>
-                  <i
-                    className={`chev lv-${r ? r.brief.level : "none"}`}
-                    aria-hidden="true"
-                  >
-                    {r ? "●" : "›"}
-                  </i>
+                  <span className="pmt">{m.name}</span>
+                  <span className={`pmstat${r ? ` lv-${r.brief.level}` : ""}`}>
+                    {r ? STATE[r.brief.level] || "已评" : "未评"}
+                  </span>
+                  <span className="pms">{r ? r.brief.text : m.brief}</span>
                 </button>
 
                 {isOpen ? (
-                  <div className="mvbody">
+                  <div className="pmbody">
                     <PostureArt move={m.id} group={m.group} />
-                    <p className="mline">
+                    <p className="pmline">
                       <b>怎么做</b>
                       {m.how}
                     </p>
-                    <p className="mline">
+                    <p className="pmline">
                       <b>怎么拍</b>
                       {m.shot}
                     </p>
@@ -271,8 +357,8 @@ export function Posture() {
 
                     <button
                       type="button"
-                      className="btn sm primary"
-                      disabled={!!busy}
+                      className="btn sm primary wide"
+                      disabled={!!busy || blocked}
                       onClick={() => pick(m.id)}
                     >
                       {isBusy ? "判读中…" : r ? "重拍 / 换一张" : "拍照 / 选图"}
@@ -313,45 +399,9 @@ export function Posture() {
         </div>
       ) : null}
 
-      {/* ---- 这次的判读 ---- */}
-      {judged ? (
-        <section className="card">
-          <header>
-            <span className="eyebrow">这次的判读</span>
-            <span className="win">
-              {judged} 项 · {plan?.unclear ? `看不清 ${plan.unclear} 处` : "已全部看清"}
-            </span>
-          </header>
-          {(home?.current || []).map((r) => (
-            <details className="rcitem" key={r.move}>
-              <summary>
-                <b>{r.name}</b>
-                <span className={`lv lv-${r.brief.level}`}>{r.brief.text}</span>
-                <em>
-                  看清 {r.coverage} · {QUALITY[r.shot_quality] || r.shot_quality}
-                </em>
-              </summary>
-              <ul className="chklist">
-                {Object.entries(r.checks).map(([cid, v]) => (
-                  <li key={cid}>
-                    <b>{labelOf[cid] || cid}</b>
-                    <span className={`lv lv-${v.state}`}>{STATE[v.state] || v.state}</span>
-                    <em>{v.evidence || "—"}</em>
-                  </li>
-                ))}
-              </ul>
-              {r.observed ? <p className="note">模型看到：{r.observed}</p> : null}
-              {r.via === "states" ? (
-                <p className="note">这张只拿回了状态，没有判读依据。</p>
-              ) : null}
-            </details>
-          ))}
-        </section>
-      ) : null}
-
-      {/* ---- 方案 ---- */}
+      {/* ---- 二级：4 周力量方案 ---- */}
       {plan && !plan.empty ? (
-        <section className="card">
+        <section className="card" id="plan">
           <header>
             <span className="eyebrow">4 周力量方案</span>
             <span className="win">每周 2 次</span>
@@ -404,7 +454,42 @@ export function Posture() {
         </section>
       ) : null}
 
-      {/* ---- 趋势 / 历史 / 清空 ---- */}
+      {/* ---- 三级：明细 / 趋势 / 历史 ---- */}
+      {judged ? (
+        <section className="card">
+          <header>
+            <span className="eyebrow">这次的判读</span>
+            <span className="win">
+              {judged} 项 · {plan?.unclear ? `看不清 ${plan.unclear} 处` : "已全部看清"}
+            </span>
+          </header>
+          {(home?.current || []).map((r) => (
+            <details className="rcitem" key={r.move}>
+              <summary>
+                <b>{r.name}</b>
+                <span className={`lv lv-${r.brief.level}`}>{r.brief.text}</span>
+                <em>
+                  看清 {r.coverage} · {QUALITY[r.shot_quality] || r.shot_quality}
+                </em>
+              </summary>
+              <ul className="chklist">
+                {Object.entries(r.checks).map(([cid, v]) => (
+                  <li key={cid}>
+                    <b>{labelOf[cid] || cid}</b>
+                    <span className={`lv lv-${v.state}`}>{STATE[v.state] || v.state}</span>
+                    <em>{v.evidence || "—"}</em>
+                  </li>
+                ))}
+              </ul>
+              {r.observed ? <p className="note">模型看到：{r.observed}</p> : null}
+              {r.via === "states" ? (
+                <p className="note">这张只拿回了状态，没有判读依据。</p>
+              ) : null}
+            </details>
+          ))}
+        </section>
+      ) : null}
+
       {home?.trend.length ? (
         <details className="card fold">
           <summary>四周复测的趋势（{home.trend.length} 项）</summary>

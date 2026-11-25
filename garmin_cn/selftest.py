@@ -6052,8 +6052,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.10 → 182，今日页也放弃）。
-    assert 'versionCode = 182' in (
+    # 每次发版要同步改这里（本次 2.1.11 → 183，体态页按设计语言重做）。
+    assert 'versionCode = 183' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -6063,6 +6063,9 @@ def run() -> int:
     assert 'cur.startsWith("http://127.0.0.1:$port")' in _ma, \
         "goTab 又在拿空 URL 比较了（首屏会不加载）"
     assert "private fun _pathOf" in _ma, "缺少路径归一（空路径要按 / 算）"
+    # 体态示意图必须按**动作**取图：按 group 取会让同组 7 个动作长一样
+    _po = (ROOT / "web/src/pages/Posture.tsx").read_text(encoding="utf-8")
+    assert "<PostureArt move={m.id}" in _po, "体态示意图又按分组取了（同组会一模一样）"
 
     # 1.3.0 回归：REQ_ATTACH 与 REQ_CP_IMG 都写成 1006。
     # onActivityResult 里 REQ_CP_IMG 分支在前，「传附件」选完文件会直接
@@ -8947,7 +8950,9 @@ def run() -> int:
     # 先压缩再上传：原图 base64 动辄 8–10 MB，上游经常直接超时
     assert _pg.index("compress(") < _pg.index("assessPosture("), \
         "体态页没先压缩就上传（大图容易超时）"
-    assert "AiError" in _pg, "体态页没复用共用的失败提示"
+    # 2.1.11 起「没配模型」由 hero 收口（一张卡一个动作），不再单独摆 AiError；
+    # 但出口必须是同一个桥动作，不能各写一条跳转。
+    assert 'gcAction("aiSettings")' in _pg, "体态页没给「去设置模型」的出口"
     assert "window.confirm(" not in _pg, "体态页用了 window.confirm（WebView 里没反应）"
     _art = (ROOT / "web/src/components/PostureArt.tsx").read_text(encoding="utf-8")
     for _g in ("lower", "ankle", "core", "upper", "posterior"):

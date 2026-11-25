@@ -2211,8 +2211,8 @@ a {
 }
 .partwrap .part {
   flex: none;
-  width: 108px;
-  height: 78px;
+  width: 132px;
+  height: 96px;
 }
 .partwrap > span {
   font-size: var(--fs-micro);
@@ -3597,4 +3597,157 @@ a {
   font-size: var(--fs-micro);
   color: var(--ink-3);
   text-align: center;
+}
+
+/* ---------- 体态评估：按设计语言重排（2.1.11） ---------- */
+/* 页头导语：h1 下面一句「这一页在做什么」，其它页面还没有，先只给这一页 */
+.top .lede {
+  margin: 6px 0 0;
+  max-width: 30em;
+  font-size: var(--fs-cap);
+  color: var(--ink-2);
+}
+/* hero 右侧的大数：几处代偿。一页只允许这一个 32 */
+.hn {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 56px;
+}
+.hn b {
+  font-size: 32px;
+  line-height: 1;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.hn span {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.btn.wide {
+  display: block;
+  width: 100%;
+  text-align: center;
+}
+.hero .btn.wide {
+  margin-top: 14px;
+}
+
+/* 分组：五个一屏放得下（4 字标签 + 计数上下排），不做横向滚动 */
+.pseg {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.pseg button {
+  height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: var(--r-1);
+  background: var(--surface-2);
+  color: var(--ink-3);
+  font: inherit;
+}
+.pseg button b {
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pseg button i {
+  font-style: normal;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.pseg button.on {
+  background: var(--surface-3);
+  border-color: var(--line-brand);
+  color: var(--brand-ink);
+}
+
+/* 动作行：名字 + 状态胶囊 + 一句话；展开时才铺说明 */
+.pmvs {
+  margin-top: 6px;
+}
+.pmv + .pmv {
+  border-top: 1px solid var(--line);
+}
+.pmv.on {
+  margin: 0 calc(var(--sp-4) * -1);
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-2);
+  background: rgba(255, 255, 255, 0.025);
+}
+.pmrow {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 8px;
+  padding: 9px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.pmt {
+  font-size: var(--fs-lead);
+  font-weight: 600;
+}
+.pmstat {
+  align-self: start;
+  margin-top: 3px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  font-size: 10px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.pmstat.lv-ok {
+  color: var(--ok);
+  border-color: rgba(63, 211, 154, 0.34);
+}
+.pmstat.lv-mild {
+  color: var(--warn);
+  border-color: rgba(245, 165, 36, 0.34);
+}
+.pmstat.lv-clear {
+  color: var(--bad);
+  border-color: rgba(242, 85, 90, 0.34);
+}
+.pms {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pmbody {
+  padding: 2px 0 14px;
+}
+.pmline {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-size: var(--fs-cap);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.pmline > b {
+  flex: none;
+  width: 46px;
+  padding-top: 2px;
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  color: var(--ink-3);
 }
