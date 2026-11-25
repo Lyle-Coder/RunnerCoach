@@ -521,3 +521,56 @@ export function addGear(slug: string, text: string): Promise<GearReply> {
 export function delGear(slug: string, idx: number): Promise<GearReply> {
   return postJSON<GearReply>("/api/v1/event/gear_del", { slug, idx });
 }
+
+/* ---------------------------------------------------------------- 赛事设置 / 新建 */
+
+export interface MetaReply {
+  ok: boolean;
+  data?: {
+    slug: string;
+    status: string;
+    status_cn: string;
+    start_time: string;
+    days: number;
+    msg: string;
+  };
+  error?: string;
+}
+
+/** 改状态 / 起跑时间。没传的那一项不动（校验在 `event.set_target`）。 */
+export function saveEventMeta(
+  slug: string,
+  m: { status?: string; start_time?: string },
+): Promise<MetaReply> {
+  return postJSON<MetaReply>("/api/v1/event/meta", { slug, ...m });
+}
+
+export interface NewEventReply {
+  ok: boolean;
+  data?: { slug: string; name: string; msg: string };
+  error?: string;
+}
+
+/** 新建赛事。只要求名字 + 日期 + 距离，目标成绩与关门由服务端给初值。 */
+export function createEvent(p: {
+  name: string;
+  date: string;
+  distance_km: string;
+  ascent_m: string;
+  start_time: string;
+  priority: string;
+  kind: string;
+}): Promise<NewEventReply> {
+  return postJSON<NewEventReply>("/api/v1/event/new", p);
+}
+
+export interface DeleteReply {
+  ok: boolean;
+  data?: { slug: string; msg: string };
+  error?: string;
+}
+
+/** 删一整场（连目录、CP 表、资料、附件）。不可逆，`confirm` 必须等于 slug。 */
+export function deleteEvent(slug: string): Promise<DeleteReply> {
+  return postJSON<DeleteReply>("/api/v1/event/delete", { slug, confirm: slug });
+}

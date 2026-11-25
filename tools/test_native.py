@@ -1088,6 +1088,92 @@ def main() -> int:
     check("接口层：未知赛事加行程被拒（不 500）",
           st == 400 and "没有这个赛事" in str(jt3.get("error")), str(jt3)[:120])
 
+    print("\n25. 备赛：新建赛事 / 赛事设置 / 删除（临时目录）")
+    code11 = (
+        "import json, os;"
+        "from garmin_cn import native as N;"
+        "a=N.event_action('new', {'name':'测试 100K','date':'2027-05-01',"
+        "'distance_km':100,'ascent_m':4000,'start_time':'05:00','priority':'A',"
+        "'kind':'trail'});"
+        "b=N.event_action('new', {'name':'同日第二场','date':'2027/5/1',"
+        "'distance_km':50});"
+        "c=N.event_action('new', {'name':'','date':'2027-05-02','distance_km':10});"
+        "d=N.event_action('new', {'name':'x','date':'x','distance_km':10});"
+        "e=N.event_action('new', {'name':'x','date':'2027-05-02','distance_km':0});"
+        "f=N.event_action('meta', {'slug':'demo-42k','status':'registered',"
+        "'start_time':'5:30'});"
+        "g=N.event_home('demo-42k');"
+        "h=N.event_action('meta', {'slug':'demo-42k','start_time':'25:99'});"
+        "i=N.event_action('meta', {'slug':'demo-42k'});"
+        "j=N.event_action('delete', {'slug':'demo-42k'});"
+        "k=N.event_action('delete', {'slug':'demo-42k','confirm':'demo-42k'});"
+        "ev_dir=os.path.join(os.environ['GARMIN_HOME'],'data','events');"
+        "s1=(a.get('data') or {}).get('slug') or '';"
+        "print(json.dumps({'a':a,'b':b,'c':c,'d':d,'e':e,'f':f,'g':g['event'],"
+        "'h':h,'i':i,'j':j,'k':k,"
+        "'mk':bool(s1) and os.path.isfile(os.path.join(ev_dir,s1,'event.json')),"
+        "'gear':bool(s1) and os.path.isfile(os.path.join(ev_dir,s1,'gear.md')),"
+        "'gone':not os.path.isdir(os.path.join(ev_dir,'demo-42k'))},"
+        "ensure_ascii=False))"
+    )
+    r = subprocess.run([sys.executable, "-c", code11], env=env5, cwd=str(ROOT),
+                       capture_output=True, text=True, timeout=90)
+    try:
+        got11 = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got11 = {}
+    a11 = got11.get("a") or {}
+    s1 = (a11.get("data") or {}).get("slug") or ""
+    check("新建赛事成功，slug 由日期生成",
+          a11.get("ok") is True and s1 == "race-2027-05-01", s1)
+    check("建完就有 event.json 与 gear.md",
+          got11.get("mk") is True and got11.get("gear") is True,
+          "%s/%s" % (got11.get("mk"), got11.get("gear")))
+    check("同一天再建自动加后缀（不覆盖上一场）",
+          ((got11.get("b") or {}).get("data") or {}).get("slug")
+          == "race-2027-05-01-2",
+          str((got11.get("b") or {}).get("data")))
+    check("没名字被拒", (got11.get("c") or {}).get("ok") is False
+          and "赛事名" in str((got11.get("c") or {}).get("error")),
+          str(got11.get("c"))[:120])
+    check("日期看不懂被拒（不猜一个日期）",
+          (got11.get("d") or {}).get("ok") is False
+          and "日期" in str((got11.get("d") or {}).get("error")),
+          str(got11.get("d"))[:120])
+    check("距离 0 被拒",
+          (got11.get("e") or {}).get("ok") is False
+          and "1–400" in str((got11.get("e") or {}).get("error")),
+          str(got11.get("e"))[:120])
+    f11 = got11.get("f") or {}
+    g11 = got11.get("g") or {}
+    check("改了状态与起跑时间，两样都落盘",
+          f11.get("ok") is True and g11.get("status") == "registered"
+          and g11.get("start_time") == "05:30",
+          "%s %s" % (g11.get("status"), g11.get("start_time")))
+    check("起跑时间格式不对被拒",
+          (got11.get("h") or {}).get("ok") is False
+          and "HH:MM" in str((got11.get("h") or {}).get("error")),
+          str(got11.get("h"))[:120])
+    check("什么都没填时被拒（不是静默成功）",
+          (got11.get("i") or {}).get("ok") is False
+          and "没有要改" in str((got11.get("i") or {}).get("error")),
+          str(got11.get("i"))[:120])
+    check("删除没有确认位被拒（不整场抹掉）",
+          (got11.get("j") or {}).get("ok") is False
+          and "二次确认" in str((got11.get("j") or {}).get("error")),
+          str(got11.get("j"))[:120])
+    check("确认后整场删掉（目录不在了）",
+          (got11.get("k") or {}).get("ok") is True and got11.get("gone") is True,
+          str(got11.get("k"))[:120])
+
+    st, jn, _ = post("/api/v1/event/new",
+                     {"name": "", "date": "2027-05-01", "distance_km": 10})
+    check("接口层：新建缺名字被拒（不 500）",
+          st == 400 and "赛事名" in str(jn.get("error")), str(jn)[:120])
+    st, jm, _ = post("/api/v1/event/meta", {"slug": "__nope__", "status": "done"})
+    check("接口层：未知赛事改设置被拒（不 500）",
+          st == 400 and "没有这个赛事" in str(jm.get("error")), str(jm)[:120])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

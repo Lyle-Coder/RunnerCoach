@@ -18,6 +18,7 @@ import { EventCourse } from "../components/EventCourse";
 import { EventFuel } from "../components/EventFuel";
 import { EventGear } from "../components/EventGear";
 import { EventRace } from "../components/EventRace";
+import { EventSettings } from "../components/EventSettings";
 import { EventTrack } from "../components/EventTrack";
 import { EventTrip } from "../components/EventTrip";
 import { metaOf } from "../lib/router";
@@ -232,7 +233,7 @@ export function Event() {
           <p className="note">
             建一场就能按关门时间算余量、按目标成绩算补给。
           </p>
-          <a className="btn sm primary" href="/event?new=1">
+          <a className="btn sm primary" href="/next/event/new">
             新建赛事
           </a>
         </section>
@@ -552,6 +553,13 @@ export function Event() {
             );
           })()}
 
+          <EventSettings
+            slug={ev.slug}
+            status={ev.status}
+            startTime={ev.start_time}
+            onSaved={() => load(ev.slug)}
+          />
+
           <section className="card">
             <header>
               <span className="eyebrow">更多</span>
@@ -563,11 +571,11 @@ export function Event() {
             >
               <b>完整赛事页</b>
               <span className="msub">
-                赛事设置与状态、新建与删除赛事、检查点表截图识别
+                检查点表截图识别、沿用上一届的赛道
               </span>
               <i className="chev">›</i>
             </a>
-            <a className="mrow" href="/event?new=1">
+            <a className="mrow" href="/next/event/new">
               <b>新建赛事</b>
               <span className="msub">填名字、日期、距离，再补检查点表</span>
               <i className="chev">›</i>

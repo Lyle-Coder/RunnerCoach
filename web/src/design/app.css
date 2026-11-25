@@ -1364,6 +1364,13 @@ a {
   min-width: 0;
   margin: 0;
 }
+/* 禁用的主按钮不要只降透明度：半透明的亮蓝看着还是能点 */
+.btn.primary:disabled {
+  background: var(--surface-3);
+  border-color: var(--line);
+  color: var(--ink-3);
+  opacity: 1;
+}
 .btn.primary {
   background: var(--brand);
   border-color: var(--brand);
@@ -3212,4 +3219,32 @@ a {
 }
 .gerow .btn.xs {
   margin-top: 9px;
+}
+
+/* ---------------- 新建赛事 / 赛事设置的表单字段 ---------------- */
+/* 标签在上、控件在下；两列只给距离/爬升这种短数字，长文本一律整行 */
+.nfld {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+}
+.nfld > span {
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.nfld .input {
+  padding: 9px 10px;
+}
+.nfld .input.num {
+  font-variant-numeric: tabular-nums;
+}
+.nrow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.nrow .nfld {
+  margin-top: 0;
 }

@@ -93,6 +93,9 @@ export function metaOf(path: string): RouteMeta {
     case "/event":
       // 备赛：从教练进来，返回也回教练。旧的 /event 303 到这里（?slug= 保留）
       return { tab: "coach", title: "备赛", parent: { href: `${BASE}/ai`, label: "教练" } };
+    case "/event/new":
+      // 新建赛事是备赛的二级页：提交完直接跳进新赛事，返回不该退回表单
+      return { tab: "coach", title: "新建赛事", parent: { href: `${BASE}/event`, label: "备赛" } };
     case "/account":
       // 「我的」下面的叶子页。从小组进来的旧流程仍走旧页（返回写「返回小组」），
       // SPA 这一条是「我的 → 账号」。

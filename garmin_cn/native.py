@@ -1117,6 +1117,38 @@ def event_action(action: str, payload: dict) -> dict:
         g = E.gear_progress(slug)
         return {"ok": True, "data": {"done": g["done"], "total": g["total"],
                                      "missing": g["missing"][:6]}}
+    if action == "new":
+        # 新建赛事：只要求名字 + 日期 + 距离，其余能推就推（`event.new_event`）
+        def _num(v, default=0.0):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return default
+
+        try:
+            ev = E.new_event(str(body.get("name") or ""),
+                             str(body.get("date") or ""),
+                             _num(body.get("distance_km")),
+                             ascent_m=int(_num(body.get("ascent_m"))),
+                             start_time=str(body.get("start_time") or "08:00"),
+                             priority=str(body.get("priority") or "C"),
+                             kind=str(body.get("kind") or "trail"))
+        except (TypeError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "data": {"slug": ev["slug"], "name": ev["name"],
+                                     "msg": "已建好「%s」，接着贴 CP 表" % ev["name"]}}
+    if action == "delete":
+        # 删除整场（连目录一起）。不可逆，所以要求把 slug 原样传回来当确认位，
+        # 不能被一条手滑的 POST 抹掉一整场比赛。
+        s = str(body.get("slug") or "") or ev_slug(E, slug)
+        if not s or str(body.get("confirm") or "") != s:
+            return {"ok": False, "error": "删除要二次确认（把赛事标识原样传回来）"}
+        try:
+            gone = E.delete_event(s)
+        except (TypeError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "data": {"slug": gone["slug"],
+                                     "msg": "已删除「%s」" % gone["short"]}}
     if action == "trip":
         # 行程的增 / 删 / 补地址。地址解析要联网（高德），失败也照存文字——
         # 不能因为定位没成功就把用户订好的酒店信息丢掉。
@@ -1175,16 +1207,25 @@ def event_action(action: str, payload: dict) -> dict:
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "data": {"kind": kind, "booked": done}}
-    if action == "status":
+    if action in ("status", "meta"):
+        # 赛事设置：状态 + 起跑时间。两样都走 `event.set_target` 的校验，
+        # 空值表示「这一项不改」（页面只发改过的）
         st = str(body.get("status") or "").strip()
+        stime = str(body.get("start_time") or "").strip()
+        if not st and not stime:
+            return {"ok": False, "error": "没有要改的内容"}
         try:
-            ev = E.set_target(slug, status=st or None)
+            ev = E.set_target(slug, status=st or None, start_time=stime or None)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
+        cd = E.countdown(ev)
         return {"ok": True, "data": {"slug": ev["slug"],
                                      "status": ev.get("status") or "",
                                      "status_cn": E.STATUS_CN.get(
-                                         ev.get("status"), "")}}
+                                         ev.get("status"), ""),
+                                     "start_time": ev.get("start_time") or "",
+                                     "days": cd["days"],
+                                     "msg": "已保存"}}
     return {"ok": False, "error": f"不支持的操作：{action}"}
 
 

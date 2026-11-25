@@ -16,6 +16,7 @@ import { Weight } from "./pages/Weight";
 import { Posture } from "./pages/Posture";
 import { Account } from "./pages/Account";
 import { Event } from "./pages/Event";
+import { EventNew } from "./pages/EventNew";
 import { Day } from "./pages/Day";
 import { PlanDay } from "./pages/PlanDay";
 import { BASE, installRouter, metaOf, usePath } from "./lib/router";
@@ -67,6 +68,7 @@ export function App() {
   else if (path === "/posture") page = <Posture />;
   else if (path === "/account") page = <Account />;
   else if (path === "/event") page = <Event />;
+  else if (path === "/event/new") page = <EventNew />;
 
   return (
     <>
