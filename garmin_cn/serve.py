@@ -151,17 +151,10 @@ _SPA_RUNTIME = (
 # 留两条例外：`?legacy=1`（内测期万一新版出问题，能立刻退回旧页对照）与「没有
 # 构建产物」（一个没跑过 npm build 的包不该把整站关掉）。`/ai` 不在表里——
 # 模型服务的设置抽屉还在旧页，`gcAction("aiSettings")` 的兜底是 `/ai#settings`。
-_SPA_MOVED = {
-    "/": "/next",
-    "/history": "/next/history",
-    "/plan": "/next/plan",
-    "/plan/edit": "/next/plan",
-    "/plan/draft": "/next/plan",
-    "/sports": "/next/sports",
-    "/files": "/next/files",
-    "/privacy": "/next/privacy",
-    "/training": "/next/training",
-}
+# 2.1.2：先把默认退回旧页面（真机反馈「功能少了、排版乱、返回不好使」），
+# 新版从「我的 → 试用新版界面」进。这里先清空，补齐一页就往回开一条——
+# 表在，机制在，只是现在不redirect。
+_SPA_MOVED: dict[str, str] = {}
 
 
 def _spa_root() -> Path:
@@ -393,25 +386,8 @@ class _Handler(SimpleHTTPRequestHandler):
             # output/_progress/<run>.json，这里只负责读和清理残留。
             return self._json(self._progress(root))
         if u.path == "/view":
-            # 旧页的「某一天看板」＝新版 `/next/day/{date}`，按日期直接换过去。
-            # 没有 date 参数（或格式不对）就回历史列表——`/view` 只在这两个地方
-            # 被链接（历史行、首页赛事提醒），落在这两页都对得上。
-            _q = parse_qs(u.query)
-            _d = (_q.get("date") or [""])[0].strip()
-            if ((_q.get("legacy") or [""])[0] != "1"
-                    and (Path(_spa_root()) / "index.html").is_file()):
-                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", _d):
-                    _to = "/next/day/" + _d
-                elif (_q.get("from") or [""])[0] == "today":
-                    _to = "/next"
-                else:
-                    _to = "/next/history"
-                self.send_response(303)
-                self.send_header("Location", _to)
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.close_connection = True
-                return
+            # 某一天看板。新版 `/next/day/{date}` 只能看当天汇总，旧页有完整
+            # 图表与逐条明细——2.1.2 起先回旧页，等新版把图表补齐再切。
             return self._html(history.view_page(parse_qs(u.query)))
         if u.path in ("/history", "/history.html"):
             return self._html(history.history_page(parse_qs(u.query)))
