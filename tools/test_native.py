@@ -1174,6 +1174,89 @@ def main() -> int:
     check("接口层：未知赛事改设置被拒（不 500）",
           st == 400 and "没有这个赛事" in str(jm.get("error")), str(jm)[:120])
 
+    print("\n26. 备赛：沿用上一届 / 截图识别（临时目录）")
+    tmp7 = Path(tempfile.mkdtemp(prefix="rc-prev-"))
+    src7 = tmp7 / "data" / "events" / "src-100k"
+    dst7 = tmp7 / "data" / "events" / "dst-50k"
+    empty7 = tmp7 / "data" / "events" / "empty-50k"
+    for d in (src7, dst7, empty7):
+        d.mkdir(parents=True)
+    (src7 / "event.json").write_text(json.dumps({
+        "slug": "src-100k", "name": "上一届 100K", "short": "上一届",
+        "date": "2026-04-01", "start_time": "05:00", "distance_km": 100.0,
+        "ascent_m": 5000, "duration_h": 28, "goal_s": 22 * 3600,
+        "status": "done"}, ensure_ascii=False), encoding="utf-8")
+    (src7 / "course.json").write_text(json.dumps({"distance_km": 100.0, "segments": [
+        {"idx": 1, "name": "CP1", "km": 20.0, "dplus": 800, "cutoff": "08:30"},
+        {"idx": 2, "name": "CP2", "km": 55.0, "dplus": 2000, "cutoff": "15:00"},
+        {"idx": 3, "name": "终点", "km": 100.0, "dplus": 2200, "finish": True,
+         "cutoff": "09:00"}]}, ensure_ascii=False), encoding="utf-8")
+    (dst7 / "event.json").write_text(json.dumps({
+        "slug": "dst-50k", "name": "今年 50K", "short": "今年",
+        "date": "2027-04-01", "start_time": "06:00", "distance_km": 50.0,
+        "ascent_m": 2000, "goal_s": 8 * 3600, "status": "confirmed"},
+        ensure_ascii=False), encoding="utf-8")
+    (empty7 / "event.json").write_text(json.dumps({
+        "slug": "empty-50k", "name": "没表的 50K", "short": "没表",
+        "date": "2027-05-01", "start_time": "06:00", "distance_km": 50.0,
+        "ascent_m": 1000, "goal_s": 8 * 3600, "status": "confirmed"},
+        ensure_ascii=False), encoding="utf-8")
+    env7 = os.environ.copy()
+    env7["GARMIN_HOME"] = str(tmp7)
+    env7["PYTHONPATH"] = str(ROOT)
+    code12 = (
+        "import base64, json;"
+        "from garmin_cn import native as N;"
+        "a=N.event_action('cp', {'slug':'dst-50k','act':'prev','from':''});"
+        "b=N.event_action('cp', {'slug':'dst-50k','act':'prev','from':'empty-50k'});"
+        "c=N.event_action('cp', {'slug':'dst-50k','act':'prev','from':'src-100k'});"
+        "d=N.event_home('dst-50k');"
+        "e=N.event_action('cp', {'slug':'dst-50k','act':'prev','from':'__nope__'});"
+        # 没配模型时截图识别要说「去配置」，不是「识别失败」
+        "f=N.event_action('cp_ocr', {'slug':'dst-50k','image':"
+        "base64.b64encode(b'x').decode(),'mime':'image/jpeg'});"
+        "g=N.event_action('cp_ocr', {'slug':'dst-50k','image':''});"
+        "print(json.dumps({'a':a,'b':b,'c':c,"
+        "'rows':[(r['idx'],r['name'],r['km']) for r in d['rows']],"
+        "'prov':d['course']['provenance'],'dist':d['event']['distance_km'],"
+        "'start':d['event']['start_time'],'e':e,'f':f,'g':g},ensure_ascii=False))"
+    )
+    r = subprocess.run([sys.executable, "-c", code12], env=env7, cwd=str(ROOT),
+                       capture_output=True, text=True, timeout=90)
+    try:
+        got12 = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got12 = {}
+    check("沿用没选来源被拒", (got12.get("a") or {}).get("ok") is False
+          and "先选" in str((got12.get("a") or {}).get("error")),
+          str(got12.get("a"))[:120])
+    check("来源没有检查点表时说清楚（不是空写入）",
+          (got12.get("b") or {}).get("ok") is False
+          and "没得沿用" in str((got12.get("b") or {}).get("error")),
+          str(got12.get("b"))[:120])
+    check("沿用成功，三段都进来了",
+          (got12.get("c") or {}).get("ok") is True
+          and len(got12.get("rows") or []) == 3,
+          str(got12.get("c"))[:160])
+    prov12 = got12.get("prov") or {}
+    check("沿用会在档案里标出来源（不是假装官方数据）",
+          "沿用" in str(prov12.get("source")), str(prov12)[:160])
+    check("沿用时把距离与起跑时间一起带过来（不然关门钟点是错的）",
+          got12.get("dist") == 100.0 and got12.get("start") == "05:00",
+          "%s / %s" % (got12.get("dist"), got12.get("start")))
+    check("沿用不存在的赛事被拒",
+          (got12.get("e") or {}).get("ok") is False
+          and "没有这个赛事" in str((got12.get("e") or {}).get("error")),
+          str(got12.get("e"))[:120])
+    f12 = got12.get("f") or {}
+    check("没配模型时截图识别指去设置（kind=config）",
+          f12.get("ok") is False and f12.get("kind") == "config"
+          and "配置模型" in str(f12.get("error")), str(f12)[:160])
+    check("没图时直接拒",
+          (got12.get("g") or {}).get("ok") is False
+          and "没收到图片" in str((got12.get("g") or {}).get("error")),
+          str(got12.get("g"))[:120])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

@@ -3248,3 +3248,34 @@ a {
 .nrow .nfld {
   margin-top: 0;
 }
+
+/* 检查点表的三条导入入口：截图 / 粘贴 / 沿用，一段一块 */
+.cpimp {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+.cpimp > b {
+  font-size: var(--fs-cap);
+  font-weight: 600;
+}
+.cpimp > span {
+  font-size: 10px;
+  line-height: 1.6;
+  color: var(--ink-3);
+}
+.cpimp .btn {
+  align-self: flex-start;
+  margin-top: 0;
+}
+.cpimprow {
+  display: flex;
+  gap: 6px;
+}
+.cpimprow .input {
+  flex: 1;
+  min-width: 0;
+}

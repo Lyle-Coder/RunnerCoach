@@ -356,6 +356,7 @@ export function Event() {
             rows={rows}
             meta={home!.course}
             note={home?.note}
+            events={home?.events || []}
             onSaved={() => load(ev.slug)}
           />
 

@@ -437,6 +437,32 @@ export function importCpsText(slug: string, text: string): Promise<CpReply> {
   return postJSON<CpReply>("/api/v1/event/cp", { slug, act: "text", text });
 }
 
+/** 沿用另一场（通常是上一届）的赛道。每段会标上「沿用」来源，等你核对。 */
+export function importCpsFromPrev(
+  slug: string,
+  from: string,
+): Promise<CpReply> {
+  return postJSON<CpReply>("/api/v1/event/cp", { slug, act: "prev", from });
+}
+
+export interface OcrReply extends CpReply {
+  /** 模型侧的错误分类（off / config / auth / quota / rate / net…），给 AiError 用 */
+  kind?: string;
+}
+
+/** 检查点表截图 → CP 行。要模型看图，给足 120 秒。 */
+export function ocrCps(
+  slug: string,
+  image: string,
+  mime: string,
+): Promise<OcrReply> {
+  return postJSON<OcrReply>(
+    "/api/v1/event/cp_ocr",
+    { slug, image, mime },
+    120_000,
+  );
+}
+
 /* ---------------------------------------------------------------- 赛况与补给 */
 
 export type RaceAct = "start" | "pass" | "unpass" | "finish" | "reset";

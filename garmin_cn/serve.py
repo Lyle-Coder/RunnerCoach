@@ -2464,6 +2464,9 @@ class _Handler(SimpleHTTPRequestHandler):
             # 附件走 base64 上传：旧页允许 20 MB，编码后约 27 MB，
             # 再留一点 JSON 与字段的余量。
             cap = 40 * 1024 * 1024
+        elif path == "/api/v1/event/cp_ocr":
+            # 检查点表截图：客户端已压到 1280px，12 MB 是「压缩失败、原图直传」的余量
+            cap = 12 * 1024 * 1024
         elif path == "/api/v1/event/gpx":
             # GPX 是纯文本，42 km 的官方轨迹通常 1–3 MB；40 MB 是上限不是常态
             cap = 40 * 1024 * 1024

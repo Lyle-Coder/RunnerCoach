@@ -1009,6 +1009,28 @@ def event_action(action: str, payload: dict) -> dict:
                 return {"ok": False, "error": "数据没通过校验，未写入：" + bad}
             return {"ok": True, "data": {"msg": "已导入 %d 个检查点" % r["n_segments"],
                                          "points": r["n_segments"]}}
+        if act == "prev":
+            # 沿用另一场（通常是上一届）的赛道：只复制，并在每段标 copy:，
+            # 校验会把「请核对今年是否改线」作为待确认项记下来
+            from . import ingest as I
+
+            src = str(body.get("from") or "").strip()
+            if not src:
+                return {"ok": False, "error": "先选要沿用哪一场"}
+            try:
+                ev2 = E.load_event(s)
+                draft = I.from_prev(src, ev2)
+                if not (draft.get("segments") or []):
+                    return {"ok": False, "error": "那一场还没有检查点表，没得沿用"}
+                r = I.apply(ev2, draft, by="user")
+            except (TypeError, ValueError) as e:
+                return {"ok": False, "error": str(e)}
+            if not r.get("ok"):
+                return {"ok": False, "error": r.get("error") or "没写入"}
+            return {"ok": True,
+                    "data": {"msg": "已沿用 %d 段，记得核对今年有没有改线"
+                                    % r["n_segments"],
+                             "n": r["n_segments"]}}
         if act in ("add", "del") and not E.can_edit_cps(s):
             return {"ok": False,
                     "error": "比赛已经开始，不能再增删检查点：编号一挪，"
@@ -1066,6 +1088,50 @@ def event_action(action: str, payload: dict) -> dict:
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": False, "error": f"不认识的检查点操作：{act}"}
+    if action == "cp_ocr":
+        # 检查点表截图 → 结构化 CP 行。走 `cpocr.parse_image`（和旧页完全
+        # 同一条链路）：识别结果先过递增/合理范围校验，再交给 `ingest.apply`
+        # 写盘，所以「截图 / 粘贴 / 沿用」三条入口在档案里没有区别。
+        from . import cpocr
+        from . import ingest as I
+        from . import llm
+
+        s = ev_slug(E, slug)
+        raw = str(body.get("image") or "")
+        if raw.startswith("data:"):
+            raw = raw.partition(",")[2]
+        if not raw:
+            return {"ok": False, "error": "没收到图片"}
+        try:
+            ev = E.load_event(s)
+            r = cpocr.parse_image(raw, str(body.get("mime") or "image/jpeg"), ev)
+        except llm.LLMError as e:
+            return {"ok": False, "error": e.message, "kind": e.kind}
+        except ValueError as e:
+            msg = str(e)
+            # 没配模型不是「识别失败」，页面要指去设置
+            return {"ok": False, "error": msg,
+                    "kind": "config" if "配置模型" in msg else ""}
+        except Exception as e:      # noqa: BLE001
+            return {"ok": False, "error": "识别失败：%s" % e}
+        if not r.get("segments"):
+            return {"ok": False,
+                    "error": "这张图里没认出 CP 行：裁到只剩表格、别带页眉页脚再试，"
+                             "或者直接粘贴文字"}
+        if r.get("problems"):
+            return {"ok": False,
+                    "error": "识别结果没通过校验，未写入："
+                             + "；".join(r["problems"][:2])}
+        try:
+            out = I.apply(ev, {"segments": r["segments"]}, by="ocr")
+        except Exception as e:      # noqa: BLE001
+            return {"ok": False, "error": "写入失败：%s" % e}
+        if not out.get("ok"):
+            bad = "；".join(i["msg"] for i in I.errors(out.get("issues") or [])[:2])
+            return {"ok": False, "error": "数据没通过校验，未写入：" + (bad or "未知原因")}
+        n = out.get("n_segments") or len(r["segments"])
+        return {"ok": True, "data": {"msg": "已从截图认出 %d 个检查点，核对一遍" % n,
+                                     "n": n, "model": r.get("model") or ""}}
     if action == "race":
         # 赛中打点：start / pass / unpass / finish / reset。
         # 状态机与「点完最后一个 CP 自动完赛」都在 `event.set_race`。

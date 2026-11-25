@@ -107,44 +107,6 @@ export async function clearPosture(): Promise<void> {
   await postJSON("/api/v1/posture/clear", {}, 15_000);
 }
 
-/** 压到最长边 `max` 像素的 JPEG。返回 base64（不带 dataURL 前缀）。
- *
- * 为什么必须在客户端压：
- * - 体积：4 MB 的照片 base64 之后 5.4 MB，模型侧还要再解一遍，慢且容易超时；
- * - 精度：判读只用几何对齐关系，1280px 完全够，再大只是把 token 花在细节上。
- *
- * 解不开的图（罕见格式）抛错，让页面说「换一张 JPG/PNG」——
- * 比悄悄发原图、然后等 60 秒超时好。
- */
-export async function compress(file: File, max = 1280): Promise<{
-  image: string;
-  mime: string;
-}> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("这张照片打不开，换一张 JPG / PNG"));
-      el.src = url;
-    });
-    const scale = Math.min(1, max / Math.max(img.width, img.height));
-    const w = Math.max(1, Math.round(img.width * scale));
-    const h = Math.max(1, Math.round(img.height * scale));
-    const cv = document.createElement("canvas");
-    cv.width = w;
-    cv.height = h;
-    const ctx = cv.getContext("2d");
-    if (!ctx) throw new Error("这台设备不支持图片处理");
-    // 白底：PNG 透明区域转 JPEG 会变黑，判读时黑色块会被当成遮挡
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
-    const dataUrl = cv.toDataURL("image/jpeg", 0.82);
-    const image = dataUrl.split(",")[1] || "";
-    if (!image) throw new Error("照片压缩失败，换一张再试");
-    return { image, mime: "image/jpeg" };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
+/** 图片压缩在 `lib/image.ts`：体态判读和检查点截图识别共用同一份。
+ *  这里再导出一次，Posture 那边的 import 不用改。 */
+export { compress } from "../lib/image";

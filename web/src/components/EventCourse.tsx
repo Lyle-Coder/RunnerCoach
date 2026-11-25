@@ -8,15 +8,21 @@
  * 「里程必须递增」「关门必须是 HH:MM」这些话原样来自服务端。
  */
 import { useEffect, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
 import {
   addCp,
   delCp,
+  importCpsFromPrev,
   importCpsText,
+  ocrCps,
   saveCps,
   type CourseMeta,
   type CpRow,
+  type EventBrief,
 } from "../api/event";
+import { AiError } from "./AiError";
 import { km } from "../lib/fmt";
+import { compress } from "../lib/image";
 
 const LV: Record<string, string> = {
   ok: "lv-ok",
@@ -38,12 +44,15 @@ export function EventCourse({
   rows,
   meta,
   note,
+  events,
   onSaved,
 }: {
   slug: string;
   rows: CpRow[];
   meta: CourseMeta;
   note?: string;
+  /** 赛事列表：给「沿用上一届」选源用（不含当前这场） */
+  events: EventBrief[];
   onSaved: () => Promise<void> | void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -60,7 +69,15 @@ export function EventCourse({
   const [armed, setArmed] = useState<number | null>(null);
   const [paste, setPaste] = useState("");
   const [pasting, setPasting] = useState(false);
+  // 截图识别：要调模型，单独一个忙碌态 + 错误分类（没配模型要指去设置）
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrErr, setOcrErr] = useState<{ kind: string; detail: string } | null>(
+    null,
+  );
+  // 沿用上一届：从赛事列表里挑一场
+  const [prevSlug, setPrevSlug] = useState("");
   const timer = useRef(0);
+  const imgRef = useRef<HTMLInputElement>(null);
 
   // 换赛事或保存后重读时，把编辑态收掉：draft 留着会显示上一场的数字
   useEffect(() => {
@@ -175,21 +192,95 @@ export function EventCourse({
   const errs = issues.filter((i) => i.level === "error");
   const warns = issues.filter((i) => i.level === "warn");
 
-  const pasteBox = (
-    <details className="mini">
-      <summary>粘贴规程里的检查点表</summary>
-      <p className="note" style={{ marginTop: 6 }}>
-        一行一个点，按赛道顺序：「CP1 仙山雅宿 10.9km 关门 08:05」。
-        关门也可以写成出发后的小时数。整段粘贴最稳，认不出来的行会跳过。
-      </p>
-      <textarea
-        className="input"
-        rows={4}
-        value={paste}
-        placeholder={"CP1 仙山雅宿 10.9km 08:05\nCP2 冰川瀑布景区 22.3km 10:10"}
-        onChange={(e) => setPaste(e.target.value)}
-      />
-      <div className="pdsave" style={{ marginTop: 6 }}>
+  /** 截图识别：压缩在客户端做完再发（`lib/image`），识别结果由服务端校验后写盘。 */
+  function onPickImage(e: ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    setOcrErr(null);
+    setErr("");
+    setMsg("");
+    setOcrBusy(true);
+    void (async () => {
+      try {
+        const { image, mime } = await compress(f);
+        const r = await ocrCps(slug, image, mime);
+        if (!r.ok) {
+          // 有 kind 的是模型侧问题（没配 Key / 额度 / 网络），交给统一的错误卡
+          if (r.kind) setOcrErr({ kind: r.kind, detail: r.error || "" });
+          else setErr(r.error || "没认出来");
+          return;
+        }
+        setMsg(r.data?.msg || "已从截图认出检查点");
+        await onSaved();
+      } catch (e2) {
+        setErr((e2 as Error).message || "识别失败");
+      } finally {
+        setOcrBusy(false);
+      }
+    })();
+  }
+
+  async function doPrev() {
+    if (!prevSlug) {
+      setErr("先选要沿用哪一场");
+      return;
+    }
+    const r = await run(() => importCpsFromPrev(slug, prevSlug));
+    if (!r.ok) return;
+    setPrevSlug("");
+    setMsg(r.msg || "已沿用上一届的赛道，记得核对改线");
+    await onSaved();
+  }
+
+  // 三条入口（截图 / 粘贴 / 沿用）放在同一个折叠里：它们写的是同一份
+  // course.json，走的是同一套校验，摆在三个地方只会让人以为结果不一样
+  const importBox = (openByDefault: boolean) => (
+    <details className="mini" open={openByDefault}>
+      <summary>换一份检查点表（截图 / 粘贴 / 沿用）</summary>
+
+      <div className="cpimp">
+        <b>拍照识别</b>
+        <span>
+          裁定规程里的表格再拍，别带页眉页脚。要调模型，第一次会慢几秒。
+        </span>
+        <button
+          type="button"
+          className="btn sm"
+          disabled={ocrBusy || busy}
+          onClick={() => imgRef.current?.click()}
+        >
+          {ocrBusy ? "识别中…" : "从截图识别检查点"}
+        </button>
+        <input
+          ref={imgRef}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={onPickImage}
+        />
+      </div>
+      {ocrErr ? (
+        <AiError
+          kind={ocrErr.kind}
+          detail={ocrErr.detail}
+          onRetry={() => imgRef.current?.click()}
+        />
+      ) : null}
+
+      <div className="cpimp">
+        <b>粘贴文字</b>
+        <span>
+          一行一个点，按赛道顺序：「CP1 仙山雅宿 10.9km 关门 08:05」。
+          关门也可以写成出发后的小时数；认不出来的行会跳过。
+        </span>
+        <textarea
+          className="input"
+          rows={4}
+          value={paste}
+          placeholder={"CP1 仙山雅宿 10.9km 08:05\nCP2 冰川瀑布景区 22.3km 10:10"}
+          onChange={(e) => setPaste(e.target.value)}
+        />
         <button
           type="button"
           className="btn sm"
@@ -198,8 +289,44 @@ export function EventCourse({
         >
           {pasting ? "导入中…" : "导入这段文字"}
         </button>
-        <span className="note">整表替换：写盘前先跑校验，不过就一个字节都不改</span>
       </div>
+
+      {events.filter((e) => e.slug !== slug).length ? (
+        <div className="cpimp">
+          <b>沿用另一场</b>
+          <span>
+            上一届赛道直接复制过来，每一段都会标「沿用」，等你核对今年改没改线。
+          </span>
+          <div className="cpimprow">
+            <select
+              className="input"
+              value={prevSlug}
+              onChange={(e) => setPrevSlug(e.target.value)}
+            >
+              <option value="">选一场…</option>
+              {events
+                .filter((e) => e.slug !== slug)
+                .map((e) => (
+                  <option value={e.slug} key={e.slug}>
+                    {e.short || e.name} · {e.date}
+                  </option>
+                ))}
+            </select>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={busy || !prevSlug}
+              onClick={() => void doPrev()}
+            >
+              沿用
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <p className="note">
+        三条入口写的是同一份赛道数据，都先跑校验：不过就一个字节都不改。
+      </p>
     </details>
   );
 
@@ -222,7 +349,8 @@ export function EventCourse({
           有了每个 CP 的累计里程和关门时间，才能算「这一段还能提前多久」，
           补给也才分得清哪段要背水。
         </p>
-        {pasteBox}
+        {/* 还没有表的时候三个入口直接摊开：这一步本来就是「怎么把表弄进来」 */}
+        {importBox(true)}
       </section>
     );
   }
@@ -419,7 +547,7 @@ export function EventCourse({
           : " · 无待核对项"}
       </p>
 
-      {pasteBox}
+      {importBox(false)}
     </section>
   );
 }
