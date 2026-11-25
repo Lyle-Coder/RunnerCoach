@@ -1,0 +1,22 @@
+{
+ "/": {
+  "nodes": 181,
+  "sig": "683e2cd5baac7df852d910433a3325191a2c9291"
+ },
+ "/history": {
+  "nodes": 80,
+  "sig": "afa1cadfe7db37bb366930a287455eb7d4a40f4e"
+ },
+ "/me?legacy=1": {
+  "nodes": 150,
+  "sig": "73c77731dec80f82406e430238e55f3edf86107a"
+ },
+ "/plan": {
+  "nodes": 102,
+  "sig": "562fa6b9dfb2a04bd67a1e9b0f6660064618963b"
+ },
+ "/privacy": {
+  "nodes": 56,
+  "sig": "e7a8ac266ec6604c935c437dbb1fb77f88ea803e"
+ }
+}

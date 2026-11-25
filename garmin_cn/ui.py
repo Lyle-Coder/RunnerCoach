@@ -1542,7 +1542,7 @@ def home_page() -> str:
     from . import metrics as M
 
     today = dt.date.today().isoformat()
-    st = A.status()
+    st = A.status(with_today=False)
     day = st.get("last") or today
     res: dict = {}
     try:

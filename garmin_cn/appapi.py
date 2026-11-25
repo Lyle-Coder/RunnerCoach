@@ -306,7 +306,7 @@ def env_info() -> dict:
     }
 
 
-def status() -> dict:
+def status(with_today: bool = True) -> dict:
     try:
         store = Store(DB)
         st = store.stats()
@@ -317,7 +317,9 @@ def status() -> dict:
     # 两处各写一份迟早会不一致。
     session_ok = _garmin_session_ok()
 
-    today_info = _today(store) if st.get("days") else None
+    # `with_today=False`：首页自己会 `derive` 一次，别再算第二遍（首屏渲染
+    # 少一次 30 天指标计算）。App 顶栏要 `today`，那边保持默认 True。
+    today_info = (_today(store) if (with_today and st.get("days")) else None)
     last_sync = store.get_meta("last_sync")
     # 「补全历史」是后台慢慢往前挪的游标：退到下限之前都算还欠着。
     # 下限不再固定 8 年，而是数据源里最早那条活动（缓存值，这里不联网探测）。

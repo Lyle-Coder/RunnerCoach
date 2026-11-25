@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import hmac
 import json
 import os
@@ -398,7 +399,9 @@ class _Handler(SimpleHTTPRequestHandler):
             # 图表与逐条明细——2.1.2 起先回旧页，等新版把图表补齐再切。
             return self._html(history.view_page(parse_qs(u.query)))
         if u.path in ("/history", "/history.html"):
-            return self._html(history.history_page(parse_qs(u.query)))
+            return self._html(cached_page(
+                "history?" + (u.query or ""),
+                lambda: history.history_page(parse_qs(u.query))))
         if u.path in ("/me", "/me.html"):
             # 已经搬进 SPA 了。旧路由改成 302（书签、外部链接、Kotlin 底部 tab
             # 都还指着 /me）。**没有构建产物时仍渲染旧页面**——否则一个没跑
@@ -412,7 +415,8 @@ class _Handler(SimpleHTTPRequestHandler):
                 self.end_headers()
                 self.close_connection = True
                 return
-            return self._html(ui.me_page())
+            return self._html(cached_page(
+                "me" + ("?legacy=1" if want_legacy else ""), ui.me_page))
         if u.path in ("/run", "/run.html"):
             return self._html(self._run_page(parse_qs(u.query)))
         # 训练小组：三个页面共用同一个页面令牌，写操作全部 POST + 303
@@ -506,7 +510,9 @@ class _Handler(SimpleHTTPRequestHandler):
                 self.server.sports_token = secrets.token_urlsafe(32)
             return self._html(ui.sports_page(self.server.sports_token))
         if u.path in ("/plan", "/plan.html"):
-            return self._html(ui.plan_page(parse_qs(u.query)))
+            return self._html(cached_page(
+                "plan?" + (u.query or ""),
+                lambda: ui.plan_page(parse_qs(u.query))))
         if u.path in ("/plan/edit", "/plan/edit.html", "/plan/draft", "/plan/draft.html"):
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
@@ -2623,10 +2629,24 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": False,
                                "error": f"{type(e).__name__}: {e}"}, 503)
 
-    def _json(self, obj, code: int = 200) -> None:
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    def _maybe_gzip(self, raw: bytes) -> tuple[bytes, bool]:
+        """按 Accept-Encoding 压一下。小于 1 KB 的不值得压。"""
+        if len(raw) <= 1024:
+            return raw, False
+        if "gzip" not in (self.headers.get("Accept-Encoding") or "").lower():
+            return raw, False
+        try:
+            return gzip.compress(raw, 6), True
+        except Exception:      # noqa: BLE001 - 压不了就发明文
+            return raw, False
+
+    def _send_body(self, body: bytes, ctype: str, code: int = 200) -> None:
+        body, gz = self._maybe_gzip(body)
         self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", ctype)
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -2635,17 +2655,16 @@ class _Handler(SimpleHTTPRequestHandler):
         except BrokenPipeError:
             pass
 
+    def _json(self, obj, code: int = 200) -> None:
+        self._send_body(json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                        "application/json; charset=utf-8", code)
+
     def _html(self, html: str, code: int = 200) -> None:
-        body = html.encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        try:
-            self.wfile.write(body)
-        except BrokenPipeError:
-            pass
+        # 旧页面每张 100–130 KB，其中 90 KB 是同一份内联 CSS，而 WebView 每次
+        # 都带 `Accept-Encoding: gzip`。压完首屏从 117 KB 降到 ~16 KB——弱网和
+        # 低端机上这部分是实打实的传输与内存拷贝。
+        self._send_body(html.encode("utf-8"),
+                        "text/html; charset=utf-8", code)
 
     def _csv(self, text: str, filename: str) -> None:
         """下载一个 CSV。带 BOM：Excel 直接打开中文不乱码。"""
@@ -2697,7 +2716,7 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def _send_index(self) -> None:
         # 首页不再是产物文件列表：改成「今日」概览，文件清单降级到 /files。
-        self._html(ui.home_page())
+        self._html(home_html())
 
     def end_headers(self) -> None:
         if self.path.rsplit(".", 1)[-1].lower() in ("html", "htm"):
@@ -2707,6 +2726,67 @@ class _Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         # 只记路径，不记查询串（里面可能带令牌）
         sys.stderr.write("  %s %s\n" % (self.address_string(), self.path.split("?")[0]))
+
+
+# 首页缓存的键：这些文件一改就重渲染。比 TTL 靠谱——同步完立刻能看到新数字，
+# 又不会每次切 tab 都把 30 天指标重算一遍。
+_HOME_CACHE: dict = {"key": None, "html": "", "at": 0.0}
+_RENDER_CACHE: dict[str, tuple] = {}
+_HOME_TTL = 120.0
+_HOME_FILES = ("data/garmin.db", "data/sync.db", "data/plan.json",
+               "data/plan_overrides.json", "data/coach_notes.json",
+               "data/posture.json", "data/event.json", "data/settings.json")
+
+
+def _home_stamp(home: Path) -> tuple:
+    out = []
+    for rel in _HOME_FILES:
+        try:
+            st = (home / rel).stat()
+        except OSError:
+            out.append(None)
+            continue
+        out.append((st.st_mtime_ns, st.st_size))
+    return tuple(out)
+
+
+def cached_page(key: str, fn) -> str:
+    """按数据版本缓存任意一张服务端渲染的页面。
+
+    `key` 里要带上路径和查询串（`plan?week=2026-11-24` 与 `/plan` 是两张页）。
+    失效条件同 `home_html`：数据文件变了就重渲染，另外 120 秒兜底。
+    """
+    from . import appapi as A
+
+    now = time.time()
+    stamp = _home_stamp(A.HOME)
+    hit = _RENDER_CACHE.get(key)
+    if hit and hit[0] == stamp and now - hit[2] < _HOME_TTL:
+        return hit[1]
+    html = fn()
+    if len(_RENDER_CACHE) > 24:      # 查询串会造出很多键，别让它无限长
+        _RENDER_CACHE.clear()
+    _RENDER_CACHE[key] = (stamp, html, now)
+    return html
+
+
+def home_html() -> str:
+    """渲染「今日」，带一层按数据版本失效的缓存。
+
+    为什么要缓存：这张页 117 KB、要算 30 天指标，切一次 tab 就重来一遍。
+    真机上「今日 → 小组 → 今日」能明显看到重画。缓存的失效条件不是时间，
+    而是**数据文件有没有变**（mtime+size），所以同步完不会看到旧数字。
+    """
+    from . import appapi as A
+
+    stamp = _home_stamp(A.HOME)
+    now = time.time()
+    if (_HOME_CACHE["html"] and _HOME_CACHE["key"] == stamp
+            and now - _HOME_CACHE["at"] < _HOME_TTL):
+        return _HOME_CACHE["html"]
+    html = ui.home_page()
+    _HOME_CACHE.update(key=stamp, html=html, at=now)
+    return html
 
 
 def run_server(root: Path, lan: bool = False, port: int = 8765,
