@@ -135,6 +135,7 @@ class MainActivity : Activity() {
     private var splashStack: View? = null
     private var splashGlow: View? = null
     private var splashText: TextView? = null
+    private var pageCommitted = false
     private var splashAnim: ObjectAnimator? = null
     private var splashAt = 0L
     private var splashGone = false
@@ -282,7 +283,10 @@ class MainActivity : Activity() {
                 // 首屏「真的画出来了」才算加载完成。onPageFinished 在 500 页
                 // 和空响应上也会来一发，用它撤开屏会出现「撤了但黑着」。
                 override fun onPageCommitVisible(v: WebView, u: String) {
-                    if (u.startsWith("http://127.0.0.1:$port/")) hideSplash()
+                    if (u.startsWith("http://127.0.0.1:$port/")) {
+                        pageCommitted = true
+                        hideSplash()
+                    }
                 }
 
                 // 本机服务连不上时 WebView 只会留一片黑（没有任何提示）。
@@ -291,6 +295,9 @@ class MainActivity : Activity() {
                     v: WebView, req: WebResourceRequest, err: WebResourceError
                 ) {
                     if (!req.isForMainFrame) return
+                    // 兜底页已经画出来了：这次错误是「被顶掉的那次导航」报的，
+                    // 不能拿错误卡盖住已经能看到的内容。
+                    if (pageCommitted) return
                     hideSplash()
                     showLoadError(
                         "错误 ${err.errorCode}：${err.description}", req.url.toString())
@@ -298,6 +305,7 @@ class MainActivity : Activity() {
 
                 override fun onPageFinished(v: WebView, u: String) {
                     if (u.startsWith("http://127.0.0.1:$port/")) {
+                        pageCommitted = true
                         v.evaluateJavascript(BIND_JS, null)
                         // 页面内的链接也会切分区（如首页点「历史活动」），
                         // 底部导航的高亮要跟着 URL 走，不能只认点击。
@@ -532,10 +540,56 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 6 秒还没出来：换一句提示，别让人以为卡死了。 */
+    /** 6 秒还没出来：换一句提示，并用「Kotlin 自己取 HTML」这条兜底。
+     *
+     * 真机上出现过 WebView 请求本机服务一直挂着（服务对 curl/HttpURLConnection
+     * 都是 200），页面上什么也没有。可能是 WebView 的本地网络栈卡住——那就绕过
+     * 它：自己 GET 一次，把 HTML 直接塞进 WebView。比让人对着黑屏等有用。 */
     private fun splashSlowHint() {
         if (splashGone) return
-        splashText?.text = "本地服务启动较慢，再等一下…"
+        splashText?.text = "首屏还在加载，正在换一种方式打开…"
+        fallbackLoad()
+    }
+
+    private fun fallbackLoad() {
+        val p = port
+        if (p == 0) return
+        thread {
+            var body: String? = null
+            var why = ""
+            try {
+                body = httpGet("http://127.0.0.1:" + p + "/", 6000)
+            } catch (t: Throwable) {
+                why = (t.message ?: t.javaClass.simpleName)
+            }
+            ui {
+                if (pageCommitted || splashGone) return@ui
+                if (body != null && body.isNotEmpty()) {
+                    web.loadDataWithBaseURL(
+                        "http://127.0.0.1:" + p + "/", body, "text/html", "utf-8", null)
+                    pageCommitted = true
+                    hideSplash()
+                } else {
+                    hideSplash()
+                    showLoadError(
+                        "服务在跑，但页面取不到：$why",
+                        "http://127.0.0.1:" + p + "/")
+                }
+            }
+        }
+    }
+
+    private fun httpGet(url: String, ms: Int): String {
+        val c = (URL(url).openConnection() as HttpURLConnection)
+        try {
+            c.connectTimeout = ms
+            c.readTimeout = ms
+            c.instanceFollowRedirects = true
+            if (c.responseCode != 200) throw IllegalStateException("HTTP " + c.responseCode)
+            return c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            c.disconnect()
+        }
     }
 
     /** 20 秒还没出来：给一张能点重试的卡。以前这里直接撤开屏，结果是黑屏。 */
@@ -904,13 +958,23 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         }
         val urls = if (spaChrome) TAB_URLS_SPA else TAB_URLS
         val to = urls[i]
-        // 已经在那一页就别整页重载：旧页面上点同一个 tab 是最常见的误触
+        // 已经在那一页就别整页重载：旧页面上点同一个 tab 是最常见的误触。
+        //
+        // ⚠️ 这里踩过一次大坑：`to` 是 "/" 时 `trimEnd('/')` 得到**空串**，
+        // 而冷启动的 `web.url` 也是空/`about:blank` —— 两边都是空串被判成
+        // 「已经在那一页」，于是**首屏根本没加载**：开屏 9 秒后撤掉，一片黑。
+        // 所以先确认当前 URL 真的是本机页，再做比较；比较时把空路径归一成 "/"。
         val cur = web.url ?: ""
-        if (cur.substringAfter(":$port", cur).substringBefore("?").trimEnd('/')
-            == to.trimEnd('/')) {
+        if (cur.startsWith("http://127.0.0.1:$port") && _pathOf(cur) == _pathOf(to)) {
             return
         }
         web.loadUrl("http://127.0.0.1:$port$to")
+    }
+
+    /** 路径归一：去掉查询串与结尾斜杠，空路径按 "/" 算。 */
+    private fun _pathOf(u: String): String {
+        val p = u.substringAfter(":$port", u).substringBefore("?").trimEnd('/')
+        return if (p.isEmpty()) "/" else p
     }
 
     /** 页面内链接也会切分区，底部高亮跟着 URL 走，不能只认 tab 点击。 */

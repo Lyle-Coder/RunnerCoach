@@ -6052,9 +6052,17 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.6 → 178，新版收窄 + 黑屏诊断）。
-    assert 'versionCode = 178' in (
+    # 每次发版要同步改这里（本次 2.1.8 → 180，修首屏不加载）。
+    assert 'versionCode = 180' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
+    # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
+    # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
+    # 请求都没发**；9 秒后撤开屏就是黑屏。比较前必须先确认当前 URL 是本机页。
+    _ma = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt"
+           ).read_text(encoding="utf-8")
+    assert 'cur.startsWith("http://127.0.0.1:$port")' in _ma, \
+        "goTab 又在拿空 URL 比较了（首屏会不加载）"
+    assert "private fun _pathOf" in _ma, "缺少路径归一（空路径要按 / 算）"
 
     # 1.3.0 回归：REQ_ATTACH 与 REQ_CP_IMG 都写成 1006。
     # onActivityResult 里 REQ_CP_IMG 分支在前，「传附件」选完文件会直接
