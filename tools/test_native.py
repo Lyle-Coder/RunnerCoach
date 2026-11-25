@@ -681,6 +681,55 @@ def main() -> int:
           (got.get("st") or {}).get("data", {}).get("status_cn") == "已完赛",
           str(got.get("st"))[:120])
 
+    print("\n20. 备赛：资料增删与附件上传（临时目录）")
+    # 先塞一条坏条目：docs.json 里没有 title 的那条会被 docs() 跳过，
+    # 于是「列表第几个」和「磁盘第几个」就对不上——这正是要验的
+    (evdir / "docs.json").write_text(json.dumps(
+        {"items": [{"kind": "rule"}]}, ensure_ascii=False), encoding="utf-8")
+    code6 = (
+        "import base64, json;"
+        "from garmin_cn import native as N;"
+        "a=N.event_action('doc', {'slug':'demo-42k','act':'add','kind':'rule',"
+        "'title':'关门与罚则','body':'CP1 2h','url':''});"
+        "b=N.event_action('doc', {'slug':'demo-42k','act':'add','kind':'logistics',"
+        "'title':'领物','body':'','url':'https://example.com'});"
+        "c=N.event_action('doc', {'slug':'demo-42k','act':'edit','idx':1,"
+        "'title':'关门（改）','body':'改过','url':''});"
+        "e=N.event_action('attach', {'slug':'demo-42k','name':'规程.txt',"
+        "'data':base64.b64encode(b'hello').decode()});"
+        "f=N.event_action('attach', {'slug':'demo-42k','name':'bad.exe','data':'aGk='});"
+        "g=N.event_action('event_dummy', {});"
+        "print(json.dumps({'a':a['data']['items'],'b':b['data']['items'],"
+        "'c':c['data']['items'],'e':e,'f':f,'g':g},ensure_ascii=False))"
+    )
+    r = subprocess.run([sys.executable, "-c", code6], env=env5, cwd=str(ROOT),
+                       capture_output=True, text=True, timeout=60)
+    try:
+        got6 = json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        got6 = {}
+    ai = got6.get("a") or []
+    bi = got6.get("b") or []
+    ci = got6.get("c") or []
+    check("加资料成功，且下标跳过了坏条目（idx=1 不是 0）",
+          len(ai) == 1 and ai[0].get("idx") == 1 and ai[0].get("title") == "关门与罚则",
+          str(ai)[:200])
+    check("第二条按顺序拿到 idx=2",
+          len(bi) == 2 and bi[1].get("idx") == 2, str([x.get("idx") for x in bi]))
+    check("按 idx 改的是那一条（不是列表第几个）",
+          len(ci) == 2 and ci[0].get("title") == "关门（改）",
+          str([x.get("title") for x in ci]))
+    e = got6.get("e") or {}
+    check("附件按 base64 存进来（带大小）",
+          e.get("ok") is True
+          and (e.get("data", {}).get("file") or {}).get("name") == "规程.txt"
+          and (e.get("data", {}).get("file") or {}).get("size_text") == "5 B",
+          str(e)[:200])
+    check("不支持的类型被拒（.exe 不进目录）",
+          (got6.get("f") or {}).get("ok") is False
+          and "不支持" in str((got6.get("f") or {}).get("error")),
+          str(got6.get("f"))[:120])
+
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
 

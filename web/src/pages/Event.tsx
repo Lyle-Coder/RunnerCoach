@@ -10,15 +10,21 @@
  *
  * 轨迹地图、资料上传、GPX 导入这些重活留在旧页，底部给一个明确入口。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
 import { BackLink } from "../components/BackLink";
 import { metaOf } from "../lib/router";
 import { isNative } from "../lib/native";
 import {
+  addDoc,
+  delDoc,
+  delFile,
   fetchEvent,
+  fileToBase64,
   setBooking,
   setGear,
   setGoal,
+  uploadFile,
   type CpRow,
   type EventHome,
 } from "../api/event";
@@ -46,6 +52,18 @@ export function Event() {
   const [goal, setGoalInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState("");
+
+  // 资料：加一条 / 删一条 / 传附件
+  const [docOpen, setDocOpen] = useState(false);
+  const [docKind, setDocKind] = useState("rule");
+  const [docTitle, setDocTitle] = useState("");
+  const [docBody, setDocBody] = useState("");
+  const [docUrl, setDocUrl] = useState("");
+  const [uploading, setUploading] = useState("");
+  // 删除是两步：第一次点变「确认」，4 秒内再点才真删。
+  // WebView 里 window.confirm 没反应，这个项目统一用这套。
+  const [armed, setArmed] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(
     async (want?: string) => {
@@ -87,6 +105,66 @@ export function Event() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function arm(key: string) {
+    if (armed === key) {
+      setArmed("");
+      return true;
+    }
+    setArmed(key);
+    window.setTimeout(() => setArmed((k) => (k === key ? "" : k)), 4000);
+    return false;
+  }
+
+  async function saveDoc() {
+    if (!home?.event) return;
+    const title = docTitle.trim();
+    if (!title) {
+      setErr("先写个标题");
+      return;
+    }
+    await act(async () => {
+      const r = await addDoc(home.event!.slug, {
+        kind: docKind,
+        title,
+        body: docBody.trim(),
+        url: docUrl.trim(),
+      });
+      if (r.ok) {
+        setDocOpen(false);
+        setDocTitle("");
+        setDocBody("");
+        setDocUrl("");
+      }
+      return r;
+    });
+  }
+
+  function onPickFile(e: ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f || !home?.event) return;
+    // 20 MB 与旧页上限一致：再大说明选错了文件（视频、整包照片）
+    if (f.size > 20 * 1024 * 1024) {
+      setErr("文件太大了（上限 20 MB）");
+      return;
+    }
+    const slug = home.event.slug;
+    setUploading(f.name);
+    setErr("");
+    void (async () => {
+      try {
+        const data = await fileToBase64(f);
+        const r = await uploadFile(slug, f.name, data);
+        if (!r.ok) setErr(r.error || "上传失败");
+        else await load(slug);
+      } catch (err) {
+        setErr((err as Error).message || "上传失败");
+      } finally {
+        setUploading("");
+      }
+    })();
   }
 
   function pick(s: string) {
@@ -474,32 +552,170 @@ export function Event() {
             </section>
           ) : null}
 
-          {(home?.docs.items.length || 0) + (home?.docs.files.length || 0) ? (
-            <details className="card fold">
-              <summary>
-                赛事资料（
-                {(home?.docs.items.length || 0) + (home?.docs.files.length || 0)} 项）
-              </summary>
-              <ul className="chklist">
-                {(home?.docs.items || []).map((d, i) => (
-                  <li key={`${d.title}-${i}`}>
-                    <b>{d.title}</b>
-                    <span>{d.kind_cn}</span>
-                    {d.body ? <em>{d.body}</em> : null}
-                  </li>
-                ))}
-                {(home?.docs.files || []).map((f) => (
-                  <li key={f.name}>
-                    <b>
-                      <a href={f.url}>{f.name}</a>
-                    </b>
-                    <span>{f.size_text}</span>
-                  </li>
-                ))}
-              </ul>
-              <p className="note">加资料、上传附件在完整赛事页。</p>
-            </details>
-          ) : null}
+          {(() => {
+            const items = home?.docs.items || [];
+            const files = home?.docs.files || [];
+            const n = items.length + files.length;
+            const kinds = home?.docs.kinds || [];
+            const accept = (home?.docs.accept || []).join(",");
+            return (
+              <details className="card fold" open={n === 0}>
+                <summary>赛事资料（{n} 项）</summary>
+                {n ? (
+                  <ul className="chklist">
+                    {items.map((d, i) => {
+                      const key = `d-${d.idx ?? i}`;
+                      return (
+                        <li key={key}>
+                          <div className="dochead">
+                            <b>{d.title}</b>
+                            <span>{d.kind_cn}</span>
+                            {!d.locked && d.idx !== null ? (
+                              <button
+                                type="button"
+                                className={`delbtn${armed === key ? " on" : ""}`}
+                                onClick={() => {
+                                  if (!arm(key)) return;
+                                  void act(() => delDoc(ev.slug, d.idx as number));
+                                }}
+                              >
+                                {armed === key ? "确认删" : "删"}
+                              </button>
+                            ) : null}
+                          </div>
+                          {d.body ? <em>{d.body}</em> : null}
+                          {d.url ? (
+                            <em>
+                              <a href={d.url}>{d.url}</a>
+                            </em>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                    {files.map((f) => {
+                      const key = `f-${f.name}`;
+                      return (
+                        <li key={key}>
+                          <div className="dochead">
+                            <b>
+                              <a href={f.url}>{f.name}</a>
+                            </b>
+                            <span>{f.size_text}</span>
+                            <button
+                              type="button"
+                              className={`delbtn${armed === key ? " on" : ""}`}
+                              onClick={() => {
+                                if (!arm(key)) return;
+                                void act(() => delFile(ev.slug, f.name));
+                              }}
+                            >
+                              {armed === key ? "确认删" : "删"}
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="note">
+                    规程 PDF、参赛号截图、关门表都可以放这里；点名字直接在软件里看。
+                  </p>
+                )}
+
+                <div className="pdsave" style={{ marginTop: 8 }}>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={!!uploading}
+                    onClick={() => fileRef.current?.click()}
+                  >
+                    {uploading ? "上传中…" : "传附件"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    onClick={() => setDocOpen((v) => !v)}
+                  >
+                    {docOpen ? "收起" : "加一条资料"}
+                  </button>
+                </div>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  hidden
+                  accept={accept}
+                  onChange={onPickFile}
+                />
+
+                {docOpen ? (
+                  <div className="docform">
+                    <label>
+                      <span>分类</span>
+                      <select
+                        className="input"
+                        value={docKind}
+                        onChange={(e) => setDocKind(e.target.value)}
+                      >
+                        {kinds.map((k) => (
+                          <option value={k.id} key={k.id}>
+                            {k.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      <span>标题</span>
+                      <input
+                        className="input"
+                        value={docTitle}
+                        maxLength={80}
+                        placeholder="例：关门与罚则"
+                        onChange={(e) => setDocTitle(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      <span>正文（可留空）</span>
+                      <textarea
+                        className="input"
+                        rows={3}
+                        value={docBody}
+                        maxLength={4000}
+                        placeholder="规则条款、领物时间、号码布领取地点…"
+                        onChange={(e) => setDocBody(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      <span>链接（可留空，只认 http/https）</span>
+                      <input
+                        className="input"
+                        value={docUrl}
+                        inputMode="url"
+                        placeholder="https://"
+                        onChange={(e) => setDocUrl(e.target.value)}
+                      />
+                    </label>
+                    <div className="pdsave" style={{ marginTop: 6 }}>
+                      <button
+                        type="button"
+                        className="btn sm primary"
+                        disabled={busy || !docTitle.trim()}
+                        onClick={() => void saveDoc()}
+                      >
+                        {busy ? "保存中…" : "保存"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn sm ghost"
+                        onClick={() => setDocOpen(false)}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </details>
+            );
+          })()}
 
           <section className="card">
             <header>

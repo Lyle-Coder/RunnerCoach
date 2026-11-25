@@ -912,25 +912,15 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": False, "error": "缺少赛事参数"}, 400)
 
         ev = E.load_event(slug)
-        base = os.path.basename(name.replace("\\", "/"))
-        base = re.sub(r"[^\w.\-\u4e00-\u9fa5 ]+", "_", base).strip() or "附件"
-        ext = os.path.splitext(base)[1].lower()
-        if ext not in E.ATTACH_EXT:
-            return self._json({"ok": False, "error": "不支持这个文件类型：%s" % (ext or "无扩展名")}, 400)
-        stem = os.path.splitext(base)[0]
-        dst = E._dir(ev["slug"]) / base
-        k = 2
-        while dst.exists():                      # 重名不覆盖，加序号
-            dst = E._dir(ev["slug"]) / ("%s (%d)%s" % (stem, k, ext))
-            k += 1
         try:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_bytes(data)
-        except OSError as e:
-            return self._json({"ok": False, "error": "写入失败：%s" % e}, 500)
+            # 文件名清洗只有一份：`event.save_attachment`。这里不再自己写一遍
+            # （两份清洗逻辑，迟早有一份忘了挡 `..`）
+            got = E.save_attachment(ev["slug"], name, data)
+        except ValueError as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
         return self._back(ev["slug"], anchor="docs",
                           ok="已添加附件 %s（%s）"
-                             % (dst.name, E.human_size(dst.stat().st_size)))
+                             % (got["name"], got["size_text"]))
 
     def _posture_assess(self, u) -> None:
         """一张照片 + 一个动作 → 判读 + 方案。返回 JSON，由页面自己插进 DOM。
@@ -2467,7 +2457,14 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": False, "error": "not_found"}, 404)
         # 判读要带一张照片（base64）：上限单独放宽。客户端会先压到 1280px，
         # 这里留 12 MB 是给「压缩失败、原图直传」留的余量，不是鼓励原图。
-        cap = 12 * 1024 * 1024 if posture else 1024 * 1024
+        if path == "/api/v1/event/attach":
+            # 附件走 base64 上传：旧页允许 20 MB，编码后约 27 MB，
+            # 再留一点 JSON 与字段的余量。
+            cap = 40 * 1024 * 1024
+        elif posture:
+            cap = 12 * 1024 * 1024
+        else:
+            cap = 1024 * 1024
         try:
             n = int(self.headers.get("Content-Length") or 0)
             if not 0 < n <= cap:

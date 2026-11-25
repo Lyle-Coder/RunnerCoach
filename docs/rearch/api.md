@@ -141,6 +141,11 @@
 // POST status {"slug": "…", "status": "confirmed"} → 已中签
 // POST gear {"slug": "…", "idx": 0, "done": true} → {"done": 1, "total": 9}
 // POST booking {"slug": "…", "kind": "flight", "done": true} → 已订
+// POST doc {"slug": "…", "act": "add|edit|del", "kind": "rule", "title": "…",
+//           "body": "…", "url": "…", "idx": 3} → 最新的 docs 载荷
+// POST file {"slug": "…", "act": "del|rename", "name": "course.pdf", "new_name": "…"}
+// POST attach {"slug": "…", "name": "规程.pdf", "data": "<base64>"}
+//            → {"file": {"name": "规程.pdf", "size_text": "1.2 MB"}, "docs": {…}}
 ```
 
 第二步（准备）的四块也在这一个 GET 里：行程、预订提醒、强制装备、赛事资料。
@@ -150,6 +155,18 @@
 
 **勾选后必须重读整页**：合计（`gear.done/total`）、待订数、缺失项都在服务端算，
 前端自己「减一」就会出现「页面 8/9、磁盘 7/9」。
+
+### 资料与附件（第三步）
+
+`docs.items` 里每条都带 **`idx`**——它在 `docs.json` 里的原始位置。删/改必须用它，
+不能按「列表第几个」：没有 `title` 的坏条目会被跳过，`notes.md` 是追加进来的，
+自己数出来的序号一会儿就和磁盘对不上，删错一条的代价是用户写的规程没了。
+`locked: true` 的那条（notes.md）没有 `idx`，页面上不出现删除按钮。
+
+附件上传走 base64（`POST /api/v1/event/attach`），上限 **20 MB**，请求体上限单独
+放宽到 40 MB（base64 约 1.33 倍）。文件名清洗只有一处：`event.save_attachment`
+（只留 basename、只允许白名单扩展名、重名加序号）——旧表单页与 SPA 都调它，
+两份清洗逻辑迟早有一份忘了挡 `..`。
 
 **余量与补给都在服务端算**（`event.plan_and_margin` / `fuel_plan`），页面只排版。
 这不是偷懒：同一套算法还给 CLI（`run.bat event`）和教练上下文用，页面再算一遍

@@ -1224,16 +1224,16 @@ def render_page(qs: dict | None = None) -> str:
     except (TypeError, ValueError):
         _yr = 0
     _yr = _yr or dt.date.today().year
-    docs_rows, _idx = [], 0
+    docs_rows = []
     for _k in E.DOC_KINDS:
         part = [x for x in dcs["items"] if x["kind"] == _k]
         if not part:
             continue
         docs_rows.append(f'<div class="dg">{ui.esc(E.DOC_KINDS[_k])}</div>')
         for it in part:
-            i_now = None if it.get("locked") else _idx
-            if not it.get("locked"):
-                _idx += 1
+            # 用 docs() 给的原始下标，不再自己数：按分类分组后自己数出来的
+            # 序号和 docs.json 里的位置对不上，删一次就会删错条目
+            i_now = None if it.get("locked") else it.get("idx")
             body = ui.esc(it["body"]).replace("\n", "<br>")
             link = (f'<a class="dlink" href="{ui.esc(it["url"])}">{ui.esc(it["url"])}</a>'
                     if it.get("url") else "")

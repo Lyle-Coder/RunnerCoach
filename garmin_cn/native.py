@@ -345,6 +345,14 @@ def _clock(d) -> str:
     return d.strftime("%m-%d %H:%M") if d else ""
 
 
+def ev_slug(E, slug: str | None) -> str:
+    """把「没传 slug」归一到当前赛事：写操作必须落在具体一场上。"""
+    try:
+        return E.active_slug(slug or None)
+    except ValueError:
+        return str(slug or "")
+
+
 def _trips_payload(slug: str) -> list[dict]:
     """行程与预订里的行程：手填 + 从资料正文认出来的，按时间排好。
 
@@ -404,7 +412,9 @@ def _docs_payload(slug: str) -> dict:
         d = E.docs(slug)
     except Exception:      # noqa: BLE001
         return {"items": [], "files": []}
-    items = [{"title": str(i.get("title") or "")[:80],
+    items = [{"idx": i.get("idx"), "locked": bool(i.get("locked")),
+              "kind": str(i.get("kind") or "misc"),
+              "title": str(i.get("title") or "")[:80],
               "kind_cn": str(i.get("kind_cn") or ""),
               "body": str(i.get("body") or "").strip()[:240],
               "url": str(i.get("url") or ""),
@@ -416,7 +426,9 @@ def _docs_payload(slug: str) -> dict:
               "url": "/event-file/%s/%s" % (urllib.parse.quote(slug),
                                             urllib.parse.quote(str(f.get("name") or "")))}
              for f in (d.get("files") or [])[:12]]
-    return {"items": items, "files": files}
+    return {"items": items, "files": files,
+            "kinds": [{"id": k, "label": v} for k, v in E.DOC_KINDS.items()],
+            "accept": list(E.ATTACH_EXT)}
 
 
 def event_home(slug: str | None = None) -> dict:
@@ -558,6 +570,60 @@ def event_action(action: str, payload: dict) -> dict:
         return {"ok": True, "data": {"slug": ev["slug"],
                                      "goal_s": int(ev.get("goal_s") or 0),
                                      "goal_text": _hms(ev.get("goal_s") or 0)}}
+    if action == "doc":
+        act = str(body.get("act") or "add")
+        try:
+            if act == "add":
+                E.add_doc(slug, str(body.get("kind") or "misc"),
+                          str(body.get("title") or ""),
+                          str(body.get("body") or ""),
+                          str(body.get("url") or ""))
+            elif act == "edit":
+                E.update_doc(slug, int(body.get("idx")),
+                             title=str(body.get("title") or ""),
+                             body=str(body.get("body") or ""),
+                             url=str(body.get("url") or ""))
+            elif act == "del":
+                if not E.del_doc(slug, int(body.get("idx"))):
+                    raise ValueError("这条资料已经不存在了")
+            else:
+                raise ValueError(f"不认识的资料操作：{act}")
+        except (TypeError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "data": _docs_payload(ev_slug(E, slug))}
+    if action == "file":
+        act = str(body.get("act") or "")
+        name = str(body.get("name") or "")
+        try:
+            if act == "del":
+                E.remove_file(slug, name)
+            elif act == "rename":
+                E.rename_file(slug, name, str(body.get("new_name") or ""))
+            else:
+                raise ValueError(f"不认识的文件操作：{act}")
+        except (TypeError, ValueError) as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "data": _docs_payload(ev_slug(E, slug))}
+    if action == "attach":
+        import base64
+
+        name = str(body.get("name") or "")
+        raw = body.get("data") or ""
+        if isinstance(raw, str) and raw.startswith("data:"):
+            raw = raw.partition(",")[2]
+        try:
+            blob = base64.b64decode(raw, validate=True) if raw else b""
+        except Exception:      # noqa: BLE001
+            return {"ok": False, "error": "文件内容不是有效的 base64"}
+        # 20 MB：和旧页的上传上限一致；再大就说明选错了文件
+        if len(blob) > 20 * 1024 * 1024:
+            return {"ok": False, "error": "文件太大了（上限 20 MB）"}
+        try:
+            got = E.save_attachment(slug, name, blob)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "data": {"file": got,
+                                     "docs": _docs_payload(ev_slug(E, slug))}}
     if action == "gear":
         # 勾选强制装备：只改 gear.md 里那一行，说明行原样保留（event.set_gear）
         try:

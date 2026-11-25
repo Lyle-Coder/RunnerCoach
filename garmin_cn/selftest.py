@@ -9013,6 +9013,25 @@ def run() -> int:
     # 勾选后必须重读，不能在前端自己「减一」——合计在服务端算
     assert "await load(home.event.slug)" in _eg, \
         "勾完没重读（前端自己改数字会和磁盘对不上）"
+    # 第三步（资料 / 附件）：删改必须用服务端给的原始下标
+    assert "def save_attachment(" in _ev, \
+        "event 缺 save_attachment（文件名清洗会有第二份）"
+    _ev_docs = _ev[_ev.index("def docs("):]
+    _ev_docs = _ev_docs[:_ev_docs.index("\ndef ")]
+    assert '"idx": i,' in _ev_docs, \
+        "docs() 没返回原始下标（页面按列表位置删会删错条目）"
+    _sv6 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "E.save_attachment(" in _sv6, \
+        "旧附件上传没走 event.save_attachment（两套清洗逻辑）"
+    for _fn in ("addDoc(", "delDoc(", "delFile(", "uploadFile(", "fileToBase64("):
+        assert _fn in _eg, f"备赛页缺 {_fn}（资料增删 / 传附件没接上）"
+    assert "确认删" in _eg, "资料删除没有两步确认"
+    assert "window.confirm(" not in _eg, "备赛页用了 window.confirm（WebView 里没反应）"
+    # 附件体积上限单独放宽（base64 之后约 1.33 倍）
+    assert 'path == "/api/v1/event/attach"' in _sv6, \
+        "附件上传没单独放宽请求体上限（20 MB 会被 1 MB 顶回来）"
+    assert '"kinds"' in _na3 and '"accept"' in _na3, \
+        "资料接口没下发分类与允许的扩展名（页面会自己抄一份）"
     _sv5 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
     assert "/api/v1/event" in _sv5, "App 本地服务没有备赛接口"
     assert "赛事设置只允许在本机" in _sv5, "改目标 / 改状态没做本机限制"

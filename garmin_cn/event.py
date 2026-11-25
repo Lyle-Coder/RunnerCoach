@@ -823,10 +823,14 @@ def docs(slug: str | None = None) -> dict:
     slug = active_slug(slug)
     data = _read(slug, "docs.json") or {}
     items = []
-    for it in data.get("items") or []:
+    for i, it in enumerate(data.get("items") or []):
         if not isinstance(it, dict) or not it.get("title"):
             continue
         items.append({
+            # `idx` = 它在 docs.json 里的原始位置。删/改必须用它：
+            # 页面按「列表第几个」会错——坏条目被跳过、notes.md 是追加进来的，
+            # 下标一会儿就不对，删错条目的代价是用户写的规程没了。
+            "idx": i,
             "kind": it.get("kind") or "misc",
             "kind_cn": DOC_KINDS.get(it.get("kind") or "misc", "其它"),
             "title": it.get("title"),
@@ -840,6 +844,7 @@ def docs(slug: str | None = None) -> dict:
     if np.exists():
         try:
             items.append({"kind": "misc", "kind_cn": DOC_KINDS["misc"],
+                          "idx": None,
                           "title": "备注（notes.md）", "locked": True, "url": "",
                           "body": io.open(np, encoding="utf-8").read().strip(),
                           "at": dt.date.fromtimestamp(np.stat().st_mtime).isoformat()})
@@ -1988,6 +1993,36 @@ def fuel_plan(slug: str | None = None, goal_s: int | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- 装备
+
+def save_attachment(slug: str | None, name: str, data: bytes) -> dict:
+    """把附件写进赛事目录，返回新文件名与大小。
+
+    这个目录会通过 `/event-file/` 对外提供下载，所以文件名必须在这里就洗干净：
+    只保留 basename、只允许白名单扩展名、重名加序号（不覆盖）。
+    旧表单页和新版页面都调这一个函数——两份清洗逻辑迟早有一份忘了挡 `..`。
+    """
+    slug = active_slug(slug)
+    if not data:
+        raise ValueError("文件为空")
+    base = os.path.basename(str(name or "").replace("\\", "/"))
+    base = re.sub(r"[^\w.\-\u4e00-\u9fa5 ]+", "_", base).strip() or "附件"
+    ext = os.path.splitext(base)[1].lower()
+    if ext not in ATTACH_EXT:
+        raise ValueError("不支持这个文件类型：%s" % (ext or "无扩展名"))
+    stem = os.path.splitext(base)[0]
+    dst = _dir(slug) / base
+    k = 2
+    while dst.exists():
+        dst = _dir(slug) / ("%s (%d)%s" % (stem, k, ext))
+        k += 1
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(data)
+    except OSError as e:
+        raise ValueError("写入失败：%s" % e) from None
+    return {"name": dst.name, "size": dst.stat().st_size,
+            "size_text": human_size(dst.stat().st_size)}
+
 
 def gear_items(slug: str | None = None) -> list[dict]:
     """装备清单逐条读出：idx 是「第几个勾选项」（不含说明行），用于页面回写。"""

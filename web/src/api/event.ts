@@ -107,6 +107,9 @@ export interface GearRow {
 }
 
 export interface DocItem {
+  idx: number | null;
+  locked: boolean;
+  kind: string;
   title: string;
   kind_cn: string;
   body: string;
@@ -132,7 +135,12 @@ export interface EventHome {
   trips: TripRow[];
   bookings: BookingRow[];
   gear: { items: GearRow[]; done: number; total: number };
-  docs: { items: DocItem[]; files: DocFile[] };
+  docs: {
+    items: DocItem[];
+    files: DocFile[];
+    kinds: { id: string; label: string }[];
+    accept: string[];
+  };
   fuel: { rows: FuelRow[]; totals: FuelTotals; cfg: Record<string, number> };
   goal_range: { lo_h: number; hi_h: number };
   note: string;
@@ -174,4 +182,65 @@ export function setBooking(
   done: boolean,
 ): Promise<ActReply> {
   return postJSON<ActReply>("/api/v1/event/booking", { slug, kind, done });
+}
+
+export interface DocsPayload {
+  items: DocItem[];
+  files: DocFile[];
+  kinds: { id: string; label: string }[];
+  accept: string[];
+}
+
+export interface DocsReply {
+  ok: boolean;
+  data?: DocsPayload;
+  error?: string;
+}
+
+/** 加一条文字资料（规则 / 领物 / 官网链接…）。 */
+export function addDoc(
+  slug: string,
+  doc: { kind: string; title: string; body: string; url: string },
+): Promise<DocsReply> {
+  return postJSON<DocsReply>("/api/v1/event/doc", { slug, act: "add", ...doc });
+}
+
+export function editDoc(
+  slug: string,
+  idx: number,
+  doc: { title: string; body: string; url: string },
+): Promise<DocsReply> {
+  return postJSON<DocsReply>("/api/v1/event/doc", { slug, act: "edit", idx, ...doc });
+}
+
+/** 删一条资料。`idx` 必须是服务端给的原始下标（不是列表里的第几个）。 */
+export function delDoc(slug: string, idx: number): Promise<DocsReply> {
+  return postJSON<DocsReply>("/api/v1/event/doc", { slug, act: "del", idx });
+}
+
+export function delFile(slug: string, name: string): Promise<DocsReply> {
+  return postJSON<DocsReply>("/api/v1/event/file", { slug, act: "del", name });
+}
+
+/** 传附件：`data` 是 base64（不带 dataURL 前缀）。 */
+export function uploadFile(
+  slug: string,
+  name: string,
+  data: string,
+): Promise<{ ok: boolean; error?: string; data?: { docs: DocsPayload } }> {
+  // 20 MB 原文件 base64 之后约 27 MB，超时要给够
+  return postJSON("/api/v1/event/attach", { slug, name, data }, 180_000);
+}
+
+/** 读成本地 base64（不带前缀）。附件不压缩：规程 PDF 压缩只会更糟。 */
+export function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onerror = () => reject(new Error("这个文件读不出来"));
+    fr.onload = () => {
+      const s = String(fr.result || "");
+      resolve(s.slice(s.indexOf(",") + 1));
+    };
+    fr.readAsDataURL(file);
+  });
 }

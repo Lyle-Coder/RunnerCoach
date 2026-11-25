@@ -2637,3 +2637,64 @@ a {
   color: var(--ink-3);
   text-decoration: line-through;
 }
+
+/* 资料区：删是两步的小按钮，别做成大红条（一行里最不该抢眼的就是它） */
+.delbtn {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: var(--fs-micro);
+}
+.delbtn.on {
+  border-color: rgba(242, 85, 90, 0.4);
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+/* 加资料的表单：竖排，一行一个字段（手机上横排一定挤） */
+.docform {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.docform label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.docform label > span {
+  font-size: 10px;
+  color: var(--ink-3);
+  letter-spacing: 0.4px;
+}
+.docform textarea {
+  resize: vertical;
+  line-height: 1.55;
+}
+
+/* 资料条目的第一行：标题吃满，分类与删除靠右。
+   不加这层的话，删除按钮会被 .chklist 的 grid 排到下一行并拉成整行宽。 */
+.chklist li > .dochead {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.dochead b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dochead span {
+  flex: none;
+  white-space: nowrap;
+}
