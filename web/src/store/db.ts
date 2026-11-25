@@ -41,8 +41,28 @@ const KEY_PATH: Record<StoreName, string> = {
 const DB_NAME = "runnercoach";
 const DB_VER = 1;
 
-function openIDB(): Promise<IDBDatabase> {
+/** 打开 IndexedDB，**带超时**。
+ *
+ * 真机上见过「一直空白」：`indexedDB.open` 既不 success 也不 error（升级被
+ * 另一个连接挡住、或 WebView 的 IDB 后端没起来），而 `localStore()` 是全局
+ * 单例——那个 Promise 永远不 resolve，`start()` 就卡在第一步，于是**同步不跑、
+ * 页面不报错、一直停在骨架屏**。宁可退到内存库（当次会话能用、数据来自接口），
+ * 也不要让人对着灰块猜。
+ */
+function openIDB(ms = 2500): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      reject(new Error("IndexedDB 打开超时"));
+    }, ms);
+    const fin = (fn: () => void) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      fn();
+    };
     const req = indexedDB.open(DB_NAME, DB_VER);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -52,8 +72,9 @@ function openIDB(): Promise<IDBDatabase> {
         }
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("IndexedDB 打不开"));
+    req.onblocked = () => fin(() => reject(new Error("IndexedDB 被另一个页面占用")));
+    req.onsuccess = () => fin(() => resolve(req.result));
+    req.onerror = () => fin(() => reject(req.error ?? new Error("IndexedDB 打不开")));
   });
 }
 
@@ -141,7 +162,11 @@ export function localStore(): Promise<LocalStore> {
       if (typeof indexedDB === "undefined") return new MemStore();
       try {
         return new IDBStore(await openIDB());
-      } catch {
+      } catch (e) {
+        // 退内存库：同步照跑、页面照看，只是关掉页面后不保留
+        if (typeof console !== "undefined") {
+          console.warn("[store] 退回内存库：", (e as Error)?.message || e);
+        }
         return new MemStore();
       }
     })();

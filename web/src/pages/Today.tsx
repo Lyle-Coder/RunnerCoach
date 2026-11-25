@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { LoadChart, Ring, Spark, toneOf } from "../components/charts";
 import { NoteCard } from "../components/NoteCard";
+import { fetchToday } from "../api/today";
 import { latestToday, todayCache } from "../store/repo";
 import { useSync } from "../sync/useSync";
 import type { TodayData } from "../api/types";
@@ -14,6 +15,32 @@ import {
  * 数据全部来自 `/api/v1/today`，页面里不做任何指标计算——算的地方只有
  * `garmin_cn/metrics.py` 一处，否则又会出现两端数字对不上。
  */
+/** 最近 7 天的里程柱：和旧首页那块一样，按天而不是按活动。
+ *  只画有数据的日子，没有的那天给一根矮线——空白天数本身也是信息。 */
+function upBars(list: { date: string; km: number | null }[]): {
+  date: string; dow: string; km: number; pct: number; today?: boolean;
+}[] {
+  const byDay = new Map<string, number>();
+  for (const a of list) {
+    byDay.set(a.date, (byDay.get(a.date) || 0) + (a.km || 0));
+  }
+  const days: string[] = [];
+  const base = new Date(`${todayISO()}T00:00:00`);
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(base);
+    d.setDate(base.getDate() - i);
+    days.push(d.toISOString().slice(0, 10));
+  }
+  const max = Math.max(1, ...days.map((d) => byDay.get(d) || 0));
+  return days.map((d) => ({
+    date: d,
+    dow: dow(d).slice(-1),
+    km: byDay.get(d) || 0,
+    pct: Math.round(((byDay.get(d) || 0) / max) * 100),
+    today: d === todayISO(),
+  }));
+}
+
 export function Today() {
   // 先读本地：有缓存就立刻画出来，网络回来再更新。断网时这一页照样能看，
   // 只是顶部会写清「这是几点的数据」。
@@ -22,13 +49,31 @@ export function Today() {
   const [savedAt, setSavedAt] = useState(0);
   const today = todayISO();
 
+  const [direct, setDirect] = useState(false);
+
   useEffect(() => {
     let alive = true;
     void (async () => {
       const hit = (await todayCache(today)) ?? (await latestToday());
-      if (!alive || !hit) return;
-      setData(hit.data);
-      setSavedAt(hit.savedAt);
+      if (!alive) return;
+      if (hit) {
+        setData(hit.data);
+        setSavedAt(hit.savedAt);
+        setDirect(false);
+        return;
+      }
+      // 本地库还是空的（首次进页面、或 IndexedDB 用不了退了内存库）。
+      // 这一页是首屏，不能让人盯着灰块——直接读一次接口，先画出来。
+      // 仍然遵守「指标只在服务端算一次」：这里只是把同一份 JSON 拿来用。
+      try {
+        const d = await fetchToday();
+        if (!alive) return;
+        setData(d);
+        setSavedAt(Date.now());
+        setDirect(true);
+      } catch {
+        /* 留给下面的错误/骨架屏 */
+      }
     })();
     return () => {
       alive = false;
@@ -60,8 +105,11 @@ export function Today() {
   return (
     <main className="app">
       <header className="top">
-        <div className="kicker">今日 · {dow(data.date)}</div>
-        <h1>{monthDay(data.date)}</h1>
+        <div className="kicker">
+          今日 · {dow(data.date)}
+          {data.date !== today ? ` · 数据截至 ${monthDay(data.date)}` : ""}
+        </div>
+        <h1>今天该怎么练</h1>
         <div className="chips">
           {stale ? <span className="chip warn">{stale}</span> : null}
           {!sync.online ? (
@@ -73,6 +121,9 @@ export function Today() {
             <span className="chip">显示 {md(data.date)} 的快照</span>
           ) : null}
           <span className="chip">近 {data.meta.stats_days} 天数据</span>
+          {direct ? (
+            <span className="chip warn">本机库未就绪 · 直读接口</span>
+          ) : null}
         </div>
       </header>
 
@@ -95,16 +146,33 @@ export function Today() {
           </div>
           <Ring score={r.score} />
         </div>
-        {r.parts.length ? (
-          <div className="parts">
-            {r.parts.map((p) => (
-              <div className="part" key={p.name}>
+        {/* 三段条：睡眠 / HRV / 静息心率。旧首页就是这一行带细条的样子——
+            数字一样，但一眼能看出「哪一项拖了后腿」 */}
+        {r.parts.slice(0, 3).length ? (
+          <div className="tri3">
+            {r.parts.slice(0, 3).map((p) => (
+              <div className="t3" key={p.name}>
                 <span className="k">{p.name}</span>
                 <b>{p.score === null ? DASH : p.score}</b>
+                <i>
+                  <em
+                    style={{
+                      width: `${Math.max(0, Math.min(100, p.score ?? 0))}%`,
+                    }}
+                  />
+                </i>
                 <span className="d">{p.detail}</span>
               </div>
             ))}
           </div>
+        ) : null}
+        {r.parts.length > 3 ? (
+          <p className="note" style={{ marginTop: 8 }}>
+            {r.parts
+              .slice(3)
+              .map((p) => `${p.name} ${p.score === null ? DASH : p.score}`)
+              .join(" · ")}
+          </p>
         ) : null}
       </section>
 
@@ -237,7 +305,7 @@ export function Today() {
         </a>
       </section>
 
-      <NoteCard date={today} />
+
 
       {data.flags.length ? (
         <section className="card">
@@ -255,6 +323,32 @@ export function Today() {
         </section>
       ) : null}
 
+      {data.upcoming?.length ? (
+        <section className="card">
+          <header>
+            <span className="eyebrow">赛事提醒</span>
+            <a className="win" href="/next/event">
+              全部 ›
+            </a>
+          </header>
+          <ul className="up">
+            {data.upcoming.map((u) => (
+              <li key={`${u.slug}-${u.at}-${u.label}`}>
+                <a href={u.slug ? `/next/event?slug=${u.slug}` : "/next/event"}>
+                  <b>
+                    {u.event} · {u.booking ? "该订了" : u.label}
+                  </b>
+                  <span className="upk">
+                    {u.at.slice(5).replace("T", " ")}
+                    <i>{u.days <= 0 ? "就是今天" : `${u.days} 天后`}</i>
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       <section className="card">
         <header>
           <span className="eyebrow">最近</span>
@@ -262,6 +356,16 @@ export function Today() {
             全部 ›
           </a>
         </header>
+        {data.recent.length ? (
+          <div className="upbars">
+            {upBars(data.recent).map((b) => (
+              <div className="ub" key={b.date} title={`${b.date} ${n(b.km, 1)} km`}>
+                <i style={{ height: `${b.pct}%` }} data-today={b.today || undefined} />
+                <span>{b.dow}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
         <ul className="acts">
           {data.recent.map((a) => (
             <li key={a.aid}>
@@ -276,6 +380,8 @@ export function Today() {
           {data.recent.length === 0 ? <li className="note">还没有活动记录</li> : null}
         </ul>
       </section>
+
+      <NoteCard date={today} />
     </main>
   );
 }

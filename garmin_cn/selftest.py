@@ -6052,8 +6052,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.3 → 175，教练页补上模型设置）。
-    assert 'versionCode = 175' in (
+    # 每次发版要同步改这里（本次 2.1.4 → 176，首屏按旧首页版式重排）。
+    assert 'versionCode = 176' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
 
     # 1.3.0 回归：REQ_ATTACH 与 REQ_CP_IMG 都写成 1006。
@@ -9010,6 +9010,11 @@ def run() -> int:
     _egr = (ROOT / "web/src/components/EventRace.tsx").read_text(encoding="utf-8")
     # 轨迹图上的点必须可点：2.1.0 只有下面那两个按钮能点，图上标记是死的
     _etr = (ROOT / "web/src/components/EventTrack.tsx").read_text(encoding="utf-8")
+    # 首屏要按旧首页的版式：三段条 + 赛事提醒 + 一周柱状
+    _td = (ROOT / "web/src/pages/Today.tsx").read_text(encoding="utf-8")
+    for _need in ("tri3", "赛事提醒", "upbars", "今天该怎么练"):
+        assert _need in _td, f"首屏缺 {_need}（要和旧首页一致）"
+    assert "fetchToday" in _td, "首屏没有「本地库空时直读接口」的兜底"
     # 教练页的「模型设置」必须是能走的路：2.1.0 只有一个 gcAction，
     # 浏览器里点了没反应。现在指向独立的设置页。
     _ai_s = (ROOT / "web/src/pages/Ai.tsx").read_text(encoding="utf-8")
