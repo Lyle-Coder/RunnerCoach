@@ -145,6 +145,25 @@ _SPA_RUNTIME = (
 )
 
 
+# 已经搬进 SPA 的页面：旧路由 303 过去。书签、外部链接、Kotlin 里的旧地址都
+# 还指着这些路径，直接 404 等于把入口删了。
+#
+# 留两条例外：`?legacy=1`（内测期万一新版出问题，能立刻退回旧页对照）与「没有
+# 构建产物」（一个没跑过 npm build 的包不该把整站关掉）。`/ai` 不在表里——
+# 模型服务的设置抽屉还在旧页，`gcAction("aiSettings")` 的兜底是 `/ai#settings`。
+_SPA_MOVED = {
+    "/": "/next",
+    "/history": "/next/history",
+    "/plan": "/next/plan",
+    "/plan/edit": "/next/plan",
+    "/plan/draft": "/next/plan",
+    "/sports": "/next/sports",
+    "/files": "/next/files",
+    "/privacy": "/next/privacy",
+    "/training": "/next/training",
+}
+
+
 def _spa_root() -> Path:
     """内嵌 SPA 的根目录；没有构建产物时返回那个不存在的位置。
 
@@ -332,6 +351,18 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def _do_GET(self) -> None:
         u = urlparse(self.path)
+        # 早于各个页面分支：搬走的页面统一 303，免得每个分支自己写一遍
+        _p = u.path[:-5] if u.path.endswith(".html") else (u.path or "/")
+        _to = _SPA_MOVED.get(_p or "/")
+        if (_to
+                and (parse_qs(u.query).get("legacy") or [""])[0] != "1"
+                and (Path(_spa_root()) / "index.html").is_file()):
+            self.send_response(303)
+            self.send_header("Location", _to)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.close_connection = True
+            return
         if u.path == "/__sync/today":
             return self._auto_sync()
         if u.path in self._AI_PAGES:
@@ -2431,13 +2462,27 @@ class _Handler(SimpleHTTPRequestHandler):
             if path == "/api/v1/sports":
                 # 运动设置（心率 / FTP / 骑行模板）。只读配置，不碰网络。
                 return self._json(N.sports())
-            if path in ("/api/v1/groups", "/api/v1/live") \
-                    or path.startswith("/api/v1/group/"):
-                # 小组要云端那份共享状态。原生版底部导航指向旧页面 `/groups`，
-                # 这里如实回一句，而不是假装成功给个空榜单。
-                return self._json({"ok": False, "native": True,
-                                   "error": "原生版的小组在旧页面",
-                                   "hint": "/groups"}, 501)
+            if path == "/api/v1/groups":
+                # 组是共享状态，只能在云端；本机用账号令牌代取一次，
+                # 形状映射在 `groupview`（和云端网页版同一份）。
+                return self._json(N.group_list())
+            if path.startswith("/api/v1/group/"):
+                # /api/v1/group/{gid}/board?range=week
+                seg = [x for x in path.split("/") if x]
+                try:
+                    gid = int(seg[3])
+                except (IndexError, ValueError):
+                    return self._json({"ok": False, "error": "路径里没有组号"}, 400)
+                if len(seg) < 5 or seg[4] != "board":
+                    return self._json({"ok": False, "error": "not_found"}, 404)
+                return self._json(N.group_board(
+                    gid, (parse_qs(u.query).get("range") or ["week"])[0]))
+            if path == "/api/v1/live":
+                # 实时推送要云端会话（SSE 走 Cookie），App 只有账号令牌。
+                # 这里明说「没有实时」，页面据此改成定时刷新，而不是每 3 秒
+                # 重连一次把电池耗掉（EventSource 的默认重连就是 3 秒）。
+                return self._json({"ok": False, "native": True, "poll": True,
+                                   "error": "原生版没有实时推送，改为定时刷新"}, 200)
         except Exception as e:      # noqa: BLE001 - 接口坏了也要回 JSON，别断连
             return self._json({"ok": False,
                                "error": f"{type(e).__name__}: {e}"}, 503)

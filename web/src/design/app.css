@@ -904,6 +904,10 @@ a {
   font-size: 7px;
   vertical-align: 1px;
 }
+/* 原生壳里是定时刷新：既不绿（不是实时）也不黄（不是断线），给个中性色 */
+.live.poll {
+  color: var(--ink-3);
+}
 .live.lost {
   color: var(--warn);
   border-color: rgba(245, 165, 36, 0.3);

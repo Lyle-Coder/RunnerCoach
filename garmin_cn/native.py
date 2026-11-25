@@ -436,6 +436,56 @@ def _docs_payload(slug: str) -> dict:
             "accept": list(E.ATTACH_EXT)}
 
 
+def group_list() -> dict:
+    """本机的组列表：用账号令牌问云端要，形状交给 `groupview`。
+
+    组是**共享状态**，只能在云端：本机既没有别人上周跑了多少，也没有审核与
+    审计表。所以这里不做任何缓存或二次计算，拉回来直接给页面。
+    """
+    from . import account as AC
+    from . import group as G
+    from . import groupview as GV
+
+    if not AC.token():
+        return {"ok": False, "native": True, "need_login": True,
+                "error": "小组要云端数据，先在「我的 → 账号」登录",
+                "hint": "/next/account"}
+    try:
+        res = G.groups()
+    except Exception as e:      # noqa: BLE001 - 断网/超时都当「拿不到」
+        return {"ok": False, "error": f"连不上服务器：{type(e).__name__}"}
+    if not res.get("ok"):
+        return {"ok": False, "error": str(res.get("error") or "没拿到小组"),
+                "need_login": bool(res.get("need_login"))}
+    return GV.as_groups(res)
+
+
+def group_board(gid: int, rng: str = "week") -> dict:
+    """某一组的榜单（周/月）。名次、综合距离、计划完成率都由云端算一次。"""
+    from . import account as AC
+    from . import group as G
+    from . import groupview as GV
+
+    if not AC.token():
+        return {"ok": False, "native": True, "need_login": True,
+                "error": "小组要云端数据，先在「我的 → 账号」登录",
+                "hint": "/next/account"}
+    rng = rng if rng in ("week", "month") else "week"
+    try:
+        res = G.board(int(gid), rng)
+    except Exception as e:      # noqa: BLE001
+        return {"ok": False, "error": f"连不上服务器：{type(e).__name__}"}
+    if not res.get("ok"):
+        return {"ok": False, "error": str(res.get("error") or "没拿到榜单"),
+                "need_login": bool(res.get("need_login"))}
+    name = ""
+    try:
+        name = str((G.detail(int(gid)).get("group") or {}).get("name") or "")
+    except Exception:      # noqa: BLE001 - 名字取不到不该让榜单打不开
+        name = ""
+    return GV.as_board(res, int(gid), name)
+
+
 def _cp_rows(slug: str, course: dict | None = None) -> list[dict]:
     """检查点表 + 关门余量：只算 CP 这一段。
 

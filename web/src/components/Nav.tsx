@@ -1,11 +1,12 @@
-/** 底部 5 tab。和 App 一致：今日 / 教练 / 小组 / 历史 / 我的。
+/** 底部 5 tab：今日 / 教练 / 小组 / 历史 / 我的，五个都是 SPA 页。
  *
- * 迁移期：今日、计划、历史是 SPA 页；教练、小组、我的还是旧页面。旧页面的
- * 地址「装了 App」和「在浏览器里」不一样，所以带 `legacy` 的那几个走
- * `legacyHref()`：App 注入 `/ai`、`/groups`、`/me`，浏览器用 `/app/ai`、`/w`。
+ * `legacyHref()` 只留给还没有 SPA 版的入口（教练段控那几块、账号页从组里进来
+ * 的那条老路径）：旧页面地址在「装了 App」和「在浏览器里」不一样，App 注入
+ * `/ai`、浏览器用 `/app/ai`。
  *
- * 小组在浏览器里是 SPA（M4 做的实时榜单），App 里暂时回旧页面——组数据要云端
- * 那份共享状态，本机没有。等 M6 把旧小组页拆掉时一起解决。
+ * 小组 2.1.0 起在 App 里也走 SPA：本机服务器用账号令牌把组列表/榜单转发给
+ * 云端（`native.group_list`），所以不需要再回旧页——旧页只留一个入口，
+ * 给上传、组内设置这些还没搬的东西。
  */
 import { legacyHref } from "../lib/native";
 
@@ -20,7 +21,7 @@ type Tab = {
 const TABS: Tab[] = [
   { key: "today", label: "今日", href: "/next", icon: "ic-today" },
   { key: "coach", label: "教练", href: "/app/ai", icon: "ic-coach", legacy: "coach" },
-  { key: "group", label: "小组", href: "/next/group", icon: "ic-group", legacy: "group" },
+  { key: "group", label: "小组", href: "/next/group", icon: "ic-group" },
   { key: "history", label: "历史", href: "/next/history", icon: "ic-history" },
   { key: "me", label: "我的", href: "/app/me", icon: "ic-me", legacy: "me" },
 ];

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchBoard, listGroups, type Board, type BoardRow, type GroupBrief } from "../api/group";
 import { BackLink } from "../components/BackLink";
 import { metaOf } from "../lib/router";
+import { isNative } from "../lib/native";
 import { useLive, type LiveEvent } from "../sync/live";
 import { DASH, km, md, n } from "../lib/fmt";
 
@@ -138,8 +139,17 @@ export function Group({ gid }: { gid: number | null }) {
         <BackLink meta={meta} />
         <div className="kicker">
           小组 · {board.range === "month" ? "本月" : "本周"}
-          <span className={`live ${live}`} title="实时更新">
-            {live === "live" ? "实时" : live === "lost" ? "重连中" : "…"}
+          <span
+            className={`live ${live}`}
+            title={live === "poll" ? "App 里每 20 秒刷新一次" : "实时更新"}
+          >
+            {live === "live"
+              ? "实时"
+              : live === "poll"
+                ? "定时刷新"
+                : live === "lost"
+                  ? "重连中"
+                  : "…"}
           </span>
         </div>
         <h1>{board.name || "小组"}</h1>
@@ -198,6 +208,15 @@ export function Group({ gid }: { gid: number | null }) {
           {updatedAt ? new Date(updatedAt).toTimeString().slice(0, 5) : DASH}
           {err ? ` · ${err}` : ""}
         </p>
+        {/* App 里还有几件事只在旧页：上传运动数据、组内设置、审核、远征。
+            榜单已经搬完了，但那些还没搬，给一条明确的路比让人找不着强。 */}
+        {isNative() ? (
+          <a className="mrow" href="/groups">
+            <b>组内设置与上传</b>
+            <span className="msub">上传运动数据、审核、远征、组内设置</span>
+            <i className="chev">›</i>
+          </a>
+        ) : null}
       </section>
     </main>
   );

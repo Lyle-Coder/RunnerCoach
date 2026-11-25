@@ -8,9 +8,16 @@
  * 以及 `resync`（漏太多、补不上了，让页面整页重取）。
  */
 import { useEffect, useRef, useState } from "react";
+import { isNative } from "../lib/native";
 
 export type LiveEvent = "board" | "feed" | "challenge" | "member" | "resync";
-export type LiveState = "off" | "connecting" | "live" | "lost";
+/** `poll`：原生壳里没有 SSE（实时推送要云端会话，App 只有账号令牌），
+ *  退成定时重取——页面上如实写「定时刷新」，不假装实时。 */
+export type LiveState = "off" | "connecting" | "live" | "lost" | "poll";
+
+/** 原生壳里的刷新间隔。榜单是「这周跑了多少」，20 秒足够新；
+ *  再密一点也不会更准，只是更费电。 */
+const POLL_MS = 20_000;
 
 const NAMED: LiveEvent[] = ["board", "feed", "challenge", "member", "resync"];
 
@@ -26,6 +33,15 @@ export function useLive(
     if (!gid) {
       setState("off");
       return;
+    }
+    if (isNative()) {
+      // 没有 SSE：定时让页面整份重取一次（`resync` 就是「别信增量，重新拉」）
+      setState("poll");
+      const id = window.setInterval(
+        () => cb.current("resync", { reason: "poll" }),
+        POLL_MS,
+      );
+      return () => window.clearInterval(id);
     }
     let es: EventSource | null = null;
     try {

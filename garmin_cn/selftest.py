@@ -6052,8 +6052,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.0.3 → 171，应用内浏览器登录）。
-    assert 'versionCode = 171' in (
+    # 每次发版要同步改这里（本次 2.1.0 → 172，新前端成为默认入口）。
+    assert 'versionCode = 172' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
 
     # 1.3.0 回归：REQ_ATTACH 与 REQ_CP_IMG 都写成 1006。
@@ -6194,6 +6194,10 @@ def run() -> int:
         "横屏没有把上下两栏收起来 / 竖屏没有恢复"
     for _v in ("toolbar", "topDivider", "bottomDivider", "tabBar"):
         assert f"chromeBars.add({_v})" in _kt3, f"{_v} 没进横屏收纳列表"
+    # 2.1.0：/next 自带底部导航，原生那条要收起来，否则屏幕上是两条 62dp 的栏
+    assert "applySpaChrome()" in _kt3 and 'startsWith("/next")' in _kt3, \
+        "进 /next 没有收掉原生底部栏（会叠两条导航）"
+    assert "spaChrome" in _kt3, "原生底部栏没有跟随 SPA 状态"
     assert _kt3.count("applyChromeForOrientation()") >= 3, \
         "onCreate 初始化与方向回调里都要应用栏状态"
     # 栏收掉后 WebView 变高，但 720p 小屏横过来只剩 264px，极矮档还得

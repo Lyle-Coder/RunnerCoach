@@ -143,8 +143,11 @@ def main() -> int:
           st == 200 and js.get("ok") and js.get("css") == "", str(js)[:160])
 
     st, js, _, _ = req("GET", "/api/v1/groups")
-    check("本机没有小组：明确 501（不假装空榜单）",
-          st == 501 and js.get("hint") == "/groups", str(js)[:160])
+    # 2.1.0 起本机也转发组数据（用账号令牌问云端），未登录时说「先登录」，
+    # 不再是 501——那条 501 会让 SPA 组页永远打不开。
+    check("本机组列表：未登录时说「先登录」（不再 501）",
+          st == 200 and js.get("need_login") is True
+          and js.get("hint") == "/next/account", str(js)[:160])
 
     st, js, _, _ = req("GET", "/api/v1/nope")
     check("未知接口 404", st == 404 and js.get("error") == "not_found", str(st))
@@ -1272,6 +1275,22 @@ def main() -> int:
           (got12.get("g") or {}).get("ok") is False
           and "没收到图片" in str((got12.get("g") or {}).get("error")),
           str(got12.get("g"))[:120])
+
+    print("\n27. 小组：本机接口（组数据在云端，本机转发）")
+    st, jg, _, _ = req("GET", "/api/v1/groups")
+    check("组列表不再回 501，而是说「先登录」",
+          st == 200 and jg.get("ok") is False
+          and jg.get("need_login") is True
+          and "登录" in str(jg.get("error")), str(jg)[:160])
+    st, jb, _, _ = req("GET", "/api/v1/group/3/board?range=week")
+    check("榜单同样是「先登录」，不是 501",
+          st == 200 and jb.get("need_login") is True, str(jb)[:160])
+    st, jl, _, _ = req("GET", "/api/v1/live?gid=3")
+    check("实时接口明说「没有实时、改定时刷新」（不然 EventSource 每 3 秒重连）",
+          st == 200 and jl.get("poll") is True, str(jl)[:160])
+    st, jbad, _, _ = req("GET", "/api/v1/group/abc/board")
+    check("组号不是数字时回 400",
+          st == 400 and "组号" in str(jbad.get("error")), str(jbad)[:120])
 
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     return 0 if not fail else 1
