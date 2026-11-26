@@ -9145,6 +9145,12 @@ def run() -> int:
     assert 'url("/fonts/\'' in _wa4 or "url(\"/fonts/" in _wa4, \
         "网页版没把衬线字体改写到 /v1/content/"
 
+    # 小米给的 captchaUrl 是**相对路径**（/pass/getCode?...），拼绝对地址
+    # 之前直接丢给 _http 会 'unknown url type: ...'，页面上就只剩一行报错。
+    _mi10 = (ROOT / "garmin_cn/mi.py").read_text(encoding="utf-8")
+    assert 'url.startswith("/")' in _mi10 and "url = ACCOUNT + url" in _mi10, \
+        "login_captcha 没把相对地址补成绝对地址（图形码会显示不出来）"
+
     # ---- 小米登录的中间态（网页版要跨请求走完验证码）--------------------
     # App 里 `_MI["cloud"]` 常驻一个进程，登录→图形码→短信码共用同一个对象；
     # 网页版每个请求是新进程，必须把这一小份状态落盘（10 分钟），否则

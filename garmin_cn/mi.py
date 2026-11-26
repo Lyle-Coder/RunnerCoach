@@ -648,10 +648,17 @@ class MiCloud:
         地址和 Cookie 是 auth2 那一跳给的，所以必须带着当时的 Cookie 去取，
         否则小米会当成另一次会话，图对不上码。
         """
-        if not self.captcha_url:
+        url = (self.captcha_url or "").strip()
+        if not url:
             raise MiAuthError("小米没给图形验证码地址，重新登录一次")
+        # 小米给的是**相对路径**（`/pass/getCode?icodeType=login&0.0048…`），
+        # `_http` 要绝对地址，不补 ACCOUNT 就会 "unknown url type: '/pass/…'"。
+        if url.startswith("//"):
+            url = "https:" + url
+        elif url.startswith("/"):
+            url = ACCOUNT + url
         hdrs = {"Cookie": _cookie_str(self._id_jar)} if self._id_jar else {}
-        _, hd, img = _http("GET", self.captcha_url, headers=hdrs, raw=True)
+        _, hd, img = _http("GET", url, headers=hdrs, raw=True)
         jar = _cookie_dict(hd)
         self._ick = jar.get("ick", self._ick) or self._ick
         self._id_jar = {**self._id_jar, **jar}
