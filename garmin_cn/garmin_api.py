@@ -32,8 +32,12 @@ TOKEN_URL_CN = ("https://personal.connectapi.garmin.cn"
                 "/personalapitoken-service/personal-api/personal-api-key/token")
 TOKEN_URL_INTL = ("https://personal.connectapi.garmin.com"
                   "/personalapitoken-service/personal-api/personal-api-key/token")
-DATA_CN = "https://connectapi.garmin.cn"
-DATA_INTL = "https://connectapi.garmin.com"
+# 数据面**必须是 personal.* 这个域名**。personal 令牌是发给
+# `personal.connectapi` 的，拿去打 `connectapi.garmin.cn` 会一律 401/403，
+# 上层把非 200 当成「这次没数据」，界面上就是「体检全是空」——排查了两轮
+# 才发现是域名少了个 `personal.`（官方 OpenAPI 的 servers 段写得很清楚）。
+DATA_CN = "https://personal.connectapi.garmin.cn"
+DATA_INTL = "https://personal.connectapi.garmin.com"
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
@@ -323,15 +327,22 @@ def health(date: str | None = None) -> dict:
         ("身体电量", lambda: c.body_battery_day(d), SY.parse_bb),
     )
     for label, fetch, parse in probes:
+        n0 = len(c.last_errors)
         try:
             raw = fetch()
         except Exception as e:      # noqa: BLE001 - 401/404/超时都算一种结果
             out["sources"].append({"label": label, "state": "error",
-                                   "detail": f"{type(e).__name__}"})
+                                   "detail": f"{type(e).__name__}: {str(e)[:60]}"})
             continue
         if not raw:
-            out["sources"].append({"label": label, "state": "empty",
-                                   "detail": "接口没有返回数据"})
+            # 光说「没有返回数据」等于什么都没说：401（令牌不对）、403（没权限）、
+            # 404（路径不对）和 200 空响应，四种修法完全不同。把状态码写出来。
+            errs = " ".join(c.last_errors[n0:])[:80]
+            st = c.last_status
+            out["sources"].append({
+                "label": label, "state": "empty",
+                "detail": (f"HTTP {st}" if st else "请求没发出去")
+                          + (f" {errs}" if errs else "")})
             continue
         try:
             got = parse(raw) or {}
@@ -355,8 +366,15 @@ def health_text(h: dict) -> str:
     if not h.get("ok"):
         return str(h.get("error") or "体检没跑起来")[:120]
     marks = {"ok": "有", "empty": "空", "error": "错", "parse": "读不懂"}
-    parts = [f"{x['label']} {marks.get(str(x.get('state')), '?')}"
-             for x in (h.get("sources") or [])]
+    parts = []
+    for x in (h.get("sources") or []):
+        st = str(x.get("state"))
+        one = f"{x['label']} {marks.get(st, '?')}"
+        # 非成功态把原因带出来（HTTP 403 / HTTP 404 一眼能分），否则这句话
+        # 和「什么都没说」没区别。
+        if st != "ok" and x.get("detail"):
+            one += f"（{x['detail']}）"
+        parts.append(one)
     miss = [k for k, v in (h.get("fields") or {}).items() if not v]
     tail = ("；缺 " + "、".join(miss)) if miss else "；六项字段齐全"
     return "、".join(parts) + tail
@@ -501,6 +519,39 @@ class ApiClient(GarminCNClient):
     # 设备名走的是另一套接口，个人层没有；返回空串，卡片就说「未命名设备」
     def primary_device(self) -> str:
         return ""
+
+    # ---- 取数：personal 域的路径和网页 /gc-api 不是一套 ----
+    # 继承来的方法用的是网页端路径（比如睡眠是
+    # `/wellness-service/wellness/dailySleepData?date=`），在 personal 域上是 404。
+    # 这里按官方 OpenAPI 重写，旧路径留作兜底（两边后端同源，万一哪天合并）。
+    #   睡眠  /sleep-service/sleep/dailySleep?date=
+    #   日汇总 /usersummary-service/usersummary/daily?calendarDate=
+    #   电量  /wellness-service/wellness/bodyBattery/reports/daily?startDate=&endDate=
+    def daily_summary(self, date: str):
+        return self._first([
+            ("/usersummary-service/usersummary/daily", {"calendarDate": date}),
+            (f"/usersummary-service/usersummary/daily/{self.display_name}",
+             {"calendarDate": date}),
+        ])
+
+    def sleep(self, date: str):
+        return self._first([
+            (P_SLEEP, {"date": date}),
+            ("/wellness-service/wellness/dailySleepData", {"date": date}),
+        ])
+
+    def body_battery_day(self, date: str, *, timeout: int = 30,
+                         retries: int = 3):
+        return self._first([
+            ("/wellness-service/wellness/bodyBattery/reports/daily",
+             {"startDate": date, "endDate": date}),
+            (f"/wellness-service/wellness/daily/bodyBattery/{date}", None),
+        ], timeout=timeout, retries=retries)
+
+    def daily_heart_rate(self, date: str):
+        return self._first([
+            ("/wellness-service/wellness/dailyHeartRate", {"date": date}),
+        ])
 
 
 def usable() -> bool:

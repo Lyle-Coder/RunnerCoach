@@ -3681,6 +3681,19 @@ def run() -> int:
     _ga3 = (ROOT / "garmin_cn/garmin_api.py").read_text(encoding="utf-8")
     assert "partial = True" in _ga3 and "def _log_coverage(" in _ga3, \
         "API 通道没声明字段不全 / 同步后不记拿到了什么"
+    # 数据面域名必须带 personal.：personal 令牌打 connectapi.garmin.cn 会全部
+    # 401/403，上层当成「这次没数据」，体检就变成一片「空」。
+    assert 'DATA_CN = "https://personal.connectapi.garmin.cn"' in _ga3, \
+        "API 数据面域名少了 personal.，所有 wellness 端点都会失败"
+    assert 'DATA_INTL = "https://personal.connectapi.garmin.com"' in _ga3, \
+        "国际区数据面域名不对"
+    # 取数路径要和官方 OpenAPI 对齐（网页那套路径在 personal 域上是 404）
+    assert 'P_SLEEP = "/sleep-service/sleep/dailySleep"' in _ga3, \
+        "睡眠没有用官方 Personal API 的 sleep-service 路径"
+    assert '(P_SLEEP, {"date": date})' in _ga3, \
+        "睡眠还在用网页端的 dailySleepData 路径"
+    assert '"/usersummary-service/usersummary/daily", {"calendarDate": date}' in _ga3, \
+        "日汇总没有用 calendarDate 的 personal 路径"
     assert "merge=self.partial" in _st_src, "写库没按通道能力选 merge"
     # API 通道缺的关键格要能用会话补（只补最近几天、只补缺的）
     _aa_gap = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
