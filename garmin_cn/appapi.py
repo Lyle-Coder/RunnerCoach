@@ -3259,19 +3259,27 @@ def act_card_html(activity_id: str, title: str | None = None,
                 return {"ok": False, "source": "coros",
                         "error": f"抓高驰明细失败（需要联网）：{type(e).__name__}: {e}"}
         elif not detail or (sport_family(row.get("type")) == "bike" and detail.get("adapter_version", 0) < 2):
-            try:
-                from . import activity as act
+            from . import activity as act
+            from . import garmin_api as GA
 
-                detail = act.ensure(store, _client(email, password), aid)
-            except (AuthError, SessionExpired):
-                if not detail:
-                    return {"ok": False, "need_login": True, "source": "garmin",
-                            "error": "这条活动的明细还没缓存，需要联网登录后抓一次"}
-            except Exception as e:
-                if not detail:
-                    return {"ok": False,
-                            "source": provider,
-                            "error": f"获取佳明活动明细失败：{e}"}
+            # 先走官方 API key：它是「iPhone 上唯一的接入口」，而活动明细以前
+            # 只认登录态，于是配了 key 的人点开活动图还是被弹「登录佳明」。
+            # API 拿不到（没 key / 没额度 / 接口变了）再退回登录态通道。
+            if GA.usable():
+                detail = act.ensure_api(store, aid,
+                                        sport=str(row.get("type") or "")) or detail
+            if not detail:
+                try:
+                    detail = act.ensure(store, _client(email, password), aid)
+                except (AuthError, SessionExpired):
+                    if not detail:
+                        return {"ok": False, "need_login": True, "source": "garmin",
+                                "error": "这条活动的明细还没缓存，需要联网登录后抓一次"}
+                except Exception as e:
+                    if not detail:
+                        return {"ok": False,
+                                "source": provider,
+                                "error": f"获取佳明活动明细失败：{e}"}
         if not detail:
             return {"ok": False, "error": "没拿到活动明细"}
 

@@ -3614,9 +3614,14 @@ def run() -> int:
     assert 'fill="url(#pfill)"' in _c1, "正常曲线图没有配速面积"
     assert 'fill="url(#pfill)"' not in _c2, "关掉配速后还在画配速面积"
     assert _c2.count("<text") < _c1.count("<text"), "关掉配速后刻度没减少"
-    # 11) 爬楼版式只对跑步类生效：徒步/骑行有真实配速，不能被套上爬楼口径
-    assert 'work_b0.get("name") == "爬升" and th["is_run"]' in _ac_src, \
+    # 11) 爬楼版式只对跑步类生效：徒步/骑行有真实配速，不能被套上爬楼口径。
+    #     判据有两条入口：结构首档叫「爬升」，或者活动名明说是爬楼（手动计圈
+    #     的爬楼课佳明不打间歇标记）。两条都必须 && th["is_run"]。
+    assert 'work_b0.get("name") == "爬升" or _stair_hint' in _ac_src \
+        and 'and th["is_run"]' in _ac_src, \
         "爬楼版式没有限定运动类型，徒步/骑行会被误降级"
+    assert "_stair_hint" in _ac_src and "detect_coros" in _ac_src, \
+        "名字是爬楼但佳明没打标记时，没有退回手动计圈结构再判一次"
     # 12) 越野不被误判成爬楼：轨迹横跨 2 km 以上就不走降级版式
     _far = [[34.12 + i * 0.001, 108.83 + i * 0.001] for i in range(20)]
     assert _AC._track_span_m(_far) > 2000, "跨度算错了，越野会被当成爬楼"
@@ -9204,6 +9209,13 @@ def run() -> int:
     _ga2 = (ROOT / "garmin_cn/garmin_api.py").read_text(encoding="utf-8")
     assert "supports_plan = False" in _ga2, \
         "API 通道没声明「不提供课表」，plan.json 会被写成不可用"
+    # 活动图也必须能只靠 API key 出：明细以前只认登录态，于是「配了 key，
+    # 点开活动图还是弹登录佳明」——iPhone 用户根本没有那条路。
+    _act2 = (ROOT / "garmin_cn/activity.py").read_text(encoding="utf-8")
+    assert "def fetch_api(" in _act2 and "def ensure_api(" in _act2, \
+        "活动明细没有 API 通道（只配 key 的人看不了活动图）"
+    assert "ensure_api" in _aa2, "活动图没接 API 明细"
+    assert "_laps_by_km" in _act2, "API 通道没兜底分圈（个人档位没有 splits 接口）"
     # 数据不全时要有可点的排查路径：体检（逐端点）+ 补数（强制重拉 7 天），
     # 以及首页三格为空时的一句话。否则用户只能看到几个「—」。
     assert "def health(" in _ga2 and "def health_text(" in _ga2, \

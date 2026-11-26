@@ -45,6 +45,7 @@ import html
 import json
 import math
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -1492,6 +1493,15 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     # 可能是「未知」甚至历史版本写死的 False（真机删数据重拉后正好是这种），
     # 只在「缺键」时回填会漏掉后一种，导致 10-21 的 15×400 m 永远默认版式。
     # 高驰没有这个标记 —— 走「手动计圈结构」判定（interval.detect_coros）。
+    # 爬楼课的「名字」也要算进来：App 上手动计圈的爬楼课，佳明**不会**打
+    # hasIntensityIntervals 标记（用户没在表上执行结构化训练），于是间歇结构
+    # 切不出来，整张卡退回跑步版式——配速/步幅/每公里对爬楼全是没意义的数。
+    # 真机例子：「西安市 - W4 周四 12层×2」，12 个手动圈，raw 里没有标记。
+    # 所以名字像爬楼时，再用「手动计圈结构」判一次（detect_coros 那套）。
+    _hint_src = " ".join(str(x or "") for x in
+                         (row.get("name"), raw.get("activityName")))
+    _stair_hint = bool(re.search(r"爬楼|楼梯|跑楼|楼层|层[x×*]|\dstair|flights?",
+                                 _hint_src, re.I))
     bike_iv = None
     if SP.family(row.get("type")) == "bike":
         from .cycling import intervals
@@ -1502,6 +1512,12 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     else:
         detail = {**detail, "training": _resolve_training(detail, raw)}
         iv = IV.detect(detail)
+        if not iv and _stair_hint:
+            # 名字像爬楼、佳明又没打间歇标记：用「手动计圈结构」再判一次。
+            # 判不出来就老老实实退回分圈版式（宁可少降级，不要乱降级）。
+            iv = IV.detect_coros(detail)
+            if iv:
+                iv["mode"] = "stair-hint"
     # 彩蛋：只看这一张图要画的那种「圈」——间歇卡用强度组，普通卡用分圈。
     # 判定放在渲染之前，两条路径共用同一枚徽章。
     egg = EG.evaluate(laps, iv)
@@ -1516,7 +1532,9 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
         lap_html = interval_bands(iv, th, egg=egg)
         sets_total = sum(b["sets"] for b in bands if not b.get("rest"))
         work_b0 = next((b for b in bands if not b.get("rest")), {})
-        if work_b0.get("name") == "爬升" and th["is_run"]:
+        # 看「首档是不是叫爬升」，或者名字已经明说是爬楼（_stair_hint）。
+        # 后者是为手动计圈的爬楼课准备的：结构能切出来，但档名是「快/慢」。
+        if (work_b0.get("name") == "爬升" or _stair_hint) and th["is_run"]:
             # 「爬升课」= 以爬升区分工作与恢复的**往复**课（爬楼、楼梯机、跑坡重复）。
             # 只对跑步类生效：徒步（非 run）同样可能切出爬升结构，但它有真实配速，
             # 不该被套上爬楼版式。骑行不会走到这里（bike 分支里 iv 是 None）。

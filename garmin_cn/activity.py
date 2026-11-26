@@ -503,6 +503,134 @@ def _thin(points: list[dict], keep: int) -> list[dict]:
     return [points[min(int(i * step), len(points) - 1)] for i in range(keep)]
 
 
+def _laps_by_km(points: list[dict], sport: str = "") -> list[dict]:
+    """官方 API 不给分圈，就按 1 km 自行切段。
+
+    个人 API 只有「活动列表 + 单活动 + 每秒流」三个端点，splits/laps 一律 404
+    （2026-11 实测）。但绝大多数跑步的自动计圈就是 1 km，按累计距离切出来和
+    佳明 App 里看到的一致；手动计圈的间歇课会对不上——那种课本来也该用 App
+    里的登录态通道看，这里只是保证「只配了 key」的人有卡可看。
+    """
+    from .metrics import num
+    from .sports import family
+
+    bike = family(sport) == "bike"
+    buckets: dict[int, list[dict]] = {}
+    for p in points:
+        d = num(p.get("dist"))
+        if d is None:
+            continue
+        buckets.setdefault(int(d // 1000), []).append(p)
+    laps = []
+    for i, (k, seg) in enumerate(sorted(buckets.items())):
+        if not seg:
+            continue
+        t0, t1 = num(seg[0].get("t")) or 0, num(seg[-1].get("t")) or 0
+        dur = max(0.0, t1 - t0)
+        d0 = num(seg[0].get("dist")) or 0
+        d1 = num(seg[-1].get("dist")) or d0
+        dist = max(0.0, d1 - d0)
+        hrs = [x["hr"] for x in seg if x.get("hr")]
+        cads = [x["cad"] for x in seg if x.get("cad") and (bike or (x.get("spd") or 0) >= SPEED_RUN)]
+        strides = [x["stride"] for x in seg if x.get("stride") and (x.get("spd") or 0) >= SPEED_RUN]
+        gain, prev = 0.0, None
+        for x in seg:
+            e = num(x.get("ele"))
+            if e is not None and prev is not None and e > prev:
+                gain += e - prev
+            if e is not None:
+                prev = e
+        laps.append({
+            "idx": i + 1, "dist_m": round(dist, 1), "dur_s": round(dur, 1),
+            "pace_s": round(dur / (dist / 1000)) if dist > 50 else None,
+            "hr_avg": round(statistics.fmean(hrs)) if hrs else None,
+            "hr_max": max(hrs) if hrs else None,
+            "cad": round(statistics.fmean(cads), 1) if cads else None,
+            "stride": round(statistics.fmean(strides), 1) if strides else None,
+            "ele_gain": round(gain),
+            "cad_server": None, "pwr_avg": None, "stride_server": None,
+            "is_partial": dist < 100,
+        })
+    return laps
+
+
+def fetch_api(activity_id: int | str, *, sport: str = "",
+              with_track: bool = True) -> dict:
+    """只用**官方 API key** 抓一次明细（不需要登录态）。
+
+    数据面只有两个端点：
+      /activity-service/activity/{id}            → 摘要 + geoPolylineDTO
+      /activity-service/activity/{id}/details    → activityDetailMetrics（每秒流）
+    分圈、天气、exerciseSets 在个人档位上是 404，所以分圈按 1 km 切。
+    """
+    from . import garmin_api as GA
+
+    aid = str(activity_id)
+    meta = GA.get(f"/activity-service/activity/{aid}")
+    details = GA.get(f"/activity-service/activity/{aid}/details"
+                     "?maxChartSize=4000&maxPolylineSize=4000")
+    if not isinstance(details, dict) or not details.get("metricDescriptors"):
+        raise ValueError("官方 API 没返回活动明细")
+    # 轨迹在摘要里（details 里也有，摘要那份更全）
+    if not details.get("geoPolylineDTO"):
+        gp = meta.get("geoPolylineDTO")
+        if gp:
+            details = {**details, "geoPolylineDTO": gp}
+    training = build_training(meta)
+    sport = sport or str(training.get("type") or "") or \
+        str(((meta.get("activityTypeDTO") or {}).get("typeKey")) or "")
+    series_full = build_series(details, sport=sport)
+    points = series_full["points"]
+    summary = aggregate(points, sport=sport)
+    summary["repaired"] = series_full.get("repaired", 0)
+    summary["rescaled"] = series_full.get("rescaled", 0)
+    from . import route as route_mod
+    from .cycling import analyze
+    from .sports import family, profile
+
+    return {
+        "activity_id": aid,
+        "fetched_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "summary": summary,
+        "laps": _laps_by_km(points, sport=sport),
+        "sport": sport,
+        "adapter_version": 2,
+        **({"cycling": analyze(points, profile("bike").get("ftp_w"))}
+           if family(sport) == "bike" else {}),
+        "series": {"points": _thin(points, SERIES_POINTS)},
+        "track": build_track(details) if with_track else [],
+        "route": route_mod.build(details) if with_track else {},
+        "weather": None,
+        **({"training": training} if training else {}),
+    }
+
+
+def ensure_api(store, activity_id: int | str, *, sport: str = "",
+               force: bool = False) -> dict | None:
+    """API 通道取明细：库里有旧的就先信旧的，没有才联网抓。
+
+    抓不到返回 None，调用方再退回登录态通道（有账密/会话的人不受影响）。
+    """
+    from . import garmin_api as GA
+
+    aid = str(activity_id)
+    if not GA.usable():
+        return None
+    if not force:
+        got = store.get_detail(aid)
+        if got and got.get("adapter_version", 0) >= 2 and (got.get("series") or {}).get("points"):
+            return got
+    try:
+        payload = fetch_api(aid, sport=sport)
+    except Exception:          # noqa: BLE001 - 没网/额度/接口变了都算没拿到
+        return None
+    try:
+        store.save_detail(aid, payload)
+    except Exception:          # noqa: BLE001 - 落库失败也不影响这次出图
+        pass
+    return payload
+
+
 def ensure(store, client, activity_id: int | str, *, force: bool = False) -> dict:
     """取明细：库里有就用库里的，没有就抓一次存进去。"""
     aid = str(activity_id)
