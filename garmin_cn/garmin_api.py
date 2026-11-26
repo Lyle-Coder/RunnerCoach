@@ -387,6 +387,11 @@ class ApiClient(GarminCNClient):
     #: 课表（日历代办）不在这条通道里，同步时别去拉，也别把 plan.json 写坏
     supports_plan = False
 
+    #: 字段覆盖不全：日汇总 / 睡眠 / HRV 是三个独立端点，key 的令牌未必都能读
+    #: （实测有的端点回 401/403，有的解析不出形状）。所以写库走 merge——
+    #: 拿不到的字段保留原值，而不是把上一轮（会话通道）拉到的抹成 NULL。
+    partial = True
+
     def __init__(self) -> None:
         # 继承是为了白拿 `daily_summary` / `activities` / `sleep` / `hrv` 这些
         # 现成方法（它们只依赖 `self.get`）。Cookie 那套（net / csrf）这里不用，
@@ -509,6 +514,35 @@ def usable() -> bool:
     return not st.get("expired")
 
 
+def _log_coverage(store, res: dict) -> None:
+    """把「这一轮到底拿到了哪几样」写进诊断日志。
+
+    以前拿不到睡眠/HRV 时库里就是 NULL，和「从来没同步过」长得一模一样，
+    用户和我都只能猜（这次就猜了两轮）。一行一行的证词能省掉那两轮：
+    有值就是有，空就是空，错误原文也一起留着。
+    """
+    from . import diag
+
+    today = dt.date.today()
+
+    def mk(row: dict, key: str) -> str:
+        v = row.get(key)
+        return "有" if v not in (None, "", 0) else "空"
+
+    parts = []
+    for i in (0, 1):
+        d = (today - dt.timedelta(days=i)).isoformat()
+        try:
+            row = store.day(d) or {}
+        except Exception:      # noqa: BLE001 - 读不到某天不影响记别的
+            continue
+        parts.append(f"{d} 睡眠{mk(row, 'sleep_total_min')}"
+                     f"/HRV{mk(row, 'hrv_night')}/静息{mk(row, 'resting_hr')}")
+    errs = [str(x) for x in (res.get("errors") or [])][:3]
+    diag.log("sync.api", "；".join(parts)
+             + (f"；错误 {' | '.join(errs)}" if errs else "；无错误"))
+
+
 def sync(days: int = 30, end: str | None = None, force: bool = False,
          activity_pages: int = 1, progress=None, bulk: bool = False) -> dict:
     """用 API key 跑一轮同步。只写 `garmin.db`，不碰 `plan.json`。
@@ -525,6 +559,10 @@ def sync(days: int = 30, end: str | None = None, force: bool = False,
         svc = SyncService(ApiClient(), store)
         res = svc.sync(days=days, end=end, extras=False, progress=progress,
                        force=force, activity_pages=activity_pages, bulk=bulk)
+        try:
+            _log_coverage(store, res)
+        except Exception:      # noqa: BLE001 - 记不上不影响同步结果
+            pass
     finally:
         try:
             store.conn.close()

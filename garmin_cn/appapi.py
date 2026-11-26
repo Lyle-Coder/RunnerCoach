@@ -1651,11 +1651,12 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
     return _sync_with_body(out, days=days, with_body=with_body)
 
 
-def _fill_gaps(days: int = 3) -> int:
+def _fill_gaps(days: int = 7) -> int:
     """用会话把最近几天缺的关键格补上，返回补了几天。
 
-    为什么只补「最近 3 天」：远端日期的睡眠/HRV 不会变，缺了多半是当时那轮
-    没拉到；补一次就够，不必把 30 天全再走一遍会话。
+    为什么只补「最近 7 天」：远端日期的睡眠/HRV 不会变，缺了多半是当时那轮
+    没拉到；补一次就够，不必把 30 天全再走一遍会话。之所以从 3 天放宽到 7 天：
+    整行覆盖那个 bug 会把连续几天的值一起抹掉，只补 3 天留了个尾巴。
 
     为什么要存在：API 通道是**只读的官方接口**，字段覆盖面和网页会话不完全
     一致。以前一条通道走到底，API 拉不到的部分就永远空着——用户看到的是

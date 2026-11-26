@@ -3647,6 +3647,41 @@ def run() -> int:
             and _wrow.get("resting_hr") == 48 and _wrow.get("steps") == 9000), \
         f"日汇总为空时把已有数据抹掉了：{_wrow}"
     assert any("日汇总为空" in e for e in _wsvc.errors), "空响应没留痕，排查时还是只能猜"
+
+    # 官方 API 通道：日汇总拿到了、睡眠/HRV 没拿到（key 的端点覆盖不全）。
+    # 这一支以前同样整行覆盖——步数更新成 8000，睡眠/HRV/静息心率却变 NULL，
+    # 正是「配了 key 之后首页那三格全空、步数还在动」的现场。
+    class _PartClient(_FakeSyncClient):
+        partial = True
+
+        def daily_summary(self, d):
+            self.calls.append("daily")
+            return {"totalSteps": 8000}
+
+        def sleep(self, d):
+            self.calls.append("sleep")
+            return None
+
+        def hrv(self, d):
+            self.calls.append("hrv")
+            return None
+
+    _pst = _Store(_Path(tempfile.mkdtemp()) / "part.db")
+    _pst.upsert_daily({"date": "2026-11-24", "sleep_total_min": 420,
+                       "hrv_night": 55, "resting_hr": 48, "steps": 5000})
+    _SY.SyncService(_PartClient(), _pst).sync_day("2026-11-24")
+    _prow = _pst.day("2026-11-24") or {}
+    assert (_prow.get("sleep_total_min") == 420 and _prow.get("hrv_night") == 55
+            and _prow.get("resting_hr") == 48), \
+        f"字段不全的通道把已有的睡眠/HRV/静息心率抹掉了：{_prow}"
+    assert _prow.get("steps") == 8000, "merge 把新拿到的步数也丢掉了"
+    assert getattr(_SY.SyncService(_PartClient(), _pst), "partial") is True, \
+        "SyncService 没接住通道的 partial 标记"
+    # 通道自称字段不全才 merge；会话通道必须保持整行覆盖（同源重拉要能清字段）
+    _ga3 = (ROOT / "garmin_cn/garmin_api.py").read_text(encoding="utf-8")
+    assert "partial = True" in _ga3 and "def _log_coverage(" in _ga3, \
+        "API 通道没声明字段不全 / 同步后不记拿到了什么"
+    assert "merge=self.partial" in _st_src, "写库没按通道能力选 merge"
     # API 通道缺的关键格要能用会话补（只补最近几天、只补缺的）
     _aa_gap = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     assert "def _fill_gaps(" in _aa_gap and "_fill_gaps()" in _aa_gap, \

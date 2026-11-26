@@ -201,6 +201,11 @@ class SyncService:
         # 已经翻到底。补历史靠它判断「账号从哪天开始有记录」，不用额外请求。
         self.earliest_activity: str | None = None
         self.activities_exhausted = False
+        # 这条通道能不能保证「一次拿到全部字段」。网页会话可以，官方 API
+        # 不一定（它的端点覆盖面和会话不一样）。拿不全时写库必须用 merge：
+        # `upsert_daily` 默认**整行覆盖**，少一个字段就会把那天已有的值
+        # 抹成 NULL——线上「配了 key 之后睡眠/HRV/静息心率全空」就是这么来的。
+        self.partial = bool(getattr(client, "partial", False))
 
     def sync_day(self, date: str, extras: bool = False,
                  hrv: dict | None = None, light: bool = False) -> dict:
@@ -229,7 +234,7 @@ class SyncService:
         try:
             if light:
                 # 老日期只补日汇总：睡眠/HRV 不参与那段时间的任何判断
-                self.store.upsert_daily(row)
+                self.store.upsert_daily(row, merge=self.partial)
                 return row
             sleep = self.client.sleep(date)
             if sleep:
@@ -252,7 +257,7 @@ class SyncService:
         except Exception as e:
             self.errors.append(f"{date}: {type(e).__name__} {e}")
 
-        self.store.upsert_daily(row)
+        self.store.upsert_daily(row, merge=self.partial)
         # bb_now / bb_series 不在 DAILY_COLS 里（upsert 会忽略），单独回写一次：
         # 否则「此刻电量」永远只能看 daily summary 里那个早上的数。
         if bb_row:
