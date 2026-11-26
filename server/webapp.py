@@ -534,6 +534,13 @@ def _webify(html: str) -> str:
         # 今日页「HRV 今天还没同步到 · 去「佳明」体检」指的是 App 的 /garmin-api，
         # 网页版这一页在 /app 下。不改写就会落到落地页。
         ('href="/garmin-api"', 'href="/app/garmin-api"'),
+        # 按需下发的素材（结局插画、衬线字体）。App 里走 `/content/<name>`，
+        # 云端只在 `/v1/content/<name>` 上发（见 server/app.py 的 _send_content）。
+        # 不改写就是「手机有图、网页一片空白」——不是 404，是页面干脆不画。
+        ('src="/content/', 'src="/v1/content/'),
+        ('url("/content/', 'url("/v1/content/'),
+        ('url(/content/', 'url(/v1/content/'),
+        ('url("/fonts/', 'url("/v1/content/'),
         ('href="/"', 'href="/app"'),
     )
     for a, b in links:

@@ -9123,6 +9123,20 @@ def run() -> int:
     assert "webpush.py" in (ROOT / "deploy/install.sh").read_text(encoding="utf-8"), \
         "deploy/install.sh 漏了 webpush.py（线上会 ImportError）"
 
+    # ---- 网页版素材（结局插画 / 衬线字体）------------------------------
+    # 云端把素材放在 `assets/`（`CONTENT_DIR`），App 放在 `data/content`。
+    # contentpack 不认这两处的话，网页版**不会报 404**，而是干脆不画那张图
+    # ——表现就是「手机有图、网页空白」，极难归因。
+    _cpk = (ROOT / "garmin_cn/contentpack.py").read_text(encoding="utf-8")
+    assert 'HOME / "assets"' in _cpk, \
+        "contentpack 不找 assets/ 目录，云端永远没有插画与衬线字体"
+    assert 'RC_CONTENT_DIR' in _cpk, "contentpack 不认 RC_CONTENT_DIR"
+    _wa4 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert '(\'src="/content/\', \'src="/v1/content/\')' in _wa4, \
+        "网页版没把 /content/ 改写到 /v1/content/（插画会是坏图）"
+    assert 'url("/fonts/\'' in _wa4 or "url(\"/fonts/" in _wa4, \
+        "网页版没把衬线字体改写到 /v1/content/"
+
     # ---- M5 分享护栏 --------------------------------------------------
     _sh = (ROOT / "server/share.py").read_text(encoding="utf-8")
     assert "secrets.token_urlsafe" in _sh, "分享 token 不是随机生成的"
