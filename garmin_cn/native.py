@@ -253,6 +253,37 @@ def ai_meal_add(payload: dict) -> dict:
     from . import appapi as A
 
     body = payload or {}
+
+    # 批量：界面是「先选定几颗，再按记下」，一次请求落盘，别拆成 N 次写。
+    # 单条解析规则和下面完全一致，跳过不合法的条目而不是整批失败——点错
+    # 一颗不该把其它几颗一起废掉。
+    items = body.get("items")
+    if isinstance(items, list) and items:
+        clean = []
+        for it in items[:20]:
+            if not isinstance(it, dict):
+                continue
+            nm = str(it.get("name") or "").strip()[:30]
+            try:
+                kc = float(it.get("kcal") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not nm or not 0 < kc <= 3000:
+                continue
+            pr = it.get("protein_g")
+            try:
+                pr = float(pr) if pr not in (None, "") else 0
+            except (TypeError, ValueError):
+                pr = 0
+            clean.append({"name": nm, "kcal": kc, "protein_g": pr})
+        if not clean:
+            return {"ok": False, "error": "选中的食物没有可记录的热量"}
+        date = str(body.get("date") or "")
+        out = A.meal_add(clean, date)
+        if not out.get("ok"):
+            return out
+        return {"ok": True, "count": len(clean), "meal": A.meal_today(date)}
+
     name = str(body.get("name") or "").strip()[:30]
     if not name:
         return {"ok": False, "error": "先写吃了什么"}

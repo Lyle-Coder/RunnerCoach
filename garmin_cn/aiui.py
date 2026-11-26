@@ -220,6 +220,15 @@ details.adv[open] summary{margin-bottom:8px}
 .madd input{height:36px;padding:0 10px;border-radius:10px;border:1px solid var(--line);
   background:var(--surface-2);color:var(--ink);font:inherit;font-size:14px;min-width:0}
 .madd input.num{text-align:right;font-variant-numeric:tabular-nums}
+.quick button.on{background:var(--brand-soft);border-color:var(--line-brand);
+  color:var(--brand-ink)}
+/* 选中要多清楚？光靠描边不够——一颗 78 kcal 的鸡蛋和小米粥长得差不多。
+   前面加个勾，误触也一眼看得出「这是选中，不是已记」。 */
+.quick button.on::before{content:"✓";font-size:11px;margin-right:5px}
+.mbar{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin-top:8px;padding:7px 9px 7px 11px;border-radius:10px;
+  background:var(--surface-2);border:1px solid var(--line-brand)}
+.mbarB{display:flex;gap:6px;flex:none}
 .mfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
 .dhead{display:block;font-size:16px;font-weight:600;line-height:1.45;margin:2px 0 0}
 .sk{border-radius:10px;background:linear-gradient(90deg,#16202F 25%,#22304A 37%,#16202F 63%);
@@ -488,10 +497,10 @@ async function loadHome() {
   return STATE.home;
 }
 
-/* ① 今天吃了什么：**全部本地**，不等模型。快捷一颗、手填一行，落盘就更新。
-   旧页把这一块排在最下面，还和「等模型」绑在同一次加载里——想记一口吃的
-   得先陪它转圈。 */
-function buildMeal(home, today) {
+/* ① 今天吃了什么：**全部本地**，不等模型。
+   快捷食物是「先选定、后记录」：点一下只是选中（可以连选几个），按「记下」才
+   落盘——手滑点错一颗不会凭空多出一顿饭。手填那行本来就要按按钮，不在此列。 */
+function buildMeal(home) {
   const card = el('div', 'card');
   const head = el('header');
   head.appendChild(el('span', 'eyebrow', '今天吃了什么'));
@@ -499,14 +508,61 @@ function buildMeal(home, today) {
   head.appendChild(meta);
   card.appendChild(head);
 
+  let target = {};
+  let cur = home.meal || {};
+  const picked = new Map();
+  const chips = [];
+
   const quick = el('div', 'quick');
   (home.quick || []).slice(0, 8).forEach(q => {
     const b = el('button', null, esc(q.name));
     b.appendChild(el('i', null, String(q.kcal)));
-    b.onclick = () => record(q.name, Number(q.kcal), q.protein_g);
+    b.onclick = () => {
+      if (picked.has(q.name)) {
+        picked.delete(q.name);
+        b.classList.remove('on');
+      } else {
+        picked.set(q.name, {name: q.name, kcal: Number(q.kcal) || 0,
+                            protein_g: q.protein_g || 0});
+        b.classList.add('on');
+      }
+      syncBar();
+    };
+    chips.push(b);
     quick.appendChild(b);
   });
-  if (quick.childNodes.length) card.appendChild(quick);
+  if (chips.length) card.appendChild(quick);
+
+  /* 选中后才有确认条：看到「已选 2 项 · 445 kcal」再按「记下」，
+     中间多一道，就是防手滑。 */
+  const bar = el('div', 'mbar');
+  bar.style.display = 'none';
+  const sum = el('span', 'dim', '');
+  const btns = el('div', 'mbarB');
+  const cancel = el('button', 'btn sm', '取消');
+  const go = el('button', 'btn primary sm', '记下');
+  btns.appendChild(cancel); btns.appendChild(go);
+  bar.appendChild(sum); bar.appendChild(btns);
+  card.appendChild(bar);
+
+  function syncBar() {
+    const n = picked.size;
+    bar.style.display = n ? '' : 'none';
+    if (!n) return;
+    let k = 0;
+    picked.forEach(it => { k += Number(it.kcal) || 0; });
+    sum.textContent = '已选 ' + n + ' 项 · ' + Math.round(k) + ' kcal';
+  }
+
+  cancel.onclick = () => {
+    picked.clear();
+    chips.forEach(b => b.classList.remove('on'));
+    syncBar();
+  };
+  go.onclick = () => {
+    const items = Array.from(picked.values());
+    if (items.length) submit(items);
+  };
 
   const add = el('div', 'madd');
   const n1 = el('input');
@@ -518,7 +574,7 @@ function buildMeal(home, today) {
     const name = (n1.value || '').trim();
     const kcal = Number(n2.value || 0);
     if (!name || !(kcal > 0)) { note.textContent = '写个名字、填个热量再记'; return; }
-    record(name, kcal, 0).then(done => {
+    submit([{name: name, kcal: kcal, protein_g: 0}]).then(done => {
       if (done) { n1.value = ''; n2.value = ''; }
     });
   };
@@ -539,33 +595,50 @@ function buildMeal(home, today) {
   card.appendChild(note);
 
   function paint(meal) {
-    const kcal = (meal && meal.kcal) || 0;
-    const target = (today.nutrition || {}).target_kcal;
-    const left = target ? Math.max(0, target - kcal) : null;
+    cur = meal || {};
+    const kcal = cur.kcal || 0;
+    const left = target.kcal ? Math.max(0, target.kcal - kcal) : null;
     meta.textContent = (kcal ? kcal + ' kcal' : '还没记')
       + (left != null ? ' · 还能吃 ' + left : '');
-    const its = (meal && meal.items) || [];
+    const its = cur.items || [];
     footTxt.textContent = its.length
       ? its.map(m => ((m.time ? m.time + ' ' : '') + (m.name || ''))).join('，')
       : '热量不确定？拍照或描述，让模型估一次。';
   }
-  paint(home.meal || {});
+  paint(cur);
 
-  function record(name, kcal, protein) {
+  function submit(items) {
     note.textContent = '记录中…';
+    go.disabled = true;
     return fetch('/api/v1/ai/meal', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({name: name, kcal: kcal, protein_g: protein || 0})
+      body: JSON.stringify({items: items})
     }).then(r => r.json()).then(j => {
+      go.disabled = false;
       if (!j.ok) { note.textContent = j.error || '没记上'; return false; }
       paint(j.meal || {});
-      note.textContent = '已记：' + name;
+      picked.clear();
+      chips.forEach(b => b.classList.remove('on'));
+      syncBar();
+      note.textContent = '已记：' + items.map(x => x.name).join('、');
       if (home) home.meal = j.meal || home.meal;
       return true;
-    }).catch(e => { note.textContent = '没记上：' + ((e && e.message) || e); return false; });
+    }).catch(e => {
+      go.disabled = false;
+      note.textContent = '没记上：' + ((e && e.message) || e);
+      return false;
+    });
   }
 
-  return card;
+  return {
+    card: card,
+    /* 营养目标在那份「今日」数据里，它要算 30 天指标；晚到就晚补，
+       不挡饮食这一块先出来。 */
+    setTarget: today => {
+      target = (today || {}).nutrition || {};
+      paint(cur);
+    }
+  };
 }
 
 /* ② 今日建议：慢的只有这一张卡。失败也只坏这一张，饮食和页头照样在。
@@ -675,56 +748,30 @@ function buildReview(home) {
 
 async function viewToday(force) {
   const v = $('#view');
-  const home = await loadHome();
-  const today = await loadStatus();
-  const items = (((today.plan || {}).today || {}).items) || [];
-  const course = items.map(x => x.name).filter(Boolean).join(' · ');
-  const rd = today.readiness || {};
   const d = new Date();
-  setHead('教练 · ' + (d.getMonth() + 1) + '-' + d.getDate(),
-          course || '今天',
-          [rd.score != null ? '恢复度 ' + rd.score : '', rd.verdict || '']);
+  const kick = '教练 · ' + (d.getMonth() + 1) + '-' + d.getDate();
+  setHead(kick, '今天', []);
 
+  /* 饮食只依赖本地饮食记录（毫秒），先让它出来。页头那颗恢复度要算 30 天
+     指标，慢好几百毫秒——不能让它挡在「随手记一口」前面。 */
+  const home = await loadHome();
+  const meal = buildMeal(home);
   const frag = document.createDocumentFragment();
-  frag.appendChild(buildMeal(home, today));
+  frag.appendChild(meal.card);
   frag.appendChild(buildAdvice(home));
   frag.appendChild(buildReview(home));
   v.replaceChildren(frag);
+
+  loadStatus().then(today => {
+    meal.setTarget(today);
+    const items = (((today || {}).plan || {}).today || {}).items || [];
+    const course = items.map(x => x.name).filter(Boolean).join(' · ');
+    const rd = (today || {}).readiness || {};
+    setHead(kick, course || '今天',
+            [rd.score != null ? '恢复度 ' + rd.score : '', rd.verdict || '']);
+  });
 }
 
-
-async function analyzeLast(btn, host) {
-  btn.disabled = true; btn.textContent = '分析中…';
-  const j = await api('activity', {});     // 不带 id 时由后端取最近一条
-  btn.disabled = false; btn.textContent = '分析最近一次训练';
-  if (!j.ok) { host.replaceChildren(errBox(j, () => analyzeLast(btn, host))); return; }
-  const box = el('div');
-  box.appendChild(el('div', 'head', esc(j.title || '训练解读')));
-  box.appendChild(el('div', 'focus', esc(j.summary || '')));
-  const wrap2 = el('div');
-  if ((j.good || []).length || (j.improve || []).length) {
-    wrap2.style.marginTop = '12px';
-    const ul = el('ul', 'list');
-    (j.good || []).forEach(t => {
-      const li = el('li'); li.appendChild(el('span', 'ic yes', '✓'));
-      li.appendChild(el('span', null, esc(t))); ul.appendChild(li);
-    });
-    (j.improve || []).forEach(t => {
-      const li = el('li'); li.appendChild(el('span', 'ic no', '↑'));
-      li.appendChild(el('span', null, esc(t))); ul.appendChild(li);
-    });
-    box.appendChild(ul);
-  }
-  if (j.next) {
-    const w = el('div', 'watch');
-    w.appendChild(el('span', null, '→'));
-    w.appendChild(el('span', null, esc(j.next)));
-    w.style.marginTop = '12px';
-    w.style.background = 'var(--green-soft)'; w.style.color = '#0C6349';
-    box.appendChild(w);
-  }
-  host.replaceChildren(box);
-}
 
 /* ---------------- 体重 ---------------- */
 function spark(points, key) {

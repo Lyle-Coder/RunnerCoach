@@ -358,7 +358,9 @@ def main() -> int:
         "from garmin_cn import native as N;"
         "a=N.ai_meal_add({'name':'两个鸡蛋','kcal':156,'protein_g':12.6});"
         "b=N.ai_meal_add({'name':'x','kcal':0});"
-        "print(json.dumps({'a':a,'b':b},ensure_ascii=False))"
+        "c=N.ai_meal_add({'items':[{'name':'米饭','kcal':230},"
+        "{'name':'鸡蛋','kcal':78},{'name':'','kcal':50}]});"
+        "print(json.dumps({'a':a,'b':b,'c':c},ensure_ascii=False))"
     )
     r = subprocess.run([sys.executable, "-c", code], env=env2, cwd=str(ROOT),
                        capture_output=True, text=True, timeout=60)
@@ -376,6 +378,12 @@ def main() -> int:
           str(a.get("meal"))[:200])
     check("坏数据被拒且不写盘", (got.get("b") or {}).get("ok") is False,
           str(got.get("b"))[:120])
+    # 「先选定、后记录」是一次写多条：非法的那条跳过，合法的照记
+    c = got.get("c") or {}
+    check("批量记：一次落盘两条，空条目被跳过",
+          c.get("ok") is True and c.get("count") == 2
+          and (c.get("meal") or {}).get("kcal") == 156 + 230 + 78,
+          str(c)[:200])
 
     print("\n12. 教练对话（历史在服务端）")
     st, js, _, _ = req("GET", "/api/v1/ai/chat?offset=0&limit=5")
