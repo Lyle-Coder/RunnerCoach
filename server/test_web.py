@@ -457,6 +457,36 @@ def main() -> int:
         webapp.auto_tick(force=True)
         check("45 分钟没同步会排一次", _pending(_uid) == 1, str(_pending(_uid)))
 
+        # 只有历史补全刚跑完、日常同步已经 40 分钟没跑 → 还是要排同步。
+        # 线上坏过：补全每 16 分钟一段，把「该同步了」的钟一直拨回去，
+        # 结果是「跑完 15 分钟，库里连今天那条活动都没有」。
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,kind,created,started,finished)"
+              " VALUES(?,?,?,?,?,?)", (_uid, "done", "sync", int(_now - 2500),
+                                       int(_now - 2480), int(_now - 2400)))
+        _jobs("INSERT INTO web_jobs(user_id,status,kind,created,started,finished)"
+              " VALUES(?,?,?,?,?,?)", (_uid, "done", "backfill", int(_now - 600),
+                                       int(_now - 580), int(_now - 300)))
+        webapp.auto_tick(force=True)
+        with app.db() as c:
+            _row = c.execute("SELECT kind FROM web_jobs WHERE user_id=? AND "
+                             "status='pending'", (_uid,)).fetchone()
+        check("补全跑完不能把日常同步的钟拨回去",
+              bool(_row) and str(_row["kind"]) == "sync",
+              str(dict(_row) if _row else "没排"))
+
+        # 队列里躺着一截还没开跑的补全时按「下拉同步」：要换成同步，不能不理人
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,kind,created)"
+              " VALUES(?,?,?,?)", (_uid, "pending", "backfill", int(_now)))
+        check("下拉同步能把排队中的补全顶掉",
+              webapp.enqueue(_uid) is True, "enqueue 拒绝了")
+        with app.db() as c:
+            _row = c.execute("SELECT kind FROM web_jobs WHERE user_id=? AND "
+                             "status='pending'", (_uid,)).fetchone()
+        check("顶掉后跑的是同步", bool(_row) and str(_row["kind"]) == "sync",
+              str(dict(_row) if _row else ""))
+
         # 刚同步过（5 分钟前）→ 不排
         _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
         _jobs("INSERT INTO web_jobs(user_id,status,created,started,finished)"

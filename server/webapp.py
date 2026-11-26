@@ -2776,12 +2776,13 @@ def preheat_tick(force: bool = False) -> int:
 # 现在让 worker 空闲时顺带当调度器：给「最近打开过、又有一阵没同步」的人排
 # 一次。四条约束，避免变成给所有人做全量轮询：
 #   1. 只看最近 3 天打开过网页的人（不活跃的账号不值得占队列）；
-#   2. 距上次跑完至少 30 分钟才再排——页面上「数据更新于」的粒度就在这；
+#   2. 距上次**日常同步**至少 15 分钟才再排——和 App 的 JobScheduler 周期
+#      （15 分钟，系统允许的最小值）对齐，页面上「数据更新于」的粒度就在这；
 #   3. 最新一条是 error（要用户动手，比如 key 过期）时 24 小时内不再重试，
 #      否则每半小时把同一个错误写一遍，横幅永远在闪；
 #   4. 每轮最多排 AUTO_PER_TICK 个，队列不会被一次扫描灌满。
 AUTO_EVERY = 60               # 每 60 秒最多扫一次
-AUTO_POLL_AFTER = 30 * 60     # 30 分钟没同步就排一次
+AUTO_POLL_AFTER = 15 * 60     # 15 分钟没同步就排一次（同 App 的周期）
 AUTO_SEEN = 3 * 86400         # 只看最近 3 天打开过的人
 AUTO_ERROR_HOLD = 24 * 3600   # 等用户动手的错误，24 小时内不再试
 AUTO_PER_TICK = 5
@@ -2848,8 +2849,13 @@ def auto_tick(force: bool = False) -> int:
         with _A().db() as c:
             rows = c.execute("""
                 SELECT s.user_id AS uid,
+                       -- 只认**日常同步**的 finished。历史补全也算 done 的话，
+                       -- 每 15 分钟一段的补全会一直把「该同步了」这个钟拨回去，
+                       -- 日常同步永远排不上——线上就这么坏过一次：跑完 15 分钟，
+                       -- 库里连今天那条活动都没有，队列里全是 backfill。
                        (SELECT MAX(finished) FROM web_jobs
-                          WHERE user_id=s.user_id AND status='done') AS last_done,
+                          WHERE user_id=s.user_id AND status='done'
+                            AND kind='sync') AS last_done,
                        (SELECT status FROM web_jobs WHERE user_id=s.user_id
                           ORDER BY id DESC LIMIT 1) AS last_state,
                        (SELECT finished FROM web_jobs WHERE user_id=s.user_id
@@ -2906,9 +2912,19 @@ def enqueue(uid: int, kind: str = "sync") -> bool:
     返回是否真的排上了：补历史要靠它判断「这一轮是不是已经排过」。
     """
     with _A().db() as c:
-        row = c.execute("SELECT id FROM web_jobs WHERE user_id=? AND status IN "
-                        "('pending','running') LIMIT 1", (int(uid),)).fetchone()
+        row = c.execute("SELECT id, kind, status FROM web_jobs WHERE user_id=? AND "
+                        "status IN ('pending','running') LIMIT 1",
+                        (int(uid),)).fetchone()
         if row:
+            # 用户按了「下拉同步」时队列里可能正躺着一截**还没开跑**的补全。
+            # 直接拒绝的话，这一下拉就没有任何效果（用户看到的是「同步中…」
+            # 然后数据还是旧的）。补全可以等，日常同步不能等——把它换成同步。
+            if (str(kind or "sync") == "sync"
+                    and str(row["status"]) == "pending"
+                    and str(row["kind"]) == "backfill"):
+                c.execute("UPDATE web_jobs SET kind='sync' WHERE id=?",
+                          (int(row["id"]),))
+                return True
             return False
         c.execute("INSERT INTO web_jobs(user_id,status,created,kind) "
                   "VALUES(?,?,?,?)",
