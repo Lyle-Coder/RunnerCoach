@@ -662,6 +662,42 @@ def run() -> int:
     # 活动记录两种口径（日历给 km，本地库给 distance_m）都要算得出实际值
     assert U._plan_progress({"items": _it, "acts": [{"distance_m": 10200}]}) == "实际 10.20 km"
     assert U._plan_progress({"items": _it, "acts": [{"km": 10.2}]}) == "实际 10.20 km"
+
+    # 同一天只能有一个结论：裁决必须描述处方，不能各按各的阈值。
+    # 线上实例：恢复度 92（状态优秀）却说「可以按计划练」，而处方因为
+    # 「近 7 天少睡 7.8 小时」已经是轻松有氧——两个答案同时出现。
+    from garmin_cn import coach as _C2, todayapi as _T2
+
+    _old_ps = _C2.pick_session
+    try:
+        _C2.pick_session = lambda r: {"type": "轻松有氧", "intensity": "Z1–Z2"}
+        _st1 = _C2.stance({"readiness": {"score": 92, "parts": []},
+                           "load": {}, "sleep": {"debt_h": 7.8}})
+        assert "轻松" in _st1["label"], f"处方是轻松档，结论却说可以上量：{_st1}"
+        assert _T2.verdict(92, {"readiness": {"score": 92, "parts": []},
+                                "load": {}, "sleep": {"debt_h": 7.8}}) == _st1["label"], \
+            "首页结论没有走同一份裁决"
+        _C2.pick_session = lambda r: {"type": "质量课", "intensity": "Z3–Z4"}
+        _st2 = _C2.stance({"readiness": {"score": 92, "parts": []},
+                           "load": {}, "sleep": {"debt_h": 0}})
+        assert _st2["label"] == "今天可以按计划练", _st2
+        _C2.pick_session = lambda r: {"type": "按计划休息", "intensity": "Z1"}
+        _st3 = _C2.stance({"readiness": {"score": 80, "parts": []},
+                           "load": {}, "sleep": {"debt_h": 0}})
+        assert _st3["label"] == "今天先休息", _st3
+        # 今天已经练完了：不能再说「可以练」「别加量」，也不能说「先休息」
+        _C2.pick_session = lambda r: {"type": "课表已完成 · 放松恢复",
+                                      "intensity": "—"}
+        _st4 = _C2.stance({"readiness": {"score": 80, "parts": []},
+                           "load": {}, "sleep": {"debt_h": 0}})
+        assert "练完" in _st4["label"] and "可以练" not in _st4["label"], _st4
+    finally:
+        _C2.pick_session = _old_ps
+    # 降级判定只能有一处；`if soft:` 这种把函数当真值的写法会永远成立
+    _coach_src = (ROOT / "garmin_cn/coach.py").read_text(encoding="utf-8")
+    assert "def soft(" in _coach_src and "soft_flag, soft_why = soft(res)" in _coach_src, \
+        "降级判定没有收成一处"
+    assert "if soft:" not in _coach_src, "又出现了把 soft 函数当真值判断的写法"
     assert "今天练过" in _ui_plan_src and '>计划外</span>' in _ui_plan_src, \
         "没有把「练过」和「完成课表」分开，也没有计划外标签"
     assert "本周完成" in _ui_plan_src, "计划页没有统计本周完成情况"

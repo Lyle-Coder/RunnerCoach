@@ -25,8 +25,26 @@ __all__ = ["verdict", "baseline_delta", "delta_text", "para_text",
 # --------------------------------------------------------------------------
 # 文本口径
 # --------------------------------------------------------------------------
-def verdict(score) -> str:
-    """一句话判断：先给答案，再给数字。"""
+def stance(res: dict) -> dict:
+    """今日结论的唯一来源：{label, tone, soft, why}。
+
+    以前这里只看分数，处方（`coach.pick_session`）却还看睡眠债/ACWR/HRV，
+    于是「恢复度 92 → 可以按计划练」和「近 7 天少睡 7.8 小时 → 轻松有氧」
+    同屏出现。裁决搬到 `coach.stance`，这里只转发，页面和 AI 都读它。
+    """
+    from .coach import stance as _st
+
+    return _st(res)
+
+
+def verdict(score, res: dict | None = None) -> str:
+    """一句话判断：先给答案，再给数字。
+
+    传了 `res` 就按裁决（降级条件优先），只有分数时退回旧的分档——那是给
+    还没有完整数据的调用方留的兼容路径。
+    """
+    if res is not None:
+        return str(stance(res).get("label") or "")
     if score is None:
         return "同步设备后查看训练建议"
     try:
@@ -312,7 +330,7 @@ def build(store, day: str, today: str | None = None,
         "readiness": {
             "score": _int(score),
             "level": _text(rd.get("level"), 8),
-            "verdict": verdict(score),
+            "verdict": verdict(score, res),
             "delta": delta,
             "delta_text": delta_text(delta),
             "para": para_text(score, delta),

@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 
 from . import llm
-from .coach import brief, context_markdown, event_brief
+from .coach import brief, context_markdown, event_brief, stance
 from .metrics import derive, num
 
 ROOT = llm.HOME
@@ -237,7 +237,9 @@ def daily_advice(date: str | None = None, force: bool = False) -> dict:
 - 处方类型是「{sess.get('type') or '未知'}」，强度「{sess.get('intensity') or '未知'}」，
   时长「{sess.get('duration') or '未知'}」。dos 第一条要围绕它展开，不要另外发明训练。
 - 如果上下文标了休息日，dos 就写恢复相关的事（睡眠、拉伸、补给），不要塞训练。
-- 如果风险标记里有 alert/warn，watch 必须对应到其中最严重的一条。"""
+- 如果风险标记里有 alert/warn，watch 必须对应到其中最严重的一条。
+- 必须服从上下文的「今日裁决」：裁决说轻松练，就不要在 dos 里写加量、上强度或间歇；
+  数据看起来和裁决冲突时，按裁决写，并在 why 里说清是哪个因素压低了强度。"""
 
     try:
         obj, r = _json_chat([{"role": "system", "content": SYSTEM},
@@ -907,6 +909,12 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
         _dd = str(res.get("data_date") or d)[:10]
         if _dd != d:
             parts.append(f"最新数据截至 {_dd}")
+        # 裁决必须比单个数字更早出现：只给「恢复度 92」时，模型会自己推出
+        # 「可以上强度」，和处方里的「少睡 7.8 小时，轻松练」打架。
+        _st = stance(res)
+        if _st.get("label"):
+            parts.append(f"今日裁决：{_st['label']}"
+                         + (f"（{_st['why']}）" if _st.get("why") else ""))
         if r.get("score") is not None:
             parts.append(f"恢复度 {r['score']}（{r.get('level') or '—'}）")
         if s.get("total_h"):
@@ -1001,7 +1009,9 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
         "\n饮食那一栏是用户自己手动记的，可能只记了一部分：说「记录了 X kcal」，" + \
         "不要说成「只吃了 X kcal」；缺口看起来很大时，先问是不是没记全，不要直接催补吃。" + \
         "\n体重/体成分带日期，简报里写了「N 天前」就先说这一句，别把旧数字当成今天。" + \
-        "\n只有一台秤时（体脂标注「同一台秤」），不要提「另一台秤」「不同来源」。"
+        "\n只有一台秤时（体脂标注「同一台秤」），不要提「另一台秤」「不同来源」。" + \
+        "\n强度建议不得高于「今日裁决」：裁决说轻松练，就不要建议加量、上强度或跑间歇；" + \
+        "若觉得数据和裁决不一致，按裁决回答，并说明是哪个因素压低了强度。"
 
     try:
         r = llm.chat([{"role": "system", "content": system}] + hist,

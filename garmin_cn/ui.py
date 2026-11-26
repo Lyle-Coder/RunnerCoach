@@ -1746,9 +1746,9 @@ def home_model() -> dict:
         "score": _sc0,
         # 常态不发光；只有 <50 / >90 的异常日才点亮，辉光才有意义。
         "alert": _sc0 is not None and (_sc0 < 50 or _sc0 > 90),
-        "tone": ("bad" if (_sc0 is not None and _sc0 < 50)
-                 else "warn" if (_sc0 is not None and _sc0 < 70) else "ok"),
-        "verdict": _verdict(score),
+        # 颜色跟结论走：结论已经因为睡眠债降级了，还挂个绿点等于自我否定
+        "tone": _hero_tone(res, _sc0),
+        "verdict": _verdict(score, res),
         "para": T.para_text(_sc0, delta),
         "parts": rd.get("parts") or [],
         # 建议从一整句改成几个胶囊：一句话里塞「St24×2 · 优先补觉」时，
@@ -2047,9 +2047,27 @@ _AUTO_SYNC_JS = """<script>(function(){
 })();</script>"""
 
 
-def _verdict(score) -> str:
-    """结论条的一句话判断。口径在 `todayapi.verdict`，这里只转发。"""
-    return T.verdict(score)
+def _hero_tone(res: dict, score) -> str:
+    """hero 那颗状态点的颜色：优先用裁决的语气，退回去再按分数。"""
+    try:
+        t = str(T.stance(res).get("tone") or "")
+    except Exception:      # noqa: BLE001 - 拿不到就按分数，不影响页面
+        t = ""
+    if t in ("ok", "warn", "bad"):
+        return t
+    if t == "run":         # 「可以练，别加量」不是警告，仍然算正常
+        return "ok"
+    return ("bad" if (score is not None and score < 50)
+            else "warn" if (score is not None and score < 70) else "ok")
+
+
+def _verdict(score, res: dict | None = None) -> str:
+    """结论条的一句话判断。口径在 `todayapi.verdict`，这里只转发。
+
+    一定要把 `res` 传下去：只给分数就会绕开「睡眠债/负荷/HRV」这些降级条件，
+    首页说「可以按计划练」而处方说「轻松有氧」。
+    """
+    return T.verdict(score, res)
 
 
 def _baseline_delta(hist: list, score) -> int | None:

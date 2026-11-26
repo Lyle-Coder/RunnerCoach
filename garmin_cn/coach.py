@@ -68,6 +68,77 @@ def _fmt(v, unit="", digits=0):
     return f"{v:.{digits}f}{unit}"
 
 
+def soft(res: dict) -> tuple[bool, str]:
+    """今天该不该降级，以及为什么。**只在这一处判**。
+
+    以前这套阈值写了两遍：`soft` 里有 HRV、下面那个 if 里没有，于是同一天
+    可能「处方降级、结论说按计划练」。判定权重不同，页面上就是两个答案。
+    """
+    s = (res.get("readiness") or {}).get("score")
+    acwr = (res.get("load") or {}).get("acwr")
+    debt = (res.get("sleep") or {}).get("debt_h") or 0
+    parts = {p.get("name"): p
+             for p in ((res.get("readiness") or {}).get("parts") or [])}
+    hrv_score = (parts.get("HRV") or {}).get("score")
+
+    reasons = []
+    if s is not None and s < 75:
+        reasons.append(f"恢复度只有 {s}")
+    if acwr is not None and acwr > 1.5:
+        reasons.append(f"近 7 天负荷偏大（ACWR {acwr:.2f}）")
+    if debt >= 6:
+        reasons.append(f"近 7 天少睡 {debt:.1f} 小时")
+    if hrv_score is not None and hrv_score < 70:
+        reasons.append("HRV 低于平时")
+    return bool(reasons), "、".join(reasons)
+
+
+def _easy(intensity: str) -> bool:
+    """这个强度算不算「轻松」：只有 Z1/Z2，没有 Z3 及以上。"""
+    t = str(intensity or "").upper().replace(" ", "")
+    if not t:
+        return False
+    return ("Z3" not in t and "Z4" not in t and "Z5" not in t
+            and ("Z1" in t or "Z2" in t))
+
+
+def stance(res: dict) -> dict:
+    """今天的结论：{label, tone, soft, why}。**首页、教练页、聊天都读它**。
+
+    写的是**处方的结论**，不是分数的分档：恢复度 92 但近 7 天少睡 7.8 小时时，
+    处方已经是「轻松有氧」，结论就必须跟着说「轻松练」，不能再写「可以按计划
+    练」。以前两边各按各的阈值判，于是同一天两个答案。
+    """
+    s = (res.get("readiness") or {}).get("score")
+    if s is None:
+        return {"label": "同步设备后查看训练建议", "tone": "mute",
+                "soft": False, "why": ""}
+    try:
+        s = float(s)
+    except (TypeError, ValueError):
+        return {"label": "同步设备后查看训练建议", "tone": "mute",
+                "soft": False, "why": ""}
+
+    soft_flag, why = soft(res)
+    ps = pick_session(res)
+    typ = str(ps.get("type") or "")
+    inten = str(ps.get("intensity") or "")
+
+    # 处方已经说「今天练完了」：结论不能再劝人练，也不能说「先休息」
+    if "已完成" in typ or "已训练" in typ or "加练" in typ:
+        return {"label": "今天已经练完，做点放松", "tone": "ok",
+                "soft": False, "why": ""}
+    if "休息" in typ:
+        return {"label": "今天先休息", "tone": "bad", "soft": True, "why": why}
+    if _easy(inten):
+        # 处方本身就是轻松档：结论只能说「轻松练」，不管理由是睡眠债还是分数
+        return {"label": "今天轻松练，别上强度", "tone": "warn",
+                "soft": soft_flag, "why": why}
+    if s >= 85:
+        return {"label": "今天可以按计划练", "tone": "ok", "soft": False, "why": ""}
+    return {"label": "可以练，别加量", "tone": "run", "soft": False, "why": why}
+
+
 def pick_session(res: dict) -> dict:
     """根据恢复度 / TSB / ACWR / 睡眠债给出今天的训练处方。"""
     s = res["readiness"]["score"]
@@ -104,8 +175,8 @@ def pick_session(res: dict) -> dict:
 
     parts = {p["name"]: p for p in (res["readiness"].get("parts") or [])}
     hrv_score = (parts.get("HRV") or {}).get("score")
-    soft = (s < 75 or (acwr or 0) > 1.5 or debt >= 6
-            or (hrv_score is not None and hrv_score < 70))
+    # 注意别用 soft 当变量名：那会让函数名在整个作用域里变成局部变量
+    soft_flag, soft_why = soft(res)
 
     # 今天到底练没练，是排在最前面的一件事。
     # 之前只看恢复度：跑完 10.8 km 之后状态分自然被拉低，于是看板还在说
@@ -193,18 +264,12 @@ def pick_session(res: dict) -> dict:
         # 状态一般时不动配速要求，只把量往下收一档，并在依据里写清楚为什么
         dur_txt = f"{mins} 分钟" if mins else (race.get("dur") or "—")
         why_bits = []
-        if soft:
+        if soft_flag:
             low = max(20, mins - 15) if mins else 0
             if low and low < mins:
                 dur_txt = f"{low}–{mins} 分钟"
-            reasons = []
-            if hrv_score is not None and hrv_score < 70:
-                reasons.append("HRV 低于平时")
-            if debt >= 6:
-                reasons.append(f"近 7 天少睡了 {debt:.1f} 小时")
-            if s < 75:
-                reasons.append(f"恢复度只有 {s}")
-            why_bits.append(("今天状态一般（" + "、".join(reasons) + "）。" if reasons else "今天状态一般。")
+            why_bits.append(("今天状态一般（" + soft_why + "）。" if soft_why
+                             else "今天状态一般。")
                             + "选较短的时长。心率快到上限就放慢，配速不用追。")
         else:
             why_bits.append("今天照课表练就好。")
@@ -218,10 +283,16 @@ def pick_session(res: dict) -> dict:
                 + (f"，离计划时长还差约 {left:.0f} 分钟。" if left >= 5 else "，今天的量够了，做点放松就好。"))
         elif done_txt:
             why_bits.append(done_txt)
+        inten = hr if "Z" in hr.upper() else (f"Z2 ≤{hr}" if hr else (race.get("sub") or "Z2"))
+        if soft_flag and not inten.startswith("Z1"):
+            # 状态一般：课表照做，但强度封顶在 Z2，不要在「可以上强度」和
+            # 「今天降级」之间来回横跳
+            inten = "Z1–Z2"
+            why_bits.append("今天强度封顶在 Z2。")
         return {
             "type": head,
             "duration": dur_txt,
-            "intensity": hr if "Z" in hr.upper() else (f"Z2 ≤{hr}" if hr else (race.get("sub") or "Z2")),
+            "intensity": inten,
             "why": "".join(why_bits),
             "source": "raceplan",
         }
@@ -238,15 +309,15 @@ def pick_session(res: dict) -> dict:
     if sport == "bike":
         from .cycling import session
         profile = sports.profile("bike")
-        result = session(s if not soft else min(s, 74), tsb, profile.get("ftp_w"), profile.get("workout", "endurance"))
+        result = session(s if not soft_flag else min(s, 74), tsb, profile.get("ftp_w"), profile.get("workout", "endurance"))
         if profile.get("lthr"):
             result["why"] += f"骑行阈值心率参考 {profile['lthr']:.0f} bpm，心率分区以设备设置为准。"
         if plan_text:
             result.update(type="按骑行课表训练", why=f"今天安排了 {plan_text}。" + result["why"])
         result["why"] += done_txt
         return result
-    if s < 75 or (acwr or 0) > 1.5 or debt >= 6:
-        extra = "这 7 天睡得偏少，今天尤其需要留些余力。" if debt >= 6 else ""
+    if soft_flag:
+        extra = (soft_why + "。") if soft_why else ""
         plan_hint = f"原计划是 {plan_text}，今天可以练轻松一点。" if plan_text else ""
         return {
             "type": "轻松有氧", "duration": "30–50 分钟", "intensity": "Z1–Z2",
@@ -446,6 +517,16 @@ def context_markdown(res: dict) -> str:
     sl = res["sleep"]
 
     lines = [f"# Garmin 数据上下文 · {d}", ""]
+    # 裁决放在最前面，并且写成「必须遵守」：模型看到 92 分和 7.8 小时睡眠债
+    # 会各说一套，先给结论它就只负责解释，不再自行裁决强度。
+    st = stance(res)
+    lines.append("## 今日裁决（必须遵守）")
+    lines.append(f"{st['label']}")
+    if st.get("why"):
+        lines.append(f"依据：{st['why']}。")
+    lines.append("强度不得高于上面这条裁决；如果数据看起来和裁决不一致，"
+                 "按裁决执行，并在解释里说明是哪个因素压低了强度。")
+    lines.append("")
     lines.append(f"恢复度：{r['score']}（{r['level']}）")
     for p in r["parts"]:
         lines.append(f"- {p['name']}：{p['detail']}（{p['score']}/100）")
