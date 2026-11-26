@@ -60,6 +60,15 @@ def init() -> None:
     """建表、建目录、把上次进程崩掉时卡在 running 的任务放回 pending。"""
     USERS_DIR.mkdir(parents=True, exist_ok=True)
     KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    # 服务器上没有 DPAPI，凭据会明文落盘。这里把加密后端指到 AES-GCM 密钥文件
+    # （`data/secret.key`，0600，第一次用时自动生成）。子进程都是复制
+    # `os.environ` 起的，所以在这里设一次，web_sync / web_render / web_key 全都有。
+    try:
+        from garmin_cn import secretstore as _SS
+
+        os.environ.setdefault(_SS.KEY_ENV, str(KEY_PATH.parent / "secret.key"))
+    except Exception:      # noqa: BLE001 - 加密后端装不上也不能让服务起不来
+        pass
     with _A().db() as c:
         c.execute("""
             CREATE TABLE IF NOT EXISTS web_creds(
@@ -249,6 +258,23 @@ def _del_creds(uid: int, source: str | None = None) -> None:
         (_home(uid) / "data" / "session.json").unlink()
     except OSError:
         pass
+
+
+def _has_key(uid: int) -> bool:
+    """这个用户有没有配佳明官方 API 密钥（只读、长期、不用密码的那条通道）。
+
+    网页版对 iPhone 用户来说没有 App，也就没有「浏览器登录回传登录态」那条路，
+    密钥是唯一能自己搞定的接入口，所以这一判据在今日页、同步任务、我的页
+    都要用同一份。
+    """
+    p = _home(uid) / "data" / "garmin_api.json"
+    if not p.is_file():
+        return False
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(d, dict) and bool(d.get("enc") or d.get("key"))
 
 
 def _touch_seen(uid: int) -> None:
@@ -657,9 +683,14 @@ def _banner(uid: int, msg: str = "") -> str:
         return f'<div class="webbanner">{H.escape(msg)}</div>'
     j = _job_latest(uid)
     if j.get("status") == "error":
-        return ('<div class="webbanner warn">'
-                + H.escape(str(j.get("message") or "数据没更新成功"))
-                + '　<a href="/app/connect">去重新连接</a></div>')
+        _m = str(j.get("message") or "数据没更新成功")
+        # 密钥过期和「没连上」是两回事：前者去换一张 key 就行，把人引到
+        # 连接页（要密码 / 要登录态）是错的引导。
+        if "密钥" in _m:
+            _to = '　<a href="/app/garmin-api">去换一张密钥</a>'
+        else:
+            _to = '　<a href="/app/connect">去重新连接</a>'
+        return '<div class="webbanner warn">' + H.escape(_m) + _to + '</div>'
     return ""
 
 
@@ -691,7 +722,8 @@ def _me_page(handler, me, qs: dict) -> None:
     msg = (qs.get("msg") or [""])[0]
     note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
     sess_ok = (_home(uid) / "data" / "session.json").exists()
-    if creds or sess_ok:
+    has_key = _has_key(uid)
+    if creds or sess_ok or has_key:
         # 一个用户可以同时连佳明和高驰，所以这里**逐个源列出来**，不是只写一个。
         # 以前表主键只有 user_id，后连的会把先连的覆盖掉，页面上永远只剩一个。
         src_html = ""
@@ -720,18 +752,33 @@ def _me_page(handler, me, qs: dict) -> None:
                 _when = ""
             src_html += ('<div class="kvline"><span>登录态</span><b>已导入'
                          + (f"（{_when}）" if _when else "") + '</b></div>')
+        if has_key:
+            # 官方 API 是独立的一条通道：能和工作账密/登录态并存，所以单独一行。
+            # 删除回密钥页（action=clear），不走 /app/forget——那不是「账号密码」。
+            src_html += (
+                '<div class="kvline"><span>佳明官方 API</span>'
+                '<a class="kvgrow" href="/app/garmin-api" '
+                'style="color:inherit">已配置 · 查看</a>'
+                '<form method="post" action="/app/garmin-api" style="margin:0">'
+                '<input type="hidden" name="action" value="clear">'
+                '<button class="kvdel" type="submit" '
+                'aria-label="删除佳明 API 密钥">删除</button></form></div>')
         # 中转状态**不显示**：排队、刷新中、失败重试都是后台的事，用户在这里
         # 看到只会以为哪里坏了。真需要他动手时，页面顶部横幅会说。
         actions = (
             '<form method="post" action="/app/sync" style="display:inline">'
             '<button class="btn primary" type="submit">立即同步</button></form> '
             '<a class="btn" href="/app/connect">管理数据源</a>'
+            + ("" if has_key else '<a class="btn" href="/app/garmin-api">'
+               '用 API 密钥</a>')
         )
     else:
         # 现在支持佳明和高驰两个源，这里不能写死「佳明」——用户看到
-        # 「连接佳明账号」会以为高驰连不了。
+        # 「连接佳明账号」会以为高驰连不了。第二条是给 iPhone 用户的：
+        # 网页版没有 App，存不了密码也没法回传登录态，密钥是唯一能自己接通的。
         src_html = '<div class="kvline"><span>数据源</span><b>未连接</b></div>'
-        actions = '<a class="btn primary" href="/app/connect">连接数据源</a>'
+        actions = ('<a class="btn primary" href="/app/connect">连接数据源</a> '
+                   '<a class="btn" href="/app/garmin-api">用 API 密钥</a>')
     stats = (f'<div class="kvline"><span>每日数据</span><b>{st["days"]} 天</b></div>'
              f'<div class="kvline"><span>活动</span><b>{st["acts"]} 条</b></div>'
              f'<div class="kvline"><span>上次同步</span><b>{H.escape(st["last"] or "—")}</b></div>')
@@ -760,12 +807,6 @@ def _me_page(handler, me, qs: dict) -> None:
                     '网页端的小组是只读页：名次、榜、六件衫、足迹、赛事、动态。'
                     '建赛事、审核、开关共享仍在 App。'
                     '</p><div class="pager"><a class="btn" href="/w">打开小组页</a></div></div>')
-            + U.sec("新版界面（Beta）", '<div class="card"><p class="note">'
-                    '新前端把「今日」重写成单页应用：打开先出骨架、切换不整页刷新。'
-                    '旧页面一直保留，随时可以回来。'
-                    '</p><div class="pager">'
-                    '<a class="btn" href="/next">进入新版</a>'
-                    '<a class="btn" href="/app?spa=0">留在旧版</a></div></div>')
             + U.sec("关于", '<div class="card"><p class="note">'
                     '网页版由服务器代为同步，数据保存在这台服务器上。'
                     '删除数据源会移除加密账密与佳明会话，训练数据保留在账号目录。'
@@ -1159,6 +1200,97 @@ def _amap_post(handler, form: dict, me) -> None:
         "已保存，" + str(msg or "测试通过")))
 
 
+def _garmin_api_page(handler, me, qs: dict) -> None:
+    """佳明官方 API 密钥页。iPhone 用户没有 App，这里是唯一能自己接通的路。
+
+    页面本身复用 App 那份 `garminapiui.render(web=True)`：同一份文案、同一套
+    组件，只换表单地址和「密钥存在服务器」这条口径。不另写一套 HTML——
+    两套界面并存是上一轮返工的根因。
+    """
+    uid = int(me["user_id"])
+    html = _render(uid, "garmin-api", qs)
+    _send_html(handler, _shell(html, "/app/me"))
+
+
+def _garmin_api_post(handler, form: dict, me) -> None:
+    """保存 / 测试 / 清除佳明 API 密钥。
+
+    写盘交给 `web_key.py` 子进程（`GARMIN_HOME` 决定落到哪个用户目录），
+    父进程只把结果翻成一次 303 加一句人话。密钥不进日志、不回显、不进 URL。
+    """
+    def s(k: str) -> str:
+        v = form.get(k)
+        return str(v[0]).strip() if isinstance(v, list) and v else ""
+
+    uid = int(me["user_id"])
+    action = s("action") or "save"
+    if action == "sync":
+        if not _has_key(uid):
+            return _redirect(handler, "/app/garmin-api?r=fail&msg="
+                             + urllib.parse.quote("还没保存密钥"))
+        enqueue(uid)
+        return _redirect(handler, "/app/me?msg="
+                         + urllib.parse.quote("已开始同步，一分钟内完成"))
+    if action not in ("save", "test", "clear"):
+        action = "save"
+    key = s("key")
+    if action == "clear":
+        # 清除回「我的」：那一行的删除按钮也走这里，用户删完应该看见它消失
+        try:
+            out = _run_key_tool(uid, {"action": "clear", "key": "", "days": 0})
+        except (subprocess.TimeoutExpired, OSError):
+            out = {"ok": False, "error": "删除超时，再点一次"}
+        if not out.get("ok"):
+            return _redirect(handler, "/app/garmin-api?r=fail&msg="
+                             + urllib.parse.quote(
+                                 str(out.get("error") or "没删掉，再试一次")))
+        return _redirect(handler, "/app/me?msg="
+                         + urllib.parse.quote("已删除佳明 API 密钥"))
+    if not key:
+        return _redirect(handler, "/app/garmin-api?r=fail&msg="
+                         + urllib.parse.quote("先把 Key 粘进来"))
+    try:
+        days = int(s("days") or "90")
+    except ValueError:
+        days = 90
+    try:
+        out = _run_key_tool(uid, {"action": action, "key": key, "days": days})
+    except subprocess.TimeoutExpired:
+        return _redirect(handler, "/app/garmin-api?r=fail&msg="
+                         + urllib.parse.quote("佳明那边没响应，先只保存再试一次"))
+    if not out.get("ok"):
+        return _redirect(handler, "/app/garmin-api?r=fail&msg="
+                         + urllib.parse.quote(str(out.get("error") or "没保存成功")))
+    # 存好就排一次同步：以前这一步要用户自己再点「立即同步」，
+    # 而他刚填完只会回「我的」看一眼，看到「上次同步 —」又以为没生效。
+    enqueue(uid)
+    kind = "ok" if action == "test" else "saved"
+    msg = str(out.get("msg") or ("连上了" if kind == "ok" else ""))
+    url = "/app/garmin-api?r=" + kind
+    if msg:
+        url += "&msg=" + urllib.parse.quote(msg)
+    _redirect(handler, url)
+
+
+def _run_key_tool(uid: int, payload: dict) -> dict:
+    """把一次密钥操作交给子进程跑（它按 GARMIN_HOME 落盘），回最后一行 JSON。"""
+    env = os.environ.copy()
+    env["GARMIN_HOME"] = str(_home(uid))
+    env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
+    env["PYTHONUNBUFFERED"] = "1"
+    p = subprocess.run([sys.executable, str(APP_DIR / "web_key.py")],
+                       input=json.dumps(payload, ensure_ascii=False),
+                       env=env, cwd=str(APP_DIR),
+                       capture_output=True, text=True, timeout=60)
+    for line in reversed((p.stdout or "").strip().splitlines()):
+        try:
+            return json.loads(line)
+        except ValueError:
+            continue
+    err = (p.stderr or "").strip().splitlines()
+    return {"ok": False, "error": err[-1] if err else "密钥操作失败"}
+
+
 def _act_page(handler, me, qs: dict) -> None:
     """单次活动图。actcard 出的是独立整页（1080 宽），不能再套网页外壳。
 
@@ -1470,7 +1602,12 @@ def _connect_page(handler, me, qs: dict) -> None:
     c_creds = creds.get("coros")
     msg = (qs.get("msg") or [""])[0]
     note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
-    # 每个源各自说清楚状态：两个源互不影响，不再有「保存会覆盖」这种话
+    if not _has_key(uid):
+        # iPhone 用户既存不了密码也导不了登录态，先把这条路摆在最上面，
+        # 别让他先填一遍密码再被中转/验证码拦住。
+        note += ('<div class="webbanner">不想在这里存密码：用佳明官方 API 密钥，'
+                 '只读、长期有效、不用登录。'
+                 '<a href="/app/garmin-api">去配置</a></div>')
     existing = ""
     for _r, _label in ((g_creds, "佳明"), (c_creds, "高驰")):
         if _r:
@@ -1732,7 +1869,8 @@ def _auto_sync(uid: int) -> None:
 def _today_page(handler, me, qs: dict) -> None:
     uid = int(me["user_id"])
     msg = (qs.get("msg") or [""])[0]
-    if not _creds(uid) and not (_home(uid) / "data" / "session.json").is_file():
+    if (not _creds(uid) and not _has_key(uid)
+            and not (_home(uid) / "data" / "session.json").is_file()):
         return _redirect(handler, "/app/connect")
     _auto_sync(uid)
     html = _render(uid, "today", {})
@@ -2194,7 +2332,10 @@ def _run_job(job: dict) -> None:
     # 佳明现在只认「登录态」：服务器登录会被佳明的人机校验挡住，登录态由手机
     # App 回传或用户在连接页粘贴。没有账密但有登录态时，照样能同步。
     has_session = (_home(uid) / "data" / "session.json").exists()
-    if not cr and not has_session:
+    # 官方 API 密钥是第三条路，也是最省事的那条：只读、长期、不用密码。
+    # 它自己的调用在子进程里按 GARMIN_HOME 读盘，父进程只要知道「有没有」。
+    has_key = _has_key(uid)
+    if not cr and not has_session and not has_key:
         return _finish(int(job["id"]), False, "还没有连接数据源，需要先连接一次")
     if cr:
         try:
@@ -2235,6 +2376,11 @@ def _run_job(job: dict) -> None:
     if not msg:
         lines = (p.stderr or "").strip().splitlines()
         msg = lines[-1] if lines else "同步失败"
+    if out.get("need_key"):
+        # 密钥失效且会话也不行：让用户去换一张，别把人引到「重新登录」——
+        # 他手里有一张坏 key，换 key 比再登一次快，也不会以为密码丢了。
+        return _finish(int(job["id"]), False,
+                       "佳明 API 密钥失效了，去换一张")
     if out.get("need_mfa"):
         # 验证码只能本人完成。这里**故意不排中转**：让中转机去撞一次验证码
         # 只是多刷一次登录，反而更容易把账号挡在风控里。
@@ -2358,6 +2504,8 @@ def handle_get(handler) -> None:
         return _ai_settings_page(handler, me, qs)
     if path == "/app/amap":
         return _amap_page(handler, me, qs)
+    if path == "/app/garmin-api":
+        return _garmin_api_page(handler, me, qs)
     if path.startswith("/app/basemap/"):
         return _basemap(handler, me, path[len("/app/basemap/"):])
     if path == "/app/connect":
@@ -2397,6 +2545,8 @@ def handle_post(handler) -> None:
         return _ai_say_post(handler, form, me)
     if path == "/app/amap":
         return _amap_post(handler, form, me)
+    if path == "/app/garmin-api":
+        return _garmin_api_post(handler, form, me)
     if path == "/app/sports":
         return _sports_post(handler, form, me)
     if path == "/app/import":

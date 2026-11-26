@@ -47,6 +47,8 @@ def main() -> int:
         "error": str(r.get("error") or "")[:300],
         "need_login": bool(r.get("need_login") or r.get("need_mfa")),
         "need_mfa": bool(r.get("need_mfa")),
+        # 密钥过期和「会话过期」要分开：前者换一张 key 就好，不该弹登录。
+        "need_key": bool(r.get("need_key")),
         "new": int(r.get("new") or r.get("activities") or 0),
         "days": days,
         "seconds": round(time.time() - t0, 1),

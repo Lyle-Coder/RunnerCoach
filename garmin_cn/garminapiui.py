@@ -56,9 +56,17 @@ def _steps() -> str:
     return f'<div class="card"><div class="kvrows">{body}</div></div>'
 
 
-def render(qs: dict | None = None) -> str:
+def render(qs: dict | None = None, web: bool = False) -> str:
+    """`web=True` 时给网页版用：表单打到 `/app/garmin-api`，文案改成服务器口径。
+
+    同一个函数出两种外壳，是为了不让「App 里一套、网页里另一套」慢慢长歪——
+    上次两套前端并存就是这么返工的。差别只有三处：表单地址、密钥存在哪、
+    另一条通道怎么走。
+    """
     q = qs or {}
     one = lambda k: (q.get(k) or [""])[0]           # noqa: E731
+    form_act = "/app/garmin-api" if web else "/garmin-api"
+    tail_hint = "加密存在服务器" if web else "只存在本机"
 
     try:
         st = GA.state()
@@ -101,7 +109,7 @@ def render(qs: dict | None = None) -> str:
             "同步走这条通道，不再依赖两小时过期的网页会话。",
             f"密钥 ••••{_e(st.get('tail'))} · 上次同步 "
             f"{_e(st.get('last_sync') or '还没跑过')}",
-            ('<form method="post" action="/garmin-api" style="margin:0">'
+            ('<form method="post" action="' + form_act + '" style="margin:0">'
              '<button class="btn primary" name="action" value="sync">'
              '立即同步最近 7 天</button></form>'
              + ('<a class="btn" href="#key">换一张 key</a>' if warn else '')))
@@ -116,8 +124,7 @@ def render(qs: dict | None = None) -> str:
                  + ui.stat("上次同步", st.get("last_sync") or "—",
                            "还没同步过" if not st.get("last_sync")
                            else "可以随时手动跑")
-                 + ui.stat("密钥尾号", str(st.get("tail") or "—"),
-                           "只存在本机")
+                 + ui.stat("密钥尾号", str(st.get("tail") or "—"), tail_hint)
                  + '</div>')
 
     # ---- ③ 辅助区 ----
@@ -127,7 +134,8 @@ def render(qs: dict | None = None) -> str:
 
     form = (
         '<div class="ga-h" id="key">密钥</div>'
-        '<div class="card"><form class="ga-form" method="post" action="/garmin-api">'
+        '<div class="card"><form class="ga-form" method="post" action="'
+        + form_act + '">'
         '<label for="gk">API Key</label>'
         '<input id="gk" name="key" autocomplete="off" spellcheck="false" '
         'autocapitalize="off" placeholder="粘贴个人 API Key">'
@@ -158,16 +166,24 @@ def render(qs: dict | None = None) -> str:
         '佳明不在 API 里给</span></div>'
         '</div></div>')
 
+    legacy_note = ("写训练计划到手表、看课表日历都做不到（只读接口）。"
+                   if web else
+                   "写训练计划到手表、看课表日历都做不到（只读接口），还是要走浏览器登录。"
+                   "那条通道会周期性过期（令牌两小时），但它是唯一能写的。")
+    legacy_act = ('<a class="btn" href="/app/connect">用密码或登录态连接佳明</a>'
+                  if web else
+                  '<button class="btn" data-act="login:garmin">用浏览器登录佳明</button>')
     legacy = (
         '<div class="ga-h">另一条通道</div>'
         '<div class="card"><div class="note" style="margin:0">'
-        '写训练计划到手表、看课表日历都做不到（只读接口），还是要走浏览器登录。'
-        '那条通道会周期性过期（令牌两小时），但它是唯一能写的。</div>'
-        '<div class="pager"><button class="btn" data-act="login:garmin">'
-        '用浏览器登录佳明</button></div></div>')
+        + legacy_note + '</div>'
+        '<div class="pager">' + legacy_act + '</div></div>')
 
     body = flash + hero + stats + steps + form + diff + legacy
 
+    foot = ("密钥加密后保存在服务器上，只用来读你自己的佳明数据；可随时清除。"
+            if web else
+            "密钥只存在这台设备上，直接发给佳明；不经过 RunnerCoach 的服务器。")
     return ui.page(
         "数据源 · 佳明",
         "官方 API",
@@ -176,5 +192,5 @@ def render(qs: dict | None = None) -> str:
         ui.chip("只读", "ok") + ui.chip("不需要密码"),
         back=("返回我的", "/me"),
         css=CSS,
-        foot="密钥只存在这台设备上，直接发给佳明；不经过 RunnerCoach 的服务器。",
+        foot=foot,
     )

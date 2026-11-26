@@ -23,6 +23,9 @@ os.environ["GROUPS_DB"] = str(TMP / "groups.db")
 os.environ["RC_SHARE_DIR"] = str(TMP / "shares")
 os.environ["RC_CODEPACK_DIR"] = str(TMP / "codepack")
 os.environ["RC_UIPACK_DIR"] = str(TMP / "uipack")
+# 用户目录也放进临时目录：/app 的页面现在会读 `<home>/data/` 里的密钥与会话，
+# 用默认的 server/users 会读到本机真实账号的数据，测试结论就不可信了。
+os.environ["RC_WEB_USERS"] = str(TMP / "users")
 os.environ["SMS_PROVIDER"] = "dev"
 os.environ.pop("SMTP_HOST", None)
 
@@ -219,6 +222,60 @@ def main() -> int:
 
         st, _, _, hdrs = req("POST", "/app/amap", form={"act": "clear"})
         check("删底图 Key 303", st == 303, f"{st}")
+
+        print("\n3c2. 佳明官方 API 密钥（iPhone 的接入口）")
+        st, _, txt, _ = req("GET", "/app/garmin-api", cookie=ck_a)
+        check("密钥页 200", st == 200 and "官方 API" in txt, f"{st}")
+        check("表单打到 /app 这一侧",
+              'action="/app/garmin-api"' in txt and 'action="/garmin-api"' not in txt,
+              txt[:300])
+        check("写了密钥存在服务器", "加密后保存在服务器上" in txt, txt[-400:])
+        check("二级页有返回", '/app/me' in txt, "")
+
+        _KEY = "test-KEY-0123456789abcdef0123456789abcdef"
+        st, _, _, hdrs = req("POST", "/app/garmin-api",
+                             form={"action": "save", "key": _KEY, "days": "90"},
+                             cookie=ck_a)
+        check("保存密钥 303 到本页 r=saved",
+              st == 303 and "r=saved" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+        check("密钥没进 URL", _KEY not in (hdrs.get("Location") or ""), "")
+
+        _kf = sorted((TMP / "users").glob("*/data/garmin_api.json"))
+        check("密钥落到这个用户目录", len(_kf) >= 1, str(_kf))
+        _kraw = _kf[0].read_text(encoding="utf-8") if _kf else ""
+        check("密钥没明文落盘", _KEY not in _kraw and '"enc"' in _kraw, _kraw[:120])
+
+        st, _, txt, _ = req("GET", "/app/garmin-api", cookie=ck_a)
+        check("页面认到已连（尾号 + 剩余天数）",
+              "已连着佳明" in txt and "cdef" in txt and "还剩" in txt, txt[:400])
+        check("不回显完整密钥", _KEY not in txt, "")
+
+        # 只有密钥、没有账密也不能被赶去连接页——这正是 iPhone 用户的形态
+        st, _, txt, hdrs = req("GET", "/app", cookie=ck_a)
+        check("只配密钥也能进今日页",
+              st == 200 and 'class="webnav"' in txt and "webnav" in txt
+              and hdrs.get("Location") is None,
+              f"{st} {hdrs.get('Location')}")
+
+        st, _, txt, _ = req("GET", "/app/me", cookie=ck_a)
+        check("我的页列出官方 API", "佳明官方 API" in txt, txt[:400])
+
+        st, _, _, hdrs = req("POST", "/app/garmin-api", form={"action": "sync"},
+                             cookie=ck_a)
+        check("立即同步 303 回我的",
+              st == 303 and "/app/me" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+
+        st, _, _, hdrs = req("POST", "/app/garmin-api", form={"action": "clear"},
+                             cookie=ck_a)
+        check("清除密钥 303 回我的",
+              st == 303 and "/app/me" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+        check("清除后文件没了",
+              not (_kf[0].exists() if _kf else False), str(_kf))
+        st, _, txt, _ = req("GET", "/app/me", cookie=ck_a)
+        check("我的页回到「用 API 密钥」入口", "用 API 密钥" in txt, txt[:400])
 
         st, _, txt, _ = req("GET", "/app/static/html2canvas.min.js", cookie="")
         check("出图脚本可访问", st == 200, f"{st}")
