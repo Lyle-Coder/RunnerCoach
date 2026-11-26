@@ -1209,114 +1209,6 @@ def _ai(uid: int, action: str, payload: dict | None = None,
         return {"ok": False, "error": "模型服务返回了看不懂的内容"}
 
 
-def _bubble(m: dict) -> str:
-    role = str(m.get("role") or "")
-    who = "我" if role == "user" else "教练"
-    cls = "me" if role == "user" else "coach"
-    at = str(m.get("at") or "")
-    when = f'<span class="aiat">{H.escape(at[5:16])}</span>' if at else ""
-    text = H.escape(str(m.get("content") or "")).replace("\n", "<br>")
-    return (f'<div class="aibub {cls}"><div class="aiwho">{who}{when}</div>'
-            f'<div class="aitext">{text}</div></div>')
-
-
-def _ai_page(handler, me, qs: dict) -> None:
-    U = _U()
-    uid = int(me["user_id"])
-    msg = (qs.get("msg") or [""])[0]
-    st = _ai(uid, "status")
-    hist = _ai(uid, "chat_history", {"limit": 12})
-    msgs = hist.get("messages") or []
-
-    enabled = bool(st.get("ai_enabled") or st.get("configured"))
-    if st.get("configured"):
-        state = f'已连接 · {H.escape(str(st.get("model") or ""))}'
-        pill = U.chip(str(st.get("model") or "模型已配"))
-    elif st.get("ok"):
-        state = "还没配模型服务"
-        pill = U.chip("未配置")
-    else:
-        state = H.escape(str(st.get("error") or "读不到模型配置"))
-        pill = U.chip("不可用")
-
-    note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
-    if not st.get("configured"):
-        note += ('<div class="webbanner warn">教练要先连一个模型服务：'
-                 '<a href="/app/ai/settings">去配置</a>。自己的 Key 只存在你这台'
-                 '服务器的账号目录里。</div>')
-
-    if msgs:
-        chat = "".join(_bubble(m) for m in msgs
-                       if str(m.get("role") or "") in ("user", "assistant"))
-    else:
-        chat = ('<p class="note" style="margin:0">还没有聊过。可以问「这周该练什么」'
-                '「今天还能加量吗」「体重这段时间在怎么走」。</p>')
-
-    send = ('<form class="webform" id="aiform" method="post" action="/app/ai/chat">'
-            '<textarea name="text" id="aitext" placeholder="问教练一句…" '
-            'maxlength="500" required></textarea>'
-            '<div class="webrow"><button class="btn primary" type="submit" '
-            'id="aibtn">发送</button></div>'
-            '<div class="webk" id="aihint">回答要十几秒，等的时候别关页面。</div>'
-            '</form>')
-
-    # 有 JS 时走 fetch：不整页刷新，回答直接贴上来；没有 JS 就退回表单提交。
-    script = """<script>
-(function(){
-  var f=document.getElementById('aiform'); if(!f||!window.fetch) return;
-  var t=document.getElementById('aitext'), b=document.getElementById('aibtn');
-  var h=document.getElementById('aihint');
-  f.addEventListener('submit',function(e){
-    e.preventDefault();
-    var q=(t.value||'').trim(); if(!q||b.disabled) return;
-    b.disabled=true; b.textContent='正在想…'; h.textContent='模型正在读你的数据。';
-    var box=document.getElementById('aichat');
-    var mine=document.createElement('div');
-    mine.className='aibub me';
-    mine.innerHTML='<div class="aiwho">我</div><div class="aitext"></div>';
-    mine.querySelector('.aitext').textContent=q;
-    box.appendChild(mine);
-    t.value='';
-    var body=new URLSearchParams(); body.set('text',q);
-    fetch('/app/ai/say',{method:'POST',credentials:'same-origin',
-      headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
-      .then(function(r){return r.json();})
-      .then(function(d){
-        if(!d.ok){
-          h.textContent=d.error||'没答上来';
-          b.disabled=false; b.textContent='再试一次'; return;
-        }
-        var bub=document.createElement('div');
-        bub.className='aibub coach';
-        bub.innerHTML='<div class="aiwho">教练</div><div class="aitext"></div>';
-        bub.querySelector('.aitext').textContent=d.reply||'';
-        box.appendChild(bub);
-        bub.scrollIntoView({block:'end',behavior:'smooth'});
-        b.disabled=false; b.textContent='发送';
-        h.textContent=d.model?('答案来自 '+d.model):'';
-      })
-      .catch(function(){ h.textContent='网络断了，这句话没发出去'; 
-        b.disabled=false; b.textContent='再试一次'; });
-  });
-})();
-</script>"""
-
-    body = (note
-            + U.sec("模型服务", '<div class="card">'
-                    '<div class="kvline"><span>状态</span>'
-                    f'<b class="kvgrow">{state}</b></div>'
-                    '<div class="pager"><a class="btn" href="/app/ai/settings">'
-                    '模型设置</a></div></div>')
-            + U.sec("对话", '<div class="card" id="aichat">' + chat + '</div>'
-                    + '<div class="card">' + send + script + '</div>')
-            + '<p class="webk">对话存在你这台服务器上，换设备登录也接得上。'
-              '发出去的内容只送到你配的那个模型服务。</p>')
-    html = U.page("APP · 教练", "教练", "基于你自己的训练数据回答", body,
-                  pill or U.chip("网页版"),
-                  foot="健康数据只在你配的模型服务里过一次，不落地到别处。")
-    _send_html(handler, _shell(html, "/app/ai"))
-
-
 def _ai_state_text(cfg: dict) -> str:
     """开关那一栏的人话。没配 Key 时说「已开启」会让人以为能用。"""
     if not cfg.get("configured"):
@@ -2168,6 +2060,24 @@ def _connect_page(handler, me, qs: dict) -> None:
                   back=("返回我的", "/app/me"),
                   foot="账密只用于同步，不用于其他用途；删除后立即失效。")
     _send_html(handler, _shell(html, "/app/me"))
+
+
+def _ai_action_post(handler, me, act: str) -> None:
+    """`POST /ai/<act>`：教练页的动作（status / chat / weight / test / config…）。
+
+    走的是 App 同一条 `native.ai_action`，所以页面 JS 一行都不用改。
+    """
+    try:
+        body = handler._read_body()
+    except Exception as e:            # noqa: BLE001 - Gate(400/413) 也走这里
+        return _json(handler, {"ok": False, "error": str(e)}, 400)
+    if not isinstance(body, dict):
+        body = {}
+    uid = int(me["user_id"])
+    # 真正的分派在 `aiapi.dispatch`（`web_ai.py` 子进程），和 App 的 /ai/<act>
+    # 完全同一条；不要走 native.ai_action——那是「今日建议/训练解读」的窄接口。
+    out = _ai(uid, act, body, timeout=90)
+    return _json(handler, out, 200 if out.get("ok") else 400)
 
 
 def _push_sub_post(handler, me, form: dict, act: str) -> None:
@@ -3529,7 +3439,11 @@ def handle_get(handler) -> None:
     if path == "/app/act":
         return _act_page(handler, me, qs)
     if path == "/app/ai":
-        return _ai_page(handler, me, qs)
+        # 和 App 同一页（`aiui`）：今日建议 / 体重 / 对话 / 备赛 / 力量 五个 tab。
+        # 页面里的 fetch 打 `/api/v1/ai*` 与 `/ai/<action>`，网页版都由
+        # `server/api` 与下面 `handle_post` 转发到同一个 `native`。
+        return _send_html(handler, _shell(_render(int(me["user_id"]), "ai-page", qs),
+                                          "/app/ai"))
     if path == "/app/ai/settings":
         return _ai_settings_page(handler, me, qs)
     if path == "/app/amap":
@@ -3577,6 +3491,10 @@ def handle_post(handler) -> None:
         return _plan_push_post(handler, me)
     if path in ("/app/push/subscribe", "/app/push/unsubscribe", "/app/push/test"):
         return _push_sub_post(handler, me, form, path.rsplit("/", 1)[-1])
+    if path.startswith("/ai/"):
+        # 教练页（`aiui`）的写动作入口，和 App 的 `/ai/<action>` 同一套名字：
+        # 页面代码两边共用，所以这里只做「子进程转发 + JSON 回包」。
+        return _ai_action_post(handler, me, path.rsplit("/", 1)[-1])
     if path.startswith("/app/plan/"):
         # save / generate / confirm / discard / clear / rules / refresh
         return _plan_op_post(handler, me, path.rsplit("/", 1)[-1], form)

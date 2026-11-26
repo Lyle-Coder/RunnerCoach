@@ -26,7 +26,7 @@ def main() -> int:
         payload = {}
 
     if kind not in ("today", "sync_pull", "sync_push", "share_meta",
-                    "plan_check", "sports_get", "sports_save"):
+                    "plan_check", "sports_get", "sports_save", "native"):
         print(f"unknown view: {kind}", file=sys.stderr)
         return 2
 
@@ -98,6 +98,25 @@ def main() -> int:
                 s2.conn.close()
             except Exception:      # noqa: BLE001
                 pass
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    if kind == "native":
+        # 通用转发：{fn, kwargs} → garmin_cn.native 里同名函数。
+        # 这样「App 上的 /api/v1/ai*」可以 1:1 映射到网页版，不用每加一个
+        # 接口就改一遍 if 链（原来那种写法漏一个就是 404）。
+        from garmin_cn import native as N
+
+        fn = getattr(N, str(payload.get("fn") or ""), None)
+        if not callable(fn):
+            out = {"ok": False, "error": "没有这个接口"}
+        else:
+            try:
+                out = fn(**(payload.get("kwargs") or {}))
+            except TypeError as e:
+                out = {"ok": False, "error": f"参数不对：{e}"}
+            except Exception as e:      # noqa: BLE001 - 模型/网络都可能炸
+                out = {"ok": False, "error": f"{type(e).__name__}: {e}"}
         sys.stdout.write(json.dumps(out, ensure_ascii=False))
         return 0
 

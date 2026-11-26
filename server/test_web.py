@@ -287,7 +287,19 @@ def main() -> int:
         print("\n3c. 教练页 / 模型服务 / 底图")
         st, _, txt, _ = req("GET", "/app/ai", cookie=ck_a)
         check("教练页 200", st == 200 and "教练" in txt, f"{st}")
-        check("没配模型时给出去处", "/app/ai/settings" in txt, txt[:300])
+        # 教练页现在和 App 是同一份（aiui.render）：五个 tab + 齿轮设置入口。
+        # 以前这里是另写的一页聊天界面，两边长得完全不一样。
+        for _tab in ("今日", "体重", "对话", "备赛", "力量"):
+            check(f"教练页有「{_tab}」tab", _tab in txt, txt[:200])
+        check("教练页有设置齿轮（不再只有网页那一个配置页）",
+              'id="gear"' in txt, txt[:200])
+        st, js, _, _ = req("GET", "/api/v1/ai", cookie=ck_a)
+        check("教练页首屏接口可用（不再回 501「只在那台手机上」）",
+              st == 200 and js.get("ok") is not False and "error" not in js,
+              f"{st} {str(js)[:120]}")
+        st, js, _, _ = req("POST", "/ai/status_nope", {"x": 1}, cookie=ck_a)
+        check("未知的教练动作回 400 而不是 500",
+              st in (400, 404) and not js.get("ok"), f"{st} {str(js)[:120]}")
 
         st, _, txt, _ = req("GET", "/app/ai/settings", cookie=ck_a)
         check("模型设置页 200", st == 200 and "API Key" in txt, f"{st}")

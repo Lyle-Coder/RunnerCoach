@@ -36,6 +36,14 @@ def main() -> int:
         html = history.view_page(qs)
     elif kind == "plan":
         html = ui.plan_page(qs)
+    elif kind == "ai-page":
+        # 教练页：**和 App 同一份**（`aiui.render`），页面自己用 fetch 打
+        # `/api/v1/ai*` 与 `/ai/<action>`；那两套路径在网页版都由
+        # `server/api`、`webapp` 转发到同一个 `native`。以前网页版是另写一页
+        # 聊天界面，于是「教练」tab 两边完全不同。
+        from garmin_cn import aiui
+
+        html = aiui.render()
     elif kind in ("plan-edit", "plan-draft"):
         # 编辑 / 草稿页在 App 里是「仅回环 + 页面令牌」的写操作页；网页版靠
         # 会话鉴权（`webapp._me`），所以令牌传空串——两边的写动作走同一个

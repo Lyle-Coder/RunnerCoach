@@ -9139,6 +9139,23 @@ def run() -> int:
     assert 'url("/fonts/\'' in _wa4 or "url(\"/fonts/" in _wa4, \
         "网页版没把衬线字体改写到 /v1/content/"
 
+    # ---- 教练页两边同一份 ----------------------------------------------
+    # 以前网页版是另写的一页聊天界面，App 是 `aiui`（今日/体重/对话/备赛/力量），
+    # 同一个 tab 两边长得完全不一样；接口层还回 501「新版教练页只在那台手机上」。
+    _wapp5 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    _wr5 = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
+    _api5 = (ROOT / "server/api/__init__.py").read_text(encoding="utf-8")
+    assert '"ai-page"' in _wr5 and "aiui" in _wr5, \
+        "网页版教练页没走 App 那一份 aiui.render"
+    assert "新版教练页只在那台手机上" not in _api5, \
+        "接口层又把这个 tab 钉回 App 了（/api/v1/ai 回 501）"
+    assert "_ai_get(" in _api5, "网页版没有转发 /api/v1/ai* "
+    assert 'path.startswith("/ai/")' in _wapp5, "网页版没接 /ai/<action>（教练页按钮会 404）"
+    _ap5 = _wapp5.split("def _ai_action_post")[1][:900]
+    assert '"fn": "ai_action"' not in _ap5, \
+        "教练页写操作走成了 native.ai_action（窄接口），应该是 aiapi.dispatch"
+    assert "_ai(uid, act" in _ap5, "教练页写操作没走 aiapi.dispatch"
+
     # ---- 网页版只许有一套外壳 ------------------------------------------
     # 小组页以前是第二套壳（manage.CSS + 自己的 body/nav），从「今日」点进
     # 「小组」像换了个 App。现在统一走 ui.page + webapp._shell：谁再塞一套

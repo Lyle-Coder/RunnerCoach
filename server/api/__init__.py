@@ -276,11 +276,9 @@ def handle(handler) -> None:
                                "hint": "在 App 里打开「教练 → 力量」"}, 501)
 
     if path.startswith("/api/v1/ai"):
-        # 云端用户用的是旧版 /app/ai（带平台额度、短信登录那套）。新版教练页只在
-        # App 里——这里说清楚，而不是回一个空建议让人以为模型坏了。
-        return _json(handler, {"ok": False, "native": True,
-                               "error": "新版教练页只在那台手机上",
-                               "hint": "/app/ai"}, 501)
+        # 教练页现在两边共用 `aiui.py`，接口也按 App 那一组路径转发到 `native`。
+        # 这里以前回 501「只在那台手机上」，等于把这个 tab 钉死在 App 里。
+        return _ai_get(handler, uid, path, qs)
 
     if path.startswith("/api/v1/training"):
         # 高驰课表导入要用本机存的高驰凭据往用户账号里写课程，云端没有这份凭据。
@@ -316,6 +314,28 @@ def handle(handler) -> None:
         except RuntimeError as e:
             return _json(handler, {"ok": False, "error": str(e)}, 503)
 
+    return _json(handler, {"ok": False, "error": "not_found"}, 404)
+
+
+def _ai_get(handler, uid: int, path: str, qs: dict) -> None:
+    """`/api/v1/ai*` 的只读部分。模型调用要等十几秒，超时给足。"""
+    tail = path[len("/api/v1/ai"):].strip("/")
+    try:
+        if tail == "":
+            return _json(handler, call(uid, "native", {"fn": "ai_home"}))
+        if tail == "weight":
+            days = int(qs.get("days") or 60)
+            return _json(handler, call(uid, "native",
+                                      {"fn": "ai_weight_local", "kwargs": {"days": days}}))
+        if tail == "config":
+            return _json(handler, call(uid, "native", {"fn": "ai_config"}))
+        if tail == "chat":
+            return _json(handler, call(uid, "native", {
+                "fn": "ai_chat_history",
+                "kwargs": {"offset": int(qs.get("offset") or 0),
+                           "limit": int(qs.get("limit") or 80)}}))
+    except RuntimeError as e:
+        return _json(handler, {"ok": False, "error": str(e)}, 503)
     return _json(handler, {"ok": False, "error": "not_found"}, 404)
 
 
@@ -381,6 +401,22 @@ def handle_post(handler) -> None:
                              body.get("items") or [],
                              rest=bool(body.get("rest")),
                              note=str(body.get("note") or ""))
+        except RuntimeError as e:
+            return _json(handler, {"ok": False, "error": str(e)}, 503)
+        return _json(handler, out, 200 if out.get("ok") else 400)
+
+    # 教练页的写操作：和 App 的 `/api/v1/ai/{meal,quick,chat,chat_clear}`
+    # 同一组路径、同一个 native 函数，页面代码两边共用一份（`garmin_cn/aiui.py`）。
+    if path.startswith("/api/v1/ai/"):
+        act = path[len("/api/v1/ai/"):].strip("/")
+        fn = {"meal": "ai_meal_add", "quick": "ai_quick_edit",
+              "chat": "ai_chat", "chat_clear": "ai_chat_clear"}.get(act)
+        if not fn:
+            return _json(handler, {"ok": False, "error": "not_found"}, 404)
+        kw = body if act in ("meal", "quick") else {"text": str(body.get("text") or "")}
+        try:
+            # 估热量/对话会等模型，和 App 一样给 75 秒
+            out = call(uid, "native", {"fn": fn, "kwargs": kw}, timeout=75)
         except RuntimeError as e:
             return _json(handler, {"ok": False, "error": str(e)}, 503)
         return _json(handler, out, 200 if out.get("ok") else 400)
