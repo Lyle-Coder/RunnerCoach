@@ -296,6 +296,72 @@ def probe() -> dict:
     return out
 
 
+def health(date: str | None = None) -> dict:
+    """逐端点体检：这条 key 到底能拿到哪几样。
+
+    为什么要它：官方 API 和网页会话的字段覆盖面**不一样**。同步只会说
+    「成功/新增几条」，拿不到睡眠、HRV 时一声不响，界面上就是几个空格；
+    不给出一条能看的清单，只能靠猜（这次「首页三格没了」就是这么绕了很久）。
+
+    只读：换一次 token、打四次接口，不写业务表。
+    """
+    d = date or dt.date.today().isoformat()
+    out: dict = {"ok": True, "date": d, "sources": [], "fields": {}}
+    try:
+        c = ApiClient()
+    except Exception as e:      # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+    from . import sync as SY
+
+    row: dict = {}
+    probes = (
+        ("日汇总", lambda: c.daily_summary(d),
+         lambda raw: SY.parse_daily(raw, d)),
+        ("睡眠", lambda: c.sleep(d), SY.parse_sleep),
+        ("HRV", lambda: c.hrv(d), SY.parse_hrv),
+        ("身体电量", lambda: c.body_battery_day(d), SY.parse_bb),
+    )
+    for label, fetch, parse in probes:
+        try:
+            raw = fetch()
+        except Exception as e:      # noqa: BLE001 - 401/404/超时都算一种结果
+            out["sources"].append({"label": label, "state": "error",
+                                   "detail": f"{type(e).__name__}"})
+            continue
+        if not raw:
+            out["sources"].append({"label": label, "state": "empty",
+                                   "detail": "接口没有返回数据"})
+            continue
+        try:
+            got = parse(raw) or {}
+        except Exception as e:      # noqa: BLE001 - 返回体形状不对
+            out["sources"].append({"label": label, "state": "parse",
+                                   "detail": f"{type(e).__name__}"})
+            continue
+        row.update({k: v for k, v in got.items() if v is not None})
+        n = len([1 for v in got.values() if v is not None])
+        out["sources"].append({"label": label, "state": "ok",
+                               "detail": f"{n} 个字段"})
+    for k, label in (("sleep_total_min", "睡眠时长"), ("hrv_night", "HRV"),
+                     ("resting_hr", "静息心率"), ("bb_high", "电量最高"),
+                     ("bb_now", "电量当前"), ("steps", "步数")):
+        out["fields"][label] = row.get(k) is not None
+    return out
+
+
+def health_text(h: dict) -> str:
+    """把体检结果压成一句话（页面 303 回来时放在 msg 里）。"""
+    if not h.get("ok"):
+        return str(h.get("error") or "体检没跑起来")[:120]
+    marks = {"ok": "有", "empty": "空", "error": "错", "parse": "读不懂"}
+    parts = [f"{x['label']} {marks.get(str(x.get('state')), '?')}"
+             for x in (h.get("sources") or [])]
+    miss = [k for k, v in (h.get("fields") or {}).items() if not v]
+    tail = ("；缺 " + "、".join(miss)) if miss else "；六项字段齐全"
+    return "、".join(parts) + tail
+
+
 # ---------------------------------------------------------------- 当客户端用
 class ApiAuthError(RuntimeError):
     """key 或 token 被佳明拒绝（401/403）。和「网络不通」区分开。"""

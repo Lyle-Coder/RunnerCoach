@@ -1883,11 +1883,20 @@ def _home_html(m: dict) -> str:
         _nut_line = ('<div class="rc-nutline">' + "".join(
             f'<span>{lab} {esc(v)}<i>/{esc(t)}{u}</i></span>'
             for lab, v, t, u in m["nutrition"]["rows"]) + '</div>')
+    # 三格空着时明说「没同步到」并给出补数入口：以前就是几道「—」，
+    # 用户只会以为坏了，也不知道该点哪里。只在前三格（睡眠/HRV/静息心率）里判，
+    # 体重是另一条链（秤），不该混进这句话。
+    _miss = [lab.split(" · ")[0] for (lab, val, _u, _s) in b["cells"][:3]
+             if val is None]
+    _miss_line = ("" if not _miss else
+                  '<div class="rc-nutline"><a href="/garmin-api">'
+                  + "、".join(_miss)
+                  + " 今天还没同步到 · 去「佳明」体检 / 补最近 7 天</a></div>")
     body_html = (f'<section class="rc-panel rc-body-panel">'
                  f'<div class="rc-panel-hd"><span class="rc-eyebrow">身体数据</span>'
                  f'<span class="rc-win">近 14 天趋势</span></div>'
                  f'<div class="rc-body">{"".join(cells)}</div>'
-                 f'{_nut_line}</section>')
+                 f'{_nut_line}{_miss_line}</section>')
 
     # ---- 计划一条 --------------------------------------------------------
     p = m["plan"]

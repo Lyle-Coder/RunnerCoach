@@ -8874,6 +8874,17 @@ def run() -> int:
     _ga2 = (ROOT / "garmin_cn/garmin_api.py").read_text(encoding="utf-8")
     assert "supports_plan = False" in _ga2, \
         "API 通道没声明「不提供课表」，plan.json 会被写成不可用"
+    # 数据不全时要有可点的排查路径：体检（逐端点）+ 补数（强制重拉 7 天），
+    # 以及首页三格为空时的一句话。否则用户只能看到几个「—」。
+    assert "def health(" in _ga2 and "def health_text(" in _ga2, \
+        "佳明 API 没有体检入口（数据缺了只能猜）"
+    _srv2 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert 'act == "health"' in _srv2 and 'act == "repair"' in _srv2, \
+        "App 页没接体检/补数两个动作"
+    _ga_ui = (ROOT / "garmin_cn/garminapiui.py").read_text(encoding="utf-8")
+    assert "体检一次" in _ga_ui and "补最近 7 天" in _ga_ui, "佳明页没有体检/补数按钮"
+    assert "还没同步到" in (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8"), \
+        "首页缺数据时不吭声，用户只能看到几个「—」"
     assert "Bearer " in _ga2 and "personal-api-key/token" in _ga2, \
         "令牌交换没接上"
     # 只配 key 的机器不能弹登录框：2026-11-26 线上反馈「明明配了 key，

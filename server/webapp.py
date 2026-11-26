@@ -1234,6 +1234,17 @@ def _garmin_api_post(handler, form: dict, me) -> None:
     if action not in ("save", "test", "clear"):
         action = "save"
     key = s("key")
+    if action in ("health", "repair"):
+        # 体检 / 补数：都走 `web_key.py` 子进程（要 GARMIN_HOME 才能读这个用户的 key）
+        try:
+            out = _run_key_tool(uid, {"action": action, "key": "", "days": 0})
+        except (subprocess.TimeoutExpired, OSError):
+            out = {"ok": False, "msg": "佳明那边没响应，稍后再试"}
+        url = "/app/garmin-api?r=" + ("ok" if out.get("ok") else "fail")
+        msg = str(out.get("msg") or out.get("error") or "")
+        if msg:
+            url += "&msg=" + urllib.parse.quote(msg)
+        return _redirect(handler, url)
     if action == "clear":
         # 清除回「我的」：那一行的删除按钮也走这里，用户删完应该看见它消失
         try:

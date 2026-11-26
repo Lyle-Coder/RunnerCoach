@@ -37,7 +37,22 @@ def main() -> int:
     try:
         from garmin_cn import garmin_api as GA
 
-        if act == "clear":
+        if act == "health":
+            txt = GA.health_text(GA.health())
+            out = {"ok": not any(k in txt for k in ("空", "错", "缺", "读不懂")),
+                   "msg": txt}
+        elif act == "repair":
+            from garmin_cn import appapi as A
+
+            r = A.sync(days=7, force=True)
+            note = "已重拉最近 7 天" if r.get("ok") else (
+                "重拉失败：" + str(r.get("error") or "")[:80])
+            try:
+                note += "；" + GA.health_text(GA.health())
+            except Exception:      # noqa: BLE001
+                pass
+            out = {"ok": bool(r.get("ok")), "msg": note[:200]}
+        elif act == "clear":
             GA.clear()
             out = {"ok": True, "msg": "已清除密钥"}
         else:

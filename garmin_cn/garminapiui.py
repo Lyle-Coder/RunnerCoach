@@ -173,13 +173,27 @@ def render(qs: dict | None = None, web: bool = False) -> str:
     legacy_act = ('<a class="btn" href="/app/connect">用密码或登录态连接佳明</a>'
                   if web else
                   '<button class="btn" data-act="login:garmin">用浏览器登录佳明</button>')
+    # 数据不全时自己先查一遍：同步只会说「成功」，拿不到睡眠/HRV 时一声不响，
+    # 界面上就是几个空格。这两个按钮把「哪一步没拿到」和「能不能补回来」变成
+    # 一次点击，不用来回猜。
+    tools = (
+        '<div class="ga-h">数据不全？</div>'
+        '<div class="card"><form class="ga-form" method="post" action="'
+        + form_act + '">'
+        '<div class="note" style="margin:0 0 4px">体检会逐个问佳明：日汇总 / 睡眠 / '
+        'HRV / 电量各自有没有返回、能解析出哪些字段。只读，不改数据。</div>'
+        '<div class="pager">'
+        '<button class="btn" name="action" value="health">体检一次</button>'
+        '<button class="btn" name="action" value="repair">补最近 7 天</button>'
+        '</div></form></div>')
+
     legacy = (
         '<div class="ga-h">另一条通道</div>'
         '<div class="card"><div class="note" style="margin:0">'
         + legacy_note + '</div>'
         '<div class="pager">' + legacy_act + '</div></div>')
 
-    body = flash + hero + stats + steps + form + diff + legacy
+    body = flash + hero + stats + steps + form + tools + diff + legacy
 
     foot = ("密钥加密后保存在服务器上，只用来读你自己的佳明数据；可随时清除。"
             if web else

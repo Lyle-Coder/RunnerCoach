@@ -2438,6 +2438,36 @@ class _Handler(SimpleHTTPRequestHandler):
             msg = (f"拉了 {got.get('days')} 天、{got.get('activities')} 条活动"
                    f"（{got.get('requests')} 次请求）")
             return self._see_other("/garmin-api?r=ok&msg=" + quote(msg))
+        if act == "health":
+            # 逐端点体检：只读，问清日汇总/睡眠/HRV/电量各有没有、解析出什么。
+            # 同步只会说「成功」，拿不到时一声不响，这条是给用户（也给我）看的。
+            try:
+                txt = GA.health_text(GA.health())
+            except Exception as e:      # noqa: BLE001
+                txt = f"体检失败：{type(e).__name__}: {e}"[:160]
+            bad = any(k in txt for k in ("空", "错", "缺", "读不懂"))
+            return self._see_other(
+                ("/garmin-api?r=fail&msg=" if bad else "/garmin-api?r=ok&msg=")
+                + quote(txt))
+        if act == "repair":
+            # 补数：强制重拉最近 7 天（API 优先，缺的字段用会话补），
+            # 完事再体检一次，把「补齐没有」如实说出来。
+            from . import appapi as A
+
+            try:
+                rr = A.sync(days=7, force=True)
+            except Exception as e:      # noqa: BLE001
+                rr = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            ok = bool(rr.get("ok"))
+            note = "已重拉最近 7 天" if ok else (
+                "重拉失败：" + str(rr.get("error") or "")[:80])
+            try:
+                note += "；" + GA.health_text(GA.health())
+            except Exception:      # noqa: BLE001 - 体检失败不影响「已重拉」这句
+                pass
+            return self._see_other(
+                ("/garmin-api?r=ok&msg=" if ok else "/garmin-api?r=fail&msg=")
+                + quote(note[:200]))
         if act == "clear":
             GA.clear()
             return self._see_other("/garmin-api?r=saved")
