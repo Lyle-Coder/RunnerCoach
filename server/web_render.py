@@ -37,6 +37,11 @@ def main() -> int:
     elif kind == "plan":
         # web=True：快照过期时把「刷新计划」渲染成表单（网页没有原生桥）
         html = ui.plan_page(qs, web=True)
+    elif kind == "posture":
+        # 力量（体态评估）：和 App 同一份（postureui.render）。
+        from garmin_cn import postureui
+
+        html = postureui.render(web=True)
     elif kind == "me-web":
         # 「我的」页：和 App 同一份 `ui.me_page(web=True)`。网页做不了的那些
         # 本机动作（导出长图、导入文件、日历、账号卡片）不出现，能落地的改成

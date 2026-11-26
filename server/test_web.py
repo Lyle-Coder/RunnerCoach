@@ -319,6 +319,19 @@ def main() -> int:
               "location.href = '/app/event'" in atxt
               and "location.href = '/app/posture'" in atxt, atxt[:200])
 
+        # 两个跳转目标必须真的存在，否则点了就是「页面不存在」
+        st, _, etxt, _ = req("GET", "/app/event", cookie=ck_a)
+        check("备赛页存在", st == 200 and "赛事" in etxt, f"{st}")
+        st, _, ptxt, _ = req("GET", "/app/posture", cookie=ck_a)
+        check("力量页存在", st == 200 and "体态评估" in ptxt, f"{st}")
+        check("力量页的照片上传指向 /app（不是 App 的 /__posture）",
+              "/app/posture/assess" in ptxt and "__posture" not in ptxt, "")
+        check("力量页说的是「先传到服务器」而不是「不经过服务器」",
+              "先传到你自己的这台服务器" in ptxt
+              and "不经过 RunnerCoach" not in ptxt, "")
+        st, _, _, _ = req("POST", "/app/posture/assess?move=x", None, cookie=ck_a)
+        check("力量页没带照片时回 400 而不是 500", st == 400, f"{st}")
+
         st, _, txt, _ = req("GET", "/app/ai/settings", cookie=ck_a)
         check("模型设置页 200", st == 200 and "API Key" in txt, f"{st}")
         check("模型设置不回显 key", "api_key_hint" not in txt, "")

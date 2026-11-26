@@ -507,7 +507,7 @@ def summary_html(results: list[dict]) -> str:
     return out or '<p class="note">这些照片里没发现需要专项补的代偿。</p>'
 
 
-def render() -> str:
+def render(web: bool = False) -> str:
     from . import native as N
     from . import ui
 
@@ -552,13 +552,19 @@ def render() -> str:
 
     chips = ("".join([_chip(f"已评 {judged}/{total}"),
                       _chip((home or {}).get("model") or "模型未设置"),
-                      _chip("照片不存本机")]) if home else _chip("本机记录"))
+                      _chip("照片不保存" if web else "照片不存本机")])
+             if home else _chip("服务器记录" if web else "本机记录"))
     js = JS.replace("__TAB__", tab) if home else ""
     return ui.page("教练 · 体态评估", "体态评估",
                    "拍一张照片，看一个动作的代偿。照片只用于这次判读。",
                    body + js, chips,
                    # 这句必须改：默认文案说「不上传任何第三方」，但判读要把照片
                    # 发给用户自己配的模型服务商。页面不能骗人。
-                   foot="照片会发给你自己配置的模型服务商做判读（不经过 RunnerCoach "
-                        "的服务器）。照片不会保存在本机，评估结果可在历史记录中查看。",
-                   back=("AI 教练", "/ai"), css=CSS)
+                   # 网页版多一跳：照片先传到你自己的服务器，再从那里发出去
+                   # ——照抄 App 那句「不经过服务器」就是假话。
+                   foot=("照片会先传到你自己的这台服务器，再发给你配置的模型服务商做"
+                         "判读；两边都不保存原图，只留评估结果。"
+                         if web else
+                         "照片会发给你自己配置的模型服务商做判读（不经过 RunnerCoach "
+                         "的服务器）。照片不会保存在本机，评估结果可在历史记录中查看。"),
+                   back=("AI 教练", "/app/ai" if web else "/ai"), css=CSS)

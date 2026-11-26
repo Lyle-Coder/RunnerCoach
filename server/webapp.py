@@ -27,6 +27,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import uuid
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
@@ -545,6 +546,9 @@ def _webify(html: str) -> str:
         # location.href 跳过去。网页版的地址在 /app 下，不改写就是 404。
         ("location.href = '/event'", "location.href = '/app/event'"),
         ("location.href = '/posture'", "location.href = '/app/posture'"),
+        ("fetch('/__posture/assess", "fetch('/app/posture/assess"),
+        ("fetch('/__posture/clear'", "fetch('/app/posture/clear'"),
+        ("location.href = '/posture#mv-'", "location.href = '/app/posture#mv-'"),
         ('href="/"', 'href="/app"'),
     )
     for a, b in links:
@@ -2040,6 +2044,59 @@ def _connect_page(handler, me, qs: dict) -> None:
     _send_html(handler, _shell(html, "/app/me"))
 
 
+def _posture_post(handler, me, act: str, query: str) -> None:
+    """力量页的两个写动作：判读一张照片 / 清空记录。
+
+    照片只在内存里过一遍：这儿落到临时文件（子进程要读），子进程读完立刻删。
+    不写进用户目录——姿态照片比附件敏感，没有留在服务器上的理由。
+    """
+    uid = int(me["user_id"])
+    if act == "clear":
+        try:
+            handler._read_body()          # 读掉 body，保持连接干净
+        except Exception:                 # noqa: BLE001
+            pass
+        out = _api_call(uid, "posture_clear", {}, timeout=30)
+        return _json(handler, out, 200 if out.get("ok") else 400)
+    if act != "assess":
+        return _json(handler, {"ok": False, "error": "not_found"}, 404)
+    try:
+        n = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        n = 0
+    if not 0 < n <= 12 * 1024 * 1024:
+        return _json(handler, {"ok": False, "error": "没收到照片，或超过 12 MB"}, 400)
+    raw = handler.rfile.read(n)
+    q = urllib.parse.parse_qs(query or "")
+    move = str((q.get("move") or [""])[0])
+    mime = (handler.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+    if not mime.startswith("image/"):
+        mime = "image/jpeg"
+    tmpdir = _home(uid) / "tmp"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    fp = tmpdir / ("posture-%s.img" % uuid.uuid4().hex)
+    try:
+        fp.write_bytes(raw)
+        out = _api_call(uid, "posture_assess",
+                        {"path": str(fp), "move": move, "mime": mime}, timeout=90)
+    finally:
+        try:
+            fp.unlink()
+        except OSError:
+            pass
+    return _json(handler, out, 200 if out.get("ok") else 502)
+
+
+def _api_call(uid: int, kind: str, payload: dict, timeout: int = 60) -> dict:
+    """跑一次 api_worker 子进程，回 dict（失败也回 dict，不抛）。"""
+    from api import call as _call          # noqa: PLC0415 - 避免循环导入
+
+    try:
+        return _call(uid, kind, payload, timeout=timeout)
+    except Exception as e:                  # noqa: BLE001 - 超时/子进程崩
+        return {"ok": False, "error": str(e)[:120]}
+
+
 def _ai_action_post(handler, me, act: str) -> None:
     """`POST /ai/<act>`：教练页的动作（status / chat / weight / test / config…）。
 
@@ -3413,6 +3470,10 @@ def handle_get(handler) -> None:
         kind = "plan-draft" if path.endswith("/draft") else "plan-edit"
         return _send_html(handler, _shell(_render(int(me["user_id"]), kind, qs),
                                           "/app", _banner(int(me["user_id"]))))
+    if path == "/app/posture":
+        # 力量（体态评估）：和 App 同一份页面（postureui.render）。
+        return _send_html(handler, _shell(_render(int(me["user_id"]), "posture", qs),
+                                          "/app/ai"))
     if path == "/app/event":
         return _send_html(handler, _shell(_render(int(me["user_id"]), "event", qs),
                                           "/app", _banner(int(me["user_id"]))))
@@ -3462,6 +3523,13 @@ def _read_form(handler) -> dict:
 def handle_post(handler) -> None:
     u = urllib.parse.urlsplit(handler.path)
     path = u.path.rstrip("/") or "/app"
+    # `/app/posture/*` 收的是**原始图片字节**（Content-Type: image/*），
+    # 也必须赶在 `_read_form()` 之前分流——表单解析会把二进制体读坏。
+    if path.startswith("/app/posture/"):
+        me = _me(handler)
+        if not me:
+            return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+        return _posture_post(handler, me, path.rsplit("/", 1)[-1], u.query)
     # `/ai/<action>` 收的是 **JSON**，而且必须赶在 `_read_form()` 之前分流：
     # 表单解析会把请求体读空，之后 `_read_body()` 就永远等不到那两字节，
     # 整个请求挂在那里（网页版「今日建议」报的就是这个：连接卡死 /

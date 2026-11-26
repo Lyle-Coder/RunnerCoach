@@ -26,7 +26,8 @@ def main() -> int:
         payload = {}
 
     if kind not in ("today", "sync_pull", "sync_push", "share_meta",
-                    "plan_check", "sports_get", "sports_save", "native"):
+                    "plan_check", "sports_get", "sports_save", "native",
+                    "posture_assess", "posture_clear"):
         print(f"unknown view: {kind}", file=sys.stderr)
         return 2
 
@@ -98,6 +99,51 @@ def main() -> int:
                 s2.conn.close()
             except Exception:      # noqa: BLE001
                 pass
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    if kind in ("posture_assess", "posture_clear"):
+        # 力量页（体态评估）：照片**不落盘**——父进程写进临时文件、这里读完
+        # 立刻删，base64 只在内存里过一遍发给模型。照片走 argv 会超长度限制
+        # （12 MB 的图 base64 之后 16 MB），所以传的是临时文件路径。
+        from garmin_cn import posture as P
+
+        if kind == "posture_clear":
+            from garmin_cn import posturestore as PS
+
+            PS.clear()
+            out = {"ok": True}
+        else:
+            import base64
+            from pathlib import Path as _P
+
+            fp = _P(str(payload.get("path") or ""))
+            move = str(payload.get("move") or "")
+            mime = str(payload.get("mime") or "image/jpeg")
+            try:
+                raw = fp.read_bytes() if fp.is_file() else b""
+            finally:
+                try:
+                    fp.unlink()
+                except OSError:
+                    pass
+            if not raw:
+                out = {"ok": False, "error": "没收到照片"}
+            elif move not in P.MOVES:
+                out = {"ok": False, "error": "未知动作"}
+            else:
+                try:
+                    res = P.assess(base64.b64encode(raw).decode(), move, mime=mime)
+                except Exception as e:      # noqa: BLE001 - 模型/解析都可能炸
+                    out = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+                else:
+                    try:
+                        from garmin_cn import posturestore as PS
+
+                        PS.save_result(move, res)
+                    except Exception:       # noqa: BLE001
+                        pass
+                    out = {"ok": True, "result": res}
         sys.stdout.write(json.dumps(out, ensure_ascii=False))
         return 0
 

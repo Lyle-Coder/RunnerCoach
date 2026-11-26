@@ -9145,6 +9145,20 @@ def run() -> int:
     assert 'url("/fonts/\'' in _wa4 or "url(\"/fonts/" in _wa4, \
         "网页版没把衬线字体改写到 /v1/content/"
 
+    # ---- 力量页：Tab 指过去必须真有页面 ---------------------------------
+    # 今天的坑：改写把 /posture 指到了 /app/posture，但网页版从来没这一页，
+    # 点了就是「页面不存在」。跳转目标必须和服务端路由对齐。
+    _wa8 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert 'if path == "/app/posture"' in _wa8, "网页版没有 /app/posture 路由（力量 tab 会 404）"
+    assert '"posture"' in (ROOT / "server/web_render.py").read_text(encoding="utf-8"), \
+        "web_render 不认识 posture"
+    assert 'path.startswith("/app/posture/")' in _wa8, \
+        "力量页的照片上传没有服务端入口（判读会失败）"
+    # 网页版多一跳：照片先到服务器 —— 文案不能照抄 App 的「不经过服务器」
+    _pu7 = (ROOT / "garmin_cn/postureui.py").read_text(encoding="utf-8")
+    assert "web: bool = False" in _pu7 and "先传到你自己的这台服务器" in _pu7, \
+        "力量页的隐私文案没按平台分开（网页版写着「不经过服务器」是假话）"
+
     # ---- 体重：日汇总接口不给，必须单独拉 ------------------------------
     # 真机教训：`daily.weight_kg` 一直是 NULL，网页版和教练页的体重永远显示
     # 「还没有体重记录」——因为 `/weight-service/weight/range` 是独立接口。
