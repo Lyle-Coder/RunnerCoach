@@ -1724,6 +1724,24 @@ html,body{margin:0;background:#0F1319}
   });
   fit();
 
+  // 每块内容外面那圈 1px 描边，只在这张网页上收起来。
+  //
+  // 手机上看到的是缩到 390 宽的缩略图，1px 在那儿就是一丝发丝线；网页版是
+  // 把 1080 宽的整页直接铺在屏幕上，同一圈线被画实了，就成了「每块一个框」。
+  // 直接改 actcard.py 会把 App 出图也一起改掉，所以这里只注入一条**显示用**
+  // 样式；出图前摘掉（见 shoot），存图/分享出来的 PNG 和手机版一模一样。
+  var plainEl = null;
+  function applyPlain(){
+    var doc = f.contentDocument;
+    if (!doc || !doc.head || plainEl) return;
+    plainEl = doc.createElement('style');
+    plainEl.id = 'web-plain';
+    plainEl.textContent = '.hero,.card{border-color:transparent!important}';
+    doc.head.appendChild(plainEl);
+  }
+  f.addEventListener('load', applyPlain);
+  setTimeout(applyPlain, 60);
+
   // 存成图片：卡片是 HTML，网页版没有原生截屏，所以在浏览器里把这一页
   // 光栅化。html2canvas 本地托管（/app/static/），不走 CDN——出门在外
   // 网络不好时那一步最不该失败。
@@ -1735,15 +1753,53 @@ html,body{margin:0;background:#0F1319}
     try { if (fixEl && fixEl.parentNode) fixEl.parentNode.removeChild(fixEl); }
     catch (e) {}
     fixEl = null;
+    // 出图时摘掉的「去掉描边」样式，出完再挂回去（页面回到无框的显示态）
+    try {
+      var doc = f.contentDocument;
+      if (plainEl && doc && doc.head && !plainEl.parentNode) {
+        doc.head.appendChild(plainEl);
+      }
+    } catch (e) {}
   }
   function fail(msg){
     unfix();
+    // 两个按钮都要解锁：以前只放开了「存成图片」，分享那一路出图失败后
+    // 「分享链接」会一直停在「正在上传…」，只能整页刷新。
     btn.disabled = false;
     btn.textContent = '没出成图，重试';
+    if (btnShare) { btnShare.disabled = false; btnShare.textContent = '分享链接'; }
     console.log('save png failed: ' + msg);
   }
-  function shoot(mode){
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];
+    });
+  }
+  // 服务端 share.MAX_BYTES = 2 MB，这里留 5% 余量：base64 之后还要再涨 1/3，
+  // 而 app.py 的 _read_body 上限是 4 MB，两头都不能顶到线。
+  var SHARE_MAX = 1900 * 1024;
+  function grab(scale, cb){
     var doc = f.contentDocument, win = f.contentWindow;
+    // 尺寸必须在**点下去这一刻**量 body，不能用 data-h：
+    //   1. 卡片页报的是 documentElement.scrollHeight，它被 iframe 高度
+    //      （2250）垫底，长得比内容大 → 图底部拖一大片黑；
+    //   2. 同一张卡在不同字体下高度不一样，缓存一个数字必然对不上。
+    var rect = doc.body.getBoundingClientRect();
+    var cw = Math.max(1080, Math.round(rect.width));
+    var ch = Math.max(600, Math.ceil(rect.height) + 2);
+    win.html2canvas(doc.body, {
+      backgroundColor: '#0F1319', scale: Math.max(0.3, scale),
+      width: cw, height: ch,
+      // 克隆视口比画布大一圈：小了会出现滚动条，那 15px 是从正文里挤出来的，
+      // 标题会被挤到换行——图看着和页面上不一样就是这么来的。
+      windowWidth: cw + 24, windowHeight: ch + 24,
+      scrollX: 0, scrollY: 0, useCORS: true, logging: false
+    }).then(function(canvas){
+      canvas.toBlob(function(blob){ cb(blob); }, 'image/png');
+    }).catch(function(e){ fail(e && e.message); });
+  }
+  function shoot(mode){
+    var doc = f.contentDocument;
     if (!doc || !doc.body) return fail('no body');
     // html2canvas 不支持 `background-clip:text`，大数字（距离/配速）那两格
     // 会被画成一块渐变糊，字看不清。出图前临时换成实色，出完就摘掉。
@@ -1757,65 +1813,94 @@ html,body{margin:0;background:#0F1319}
       '-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}';
     doc.head.appendChild(fix);
     fixEl = fix;
-    // 尺寸必须在**点下去这一刻**量 body，不能用 data-h：
-    //   1. 卡片页报的是 documentElement.scrollHeight，它被 iframe 高度
-    //      （2250）垫底，长得比内容大 → 图底部拖一大片黑；
-    //   2. 同一张卡在不同字体下高度不一样，缓存一个数字必然对不上。
+    // 出图要的是「手机版那张图」：把显示用的无框样式摘下来，原始描边回来。
+    try {
+      if (plainEl && plainEl.parentNode) plainEl.parentNode.removeChild(plainEl);
+    } catch (e) {}
+
+    function save(blob){
+      var name = 'runnercoach-__AID__.png';
+      var file = null;
+      try { file = new File([blob], name, {type: 'image/png'}); } catch (e) {}
+      // iOS 上 `a[download]` 只会在新标签里打开图片，用户要再长按一次才能
+      // 存进相册；能走系统分享就直接走，「存储图像」一步到位。
+      if (file && navigator.canShare && navigator.canShare({files: [file]})) {
+        navigator.share({files: [file]}).then(function(){
+          btn.disabled = false; btn.textContent = '存成图片';
+        }).catch(function(){ dl(blob, name); });
+        return;
+      }
+      dl(blob, name);
+    }
+
+    if (mode === 'share') {
+      // 分享走 **1 倍**：1080 宽的 PNG 已经够清楚，2 倍图 base64 后能到 5 MB，
+      // 服务端 2 MB 直接拒。卡片里带底图时 1 倍也可能超，那就按 0.8 / 0.65 /
+      // 0.5 逐档缩——「图小一点」远好过「上传失败」。
+      var tries = [1, 0.8, 0.65, 0.5], i = 0;
+      (function next(){
+        grab(tries[i], function(blob){
+          if (!blob) return fail('blob');
+          if (blob.size > SHARE_MAX && i + 1 < tries.length) { i++; return next(); }
+          if (blob.size > SHARE_MAX) return fail('图太大');
+          upload(blob);
+        });
+      })();
+      return;
+    }
+    // 存图按比例降采样：1080×2600 两倍图是 2160×5200，iPhone 上会占掉
+    // 一百多 MB 内存，出图反而更容易失败。
     var rect = doc.body.getBoundingClientRect();
     var cw = Math.max(1080, Math.round(rect.width));
     var ch = Math.max(600, Math.ceil(rect.height) + 2);
-    // 长图按比例降采样：1080×2600 两倍图是 2160×5200，iPhone 上会占掉
-    // 一百多 MB 内存，出图反而更容易失败。
-    // 分享上传用 1 倍：1080 宽的 PNG 已经够清楚，2 倍图 base64 后
-    // 能到 5 MB，手机上既慢又容易超时。
-    var scale = mode === 'share' ? 1 : Math.min(2, 2400 / cw, 5200 / ch);
-    win.html2canvas(doc.body, {
-      backgroundColor: '#0F1319', scale: Math.max(1, scale),
-      width: cw, height: ch,
-      // 克隆视口比画布大一圈：小了会出现滚动条，那 15px 是从正文里挤出来的，
-      // 标题会被挤到换行——图看着和页面上不一样就是这么来的。
-      windowWidth: cw + 24, windowHeight: ch + 24,
-      scrollX: 0, scrollY: 0, useCORS: true, logging: false
-    }).then(function(canvas){
-      canvas.toBlob(function(blob){
-        if (!blob) return fail('blob');
-        if (mode === 'share') { upload(blob); return; }
-        var name = 'runnercoach-__AID__.png';
-        var file = null;
-        try { file = new File([blob], name, {type: 'image/png'}); } catch (e) {}
-        // iOS 上 `a[download]` 只会在新标签里打开图片，用户要再长按一次才能
-        // 存进相册；能走系统分享就直接走，「存储图像」一步到位。
-        if (file && navigator.canShare && navigator.canShare({files: [file]})) {
-          navigator.share({files: [file]}).then(function(){
-            btn.disabled = false; btn.textContent = '存成图片';
-          }).catch(function(){ dl(blob, name); });
-          return;
-        }
-        dl(blob, name);
-      }, 'image/png');
-    }).catch(function(e){ fail(e && e.message); });
+    grab(Math.min(2, 2400 / cw, 5200 / ch), function(blob){
+      if (!blob) return fail('blob');
+      save(blob);
+    });
   }
   function upload(blob){
     var rd = new FileReader();
+    rd.onerror = function(){
+      fail('read');
+      showLink('<b>这张图没读出来</b>，再点一次');
+    };
     rd.onload = function(){
       fetch('/api/v1/share', {
         method: 'POST', credentials: 'same-origin',
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json',
+                  'Accept': 'application/json'},
         body: JSON.stringify({aid: '__AID__', png: rd.result})
-      }).then(function(r){ return r.json(); }).then(function(j){
+      }).then(function(r){
+        // 不直接 r.json()：网关把这条路径兜成落地页时会返回 200 + HTML，
+        // 解析失败被 catch 成「网络问题」，真正的原因就再也看不见了。
+        return r.text().then(function(t){
+          var j = null;
+          try { j = JSON.parse(t); } catch (e) {}
+          if (j) return j;
+          throw new Error('HTTP ' + r.status);
+        });
+      }).then(function(j){
         unfix();
         btnShare.disabled = false; btnShare.textContent = '分享链接';
-        if (!j || !j.ok) { showLink('<b>没建成</b>' + (j && j.error || '')); return; }
+        if (!j || !j.ok) {
+          var why = j && j.error ? String(j.error) : '';
+          if (j && j.login) why = '登录已过期，刷新页面重进';
+          showLink('<b>没建成</b> ' + esc(why));
+          return;
+        }
         var url = location.origin + j.url;
-        showLink('<b>链接好了</b>，谁点都能看这张图：<br>' + url +
+        showLink('<b>链接好了</b>，谁点都能看这张图：<br>' + esc(url) +
                  '<br><button type="button" id="copylink">复制链接</button>');
         var cp = document.getElementById('copylink');
         if (cp) cp.onclick = function(){
           try { navigator.clipboard.writeText(url); cp.textContent = '已复制'; }
           catch (e) { cp.textContent = '长按上面的链接复制'; }
         };
-      }).catch(function(){ unfix(); btnShare.disabled = false;
-        btnShare.textContent = '分享链接'; showLink('<b>上传失败</b>，检查网络再试'); });
+      }).catch(function(e){
+        unfix(); btnShare.disabled = false; btnShare.textContent = '分享链接';
+        showLink('<b>上传失败</b>（' + esc(e && e.message || '网络中断') +
+                 '），检查网络再试');
+      });
     };
     rd.readAsDataURL(blob);
   }

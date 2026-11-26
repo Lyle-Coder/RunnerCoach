@@ -9058,6 +9058,26 @@ def run() -> int:
     # 清理任务必须挂上分享过期，否则「90 天」只是一句承诺
     assert "clean_shares" in (ROOT / "deploy/cleanup.py").read_text(encoding="utf-8"), \
         "deploy/cleanup.py 没清理过期分享"
+    # Caddy 的 @api 白名单必须覆盖 `/api/*` 和 `/s/*`：
+    # 这两条不在 `/app` 前缀下，漏了不会 404，而是被最后那条静态 handle 兜成
+    # 落地页并返回 200 —— 前端 fetch 拿到一段 HTML，JSON 解析炸掉，页面报
+    # 「上传失败，检查网络」，线上却一点错都看不到。踩过一次，锁死。
+    _caddy = next((ROOT / "deploy").glob("Caddyfile*")).read_text(encoding="utf-8")
+    _api_line = next((ln for ln in _caddy.splitlines()
+                      if ln.strip().startswith("@api path")), "")
+    for _p in ("/app", "/app/*", "/api/*", "/s/*"):
+        assert _p in _api_line, \
+            f"Caddy 的 @api 少了 {_p}（分享上传/分享页会掉到静态落地页）"
+
+    # 网页版活动图：显示态去掉每块的外框，但出图前必须摘掉那条样式，
+    # 否则存图/分享出来的 PNG 和手机版不是同一张。
+    _wa = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert "web-plain" in _wa and "border-color:transparent" in _wa, \
+        "网页版活动图没把每块的外框收起来（用户报「多余的框线」）"
+    assert "plainEl.parentNode.removeChild(plainEl)" in _wa, \
+        "出图前没恢复描边，存下来的图和手机版不一致"
+    assert "share.MAX_BYTES" in _wa or "SHARE_MAX" in _wa, \
+        "分享上传没有按服务端 2 MB 上限先缩档，大图会直接失败"
 
     # 全仓库只许从 kernel 引这两个模块（旧路径已经不存在了）
     for _f in list((ROOT / "garmin_cn").glob("*.py")) + \
