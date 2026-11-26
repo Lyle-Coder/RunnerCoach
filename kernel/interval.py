@@ -751,6 +751,37 @@ def detect(detail: dict | None) -> dict | None:
     return attach_bands(got, d)
 
 
+def detect_manual(detail: dict | None) -> dict | None:
+    """没有佳明间歇标记，但**手动计圈**：按圈切结构。
+
+    为什么要有这一条
+    ----------------
+    `hasIntensityIntervals` 只在「按训练课执行」时才为真。很多人是照着计划
+    自己按 lap（爬楼、变速跑、操场分组），设备不会打这个标记，于是整张图退回
+    普通分圈版式——而爬楼/变速课的配速、步幅、每公里全是没意义的数
+    （真机例子：「12层×2」，12 个手动圈，4 组爬升 178 m，raw 里没有标记）。
+
+    判据只认两件事，都来自用户自己的动作：
+    1. 这组圈是**手动计圈**（不是 1 km 自动圈）；
+    2. 圈距/时长切得出至少两档（快慢，或爬升-恢复）。
+
+    自动圈永远不会被认成间歇：`manual_laps` 先挡掉了。
+    """
+    d = detail or {}
+    laps = d.get("laps") or []
+    if not manual_laps(laps, d.get("lap_distance_m")):
+        return None
+    got = from_laps(laps, forced=True)
+    if not got:
+        return None
+    got = attach_bands(got, d)
+    if len(got.get("bands") or []) < 2:
+        return None
+    got["source"] = "garmin:laps"
+    got["mode"] = "manual-laps"
+    return got
+
+
 def detect_coros(detail: dict | None) -> dict | None:
     """高驰版：没有官方「间歇标记」，改看**手动计圈结构**。
 

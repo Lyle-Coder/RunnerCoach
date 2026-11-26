@@ -1512,12 +1512,10 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     else:
         detail = {**detail, "training": _resolve_training(detail, raw)}
         iv = IV.detect(detail)
-        if not iv and _stair_hint:
-            # 名字像爬楼、佳明又没打间歇标记：用「手动计圈结构」再判一次。
-            # 判不出来就老老实实退回分圈版式（宁可少降级，不要乱降级）。
-            iv = IV.detect_coros(detail)
-            if iv:
-                iv["mode"] = "stair-hint"
+        if not iv:
+            # 佳明没打间歇标记，但这次是**手动计圈**：用户按 lap 就是在分组，
+            # 就该按间歇版式画（爬楼/变速课尤其明显：配速和步幅对它没意义）。
+            iv = IV.detect_manual(detail)
     # 彩蛋：只看这一张图要画的那种「圈」——间歇卡用强度组，普通卡用分圈。
     # 判定放在渲染之前，两条路径共用同一枚徽章。
     egg = EG.evaluate(laps, iv)
