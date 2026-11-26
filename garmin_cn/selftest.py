@@ -1660,6 +1660,9 @@ def run() -> int:
         # apply() 只看本地目录、不联网，所以这里可以开；refresh() 才是网络的。
         # 关掉的是「整块停用」，测试里要验的正是挂载本身。
         _CPK2.ENABLED = True
+        # 启动时顺手更新会联网问清单；自检必须离线，所以只验挂载本身
+        _old_pre = _CPK2.PREFETCH
+        _CPK2.PREFETCH = False
         _CPK2.ROOT = _cphome / "code"
         _CPK2.POINTER = _CPK2.ROOT / "current"
         _r = _CPK2.apply()
@@ -1714,7 +1717,12 @@ def run() -> int:
         _pkg.__path__ = list(_old_path)
         _CPK2.ROOT, _CPK2.POINTER = _old_root, _old_ptr
         _CPK2.ENABLED = _old_en
+        _CPK2.PREFETCH = _old_pre
         shutil.rmtree(_cphome, ignore_errors=True)
+
+    # 启动时要顺手更新一次：否则用户得开两遍 App 才吃到修复（发一轮修一轮就三遍）
+    assert "STARTUP_BUDGET" in (ROOT / "garmin_cn/codepack.py").read_text(encoding="utf-8"), \
+        "启动时没有时间预算，主线程上等下载会 ANR"
 
     # 代码包会让**所有模块**都从下载目录加载，`__file__` 全面偏移。
     # 两类东西的解法不同，两条都必须守住：
@@ -3679,8 +3687,7 @@ def run() -> int:
         "SyncService 没接住通道的 partial 标记"
     # 通道自称字段不全才 merge；会话通道必须保持整行覆盖（同源重拉要能清字段）
     _ga3 = (ROOT / "garmin_cn/garmin_api.py").read_text(encoding="utf-8")
-    assert "partial = True" in _ga3 and "def _log_coverage(" in _ga3, \
-        "API 通道没声明字段不全 / 同步后不记拿到了什么"
+    assert "partial = True" in _ga3, "API 通道没声明字段不全（写库会整行覆盖）"
     # 数据面域名必须带 personal.：personal 令牌打 connectapi.garmin.cn 会全部
     # 401/403，上层当成「这次没数据」，体检就变成一片「空」。
     assert 'DATA_CN = "https://personal.connectapi.garmin.cn"' in _ga3, \

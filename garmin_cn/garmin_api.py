@@ -564,36 +564,6 @@ def usable() -> bool:
     return not st.get("expired")
 
 
-def _log_coverage(store, res: dict, seconds: float = 0.0) -> None:
-    """把「这一轮到底拿到了哪几样」写进诊断日志。
-
-    以前拿不到睡眠/HRV 时库里就是 NULL，和「从来没同步过」长得一模一样，
-    用户和我都只能猜（这次就猜了两轮）。一行一行的证词能省掉那两轮：
-    有值就是有，空就是空，错误原文也一起留着。
-    """
-    from . import diag
-
-    today = dt.date.today()
-
-    def mk(row: dict, key: str) -> str:
-        v = row.get(key)
-        return "有" if v not in (None, "", 0) else "空"
-
-    parts = []
-    for i in (0, 1):
-        d = (today - dt.timedelta(days=i)).isoformat()
-        try:
-            row = store.day(d) or {}
-        except Exception:      # noqa: BLE001 - 读不到某天不影响记别的
-            continue
-        parts.append(f"{d} 睡眠{mk(row, 'sleep_total_min')}"
-                     f"/HRV{mk(row, 'hrv_night')}/静息{mk(row, 'resting_hr')}")
-    errs = [str(x) for x in (res.get("errors") or [])][:3]
-    cost = f"；{seconds:.1f}s / {res.get('requests') or 0} 次请求" if seconds else ""
-    diag.log("sync.api", "；".join(parts) + cost
-             + (f"；错误 {' | '.join(errs)}" if errs else "；无错误"))
-
-
 def sync(days: int = 30, end: str | None = None, force: bool = False,
          activity_pages: int = 1, progress=None, bulk: bool = False) -> dict:
     """用 API key 跑一轮同步。只写 `garmin.db`，不碰 `plan.json`。
@@ -606,15 +576,10 @@ def sync(days: int = 30, end: str | None = None, force: bool = False,
     from .sync import SyncService
 
     store = Store(A.DB)
-    t0 = time.time()
     try:
         svc = SyncService(ApiClient(), store)
         res = svc.sync(days=days, end=end, extras=False, progress=progress,
                        force=force, activity_pages=activity_pages, bulk=bulk)
-        try:
-            _log_coverage(store, res, time.time() - t0)
-        except Exception:      # noqa: BLE001 - 记不上不影响同步结果
-            pass
     finally:
         try:
             store.conn.close()
