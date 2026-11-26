@@ -2278,13 +2278,21 @@ def _today_plan_card(pl: dict) -> str:
 
     if items:
         it = items[0]
+        # 副标题为空就别留一行空白（「12层×2」这种没有距离/时长的课会留个空 div）
+        _meta = _plan_meta(it)
+        _meta_html = f'<div class="n">{esc(_meta)}</div>' if _meta else ""
+
+        def _tail(x: dict) -> str:
+            m = _plan_meta(x)
+            return f' · {esc(m)}' if m else ""
+
         more = "".join(
-            f'<div class="n">另：{esc(x.get("name") or "训练")} · {esc(_plan_meta(x))}</div>'
+            f'<div class="n">另：{esc(x.get("name") or "训练")}{_tail(x)}</div>'
             for x in items[1:])
         # 计划里的课 + 实际做完了：把完成的记录也列出来，别只放一个小角标
         if acts:
             more += "".join(
-                f'<div class="n">另练了：{esc(_plan_name(a.get("name")))} · {esc(_plan_meta(a))}</div>'
+                f'<div class="n">另练了：{esc(_plan_name(a.get("name")))}{_tail(a)}</div>'
                 for a in acts[:2])
         # 本周完成度：一排小段（参考稿的做法）。超过 12 次就不画，
         # 十几段挤在 380px 里每段只剩几像素，反而看不出完成了几次。
@@ -2299,7 +2307,7 @@ def _today_plan_card(pl: dict) -> str:
         return (f'<div class="plan-hero"><div class="ph"><div class="t">'
                 f'{esc(_plan_name(it.get("name")))}</div>{_st_html}</div>'
                 + (f'<div class="d">{esc(it.get("detail"))}</div>' if it.get("detail") else "")
-                + f'<div class="n">{esc(_plan_meta(it))}</div>{_prog_html}{wseg}{more}{local_tag}</div>')
+                + f'{_meta_html}{_prog_html}{wseg}{more}{local_tag}</div>')
 
     nxt = pl.get("next_date")
     if nxt:
