@@ -19,6 +19,9 @@ def _e(v) -> str:
 CSS = """
 .ga{margin-top:12px}
 .ga label{display:block;font-size:12px;color:var(--ink-3);margin:0 0 6px}
+.ga select{width:100%;height:44px;padding:0 10px;box-sizing:border-box;
+  border-radius:10px;border:1px solid var(--line);background:var(--surface-2);
+  color:var(--ink);font:inherit;font-size:14px}
 .ga input{width:100%;height:44px;padding:0 12px;box-sizing:border-box;
   border-radius:10px;border:1px solid var(--line);background:var(--surface-2);
   color:var(--ink);font:inherit;font-size:14px;letter-spacing:.4px}
@@ -63,11 +66,21 @@ def render(qs: dict | None = None) -> str:
         flash = ('<div class="card ga"><b>没连上</b>'
                  f'<div class="note">{_e(one("msg"))}</div></div>')
 
+    left = st.get("days_left")
     if st.get("has_key"):
+        if left is None:
+            life = "没记有效期"
+        elif left < 0:
+            life = f"<b style=\"color:var(--bad)\">已过期</b>"
+        elif left <= 7:
+            life = f"<b style=\"color:var(--warn)\">还剩 {left} 天，该换一张了</b>"
+        else:
+            life = f"还剩 {left} 天"
         status = (
             '<div class="kv">'
             f'<div>密钥 <b>••••{_e(st.get("tail"))}</b></div>'
             f'<div>保存于 <b>{_e(st.get("saved_at") or "—")}</b></div>'
+            f'<div>有效期 {life}</div>'
             f'<div>Token <b>{"有效（到 " + _e(st.get("token_exp")) + "）" if st.get("token_alive") else "需要时自动换"}</b></div>'
             '</div>')
     else:
@@ -79,6 +92,14 @@ def render(qs: dict | None = None) -> str:
         '<label for="gk">API Key</label>'
         '<input id="gk" name="key" autocomplete="off" spellcheck="false" '
         'autocapitalize="off" placeholder="粘贴个人 API Key（只显示一次，别弄丢）">'
+        '<label for="gd" style="margin-top:10px">这张 key 在佳明那边选了多久？</label>'
+        '<select id="gd" name="days">'
+        '<option value="90" selected>90 天（推荐）</option>'
+        '<option value="30">30 天</option>'
+        '<option value="180">180 天</option>'
+        '<option value="365">一年</option>'
+        '</select>'
+        '<div class="note">只用来算「还剩几天」并提前提醒，不上传也不影响使用。</div>'
         '<div class="row">'
         '<button class="btn primary" name="action" value="test">保存并测试</button>'
         '<button class="btn" name="action" value="save">只保存</button>'
@@ -107,6 +128,12 @@ def render(qs: dict | None = None) -> str:
         '<tr><td>到期怎么办</td><td>到期前 App 会提醒一次，重新生成一张粘进来，'
         '历史和设置都不受影响</td></tr>'
         '</table>')
+
+    if st.get("has_key") and (st.get("expiring") or st.get("expired")):
+        flash += ('<div class="card ga"><b>'
+                  + ("密钥已过期" if st.get("expired") else "密钥快到期了") + '</b>'
+                  '<div class="note">去 connect.garmin.cn 设置里生成一张新的，粘进来即可；'
+                  '历史和设置都不受影响。</div></div>')
 
     body = (flash
             + _card("当前状态", status)

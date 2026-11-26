@@ -102,33 +102,53 @@ def _can_encrypt() -> bool:
 
 
 def state() -> dict:
-    """只读状态：有没有 key、尾巴四位、什么时候存的、token 还活着多久。"""
+    """只读状态：有没有 key、尾巴四位、什么时候存的、还能用多久、token 活着吗。
+
+    「还能用多久」佳明不会告诉你——key 本身不带有效期，只在生成时选了时长。
+    所以保存时记下用户选的天数（`days`），这里按它倒推。不填就只能是「不知道」，
+    那就别装懂：`days_left=None`。
+    """
     d = _load()
     key = str(d.get("key") or "")
     tok = str(d.get("token") or "")
     exp = float(d.get("exp") or 0)
+    days = int(d.get("days") or 0)
+    left = None
+    if days and d.get("saved_at_ts"):
+        left = int(days - (time.time() - float(d["saved_at_ts"])) // 86400)
     return {
         "ok": True,
         "has_key": bool(key),
         "tail": key[-4:] if key else "",
         "saved_at": str(d.get("saved_at") or ""),
         "region": str(d.get("region") or "cn"),
+        "days": days,
+        "days_left": left,
+        # 7 天内要提醒：一次 90 天的密钥，等到「过期那天」才说就晚了
+        "expiring": bool(left is not None and left <= 7),
+        "expired": bool(left is not None and left < 0),
         "token_alive": bool(tok and exp > time.time()),
         "token_exp": (dt.datetime.fromtimestamp(exp).strftime("%m-%d %H:%M")
                       if exp else ""),
     }
 
 
-def save_key(key: str, region: str = "cn") -> dict:
+def save_key(key: str, region: str = "cn", days: int = 0) -> dict:
     key = (key or "").strip()
     if len(key) < 20 or " " in key or "\n" in key:
         return {"ok": False, "error": "看起来不是 API Key（长度或格式不对）"}
     d = _load()
-    if d.get("key") != key:
+    changed = d.get("key") != key
+    if changed:
         d["token"] = ""          # 换 key 就把旧 token 作废
         d["exp"] = 0
+        d["saved_at_ts"] = int(time.time())
     d["key"] = key
     d["region"] = region if region in ("cn", "intl") else "cn"
+    if days in (30, 90, 180, 365):
+        d["days"] = days
+        if changed or not d.get("saved_at_ts"):
+            d["saved_at_ts"] = int(time.time())
     d["saved_at"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     _save(d)
     return {"ok": True, **state()}

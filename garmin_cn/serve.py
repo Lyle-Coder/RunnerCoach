@@ -2418,8 +2418,12 @@ class _Handler(SimpleHTTPRequestHandler):
             GA.clear()
             return self._see_other("/garmin-api?r=saved")
         key = (form.get("key") or [""])[0].strip()
+        try:
+            days = int((form.get("days") or ["0"])[0])
+        except ValueError:
+            days = 0
         if key:
-            r = GA.save_key(key)
+            r = GA.save_key(key, days=days)
             if not r.get("ok"):
                 return self._see_other(
                     "/garmin-api?r=fail&msg=" + quote(str(r.get("error") or "")))

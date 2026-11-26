@@ -2755,8 +2755,19 @@ def me_page() -> str:
         _ga = GAPI.state()
     except Exception:      # noqa: BLE001
         _ga = {}
-    _g_desc = (f"官方 API 已配置（••••{_ga.get('tail')}）"
-               if _ga.get("has_key") else f"{g} · {esc(_mask_email(st.get('email')) or '未设置账号')}")
+    if _ga.get("has_key"):
+        _left = _ga.get("days_left")
+        if _left is None:
+            _g_tail = "官方 API 已配置"
+        elif _left < 0:
+            _g_tail = "官方 API 密钥已过期，去换一张"
+        elif _left <= 7:
+            _g_tail = f"官方 API 密钥还剩 {_left} 天，该换了"
+        else:
+            _g_tail = f"官方 API 已配置（••••{_ga.get('tail')} · 还剩 {_left} 天）"
+        _g_desc = _g_tail
+    else:
+        _g_desc = f"{g} · {esc(_mask_email(st.get('email')) or '未设置账号')}"
 
     sources = (row("G", "佳明 Garmin", _g_desc, href="/garmin-api") +
                row("C", "高驰 COROS", c_sub, act="login:coros", tone="b") +
