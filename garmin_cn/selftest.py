@@ -6938,6 +6938,25 @@ def run() -> int:
         "只读组页没有底部导航，从 /app 跳进去就回不来"
     assert '("/w", "小组")' in _wsrc
 
+    # 登录页只能有一份（2.1.15）：/app、/w、/manage 以前各写一套，文案互相
+    # 打脸（/w 那份说「今日训练、历史分析网页上没有」，而 /app 早就有），
+    # 两处还把 "web" 当 IP 传给发码接口——全站共用一个 30 次/天的 IP 配额。
+    assert "def _login_page" in _wsapp and 'def login_page' not in _wsrc, \
+        "/w 又长出了一份自己的登录页"
+    _msrc = (ROOT / "server/manage.py").read_text(encoding="utf-8")
+    assert "def login_page" not in _msrc, "/manage 又长出了一份自己的登录页"
+    assert '"web")' not in _wsapp and '"web")' not in _msrc, \
+        "发码又把字面量 \"web\" 当 IP（全站共用一个配额）"
+    # 昵称：新账号在网页上注册也要能留下名字，否则组里显示空白
+    assert 'name="nickname"' in _wsapp and 'body["nickname"] = nick' in _wsapp, \
+        "网页登录没有昵称字段"
+    # 登录后回原页面：会话过期被踢出去，登回来不该只回首页
+    assert "def _safe_next" in _wsapp and "nxt or \"/app\"" in _wsapp, \
+        "登录没有回跳地址"
+    # 等验证码的账号放 Cookie，不放 URL（邮箱会进历史记录和 Referer）
+    assert "PEND = \"rc_pend\"" in _wsapp and "_pend_cookie" in _wsapp, \
+        "等码的账号没放 Cookie"
+
     # 一个用户可以同时连佳明和高驰。表主键只有 user_id 时，后连的会把先连的
     # 覆盖掉，「我的」页只剩一个源——用户看到的就是「明明连了两个，只显示一个」。
     assert "PRIMARY KEY(user_id, source)" in _wsapp, \

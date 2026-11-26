@@ -400,6 +400,20 @@ body{padding-bottom:calc(64px + env(safe-area-inset-bottom))!important}
 .webform .webrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
 .webform .webrow .btn{flex:1}
 .webk{font-size:11px;color:var(--ink-3,#7A8DA4);line-height:1.7;margin-top:10px}
+/* 登录第二步：只读展示「验证码发到哪个邮箱」+ 换个账号 */
+.websent{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:10px 12px;
+  border-radius:12px;background:var(--surface-2,#111B29);
+  border:1px solid var(--line,rgba(255,255,255,.12));font-size:12px;
+  color:var(--ink-2,#B9C7D8)}
+.websent b{flex:1 1 auto;min-width:0;font-weight:600;color:var(--ink,#E9F0F8);
+  overflow-wrap:anywhere}
+.websent button{flex:0 0 auto;background:none;border:0;font:inherit;font-size:12px;
+  color:var(--brand-ink,#9CC6FF);padding:6px 2px;cursor:pointer}
+/* 行内文字动作：主按钮下面那些「重新发送 / 换个账号」之类 */
+.weblink{font-size:12px;color:var(--ink-3,#7A8DA4);margin-top:12px}
+.weblink a{color:var(--brand-ink,#9CC6FF);text-decoration:none}
+.weblink button{background:none;border:0;font:inherit;font-size:12px;
+  color:var(--brand-ink,#9CC6FF);padding:6px 2px 6px 2px;cursor:pointer}
 /* 数据源行：标签 / 账号 / 删除。账号要能吃掉中间的空间，长邮箱不挤掉按钮。 */
 .kvline .kvgrow{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;text-align:right}
 .kvdel{background:none;border:0;color:var(--warn,#F5A524);font-size:12px;
@@ -501,7 +515,8 @@ def _group_links(html: str) -> str:
         'href="/groups?', 'href="/w?')
 
 
-def _shell(html: str, active: str, banner: str = "", fresh: str = "") -> str:
+def _shell(html: str, active: str, banner: str = "", fresh: str = "",
+           nav: bool = True) -> str:
     html = _webify(html)
     if fresh:
         # 一行灰字挂在正文最上面：「旧」这件事要明确可见，别让人以为页面坏了
@@ -519,7 +534,9 @@ def _shell(html: str, active: str, banner: str = "", fresh: str = "") -> str:
         html = html.replace("</head>", head + "</head>", 1)
     else:
         html = head + html
-    nav = '<nav class="webnav">' + "".join(
+    # `nav=False` 给登录页用：未登录时点底部任何一个 tab 都会被弹回登录页，
+    # 那排按钮只会让人以为坏了。
+    nav = "" if not nav else '<nav class="webnav">' + "".join(
         '<a href="%s"%s>%s</a>' % (href, ' class="on"' if href == active else "", label)
         for href, label in _NAV) + "</nav>"
     sw = ("<script>if('serviceWorker' in navigator){"
@@ -534,7 +551,15 @@ def _shell(html: str, active: str, banner: str = "", fresh: str = "") -> str:
 
 
 def _U():
-    from garmin_cn import ui as U
+    try:
+        from garmin_cn import ui as U
+    except ModuleNotFoundError:
+        # 直接从 server/ 起进程（测试、单文件调试）时仓库根不在 sys.path 上。
+        # 正式部署由 systemd 的 PYTHONPATH 兜着，这里是给人手动跑用的。
+        import sys
+
+        sys.path.insert(0, str(APP_DIR.parent))
+        from garmin_cn import ui as U
 
     return U
 
@@ -562,86 +587,204 @@ def _error_page(msg: str, code: int = 200) -> str:
 
 
 # ---------------------------------------------------------------- 登录
+# 一套登录页，/app、/w、/manage 共用。以前三处各写一份，文案互相打脸
+# （/w 那份还说「今日训练、历史分析这些存在手机本地，网页上没有」），
+# 而且两处把 "web" 当成 IP 传给发码接口——所有网页用户共用一个
+# 30 次/天的 IP 配额，第 31 个人起全站都登不上。
+PEND = "rc_pend"          # 等验证码期间记着账号：刷新还在第二步，邮箱也不进 URL
+PEND_MAX = 900
+
+
+def _pend_account(handler) -> str:
+    for part in (handler.headers.get("Cookie") or "").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == PEND:
+            return urllib.parse.unquote(v).strip()
+    return ""
+
+
+def _pend_cookie(account: str) -> str:
+    bits = [f"{PEND}={urllib.parse.quote(account)}", "Path=/", "HttpOnly",
+            "SameSite=Lax", f"Max-Age={PEND_MAX}"]
+    if _A().TLS_CERT:
+        bits.append("Secure")
+    return "; ".join(bits)
+
+
+def _clear_pend() -> str:
+    return f"{PEND}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+
+
+def _safe_next(raw: str) -> str:
+    """登录后回到哪。只接受站内相对路径，别变成开放跳转。
+
+    有它是因为「会话过期 → 去登录 → 登录完回首页」以前是死路：在计划页
+    被踢出去，登回来还得自己再点一遍。
+    """
+    n = str(raw or "").strip()
+    if not n.startswith("/") or n.startswith("//") or "\\" in n or "\n" in n:
+        return ""
+    if n.startswith("/app/login") or n.startswith("/manage/login"):
+        return ""
+    return n
+
+
+def _login_url(msg: str = "", nxt: str = "", **extra) -> str:
+    q = {k: v for k, v in extra.items() if v}
+    if msg:
+        q["msg"] = msg
+    if nxt:
+        q["next"] = nxt
+    return "/app/login" + ("?" + urllib.parse.urlencode(q) if q else "")
+
+
 def _login_page(handler, qs: dict) -> None:
+    """两步：先填邮箱拿码，再填码（+ 昵称）。和 App 的账号页同一套顺序。
+
+    以前是一步式、两个按钮并排，「发送验证码」和「登录」看起来一样重，
+    点错就得到一句「填验证码」，很像页面坏了。
+    """
     U = _U()
-    msg = (qs.get("msg") or [""])[0]
-    email = (qs.get("account") or [""])[0]
-    dev = (qs.get("dev") or [""])[0]
+    one = lambda k: (qs.get(k) or [""])[0]        # noqa: E731
+    msg = one("msg")
+    nxt = _safe_next(one("next"))
+    dev = one("dev")
+    # 账号来源：等码的 Cookie → 上一轮表单带回来的 → 空
+    account = _pend_account(handler) or one("account").strip()
+
     note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
     if dev:
         note += f'<div class="webbanner warn">开发模式验证码：{H.escape(dev)}</div>'
-    body = (
-        note
-        + '<div class="card"><form class="webform" method="post" action="/app/login">'
-        '<label>邮箱</label>'
-        f'<input type="email" name="account" value="{H.escape(email)}" '
-        'autocomplete="username" placeholder="you@example.com" required>'
-        '<label>验证码</label>'
-        '<input type="text" name="code" inputmode="numeric" maxlength="6" '
-        'autocomplete="one-time-code" placeholder="6 位数字">'
-        '<div class="webrow">'
-        '<button class="btn" type="submit" name="action" value="send" '
-        'formnovalidate>发送验证码</button>'
-        '<button class="btn primary" type="submit" name="action" value="login">登录</button>'
-        '</div></form>'
-        '<div class="webk">首次登录自动注册。登录后可在「我的」里连接数据源，'
-        '服务器会为你在后台同步。账密用 AES-GCM 加密，可随时删除。</div></div>'
-    )
-    html = U.page("APP · 登录", "登录", "用邮箱验证码登录网页版", body,
-                  U.chip("网页版") + U.chip("数据在服务器"),
-                  foot="网页版只保存账号与同步数据；不售卖、不投放广告。")
-    _send_html(handler, _shell(html, ""))
+
+    if account:
+        # 第二步：账号只读展示 + 「换个账号」，验证码自动聚焦，
+        # 这样粘贴/自动填充的六位码可以直接进
+        body = (
+            note
+            + '<div class="card"><form class="webform" method="post" action="/app/login">'
+            f'<input type="hidden" name="account" value="{H.escape(account)}">'
+            f'<input type="hidden" name="next" value="{H.escape(nxt)}">'
+            '<div class="websent"><b>' + H.escape(account) + '</b>'
+            '<button type="submit" name="action" value="change" formnovalidate>'
+            '换个账号</button></div>'
+            '<label>验证码</label>'
+            '<input type="text" name="code" inputmode="numeric" maxlength="6" '
+            'autocomplete="one-time-code" placeholder="6 位数字" required autofocus>'
+            '<label>昵称（首次登录用）</label>'
+            '<input type="text" name="nickname" maxlength="16" '
+            'placeholder="榜上显示的名字，可留空" autocomplete="nickname">'
+            '<div class="webrow">'
+            '<button class="btn primary" type="submit" name="action" value="login">登录</button>'
+            '</div>'
+            # 「重新发送」做成行内文字链：两个一样宽的大按钮并排，用户分不清
+            # 哪个是主操作，而重发是低频动作。
+            '<div class="weblink">没收到？'
+            '<button type="submit" name="action" value="resend" formnovalidate>'
+            '重新发送验证码</button></div>'
+            '</form>'
+            '<div class="webk">验证码 5 分钟内有效，一分钟只能发一次。'
+            '首次登录会自动注册；昵称只在新账号时写入，榜上显示它。</div></div>'
+        )
+    else:
+        body = (
+            note
+            + '<div class="card"><form class="webform" method="post" action="/app/login">'
+            f'<input type="hidden" name="next" value="{H.escape(nxt)}">'
+            '<label>邮箱</label>'
+            '<input type="email" name="account" value="" autocomplete="username" '
+            'placeholder="you@example.com" required autofocus>'
+            '<div class="webrow">'
+            '<button class="btn primary" type="submit" name="action" value="send">'
+            '发送验证码</button>'
+            '</div></form>'
+            '<div class="webk">和 App 里登录的是同一个账号，不用另外注册。'
+            '登录后可以在「我的」里连接数据源，服务器替你在后台同步。</div>'
+            # 备案要求隐私政策可从站点直达，登录页是最自然的入口
+            '<div class="weblink"><a href="/app/privacy">隐私说明</a></div></div>'
+        )
+
+    html = U.page("ACCOUNT", "登录", "用邮箱收一条验证码，和 App 是同一个账号。",
+                  body, U.chip("网页版") + U.chip("数据在服务器"), foot="")
+    # 登录页不要底部 tab：未登录点「小组」只会被弹回来，看着像按钮坏了
+    _send_html(handler, _shell(html, "", nav=False))
 
 
 def _login_post(handler, form: dict) -> None:
     A = _A()
-    action = (form.get("action") or [""])[0]
-    account = (form.get("account") or [""])[0].strip()
-    code = (form.get("code") or [""])[0].strip()
-    if not account:
-        return _redirect(handler, "/app/login?msg=" + urllib.parse.quote("先填邮箱"))
-    if action == "send":
+
+    def f(k: str, d: str = "") -> str:
+        v = form.get(k)
+        return str(v[0]).strip() if isinstance(v, list) and v else d
+
+    action = f("action", "login")
+    account = f("account") or _pend_account(handler)
+    code = f("code")
+    nick = f("nickname")[:16]
+    nxt = _safe_next(f("next"))
+
+    if action == "change":
+        # 换账号：清掉等码状态，回第一步（也顺手把 hidden 里的账号抹掉）
+        return _redirect(handler, _login_url(nxt=nxt),
+                         headers=[("Set-Cookie", _clear_pend())])
+
+    if action in ("send", "resend"):
+        if not account:
+            return _redirect(handler, _login_url("先填邮箱", nxt))
         try:
+            # 真实客户端 IP：以前两处传字面量 "web"，全站共用一个 30 次/天的
+            # IP 配额，到点后所有人都收到「该网络今天验证码次数用完了」。
             r = A.api_sms_send({"account": account}, _ip(handler))
-            q = {"account": account, "msg": "验证码已发送"}
-            if r.get("dev_code"):
-                q["dev"] = r["dev_code"]
-            return _redirect(handler, "/app/login?" + urllib.parse.urlencode(q))
         except A.Gate as e:
-            return _redirect(handler, "/app/login?account=" + urllib.parse.quote(account)
-                             + "&msg=" + urllib.parse.quote(e.message))
+            return _redirect(handler, _login_url(e.message, nxt))
         except Exception as e:      # noqa: BLE001
-            return _redirect(handler, "/app/login?account=" + urllib.parse.quote(account)
-                             + "&msg=" + urllib.parse.quote(f"发送失败：{type(e).__name__}"))
+            return _redirect(handler, _login_url(f"发送失败：{type(e).__name__}", nxt))
+        # 码发出去了才记账号：邮箱写错时不该把人困在第二步
+        q = _login_url("验证码已发送，5 分钟内有效", nxt,
+                       **({"dev": r.get("dev_code")} if r.get("dev_code") else {}))
+        return _redirect(handler, q, headers=[("Set-Cookie", _pend_cookie(account))])
+
+    # 登录
+    if not account:
+        return _redirect(handler, _login_url("先填邮箱", nxt))
     if not code:
-        return _redirect(handler, "/app/login?account=" + urllib.parse.quote(account)
-                         + "&msg=" + urllib.parse.quote("填验证码"))
+        return _redirect(handler, _login_url("填一下验证码", nxt))
+    body = {"account": account, "code": code, "device_name": "网页版"}
+    if nick:
+        body["nickname"] = nick
     try:
-        r = A.api_auth({"account": account, "code": code,
-                        "device_name": "Web"}, _ip(handler))
+        r = A.api_auth(body, _ip(handler))
     except A.Gate as e:
-        return _redirect(handler, "/app/login?account=" + urllib.parse.quote(account)
-                         + "&msg=" + urllib.parse.quote(e.message))
+        # 失败留在第二步：重新发一条比回到第一步重填邮箱快
+        return _redirect(handler, _login_url(e.message, nxt),
+                         headers=[("Set-Cookie", _pend_cookie(account))])
     except Exception as e:      # noqa: BLE001
-        return _redirect(handler, "/app/login?account=" + urllib.parse.quote(account)
-                         + "&msg=" + urllib.parse.quote(f"登录失败：{type(e).__name__}"))
+        return _redirect(handler, _login_url(f"登录失败：{type(e).__name__}", nxt),
+                         headers=[("Set-Cookie", _pend_cookie(account))])
     tok = str(r.get("token") or "")
     if not tok:
-        return _redirect(handler, "/app/login?msg=" + urllib.parse.quote("登录失败"))
+        return _redirect(handler, _login_url("登录没成功，再试一次", nxt),
+                         headers=[("Set-Cookie", _pend_cookie(account))])
+    uid = _uid_of(A, tok, r)
+    if uid:
+        _home(uid)
+    # 登录成功要把「等码」状态清掉，否则下次打开登录页直接进第二步
+    _redirect(handler, nxt or "/app",
+              headers=[("Set-Cookie", _set_cookie(tok)),
+                       ("Set-Cookie", _clear_pend())])
+
+
+def _uid_of(A, tok: str, r: dict) -> int:
+    """把令牌换成 user_id：api_auth 不回 user_id 时补一次查询。"""
     try:
         uid = int(r.get("user_id") or 0)
     except (TypeError, ValueError):
         uid = 0
-    # api_auth 没回 user_id：用令牌换一次
-    if not uid:
-        try:
-            row = A._auth({"Authorization": "Bearer " + tok})
-            uid = int(row["user_id"])
-        except Exception:      # noqa: BLE001
-            uid = 0
     if uid:
-        _home(uid)
-    _redirect(handler, "/app", headers=[("Set-Cookie", _set_cookie(tok))])
+        return uid
+    try:
+        return int(A._auth({"Authorization": "Bearer " + tok})["user_id"])
+    except Exception:      # noqa: BLE001
+        return 0
 
 
 # ---------------------------------------------------------------- 我的
@@ -2639,16 +2782,21 @@ def handle_get(handler) -> None:
         return _static(handler, path[len("/app/static/"):])
     if path == "/app/login":
         if me:
-            return _redirect(handler, "/app")
+            # 已登录还点进来：去本来要去的地方，别白走一趟
+            return _redirect(handler, _safe_next((qs.get("next") or [""])[0]) or "/app")
         return _login_page(handler, qs)
     if path == "/app/privacy":
         return _privacy_page(handler)
     if path == "/app/logout":
+        # 退出同时清「等验证码」的那个 Cookie，否则下次打开直接进第二步
         return _redirect(handler, "/app/login",
                          headers=[("Set-Cookie", f"{COOKIE}=; Path=/; HttpOnly; "
-                                   "SameSite=Lax; Max-Age=0")])
+                                   "SameSite=Lax; Max-Age=0"),
+                                  ("Set-Cookie", _clear_pend())])
     if not me:
-        return _redirect(handler, "/app/login")
+        # 记住本来要去哪：以前被踢出去登录完只会回首页，还得自己再点一遍
+        back = path + (("?" + u.query) if u.query else "")
+        return _redirect(handler, _login_url(nxt=_safe_next(back)))
 
     if path == "/app":
         return _today_page(handler, me, qs)

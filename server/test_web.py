@@ -65,6 +65,11 @@ def req(method: str, path: str, body=None, token: str = "", cookie: str = "",
     r = c.getresponse()
     raw = r.read()
     hdrs = dict(r.getheaders())
+    # 一次响应可以有多条 Set-Cookie（登录成功要同时种会话、清等码状态）。
+    # dict() 只会留下最后一条，断言就看不到 rc_tok 了。
+    _sc = [v for k, v in r.getheaders() if k.lower() == "set-cookie"]
+    if len(_sc) > 1:
+        hdrs["Set-Cookie"] = _sc
     c.close()
     text = raw.decode("utf-8", "ignore")
     try:
@@ -111,27 +116,103 @@ def main() -> int:
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         print("\n1. 登录")
-        st, _, txt, _ = req("GET", "/w")
-        check("未登录看到登录页", st == 200 and "发送验证码" in txt, f"{st}")
-        check("登录页说清了网页只有组数据", "今日训练" in txt, txt[:100])
+        # 登录页只剩一份（/app/login），/w 与 /manage 未登录都跳过去；
+        # 以前三处各写一套，文案互相打脸。
+        st, _, _, hdrs = req("GET", "/w")
+        check("未登录 /w 跳统一登录页", st == 303
+              and "/app/login" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+        st, _, _, hdrs = req("GET", "/manage")
+        check("未登录 /manage 也跳统一登录页", st == 303
+              and "/app/login" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
 
-        # /w/send 用独立邮箱测：同一账号 60 秒内只能发一次码，
-        # 拿主账号测会撞限频，看起来像「页面坏了」。
-        st, _, txt, _ = req("POST", "/w/send",
-                            form={"account": "sendonly@example.com"})
-        check("发码后进验证码页", st == 200 and "输入验证码" in txt, f"{st}")
+        st, _, txt, _ = req("GET", "/app/login")
+        check("登录第一步只有邮箱", st == 200 and "发送验证码" in txt
+              and 'name="code"' not in txt and 'name="nickname"' not in txt, f"{st}")
+        check("登录页不再有底部 tab", 'class="webnav"' not in txt, "")
+        check("登录页不写「网页没有今日训练」", "今日训练、历史分析" not in txt, "")
+        check("登录页能进隐私说明", '/app/privacy' in txt, "")
+        st, _, txt, _ = req("GET", "/app/privacy")
+        check("未登录也能看隐私说明", st == 200 and "隐私" in txt, f"{st}")
 
-        # 主账号：先从 /v1 拿 dev 码，再走 /w/login 验证
+        # 第二步：发码用独立邮箱（同一账号 60 秒内只能发一次）
+        st, _, _, hdrs = req("POST", "/app/login",
+                             form={"action": "send",
+                                   "account": "sendonly@example.com"})
+        check("发码后回第二步", st == 303
+              and "验证码已发送" in urllib.parse.unquote(hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+        setc = hdrs.get("Set-Cookie") or ""
+        check("种了等码 Cookie（邮箱不进 URL）", "rc_pend=" in setc
+              and "HttpOnly" in setc, setc)
+        _q = urllib.parse.unquote(hdrs.get("Location") or "")
+        check("邮箱不在跳转地址里", "sendonly" not in _q, _q)
+
+        # 带 Cookie 再打开登录页 → 第二步（刷新不用重填邮箱）
+        _pend = "rc_pend=" + (setc.split("rc_pend=")[1].split(";")[0])
+        st, _, txt, _ = req("GET", "/app/login", cookie=_pend)
+        check("刷新留在验证码这一步", st == 200 and 'name="code"' in txt
+              and 'name="nickname"' in txt and "换个账号" in txt, f"{st}")
+
+        # 主账号：先从 /v1 拿 dev 码，再走统一登录页验证（昵称随登录写入）
         st, r, _, _ = req("POST", "/v1/sms/send", {"account": "runner@example.com"})
         code = r.get("dev_code") or ""
-        st, _, _, hdrs = req("POST", "/w/login",
-                             form={"account": "runner@example.com", "code": code})
+        st, _, _, hdrs = req("POST", "/app/login",
+                             form={"action": "login", "account": "runner@example.com",
+                                   "code": code, "nickname": "网页跑者"})
         check("登录成功 303", st == 303, f"{st}")
-        setc = hdrs.get("Set-Cookie") or hdrs.get("set-cookie") or ""
+        _loc = hdrs.get("Location") or ""
+        check("登录后进今日页", _loc == "/app", _loc)
+
+        _raw = hdrs.get("Set-Cookie") or ""
+        setc = " || ".join(_raw) if isinstance(_raw, list) else _raw
         check("种了会话 Cookie", "rc_tok=" in setc and "HttpOnly" in setc, setc)
         _tok = urllib.parse.unquote(
             (setc.split("rc_tok=")[1].split(";")[0] if "rc_tok=" in setc else ""))
         ck_a = "rc_tok=" + urllib.parse.quote(_tok)
+        # 被踢出去再登录要回到原来那一页，不是回首页
+        st, r, _, _ = req("POST", "/v1/sms/send", {"account": "next@example.com"})
+        st, _, _, hdrs = req("POST", "/app/login",
+                             form={"action": "login", "account": "next@example.com",
+                                   "code": r.get("dev_code") or "",
+                                   "next": "/app/plan"})
+        check("登录后回原来那一页", st == 303
+              and hdrs.get("Location") == "/app/plan", hdrs.get("Location") or "")
+
+        # 站外地址不许当回跳（防止变成开放跳转）
+        st, r, _, _ = req("POST", "/v1/sms/send", {"account": "evil@example.com"})
+        st, _, _, hdrs = req("POST", "/app/login",
+                             form={"action": "login", "account": "evil@example.com",
+                                   "code": r.get("dev_code") or "",
+                                   "next": "//evil.example.com/x"})
+        check("站外 next 被忽略", st == 303
+              and hdrs.get("Location") == "/app", hdrs.get("Location") or "")
+
+        # 验证码错：留在第二步（不然要重新填邮箱），并说明原因
+        st, r, _, _ = req("POST", "/v1/sms/send", {"account": "wrong@example.com"})
+        st, _, _, hdrs = req("POST", "/app/login",
+                             form={"action": "login", "account": "wrong@example.com",
+                                   "code": "000000"})
+        _q = urllib.parse.unquote(hdrs.get("Location") or "")
+        _sc = hdrs.get("Set-Cookie") or ""
+        _sc = " || ".join(_sc) if isinstance(_sc, list) else _sc
+        check("验证码错留在第二步", st == 303 and "验证码不对" in _q
+              and "rc_pend=" in _sc, f"{_q} | {_sc}")
+
+        # 换个账号：清掉等码状态回第一步
+        st, _, _, hdrs = req("POST", "/app/login",
+                             form={"action": "change"}, cookie=_pend)
+        _sc = hdrs.get("Set-Cookie") or ""
+        _sc = " || ".join(_sc) if isinstance(_sc, list) else _sc
+        check("换个账号清掉等码状态", st == 303 and "Max-Age=0" in _sc, _sc)
+
+        # 退出也要清掉等码状态，否则下次打开直接进第二步
+        st, _, _, hdrs = req("GET", "/app/logout", cookie="rc_tok=" + urllib.parse.quote(_tok))
+        _sc = hdrs.get("Set-Cookie") or ""
+        _sc = " || ".join(_sc) if isinstance(_sc, list) else _sc
+        check("退出清两条 Cookie", st == 303 and "rc_tok=" in _sc and "rc_pend=" in _sc,
+              _sc)
         # 组操作换一个带昵称的账号：/w/login 没有昵称字段（网页登录不需要），
         # 而榜单显示的是组内 alias，空昵称会让「显示自己的名字」这条断言失真。
         a = login("alpha@example.com", "跑者甲")

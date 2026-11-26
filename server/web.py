@@ -117,31 +117,6 @@ def _today() -> str:
     return dt.date.today().isoformat()
 
 
-# ---------------------------------------------------------------- 登录
-def login_page(msg: str = "", account: str = "", sent: bool = False) -> bytes:
-    if sent:
-        body = ('<div class=card><h2 style="margin-top:0">输入验证码</h2>'
-                '<form method=post action="/w/login">'
-                f'<input type=hidden name=account value="{_e(account)}">'
-                '<p class=sub>验证码已发到 ' + _e(account) + '，10 分钟内有效。</p>'
-                '<input name=code inputmode=numeric autocomplete=one-time-code '
-                'placeholder="6 位验证码" maxlength=8 style="margin-bottom:12px">'
-                '<button>登录</button>'
-                '<a href="/w" style="margin-left:12px">换个账号</a>'
-                '</form></div>')
-        return _page("RunnerCoach", body, msg=msg)
-    body = ('<div class=card><h2 style="margin-top:0">用 App 的账号登录</h2>'
-            '<form method=post action="/w/send">'
-            '<input name=account placeholder="手机号或邮箱" autocomplete=username '
-            'style="margin-bottom:12px">'
-            '<button>发送验证码</button></form>'
-            '<p class=sub style="margin-bottom:0">账号和 App 里登录的是同一个，'
-            '不用另外注册。</p></div>'
-            '<p class=sub>这里只能看小组相关的数据：榜单、赛事、远征。'
-            '今日训练、历史分析这些存在手机本地，网页上没有。</p>')
-    return _page("RunnerCoach", body, msg=msg)
-
-
 # ---------------------------------------------------------------- 我的小组
 def _my_groups(me) -> tuple[list, str]:
     """(小组列表, 错误文案)。读失败时给空列表和一句能看懂的说明。"""
@@ -180,17 +155,17 @@ def home(me, lst=None) -> bytes:
     return _page("我的小组", body, me)
 
 
-def _msg_box(msg: str) -> str:
-    return f'<p class=sub>{_e(msg)}</p>' if msg else ""
-
-
 # ---------------------------------------------------------------- 路由
 def handle_get(path: str, query: dict, cookie: str | None) -> tuple:
     html = "text/html; charset=utf-8"
     me = M.me_of(cookie)
     if path in ("", "/w"):
         if me is None:
-            return (200, login_page(), html, {})
+            # 登录页只有一份（/app/login），这里不再维护第二套：
+            # 以前 /w 那份文案还写着「今日训练、历史分析网页上没有」，
+            # 而 /app 早就有了，两页同时存在只会让人怀疑登录坏了。
+            q = urllib.parse.urlencode({"next": "/w"})
+            return (303, b"", "text/plain", {"Location": f"/app/login?{q}"})
         lst, err = _my_groups(me)
         # 只有一个组时直达组页，和 App 一样（带 ?list=1 才看列表）。
         # 列表页对单组用户是纯中转，点一下还是进同一个组。
@@ -202,7 +177,8 @@ def handle_get(path: str, query: dict, cookie: str | None) -> tuple:
     parts = [p for p in path.strip("/").split("/") if p]
     if len(parts) >= 3 and parts[0] == "w" and parts[1] == "g" and parts[2].isdigit():
         if me is None:
-            return (303, b"", "text/plain", {"Location": "/w"})
+            q = urllib.parse.urlencode({"next": path})
+            return (303, b"", "text/plain", {"Location": f"/app/login?{q}"})
         import webgroup as WG
 
         return WG.handle(me, int(parts[2]), parts[3:], query)
@@ -217,32 +193,13 @@ def handle_post(path: str, form: dict, cookie: str | None) -> tuple:
 
     if path in ("/w", "/w/"):
         return (303, b"", "text/plain", {"Location": "/w"})
-    if path == "/w/send":
-        import app as A
-
-        account = s("account").strip()
-        try:
-            A.api_sms_send({"account": account}, "web")
-        except Exception as e:      # noqa: BLE001 - Gate 也走这里
-            hint = str(getattr(e, "message", e))
-            return (200, login_page(hint), "text/html; charset=utf-8", {})
-        return (200, login_page(account=account, sent=True),
-                "text/html; charset=utf-8", {})
-    if path == "/w/login":
-        import app as A
-
-        account, code = s("account").strip(), s("code").strip()
-        try:
-            r = A.api_auth({"account": account, "code": code,
-                            "device_name": "RunnerCoach 网页"}, "web")
-        except Exception as e:      # noqa: BLE001
-            return (200, login_page(str(getattr(e, "message", e)), account, True),
-                    "text/html; charset=utf-8", {})
-        return (303, b"", "text/plain",
-                {"Location": "/w",
-                 "Set-Cookie": M._cookie_header(str(r["token"]))})
+    if path in ("/w/send", "/w/login"):
+        # 老地址留着不至于 404：把动作交给统一登录页。表单内容带不过去，
+        # 但没人会点到——未登录看到的就是 /app/login。
+        return (303, b"", "text/plain", {"Location": "/app/login"})
     if path == "/w/logout":
         return (303, b"", "text/plain",
-                {"Location": "/w",
-                 "Set-Cookie": f"{M.COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"})
+                {"Location": "/app/login",
+                 "Set-Cookie": f"{M.COOKIE}=; Path=/; HttpOnly; SameSite=Lax; "
+                               "Max-Age=0"})
     return (404, b"<h3>404</h3>", "text/plain; charset=utf-8", {})
