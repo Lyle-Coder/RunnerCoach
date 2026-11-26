@@ -7006,10 +7006,12 @@ def run() -> int:
     assert 'kind == "sports"' in _wrender, "渲染子进程不认识 sports"
     assert 'action="/__sports"' in _wsapp, \
         "运动设置表单还指向只认本机的 /__sports"
-    # /w 是独立页壳：从 /app 点「小组」跳过去后底栏会消失，回不来。
+    # /w 不再自带底栏：外壳统一成 ui.page + _shell（那边已经有 nav）。
+    # 保留这条的意思是「从 /app 点进小组必须还能回来」——现在由 _shell 保证，
+    # 所以这里改为钉住「它确实走的是同一个外壳」。
     _wsrc = (ROOT / "server/web.py").read_text(encoding="utf-8")
-    assert "def _wnav" in _wsrc and "wnav" in _wsrc, \
-        "只读组页没有底部导航，从 /app 跳进去就回不来"
+    assert "W._shell(" in _wsrc and "U.page(" in _wsrc, \
+        "只读组页又脱离了统一外壳（底栏/返回会跟着丢）"
     assert '("/w", "小组")' in _wsrc
 
     # 登录页只能有一份（2.1.15）：/app、/w、/manage 以前各写一套，文案互相
@@ -9136,6 +9138,17 @@ def run() -> int:
         "网页版没把 /content/ 改写到 /v1/content/（插画会是坏图）"
     assert 'url("/fonts/\'' in _wa4 or "url(\"/fonts/" in _wa4, \
         "网页版没把衬线字体改写到 /v1/content/"
+
+    # ---- 网页版只许有一套外壳 ------------------------------------------
+    # 小组页以前是第二套壳（manage.CSS + 自己的 body/nav），从「今日」点进
+    # 「小组」像换了个 App。现在统一走 ui.page + webapp._shell：谁再塞一套
+    # 自己的 <html>/<style>/<nav> 回来，这条会红。
+    _webpy = (ROOT / "server/web.py").read_text(encoding="utf-8")
+    assert "U.page(" in _webpy and "W._shell(" in _webpy, \
+        "小组页没走统一外壳（ui.page + _shell）"
+    assert "<!doctype html>" not in _webpy.split("def _page")[1][:600], \
+        "小组页又在自己拼一整页 HTML"
+    assert 'class="wnav"' not in _webpy, "小组页又长出了第二套底栏"
 
     # ---- M5 分享护栏 --------------------------------------------------
     _sh = (ROOT / "server/share.py").read_text(encoding="utf-8")

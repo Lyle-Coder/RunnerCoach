@@ -31,21 +31,10 @@ try:
 except Exception:      # noqa: BLE001 - 远征模块没部署时其余页面照样能开
     X = None
 
-# 在 /manage 的样式上加几行。沿用同一份 CSS 变量和组件，
-# 两个后台看起来是一套东西，而不是两个拼起来的站。
+# 组页正文专用的几个 class（.glist/.rk/.seg/.post/.sub2）。
+# **只在 ui.CSS 之上补缺**：颜色、字号、圆角都从 token 来，不重新定义
+# 基础样式——两套壳就是这么分叉的（见 docs/设计语言.md）。
 EXTRA_CSS = """
-/* 底部导航：/w 原来是一张独立的页，从 /app 点「小组」跳进来后底栏就没了，
-   只能靠浏览器后退回去。四个 tab 指向和 /app 完全相同的地址，用户感觉
-   还是同一个应用。 */
-.wnav{position:fixed;left:0;right:0;bottom:0;z-index:60;display:flex;
-  background:rgba(8,13,21,.96);border-top:1px solid rgba(255,255,255,.08);
-  padding:6px 4px calc(6px + env(safe-area-inset-bottom));
-  backdrop-filter:blur(12px)}
-.wnav a{flex:1;min-height:44px;display:flex;align-items:center;
-  justify-content:center;text-decoration:none;color:#7A8DA4;font-size:12px;
-  font-weight:600;border-radius:12px}
-.wnav a.on{color:#9CC6FF;background:rgba(59,130,246,.12)}
-body{padding-bottom:calc(64px + env(safe-area-inset-bottom))!important}
 .glist a{display:block;padding:14px 16px;border-radius:12px;margin-bottom:10px;
   background:var(--card,#151b26);text-decoration:none;color:inherit;
   border:1px solid rgba(128,128,128,.18)}
@@ -76,37 +65,25 @@ _WEB_TABS = (("/app", "今日"), ("/app/ai", "教练"), ("/w", "小组"),
              ("/app/history", "历史"), ("/app/me", "我的"))
 
 
-def _wnav(active: str = "/w") -> str:
-    """底部四个 tab。地址和 /app 用的是同一套，点过去不会掉出应用。"""
-    out = []
-    for href, label in _WEB_TABS:
-        cls = ' class="on"' if href == active else ""
-        out.append(f'<a href="{href}"{cls}>{label}</a>')
-    return '<nav class="wnav">' + "".join(out) + "</nav>"
-
-
 def _page(title: str, body: str, me=None, msg: str = "",
           css: str = "", back: tuple | None = None) -> bytes:
-    # 标题下原来固定挂一条「我的小组」链接，和底部导航的第一个 tab 重复；
-    # 名字为空时还会显示成「登录中： · 退出」，中间空一截。
-    head = "<div class=wrap>"
-    if back:
-        head += f'<a class=back href="{_e(back[1])}">‹ {_e(back[0])}</a>'
-    head += f"<h1>{_e(title)}</h1>"
-    if me is not None:
-        who = ""
-        if isinstance(me, dict):
-            who = str(me.get("nickname") or me.get("phone") or "").strip()
-        label = f"登录中：{_e(who)}" if who else "已登录"
-        head += ('<div class=sub style="margin-top:6px">' + label +
-                 ' · <form class=inline method=post action="/w/logout">'
-                 '<button class=ghost>退出</button></form></div>')
-    tip = f'<div class=msg>{_e(msg)}</div>' if msg else ""
-    return ("<!doctype html><html lang=zh-CN><head><meta charset=utf-8>"
-            "<meta name=viewport content='width=device-width,initial-scale=1'>"
-            f"<title>{_e(title)} · RunnerCoach</title>"
-            f"<style>{M.CSS}{EXTRA_CSS}{css}</style></head>"
-            f"<body>{head}{tip}{body}{_wnav()}</div></body></html>").encode("utf-8")
+    """小组页的外壳：**和 /app/* 完全同一套**（ui.page + webapp._shell）。
+
+    以前这里是第二套壳（`manage.CSS` + `.wrap` + 自己那份 `<nav class=wnav>`）：
+    底栏长得像，页头/卡片/字号全不一样，从「今日」点进「小组」像换了个 App。
+    现在只保留一个外壳来源，组页的正文照样用原来的语义化 class（EXTRA_CSS
+    里那些 .rk / .seg / .glist），所以正文一行没改。
+
+    `me` 只为兼容旧调用保留：App 侧也没有「已登录 · 退出」这一行——退出在
+    「我的」里，页头不该重复一个账号状态。
+    """
+    import webapp as W
+    from garmin_cn import ui as U
+
+    note = (f'<div class="webbanner">{_e(msg)}</div>' if msg else "")
+    inner = U.page("小组", title, "", note + body, back=back,
+                   css=EXTRA_CSS + css)
+    return W._shell(inner, "/w").encode("utf-8")
 
 
 def _km(m) -> str:

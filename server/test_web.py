@@ -252,7 +252,8 @@ def main() -> int:
         check("组页有荣誉入口", f"/w/g/{gid}/shirts" in txt, "")
         check("组页有三个探索格", f"/w/g/{gid}/bingo" in txt
               and f"/w/g/{gid}/map" in txt, "")
-        check("组页有二级页返回", 'class=back' in txt, "")
+        # 外壳换成 ui.page 后属性带引号了，两种写法都认
+        check("组页有二级页返回", 'class="back"' in txt or "class=back" in txt, "")
 
         st, _, txt, _ = req("GET", f"/w/g/{gid}/board", cookie=ck_a)
         check("榜单页 200", st == 200 and "完整榜单" in txt, f"{st}")

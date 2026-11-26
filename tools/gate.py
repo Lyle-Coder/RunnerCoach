@@ -96,6 +96,7 @@ _check("test_manage", _py("server/test_manage.py"),
        "后台管理页与权限")
 _check("test_groups", _py("server/test_groups.py"),
        _any("server/groups.py", "server/ranking.py", "server/live.py",
+            "server/web.py", "server/webgroup.py",
             "garmin_cn/group", "garmin_cn/explore.py"),
        "小组接口：榜单/上报/轨迹/赛事")
 _check("test_native", _py("tools/test_native.py"),
