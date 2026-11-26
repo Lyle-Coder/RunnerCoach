@@ -205,16 +205,32 @@ details.adv[open] summary{margin-bottom:8px}
   border-top-color:var(--brand-ink);border-radius:50%;animation:sp .7s linear infinite;
   vertical-align:-1px}
 @keyframes sp{to{transform:rotate(360deg)}}
+/* ---- 卡片区头 / 饮食 / 建议（2.1.13：按 Ai 那版重排） ---- */
+.card>header{display:flex;align-items:baseline;justify-content:space-between;
+  gap:10px;margin-bottom:6px}
+.eyebrow{font-size:12px;font-weight:600;letter-spacing:.8px;color:var(--ink-3)}
+.dim{color:var(--ink-3)}
+.small{font-size:12px}
+.card .quick{justify-content:flex-start;margin-top:2px}
+.quick button i{font-style:normal;font-size:11px;color:var(--ink-3);margin-left:6px;
+  font-variant-numeric:tabular-nums}
+.madd{display:grid;grid-template-columns:minmax(0,1fr) 74px 50px;gap:6px;margin-top:10px}
+.madd input{height:36px;padding:0 10px;border-radius:10px;border:1px solid var(--line);
+  background:var(--surface-2);color:var(--ink);font:inherit;font-size:14px;min-width:0}
+.madd input.num{text-align:right;font-variant-numeric:tabular-nums}
+.mfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
+.dhead{display:block;font-size:16px;font-weight:600;line-height:1.45;margin:2px 0 0}
+.sk{border-radius:10px;background:linear-gradient(90deg,#16202F 25%,#22304A 37%,#16202F 63%);
+  background-size:400% 100%;animation:sh 1.2s ease infinite}
 .foot{text-align:center;font-size:11px;color:var(--ink-3);line-height:1.7;margin-top:24px}
 """
 
 BODY = """
 <div class="wrap">
   <header class="top">
-    <div class="kicker">教练 · AI 建议</div>
-    <h1>AI 教练</h1>
-    <p class="lede">按今天的恢复度、睡眠和负荷给出训练建议，也能就着记录聊。</p>
-    <div class="chips"><span class="chip" id="sub">正在读取状态…</span></div>
+    <div class="kicker" id="kick">教练</div>
+    <h1 id="h1">今天</h1>
+    <div class="chips" id="chips"><span class="chip" id="sub">正在读取状态…</span></div>
     <div class="gear" id="gear" title="模型服务">⚙</div>
   </header>
 
@@ -423,119 +439,248 @@ function skeletons(n) {
 }
 
 /* ---------------- 今日 ---------------- */
-async function viewToday(force) {
-  const v = $('#view');
-  if (cache.today && !force) { v.replaceChildren(cache.today); return; }
-  v.replaceChildren(el('div', 'card', ''));
-  v.firstChild.appendChild(skeletons(5));
-
-  const j = await api('daily', {force: !!force});
-  if (!j.ok) {
-    const box = el('div');
-    box.appendChild(errBox(j, () => viewToday(false)));
-    v.replaceChildren(box);
-    return;
+async function getJSON(url) {
+  try {
+    const r = await fetch(url, {cache: 'no-store'});
+    let j = null;
+    try { j = await r.json(); } catch (e) { j = null; }
+    return j || {ok: false, error: 'HTTP ' + r.status};
+  } catch (e) {
+    return {ok: false, error: String((e && e.message) || e)};
   }
-  const frag = document.createDocumentFragment();
+}
 
-  /* ① hero：一句结论 + 一句理由 + **一个**动作。
-        主操作按状态收口：配好模型就「问教练」，没配好就「去设置模型」。
-        以前这里是「结论 + 安排 + 别做 + 为什么」全塞一张卡，四个部分一样重，
-        看完不知道该干嘛。 */
-  const ready = !!(STATE.config && STATE.config.configured);
-  const tone = j.watch ? 'warn' : 'ok';
-  const hero = el('div', 'card c-hero');
-  hero.appendChild(el('div', 'c-verdict',
-    '<i class="c-dot ' + tone + '"></i>' + esc(j.headline || '今日建议')));
-  if (j.focus) hero.appendChild(el('p', 'c-para', esc(j.focus)));
-  const cta = el('button', 'btn primary wide', ready ? '问教练' : '去设置模型');
-  cta.onclick = () => ready ? switchTab('chat') : openSheet();
-  hero.appendChild(cta);
-  if (j.why) {
-    /* 「为什么」是依据，不是结论：默认收起，想核对再点开。 */
-    const d = el('details', 'c-fold');
-    d.appendChild(el('summary', null, '为什么这么建议'));
-    d.appendChild(el('div', 'c-why', esc(j.why)));
-    hero.appendChild(d);
+/* 页头跟着 tab 换。标题写「今天的事实」（今天的课 / 体重数值），不是功能名
+   ——这一版最要紧的一条：第一眼看到的是今天，不是「AI 教练」。 */
+function setHead(kick, h1, chips) {
+  const k = $('#kick'), h = $('#h1'), box = $('#chips');
+  if (k) k.textContent = kick || '教练';
+  if (h) h.textContent = h1 || '今天';
+  if (!box) return;
+  box.querySelectorAll('.chip').forEach(n => { if (n.id !== 'sub') n.remove(); });
+  (chips || []).forEach(t => {
+    if (t) box.appendChild(el('span', 'chip', esc(t)));
+  });
+  // 模型那颗胶囊放最后：它回答的是「谁在给建议」，不是「今天怎么样」。
+  const sub = $('#sub');
+  if (sub && sub.parentNode === box) box.appendChild(sub);
+}
+
+async function loadStatus() {
+  if (STATE.today) return STATE.today;
+  const d = await getJSON('/api/v1/today');
+  STATE.today = (d && d.ok !== false) ? d : {};
+  return STATE.today;
+}
+
+async function loadHome() {
+  if (STATE.home) return STATE.home;
+  const d = await getJSON('/api/v1/ai');
+  STATE.home = (d && d.ok) ? d : {ok: false, enabled: false, quick: []};
+  return STATE.home;
+}
+
+/* ① 今天吃了什么：**全部本地**，不等模型。快捷一颗、手填一行，落盘就更新。
+   旧页把这一块排在最下面，还和「等模型」绑在同一次加载里——想记一口吃的
+   得先陪它转圈。 */
+function buildMeal(home, today) {
+  const card = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '今天吃了什么'));
+  const meta = el('span', 'dim small', '还没记');
+  head.appendChild(meta);
+  card.appendChild(head);
+
+  const quick = el('div', 'quick');
+  (home.quick || []).slice(0, 8).forEach(q => {
+    const b = el('button', null, esc(q.name));
+    b.appendChild(el('i', null, String(q.kcal)));
+    b.onclick = () => record(q.name, Number(q.kcal), q.protein_g);
+    quick.appendChild(b);
+  });
+  if (quick.childNodes.length) card.appendChild(quick);
+
+  const add = el('div', 'madd');
+  const n1 = el('input');
+  n1.placeholder = '吃了什么，比如 半碗面'; n1.maxLength = 30;
+  const n2 = el('input');
+  n2.className = 'num'; n2.inputMode = 'numeric'; n2.placeholder = 'kcal';
+  const ok = el('button', 'btn primary sm', '记');
+  ok.onclick = () => {
+    const name = (n1.value || '').trim();
+    const kcal = Number(n2.value || 0);
+    if (!name || !(kcal > 0)) { note.textContent = '写个名字、填个热量再记'; return; }
+    record(name, kcal, 0).then(done => {
+      if (done) { n1.value = ''; n2.value = ''; }
+    });
+  };
+  add.appendChild(n1); add.appendChild(n2); add.appendChild(ok);
+  card.appendChild(add);
+
+  const foot = el('div', 'mfoot');
+  const footTxt = el('span', 'dim small', '');
+  const shot = el('button', 'btn sm', '拍照 / 描述');
+  shot.onclick = () => {
+    if (window.GC && GC.action) GC.action('mealShot');
+    else note.textContent = '拍照记饮食要在 App 里用。';
+  };
+  foot.appendChild(footTxt); foot.appendChild(shot);
+  card.appendChild(foot);
+
+  const note = el('div', 'note', '');
+  card.appendChild(note);
+
+  function paint(meal) {
+    const kcal = (meal && meal.kcal) || 0;
+    const target = (today.nutrition || {}).target_kcal;
+    const left = target ? Math.max(0, target - kcal) : null;
+    meta.textContent = (kcal ? kcal + ' kcal' : '还没记')
+      + (left != null ? ' · 还能吃 ' + left : '');
+    const its = (meal && meal.items) || [];
+    footTxt.textContent = its.length
+      ? its.map(m => ((m.time ? m.time + ' ' : '') + (m.name || ''))).join('，')
+      : '热量不确定？拍照或描述，让模型估一次。';
   }
-  const meta = el('div', 'c-meta');
-  meta.appendChild(el('span', null,
-    (j.cached ? '缓存 · ' : '') + esc(j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : '')));
-  const b = el('button', 'btn sm', '重新生成');
-  b.onclick = () => viewToday(true);
-  meta.appendChild(b);
-  hero.appendChild(meta);
-  frag.appendChild(hero);
+  paint(home.meal || {});
 
-  /* ② 二级：今天怎么做。做与不做合在一张卡：它们回答的是同一个问题，
-        分成两块会读成两件事。 */
-  if ((j.dos || []).length || (j.donts || []).length || j.watch) {
-    const act = el('div', 'card');
-    act.appendChild(el('div', 'c-sec', '今天怎么做'));
+  function record(name, kcal, protein) {
+    note.textContent = '记录中…';
+    return fetch('/api/v1/ai/meal', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: name, kcal: kcal, protein_g: protein || 0})
+    }).then(r => r.json()).then(j => {
+      if (!j.ok) { note.textContent = j.error || '没记上'; return false; }
+      paint(j.meal || {});
+      note.textContent = '已记：' + name;
+      if (home) home.meal = j.meal || home.meal;
+      return true;
+    }).catch(e => { note.textContent = '没记上：' + ((e && e.message) || e); return false; });
+  }
+
+  return card;
+}
+
+/* ② 今日建议：慢的只有这一张卡。失败也只坏这一张，饮食和页头照样在。
+   建议本身缓存进 STATE.advice：切 tab 回来不再花钱重算一遍。 */
+function buildAdvice(home) {
+  const card = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '今日建议'));
+  const meta = el('span', 'dim small', '');
+  head.appendChild(meta);
+  card.appendChild(head);
+
+  const body = el('div');
+  card.appendChild(body);
+
+  function paint(j) {
+    body.replaceChildren();
+    meta.textContent = (j.cached ? '缓存 · ' : '') + (j.model || '')
+      + (j.elapsed ? ' · ' + j.elapsed + 's' : '');
+    body.appendChild(el('b', 'dhead', esc(j.headline || '今日建议')));
+    if (j.focus) body.appendChild(el('div', 'focus', esc(j.focus)));
     if ((j.dos || []).length) {
       const ul = el('ul', 'list');
+      ul.style.marginTop = '9px';
       j.dos.forEach(t => {
         const li = el('li');
         li.appendChild(el('span', 'ic yes', '✓'));
         li.appendChild(el('span', null, esc(t)));
         ul.appendChild(li);
       });
-      act.appendChild(ul);
+      body.appendChild(ul);
     }
     if ((j.donts || []).length) {
-      act.appendChild(el('div', 'c-sub', '今天先别做'));
       const ul = el('ul', 'list');
+      ul.style.marginTop = '9px';
       j.donts.forEach(t => {
         const li = el('li');
         li.appendChild(el('span', 'ic no', '×'));
         li.appendChild(el('span', null, esc(t)));
         ul.appendChild(li);
       });
-      act.appendChild(ul);
+      body.appendChild(ul);
     }
     if (j.watch) {
       const w = el('div', 'c-warn');
       w.appendChild(el('span', null, '⚠'));
       w.appendChild(el('span', null, esc(j.watch)));
-      act.appendChild(w);
+      body.appendChild(w);
     }
-    frag.appendChild(act);
+    if (j.why) {
+      const d = el('details', 'det');
+      d.appendChild(el('summary', null, '为什么这么安排'));
+      d.appendChild(el('div', null, esc(j.why)));
+      body.appendChild(d);
+    }
+    const bar = el('div');
+    bar.style.marginTop = '10px';
+    const b = el('button', 'btn sm', '重新生成');
+    b.onclick = () => load(true);
+    bar.appendChild(b);
+    body.appendChild(bar);
   }
 
-  /* ③ 三级：两个入口。灰标题、不画竖条——它们不是这一页的重点。 */
-  const last = el('div', 'card');
-  last.appendChild(el('div', 'c-lvl3', '上一次训练'));
-  last.appendChild(el('div', 'focus', '看看这次练得怎么样，下次有什么可以调整。'));
-  const ab = el('button', 'btn sm', '分析最近一次训练');
-  ab.style.marginTop = '12px';
-  ab.onclick = () => analyzeLast(ab, last);
-  last.appendChild(ab);
-  frag.appendChild(last);
+  async function load(force) {
+    if (!force && STATE.advice) { paint(STATE.advice); return; }
+    body.replaceChildren();
+    const s = el('div', 'sk', '');
+    s.style.height = '110px';
+    body.appendChild(s);
+    const j = await api('daily', {force: !!force});
+    if (!j.ok) {
+      body.replaceChildren();
+      meta.textContent = '';
+      body.appendChild(errBox(j, () => load(true)));
+      return;
+    }
+    STATE.advice = j;
+    paint(j);
+  }
 
-  // 拍照记饮食：识别结果由 App 原生弹框确认；保存后一图流/看板/教练上下文
-  // 读的都是同一份 meals.json，不需要在这里再传一遍。
-  const mealCard = el('div', 'card');
-  mealCard.appendChild(el('div', 'c-lvl3', '今天吃了什么'));
-  mealCard.appendChild(el('div', 'focus',
-    '拍张照，或直接写下吃了什么。补一句份量能让热量和营养估算更准。'));
-  const mtxt = el('div', 'note', '正在读取今日记录…');
-  mealCard.appendChild(mtxt);
-  const mbtn = el('button', 'btn sm', '记饮食（拍照 / 直接描述）');
-  mbtn.style.marginTop = '10px';
-  mbtn.onclick = () => {
-    if (window.GC && GC.action) GC.action('mealShot');
-    else alert('拍照记饮食需要在 App 里使用');
-  };
-  mealCard.appendChild(mbtn);
-  api('meal.today').then(m => {
-    if (!m || !m.ok) { mtxt.textContent = ''; return; }
-    mtxt.textContent = m.kcal
-      ? `今日已记 ${m.kcal} kcal · 蛋白 ${m.protein_g} g · ${m.count || 0} 项`
-      : '今天还没记录';
-  });
-  frag.appendChild(mealCard);
+  if (home && home.enabled === false) {
+    body.appendChild(errBox({off: true, kind: 'off',
+      error: 'AI 教练已关闭。打开后每天给你一句结论和几条具体安排。'}, openSheet));
+  } else {
+    load(false);
+  }
+  return card;
+}
 
-  cache.today = frag;
+/* ③ 训练解读：按需，一行入口，不占一张卡的位置。 */
+function buildReview(home) {
+  const card = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '训练解读'));
+  card.appendChild(head);
+  const res = el('div');
+  const row = el('div', 'mfoot');
+  row.appendChild(el('span', 'dim small', '想看看最近这次练得怎么样？'));
+  const b = el('button', 'btn sm', '分析最近一次训练');
+  b.disabled = !(home && home.enabled);
+  b.onclick = () => analyzeLast(b, res);
+  row.appendChild(b);
+  card.appendChild(row);
+  card.appendChild(res);
+  return card;
+}
+
+async function viewToday(force) {
+  const v = $('#view');
+  const home = await loadHome();
+  const today = await loadStatus();
+  const items = (((today.plan || {}).today || {}).items) || [];
+  const course = items.map(x => x.name).filter(Boolean).join(' · ');
+  const rd = today.readiness || {};
+  const d = new Date();
+  setHead('教练 · ' + (d.getMonth() + 1) + '-' + d.getDate(),
+          course || '今天',
+          [rd.score != null ? '恢复度 ' + rd.score : '', rd.verdict || '']);
+
+  const frag = document.createDocumentFragment();
+  frag.appendChild(buildMeal(home, today));
+  frag.appendChild(buildAdvice(home));
+  frag.appendChild(buildReview(home));
   v.replaceChildren(frag);
 }
 
@@ -598,79 +743,96 @@ function spark(points, key) {
   return svg;
 }
 
+/* ---------------- 体重 ---------------- */
+function weightHeadParts(j) {
+  const pts = j.points || [];
+  const last = pts.length ? pts[pts.length - 1] : null;
+  const dl = Number(j.delta_total || 0);
+  const dw = Number(j.delta_per_week || 0);
+  const big = (last && last.weight != null) ? (Number(last.weight)).toFixed(1) + ' kg' : '—';
+  return ['体重 · 最近 ' + (j.days || 60) + ' 天', big, [
+    (dl > 0 ? '+' : '') + dl.toFixed(1) + ' kg',
+    (dw > 0 ? '+' : '') + dw.toFixed(2) + ' kg/周',
+    (j.stale_days ? '已 ' + j.stale_days + ' 天没称' : '')
+  ]];
+}
+
 async function viewWeight(force) {
   const v = $('#view');
-  if (cache.weight && !force) { v.replaceChildren(cache.weight); return; }
+  if (cache.weight && !force) {
+    if (cache.weightHead) setHead(cache.weightHead[0], cache.weightHead[1], cache.weightHead[2]);
+    v.replaceChildren(cache.weight);
+    return;
+  }
   v.replaceChildren(el('div', 'card', ''));
   v.firstChild.appendChild(skeletons(4));
 
   const j = await api('weight', {days: 60, force: !!force});
   if (!j.ok) {
+    setHead('体重 · 最近 60 天', '—', []);
     const box = el('div');
     box.appendChild(errBox(j, () => viewWeight(false)));
     v.replaceChildren(box);
     return;
   }
+  const hp = weightHeadParts(j);
+  setHead(hp[0], hp[1], hp[2]);
+  cache.weightHead = hp;
+
+  const pts = j.points || [];
+  const last = pts.length ? pts[pts.length - 1] : null;
   const frag = document.createDocumentFragment();
 
-  /* ① hero：一句结论 + 两个变化数 + 一个动作。 */
-  const dl = Number(j.delta_total || 0);
-  const dw = Number(j.delta_per_week || 0);
-  const hero = el('div', 'card c-hero');
-  hero.appendChild(el('div', 'c-verdict',
-    '<i class="c-dot ' + (Math.abs(dw) > 0.7 ? 'warn' : 'ok') + '"></i>'
-    + esc(j.summary || '体重趋势')));
-  const chips = el('div', 'chips');
-  chips.style.marginTop = '10px';
-  chips.appendChild(el('span', 'chip', (dl > 0 ? '+' : '') + dl.toFixed(1) + ' kg'));
-  chips.appendChild(el('span', 'chip', (dw > 0 ? '+' : '') + dw.toFixed(2) + ' kg/周'));
-  chips.appendChild(el('span', 'chip', '最近 ' + j.days + ' 天'));
-  hero.appendChild(chips);
-  const rb = el('button', 'btn primary wide', '重新分析');
-  rb.onclick = () => viewWeight(true);
-  hero.appendChild(rb);
-  if (j.rate_verdict) {
-    const d = el('details', 'c-fold');
-    d.appendChild(el('summary', null, '这个速度合适吗'));
-    d.appendChild(el('div', 'c-why', esc(j.rate_verdict)));
-    hero.appendChild(d);
-  }
-  const meta = el('div', 'c-meta');
-  meta.appendChild(el('span', null,
-    (j.cached ? '缓存 · ' : '') + esc(j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : '')));
-  hero.appendChild(meta);
-  frag.appendChild(hero);
-
-  /* ② 二级：趋势。 */
+  /* ① 曲线先出来：这一页最常被打开的理由是「我今天多少斤」，不是解读。 */
   const c1 = el('div', 'card');
-  c1.appendChild(el('div', 'c-sec', '趋势'));
-  c1.appendChild(spark(j.points, 'weight'));
+  c1.appendChild(spark(pts, 'weight'));
+  if (pts.length) {
+    const foot = el('div', 'mfoot');
+    foot.appendChild(el('span', 'dim small',
+      (pts[0].date || '—') + ' → ' + (last.date || '—')));
+    foot.appendChild(el('span', 'dim small', pts.length + ' 次称重'));
+    c1.appendChild(foot);
+  }
   frag.appendChild(c1);
 
-  /* ③ 三级：接下来两周 / 注意 / 吃法。 */
-  if ((j.actions || []).length || (j.cautions || []).length) {
-    const c2 = el('div', 'card');
-    if ((j.actions || []).length) {
-      c2.appendChild(el('div', 'c-lvl3', '接下来两周'));
-      const ul = el('ul', 'list');
-      j.actions.forEach(t => {
-        const li = el('li'); li.appendChild(el('span', 'ic yes', '✓'));
-        li.appendChild(el('span', null, esc(t))); ul.appendChild(li);
-      });
-      c2.appendChild(ul);
-    }
-    if ((j.cautions || []).length) {
-      c2.appendChild(el('div', 'c-sub', '注意'));
-      const ul = el('ul', 'list');
-      j.cautions.forEach(t => {
-        const li = el('li'); li.appendChild(el('span', 'ic warn', '!'));
-        li.appendChild(el('span', null, esc(t))); ul.appendChild(li);
-      });
-      c2.appendChild(ul);
-    }
-    frag.appendChild(c2);
+  /* ② 解读：慢的那一张，自己转圈，不挡曲线。 */
+  const c2 = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '解读'));
+  const meta = el('span', 'dim small',
+    (j.cached ? '缓存 · ' : '') + (j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : ''));
+  head.appendChild(meta);
+  c2.appendChild(head);
+  c2.appendChild(el('b', 'dhead', esc(j.summary || '体重趋势')));
+  const mkList = (arr, cls, mark) => {
+    if (!(arr || []).length) return;
+    const ul = el('ul', 'list');
+    ul.style.marginTop = '9px';
+    arr.forEach(t => {
+      const li = el('li');
+      li.appendChild(el('span', 'ic ' + cls, mark));
+      li.appendChild(el('span', null, esc(t)));
+      ul.appendChild(li);
+    });
+    c2.appendChild(ul);
+  };
+  mkList(j.actions, 'yes', '✓');
+  mkList(j.cautions, 'warn', '!');
+  if (j.rate_verdict) {
+    const d = el('details', 'det');
+    d.appendChild(el('summary', null, '这个速度合适吗'));
+    d.appendChild(el('div', null, esc(j.rate_verdict)));
+    c2.appendChild(d);
   }
+  const bar = el('div');
+  bar.style.marginTop = '10px';
+  const rb = el('button', 'btn sm', '重新分析');
+  rb.onclick = () => viewWeight(true);
+  bar.appendChild(rb);
+  c2.appendChild(bar);
+  frag.appendChild(c2);
 
+  /* ③ 吃法：目标四格 + 一句话。 */
   if (j.nutrition || (j.target && j.target.target_kcal)) {
     const c3 = el('div', 'card');
     c3.appendChild(el('div', 'c-lvl3', '吃法'));
