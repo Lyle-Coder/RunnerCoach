@@ -497,20 +497,27 @@ def _webify(html: str) -> str:
         ('href="/me"', 'href="/app/me"'),
         ('href="/privacy"', 'href="/app/privacy"'),
         ('action="/__sports"', 'action="/app/sports"'),
-        # 计划页的「推到佳明手表」原来指向 App 的本机接口，网页上点了 404。
+        # 计划页的全部写操作：App 走 `/__plan/*`（本机 + 页面令牌），网页版收进
+        # `/app/plan/*`（会话鉴权），由 `_plan_op_post` → `web_plan.py` 子进程执行。
+        # 表单的 action 必须逐条改：漏一条就是「点了没反应 / 掉到落地页」。
+        # 先长后短、先具体后笼统，避免 `/plan/edit` 被 `/plan` 吃掉。
         ('action="/__plan/push"', 'action="/app/plan/push"'),
+        ('action="/__plan/save"', 'action="/app/plan/save"'),
+        ('action="/__plan/generate"', 'action="/app/plan/generate"'),
+        ('action="/__plan/confirm"', 'action="/app/plan/confirm"'),
+        ('formaction="/__plan/discard"', 'formaction="/app/plan/discard"'),
+        ('action="/__plan/clear"', 'action="/app/plan/clear"'),
+        ('action="/__plan/rules"', 'action="/app/plan/rules"'),
+        ('href="/plan/edit"', 'href="/app/plan/edit"'),
+        ('href="/plan/draft"', 'href="/app/plan/draft"'),
+        # 导训练到高驰（/training）还没接：先收回计划页，别让人点了掉到落地页
+        ('href="/training"', 'href="/app/plan"'),
         ('href="/sports"', 'href="/app/me"'),
         ('href="/files"', 'href="/app/me"'),
         ('href="/ai"', 'href="/app/me"'),
         # 今日页「HRV 今天还没同步到 · 去「佳明」体检」指的是 App 的 /garmin-api，
         # 网页版这一页在 /app 下。不改写就会落到落地页。
         ('href="/garmin-api"', 'href="/app/garmin-api"'),
-        # 下面三个是「本机 + 页面令牌」的写操作页（改课表 / 草稿 / 导训练到高驰），
-        # 网页版还没有对应实现。先收回计划页，别让人点了掉到落地页；
-        # 计划页那一轮会把它们真正接上。
-        ('href="/plan/edit"', 'href="/app/plan"'),
-        ('href="/plan/draft"', 'href="/app/plan"'),
-        ('href="/training"', 'href="/app/plan"'),
         ('href="/"', 'href="/app"'),
     )
     for a, b in links:
@@ -716,7 +723,15 @@ def _shell(html: str, active: str, banner: str = "", fresh: str = "",
           "var aid=n.getAttribute('data-aid');"
           "if(aid){location.href='/app/act?aid='+encodeURIComponent(aid)"
           "+'&from='+(location.pathname.indexOf('/app/history')===0?'history':'today');"
-          "return;}}"
+          "return;}"
+          # 计划页的「刷新计划 / 生成」是 App 里的原生按钮（data-act），网页版
+          # 没有桥，点了完全没反应。这里换成一个隐藏表单 POST 上去，服务端
+          # 走完 303 回来，横幅自己会说「训练计划已更新」。
+          "if(n.getAttribute('data-act')==='planRefresh'){"
+          "if(n.getAttribute('data-busy'))return;n.setAttribute('data-busy','1');"
+          "n.textContent='更新中…';var fm=document.createElement('form');"
+          "fm.method='post';fm.action='/app/plan/refresh';"
+          "document.body.appendChild(fm);fm.submit();return;}}"
           "n=n.parentNode;}},false);</script>")
     # 下拉同步：登录后才装（登录页没有可同步的东西，手势也没意义）
     html = html.replace("</body>", nav + (_PULL_JS if nav else "") + sw + "</body>", 1)
@@ -2118,25 +2133,52 @@ def _connect_page(handler, me, qs: dict) -> None:
     _send_html(handler, _shell(html, "/app/me"))
 
 
+def _plan_op_post(handler, me, act: str, form: dict) -> None:
+    """计划页的写操作：save / generate / confirm / discard / clear / refresh / push。
+
+    跑在**用户的 GARMIN_HOME 子进程**里（`web_plan.py`）。以前这里的 push 是
+    主进程直接 `import appapi` 调 `plan_push()`——appapi 的 HOME/DB 是模块级
+    常量，主进程那份指向服务器自己的目录，等于拿错人的库去推、还拿错人的
+    会话去登录。这类错不会报错，只会「没有需要推送的课」。
+    """
+    env = os.environ.copy()
+    env["GARMIN_HOME"] = str(_home(int(me["user_id"])))
+    env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
+    env["PYTHONUNBUFFERED"] = "1"
+    payload = json.dumps({"act": act, "values": _flat(form)}, ensure_ascii=False)
+    try:
+        p = subprocess.run([sys.executable, str(APP_DIR / "web_plan.py")],
+                           input=payload, env=env, cwd=str(APP_DIR),
+                           capture_output=True, text=True, timeout=120)
+        out = {}
+        for line in reversed((p.stdout or "").strip().splitlines()):
+            try:
+                out = json.loads(line)
+                break
+            except ValueError:
+                continue
+        if not out:
+            err = (p.stderr or "").strip().splitlines()
+            out = {"ok": False, "error": err[-1] if err else "计划操作失败"}
+    except subprocess.TimeoutExpired:
+        out = {"ok": False, "error": "操作超时，稍后重试"}
+    if not out.get("ok"):
+        msg = str(out.get("error") or "操作失败")[:120]
+        back = "/app/plan/edit" if act in ("save", "clear") else "/app/plan"
+        return _redirect(handler, back + "?msg=" + urllib.parse.quote(msg))
+    back = str(out.get("back") or "/app/plan")
+    msg = str(out.get("msg") or "")
+    _redirect(handler, back + ("?msg=" + urllib.parse.quote(msg) if msg else ""))
+
+
 def _plan_push_post(handler, me) -> None:
     """把本周训练推到佳明日历。
 
-    App 走本机的 `/__plan/push`（还带 token 校验），网页版已经有会话鉴权，
-    这里直接调 `appapi.plan_push`，不复制业务逻辑。
+    App 走本机的 `/__plan/push`（还带 token 校验），网页版已经有会话鉴权；
+    真正的推送和别的计划写操作一样交给 `web_plan.py` 子进程，别在主进程里
+    直接 import appapi（那会把 HOME 定成服务器自己的目录）。
     """
-    from garmin_cn import appapi as A
-
-    try:
-        r = A.plan_push(False)
-    except Exception as e:      # noqa: BLE001
-        return _redirect(handler, "/app/plan?msg="
-                         + urllib.parse.quote(f"推送失败：{type(e).__name__}"))
-    if r.get("ok"):
-        msg = (f'已发送 {r.get("created")} 节训练到佳明日历'
-               if r.get("created") else "没有需要推送的课")
-    else:
-        msg = r.get("error") or "推送失败"
-    _redirect(handler, "/app/plan?msg=" + urllib.parse.quote(str(msg)[:120]))
+    return _plan_op_post(handler, me, "push", {})
 
 
 def _sports_post(handler, form: dict, me) -> None:
@@ -3106,6 +3148,13 @@ def handle_get(handler) -> None:
     if path == "/app/plan":
         return _send_html(handler, _shell(_render(int(me["user_id"]), "plan", qs),
                                           "/app", _banner(int(me["user_id"]))))
+    if path in ("/app/plan/edit", "/app/plan/draft"):
+        # 编辑 / 草稿：App 里是「仅回环 + 页面令牌」的写操作页，网页版换成
+        # 会话鉴权（表单 POST 到 /app/plan/<act>，见 _plan_op_post）。写动作
+        # 仍然走同一个子进程，业务口径不在两处。
+        kind = "plan-draft" if path.endswith("/draft") else "plan-edit"
+        return _send_html(handler, _shell(_render(int(me["user_id"]), kind, qs),
+                                          "/app", _banner(int(me["user_id"]))))
     if path == "/app/event":
         return _send_html(handler, _shell(_render(int(me["user_id"]), "event", qs),
                                           "/app", _banner(int(me["user_id"]))))
@@ -3127,6 +3176,14 @@ def handle_get(handler) -> None:
     if path == "/app/connect":
         return _connect_page(handler, me, qs)
     _send_html(handler, _error_page("这个页面不存在", 404), 404)
+
+
+def _flat(form: dict) -> dict:
+    """`parse_qs` 的结果是 `{k: [v]}`；子进程要的是扁平 `{k: v}`。"""
+    out = {}
+    for k, v in (form or {}).items():
+        out[k] = v[0] if isinstance(v, (list, tuple)) and v else v
+    return out
 
 
 def _read_form(handler) -> dict:
@@ -3153,6 +3210,9 @@ def handle_post(handler) -> None:
         return _connect_post(handler, form, me)
     if path == "/app/plan/push":
         return _plan_push_post(handler, me)
+    if path.startswith("/app/plan/"):
+        # save / generate / confirm / discard / clear / rules / refresh
+        return _plan_op_post(handler, me, path.rsplit("/", 1)[-1], form)
     if path == "/app/ai/settings":
         return _ai_settings_post(handler, form, me)
     if path == "/app/ai/chat":

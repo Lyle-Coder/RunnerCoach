@@ -736,6 +736,39 @@ def main() -> int:
         st, _, page, _ = req("GET", "/s/not-a-real-token")
         check("坏 token 404", st == 404, str(st))
 
+        print("\n3.62 计划页：编辑 / 草稿 / 刷新（App 的写操作页搬上网页）")
+
+        st, _, page, _ = req("GET", "/app/plan/edit", cookie=ck_a)
+        check("编辑页 200", st == 200, str(st))
+        check("编辑页不再指向本机接口", "/__plan/" not in page, page[:200])
+        check("编辑页表单落在 /app/plan/save",
+              'action="/app/plan/save"' in page, page[:200])
+        check("编辑页有底部 tab（和其它页面同一套壳）",
+              'class="webnav"' in page, "")
+        st, _, page, _ = req("GET", "/app/plan/draft", cookie=ck_a)
+        check("草稿页 200（没有草稿也给说明）", st == 200, str(st))
+        check("草稿页「调整目标」指向编辑页",
+              'href="/app/plan/edit"' in page, page[:200])
+        # 未登录不能提交写操作（会话是第一道闸，别靠页面藏按钮）
+        st, _, _, _ = req("POST", "/app/plan/save",
+                          form={"d0_date": "2026-12-01", "d0_kind": "rest"})
+        check("未登录提交课表被挡回登录", st == 303, str(st))
+
+        st, js, txt, hdrs = req("POST", "/app/plan/save",
+                                form={"d0_date": "2026-12-01", "d0_kind": "easy",
+                                      "d0_km": "8"}, cookie=ck_a)
+        check("保存课表 303 回编辑页", st == 303
+              and "/app/plan/edit" in (hdrs.get("Location") or ""), str(st))
+        _ov = sorted((Path(os.environ["RC_WEB_USERS"]).glob("*/data/plan_overrides.json")))
+        check("改动落在这个用户自己的目录里",
+              bool(_ov) and "2026-12-01" in _ov[0].read_text(encoding="utf-8"),
+              str(_ov[:1]))
+
+        st, js, txt, hdrs = req("POST", "/app/plan/refresh", cookie=ck_a)
+        check("刷新计划 303 回计划页（没登录佳明也要给人话）",
+              st == 303 and "/app/plan" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+
         print("\n3.61 代码包按 APK 版本各存一份")
 
         # 造两份索引：最新的是给 2.0.4 的，另外单独给 2.0.3 留一份。

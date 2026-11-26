@@ -9066,6 +9066,32 @@ def run() -> int:
         assert "_spa_on" not in (ROOT / _f).read_text(encoding="utf-8"), \
             f"{_f} 里还留着 SPA 灰度开关"
 
+    # ---- 网页版计划页（编辑 / 草稿 / 刷新）------------------------------
+    # 这几个写操作必须**跑在用户自己的 GARMIN_HOME 子进程**里：`appapi` 的
+    # HOME/DB 是模块级常量，主进程里直接 import 会拿服务器自己的库和会话，
+    # 表现是「没有需要推送的课」这种不报错的错。
+    _wp = ROOT / "server/web_plan.py"
+    assert _wp.is_file(), "缺 server/web_plan.py（网页版计划写操作）"
+    _wps = _wp.read_text(encoding="utf-8")
+    for _act in ('"save"', '"generate"', '"confirm"', '"discard"',
+                 '"clear"', '"refresh"', '"push"'):
+        assert _act in _wps, f"web_plan.py 少接了计划动作 {_act}"
+    assert "def days_from_form" in _wps, "web_plan 没还原课表表单"
+    _wa2 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert "_plan_op_post" in _wa2 and 'path.startswith("/app/plan/")' in _wa2, \
+        "网页版没接 /app/plan/* 的写操作"
+    assert 'env["GARMIN_HOME"] = str(_home(int(me["user_id"])))' in _wa2, \
+        "计划写操作没带用户的 GARMIN_HOME，会写进服务器自己的库"
+    for _need in ('action="/__plan/save"', 'formaction="/__plan/discard"',
+                  'href="/plan/edit"', 'href="/plan/draft"'):
+        assert _need in _wa2, f"_webify 漏了 {_need}（点了会掉到落地页）"
+    assert "planRefresh" in _wa2, "计划页的「刷新计划」在网页上还是没反应"
+    _wr = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
+    assert '"plan-edit"' in _wr and '"plan-draft"' in _wr, \
+        "web_render 没接编辑/草稿页"
+    assert "web_plan.py" in (ROOT / "deploy/install.sh").read_text(encoding="utf-8"), \
+        "deploy/install.sh 漏了 web_plan.py（线上会 ImportError）"
+
     # ---- M5 分享护栏 --------------------------------------------------
     _sh = (ROOT / "server/share.py").read_text(encoding="utf-8")
     assert "secrets.token_urlsafe" in _sh, "分享 token 不是随机生成的"

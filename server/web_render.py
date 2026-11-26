@@ -36,6 +36,13 @@ def main() -> int:
         html = history.view_page(qs)
     elif kind == "plan":
         html = ui.plan_page(qs)
+    elif kind in ("plan-edit", "plan-draft"):
+        # 编辑 / 草稿页在 App 里是「仅回环 + 页面令牌」的写操作页；网页版靠
+        # 会话鉴权（`webapp._me`），所以令牌传空串——两边的写动作走同一个
+        # `server/web_plan.py` 子进程，校验在哪一层不改变业务口径。
+        msg = (qs.get("msg") or [""])[0]
+        html = (ui.plan_draft_page("", msg) if kind == "plan-draft"
+                else ui.plan_edit_page("", msg))
     elif kind == "event":
         from garmin_cn import eventui
 
