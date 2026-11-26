@@ -56,20 +56,28 @@ BASELINE = ROOT / "tools" / "fixtures" / "page_sig.json"
 
 # `--full` 的整页基线：一页一个文件，肉眼可 diff。
 FULL_DIR = ROOT / "tools" / "fixtures" / "page_full"
-SLUGS = {"/": "home", "/plan": "plan", "/history": "history",
+SLUGS = {"/": "home", "/plan?d=2026-11-26": "plan", "/history": "history",
          "/me": "me", "/privacy": "privacy", "/posture": "posture"}
 
 # 「延伸阅读」每 6 秒换一条，内部 random.shuffle——这是产品行为，不是抖动。
 # 比对整页时把它抹成一个占位符，其余部分必须逐字节相同。
 _RD_CARD = re.compile(r'<section class="rc-panel rc-rd-panel".*?</section>', re.S)
+# 「课表快照过期」的横幅里有**当天日期**（不是「今天」就是「哪天」），
+# 隔一天再比对就会变——那是数据在变，不是页面结构在变。抹成占位符，
+# 横幅**存在与否**仍然被结构比对盯着（抹掉后剩一个 <STALE/> 节点）。
+_STALE = re.compile(
+    r'<div class="webbanner warn">课表快照是.*?</div>'
+    r'\s*<div class="pager">.*?</div>', re.S)
 
 
 def normalize(html: str) -> str:
-    return _RD_CARD.sub("<RD/>", html)
+    return _STALE.sub("<STALE/>", _RD_CARD.sub("<RD/>", html))
 
 # 只比对这几页：它们是日常主力，也覆盖了四种页面形态（首屏大屏 / 列表 /
 # 表单 / 设置）。新增页面时在这里加一行，同时 `--save` 一次。
-PAGES = ["/", "/plan", "/history", "/me", "/privacy", "/posture"]
+# `/plan?d=` 把「今天」钉在固定日期：计划页的结构会跟着当天日期变
+# （「今天」那一行多一个 today class、胶囊换个色），不钉死的话每天都要 --save。
+PAGES = ["/", "/plan?d=2026-11-26", "/history", "/me", "/privacy", "/posture"]
 
 # `--check` 时额外确认这几句还在：结构没变但文案被换掉时也要有人看一眼。
 ANCHORS = {

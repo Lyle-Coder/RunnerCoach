@@ -2366,12 +2366,17 @@ def plan_model(qs: dict | None = None) -> dict:
     from . import appapi as A
     from .sports import profile
 
-    r = A.plan(False)
+    # `?d=YYYY-MM-DD` 只给快照/回看用：页面结构里「今天」落在哪一行会跟着
+    # 当天日期变，`tools/page_golden.py` 靠它把「今天」钉死，否则每天红一次。
+    _qs = qs or {}
+    _d = str((_qs.get("d") or [""])[0] if isinstance(_qs.get("d"), list)
+             else (_qs.get("d") or ""))[:10] or None
+    r = A.plan(False, date=_d)
     # 快照可能是很久以前那次同步落下的（网页版尤其：计划走日历接口，
     # 只有同步才会更新）。页面必须**如实说自己看的是哪一天**——否则
     # 「周六 05/30」旁边挂一个「今天」，用户会以为日期错了。
     _anchor = str((r.get("today") or {}).get("date") or "")
-    _today = dt.date.today().isoformat()
+    _today = _d or dt.date.today().isoformat()
     return {
         "ok": bool(r.get("ok")),
         "error": str(r.get("error") or ""),

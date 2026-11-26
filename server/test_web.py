@@ -888,6 +888,16 @@ def main() -> int:
               "页面里没有验证码表单（小米要二次验证就没法登录）")
         check("验证码页显示掩码手机号",
               "138****1234" in btxt2, btxt2[:200])
+        # 87001（密码那一步就要图形码）是另一种中间态：要出现「图形验证码」表单
+        for _d in _pend:
+            (_d / "mi_pending.json").write_text(
+                '{"ts": %d, "kind": "captcha", "region": "cn", "verify": {},'
+                ' "captcha_url": "https://account.xiaomi.com/pass/getCode?x=1",'
+                ' "id_jar": {}, "verify_url": "", "notify_url": ""}'
+                % int(time.time()), encoding="utf-8")
+        st, _, ctxt, _ = req("GET", "/app/body", cookie=ck_a)
+        check("87001 时页面给出图形验证码这一格",
+              st == 200 and 'name="icode"' in ctxt, f"{st}")
         for _d in _pend:
             (_d / "mi_pending.json").unlink(missing_ok=True)
         check("service worker 处理推送",

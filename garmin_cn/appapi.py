@@ -201,7 +201,7 @@ _API = {
     "set_llm_config", "get_llm_config", "ai", "ai_toggle", "simple_toggle",
     "simple_state",
     "mi_status", "mi_login", "mi_captcha", "mi_send_code", "mi_verify_code",
-    "mi_logout", "mi_sync", "mi_pending_info",
+    "mi_logout", "mi_sync", "mi_pending_info", "mi_login_captcha",
     "hw_status", "hw_import", "hw_login", "hw_probe", "hw_sync", "hw_logout",
     "hw_login_start", "hw_login_finish", "hw_login_cancel",
     "body_sources", "body_set_source", "check_update",
@@ -527,7 +527,7 @@ def mi_status() -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
-def mi_login(user: str, password: str) -> dict:
+def mi_login(user: str, password: str, icode: str = "") -> dict:
     """账号密码登录小米健康云。要求安全验证时返回 need_verify=True。
 
     密码只在本次调用里用（MiCloud 也只在内存留一份用于验证后自动重登），
@@ -538,9 +538,21 @@ def mi_login(user: str, password: str) -> dict:
     from . import mi as M
 
     cloud = M.MiCloud(HOME)
+    # 上一跳（87001）留下的设备 Cookie / 图形码配对标识要带上，
+    # 否则填完码再提交，小米会当成另一台设备重新拦一次。
+    _prev = _mi_pend_load()
+    if _prev is not None and _prev.captcha_url:
+        cloud.captcha_url = _prev.captcha_url
+        cloud._id_jar = dict(_prev._id_jar)
+        cloud._ick = _prev._ick
     with _MI["lock"]:
         try:
-            cloud.login(user, password)
+            cloud.login(user, password, icode=icode)
+        except M.MiNeedCaptcha as e:
+            _MI["cloud"] = cloud
+            _mi_pend_save(cloud)
+            return {"ok": False, "need_captcha": True,
+                    "error": "小米要图形验证码（新设备/异地登录会拦）"}
         except M.MiNeedVerify as e:
             _MI["cloud"] = cloud          # 验证材料挂在这个实例上，后续步骤要用
             _mi_pend_save(cloud)          # 网页版跨请求要用（App 常驻进程用不到）
@@ -584,6 +596,9 @@ def _mi_pend_save(cloud) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(_json.dumps({
             "ts": _t.time(),
+            "kind": ("verify" if cloud._verify else
+                     ("captcha" if cloud.captcha_url else "")),
+            "captcha_url": cloud.captcha_url,
             "region": cloud.region,
             "verify_url": cloud.verify_url,
             "notify_url": cloud.notify_url,
@@ -623,6 +638,7 @@ def _mi_pend_load():
             p.unlink(missing_ok=True)
             return None
         cloud = M.MiCloud(HOME, region=str(d.get("region") or "cn"))
+        cloud.captcha_url = str(d.get("captcha_url") or "")
         cloud.verify_url = str(d.get("verify_url") or "")
         cloud.notify_url = str(d.get("notify_url") or "")
         cloud._verify = d.get("verify") or {}
@@ -635,7 +651,8 @@ def _mi_pend_load():
         cloud.pragma_security = str(d.get("pragma") or "")
         if d.get("ssecurity"):
             cloud._ssecurity = _b64.b64decode(str(d["ssecurity"]))
-        return cloud if cloud._verify else None
+        # 有两种中间态：等图形码（只有 captcha_url）或等短信号。
+        return cloud if (cloud._verify or cloud.captcha_url) else None
     except Exception:      # noqa: BLE001 - 文件坏了就当没有
         return None
 
@@ -648,15 +665,42 @@ def _mi_pend_clear() -> None:
 
 
 def mi_pending_info() -> dict:
-    """有没有「等验证码」的登录在进行（网页要据此显示验证码输入框）。"""
+    """有没有「等验证码」的登录在进行（网页要据此显示对应表单）。
+
+    `kind` 有两种：
+    - `captcha`：密码那一步就被 87001 拦下，要图形验证码（连密码都还没验）；
+    - `verify`：密码过了，要短信/邮件验证码。
+    """
     cloud = _MI.get("cloud") or _mi_pend_load()
-    if cloud is None or not cloud._verify:
+    if cloud is None:
         return {"ok": True, "pending": False}
+    if not cloud._verify:
+        if not cloud.captcha_url:
+            return {"ok": True, "pending": False}
+        return {"ok": True, "pending": True, "kind": "captcha"}
     v = cloud._verify or {}
     flag = str(v.get("flag") or "")
-    return {"ok": True, "pending": True,
+    return {"ok": True, "pending": True, "kind": "verify",
             "channel": "sms" if flag == "4" else ("email" if flag == "8" else ""),
             "masked": str(v.get("masked") or "绑定的手机号")}
+
+
+def mi_login_captcha() -> dict:
+    """「密码那一步」的图形验证码（JPEG base64）。只在 need_captcha 之后调。"""
+    cloud = _MI.get("cloud") or _mi_pend_load()
+    if cloud is None or not cloud.captcha_url:
+        return {"ok": False, "error": "没有待验证的登录，请重新输入账号密码"}
+    from . import mi as M
+
+    with _MI["lock"]:
+        try:
+            img = cloud.login_captcha()
+        except M.MiError as e:
+            return {"ok": False, "error": str(e)}
+    _mi_pend_save(cloud)              # 新的 ick 要留给下一次提交
+    import base64
+
+    return {"ok": True, "jpeg_b64": base64.b64encode(img).decode()}
 
 
 def mi_captcha() -> dict:
