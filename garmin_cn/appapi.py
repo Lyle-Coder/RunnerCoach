@@ -201,7 +201,7 @@ _API = {
     "set_llm_config", "get_llm_config", "ai", "ai_toggle", "simple_toggle",
     "simple_state",
     "mi_status", "mi_login", "mi_captcha", "mi_send_code", "mi_verify_code",
-    "mi_logout", "mi_sync",
+    "mi_logout", "mi_sync", "mi_pending_info",
     "hw_status", "hw_import", "hw_login", "hw_probe", "hw_sync", "hw_logout",
     "hw_login_start", "hw_login_finish", "hw_login_cancel",
     "body_sources", "body_set_source", "check_update",
@@ -543,6 +543,7 @@ def mi_login(user: str, password: str) -> dict:
             cloud.login(user, password)
         except M.MiNeedVerify as e:
             _MI["cloud"] = cloud          # 验证材料挂在这个实例上，后续步骤要用
+            _mi_pend_save(cloud)          # 网页版跨请求要用（App 常驻进程用不到）
             info = e.info or {}
             flag = str(info.get("flag") or "")
             return {"ok": True, "need_verify": True,
@@ -556,12 +557,111 @@ def mi_login(user: str, password: str) -> dict:
             _MI["cloud"] = None
             return {"ok": False, "error": f"连不上小米服务器：{e}"}
         _MI["cloud"] = None
+        _mi_pend_clear()
     return {"ok": True, "logged_in": True, "user_id": _mask_uid(cloud.user_id)}
+
+
+# 小米登录的**中间态**。App 里 `_MI["cloud"]` 常驻一个进程，登录→图形码→短信码
+# 三步共用同一个对象；网页版每个请求是一个新进程，所以必须把这一小份状态
+# 落盘（10 分钟有效，过时就删）。
+# 只存「验证链路」需要的东西：**不存密码**——密码只在判断 ssecurity 缺失时
+# 用来重登，那条路失败会让人重来一次（和 App 的提示一致），不值得为它落盘。
+_MI_PEND = "data/mi_pending.json"
+_MI_PEND_TTL = 600
+
+
+def _mi_pend_path():
+    return HOME / _MI_PEND
+
+
+def _mi_pend_save(cloud) -> None:
+    import base64 as _b64
+    import json as _json
+    import time as _t
+
+    p = _mi_pend_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(_json.dumps({
+            "ts": _t.time(),
+            "region": cloud.region,
+            "verify_url": cloud.verify_url,
+            "notify_url": cloud.notify_url,
+            "verify": cloud._verify,
+            "id_jar": cloud._id_jar,
+            "ick": cloud._ick,
+            "user_id": cloud.user_id,
+            "pass_token": cloud.pass_token,
+            "cookie_raw": cloud.cookie_raw,
+            "cookie": cloud._cookie,
+            "ssecurity": (_b64.b64encode(cloud._ssecurity).decode()
+                          if cloud._ssecurity else ""),
+            "pragma": cloud.pragma_security,
+        }, ensure_ascii=False), encoding="utf-8")
+        try:
+            p.chmod(0o600)
+        except OSError:
+            pass
+    except Exception:      # noqa: BLE001 - 存不下来就退回「请重新登录」
+        pass
+
+
+def _mi_pend_load():
+    """把落盘的中间态还原成一个 MiCloud（过期/损坏都返回 None）。"""
+    import base64 as _b64
+    import json as _json
+    import time as _t
+
+    from . import mi as M
+
+    p = _mi_pend_path()
+    if not p.is_file():
+        return None
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+        if _t.time() - float(d.get("ts") or 0) > _MI_PEND_TTL:
+            p.unlink(missing_ok=True)
+            return None
+        cloud = M.MiCloud(HOME, region=str(d.get("region") or "cn"))
+        cloud.verify_url = str(d.get("verify_url") or "")
+        cloud.notify_url = str(d.get("notify_url") or "")
+        cloud._verify = d.get("verify") or {}
+        cloud._id_jar = d.get("id_jar") or {}
+        cloud._ick = str(d.get("ick") or "")
+        cloud.user_id = str(d.get("user_id") or "")
+        cloud.pass_token = str(d.get("pass_token") or "")
+        cloud.cookie_raw = str(d.get("cookie_raw") or "")
+        cloud._cookie = str(d.get("cookie") or "")
+        cloud.pragma_security = str(d.get("pragma") or "")
+        if d.get("ssecurity"):
+            cloud._ssecurity = _b64.b64decode(str(d["ssecurity"]))
+        return cloud if cloud._verify else None
+    except Exception:      # noqa: BLE001 - 文件坏了就当没有
+        return None
+
+
+def _mi_pend_clear() -> None:
+    try:
+        _mi_pend_path().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def mi_pending_info() -> dict:
+    """有没有「等验证码」的登录在进行（网页要据此显示验证码输入框）。"""
+    cloud = _MI.get("cloud") or _mi_pend_load()
+    if cloud is None or not cloud._verify:
+        return {"ok": True, "pending": False}
+    v = cloud._verify or {}
+    flag = str(v.get("flag") or "")
+    return {"ok": True, "pending": True,
+            "channel": "sms" if flag == "4" else ("email" if flag == "8" else ""),
+            "masked": str(v.get("masked") or "绑定的手机号")}
 
 
 def mi_captcha() -> dict:
     """取一张图形验证码（JPEG），base64 给界面直接显示。"""
-    cloud = _MI.get("cloud")
+    cloud = _MI.get("cloud") or _mi_pend_load()
     if cloud is None:
         return {"ok": False, "error": "没有进行中的登录，请重新输入账号密码"}
     from . import mi as M
@@ -578,7 +678,7 @@ def mi_captcha() -> dict:
 
 def mi_send_code(icode: str) -> dict:
     """带图形验证码请求下发短信/邮件验证码。码不对时 need_captcha=True。"""
-    cloud = _MI.get("cloud")
+    cloud = _MI.get("cloud") or _mi_pend_load()
     if cloud is None:
         return {"ok": False, "error": "没有进行中的登录，请重新输入账号密码"}
     from . import mi as M
@@ -598,7 +698,7 @@ def mi_send_code(icode: str) -> dict:
 
 def mi_verify_code(code: str) -> dict:
     """提交短信/邮件验证码。`retry=True` 表示码填错，可以重输。"""
-    cloud = _MI.get("cloud")
+    cloud = _MI.get("cloud") or _mi_pend_load()
     if cloud is None:
         return {"ok": False, "error": "没有进行中的登录，请重新输入账号密码"}
     from . import mi as M
@@ -613,6 +713,7 @@ def mi_verify_code(code: str) -> dict:
         except M.MiError as e:
             return {"ok": False, "error": f"连不上小米服务器：{e}"}
         _MI["cloud"] = None
+        _mi_pend_clear()                  # 登录链路走完，落盘的中间态一并删掉
         cloud._cred = ("", "")            # 登录链路走完，内存里的账号密码不再需要
     return {"ok": True, "user_id": _mask_uid(r.get("userId") or cloud.user_id),
             "relogged": bool(r.get("relogged")), "partial": bool(r.get("partial"))}

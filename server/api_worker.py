@@ -151,11 +151,18 @@ def main() -> int:
         # 通用转发：{fn, kwargs} → garmin_cn.native 里同名函数。
         # 这样「App 上的 /api/v1/ai*」可以 1:1 映射到网页版，不用每加一个
         # 接口就改一遍 if 链（原来那种写法漏一个就是 404）。
+        from garmin_cn import appapi as AA
         from garmin_cn import native as N
 
-        fn = getattr(N, str(payload.get("fn") or ""), None)
+        _name = str(payload.get("fn") or "")
+        # 先找 native（页面聚合层），再退到 appapi（业务层）：
+        # `mi_status` / `body_sources` / `mi_pending_info` 这类只在 appapi 上，
+        # 只认 native 的话会静默回「没有这个接口」，页面就永远显示「未连接」。
+        fn = getattr(N, _name, None)
         if not callable(fn):
-            out = {"ok": False, "error": "没有这个接口"}
+            fn = getattr(AA, _name, None)
+        if not callable(fn):
+            out = {"ok": False, "error": f"没有这个接口：{_name}"}
         else:
             try:
                 out = fn(**(payload.get("kwargs") or {}))

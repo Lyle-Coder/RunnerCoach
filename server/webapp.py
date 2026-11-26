@@ -1140,6 +1140,42 @@ def _body_page(handler, me, qs: dict) -> None:
                '<div class="webrow"><button class="btn primary" type="submit">'
                '登录并同步</button></div></form>')
 
+    # 短信验证码这一步：和 App 一样分两步（先发码、再填码）。
+    # 网页版每个请求是新进程，中间态靠 `data/mi_pending.json`（10 分钟）接着走。
+    mi_verify = ""
+    pend = _api_call(uid, "native", {"fn": "mi_pending_info"})
+    if pend.get("pending"):
+        if pend.get("channel") == "email":
+            _to = f'邮件（{H.escape(str(pend.get("masked") or ""))}）'
+        elif pend.get("channel") == "sms":
+            _to = f'短信（{H.escape(str(pend.get("masked") or ""))}）'
+        else:
+            _to = "短信或邮件"
+        cap_img = ""
+        if "cap" in (qs or {}):
+            cap = _api_call(uid, "native", {"fn": "mi_captcha"})
+            if cap.get("jpeg_b64"):
+                cap_img = ('<img alt="图形验证码" style="height:44px;border-radius:8px;'
+                           'vertical-align:middle" src="data:image/jpeg;base64,'
+                           + str(cap["jpeg_b64"]) + '">')
+        mi_verify = (
+            '<p class="note" style="margin:0 0 8px">密码已通过。小米要确认是你本人，'
+            f'验证码会发到{_to}。</p>'
+            '<form class="webform" method="post" action="/app/body/mi-code">'
+            + ('<label>图形验证码</label><div class="webrow">'
+               '<input type="text" name="icode" maxlength="8" required '
+               'style="width:120px">' + cap_img + '</div>'
+               if "cap" in (qs or {}) else '')
+            + '<div class="webrow"><button class="btn primary" type="submit">'
+            '发送验证码</button></div></form>'
+            '<form class="webform" method="post" action="/app/body/mi-verify" '
+            'style="margin-top:10px">'
+            '<label>收到的验证码</label>'
+            '<input type="text" name="code" inputmode="numeric" maxlength="8" required>'
+            '<div class="webrow"><button class="btn primary" type="submit">'
+            '确认</button></div></form>'
+            '<p class="webk">验证码有效期 5 分钟；过期就再点一次「发送验证码」。</p>')
+
     mi_acts = (('<form method="post" action="/app/body/mi-sync" style="display:inline">'
                 '<button class="btn primary" type="submit">同步小米体重</button></form> '
                 '<form method="post" action="/app/body/mi-logout" style="display:inline">'
@@ -1166,8 +1202,8 @@ def _body_page(handler, me, qs: dict) -> None:
                     f'<div class="kvline"><span>当前来源</span>'
                     f'<b>{H.escape(pref_label)}</b></div></div>'
                     + (f'<div class="card">{mi_acts}</div>' if mi_acts else ""))
-            + U.sec("小米账号", '<div class="card">' + mi_form
-                    + ('' if mi_form else
+            + U.sec("小米账号", '<div class="card">' + (mi_verify or mi_form)
+                    + ('' if (mi_form or mi_verify) else
                        '<p class="note" style="margin:0">已连接。换账号请先断开。</p>')
                     + '</div>')
             + U.sec("华为体重", '<div class="card"><p class="note" style="margin:0">'
@@ -1194,12 +1230,34 @@ def _body_post(handler, me, act: str, form: dict) -> None:
                         timeout=60)
         if not out.get("ok"):
             msg = str(out.get("error") or "登录失败")
-            if out.get("need_verify"):
-                msg = "小米要求安全验证（验证码/人机校验），这一步只能在手机上完成"
+        elif out.get("need_verify"):
+            # 密码过了，等验证码。中间态已落盘，下一步在同一页接着走。
+            msg = "密码已验证，请输入小米发来的验证码"
         else:
             _api_call(uid, "native", {"fn": "mi_sync", "kwargs": {"days": 30}},
                       timeout=90)
             msg = "小米已连接，体重已同步"
+    elif act == "mi-code":
+        out = _api_call(uid, "native", {"fn": "mi_send_code",
+                                        "kwargs": {"icode": str(form.get("icode") or "")}},
+                        timeout=60)
+        if out.get("need_captcha"):
+            msg = str(out.get("error") or out.get("desc") or "先填图形验证码")
+            return _redirect(handler, "/app/body?cap=1&msg=" + urllib.parse.quote(msg))
+        msg = ("验证码已发出" if out.get("ok")
+               else str(out.get("error") or out.get("desc") or "发送失败"))
+    elif act == "mi-verify":
+        out = _api_call(uid, "native", {"fn": "mi_verify_code",
+                                        "kwargs": {"code": str(form.get("code") or "")}},
+                        timeout=60)
+        if out.get("ok"):
+            _api_call(uid, "native", {"fn": "mi_sync", "kwargs": {"days": 30}},
+                      timeout=90)
+            msg = "小米已连接，体重已同步"
+        elif out.get("retry"):
+            msg = str(out.get("error") or "验证码不对，再试一次")
+        else:
+            msg = str(out.get("error") or "验证失败")
     elif act == "mi-sync":
         out = _api_call(uid, "native", {"fn": "mi_sync", "kwargs": {"days": 30}},
                         timeout=90)
@@ -3667,8 +3725,6 @@ def handle_post(handler) -> None:
     path = u.path.rstrip("/") or "/app"
     # `/app/posture/*` 收的是**原始图片字节**（Content-Type: image/*），
     # 也必须赶在 `_read_form()` 之前分流——表单解析会把二进制体读坏。
-    if path.startswith("/app/body/"):
-        return _body_post(handler, me, path.rsplit("/", 1)[-1], form)
     if path.startswith("/app/posture/"):
         me = _me(handler)
         if not me:
@@ -3689,6 +3745,10 @@ def handle_post(handler) -> None:
     me = _me(handler)
     if not me:
         return _redirect(handler, "/app/login")
+    if path.startswith("/app/body/"):
+        # 体重数据源的动作是**普通表单**（小米账号密码/验证码/来源），
+        # 所以要放在 `_read_form()` 之后；放前面会连 me/form 都没定义。
+        return _body_post(handler, me, path.rsplit("/", 1)[-1], form)
     if path == "/app/connect":
         return _connect_post(handler, form, me)
     if path == "/app/plan/push":

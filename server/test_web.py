@@ -11,6 +11,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import time
 import re
 import sys
 import tempfile
@@ -869,6 +870,26 @@ def main() -> int:
               'name="user"' in btxt and 'name="password"' in btxt, "")
         check("体重页说清华为只能在手机授权",
               "只能在手机" in btxt or "OAuth" in btxt, "")
+        # 小米登录要能在网页上走完两步（发码 + 填码）：造一份「等验证码」的
+        # 中间态，页面就该出现发码/填码两个表单。中间态是跨请求落盘的，所以
+        # 这里直接写文件，等于模拟「密码那一步刚过」。
+        _pend = []
+        for _d in Path(os.environ["RC_WEB_USERS"]).glob("*/data"):
+            (_d / "mi_pending.json").write_text(
+                '{"ts": %d, "region": "cn", "verify": {"flag": "4",'
+                ' "masked": "138****1234", "context": "x", "apply_token": "y"},'
+                ' "id_jar": {}, "verify_url": "", "notify_url": ""}'
+                % int(time.time()), encoding="utf-8")
+            _pend.append(_d)
+        st, _, btxt2, _ = req("GET", "/app/body", cookie=ck_a)
+        check("体重页有发验证码的入口",
+              st == 200 and "/app/body/mi-code" in btxt2
+              and "/app/body/mi-verify" in btxt2,
+              "页面里没有验证码表单（小米要二次验证就没法登录）")
+        check("验证码页显示掩码手机号",
+              "138****1234" in btxt2, btxt2[:200])
+        for _d in _pend:
+            (_d / "mi_pending.json").unlink(missing_ok=True)
         check("service worker 处理推送",
               "showNotification" in req("GET", "/app/sw.js")[2], "")
         check("service worker 处理点击",

@@ -9145,6 +9145,24 @@ def run() -> int:
     assert 'url("/fonts/\'' in _wa4 or "url(\"/fonts/" in _wa4, \
         "网页版没把衬线字体改写到 /v1/content/"
 
+    # ---- 小米登录的中间态（网页版要跨请求走完验证码）--------------------
+    # App 里 `_MI["cloud"]` 常驻一个进程，登录→图形码→短信码共用同一个对象；
+    # 网页版每个请求是新进程，必须把这一小份状态落盘（10 分钟），否则
+    # 「密码过了但验证码拿不到」——用户原话就是这个。
+    _aa10 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "_mi_pend_save" in _aa10 and "_mi_pend_load" in _aa10, \
+        "小米登录中间态没有落盘（网页版走到验证码就断）"
+    assert "_MI_PEND_TTL" in _aa10, "小米中间态没有过期时间"
+    assert "def mi_pending_info(" in _aa10, "没有查中间态的接口"
+    # 中间态**不许**存密码：那是唯一不该落盘的东西
+    _pend_blk = _aa10.split("def _mi_pend_save")[1].split("def _mi_pend_load")[0]
+    assert "password" not in _pend_blk and "_cred" not in _pend_blk, \
+        "小米中间态把密码写盘了"
+    # worker 的 native 转发要能退到 appapi（mi_status/body_sources 只在那边）
+    _w10 = (ROOT / "server/api_worker.py").read_text(encoding="utf-8")
+    assert "getattr(AA," in _w10 or "getattr(AA, " in _w10, \
+        "api_worker 只认 native，mi_status 这类会静默「没有这个接口」"
+
     # ---- 体重数据源（网页版）--------------------------------------------
     # 用户的原话：「我说的体重是体重数据源，和手机端一样，小米/华为」。
     # 这一行说的必须是**来源**（登没登、当前用哪个），不是光报一个数字。
