@@ -1,26 +1,26 @@
 {
  "/": {
-  "nodes": 185,
-  "sig": "a3e24d24cc4361d7956a6ac0f2763c012f7c0f08"
+  "nodes": 186,
+  "sig": "def199b0e48ba437772441ffb55d9b3db4ef2afb"
  },
  "/history": {
-  "nodes": 80,
-  "sig": "afa1cadfe7db37bb366930a287455eb7d4a40f4e"
+  "nodes": 81,
+  "sig": "b295c0ab06c728dc8da053f6d600526e55ae2ace"
  },
  "/me": {
-  "nodes": 148,
-  "sig": "69bbfa7d05a80939ed1e934fc70158337da394f2"
+  "nodes": 149,
+  "sig": "5aa89aaea13559b8c91009ca75681a3fb80e0bc0"
  },
  "/plan": {
-  "nodes": 104,
-  "sig": "8c099498d2bb2773bff6079f79d3352d2a73e0f0"
+  "nodes": 105,
+  "sig": "9a97a0a7b19870f4341bf8c53e989c8085a45076"
  },
  "/posture": {
-  "nodes": 460,
-  "sig": "423d90e672c218d1e368908e578c37e844a24f2a"
+  "nodes": 461,
+  "sig": "2ff035da1e960e477a8a071a3daa1f8062f76b7d"
  },
  "/privacy": {
-  "nodes": 56,
-  "sig": "e7a8ac266ec6604c935c437dbb1fb77f88ea803e"
+  "nodes": 57,
+  "sig": "b8b7925bdf5bc00ae4df8eee9ddbf5ff09abb7dd"
  }
 }
