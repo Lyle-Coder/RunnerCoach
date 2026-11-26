@@ -8,7 +8,9 @@
 #
 # 源站 8443 是自签证书，反代时必须跳过校验；APK 走 8088 明文只读端口。
 
-runnercoach.cn {
+# 裸域与 www 都服务同一份内容：备案核查两个地址都会打开，
+# 而 www 先解析生效时若做 301 到裸域，反而会打不开。
+runnercoach.cn, www.runnercoach.cn {
 	encode gzip
 
 	# 后台/接口：登录、同步、组、管理页都走 8443
