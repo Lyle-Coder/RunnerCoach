@@ -898,6 +898,8 @@ def main() -> int:
         st, _, ctxt, _ = req("GET", "/app/body", cookie=ck_a)
         check("87001 时页面给出图形验证码这一格",
               st == 200 and 'name="icode"' in ctxt, f"{st}")
+        check("图形码有「换一张」和「重来一次」",
+              "?cap=1" in ctxt and "/app/body/mi-reset" in ctxt, "")
         for _d in _pend:
             (_d / "mi_pending.json").unlink(missing_ok=True)
         check("service worker 处理推送",

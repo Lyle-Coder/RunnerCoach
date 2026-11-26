@@ -202,6 +202,7 @@ _API = {
     "simple_state",
     "mi_status", "mi_login", "mi_captcha", "mi_send_code", "mi_verify_code",
     "mi_logout", "mi_sync", "mi_pending_info", "mi_login_captcha",
+    "mi_pending_clear",
     "hw_status", "hw_import", "hw_login", "hw_probe", "hw_sync", "hw_logout",
     "hw_login_start", "hw_login_finish", "hw_login_cancel",
     "body_sources", "body_set_source", "check_update",
@@ -541,13 +542,18 @@ def mi_login(user: str, password: str, icode: str = "") -> dict:
     # 上一跳（87001）留下的设备 Cookie / 图形码配对标识要带上，
     # 否则填完码再提交，小米会当成另一台设备重新拦一次。
     _prev = _mi_pend_load()
+    _seed = ""
     if _prev is not None and _prev.captcha_url:
         cloud.captcha_url = _prev.captcha_url
         cloud._id_jar = dict(_prev._id_jar)
         cloud._ick = _prev._ick
+        # **Cookie 也要带上**：图形码和这台「设备」绑在一起，只把 ick 当表单
+        # 字段传是不够的——auth2 那次请求得是同一份会话，否则小米认不出
+        # 你看的是哪张图，永远回「验证码输入错误」。
+        _seed = M._cookie_str(cloud._id_jar)
     with _MI["lock"]:
         try:
-            cloud.login(user, password, icode=icode)
+            cloud.login(user, password, icode=icode, seed=_seed)
         except M.MiNeedCaptcha as e:
             _MI["cloud"] = cloud
             _mi_pend_save(cloud)
@@ -685,11 +691,28 @@ def mi_pending_info() -> dict:
             "masked": str(v.get("masked") or "绑定的手机号")}
 
 
-def mi_login_captcha() -> dict:
-    """「密码那一步」的图形验证码（JPEG base64）。只在 need_captcha 之后调。"""
+def mi_login_captcha(force: bool = False) -> dict:
+    """「密码那一步」的图形验证码（JPEG base64）。
+
+    **默认返回缓存的那张**：每取一次小米都会换图并换掉配对 Cookie（ick），
+    页面一刷新就重取的话，用户看到的是上一张、提交的是下一张的 ick——永远
+    「验证码输入错误」。只有用户主动点「换一张」才重新取。
+    """
+    import base64
+    import json as _json
+
     cloud = _MI.get("cloud") or _mi_pend_load()
     if cloud is None or not cloud.captcha_url:
         return {"ok": False, "error": "没有待验证的登录，请重新输入账号密码"}
+    p = _mi_pend_path()
+    cached = ""
+    if not force and p.is_file():
+        try:
+            cached = str(_json.loads(p.read_text(encoding="utf-8")).get("cap_b64") or "")
+        except Exception:      # noqa: BLE001
+            cached = ""
+    if cached:
+        return {"ok": True, "jpeg_b64": cached}
     from . import mi as M
 
     with _MI["lock"]:
@@ -697,10 +720,21 @@ def mi_login_captcha() -> dict:
             img = cloud.login_captcha()
         except M.MiError as e:
             return {"ok": False, "error": str(e)}
-    _mi_pend_save(cloud)              # 新的 ick 要留给下一次提交
-    import base64
-
-    return {"ok": True, "jpeg_b64": base64.b64encode(img).decode()}
+    b64 = base64.b64encode(img).decode()
+    _mi_pend_save(cloud)              # 新的 ick 先落盘（这一步会整份重写）
+    # 再把图追加进去：图和 ick 必须一起存，下次渲染直接拿这张，
+    # 提交时用的还是同一个 ick（顺序反了会被 _mi_pend_save 整份覆盖掉）。
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+    except Exception:          # noqa: BLE001
+        d = {}
+    d["cap_b64"] = b64
+    try:
+        p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        p.chmod(0o600)
+    except Exception:          # noqa: BLE001
+        pass
+    return {"ok": True, "jpeg_b64": b64}
 
 
 def mi_captcha() -> dict:

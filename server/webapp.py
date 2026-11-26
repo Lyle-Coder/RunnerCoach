@@ -1148,7 +1148,10 @@ def _body_page(handler, me, qs: dict) -> None:
     if pend.get("pending") and pend.get("kind") == "captcha":
         # 密码那一步就被 87001 拦下：小米要图形验证码。图是 auth2 那一跳给的
         # 地址，必须带着当时的 Cookie 取，所以服务端取、页面内联成 data URI。
-        cap = _api_call(uid, "native", {"fn": "mi_login_captcha"})
+        # 只有用户主动点「换一张」（?cap=1）才重新取：每取一次小米都会换图
+        # 并换掉配对 Cookie，自动重取会让「看到的图」和「提交的 ick」错位。
+        cap = _api_call(uid, "native", {"fn": "mi_login_captcha",
+                                        "kwargs": {"force": "cap" in (qs or {})}})
         img = (f'<img alt="图形验证码" style="height:48px;border-radius:8px;'
                f'vertical-align:middle" src="data:image/jpeg;base64,'
                f'{str(cap.get("jpeg_b64"))}">' if cap.get("jpeg_b64")
@@ -1168,8 +1171,10 @@ def _body_page(handler, me, qs: dict) -> None:
             'style="width:130px">' + img + '</div>'
             '<div class="webrow"><button class="btn primary" type="submit">'
             '登录并同步</button></div></form>'
-            '<p class="webk">图看不清就刷新这一页换一张。密码只在这台服务器上'
-            '用一次，不落盘。</p>')
+            '<p class="webk">图看不清？<a href="/app/body?cap=1">换一张</a>。'
+            '密码只在这台服务器上用一次，不落盘。</p>'
+            '<form method="post" action="/app/body/mi-reset">'
+            '<button class="btn ghost" type="submit">重来一次</button></form>')
     if pend.get("pending") and pend.get("kind") == "verify":
         if pend.get("channel") == "email":
             _to = f'邮件（{H.escape(str(pend.get("masked") or ""))}）'
@@ -3777,7 +3782,12 @@ def handle_post(handler) -> None:
     if path.startswith("/app/body/"):
         # 体重数据源的动作是**普通表单**（小米账号密码/验证码/来源），
         # 所以要放在 `_read_form()` 之后；放前面会连 me/form 都没定义。
-        return _body_post(handler, me, path.rsplit("/", 1)[-1], form)
+        act = path.rsplit("/", 1)[-1]
+        if act == "mi-reset":
+            _api_call(int(me["user_id"]), "native", {"fn": "mi_pending_clear"})
+            return _redirect(handler, "/app/body?msg="
+                             + urllib.parse.quote("已清掉这次的验证会话，重新登录"))
+        return _body_post(handler, me, act, form)
     if path == "/app/connect":
         return _connect_post(handler, form, me)
     if path == "/app/plan/push":
