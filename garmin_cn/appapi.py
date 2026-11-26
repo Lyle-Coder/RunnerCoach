@@ -202,7 +202,7 @@ _API = {
     "simple_state",
     "mi_status", "mi_login", "mi_captcha", "mi_send_code", "mi_verify_code",
     "mi_logout", "mi_sync", "mi_pending_info", "mi_login_captcha",
-    "mi_pending_clear",
+    "mi_pending_clear", "mi_prepare_login",
     "hw_status", "hw_import", "hw_login", "hw_probe", "hw_sync", "hw_logout",
     "hw_login_start", "hw_login_finish", "hw_login_cancel",
     "body_sources", "body_set_source", "check_update",
@@ -556,12 +556,12 @@ def mi_login(user: str, password: str, icode: str = "") -> dict:
             cloud.login(user, password, icode=icode, seed=_seed)
         except M.MiNeedCaptcha as e:
             _MI["cloud"] = cloud
-            _mi_pend_save(cloud)
+            _mi_pend_save(cloud, user=user)
             return {"ok": False, "need_captcha": True,
                     "error": "小米要图形验证码（新设备/异地登录会拦）"}
         except M.MiNeedVerify as e:
             _MI["cloud"] = cloud          # 验证材料挂在这个实例上，后续步骤要用
-            _mi_pend_save(cloud)          # 网页版跨请求要用（App 常驻进程用不到）
+            _mi_pend_save(cloud, user=user)   # 网页版跨请求要用（App 常驻进程用不到）
             info = e.info or {}
             flag = str(info.get("flag") or "")
             return {"ok": True, "need_verify": True,
@@ -592,7 +592,7 @@ def _mi_pend_path():
     return HOME / _MI_PEND
 
 
-def _mi_pend_save(cloud) -> None:
+def _mi_pend_save(cloud, user: str = "") -> None:
     import base64 as _b64
     import json as _json
     import time as _t
@@ -602,6 +602,7 @@ def _mi_pend_save(cloud) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(_json.dumps({
             "ts": _t.time(),
+            "user": user,
             "kind": ("verify" if cloud._verify else
                      ("captcha" if cloud.captcha_url else "")),
             "captcha_url": cloud.captcha_url,
@@ -683,12 +684,67 @@ def mi_pending_info() -> dict:
     if not cloud._verify:
         if not cloud.captcha_url:
             return {"ok": True, "pending": False}
-        return {"ok": True, "pending": True, "kind": "captcha"}
+        return {"ok": True, "pending": True, "kind": "captcha",
+                "user": _mi_pend_user()}
     v = cloud._verify or {}
     flag = str(v.get("flag") or "")
-    return {"ok": True, "pending": True, "kind": "verify",
+    return {"ok": True, "pending": True, "kind": "verify", "user": _mi_pend_user(),
             "channel": "sms" if flag == "4" else ("email" if flag == "8" else ""),
             "masked": str(v.get("masked") or "绑定的手机号")}
+
+
+def _mi_pend_user() -> str:
+    """中间态里记的账号（只用来回填输入框，不是秘密）。"""
+    import json as _json
+
+    p = _mi_pend_path()
+    if not p.is_file():
+        return ""
+    try:
+        return str(_json.loads(p.read_text(encoding="utf-8")).get("user") or "")
+    except Exception:      # noqa: BLE001
+        return ""
+
+
+def mi_prepare_login(force: bool = False) -> dict:
+    """进页面就先备好一张图形验证码（小米登录页就是这么做的）。
+
+    这样「账号 + 密码 + 图形码」**一次提交**，不会出现
+    「填密码 → 报验证码错 → 再填一遍密码」的来回。图缓存在中间态里，
+    和 ick 一起，保证「看到的」就是「提交时用的」。
+    """
+    import base64
+    import json as _json
+
+    from . import mi as M
+
+    p = _mi_pend_path()
+    if not force and p.is_file():
+        try:
+            d = _json.loads(p.read_text(encoding="utf-8"))
+            if d.get("cap_b64"):
+                return {"ok": True, "jpeg_b64": str(d["cap_b64"]),
+                        "user": str(d.get("user") or "")}
+        except Exception:      # noqa: BLE001
+            pass
+    cloud = M.MiCloud(HOME)
+    with _MI["lock"]:
+        try:
+            img = cloud.prefetch_captcha()
+        except M.MiError as e:
+            return {"ok": False, "error": str(e)}
+    _mi_pend_save(cloud, user=_mi_pend_user())
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+    except Exception:      # noqa: BLE001
+        d = {}
+    d["cap_b64"] = base64.b64encode(img).decode()
+    try:
+        p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        p.chmod(0o600)
+    except Exception:      # noqa: BLE001
+        pass
+    return {"ok": True, "jpeg_b64": d["cap_b64"], "user": d.get("user") or ""}
 
 
 def mi_login_captcha(force: bool = False) -> dict:

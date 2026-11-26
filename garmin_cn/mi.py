@@ -642,6 +642,24 @@ class MiCloud:
         hdrs["Cookie"] = _cookie_str(jar)
         return hdrs
 
+    def prefetch_captcha(self) -> bytes:
+        """**登录前**就先取一张图形验证码。
+
+        小米自己的登录页就是这样：图一直在，用户一起填。这样只有一次提交，
+        不会出现「密码提交完 → 说验证码错 → 再填一遍密码」那种来回折腾。
+        不需要 `_verify` 状态，直接 GET getCode。
+        """
+        url = ACCOUNT + CAPTCHA_PATH
+        _, hd, img = _http("GET", url, headers={"Referer": XHR_HEADERS["Referer"]},
+                           raw=True)
+        jar = _cookie_dict(hd)
+        self.captcha_url = url
+        self._ick = jar.get("ick", "")
+        self._id_jar = {**self._id_jar, **jar}
+        if not isinstance(img, bytes) or len(img) < 200 or img[:2] != b"\xff\xd8":
+            raise MiAuthError("图形验证码没取到（可能被风控了，等几分钟再试）")
+        return img
+
     def login_captcha(self) -> bytes:
         """取「密码那一步」的图形验证码（87001 之后才有地址）。
 

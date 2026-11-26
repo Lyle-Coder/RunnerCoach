@@ -1128,75 +1128,62 @@ def _body_page(handler, me, qs: dict) -> None:
 
     # 小米：账号密码直连。需要安全验证时会告诉他去手机（那一步要收码，
     # 网页这边跨请求保持不住登录中间态，硬做只会更糟）。
-    mi_form = ('' if mi_ok else
-               '<form class="webform" method="post" action="/app/body/mi-login">'
-               '<label>小米账号（手机号或邮箱）</label>'
-               '<input type="text" name="user" autocomplete="username" required>'
-               '<label>密码</label>'
-               '<input type="password" name="password"'
-               'autocomplete="current-password" required>'
-               '<div class="webk">密码只在这一次登录里用，服务器只存能续期的令牌。'
-               '如果小米要你收验证码，去手机上完成，这里会提示。</div>'
-               '<div class="webrow"><button class="btn primary" type="submit">'
-               '登录并同步</button></div></form>')
-
-    # 短信验证码这一步：和 App 一样分两步（先发码、再填码）。
-    # 网页版每个请求是新进程，中间态靠 `data/mi_pending.json`（10 分钟）接着走。
-    mi_verify = ""
-    mi_cap = ""
     pend = _api_call(uid, "native", {"fn": "mi_pending_info"})
-    if pend.get("pending") and pend.get("kind") == "captcha":
-        # 密码那一步就被 87001 拦下：小米要图形验证码。图是 auth2 那一跳给的
-        # 地址，必须带着当时的 Cookie 取，所以服务端取、页面内联成 data URI。
-        # 只有用户主动点「换一张」（?cap=1）才重新取：每取一次小米都会换图
-        # 并换掉配对 Cookie，自动重取会让「看到的图」和「提交的 ick」错位。
-        cap = _api_call(uid, "native", {"fn": "mi_login_captcha",
+    _wait_sms = bool(pend.get("pending")) and pend.get("kind") == "verify"
+    mi_form = ""
+    if not mi_ok and not _wait_sms:
+        # **一张表单填完**：账号 + 密码 + 图形码。图形码一进页面就备好（小米
+        # 登录页就是这样），所以不会出现「先填密码 → 报验证码错 → 再填密码」
+        # 那种来回——用户已经抱怨过一次了。
+        cap = _api_call(uid, "native", {"fn": "mi_prepare_login",
                                         "kwargs": {"force": "cap" in (qs or {})}})
-        img = (f'<img alt="图形验证码" style="height:48px;border-radius:8px;'
-               f'vertical-align:middle" src="data:image/jpeg;base64,'
-               f'{str(cap.get("jpeg_b64"))}">' if cap.get("jpeg_b64")
-               else f'<span class="webk">{H.escape(str(cap.get("error") or ""))}</span>')
-        mi_cap = (
-            '<p class="note" style="margin:0 0 8px">小米说「验证码输入错误」——'
-            '这是它拦新设备的方式：要你填图里的字符。填完再点登录。</p>'
+        cap_img = (f'<img alt="图形验证码" style="height:46px;width:auto;flex:0 0 auto;border-radius:8px;'
+                   f'vertical-align:middle" src="data:image/jpeg;base64,'
+                   f'{str(cap.get("jpeg_b64"))}">' if cap.get("jpeg_b64")
+                   else f'<span class="webk">{H.escape(str(cap.get("error") or ""))}</span>')
+        pre = H.escape(str(cap.get("user") or ""))
+        mi_form = (
             '<form class="webform" method="post" action="/app/body/mi-login">'
-            '<label>小米账号</label>'
-            '<input type="text" name="user" autocomplete="username" required>'
+            '<label>小米账号（手机号 / 邮箱 / 小米 ID）</label>'
+            f'<input type="text" name="user" autocomplete="username" '
+            f'value="{pre}" required>'
             '<label>密码</label>'
             '<input type="password" name="password" '
             'autocomplete="current-password" required>'
             '<label>图形验证码</label>'
-            '<div class="webrow">'
-            '<input type="text" name="icode" maxlength="8" required '
-            'style="width:130px">' + img + '</div>'
+            '<div class="webrow"><input type="text" name="icode" maxlength="8" '
+            'required style="width:130px">' + cap_img + '</div>'
             '<div class="webrow"><button class="btn primary" type="submit">'
             '登录并同步</button></div></form>'
-            '<p class="webk">图看不清？<a href="/app/body?cap=1">换一张</a>。'
-            '密码只在这台服务器上用一次，不落盘。</p>'
-            '<form method="post" action="/app/body/mi-reset">'
+            '<p class="webk">图看不清 <a href="/app/body?cap=1">换一张</a>。'
+            '密码只用于这次登录，服务器只存能续期的令牌。</p>'
+            '<form method="post" action="/app/body/mi-reset" style="margin-top:8px">'
             '<button class="btn ghost" type="submit">重来一次</button></form>')
-    if pend.get("pending") and pend.get("kind") == "verify":
+
+    # 短信验证码这一步：和 App 一样分两步（先发码、再填码）。
+    # 网页版每个请求是新进程，中间态靠 `data/mi_pending.json`（10 分钟）接着走。
+    mi_verify = ""
+    if _wait_sms:
         if pend.get("channel") == "email":
             _to = f'邮件（{H.escape(str(pend.get("masked") or ""))}）'
         elif pend.get("channel") == "sms":
             _to = f'短信（{H.escape(str(pend.get("masked") or ""))}）'
         else:
             _to = "短信或邮件"
-        cap_img = ""
-        if "cap" in (qs or {}):
-            cap = _api_call(uid, "native", {"fn": "mi_captcha"})
-            if cap.get("jpeg_b64"):
-                cap_img = ('<img alt="图形验证码" style="height:44px;border-radius:8px;'
-                           'vertical-align:middle" src="data:image/jpeg;base64,'
-                           + str(cap["jpeg_b64"]) + '">')
+        # 发短信这一步小米也常常要图形码，所以图**一直摆着**（不藏在一层
+        # 点击后面），省得「点了发送 → 说要图形码 → 再点一次」。
+        cap = _api_call(uid, "native", {"fn": "mi_captcha"})
+        cap_img = ('<img alt="图形验证码" style="height:44px;width:auto;flex:0 0 auto;border-radius:8px;'
+                   'vertical-align:middle" src="data:image/jpeg;base64,'
+                   + str(cap["jpeg_b64"]) + '">') if cap.get("jpeg_b64") else ""
         mi_verify = (
             '<p class="note" style="margin:0 0 8px">密码已通过。小米要确认是你本人，'
             f'验证码会发到{_to}。</p>'
             '<form class="webform" method="post" action="/app/body/mi-code">'
             + ('<label>图形验证码</label><div class="webrow">'
-               '<input type="text" name="icode" maxlength="8" required '
+               '<input type="text" name="icode" maxlength="8" '
                'style="width:120px">' + cap_img + '</div>'
-               if "cap" in (qs or {}) else '')
+               if cap_img else '')
             + '<div class="webrow"><button class="btn primary" type="submit">'
             '发送验证码</button></div></form>'
             '<form class="webform" method="post" action="/app/body/mi-verify" '
@@ -1233,7 +1220,7 @@ def _body_page(handler, me, qs: dict) -> None:
                     f'<div class="kvline"><span>当前来源</span>'
                     f'<b>{H.escape(pref_label)}</b></div></div>'
                     + (f'<div class="card">{mi_acts}</div>' if mi_acts else ""))
-            + U.sec("小米账号", '<div class="card">' + (mi_verify or mi_cap or mi_form)
+            + U.sec("小米账号", '<div class="card">' + (mi_verify or mi_form)
                     + ('' if (mi_form or mi_verify) else
                        '<p class="note" style="margin:0">已连接。换账号请先断开。</p>')
                     + '</div>')
@@ -1263,7 +1250,8 @@ def _body_post(handler, me, act: str, form: dict) -> None:
         if not out.get("ok"):
             msg = str(out.get("error") or "登录失败")
             if out.get("need_captcha"):
-                msg = "小米要图形验证码：填一下图里的字符再登录"
+                # 图已经摆在表单里了，只需说清「码不对/过期」，让他照新图重填
+                msg = "图形验证码不对或已过期，照新图再填一次"
         elif out.get("need_verify"):
             # 密码过了，等验证码。中间态已落盘，下一步在同一页接着走。
             msg = "密码已验证，请输入小米发来的验证码"
