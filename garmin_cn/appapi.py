@@ -1561,6 +1561,15 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
             _dg2.log_exc("sync.api", e)
             got = None
         if got and got.get("ok"):
+            # 官方 API 有几天只回活动、不回日汇总/睡眠/HRV（端点权限或返回体差异）。
+            # 那几天的关键格会空着，首页就只剩「—」。有会话时用会话补一次——
+            # 只补最近 3 天、只补缺的那几天，补不到就算了，绝不反过来覆盖 API 写的数据。
+            try:
+                _fill_gaps()
+            except Exception as e:      # noqa: BLE001 - 补缺失败不能影响本轮结果
+                from . import diag as _dg3
+
+                _dg3.log_exc("sync.gapfill", e)
             return _sync_with_body(got, days=days, with_body=with_body)
 
     # 有 key 但已经过期（或没有密码可续期）：这时候该说「换一张 key」，
@@ -1640,6 +1649,54 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
            "list_exhausted": bool(res.get("list_exhausted"))}
 
     return _sync_with_body(out, days=days, with_body=with_body)
+
+
+def _fill_gaps(days: int = 3) -> int:
+    """用会话把最近几天缺的关键格补上，返回补了几天。
+
+    为什么只补「最近 3 天」：远端日期的睡眠/HRV 不会变，缺了多半是当时那轮
+    没拉到；补一次就够，不必把 30 天全再走一遍会话。
+
+    为什么要存在：API 通道是**只读的官方接口**，字段覆盖面和网页会话不完全
+    一致。以前一条通道走到底，API 拉不到的部分就永远空着——用户看到的是
+    「首页的 HRV、睡眠、心率都没了」。这里只在**确实缺**的时候才多打几次请求，
+    补不到（会话过期/接口没给）也不报错、不打扰。
+    """
+    if not _garmin_session_ok():
+        return 0
+    try:
+        store = Store(DB)
+    except Exception:      # noqa: BLE001
+        return 0
+    try:
+        today = dt.date.today()
+        missing = []
+        for i in range(max(1, min(7, int(days)))):
+            d = (today - dt.timedelta(days=i)).isoformat()
+            try:
+                row = store.day(d) or {}
+            except Exception:      # noqa: BLE001
+                continue
+            if not (row.get("sleep_total_min") and row.get("hrv_night")
+                    and row.get("resting_hr")):
+                missing.append(d)
+        if not missing:
+            return 0
+        client = _client(None, None, min_interval=FAST_MIN_INTERVAL)
+        svc = SyncService(client, store)
+        ok = 0
+        for d in missing:
+            try:
+                svc.sync_day(d)
+                ok += 1
+            except Exception:      # noqa: BLE001 - 一天失败不耽误别的天
+                break
+        return ok
+    finally:
+        try:
+            store.conn.close()
+        except Exception:      # noqa: BLE001
+            pass
 
 
 def _sync_with_body(out: dict, days: int, with_body: bool) -> dict:

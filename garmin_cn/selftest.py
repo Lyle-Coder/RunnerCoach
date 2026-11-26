@@ -3618,6 +3618,39 @@ def run() -> int:
     _st_src = (ROOT / "garmin_cn/sync.py").read_text(encoding="utf-8")
     assert "light=bool(light_from and d < light_from)" in _st_src, \
         "补历史没有按日期切到 light 模式"
+
+    # 日汇总为空时**不许写库**：整行覆盖会把已有睡眠/HRV/静息心率抹成 NULL。
+    # 线上报障「首页的 HRV、睡眠、心率都没了」就是配了 API key 之后走这条通道，
+    # 接口没给数据、照样落了一行空记录。
+    _wdb = _Path(tempfile.mkdtemp()) / "wipe.db"
+    _wst = _Store(_wdb)
+    _wst.upsert_daily({"date": "2026-11-24", "sleep_total_min": 420,
+                       "hrv_night": 55, "resting_hr": 48, "steps": 9000})
+
+    class _DeadClient(_FakeSyncClient):
+        def daily_summary(self, d):
+            self.calls.append("daily")
+            return None
+
+        def sleep(self, d):
+            self.calls.append("sleep")
+            return None
+
+        def hrv(self, d):
+            self.calls.append("hrv")
+            return None
+
+    _wsvc = _SY.SyncService(_DeadClient(), _wst)
+    _wsvc.sync_day("2026-11-24")
+    _wrow = _wst.day("2026-11-24") or {}
+    assert (_wrow.get("sleep_total_min") == 420 and _wrow.get("hrv_night") == 55
+            and _wrow.get("resting_hr") == 48 and _wrow.get("steps") == 9000), \
+        f"日汇总为空时把已有数据抹掉了：{_wrow}"
+    assert any("日汇总为空" in e for e in _wsvc.errors), "空响应没留痕，排查时还是只能猜"
+    # API 通道缺的关键格要能用会话补（只补最近几天、只补缺的）
+    _aa_gap = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def _fill_gaps(" in _aa_gap and "_fill_gaps()" in _aa_gap, \
+        "API 通道缺睡眠/HRV 时没人补，首页那几格会一直空着"
     assert "client = _client(email, password, revalidate=True" in _aa_src, \
         "同步入口没有先校验会话"
 

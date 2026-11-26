@@ -218,6 +218,13 @@ class SyncService:
             raise
         if daily:
             row.update(parse_daily(daily, date))
+        else:
+            # 日汇总一条都没拿到（通道不支持 / 接口抽风 / 会话被顶）。
+            # **这条不能写库**：`upsert_daily` 是整行覆盖，空行落下去会把这一天
+            # 已有的睡眠、HRV、静息心率、身体电量全抹成 NULL——线上表现就是
+            # 「首页的 HRV、睡眠、心率突然都没了」，而且从此再也补不回来。
+            self.errors.append(f"{date}: 日汇总为空，跳过写库")
+            return row
 
         try:
             if light:

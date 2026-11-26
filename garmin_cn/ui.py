@@ -1548,7 +1548,13 @@ def home_model() -> dict:
             res = M.derive(s, day)
         finally:
             s.conn.close()
-    except Exception:
+    except Exception as e:      # noqa: BLE001
+        # 以前这里是纯静默：整页的 HRV / 睡眠 / 静息心率 / 恢复度一起变空，
+        # 而用户只看到「首页什么都没了」。教练页会报错，首页却一声不响，
+        # 排查时只能靠猜。至少留一条进诊断日志。
+        from . import diag
+
+        diag.log_exc("ui.home.derive", e)
         res = {}
 
     rd = res.get("readiness") or {}
