@@ -111,6 +111,12 @@ def init() -> None:
                 finished INTEGER NOT NULL DEFAULT 0
             )""")
         c.execute("CREATE INDEX IF NOT EXISTS web_jobs_uid ON web_jobs(user_id,status)")
+        # 任务类型：sync（日常同步）/ backfill（历史补全）。老库没有这列，
+        # 补一次就行；历史行按 'sync' 处理。
+        cols = {r[1] for r in c.execute("PRAGMA table_info(web_jobs)")}
+        if "kind" not in cols:
+            c.execute("ALTER TABLE web_jobs ADD COLUMN kind TEXT NOT NULL "
+                      "DEFAULT 'sync'")
         c.execute("UPDATE web_jobs SET status='pending', started=0 WHERE status='running'")
         # 中转任务：服务器登录不了佳明，得由一台可信设备（组长的手机）领任务、
         # 在手机流量上登录、再把 Cookie 交回来。见 app.py 的 RC_RELAY_USER。
@@ -2303,7 +2309,51 @@ AUTO_POLL_AFTER = 30 * 60     # 30 分钟没同步就排一次
 AUTO_SEEN = 3 * 86400         # 只看最近 3 天打开过的人
 AUTO_ERROR_HOLD = 24 * 3600   # 等用户动手的错误，24 小时内不再试
 AUTO_PER_TICK = 5
+# 历史补全：与 App 同一套游标（meta.backfill_cursor），后台一段一段往前补。
+# 一段 60 天（App 是 180），因为服务器上一个任务限 300 秒、还可能有人排队。
+BACKFILL_EVERY = 15 * 60
+BACKFILL_SPAN = 60
 _AUTO_AT = 0.0
+
+
+def _meta_of_user(uid: int, key: str) -> str:
+    """直接读用户库里一个 meta 键（只读、不 import garmin_cn）。"""
+    db = _home(uid) / "data" / "garmin.db"
+    if not db.is_file():
+        return ""
+    try:
+        c = sqlite3.connect("file:%s?mode=ro" % db.as_posix(), uri=True, timeout=5)
+        try:
+            r = c.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+            return str(r[0] or "") if r else ""
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return ""
+
+
+def _backfill_due(uid: int, now: float) -> bool:
+    """这个用户现在该不该排一段历史补全。
+
+    三道闸，都只读本地、不联网：
+    - 没有登录态就没得补（`_backfill_garmin` 只走会话通道）；
+    - 已经补到最早了（`appapi` 落过 `backfill_done_at`）；
+    - 上一段补完不到 15 分钟——一段 60 天有上百次请求，不能连着打。
+    """
+    if not (_home(uid) / "data" / "session.json").is_file():
+        return False
+    if _meta_of_user(uid, "backfill_done_at"):
+        return False
+    try:
+        with _A().db() as c:
+            r = c.execute("SELECT finished FROM web_jobs WHERE user_id=? AND "
+                          "kind='backfill' AND status IN ('done','wait') "
+                          "ORDER BY id DESC LIMIT 1", (int(uid),)).fetchone()
+    except sqlite3.Error:
+        return False
+    if r and int(r["finished"] or 0) and now - int(r["finished"]) < BACKFILL_EVERY:
+        return False
+    return True
 
 
 def auto_tick(force: bool = False) -> int:
@@ -2348,13 +2398,17 @@ def auto_tick(force: bool = False) -> int:
         last_state = str(r["last_state"] or "")
         if last_state == "error" and last_fin and now - last_fin < AUTO_ERROR_HOLD:
             continue
-        if last_done and now - last_done < AUTO_POLL_AFTER:
-            continue
         if not (_has_key(uid) or _creds(uid)
                 or (_home(uid) / "data" / "session.json").is_file()):
             continue          # 什么源都没连，排了也是空转
-        enqueue(uid)
-        queued += 1
+        # 日常同步按 30 分钟一轮；没到点的空档用来补历史（一段 60 天）。
+        # 和 App 同一个游标，补到最早那条活动为止。
+        if last_done and now - last_done < AUTO_POLL_AFTER:
+            if _backfill_due(uid, now) and enqueue(uid, "backfill"):
+                queued += 1
+            continue
+        if enqueue(uid):
+            queued += 1
     return queued
 
 
@@ -2370,14 +2424,20 @@ def relay_latest(uid: int) -> dict:
 
 
 # ---------------------------------------------------------------- 同步队列
-def enqueue(uid: int) -> None:
+def enqueue(uid: int, kind: str = "sync") -> bool:
+    """排一个任务。同一用户同时只允许一个（同步和补全也互斥）。
+
+    返回是否真的排上了：补历史要靠它判断「这一轮是不是已经排过」。
+    """
     with _A().db() as c:
         row = c.execute("SELECT id FROM web_jobs WHERE user_id=? AND status IN "
                         "('pending','running') LIMIT 1", (int(uid),)).fetchone()
         if row:
-            return
-        c.execute("INSERT INTO web_jobs(user_id,status,created) VALUES(?,?,?)",
-                  (int(uid), "pending", int(time.time())))
+            return False
+        c.execute("INSERT INTO web_jobs(user_id,status,created,kind) "
+                  "VALUES(?,?,?,?)",
+                  (int(uid), "pending", int(time.time()), str(kind or "sync")))
+    return True
 
 
 def _claim():
@@ -2411,6 +2471,10 @@ def _finish(job_id: int, ok: bool, message: str, status: str = "") -> None:
 
 def _run_job(job: dict) -> None:
     uid = int(job["user_id"])
+    try:
+        kind = str(job["kind"] or "sync")
+    except (IndexError, KeyError):     # 老库补列之前排进来的行
+        kind = "sync"
     cr = _creds(uid)
     # 佳明现在只认「登录态」：服务器登录会被佳明的人机校验挡住，登录态由手机
     # App 回传或用户在连接页粘贴。没有账密但有登录态时，照样能同步。
@@ -2436,15 +2500,24 @@ def _run_job(job: dict) -> None:
     env["GARMIN_HOME"] = str(_home(uid))
     env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
     env["PYTHONUNBUFFERED"] = "1"
-    payload = json.dumps({"source": source, "email": email,
-                          "password": password, "days": days}, ensure_ascii=False)
+    if kind == "backfill":
+        # 补历史不看 days：按游标一次补一段，App 那边是同一个游标
+        payload = json.dumps({"action": "backfill", "source": source,
+                              "email": email, "password": password,
+                              "span": BACKFILL_SPAN}, ensure_ascii=False)
+    else:
+        payload = json.dumps({"source": source, "email": email,
+                              "password": password, "days": days},
+                             ensure_ascii=False)
     try:
         p = subprocess.run([sys.executable, str(APP_DIR / "web_sync.py")],
                            input=payload, env=env, cwd=str(APP_DIR),
                            capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         # 佳明慢/网络卡：下一轮再来，不用惊动用户
-        return _finish(int(job["id"]), False, "同步超时，稍后重试", status="wait")
+        return _finish(int(job["id"]), False,
+                       "补历史超时，稍后重试" if kind == "backfill" else "同步超时，稍后重试",
+                       status="wait")
     out = {}
     for line in reversed((p.stdout or "").strip().splitlines()):
         try:
@@ -2453,6 +2526,15 @@ def _run_job(job: dict) -> None:
         except ValueError:
             continue
     if out.get("ok"):
+        if kind == "backfill":
+            if not out.get("ran"):
+                return _finish(int(job["id"]), True,
+                               "历史已补齐" if out.get("done")
+                               else "这次没补（没有登录态）")
+            seg = f"{out.get('start') or ''} ~ {out.get('end') or ''}"
+            tail = ("，已到最早记录" if out.get("done")
+                    else f"，下一段从 {out.get('cursor')} 往前")
+            return _finish(int(job["id"]), True, f"历史补全 {seg}{tail}")
         return _finish(int(job["id"]), True,
                        f"新增 {int(out.get('new') or 0)} 条，{out.get('seconds', '?')} 秒")
     msg = str(out.get("error") or "").strip()

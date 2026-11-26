@@ -26,17 +26,26 @@ def main() -> int:
     email = str(req.get("email") or "")
     password = str(req.get("password") or "")
     source = str(req.get("source") or "garmin")
+    action = str(req.get("action") or "sync")
     try:
         days = max(1, min(365, int(req.get("days") or 3)))
     except (TypeError, ValueError):
         days = 3
+    try:
+        span = max(14, min(180, int(req.get("span") or 60)))
+    except (TypeError, ValueError):
+        span = 60
 
     t0 = time.time()
     _before = _acts()
     try:
         from garmin_cn import appapi as A
 
-        if source == "coros":
+        if action == "backfill":
+            # 历史补全：与 App 同一套游标（meta.backfill_cursor），一次只补一段。
+            # 走的是会话通道（服务器上没有登录态时它会直接回 ran=False）。
+            r = A.backfill_step(span)
+        elif source == "coros":
             r = A.coros_sync(days=days, email=email, password=password)
         else:
             r = A.sync(days=days, email=email or None,
@@ -61,13 +70,26 @@ def main() -> int:
         "new": int(_new or 0),
         "days": days,
         "seconds": round(time.time() - t0, 1),
+        "action": action,
     }
+    if action == "backfill":
+        # 补历史只回游标进度：父进程拿它写任务日志（「已补到 2024-03」）
+        out.update({
+            "done": bool(r.get("done")), "ran": bool(r.get("ran")),
+            "start": str(r.get("start") or ""), "end": str(r.get("end") or ""),
+            "cursor": str(r.get("cursor") or ""),
+            "floor": str(r.get("floor") or ""),
+            "earliest": str(r.get("earliest") or ""),
+            "reason": str(r.get("reason") or ""),
+            "fetched": int(r.get("fetched") or 0),
+        })
 
     # 顺手把最近几条活动的明细抓下来。为什么在这里做：活动图要用
     # `activity_detail`（轨迹 + 分段），而它只在打开图纸时才按需抓。登录态
     # 一旦被 App 的新登录顶掉（佳明一个账号同时只认最新会话），没缓存的图就
     # 永远打不开。趁这次登录态还有效，把最近几条先存进库，之后过期也能出图。
-    if out["ok"]:
+    # 补历史不抓活动明细：那是「打开图纸」的预热，一次六张图只会拖慢补全
+    if out["ok"] and action != "backfill":
         try:
             out["details"] = _prefetch_details(A, limit=6)
         except Exception as e:      # noqa: BLE001 - 抓明细失败不能影响同步结果

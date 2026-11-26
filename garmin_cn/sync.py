@@ -316,7 +316,7 @@ class SyncService:
 
     def sync(self, days: int = 30, end: str | None = None, extras: bool = False,
              progress=None, force: bool = False, activity_pages: int = 1,
-             bulk: bool = False) -> dict:
+             bulk: bool = False, incremental: bool = True) -> dict:
         """同步最近 N 天（或截止到 `end` 往前 N 天）。
 
         增量是默认行为：**已经稳定的一天不会再拉一遍**。判定标准是
@@ -335,7 +335,11 @@ class SyncService:
             # 增量只看最近 10 天：更早的空洞（那天没戴表、当时没拉到）每次
             # 打开都重拉一遍，`sync(30)` 就是 30 天 ×（日汇总+睡眠）六十多个
             # 请求，用户只感觉到「更新变慢了」。真补老数据走补历史 / 补最近 7 天。
-            if len(todo) > INCREMENTAL_DAYS:
+            #
+            # **补历史必须关掉这个上限**（`incremental=False`）：那段区间是
+            # 调用方明确要的，砍成 10 天会让游标跳过 50 天、那些天永远补不上
+            # ——线上就出过这个事故。
+            if incremental and len(todo) > INCREMENTAL_DAYS:
                 todo = todo[-INCREMENTAL_DAYS:]
         skipped = len(dates) - len(todo)
 

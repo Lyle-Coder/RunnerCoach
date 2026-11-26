@@ -1512,7 +1512,7 @@ def coros_sync(days: int = 30, email: str = "", password: str = "") -> dict:
 def sync(days: int = 30, email: str | None = None, password: str | None = None,
          with_body: bool = True, progress=None, force: bool = False,
          end: str | None = None, activity_pages: int = 1,
-         bulk: bool = False) -> dict:
+         bulk: bool = False, incremental: bool = True) -> dict:
     """拉数据。`email/password` 只在会话过期时用来续一次，不会被写盘。
 
     增量是默认行为：已有数据且早已过完的日子不会再请求一遍，
@@ -1606,7 +1606,8 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
     svc = SyncService(client, store)
     try:
         res = svc.sync(days=days, end=end, extras=False, progress=cb,
-                       force=force, activity_pages=activity_pages, bulk=bulk)
+                       force=force, activity_pages=activity_pages, bulk=bulk,
+                       incremental=incremental)
     except SessionExpired:
         # 会话在同步途中过期：**先试免密码续期**，再决定是否让用户登录。
         #
@@ -1767,9 +1768,11 @@ def sync_range(start: str, end: str | None = None,
         return {"ok": False, "error": "一次最多补 3 年（1095 天），请分段拉取"}
     pages = activity_pages if activity_pages is not None else min(
         20, max(1, (days + 29) // 30))
+    # incremental=False：区间是调用方点名要的，不能再被「只看最近 10 天」截断
     out = sync(days=days, email=email, password=password,
                with_body=with_body, progress=None, force=force,
-               end=e.isoformat(), activity_pages=pages, bulk=bulk)
+               end=e.isoformat(), activity_pages=pages, bulk=bulk,
+               incremental=False)
     if out.get("ok"):
         out["start"] = s.isoformat()
         out["end"] = e.isoformat()
@@ -2146,6 +2149,8 @@ EARLIEST_AT_META = "earliest_activity_at"
 EARLIEST_TTL = 30 * 86400
 EARLIEST_PROBE_PAGES = 60                # 最多翻 60 页（3600 条活动）
 EMPTY_STREAK_META = "backfill_empty_streak"
+# 补到头之后记一笔：网页版后台靠它决定「不用再排了」，不必每轮都去算一遍
+BACKFILL_DONE_META = "backfill_done_at"
 # 高驰自己一套游标：口径与佳明一样，但区间更短（90 天），因为它一次要拉的
 # 是「区间日汇总」，一年请求在手机上又慢又容易被限流。
 COROS_BACKFILL_META = "backfill_cursor_coros"
@@ -2404,6 +2409,10 @@ def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
                 reason = "empty_segments"
         store.set_meta(EMPTY_STREAK_META, str(streak))
         store.set_meta(BACKFILL_META, nxt.isoformat())
+        if done:
+            # 记一笔「已经补到头」。网页版后台只读这个标记，不重复排任务。
+            store.set_meta(BACKFILL_DONE_META,
+                           dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     finally:
         store.conn.close()
 
@@ -2413,6 +2422,15 @@ def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
             "activities": out.get("activities", 0),
             "cursor": nxt.isoformat(), "floor": floor.isoformat(),
             "earliest": earliest or "", "reason": reason}
+
+
+def backfill_step(span_days: int = 60) -> dict:
+    """由近到远补**一段**历史。网页版后台调这个，App 直接调 `_backfill_garmin`。
+
+    窗口比 App 小（App 180 天）：服务器上一个任务限 300 秒，还可能有别的用户
+    排队；60 天约 120 次请求，跑得稳，也比一次拉半年更早看见新数据。
+    """
+    return _backfill_garmin(span_days=max(14, min(180, int(span_days or 60))))
 
 
 def _fresh_at(store, key: str, ttl: int = EARLIEST_TTL) -> bool:

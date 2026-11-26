@@ -3763,6 +3763,37 @@ def run() -> int:
     # 一条数据都没有的老日期要算「已结算」，否则每次打开都重拉一遍空响应
     assert "return date < (dt.date.today() - dt.timedelta(days=7)).isoformat()" in _st_src, \
         "空白老日期被永远当成「没同步过」，每次打开都白拉"
+
+    # 但补历史的区间**不能**被那个上限截断：砍成 10 天，游标却照跳 60 天，
+    # 中间 50 天就永远补不上了（线上事故）。
+    class _CapClient(_FakeSyncClient):
+        supports_plan = False
+
+        def __init__(self):
+            super().__init__()
+
+            class _N:
+                count = 0
+
+            self.net = _N()
+
+        def hrv_range(self, a, b):
+            return {}
+
+        def activities(self, limit=60, start=0):
+            return []
+
+        def sync_plan(self, *a, **k):
+            return {}
+
+    _cinc = _SY.SyncService(_CapClient(), _Store(_Path(tempfile.mkdtemp()) / "a.db"))
+    assert _cinc.sync(days=60, end="2026-11-26")["fetched"] == 10, "增量没有 10 天上限"
+    _crange = _SY.SyncService(_CapClient(), _Store(_Path(tempfile.mkdtemp()) / "b.db"))
+    assert _crange.sync(days=60, end="2026-11-26", incremental=False)["fetched"] == 60, \
+        "补历史的区间被增量上限截断了（游标会跳过中间的日期）"
+    assert "incremental=False" in _aa_src or "incremental=False" in (
+        ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8"), \
+        "sync_range 没有关掉增量上限"
     # 补数（用会话）必须节流，否则每次同步都走一遍会话续期
     _aa_perf = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     assert 'store.get_meta("gapfill_at")' in _aa_perf, \

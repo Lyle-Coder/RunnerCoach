@@ -324,7 +324,37 @@ def main() -> int:
         webapp.auto_tick(force=True)
         check("要用户动手的错误不刷屏", _pending(_uid) == 0, str(_pending(_uid)))
 
+        # 有登录态、又没补到头 → 用同步的空档排一段历史补全
+        _sess = webapp._home(_uid) / "data" / "session.json"
+        _sess.write_text("[]", encoding="utf-8")
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,created,started,finished)"
+              " VALUES(?,?,?,?,?)", (_uid, "done", int(_now - 400),
+                                     int(_now - 390), int(_now - 300)))
+        webapp.auto_tick(force=True)
+        with app.db() as c:
+            _row = c.execute("SELECT kind FROM web_jobs WHERE user_id=? AND "
+                             "status='pending'", (_uid,)).fetchone()
+        check("同步没到点时排历史补全",
+              bool(_row) and str(_row["kind"]) == "backfill",
+              str(dict(_row) if _row else "没排"))
+
+        # 补到最早之后就不该再排（appapi 落了 backfill_done_at）
+        import sqlite3 as _sq
+        _gdb = webapp._home(_uid) / "data" / "garmin.db"
+        _c = _sq.connect(str(_gdb))
+        _c.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
+        _c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('backfill_done_at','2026-11-26 12:00:00')")
+        _c.commit(); _c.close()
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,created,started,finished)"
+              " VALUES(?,?,?,?,?)", (_uid, "done", int(_now - 400),
+                                     int(_now - 390), int(_now - 300)))
+        webapp.auto_tick(force=True)
+        check("补到头就不再排", _pending(_uid) == 0, str(_pending(_uid)))
+
         # 什么都没连（没 key / 没账密 / 没会话）→ 不排
+        _sess.unlink()
         _kh.unlink()
         _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
         webapp.auto_tick(force=True)
