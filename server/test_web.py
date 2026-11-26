@@ -799,6 +799,38 @@ def main() -> int:
               st == 303 and "/app/plan" in (hdrs.get("Location") or ""),
               f"{st} {hdrs.get('Location')}")
 
+        print("\n3.63 跑完提醒（PWA + Web Push）")
+
+        # 我的页要给出开关（在 PWA 里才有「开启」按钮，标签页里给的是说明）
+        st, _, mepage, _ = req("GET", "/app/me", cookie=ck_a)
+        check("我的页有「跑完提醒」", st == 200 and "跑完提醒" in mepage, str(st))
+        check("推送公钥下发给页面", 'id="pushbox" data-pub="' in mepage
+              and len(mepage.split('data-pub="')[1].split('"')[0]) > 60, "")
+        check("service worker 处理推送",
+              "showNotification" in req("GET", "/app/sw.js")[2], "")
+        check("service worker 处理点击",
+              "notificationclick" in req("GET", "/app/sw.js")[2], "")
+
+        # 订阅：缺字段要 400，齐了要落库（endpoint 是唯一键，重复订不会翻倍）
+        _ep = "https://web.push.apple.com/abc123"
+        st, js, _, _ = req("POST", "/app/push/subscribe",
+                           form={"endpoint": _ep}, cookie=ck_a)
+        check("不完整的订阅被拒", st == 400 and not js.get("ok"), str(st))
+        _k = {"endpoint": _ep, "p256dh": "B" * 87, "auth": "a" * 22}
+        st, js, _, _ = req("POST", "/app/push/subscribe", form=_k, cookie=ck_a)
+        check("订阅成功", st == 200 and js.get("count") == 1, str(js))
+        st, js, _, _ = req("POST", "/app/push/subscribe", form=_k, cookie=ck_a)
+        check("同一台设备重复订阅不翻倍", js.get("count") == 1, str(js))
+        # 订阅之后，这个用户的轮询间隔要压到 5 分钟
+        check("订阅后轮询压到 5 分钟",
+              webapp.PUSH_EVERY < webapp.AUTO_POLL_AFTER, "")
+        # 测试推送：沙箱里连不上推送服务，但接口必须**回 JSON 而不是 500**
+        st, js, _, _ = req("POST", "/app/push/test", cookie=ck_a)
+        check("测试推送失败也说人话", st == 200 and "ok" in js, str(js)[:120])
+        st, js, _, _ = req("POST", "/app/push/unsubscribe",
+                           form={"endpoint": _ep}, cookie=ck_a)
+        check("退订后计数归零", st == 200 and js.get("count") == 0, str(js))
+
         print("\n3.61 代码包按 APK 版本各存一份")
 
         # 造两份索引：最新的是给 2.0.4 的，另外单独给 2.0.3 留一份。

@@ -131,6 +131,22 @@ def init() -> None:
                 finished INTEGER NOT NULL DEFAULT 0
             )""")
         c.execute("CREATE INDEX IF NOT EXISTS relay_jobs_st ON relay_jobs(status)")
+        # 网页推送（PWA + Web Push）：一个用户可能有多台设备（手机 + 桌面），
+        # 所以按 endpoint 一条，不按 user_id 唯一。endpoint 就是设备身份：
+        # 推送服务回 404/410 表示这条订阅已经废了，直接删。
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS push_subs(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                endpoint TEXT NOT NULL UNIQUE,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                ua TEXT NOT NULL DEFAULT '',
+                at INTEGER NOT NULL,
+                ok_at INTEGER NOT NULL DEFAULT 0,
+                fail INTEGER NOT NULL DEFAULT 0
+            )""")
+        c.execute("CREATE INDEX IF NOT EXISTS push_subs_uid ON push_subs(user_id)")
         # 谁领走的。交结果时校验「同一个 task 只能由领它的人推回来」——
         # 否则任何一台中转机只要猜个 job_id 就能把别人的任务标成完成/失败。
         rcols = {r["name"] for r in c.execute("PRAGMA table_info(relay_jobs)")}
@@ -752,10 +768,10 @@ def _U():
     return U
 
 
-def _json(handler, obj) -> None:
+def _json(handler, obj, code: int = 200) -> None:
     """小 JSON 出口：只给页面里的 fetch 用（AI 对话不整页刷新）。"""
     raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-    handler.send_response(200)
+    handler.send_response(int(code))
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(raw)))
     handler.send_header("Cache-Control", "no-store")
@@ -1099,10 +1115,24 @@ def _me_page(handler, me, qs: dict) -> None:
     stats = (f'<div class="kvline"><span>每日数据</span><b>{st["days"]} 天</b></div>'
              f'<div class="kvline"><span>活动</span><b>{st["acts"]} 条</b></div>'
              f'<div class="kvline"><span>上次同步</span><b>{H.escape(st["last"] or "—")}</b></div>')
+    n_subs = len(_push_subs(uid))
+    try:
+        vapid_pub = _push_keys()["pub"]
+    except Exception:            # noqa: BLE001 - 磁盘/权限问题，页面还得能开
+        vapid_pub = ""
+    # iPhone 的硬限制，直接写在卡片里：不装到主屏幕，这个按钮点不动。
+    # 不写清楚的话，用户点了没反应，会以为是我们坏了。
+    push_body = (
+        '<div id="pushbox" data-pub="' + H.escape(vapid_pub) + '"'
+        ' data-n="' + str(n_subs) + '">'
+        '<p class="note" id="pushnote">跑完数据同步到之后，手机响一下。</p>'
+        '<div class="pager" id="pushbtns"></div></div>'
+        '<script>' + _PUSH_JS + '</script>')
     body = (note
             + U.sec("账号与数据源", '<div class="card">' + src_html
                     + '<div class="pager">' + actions + '</div></div>')
             + U.sec("训练数据", '<div class="card">' + stats + '</div>')
+            + U.sec("跑完提醒", '<div class="card">' + push_body + '</div>')
             + U.sec("设置", '<div class="card">'
                     '<a class="setrow" href="/app/sports" style="text-decoration:none">'
                     '<span>运动设置</span>'
@@ -2133,6 +2163,42 @@ def _connect_page(handler, me, qs: dict) -> None:
     _send_html(handler, _shell(html, "/app/me"))
 
 
+def _push_sub_post(handler, me, form: dict, act: str) -> None:
+    """订阅 / 退订 / 发测试通知。前端用 fetch，所以回 JSON。"""
+    uid = int(me["user_id"])
+    f = _flat(form)
+    if act == "subscribe":
+        endpoint = str(f.get("endpoint") or "")
+        p256dh = str(f.get("p256dh") or "")
+        auth = str(f.get("auth") or "")
+        if not (endpoint.startswith("https://") and p256dh and auth):
+            return _json(handler, {"ok": False, "error": "订阅数据不完整"}, 400)
+        _push_store(uid, endpoint, p256dh, auth,
+                    handler.headers.get("User-Agent") or "")
+        _push_log("新订阅 uid=%s %s…" % (uid, endpoint[:48]))
+        return _json(handler, {"ok": True, "count": len(_push_subs(uid))})
+    if act == "unsubscribe":
+        endpoint = str(f.get("endpoint") or "")
+        if endpoint:
+            _push_drop(endpoint)
+        return _json(handler, {"ok": True, "count": len(_push_subs(uid))})
+    # test：把「跑完」那条文案原样发一次，用户在设置页点一下就知道通没通
+    payload = {
+        "web_push": 8030,
+        "notification": {
+            "title": "提醒已开启",
+            "body": "以后跑完，数据同步到就会响这一下。",
+            "navigate": f"{_public_base()}/app",
+            "lang": "zh-CN",
+        },
+    }
+    r = push_to(uid, payload)
+    if not r.get("ok"):
+        _push_log("测试推送失败 uid=%s %s" % (uid, r.get("reason") or
+                                            "全部订阅都失败"))
+    return _json(handler, r)
+
+
 def _plan_op_post(handler, me, act: str, form: dict) -> None:
     """计划页的写操作：save / generate / confirm / discard / clear / refresh / push。
 
@@ -2427,6 +2493,28 @@ def _sw(handler) -> None:
     js = """const C='rc-web-v1';
 self.addEventListener('install',e=>{self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(clients.claim())});
+// 推送：服务器发过来的是同一份 JSON —— 新的 Safari（18.4+）自己就能按
+// web_push:8030 那段渲染，根本不会跑到这里；老一点的内核走这一条，我们在
+// 这里把它画成同样的通知。两条路必须显示同样的内容，否则「同一个提醒」在
+// 新旧手机上长得不一样。
+self.addEventListener('push',e=>{
+  let d={};
+  try{ d=e.data?e.data.json():{}; }catch(_){}
+  const n=d.notification||{};
+  const title=n.title||'RunnerCoach';
+  const opts={body:n.body||'',lang:n.lang||'zh-CN',icon:'/app/icon-192.png',
+              badge:'/app/icon-192.png',data:{url:n.navigate||'/app'}};
+  e.waitUntil(self.registration.showNotification(title,opts));
+});
+self.addEventListener('notificationclick',e=>{
+  e.notification.close();
+  const url=(e.notification.data&&e.notification.data.url)||'/app';
+  e.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true})
+    .then(list=>{
+      for(const c of list){ if(c.url===url){ return c.focus(); } }
+      return clients.openWindow(url);
+    }));
+});
 self.addEventListener('fetch',e=>{
   const u=new URL(e.request.url);
   if(e.request.method!=='GET')return;
@@ -2768,6 +2856,247 @@ def preheat_tick(force: bool = False) -> int:
     return queued
 
 
+# ---------------------------------------------------------------- 推送
+# iPhone 网页版没有后台执行（iOS 不支持 Background Sync），所以「跑完提醒」
+# 只能由**服务器**推过去：PWA + Web Push。三条限制写在界面上，不糊弄用户：
+#   1. 必须是「添加到主屏幕」的网页，Safari 标签页收不到；
+#   2. 通知权限要用户点一下（Safari 的硬要求，不是我们没做）；
+#   3. 每次推送必须显示一条通知，不能静默。
+# 加密/签名在 `server/webpush.py`（纯 Python，RFC 8291 + 8292）。
+# ---------------------------------------------------------------- 推送
+_PUSH_JS = r"""(function(){
+  var box=document.getElementById('pushbox'); if(!box) return;
+  var btn=document.getElementById('pushbtns'), note=document.getElementById('pushnote');
+  var pub=box.getAttribute('data-pub');
+  // iOS 只允许「主屏幕上的网页」收推送；Safari 标签页里连权限框都弹不出来。
+  var standalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)
+                 || window.navigator.standalone===true;
+  var isIOS=/iP(hone|ad|od)/.test(navigator.userAgent);
+  function key(s){
+    var p=s.replace(/-/g,'+').replace(/_/g,'/');
+    p=p+'='.repeat((4-p.length%4)%4);
+    var raw=atob(p), a=new Uint8Array(raw.length);
+    for(var i=0;i<raw.length;i++) a[i]=raw.charCodeAt(i);
+    return a;
+  }
+  function post(url, body){
+    return fetch(url,{method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:body||''}).then(function(r){return r.json();});
+  }
+  function paint(sub){
+    btn.innerHTML='';
+    if(sub){
+      note.textContent='已开启：跑完、数据同步到，就响这一下（同步间隔 5 分钟）。';
+      var t=document.createElement('button');
+      t.type='button'; t.className='btn'; t.textContent='发一条测试通知';
+      t.onclick=function(){
+        t.disabled=true; t.textContent='正在发…';
+        post('/app/push/test').then(function(j){
+          note.textContent=j.ok?'已发送，几秒内应该会响':'没发出去：'
+            +(j.reason||'所有订阅都失败了');
+          t.disabled=false; t.textContent='发一条测试通知';
+        }).catch(function(){ note.textContent='没发出去：网络断了'; t.disabled=false; });
+      };
+      var off=document.createElement('button');
+      off.type='button'; off.className='btn'; off.textContent='关闭提醒';
+      off.onclick=function(){
+        sub.unsubscribe().then(function(){
+          return post('/app/push/unsubscribe','endpoint='+encodeURIComponent(sub.endpoint));
+        }).then(function(){ paint(null); });
+      };
+      btn.appendChild(t); btn.appendChild(off);
+      return;
+    }
+    note.textContent='跑完数据同步到之后，手机响一下。';
+    var on=document.createElement('button');
+    on.type='button'; on.className='btn primary'; on.textContent='开启跑完提醒';
+    on.onclick=function(){
+      // 权限必须在点击的同一个手势里问，晚一步 Safari 就不弹了
+      Notification.requestPermission().then(function(perm){
+        if(perm!=='granted'){
+          note.textContent='通知被拒绝了。到「设置 → 通知 → RunnerCoach」里打开，再回来点一次。';
+          return;
+        }
+        return navigator.serviceWorker.ready.then(function(reg){
+          return reg.pushManager.subscribe({userVisibleOnly:true,
+                                            applicationServerKey:key(pub)});
+        }).then(function(sub){
+          var k=sub.toJSON().keys||{};
+          return post('/app/push/subscribe',
+            'endpoint='+encodeURIComponent(sub.endpoint)
+            +'&p256dh='+encodeURIComponent(k.p256dh||'')
+            +'&auth='+encodeURIComponent(k.auth||''));
+        }).then(function(){ paint(true); });
+      }).catch(function(e){
+        note.textContent='开不了通知：'+(e&&e.message||e);
+      });
+    };
+    btn.appendChild(on);
+  }
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!pub){
+    note.textContent='这个浏览器不支持通知（iPhone 要 iOS 16.4 以上）。';
+    return;
+  }
+  if(isIOS&&!standalone){
+    note.innerHTML='先把它<b>添加到主屏幕</b>：Safari 里点「分享」→「添加到主屏幕」，'
+      +'再从桌面图标打开这一页，就能开提醒。';
+    return;
+  }
+  navigator.serviceWorker.ready.then(function(reg){
+    reg.pushManager.getSubscription().then(paint).catch(function(){paint(null);});
+  });
+})();"""
+
+PUSH_EVERY = 5 * 60        # 订阅了提醒的人，轮询压到 5 分钟（跑完 5~8 分钟可见）
+
+
+def _push_keys() -> dict:
+    """VAPID 密钥，第一次用时自动生成（`data/vapid.json`，0600）。"""
+    import webpush
+
+    return webpush.load_keys(APP_DIR / "data" / "vapid.json")
+
+
+def _push_subs(uid: int) -> list[dict]:
+    with _A().db() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM push_subs WHERE user_id=? ORDER BY id", (int(uid),))]
+
+
+def _push_store(uid: int, endpoint: str, p256dh: str, auth: str, ua: str) -> None:
+    with _A().db() as c:
+        c.execute("INSERT OR REPLACE INTO push_subs"
+                  "(user_id,endpoint,p256dh,auth,ua,at,ok_at,fail)"
+                  " VALUES(?,?,?,?,?,?,COALESCE((SELECT ok_at FROM push_subs"
+                  " WHERE endpoint=?),0),0)",
+                  (int(uid), endpoint, p256dh, auth, ua[:200], int(time.time()),
+                   endpoint))
+
+
+def _push_drop(endpoint: str) -> None:
+    with _A().db() as c:
+        c.execute("DELETE FROM push_subs WHERE endpoint=?", (endpoint,))
+
+
+def _push_log(msg: str) -> None:
+    """推送相关的失败记一行（`data/push.log`，超过 64 KB 就截半）。
+
+    为什么不写进任务 message：推送失败不影响同步，写进横幅只会让人以为
+    「同步坏了」。但要能事后查「为什么手机没收到」——那就得有日志。
+    """
+    try:
+        p = APP_DIR / "data" / "push.log"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if p.stat().st_size > 64 * 1024:
+                p.write_text("", encoding="utf-8")
+        except OSError:
+            pass
+        with p.open("a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%m-%d %H:%M:%S')} {msg[:300]}\n")
+    except OSError:
+        pass
+
+
+def push_to(uid: int, payload: dict) -> dict:
+    """给这个用户的所有设备推一条。返回 {ok, sent, gone}。
+
+    失败**不影响同步**：推送服务抖一下、订阅过期，都只是少一条通知。
+    """
+    import webpush
+
+    subs = _push_subs(uid)
+    if not subs:
+        return {"ok": False, "sent": 0, "gone": 0, "reason": "没有订阅"}
+    try:
+        keys = _push_keys()
+    except Exception as e:        # noqa: BLE001 - 磁盘满 / 权限不对
+        _push_log(f"密钥不可用：{e}")
+        return {"ok": False, "sent": 0, "gone": 0, "reason": str(e)}
+    sent = gone = 0
+    for sub in subs:
+        r = webpush.send(sub, keys, payload)
+        if r.get("ok"):
+            sent += 1
+            with _A().db() as c:
+                c.execute("UPDATE push_subs SET ok_at=?, fail=0 WHERE endpoint=?",
+                          (int(time.time()), sub["endpoint"]))
+        elif r.get("status") in (404, 410):
+            # 设备卸载了 / 订阅被系统回收：这条以后都不会成功，删掉
+            _push_drop(sub["endpoint"])
+            gone += 1
+        else:
+            with _A().db() as c:
+                c.execute("UPDATE push_subs SET fail=fail+1 WHERE endpoint=?",
+                          (sub["endpoint"],))
+            _push_log("%s → %s %s" % (sub["endpoint"][:48], r.get("status"),
+                                      r.get("error")))
+    return {"ok": sent > 0, "sent": sent, "gone": gone, "reason": ""}
+
+
+def _public_base() -> str:
+    """推送里要绝对地址（点通知直接进活动图）。"""
+    env = (os.environ.get("RC_PUBLIC_BASE") or "").strip().rstrip("/")
+    return env or "https://runnercoach.cn"
+
+
+def _newest_activity(uid: int) -> dict | None:
+    """从用户库里读最新一条活动（只读、不 import garmin_cn）。"""
+    db = _home(uid) / "data" / "garmin.db"
+    if not db.is_file():
+        return None
+    try:
+        c = sqlite3.connect("file:%s?mode=ro" % db.as_posix(), uri=True, timeout=5)
+        c.row_factory = sqlite3.Row
+        try:
+            r = c.execute("SELECT activity_id,date,type,name,duration_s,"
+                          "distance_m,pace_s_km,avg_hr FROM activities"
+                          " ORDER BY date DESC, start_ts DESC LIMIT 1").fetchone()
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return None
+    return dict(r) if r else None
+
+
+def notify_new_activity(uid: int, new_count: int = 0) -> dict:
+    """同步落库后推一条「刚跑完」。只推**今天**的活动，补历史不打扰。"""
+    a = _newest_activity(uid)
+    if not a:
+        return {"ok": False, "sent": 0, "gone": 0, "reason": "没有活动"}
+    if str(a.get("date") or "") != time.strftime("%Y-%m-%d"):
+        return {"ok": False, "sent": 0, "gone": 0, "reason": "最新的不是今天的"}
+    km = float(a.get("distance_m") or 0) / 1000.0
+    pace = int(a.get("pace_s_km") or 0)
+    kind = "跑" if str(a.get("type") or "").startswith(("running", "treadmill",
+                                                       "trail", "track")) else "练"
+    if km >= 0.1:
+        head = f"刚{kind}完：{km:.2f} km"
+        if pace:
+            head += f" · {pace // 60}'{pace % 60:02d}\"/km"
+    else:
+        mins = int(round(float(a.get("duration_s") or 0) / 60))
+        head = f"刚{kind}完：{mins} 分钟"
+    bits = [str(a.get("name") or "").strip()]
+    if a.get("avg_hr"):
+        bits.append(f"均心率 {int(a['avg_hr'])}")
+    body = " · ".join(x for x in bits if x) or "点开看这次的解读"
+    payload = {
+        # Declarative Web Push（Safari 18.4+）：浏览器自己按这段 JSON 渲染，
+        # 不用启动 service worker。老一点的内核走下面 SW 的 push 事件，
+        # 两边读的是同一份内容，不用维护两套。
+        "web_push": 8030,
+        "notification": {
+            "title": head,
+            "body": body,
+            "navigate": f"{_public_base()}/app/act?aid={a.get('activity_id')}",
+            "lang": "zh-CN",
+        },
+    }
+    return push_to(uid, payload)
+
+
 # ---------------------------------------------------------------- 自动轮询
 # 网页版没有后台定时器：没人打开页面，数据就一直是旧的。原来只在「打开页面」
 # 时排一次（`_auto_sync`，15 分钟节流），所以「一进来就是新的」只在用户连着
@@ -2861,7 +3190,11 @@ def auto_tick(force: bool = False) -> int:
                        (SELECT finished FROM web_jobs WHERE user_id=s.user_id
                           ORDER BY id DESC LIMIT 1) AS last_fin,
                        (SELECT COUNT(*) FROM web_jobs WHERE user_id=s.user_id
-                          AND status IN ('pending','running')) AS live
+                          AND status IN ('pending','running')) AS live,
+                       -- 开了「跑完提醒」的人轮询要更勤（5 分钟）：他要的是
+                       -- 跑完不久手机响一下，15 分钟的粒度对这件事太粗。
+                       EXISTS(SELECT 1 FROM push_subs
+                                WHERE user_id=s.user_id) AS push_on
                   FROM web_seen s WHERE s.at > ?""",
                              (int(now - AUTO_SEEN),)).fetchall()
     except sqlite3.Error:
@@ -2883,9 +3216,10 @@ def auto_tick(force: bool = False) -> int:
         if not (_has_key(uid) or _creds(uid)
                 or (_home(uid) / "data" / "session.json").is_file()):
             continue          # 什么源都没连，排了也是空转
-        # 日常同步按 30 分钟一轮；没到点的空档用来补历史（一段 60 天）。
-        # 和 App 同一个游标，补到最早那条活动为止。
-        if last_done and now - last_done < AUTO_POLL_AFTER:
+        # 日常同步：默认 15 分钟一轮；开了跑完提醒的人压到 5 分钟。
+        # 没到点的空档用来补历史（一段 60 天），和 App 同一个游标。
+        every = PUSH_EVERY if int(r["push_on"] or 0) else AUTO_POLL_AFTER
+        if last_done and now - last_done < every:
             if _backfill_due(uid, now) and enqueue(uid, "backfill"):
                 queued += 1
             continue
@@ -3027,8 +3361,16 @@ def _run_job(job: dict) -> None:
             tail = ("，已到最早记录" if out.get("done")
                     else f"，下一段从 {out.get('cursor')} 往前")
             return _finish(int(job["id"]), True, f"历史补全 {seg}{tail}")
+        new_n = int(out.get("new") or 0)
+        if new_n:
+            # 有新活动就顺手推一条「刚跑完」。推送失败不改任务结果——手机上
+            # 少一条通知，不该让整次同步显示成失败。
+            try:
+                notify_new_activity(uid, new_n)
+            except Exception as e:        # noqa: BLE001
+                _push_log("notify 失败：%s: %s" % (type(e).__name__, e))
         return _finish(int(job["id"]), True,
-                       f"新增 {int(out.get('new') or 0)} 条，{out.get('seconds', '?')} 秒")
+                       f"新增 {new_n} 条，{out.get('seconds', '?')} 秒")
     msg = str(out.get("error") or "").strip()
     if not msg:
         lines = (p.stderr or "").strip().splitlines()
@@ -3226,6 +3568,8 @@ def handle_post(handler) -> None:
         return _connect_post(handler, form, me)
     if path == "/app/plan/push":
         return _plan_push_post(handler, me)
+    if path in ("/app/push/subscribe", "/app/push/unsubscribe", "/app/push/test"):
+        return _push_sub_post(handler, me, form, path.rsplit("/", 1)[-1])
     if path.startswith("/app/plan/"):
         # save / generate / confirm / discard / clear / rules / refresh
         return _plan_op_post(handler, me, path.rsplit("/", 1)[-1], form)

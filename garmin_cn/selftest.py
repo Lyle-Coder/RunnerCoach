@@ -9092,6 +9092,33 @@ def run() -> int:
     assert "web_plan.py" in (ROOT / "deploy/install.sh").read_text(encoding="utf-8"), \
         "deploy/install.sh 漏了 web_plan.py（线上会 ImportError）"
 
+    # ---- 网页推送（PWA + Web Push）------------------------------------
+    # 服务器端要能自己发推送：VAPID 签名 + RFC 8291 加密都是纯 Python 实现的，
+    # 一旦被改坏，推送服务只会回一句 BadWebPushRequest，看不出坏在哪。
+    # 密码学本身由 tools/test_webpush.py 对着官方向量验，这里只守「接线」。
+    _wpush = ROOT / "server/webpush.py"
+    assert _wpush.is_file(), "缺 server/webpush.py"
+    _wpsrc = _wpush.read_text(encoding="utf-8")
+    for _need in ("def es256_sign(", "def aes128gcm_encrypt(", "def hkdf(",
+                  "def encrypt_payload(", "def vapid_jwt(", "def send("):
+        assert _need in _wpsrc, f"webpush.py 缺 {_need}"
+    assert '"Content-Encoding": "aes128gcm"' in _wpsrc or \
+        "'Content-Encoding': 'aes128gcm'" in _wpsrc or \
+        '"Content-Encoding"' in _wpsrc, "推送没带 aes128gcm 编码头，会被拒收"
+    _wa3 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    for _need in ("CREATE TABLE IF NOT EXISTS push_subs",
+                  "/app/push/subscribe", "def notify_new_activity(",
+                  "userVisibleOnly", "web_push"):
+        assert _need in _wa3, f"webapp.py 缺 {_need}（推送链路断在这里）"
+    # 开了提醒的人轮询要更勤：15 分钟的粒度对「跑完响一下」太粗
+    assert "PUSH_EVERY" in _wa3 and "push_on" in _wa3, \
+        "订阅推送的用户没压轮询间隔"
+    # service worker 必须能画通知：Safari 18.4 之前的机型全靠这一段
+    assert "showNotification" in _wa3 and "notificationclick" in _wa3, \
+        "service worker 没有推送/点击处理"
+    assert "webpush.py" in (ROOT / "deploy/install.sh").read_text(encoding="utf-8"), \
+        "deploy/install.sh 漏了 webpush.py（线上会 ImportError）"
+
     # ---- M5 分享护栏 --------------------------------------------------
     _sh = (ROOT / "server/share.py").read_text(encoding="utf-8")
     assert "secrets.token_urlsafe" in _sh, "分享 token 不是随机生成的"

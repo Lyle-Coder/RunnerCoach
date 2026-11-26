@@ -83,6 +83,9 @@ _check("text_audit", _py("tools/text_audit.py"),
        "文案规范，基线 54 处")
 _check("secret_scan", _py("tools/secret_scan.py"), lambda f: True,
        "凭据泄漏（口令类键名 = 字面量、高熵令牌）")
+_check("test_webpush", _py("tools/test_webpush.py"),
+       _any("server/webpush.py", "tools/test_webpush.py"),
+       "推送的密码学：AES-GCM / HKDF / P-256 / RFC 8291 向量")
 _check("test_web", _py("server/test_web.py"),
        _any("server/webapp.py", "server/web.py", "server/webgroup.py",
             "server/app.py", "server/api/", "server/share", "server/live.py",
