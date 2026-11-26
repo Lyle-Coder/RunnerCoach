@@ -839,6 +839,14 @@ def main() -> int:
         check("我的页有「跑完提醒」", st == 200 and "跑完提醒" in mepage, str(st))
         check("推送公钥下发给页面", 'id="pushbox" data-pub="' in mepage
               and len(mepage.split('data-pub="')[1].split('"')[0]) > 60, "")
+        # 和 App 同一份页面：数据源四行都在；且不再有重复入口
+        # （模型设置曾在上面一行和网格里各出现一次，小组在网格和底栏各一次）
+        for _k in ("佳明 Garmin", "高驰 COROS", "体重数据", "AI 模型服务"):
+            check(f"我的页有「{_k}」", _k in mepage, mepage[:200])
+        check("我的页不再重复「模型设置」入口", "模型设置" not in mepage, "")
+        # 底栏那个「小组」tab 是唯一入口；页内再来一次就是重复
+        check("我的页只有底栏一个小组入口", mepage.count('href="/w"') == 1,
+              str(mepage.count('href="/w"')))
         check("service worker 处理推送",
               "showNotification" in req("GET", "/app/sw.js")[2], "")
         check("service worker 处理点击",

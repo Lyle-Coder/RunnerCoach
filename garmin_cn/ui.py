@@ -2964,6 +2964,10 @@ def me_page(web: bool = False, web_state: dict | None = None) -> str:
                 href="/app/garmin-api") +
             row("C", "高驰 COROS", _ws.get("coros") or c_sub,
                 href="/app/connect", tone="b") +
+            # 体重：App 那一行管的是「小米/华为怎么连」，网页只能看已经同步上来的
+            # 数值（佳明档案 / App 传过的小米）。没有就是没有，不假装。
+            row("W", "体重数据",
+                _ws.get("weight") or "还没有体重记录", href="/app/ai", tone="a") +
             row("◍", "AI 模型服务", _ws.get("ai") or ai_sub,
                 href="/app/ai/settings", tone="b"))
     else:
@@ -3013,15 +3017,14 @@ def me_page(web: bool = False, web_state: dict | None = None) -> str:
         # 网页版能落地的六个动作：都有真实页面（_webify 会再把 /xxx 改写到 /app）。
         # 「跑完提醒」单独一张卡（下面 webpush-slot 注入），不在网格里——
         # 它要挂一段 JS，塞进网格会挤坏 68px 的固定高度。
+        # 只放**别处没有**的两项。以前这里还有「模型设置」「我的小组」
+        # 「隐私说明」——它们和上面的 AI 那一行、底部的小组 tab、关于里的
+        # 隐私链接完全重复，同一屏出现三次，用户不知道点哪个才是对的。
         tool_tiles = acts_grid([
             act("⌖", "地图底图",
                 "已设置 · 显示地图" if _map_on() else "未设置 · 仅显示轨迹",
                 href="/app/amap"),
             act("⚙", "运动设置", "心率区间与骑行 FTP", href="/app/sports"),
-            act("◍", "模型设置", "教练用的模型与 Key", href="/app/ai/settings"),
-            act("▤", "训练计划", "本周课表与草稿", href="/app/plan"),
-            act("◎", "我的小组", "榜单、赛事、动态", href="/w"),
-            act("▢", "隐私说明", "数据存在哪、怎么删", href="/app/privacy"),
         ])
         data_tiles = ""
     else:
@@ -3095,9 +3098,6 @@ def me_page(web: bool = False, web_state: dict | None = None) -> str:
                      '<form method="post" action="/app/sync" style="display:inline">'
                      '<button class="btn primary" type="submit">立即同步</button></form>'
                      ' <a class="btn" href="/app/connect">管理数据源</a></div>')
-        _members = ('<p class="note" style="margin:0">网页端的小组是只读页：名次、榜、'
-                    '六件衫、足迹、赛事、动态。建赛事、审核、开关共享仍在 App。'
-                    '</p><div class="pager"><a class="btn" href="/w">打开小组页</a></div>')
         _logout = ('<form method="post" action="/app/logout" style="display:inline">'
                    '<button class="btn" type="submit">退出登录</button></form>')
         body = ('<div class="me">' +
@@ -3106,7 +3106,6 @@ def me_page(web: bool = False, web_state: dict | None = None) -> str:
                 sec("常用", tool_tiles) +
                 sec("跑完提醒", '<div class="card"><div id="webpush-slot"></div></div>') +
                 sec("训练数据", stat_line) +
-                sec("小组", '<div class="card">' + _members + '</div>') +
                 sec("关于", about) +
                 '<div class="pager">' + _logout + '</div>' +
                 '</div>')

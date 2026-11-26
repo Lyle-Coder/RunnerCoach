@@ -1083,6 +1083,7 @@ def _me_page(handler, me, qs: dict) -> None:
         "garmin": _src if (_has_key(uid) or creds.get("garmin")) else "",
         "coros": ("已连接 " + str(creds["coros"]["email"]) if creds.get("coros")
                   else "未连接 · 点开可以登录"),
+        "weight": _weight_line(uid),
     }
     qs = dict(qs or {})
     qs["web_state"] = web_state
@@ -1091,6 +1092,36 @@ def _me_page(handler, me, qs: dict) -> None:
                         _push_card(uid), 1)
     return _send_html(handler, _shell(html, "/app/me",
                                       _banner(uid) if not msg else ""))
+
+
+def _weight_line(uid: int) -> str:
+    """「体重数据」那一行的副标题：最近一次体重 + 哪天 + 来源。
+
+    数据只在服务器库里（`daily.weight_kg`）：佳明体重由 API 同步补，App 传上来
+    的小米/华为体重也会落在这里。**取不到就说取不到**——写「未接入」比写一个
+    猜的数诚实。
+    """
+    db = _home(uid) / "data" / "garmin.db"
+    if not db.is_file():
+        return "还没有体重记录"
+    try:
+        c = sqlite3.connect("file:%s?mode=ro" % db.as_posix(), uri=True, timeout=5)
+        try:
+            r = c.execute("SELECT date, weight_kg, body_fat_pct FROM daily"
+                          " WHERE coalesce(weight_kg,0)>0"
+                          " ORDER BY date DESC LIMIT 1").fetchone()
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return "还没有体重记录"
+    if not r:
+        return "还没有体重记录 · 点开看怎么接入"
+    kg = float(r[1])
+    line = f"{kg:.1f} kg"
+    if r[2]:
+        line += f" · 体脂 {float(r[2]):.0f}%"
+    line += f" · {str(r[0])[5:].replace('-', '/')}"
+    return line
 
 
 def _push_card(uid: int) -> str:

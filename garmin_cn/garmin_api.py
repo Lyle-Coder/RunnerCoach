@@ -564,6 +564,33 @@ def usable() -> bool:
     return not st.get("expired")
 
 
+def sync_weight(store, days: int = 30, end: str | None = None) -> dict:
+    """把佳明那边的称重记录拉进 `body` 表（体重页/AI 都读这张）。
+
+    为什么必须单独一步：`/weight-service/weight/range` 是体重专用接口，
+    日汇总接口**根本没有体重字段**。只跑日汇总的话，`daily.weight_kg` 永远
+    是 NULL，网页版和教练页的体重就永远显示「还没有体重记录」。
+
+    走 `body.import_garmin`：`body` 表才是各来源（小米/华为/佳明/CSV 导入）
+    的统一落点，`_prefer` 会按来源可信度挑一条，不会把秤上的值顶掉。
+    """
+    from . import body as B
+
+    class _Shim:
+        """body.import_garmin 只要一个 `.get(path)` 的客户端。"""
+
+        def get(self, path, params=None):
+            return get(path, params)
+
+    n = B.import_garmin(store, _Shim(), days=max(30, min(int(days or 30), 400)))
+    try:
+        # 回填 daily.weight_kg：别的页面（今日/我的）读的是 daily
+        B.fill_daily(store, days=max(30, min(int(days or 30), 400)))
+    except Exception:      # noqa: BLE001 - 回填失败不影响 body 已写入
+        pass
+    return {"ok": True, "saved": int(n or 0)}
+
+
 def sync(days: int = 30, end: str | None = None, force: bool = False,
          activity_pages: int = 1, progress=None, bulk: bool = False) -> dict:
     """用 API key 跑一轮同步。只写 `garmin.db`，不碰 `plan.json`。
@@ -580,6 +607,13 @@ def sync(days: int = 30, end: str | None = None, force: bool = False,
         svc = SyncService(ApiClient(), store)
         res = svc.sync(days=days, end=end, extras=False, progress=progress,
                        force=force, activity_pages=activity_pages, bulk=bulk)
+        # 体重单独拉一次：日汇总里没有体重（`daily.weight_kg` 一直是空），
+        # 而个人 API 有 `/weight-service/weight/range`。不拉这一步，网页版
+        # 和教练页的「体重」就永远是「还没有体重记录」。
+        try:
+            res["weight"] = sync_weight(store, days=days, end=end)
+        except Exception as e:      # noqa: BLE001 - 体重拉不到不影响主同步
+            res["weight"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
     finally:
         try:
             store.conn.close()

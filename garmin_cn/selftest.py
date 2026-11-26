@@ -9145,6 +9145,19 @@ def run() -> int:
     assert 'url("/fonts/\'' in _wa4 or "url(\"/fonts/" in _wa4, \
         "网页版没把衬线字体改写到 /v1/content/"
 
+    # ---- 体重：日汇总接口不给，必须单独拉 ------------------------------
+    # 真机教训：`daily.weight_kg` 一直是 NULL，网页版和教练页的体重永远显示
+    # 「还没有体重记录」——因为 `/weight-service/weight/range` 是独立接口。
+    _ga7 = (ROOT / "garmin_cn/garmin_api.py").read_text(encoding="utf-8")
+    assert "def sync_weight(" in _ga7 and "/weight-service/weight/range" in _ga7, \
+        "API 同步没拉体重（daily.weight_kg 会一直是空）"
+    assert "import_garmin" in _ga7, "体重没走 body 表（体重页/AI 读的是它）"
+    _st7 = (ROOT / "garmin_cn/store.py").read_text(encoding="utf-8")
+    assert "def set_weight(" in _st7, "缺体重专用写入口（整行覆盖会抹掉体重）"
+    # 我的页：网页版要有体重这一行，且数值来自服务器库
+    assert '_ws.get("weight")' in _uisrc2, "网页版「我的」没有体重行"
+    assert "_weight_line" in _wsapp, "我的页没算体重那一行的文案"
+
     # ---- 教练页/计划页的三个「网页版专属坑」-----------------------------
     # 这三个都是「页面共用一份、路由没跟上」造成的，且表现都很难归因：
     #   1) /ai/<act> 不认 → 405（页面显示「服务返回的不是 JSON（HTTP 405）」）
