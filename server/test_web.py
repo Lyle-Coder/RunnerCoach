@@ -277,6 +277,64 @@ def main() -> int:
         st, _, txt, _ = req("GET", "/app/me", cookie=ck_a)
         check("我的页回到「用 API 密钥」入口", "用 API 密钥" in txt, txt[:400])
 
+        print("\n3c3. 网页版后台轮询（不打开页面也会更新）")
+        # 只留这个用户的 web_seen：轮询每轮最多排 5 个，别的用户会占名额
+        with app.db() as c:
+            _row = c.execute("SELECT user_id FROM web_seen ORDER BY at DESC "
+                             "LIMIT 1").fetchone()
+            _uid = int(_row[0]) if _row else 0
+            c.execute("DELETE FROM web_seen WHERE user_id<>?", (_uid,))
+        check("拿到测试用户", _uid > 0, str(_uid))
+
+        def _jobs(sql: str, args=()) -> None:
+            with app.db() as c:
+                c.execute(sql, args)
+
+        def _pending(uid: int) -> int:
+            with app.db() as c:
+                return int(c.execute(
+                    "SELECT COUNT(*) FROM web_jobs WHERE user_id=? AND "
+                    "status IN ('pending','running')", (uid,)).fetchone()[0])
+
+        _kh = webapp._home(_uid) / "data" / "garmin_api.json"
+        _kh.write_text(json.dumps({"key": "k" * 40}), encoding="utf-8")
+        _now = webapp.time.time()
+
+        # 上次同步是 45 分钟前 → 该排一次
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,created,started,finished)"
+              " VALUES(?,?,?,?,?)", (_uid, "done", int(_now - 3000),
+                                     int(_now - 2980), int(_now - 2700)))
+        webapp.auto_tick(force=True)
+        check("45 分钟没同步会排一次", _pending(_uid) == 1, str(_pending(_uid)))
+
+        # 刚同步过（5 分钟前）→ 不排
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,created,started,finished)"
+              " VALUES(?,?,?,?,?)", (_uid, "done", int(_now - 400),
+                                     int(_now - 390), int(_now - 300)))
+        webapp.auto_tick(force=True)
+        check("刚同步过不重复排", _pending(_uid) == 0, str(_pending(_uid)))
+
+        # 上次是要用户动手的错误（key 过期）→ 24 小时内不再试
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,message,created,finished)"
+              " VALUES(?,?,?,?,?)", (_uid, "error", "佳明 API 密钥失效了",
+                                     int(_now - 5000), int(_now - 3600)))
+        webapp.auto_tick(force=True)
+        check("要用户动手的错误不刷屏", _pending(_uid) == 0, str(_pending(_uid)))
+
+        # 什么都没连（没 key / 没账密 / 没会话）→ 不排
+        _kh.unlink()
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        webapp.auto_tick(force=True)
+        check("没连数据源不排空转任务", _pending(_uid) == 0, str(_pending(_uid)))
+
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _wsrc = (Path(__file__).resolve().parent / "webapp.py").read_text(encoding="utf-8")
+        check("worker 循环里挂了轮询（不是只写了函数）",
+              "auto_tick()" in _wsrc.split("def _worker_loop")[1][:800], "")
+
         st, _, txt, _ = req("GET", "/app/static/html2canvas.min.js", cookie="")
         check("出图脚本可访问", st == 200, f"{st}")
 

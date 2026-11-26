@@ -2275,6 +2275,78 @@ def preheat_tick(force: bool = False) -> int:
     return queued
 
 
+# ---------------------------------------------------------------- 自动轮询
+# 网页版没有后台定时器：没人打开页面，数据就一直是旧的。原来只在「打开页面」
+# 时排一次（`_auto_sync`，15 分钟节流），所以「一进来就是新的」只在用户连着
+# 访问时成立；隔半天再进来，看到的仍是半天前那份。
+#
+# 现在让 worker 空闲时顺带当调度器：给「最近打开过、又有一阵没同步」的人排
+# 一次。四条约束，避免变成给所有人做全量轮询：
+#   1. 只看最近 3 天打开过网页的人（不活跃的账号不值得占队列）；
+#   2. 距上次跑完至少 30 分钟才再排——页面上「数据更新于」的粒度就在这；
+#   3. 最新一条是 error（要用户动手，比如 key 过期）时 24 小时内不再重试，
+#      否则每半小时把同一个错误写一遍，横幅永远在闪；
+#   4. 每轮最多排 AUTO_PER_TICK 个，队列不会被一次扫描灌满。
+AUTO_EVERY = 60               # 每 60 秒最多扫一次
+AUTO_POLL_AFTER = 30 * 60     # 30 分钟没同步就排一次
+AUTO_SEEN = 3 * 86400         # 只看最近 3 天打开过的人
+AUTO_ERROR_HOLD = 24 * 3600   # 等用户动手的错误，24 小时内不再试
+AUTO_PER_TICK = 5
+_AUTO_AT = 0.0
+
+
+def auto_tick(force: bool = False) -> int:
+    """给「有一阵没同步」的网页用户补一次，返回排了几个。
+
+    不碰中转、不碰预热：那两条有自己的节奏（见 `preheat_tick` / `request_relay`）。
+    这里只做一件事——把「页面打开时那次同步」搬到后台定时做，让用户打开就
+    直接看到新数据，而不是自己等两三秒。
+    """
+    global _AUTO_AT
+    now = time.time()
+    if not force and now - _AUTO_AT < AUTO_EVERY:
+        return 0
+    _AUTO_AT = now
+    try:
+        with _A().db() as c:
+            rows = c.execute("""
+                SELECT s.user_id AS uid,
+                       (SELECT MAX(finished) FROM web_jobs
+                          WHERE user_id=s.user_id AND status='done') AS last_done,
+                       (SELECT status FROM web_jobs WHERE user_id=s.user_id
+                          ORDER BY id DESC LIMIT 1) AS last_state,
+                       (SELECT finished FROM web_jobs WHERE user_id=s.user_id
+                          ORDER BY id DESC LIMIT 1) AS last_fin,
+                       (SELECT COUNT(*) FROM web_jobs WHERE user_id=s.user_id
+                          AND status IN ('pending','running')) AS live
+                  FROM web_seen s WHERE s.at > ?""",
+                             (int(now - AUTO_SEEN),)).fetchall()
+    except sqlite3.Error:
+        return 0
+
+    queued = 0
+    for r in rows:
+        if queued >= AUTO_PER_TICK:
+            break
+        uid = int(r["uid"])
+        if int(r["live"] or 0):
+            continue
+        # 有新任务在跑/在等的时候不重复排（enqueue 也会再挡一次，这里先省查询）
+        last_done = int(r["last_done"] or 0)
+        last_fin = int(r["last_fin"] or 0)
+        last_state = str(r["last_state"] or "")
+        if last_state == "error" and last_fin and now - last_fin < AUTO_ERROR_HOLD:
+            continue
+        if last_done and now - last_done < AUTO_POLL_AFTER:
+            continue
+        if not (_has_key(uid) or _creds(uid)
+                or (_home(uid) / "data" / "session.json").is_file()):
+            continue          # 什么源都没连，排了也是空转
+        enqueue(uid)
+        queued += 1
+    return queued
+
+
 def relay_latest(uid: int) -> dict:
     """给界面看的中转状态：等多久、上次成功/失败。"""
     try:
@@ -2427,6 +2499,12 @@ def _worker_loop() -> None:
         try:
             preheat_tick()
         except Exception:      # noqa: BLE001 - 预热坏了不能拖死同步队列
+            pass
+        # 轮询：给「最近打开过、又有一阵没同步」的人排一次，让网页版也是
+        # 打开即是新的（自己 60 秒节流，队列忙的时候排进来也要等）
+        try:
+            auto_tick()
+        except Exception:      # noqa: BLE001 - 轮询坏了不能拖死同步队列
             pass
         job = _claim()
         if not job:

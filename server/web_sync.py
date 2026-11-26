@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sqlite3
 import sys
 import time
 
@@ -30,6 +32,7 @@ def main() -> int:
         days = 3
 
     t0 = time.time()
+    _before = _acts()
     try:
         from garmin_cn import appapi as A
 
@@ -42,6 +45,12 @@ def main() -> int:
     except Exception as e:      # noqa: BLE001 - 任何异常都要变成 JSON，不然父进程只看到崩
         r = {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
+    # 「新增几条」要真算差：`A.sync` 只回「这次取到几条」（一页 20 条），
+    # 直接拿它当新增，任务日志会永远是「新增 20 条」，看着像每次都重复入库。
+    _new = r.get("new")
+    if _new is None:
+        _new = max(0, _acts() - _before)
+
     out = {
         "ok": bool(r.get("ok")),
         "error": str(r.get("error") or "")[:300],
@@ -49,7 +58,7 @@ def main() -> int:
         "need_mfa": bool(r.get("need_mfa")),
         # 密钥过期和「会话过期」要分开：前者换一张 key 就好，不该弹登录。
         "need_key": bool(r.get("need_key")),
-        "new": int(r.get("new") or r.get("activities") or 0),
+        "new": int(_new or 0),
         "days": days,
         "seconds": round(time.time() - t0, 1),
     }
@@ -67,6 +76,26 @@ def main() -> int:
     # 只输出一行；父进程按最后一行解析，防止 import 时有别的输出混进来。
     print(json.dumps(out, ensure_ascii=False))
     return 0 if out["ok"] else 1
+
+
+def _acts() -> int:
+    """这个用户库里有多少条活动。只用来算「这一轮新增了几条」。
+
+    库还没建时返回 0，**不建库**（`sqlite3.connect` 会凭空造一个空文件，
+    随后「我的」页会把它当成「已同步过」）。
+    """
+    try:
+        from garmin_cn import appapi as A
+
+        if not os.path.isfile(str(A.DB)):
+            return 0
+        c = sqlite3.connect(str(A.DB), timeout=5)
+        try:
+            return int(c.execute("SELECT COUNT(*) FROM activities").fetchone()[0])
+        finally:
+            c.close()
+    except Exception:      # noqa: BLE001 - 算不准比崩掉强
+        return 0
 
 
 def _prefetch_details(A, limit: int = 6) -> int:
