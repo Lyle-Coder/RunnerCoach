@@ -84,6 +84,20 @@ def current_dir() -> Path | None:
     return d if any(d.glob("*.py")) else None
 
 
+def _loaded_business() -> list[str]:
+    """已经从别处导入过的业务模块（不含装载器自己）。
+
+    用来挡「先 import 再挂包」：那会得到半新半旧的组合，比不更新更糟。
+    真机上踩过：后台同步先起进程、从 APK 导入了 `coach`，随后主界面把代码包
+    挂上，`aicoach` 从包里来、`coach` 还是旧版 → ImportError，整页打不开。
+    """
+    import sys
+
+    return sorted(n for n in list(sys.modules)
+                  if n.startswith("garmin_cn.") and n != "garmin_cn.codepack"
+                  and sys.modules.get(n) is not None)
+
+
 def _due(gap: int = CHECK_GAP) -> bool:
     """距上次检查是否够久了。时间戳落盘，跨重启也认。"""
     try:
@@ -100,8 +114,13 @@ def _stamp() -> None:
         pass
 
 
-def apply() -> dict:
+def apply(prefetch: bool = True) -> dict:
     """启动时调用：先顺手看看有没有新代码包，再把生效的那份挂上。
+
+    `prefetch=False` 只挂已下载的那份、不联网：`Application.onCreate` 要它
+    ——那里是**任何组件**（小组件、后台同步）起进程的必经之路，不能每次都
+    花两秒等网络，但必须赶在第一个业务模块 import 之前把包挂好。
+    
 
     为什么要在挂载**之前**问一次：以前是「本次下载、下次生效」，用户得开两遍
     App 才吃到修复——发布完一轮修复，隔几分钟再发一轮，就要开三遍。代码包
@@ -120,7 +139,7 @@ def apply() -> dict:
     if not ENABLED:
         return {"ok": True, "applied": "", "note": "已禁用"}
     # 顺手更新（失败一律忽略：拉不到就用盘上那份）
-    if PREFETCH and _due():
+    if prefetch and PREFETCH and _due():
         _stamp()
         try:
             refresh(budget=STARTUP_BUDGET)
@@ -154,6 +173,15 @@ def apply() -> dict:
     if want in paths:
         _last["applied"] = current_version()
         return {"ok": True, "applied": _last["applied"], "note": "已挂载"}
+    busy = _loaded_business()
+    if busy:
+        # 已经有一部分模块从 APK 导进来了。这时再挂代码包，导入路径就分成
+        # 两半：新模块从包里来、老模块还在 sys.modules 里，`from .coach import
+        # stance` 这种就会 ImportError。宁可这次继续用一致的旧代码，包留到
+        # 下次启动（指针不动，下次 apply 一开始就挂上）。
+        _last["applied"] = ""
+        _last["note"] = f"已有模块来自 APK（{busy[0]}），代码包下次生效"
+        return {"ok": True, "applied": "", "note": _last["note"]}
     try:
         pkg.__path__ = [want] + paths
     except Exception as e:  # noqa: BLE001 - 只读的 __path__ 就只能回落

@@ -1718,6 +1718,10 @@ def run() -> int:
         # 启动时顺手更新会联网问清单；自检必须离线，所以只验挂载本身
         _old_pre = _CPK2.PREFETCH
         _CPK2.PREFETCH = False
+        # 自检自己就是 `garmin_cn.selftest`，业务模块早导进来了。挂载前那道闸
+        # 会因此拒绝——所以先把它换成「什么都没导入」，单独在 ⑤ 里验。
+        _old_lb = _CPK2._loaded_business
+        _CPK2._loaded_business = lambda: []
         _CPK2.ROOT = _cphome / "code"
         _CPK2.POINTER = _CPK2.ROOT / "current"
         _r = _CPK2.apply()
@@ -1768,16 +1772,36 @@ def run() -> int:
         _pkg.__path__ = list(_old_path)          # 先还原再验「坏包不挂」
         _r = _CPK2.apply()
         assert not _r.get("applied"), f"坏包被挂上了：{_r}"
+
+        # ⑤ 已经有业务模块从 APK 导进来 → 不许挂（半新半旧会 ImportError）。
+        #    真机现场：后台同步先起进程导入 coach（APK 版），主界面随后挂包，
+        #    aicoach 从包里来、`from .coach import stance` 失败，整页打不开。
+        #    指针要留着，下次启动第一件事就挂上。
+        _CPK2._loaded_business = lambda: ["garmin_cn.appapi"]
+        _pkg.__path__ = list(_old_path)
+        _mkpack("9.9.9-busy", _CURVER, modules=("appapi.py", "coach.py"))
+        _CPK2.POINTER.write_text("9.9.9-busy", encoding="utf-8")
+        _r = _CPK2.apply()
+        assert not _r.get("applied"), f"业务模块已导入还挂上了代码包（半新半旧）：{_r}"
+        assert _CPK2.POINTER.exists(), "拒绝挂载时把指针清了，下次启动就不会再挂"
+        assert list(_pkg.__path__) == list(_old_path), "拒绝挂载却改了 __path__"
     finally:
         _pkg.__path__ = list(_old_path)
         _CPK2.ROOT, _CPK2.POINTER = _old_root, _old_ptr
         _CPK2.ENABLED = _old_en
         _CPK2.PREFETCH = _old_pre
+        _CPK2._loaded_business = _old_lb
         shutil.rmtree(_cphome, ignore_errors=True)
 
     # 启动时要顺手更新一次：否则用户得开两遍 App 才吃到修复（发一轮修一轮就三遍）
     assert "STARTUP_BUDGET" in (ROOT / "garmin_cn/codepack.py").read_text(encoding="utf-8"), \
         "启动时没有时间预算，主线程上等下载会 ANR"
+    # 挂载必须在 Application 里就做：后台同步/小组件会先起进程导入 appapi，
+    # 等 MainActivity 再挂就成了半新半旧（线上 ImportError 的直接原因）。
+    _rcapp = (ROOT / "android/app/src/main/java/mm/runnercoach/app/RCApp.kt"
+              ).read_text(encoding="utf-8")
+    assert 'callAttr("apply", false)' in _rcapp, \
+        "Application 启动时没挂代码包，后台先起进程会拿到 APK 里的旧模块"
 
     # 代码包会让**所有模块**都从下载目录加载，`__file__` 全面偏移。
     # 两类东西的解法不同，两条都必须守住：
@@ -6261,8 +6285,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.15 → 187，代码包启动时顺手更新）。
-    assert 'versionCode = 187' in (
+    # 每次发版要同步改这里（本次 2.1.16 → 188，代码包改在 Application 里挂）。
+    assert 'versionCode = 188' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
