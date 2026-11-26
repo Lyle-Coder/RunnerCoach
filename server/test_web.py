@@ -297,9 +297,27 @@ def main() -> int:
         check("教练页首屏接口可用（不再回 501「只在那台手机上」）",
               st == 200 and js.get("ok") is not False and "error" not in js,
               f"{st} {str(js)[:120]}")
+        # 教练页的写动作是 JSON POST：以前 1) 服务端不认 /ai/ 路由（405），
+        # 2) 就算认了，表单解析会先把请求体读空，_read_body 永远等不到 → 连接挂死。
+        st, js, _, _ = req("POST", "/ai/config.get", {}, cookie=ck_a)
+        check("教练页写动作能回 JSON（不再是 405/挂死）",
+              st == 200 and js.get("ok") is not False, f"{st} {str(js)[:100]}")
         st, js, _, _ = req("POST", "/ai/status_nope", {"x": 1}, cookie=ck_a)
         check("未知的教练动作回 400 而不是 500",
               st in (400, 404) and not js.get("ok"), f"{st} {str(js)[:120]}")
+
+        # 计划页：快照过期要能自己说清，并给一个能点的刷新（网页没有原生桥）
+        st, _, ptxt, _ = req("GET", "/app/plan", cookie=ck_a)
+        check("计划页有刷新计划的入口（表单）",
+              st == 200 and "/app/plan/refresh" in ptxt, f"{st}")
+        check("计划页不再只有原生 data-act 的刷新",
+              'data-act="planRefresh">刷新计划' not in ptxt, "")
+
+        # 教练页的备赛/力量是独立文档，Tab 里 location.href 过去，网页版要改写
+        st, _, atxt, _ = req("GET", "/app/ai", cookie=ck_a)
+        check("备赛/力量 tab 指向 /app 下的地址",
+              "location.href = '/app/event'" in atxt
+              and "location.href = '/app/posture'" in atxt, atxt[:200])
 
         st, _, txt, _ = req("GET", "/app/ai/settings", cookie=ck_a)
         check("模型设置页 200", st == 200 and "API Key" in txt, f"{st}")

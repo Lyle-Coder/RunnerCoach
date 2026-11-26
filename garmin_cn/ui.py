@@ -2367,16 +2367,24 @@ def plan_model(qs: dict | None = None) -> dict:
     from .sports import profile
 
     r = A.plan(False)
+    # 快照可能是很久以前那次同步落下的（网页版尤其：计划走日历接口，
+    # 只有同步才会更新）。页面必须**如实说自己看的是哪一天**——否则
+    # 「周六 05/30」旁边挂一个「今天」，用户会以为日期错了。
+    _anchor = str((r.get("today") or {}).get("date") or "")
+    _today = dt.date.today().isoformat()
     return {
         "ok": bool(r.get("ok")),
         "error": str(r.get("error") or ""),
         "plan": r,
+        "anchor": _anchor,
+        "today_iso": _today,
+        "stale": bool(_anchor and _anchor != _today),
         "ftp": profile("bike").get("ftp_w") or None,
         "coros": bool(A.data_source().get("coros")),
     }
 
 
-def plan_page(qs: dict | None = None) -> str:
+def plan_page(qs: dict | None = None, web: bool = False) -> str:
     """训练计划二级页（属「今日」tab）：今日课表 + 本周 7 天 + 计划信息。
 
     数据来自佳明计划快照或本地教练建议；本地生成内容可预览后导入高驰。
@@ -2397,7 +2405,8 @@ def plan_page(qs: dict | None = None) -> str:
                if r.get("week_planned") else f'本周 {7 - (r.get("rest_days_in_week") or 0)} 练')
         chips = (chip("佳明日历", "ok") +
                  chip(f'{r.get("start")} ~ {r.get("end")}') +
-                 chip(_wk))
+                 (chip(f'快照 {str(m.get("anchor") or "")[5:]}', "warn")
+                  if m.get("stale") else chip(_wk)))
     elif r.get("source") in ("raceplan", "coach"):
         # 没有佳明账号 / 日历没排课时的本地兜底：说清来源，别让人以为
         # 这是从手表里读出来的课表
@@ -2410,7 +2419,10 @@ def plan_page(qs: dict | None = None) -> str:
                  (chip(f'当前 {ph["label"]}') if ph.get("label") else "") +
                  (chip(f'每周约 {r["per_week"]} 次') if r.get("per_week") else ""))
 
-    today_iso = (r.get("today") or {}).get("date")
+    # 快照过期时**不要**给任何一行挂「今天」：那行是半年多前的日期，
+    # 旁边写个「今天」比不写更糟（用户会以为日期算错了）。横幅里已经说明
+    # 今天是哪一天、快照是哪一天。
+    today_iso = None if m.get("stale") else (r.get("today") or {}).get("date")
     rows = ""
     for d in r.get("week") or []:
         is_today = d["date"] == today_iso
@@ -2502,13 +2514,32 @@ def plan_page(qs: dict | None = None) -> str:
                    '导入本地训练到高驰</a></div>' if m["coros"] else "")
     # 编辑入口放在「本周」标题右侧，而不是只留在页脚：计划页一进来最想改的就是
     # 这一周，让人滚到底才能编辑，等于没有入口。
-    body = (sec("今日", _today_plan_card(r)) + steps_section + import_link +
+    # 快照过期：把「今天是哪一天」说清楚，并把刷新做成能点的东西。
+    # App 里刷新走 data-act="planRefresh"；网页版没有原生桥，改成表单提交到
+    # /app/plan/refresh（服务端跑 A.plan(True) 再跳回来）。
+    stale_note = ""
+    if m.get("stale"):
+        _a = str(m.get("anchor") or "")[5:].replace("-", "/")
+        _t = str(m.get("today_iso") or "")[5:].replace("-", "/")
+        _btn = ('<form method="post" action="/app/plan/refresh" style="display:inline">'
+                '<button class="btn primary" type="submit">刷新计划</button></form>'
+                if web else
+                '<div class="btn primary" data-act="planRefresh">刷新计划</div>')
+        stale_note = ('<div class="webbanner warn">课表快照是 '
+                      f'<b>{_a}</b> 那天的，不是本周（今天是 {_t}）。'
+                      '计划从佳明日历读，要在有登录态的机器上刷新一次。</div>'
+                      '<div class="pager">' + _btn + '</div>')
+    body = (stale_note +
+            sec("今日", _today_plan_card(r)) + steps_section + import_link +
             sec("本周", f'<div class="wk">{rows}</div>', more=("编辑课表", "/plan/edit")) +
             next_sec +
             sec("计划信息", info) +
             '<div class="pager"><a class="btn primary" href="/plan/edit">编辑本周课表</a>'
             '<a class="btn" href="/plan/draft">查看草稿</a>'
-            '<div class="btn" data-act="planRefresh">刷新计划</div></div>')
+            + ('<form method="post" action="/app/plan/refresh" style="display:inline">'
+               '<button class="btn" type="submit">刷新计划</button></form>'
+               if web else
+               '<div class="btn" data-act="planRefresh">刷新计划</div>') + '</div>')
     return page("PLAN · 训练计划", "今天练什么",
                 (r.get("name") or "平台课表"), body, chips,
                 back=("返回今日", "/"))

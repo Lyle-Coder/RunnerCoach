@@ -9145,6 +9145,24 @@ def run() -> int:
     assert 'url("/fonts/\'' in _wa4 or "url(\"/fonts/" in _wa4, \
         "网页版没把衬线字体改写到 /v1/content/"
 
+    # ---- 教练页/计划页的三个「网页版专属坑」-----------------------------
+    # 这三个都是「页面共用一份、路由没跟上」造成的，且表现都很难归因：
+    #   1) /ai/<act> 不认 → 405（页面显示「服务返回的不是 JSON（HTTP 405）」）
+    #   2) 表单解析先读空请求体 → _read_body 永远等不到 → 请求挂死
+    #   3) 备赛/力量是独立文档，location.href 跳到 /event、/posture
+    _app6 = (ROOT / "server/app.py").read_text(encoding="utf-8")
+    assert '_mp.startswith("/ai/")' in _app6, \
+        "服务端不认 POST /ai/<act>，教练页的建议会回 405"
+    _wa6 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    _hp6 = _wa6.split("def handle_post")[1].split("form = _read_form")[0]
+    assert 'path.startswith("/ai/")' in _hp6, \
+        " /ai/ 必须在 _read_form 之前分流，否则请求体会被读空、连接挂死"
+    assert "location.href = '/app/event'" in _wa6 and \
+        "location.href = '/app/posture'" in _wa6, \
+        "备赛/力量 tab 还跳 App 的 /event、/posture（网页会是 404）"
+    assert "stale" in _wa6 or "stale" in (ROOT / "garmin_cn/ui.py").read_text(
+        encoding="utf-8"), "计划页没有「快照过期」的判断"
+
     # ---- 教练页两边同一份 ----------------------------------------------
     # 以前网页版是另写的一页聊天界面，App 是 `aiui`（今日/体重/对话/备赛/力量），
     # 同一个 tab 两边长得完全不一样；接口层还回 501「新版教练页只在那台手机上」。

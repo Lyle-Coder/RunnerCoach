@@ -541,6 +541,10 @@ def _webify(html: str) -> str:
         ('url("/content/', 'url("/v1/content/'),
         ('url(/content/', 'url(/v1/content/'),
         ('url("/fonts/', 'url("/v1/content/'),
+        # 教练页（`aiui`）的「备赛」「力量」是两个独立文档，Tab 里直接
+        # location.href 跳过去。网页版的地址在 /app 下，不改写就是 404。
+        ("location.href = '/event'", "location.href = '/app/event'"),
+        ("location.href = '/posture'", "location.href = '/app/posture'"),
         ('href="/"', 'href="/app"'),
     )
     for a, b in links:
@@ -3427,6 +3431,15 @@ def _read_form(handler) -> dict:
 def handle_post(handler) -> None:
     u = urllib.parse.urlsplit(handler.path)
     path = u.path.rstrip("/") or "/app"
+    # `/ai/<action>` 收的是 **JSON**，而且必须赶在 `_read_form()` 之前分流：
+    # 表单解析会把请求体读空，之后 `_read_body()` 就永远等不到那两字节，
+    # 整个请求挂在那里（网页版「今日建议」报的就是这个：连接卡死 /
+    # 页面显示「服务返回的不是 JSON（HTTP 405）」）。
+    if path.startswith("/ai/"):
+        me = _me(handler)
+        if not me:
+            return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+        return _ai_action_post(handler, me, path.rsplit("/", 1)[-1])
     form = _read_form(handler)
     if path == "/app/login":
         return _login_post(handler, form)
@@ -3439,10 +3452,6 @@ def handle_post(handler) -> None:
         return _plan_push_post(handler, me)
     if path in ("/app/push/subscribe", "/app/push/unsubscribe", "/app/push/test"):
         return _push_sub_post(handler, me, form, path.rsplit("/", 1)[-1])
-    if path.startswith("/ai/"):
-        # 教练页（`aiui`）的写动作入口，和 App 的 `/ai/<action>` 同一套名字：
-        # 页面代码两边共用，所以这里只做「子进程转发 + JSON 回包」。
-        return _ai_action_post(handler, me, path.rsplit("/", 1)[-1])
     if path.startswith("/app/plan/"):
         # save / generate / confirm / discard / clear / rules / refresh
         return _plan_op_post(handler, me, path.rsplit("/", 1)[-1], form)

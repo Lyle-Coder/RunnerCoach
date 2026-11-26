@@ -1720,6 +1720,12 @@ class Handler(BaseHTTPRequestHandler):
             if _mp == "/app" or _mp.startswith("/app/"):
                 import webapp
                 return webapp.handle_post(self)
+            # 教练页（`aiui`）的写动作是 `POST /ai/<action>`——页面代码和 App
+            # 共用一份，所以路径也得共用。不认这条会回 405，页面显示
+            # 「服务返回的不是 JSON（HTTP 405）」。
+            if _mp.startswith("/ai/"):
+                import webapp
+                return webapp.handle_post(self)
             if _mp == "/api" or _mp.startswith("/api/"):
                 import api
                 return api.handle_post(self)
