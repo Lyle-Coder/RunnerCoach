@@ -7243,6 +7243,22 @@ def run() -> int:
     assert "基线 56" in _rpart["detail"], \
         f"静息心率基线混用了两家口径：{_rpart['detail']}"
 
+    # ---- 身体电量：live 写了 bb_now、当天 summary 还没 bb_high --------
+    # 这就是「明明有 971 天数据，教练页却说数据读不到」的那次线上报障：
+    # 只判 bb_now 就去格式化 bb_high，None 直接抛 TypeError，整张卡报废。
+    _bb1 = _M3.readiness({"bb_now": 62}, [])
+    _bbp = next(p for p in _bb1["parts"] if p["name"] == "身体电量")
+    assert _bbp["detail"] == "当前 62%", f"只有实时电量时详情不对：{_bbp['detail']}"
+    _bb2 = _M3.readiness({"bb_now": 62, "bb_high": 88}, [])
+    _bbp2 = next(p for p in _bb2["parts"] if p["name"] == "身体电量")
+    assert "日内最高 88" in _bbp2["detail"], f"两个值都有时详情不对：{_bbp2['detail']}"
+    # 「算不出来」不能再说成「数据读不到」：后者会把人引去重新同步
+    _acs = (ROOT / "garmin_cn/aicoach.py").read_text(encoding="utf-8")
+    assert '"kind": "bug"' in _acs and "diag.log_exc" in _acs, \
+        "aicoach 算不出来时又报「数据读不到」"
+    assert "bug:" in (ROOT / "garmin_cn/aiui.py").read_text(encoding="utf-8"), \
+        "页面没给 bug 类错误准备文案（会落到「出错了」）"
+
     # ---- 拍照识热量：解析模型返回、批量落库、进当日合计 --------
     from garmin_cn import nutrition as _NT
     from unittest import mock as _um3

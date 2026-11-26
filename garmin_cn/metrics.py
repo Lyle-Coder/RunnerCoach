@@ -115,8 +115,16 @@ def readiness(today: dict, history: list[dict],
     bb_high = num(today.get("bb_high"))
     bb = bb_now if bb_now is not None else bb_high
     if bb:
-        detail = (f"当前 {bb_now:.0f}%（日内最高 {bb_high:.0f}）" if bb_now is not None
-                  else f"最高 {bb:.0f}")
+        # 三个都要防 None：live 层能把 `bb_now` 写进 daily，而当天 summary 里的
+        # `bb_high` 可能还是空的（今天还没同步过）。只判 bb_now 就格式化 bb_high，
+        # 会抛 "unsupported format string passed to NoneType"，整页变成
+        # 「明明有数据却说读不到」。
+        if bb_now is not None and bb_high is not None:
+            detail = f"当前 {bb_now:.0f}%（日内最高 {bb_high:.0f}）"
+        elif bb_now is not None:
+            detail = f"当前 {bb_now:.0f}%"
+        else:
+            detail = f"最高 {bb:.0f}"
         parts.append(("身体电量", 0.15, clamp(bb), detail))
     elif num(today.get("recovery")) is not None:
         # 高驰没有身体电量，但「恢复程度」是同一个用途：现在还剩多少能量。

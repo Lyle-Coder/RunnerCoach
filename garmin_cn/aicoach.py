@@ -199,7 +199,15 @@ def daily_advice(date: str | None = None, force: bool = False) -> dict:
         store = _store()
         res = derive(store, d)
     except Exception as e:
-        return {"ok": False, "kind": "data", "error": f"读不到今天的数据：{e}"}
+        # 这里是**算不出来**，不是「没有数据」：`derive` 在没有记录时也会正常
+        # 返回一个 score=None 的结论。走到这支说明代码或库出了问题，报「数据读不到」
+        # 会把人引去重新同步（明明有 900 多天数据）。原文进诊断日志，界面用
+        # kind=bug 给一句「已经记下来了」。
+        from . import diag
+
+        diag.log_exc("aicoach.daily", e)
+        return {"ok": False, "kind": "bug",
+                "error": f"算今天的数据时出错：{type(e).__name__}: {e}"}
 
     ctx = context_markdown(res)
     fp = _ctx_fingerprint(ctx)
