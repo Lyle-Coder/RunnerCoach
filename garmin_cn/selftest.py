@@ -6927,6 +6927,18 @@ def run() -> int:
     for _need in ("def relay_claim", "def relay_finish", "def request_relay",
                   "def relay_enabled", "RC_RELAY_USER"):
         assert _need in _wsapp or _need in _apisrc, f"中转缺 {_need}"
+
+    # 下拉同步（与手机端对齐，2026-11-26）：一个手势 + 轮询状态接口。
+    # 旧做法是「每 25 秒整页刷新、最多四次」——刷屏、丢滚动位置，还得等
+    # 半分钟才知道结果，所以那条已经删掉，别再回来。
+    assert "↓ 下拉同步" in _wsapp and "松开同步" in _wsapp, \
+        "网页版没有下拉同步手势"
+    assert '"/app/sync/status"' in _wsapp and "def _sync_state" in _wsapp, \
+        "没有同步状态接口，页面只能靠整页刷新猜结果"
+    assert 'X-Requested-With' in _wsapp and "return _json(handler, out)" in _wsapp, \
+        "下拉提交没走 JSON 分支，会整页跳转"
+    assert "def _sync_on_load(" not in _wsapp, \
+        "旧的「每 25 秒整页刷新」还在，会和下拉轮询打架"
     assert "def relay_enabled" in _wsapp and "if not relay_enabled():\n        return False" in _wsapp, \
         "没配中转机时不该排任务（会永远卡 pending）"
     _rsrc = (ROOT / "garmin_cn/relay.py").read_text(encoding="utf-8")
@@ -6997,10 +7009,11 @@ def run() -> int:
         "连接数据源页没有返回按钮"
     assert '"/app/me?msg=' in _wsapp, "保存后跳到今日页，用户在「我的」里找不到自己刚做的事"
 
-    # 「正在同步…」不能无限转：任务排队超过 3 分钟还挂着，多半是 worker 卡住，
-    # 再转下去就是骗人；同时 worker 要清理卡死的 running 记录。
-    assert "began and time.time() - began < 180" in _wsapp, \
-        "同步状态没有超时，任务卡住会一直显示「正在同步」"
+    # 「同步中…」不能无限转：任务卡住时页面得放弃轮询，否则用户看着一个
+    # 永远转的指示器。这条以前在服务端（页面每 25 秒刷新时判 180 秒），
+    # 现在归页面里的轮询管，上限仍在；worker 那边还要清理卡死的 running。
+    assert "n > 80" in _wsapp and "同步还在跑" in _wsapp, \
+        "下拉同步的轮询没有上限，任务卡住会一直显示「同步中」"
     assert "def _reset_stuck" in _wsapp and "STUCK_AFTER" in _wsapp, \
         "卡住的 running 任务没人清理"
     # 计划页的「推到佳明手表」指向 App 本机接口，网页上点了 404。

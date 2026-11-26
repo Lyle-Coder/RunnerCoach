@@ -47,9 +47,9 @@ def check(name: str, cond: bool, extra: str = "") -> None:
 
 
 def req(method: str, path: str, body=None, token: str = "", cookie: str = "",
-        form: dict | None = None):
+        form: dict | None = None, hdrs: dict | None = None):
     c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=15)
-    h = {}
+    h = dict(hdrs or {})
     data = None
     if form is not None:
         data = urllib.parse.urlencode(form).encode()
@@ -341,6 +341,44 @@ def main() -> int:
 
         st, _, txt, _ = req("GET", "/app/me", cookie=ck_a)
         check("我的页列出官方 API", "佳明官方 API" in txt, txt[:400])
+
+        print("\n3c2'. 下拉同步（与手机端对齐）")
+        # 页面上要真的装了那个手势脚本，而且旧的「每 25 秒整页刷新」要没了
+        st, _, txt, _ = req("GET", "/app", cookie=ck_a)
+        check("今日页装了下拉同步", st == 200 and "__rcPull" in txt
+              and "↓ 下拉同步" in txt, f"{st}")
+        check("去掉了 25 秒整页刷新", "_w=1" not in txt and "_w=2" not in txt, "")
+        st, _, txt, _ = req("GET", "/app/login")
+        check("登录页不装下拉同步", "__rcPull" not in txt, "")
+
+        # 状态接口：未登录给 JSON（不能 303，否则 fetch 拿到一整页 HTML）
+        st, js, _, _ = req("GET", "/app/sync/status")
+        check("未登录的状态接口是 JSON", st == 200 and js.get("ok") is False, f"{st} {js}")
+
+        st, js, _, _ = req("GET", "/app/sync/status", cookie=ck_a)
+        check("状态接口有 status 与 last",
+              js.get("ok") is True and "status" in js and "last" in js, str(js)[:160])
+
+        # 下拉触发的提交：要求 JSON 回包，且只排一次（重复拉不会排两次）
+        _muid = int(app._auth({"Authorization": "Bearer " + a})["user_id"])
+
+        def _clear_jobs():
+            with app.db() as c:
+                c.execute("DELETE FROM web_jobs WHERE user_id=?", (_muid,))
+
+        _clear_jobs()
+        st, js, _, _ = req("POST", "/app/sync", cookie=ck_a,
+                           hdrs={"X-Requested-With": "fetch"})
+        check("下拉同步回 JSON 而不是 303",
+              st == 200 and js.get("ok") is True and js.get("queued") is True,
+              f"{st} {js}")
+        st, js, _, _ = req("POST", "/app/sync", cookie=ck_a,
+                           hdrs={"X-Requested-With": "fetch"})
+        check("同一时刻只排一个任务", js.get("queued") is False, str(js)[:120])
+        st, js, _, _ = req("GET", "/app/sync/status", cookie=ck_a)
+        check("排队后状态是 pending", js.get("status") in ("pending", "running"),
+              str(js)[:120])
+        _clear_jobs()
 
         st, _, _, hdrs = req("POST", "/app/garmin-api", form={"action": "sync"},
                              cookie=ck_a)

@@ -420,6 +420,22 @@ body{padding-bottom:calc(64px + env(safe-area-inset-bottom))!important}
   padding:4px 0 4px 10px;cursor:pointer;white-space:nowrap}
 .webfresh{font-size:12px;color:var(--ink-3,#7A8DA4);padding:0 2px 8px;
   display:flex;align-items:center;gap:6px}
+/* 下拉同步：和手机端同一个手势、同一套文案（「↓ 下拉同步」/「松开同步」）。
+   状态条固定在视口顶部、默认藏在上面 52px 之外。 */
+.webpull{position:fixed;left:0;right:0;top:0;height:52px;z-index:70;
+  display:flex;align-items:center;justify-content:center;
+  background:#0B1220;color:#8CC2FF;font-size:13px;
+  transform:translateY(-52px);transition:transform .18s ease;
+  pointer-events:none}
+.webpull.on{transition:none}
+.webtoast{position:fixed;left:50%;z-index:80;pointer-events:none;
+  bottom:calc(96px + env(safe-area-inset-bottom));
+  transform:translate(-50%,10px);max-width:calc(100% - 32px);
+  padding:10px 14px;border-radius:12px;background:rgba(16,26,40,.97);
+  border:1px solid rgba(255,255,255,.12);color:#E9F0F8;
+  font-size:12px;line-height:1.6;opacity:0;
+  transition:opacity .18s ease,transform .18s ease}
+.webtoast.on{opacity:1;transform:translate(-50%,0)}
 .webfresh b{color:var(--ink,#E9F0F8);font-weight:600}
 .webadv{margin-top:14px;border-top:1px solid var(--line,rgba(255,255,255,.08));
   padding-top:12px}
@@ -515,6 +531,148 @@ def _group_links(html: str) -> str:
         'href="/groups?', 'href="/w?')
 
 
+_PULL_JS = """<script>(function(){
+  if (window.__rcPull) return; window.__rcPull = 1;
+  var H = 52, TRIG = 36, MAX = 66;
+  var bar = document.createElement('div');
+  bar.className = 'webpull'; bar.textContent = '↓ 下拉同步';
+  document.body.appendChild(bar);
+  var tip = document.createElement('div');
+  tip.className = 'webtoast'; document.body.appendChild(tip);
+  var tipT = 0;
+  function say(t, ms){
+    tip.textContent = t; tip.classList.add('on');
+    clearTimeout(tipT);
+    tipT = setTimeout(function(){ tip.classList.remove('on'); }, ms || 3200);
+  }
+  function atTop(){
+    return (window.pageYOffset || document.documentElement.scrollTop || 0) <= 0;
+  }
+  function place(y){ bar.style.transform = 'translateY(' + (y - H) + 'px)'; }
+  function hide(){ bar.classList.remove('on'); place(0); }
+  var startY = 0, pulling = false, busy = false, off = 0;
+  function begin(y){ if (busy) return; startY = y; off = 0; pulling = true;
+    bar.classList.add('on'); }
+  function move(y, ev){
+    if (!pulling) return;
+    var dy = y - startY;
+    if (dy <= 0){ off = 0; place(0); return; }
+    if (!atTop()){ pulling = false; hide(); return; }
+    if (ev && ev.cancelable) ev.preventDefault();
+    off = Math.min(dy * 0.5, MAX);
+    place(off);
+    bar.textContent = off >= TRIG ? '松开同步' : '↓ 下拉同步';
+  }
+  function end(){
+    if (!pulling) return;
+    pulling = false;
+    if (off >= TRIG) sync(); else hide();
+  }
+  document.addEventListener('touchstart', function(e){
+    if (busy || e.touches.length !== 1 || !atTop()) return;
+    begin(e.touches[0].clientY);
+  }, {passive: true});
+  document.addEventListener('touchmove', function(e){
+    if (pulling) move(e.touches[0].clientY, e);
+  }, {passive: false});
+  document.addEventListener('touchend', end, {passive: true});
+  document.addEventListener('touchcancel', function(){ pulling = false; hide(); },
+    {passive: true});
+  // 电脑上也能拉：只在页面顶部、且没在选文字时接管（否则没法复制正文）
+  var mouse = false;
+  document.addEventListener('mousedown', function(e){
+    if (busy || e.button !== 0 || !atTop()) return;
+    if (String(window.getSelection ? window.getSelection() : '')) return;
+    mouse = true; begin(e.clientY);
+  });
+  document.addEventListener('mousemove', function(e){ if (mouse) move(e.clientY, null); });
+  document.addEventListener('mouseup', function(){ if (mouse){ mouse = false; end(); } });
+
+  function jfetch(u, o){
+    return fetch(u, o).then(function(r){
+      var ct = (r.headers && r.headers.get('content-type')) || '';
+      if (ct.indexOf('json') < 0){
+        var e = new Error('login'); e.login = true; throw e;
+      }
+      return r.json();
+    });
+  }
+  function expired(){
+    say('登录已过期，正在去登录页…', 3000);
+    setBusy('');
+    setTimeout(function(){ location.href = '/app/login'; }, 1200);
+  }
+  function setBusy(t){
+    busy = !!t;
+    bar.classList.remove('on');
+    if (t){ bar.textContent = t; place(H); } else { place(0); }
+  }
+  function sync(){
+    setBusy('同步中…');
+    jfetch('/app/sync', {method: 'POST', cache: 'no-store',
+                         headers: {'X-Requested-With': 'fetch'}})
+      .then(function(){ poll(0); })
+      .catch(function(e){ if (e && e.login) return expired();
+                          fail('网络不通，稍后再试'); });
+  }
+  function poll(n){
+    jfetch('/app/sync/status', {cache: 'no-store'})
+      .then(function(j){
+        if (!j.ok) return expired();
+        var st = j.status;
+        if (st === 'error') return fail(j.error || '同步没成功');
+        if (st === 'done') return ok(j.msg || '已更新');
+        if (st === 'idle') return fail('还没开始同步，再拉一次');
+        if (st === 'wait') bar.textContent = '等中转机…';
+        if (n > 80){ setBusy(''); say('同步还在跑，过会儿再看'); return; }
+        setTimeout(function(){ poll(n + 1); }, 1500);
+      })
+      .catch(function(e){
+        if (e && e.login) return expired();
+        if (n > 20){ fail('网络不通，稍后再试'); return; }
+        setTimeout(function(){ poll(n + 1); }, 2000);
+      });
+  }
+  function ok(msg){
+    try {
+      sessionStorage.setItem('rcSyncDone', msg);
+      sessionStorage.setItem('rcScroll', String(window.pageYOffset || 0));
+    } catch (e) {}
+    busy = false;
+    bar.classList.remove('on');
+    bar.textContent = '已更新';
+    place(H);
+    location.reload();
+  }
+  function fail(msg){ setBusy(''); say(msg, 4200); }
+
+  // 打开页面时若正在同步（进页面会自动排一次），跟着它走，好了自动刷新。
+  // 以前是每 25 秒整页刷新、最多四次：慢、丢滚动位置，还刷掉刚展开的折叠。
+  jfetch('/app/sync/status', {cache: 'no-store'})
+    .then(function(j){
+      var st = j && j.ok ? j.status : '';
+      if (st === 'pending' || st === 'running' || st === 'wait'){
+        setBusy('同步中…');
+        if (st === 'wait') bar.textContent = '等中转机…';
+        poll(0);
+      }
+    })
+    .catch(function(){});
+
+  // 同步完成后 reload 回来的那一趟：说一句结果，并回到原来的位置
+  try {
+    var done = sessionStorage.getItem('rcSyncDone');
+    if (done){
+      sessionStorage.removeItem('rcSyncDone');
+      say('同步完成 · ' + done, 4200);
+      var y = parseInt(sessionStorage.getItem('rcScroll') || '0', 10);
+      sessionStorage.removeItem('rcScroll');
+      if (y > 0) setTimeout(function(){ window.scrollTo(0, y); }, 30);
+    }
+  } catch (e) {}
+})();</script>"""
+
+
 def _shell(html: str, active: str, banner: str = "", fresh: str = "",
            nav: bool = True) -> str:
     html = _webify(html)
@@ -546,7 +704,8 @@ def _shell(html: str, active: str, banner: str = "", fresh: str = "",
           "var aid=n.getAttribute('data-aid');"
           "if(aid){location.href='/app/act?aid='+encodeURIComponent(aid);return;}}"
           "n=n.parentNode;}},false);</script>")
-    html = html.replace("</body>", nav + sw + "</body>", 1)
+    # 下拉同步：登录后才装（登录页没有可同步的东西，手势也没意义）
+    html = html.replace("</body>", nav + (_PULL_JS if nav else "") + sw + "</body>", 1)
     return html
 
 
@@ -841,26 +1000,6 @@ def _banner(uid: int, msg: str = "") -> str:
             _to = '　<a href="/app/connect">去重新连接</a>'
         return '<div class="webbanner warn">' + H.escape(_m) + _to + '</div>'
     return ""
-
-
-def _sync_on_load(handler, uid: int, qs: dict) -> str:
-    """任务在跑（或等着中转机）时，页面自己转几次圈。
-
-    等中转机登录最长可能要几分钟，让用户手动刷新体验很差；但也别无限刷：
-    带 `_w` 计数，最多自动刷 4 次（约 2 分钟），之后交给「数据更新于」那行
-    如实说明。
-    """
-    try:
-        tries = int((qs.get("_w") or ["0"])[0])
-    except (TypeError, ValueError):
-        tries = 0
-    st = str(_job_latest(uid).get("status") or "")
-    if st not in ("pending", "running", "wait") or tries >= 4:
-        return ""
-    sep = "&" if "?" in handler.path else "?"
-    path = handler.path.split("?")[0]
-    return ("<script>setTimeout(function(){location.replace('%s%s_w=%d')},"
-            "25000);</script>" % (path, sep, tries + 1))
 
 
 def _me_page(handler, me, qs: dict) -> None:
@@ -1991,21 +2130,33 @@ def _last_update(uid: int) -> str:
     return ""
 
 
+def _sync_state(uid: int) -> dict:
+    """同步状态：给页面里的 JS 轮询用。
+
+    以前是「每 25 秒整页刷新、最多四次」——刷屏、丢滚动位置，还要等半分钟
+    才知道结果。现在下拉后轮询这个接口，好了再刷一次。
+    """
+    j = _job_latest(uid)
+    st = str(j.get("status") or "") or "idle"
+    msg = str(j.get("message") or "")
+    err = ""
+    if st == "error":
+        err, msg = msg or "同步没成功", ""
+    return {"ok": True, "status": st, "msg": msg, "error": err,
+            "last": _last_update(uid),
+            "started": int(j.get("started") or j.get("created") or 0),
+            "now": int(time.time())}
+
+
 def _fresh_line(uid: int) -> str:
     """顶部那行灰字：数据到底有多新。这是本页唯一的「同步状态」出口。
 
     不写「同步完成」「同步失败」这类过程话，只写结果；`wait`（后台在救）也
     只显示时间，不显示原因——用户不需要知道中转机在不在线。
     """
+    # 只写结果，不写过程：「正在同步…」由顶部那条下拉指示器负责（页面里的
+    # JS 会盯着状态接口）。两处都写的话，进页面时同时出现两句「同步中」。
     at = _last_update(uid)
-    j = _job_latest(uid)
-    # 「正在同步…」只在**真的刚开始**时显示。任务排队超过 3 分钟还挂着，
-    # 多半是 worker 卡住或没人领，再转下去就是骗人——那时如实给时间，
-    # 让人知道看到的是什么时候的数据。
-    if j.get("status") in ("pending", "running"):
-        began = int(j.get("started") or j.get("created") or 0)
-        if began and time.time() - began < 180:
-            return '正在同步…'
     if not at:
         return ""
     return f'数据更新于 <b>{at}</b>'
@@ -2035,7 +2186,6 @@ def _today_page(handler, me, qs: dict) -> None:
     _auto_sync(uid)
     html = _render(uid, "today", {})
     html = _shell(html, "/app", _banner(uid, msg), _fresh_line(uid))
-    html = html.replace("</body>", _sync_on_load(handler, uid, qs) + "</body>", 1)
     _send_html(handler, html)
 
 
@@ -2044,7 +2194,6 @@ def _history_page(handler, me, qs: dict) -> None:
     _auto_sync(uid)
     html = _render(uid, "history", qs)
     html = _shell(html, "/app/history", _banner(uid), _fresh_line(uid))
-    html = html.replace("</body>", _sync_on_load(handler, uid, qs) + "</body>", 1)
     _send_html(handler, html)
 
 
@@ -2780,6 +2929,12 @@ def handle_get(handler) -> None:
         return _icon(handler, path.rsplit("/", 1)[-1])
     if path.startswith("/app/static/"):
         return _static(handler, path[len("/app/static/"):])
+    if path == "/app/sync/status":
+        # 页面里的下拉刷新轮询它。未登录给 401 JSON：返回 303 的话 fetch 会
+        # 拿到一整页登录 HTML，JS 解析失败只能报「网络不通」。
+        if not me:
+            return _json(handler, {"ok": False, "error": "登录已过期，刷新页面重登"})
+        return _json(handler, _sync_state(int(me["user_id"])))
     if path == "/app/login":
         if me:
             # 已登录还点进来：去本来要去的地方，别白走一趟
@@ -2874,7 +3029,14 @@ def handle_post(handler) -> None:
         # 不写 msg：让顶部横幅去说真实状态。以前这里发一条固定的
         # 「已加入同步队列」，任务 1 秒后失败也还是这句话，用户看到的永远是
         # 「没反应」；现在排队/进行中/失败/完成都由 _banner 按 job 状态显示。
-        enqueue(int(me["user_id"]))
+        uid = int(me["user_id"])
+        fresh = enqueue(uid)
+        if handler.headers.get("X-Requested-With") == "fetch":
+            # 下拉刷新：页面自己轮询状态，别整页跳转（会把滚动位置和
+            # 刚展开的折叠都弄丢）
+            out = _sync_state(uid)
+            out["queued"] = bool(fresh)
+            return _json(handler, out)
         return _redirect(handler, "/app")
     if path == "/app/forget":
         # 带 source 就只删那一个源（用户可以同时连佳明和高驰），
