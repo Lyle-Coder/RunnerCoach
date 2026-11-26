@@ -156,7 +156,8 @@ object Notify {
      *
      * 固定用同一个通知 id：一次跑步只该有一条，反复唤醒不能变成刷屏。
      */
-    fun emitRun(ctx: Context, km: Double, minutes: Long) {
+    fun emitRun(ctx: Context, km: Double, minutes: Long,
+                paceSec: Int = 0, date: String = "") {
         if (!allowed(ctx)) {
             Log.i(TAG, "没有通知权限，丢掉一条跑完提醒")
             return
@@ -169,10 +170,19 @@ object Notify {
                 if (isNotEmpty()) append(" · ")
                 append(minutes).append(" 分钟")
             }
+            // 配速是跑者第一眼想看的数：固定 Locale.US，免得某些区域把 ' 换成别的
+            if (paceSec > 0) {
+                if (isNotEmpty()) append(" · ")
+                append(String.format(java.util.Locale.US, "%d'%02d\"",
+                    paceSec / 60, paceSec % 60))
+            }
             if (isEmpty()) append("点开查看")
         }
+        // 点进去直接是那一天看板：那里有这次活动的逐条明细，
+        // 比落在今日页再找一遍强。
         val it = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (date.isNotBlank()) putExtra("rc_view", date)
         }
         val pi = PendingIntent.getActivity(
             ctx, 9001, it,
@@ -181,7 +191,8 @@ object Notify {
             .setSmallIcon(R.drawable.ic_tab_today)
             .setContentTitle(head)
             .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text + " · 正在同步"))
+            .setStyle(Notification.BigTextStyle()
+                .bigText(if (date.isNotBlank()) text + " · 点开看这次的数据" else text))
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()

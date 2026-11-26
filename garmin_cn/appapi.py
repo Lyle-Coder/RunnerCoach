@@ -1205,11 +1205,16 @@ def _act_count(store) -> int:
 
 
 def _latest_run(store) -> dict | None:
-    """最新一条跑步活动的摘要，给「刚跑完」通知用。"""
+    """最新一条跑步活动的摘要，给「刚跑完」通知用。
+
+    只在**真的刚跑完**时返回：后台第一次全量拉历史、或者在地铁里憋了两小时
+    才连上网，都会「拉到新活动」，但那时候弹「刚跑完」是撒谎。所以按活动
+    结束时间卡一个 3 小时的窗，超了就只入库、不通知。
+    """
     try:
         r = store.conn.execute(
-            "SELECT type, distance_m, duration_s FROM activities"
-            " ORDER BY date DESC, activity_id DESC LIMIT 1").fetchone()
+            "SELECT type, distance_m, duration_s, start_ts, date, activity_id"
+            " FROM activities ORDER BY date DESC, activity_id DESC LIMIT 1").fetchone()
         from .explore import is_run
 
         if not r or not is_run(r["type"]):
@@ -1217,7 +1222,21 @@ def _latest_run(store) -> dict | None:
         km = round(float(r["distance_m"] or 0) / 1000.0, 2)
         if km <= 0.2:
             return None       # 误触记录不值得弹通知
-        return {"km": km, "mins": int(float(r["duration_s"] or 0) // 60)}
+        dur = float(r["duration_s"] or 0)
+        try:
+            start = float(r["start_ts"] or 0)
+        except (TypeError, ValueError):
+            start = 0.0
+        if start and time.time() - (start + dur) > 3 * 3600:
+            return None
+        return {
+            "km": km,
+            "mins": int(dur // 60),
+            # 每公里秒数：通知里显示成 4'58"，比「42 分钟」更像个跑者关心的数
+            "pace_s": int(round(dur / km)) if dur and km else 0,
+            "date": str(r["date"] or ""),
+            "aid": str(r["activity_id"] or ""),
+        }
     except Exception:      # noqa: BLE001
         return None
 

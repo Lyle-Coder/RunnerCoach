@@ -1274,6 +1274,27 @@ def run() -> int:
     _bgs = (ROOT / "garmin_cn/bg.py").read_text(encoding="utf-8")
     assert "BG_SYNC_META" in _bgs and "bg_sync_at" in _bgs, \
         "后台和首页共用 auto_sync_at，首页自动同步会被后台一直挡掉"
+    # 后台拉数据必须**先于**云账号判据：以前「没登录就 return」，
+    # 没进组 / 没登录云账号的机器后台一步都不跑，表现就是「只有打开 App 才更新」。
+    assert "BG_SYNC_GAP = 10 * 60" in _bgs, "后台拉佳的间隔不是 10 分钟"
+    _pull = _bgs.find("run_new = _try_sync(store)")
+    _gate = _bgs.find("if not account.logged_in():")
+    assert 0 < _pull < _gate, \
+        "后台拉数据被云账号判据挡在前面了（没进组的人只能靠打开 App 更新）"
+    # 「刚跑完」通知的判据在 _latest_run：太旧的活动只入库、不弹「刚跑完」
+    _lbs = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "3 * 3600" in _lbs.split("def _latest_run")[1][:1200], \
+        "几小时前的活动也会被说成「刚跑完」"
+    # 周期 15 分钟是 JobScheduler 的下限；周期变了要主动重排，否则老用户跑旧值
+    _bkt = (KT / "BgSync.kt").read_text(encoding="utf-8")
+    assert "PERIOD_MS = 15 * 60 * 1000L" in _bkt, "后台周期不是 15 分钟"
+    assert "intervalMillis == PERIOD_MS" in _bkt, \
+        "周期改了却不重排已排的任务，老用户会一直跑旧的 30 分钟"
+    # 通知文案与跳转：点进去应当是那一天看板，不是首页
+    _nkt = (KT / "Notify.kt").read_text(encoding="utf-8")
+    assert 'putExtra("rc_view"' in _nkt and "paceSec" in _nkt, \
+        "跑完通知没有配速、也点不到当天看板"
+    assert "正在同步" not in _nkt, "跑完通知里还写着「正在同步」（那时早就同步完了）"
     # 3) 会话过期必须让用户看见，否则「没更新」永远没有解释。
     assert "need_login" in _gserv, "首页自动同步没透传 need_login"
     assert "连接已过期" in (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8"), \
@@ -6056,8 +6077,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.13 → 185，只配 key 的机器不再弹登录框）。
-    assert 'versionCode = 185' in (
+    # 每次发版要同步改这里（本次 2.1.14 → 186，后台 15 分钟一轮 + 跑完通知）。
+    assert 'versionCode = 186' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次

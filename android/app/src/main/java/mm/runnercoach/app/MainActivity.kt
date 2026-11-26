@@ -148,6 +148,8 @@ class MainActivity : Activity() {
 
     /** 点通知进来时要跳的组；服务没起来时先存着（0 = 没有）。 */
     private var pendingGid = 0
+    // 从「刚跑完」通知进来时带着日期，等服务起来再打开那天的看板
+    private var pendingView: String? = null
 
     /** 附件要落到哪一场：按钮上带着 slug，不回落到「下一场」 */
     private var pendingAttachSlug: String? = null
@@ -164,6 +166,8 @@ class MainActivity : Activity() {
         pendingGpx = gpxFrom(intent)
         // 点「小组通知」进来时带着组 id，同样等服务起来再跳
         pendingGid = intent.getIntExtra("gid", 0)
+        // 点「刚跑完」进来时带着日期：直接开那天的看板，别让用户再找一遍
+        pendingView = intent.getStringExtra("rc_view")
 
         // Python 侧的数据目录：APK 里的代码在只读 assets，必须指到 filesDir。
         // 一定要在 Python.start() 之前设好，所以放在最前面。
@@ -433,6 +437,12 @@ class MainActivity : Activity() {
         val g = intent?.getIntExtra("gid", 0) ?: 0
         if (g > 0) {
             openGroup(g)
+            return
+        }
+        val day = intent?.getStringExtra("rc_view")
+        if (!day.isNullOrBlank()) {
+            if (port > 0) ui { web.loadUrl("http://127.0.0.1:" + port + "/view?date=" + day) }
+            else pendingView = day
             return
         }
         val u = gpxFrom(intent) ?: return
@@ -1105,6 +1115,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             val g = pendingGid
             pendingGid = 0
             openGroup(g)
+        }
+        // 「刚跑完」通知：打开那一天的看板
+        pendingView?.let { d ->
+            pendingView = null
+            if (d.isNotBlank()) ui { web.loadUrl("http://127.0.0.1:" + port + "/view?date=" + d) }
         }
 
         // 首次装完是空库，直接把登录框弹出来，别让人对着一页「还没有东西」猜。

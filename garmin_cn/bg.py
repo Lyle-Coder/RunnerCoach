@@ -6,13 +6,18 @@
 （首轮 30 天、之后 14 天、地图与动态是全量覆盖）都在 `group.report_group`，
 这里只负责「什么时候调、调几次、失败怎么记」。
 
-为什么不顺手去佳明拉数据
+为什么也顺手去佳明拉数据
 ------------------------
-App 的数据源是手机上的 SQLite。后台要拉佳明就得有会话，而 JWT 几小时
-就失效、项目刻意不存密码（`_remember_email` 只记邮箱）。后台硬拉的结果
-是绝大多数时候卡在 401，还要多背一份重登与验证码分支。
-所以补传只解决一件事：**跑完了、本地有了、但没打开组页，队友看不到**。
-真拉到新数据仍然靠用户打开 App（前台同步本来就会做）。
+以前不拉：后台拉佳明得有会话，而 JWT 几小时就失效、项目刻意不存密码，
+后台硬拉多数时候卡在 401，还要多背一份重登与验证码分支。
+
+现在有了官方 API key 就不同了：key 几十天到一年有效、换 token 不需要人，
+后台完全可以自己把数据拉回来——这才有了「跑完没多久手机自己弹一条」。
+仍然守两条规矩：
+1. **跟云账号解耦**：拉数据只需要会话或 key，没登录云账号（没进组）也照拉，
+   否则「不在组里的人」永远只有打开 App 才能更新；
+2. **每 10 分钟最多拉一次**（`BG_SYNC_GAP`），失败不重试、不写错误日志——
+   佳明限流和手机电量都要顾，网络回来了下一轮自然会补上。
 
 隐私口径
 --------
@@ -92,16 +97,25 @@ def _run(store, today: str | None, force: bool) -> dict:
     from . import group as G
     from .store import Store
 
-    if not account.logged_in():
-        # 没登录就没有组，静默跳过：这不是错误，不该每 6 小时写一条日志
-        return {"ok": True, "skip": "no_account"}
-
     own = store is None
     if own:
         from . import appapi as A
 
         store = Store(A.DB)
     try:
+        # **先拉数据，再看有没有云账号。**
+        # 以前这里是「没登录就 return」，于是没进组 / 没登录云账号的机器后台
+        # 一步都不跑——表现就是「只有打开 App 才更新」。拉佳明需要的是会话或
+        # API key，跟云账号没关系，这两件事不该绑在一起。
+        run_new = _try_sync(store)
+
+        if not account.logged_in():
+            # 没登录就没有组可补传，静默跳过：这不是错误，不该写日志。
+            out = {"ok": True, "skip": "no_account"}
+            if run_new:
+                out["run_new"] = run_new
+            return out
+
         # 先看一眼有没有「替别人登录」的任务：这个不受 _due 节流影响，
         # 只在服务器显式把这台设备设成中转机时才有任务（否则 403，静默跳过）。
         relay_info = {}
@@ -114,7 +128,10 @@ def _run(store, today: str | None, force: bool) -> dict:
 
         at = store.get_meta(KEY_AT) or ""
         if not force and not _due(at):
-            return {"ok": True, "skip": "recent", "at": at, "relay": relay_info}
+            out = {"ok": True, "skip": "recent", "at": at, "relay": relay_info}
+            if run_new:
+                out["run_new"] = run_new
+            return out
 
         day = today or dt.date.today().isoformat()
         lst = G.groups()
@@ -122,11 +139,6 @@ def _run(store, today: str | None, force: bool) -> dict:
             # token 过期也会走到这里。不写 KEY_AT：失败不该把节流推后，
             # 否则用户重登后要等 20 分钟才轮到下一轮。
             return {"ok": False, "error": lst.get("error") or "拉不到小组列表"}
-
-        # 先拉一次佳明云再补传：补传读的是本地库，先拉后传，新活动才能进
-        # 这一轮。反过来的话这一轮传上去的仍是旧数据，要再等一个周期。
-        # 会话过期（JWT 几小时）会失败，静默即可，首页加载时还会再试。
-        run_new = _try_sync(store)
 
         # 小米体重：趁这一轮顺手把会话续一下。App 不是每天开，`passToken`
         # 靠「隔段时间回 serviceLogin 换一次票」活着；这里 12 小时最多一次，
@@ -201,13 +213,31 @@ def _run(store, today: str | None, force: bool) -> dict:
                 pass
 
 
-# 后台拉佳明的最小间隔（秒）。比补传的 20 分钟更长：补传只打自家服务器，
-# 拉佳明要过它的限流，太密会被 429。
-BG_SYNC_GAP = 25 * 60
-# 后台和首页各有各的节流戳。**不能共用一个**：后台每 30 分钟就跑一次，
-# 每次都会刷新戳，于是用户打开 App 时总落在「10 分钟内刚同步过」的窗口里，
-# 首页那次同步被一直挡掉——表现就是「打开软件不自动更新，还得手拉」。
+# 后台拉佳明的最小间隔（秒）。后台任务本身 15 分钟一轮（JobScheduler 的下限），
+# 这里再留 10 分钟的余量：nudge（回前台）与周期任务撞在一起时不会连着打两次。
+# 佳明的个人 API 有速率限制，太密会被 429。
+BG_SYNC_GAP = 10 * 60
+# 后台和首页各有各的节流戳。**不能共用一个写入口**：后台每 15 分钟就刷新
+# 一次的话，用户打开 App 时永远落在「刚同步过」的窗口里，首页那次同步被
+# 一直挡掉——表现就是「打开软件不自动更新，还得手拉」。
+# 读的时候两个都看：首页刚拉过，后台这一轮就不必再拉一遍（同一次打开里
+# 页面和 nudge 会挨着触发，不合并就是双倍请求）。反过来后台拉过不影响
+# 首页——首页只有 3 分钟闸，以用户当下的数据为准。
 BG_SYNC_META = "bg_sync_at"
+PAGE_SYNC_META = "auto_sync_at"
+
+
+def _last_pull(store) -> float:
+    """最近一次「任何通道」拉过佳明云的时间戳，读不到就当 0。"""
+    newest = 0.0
+    for k in (BG_SYNC_META, PAGE_SYNC_META):
+        raw = str(store.get_meta(k) or "")
+        try:
+            newest = max(newest, dt.datetime.strptime(
+                raw, "%Y-%m-%d %H:%M:%S").timestamp())
+        except ValueError:
+            continue
+    return newest
 
 
 def _try_sync(store) -> dict | None:
@@ -222,13 +252,8 @@ def _try_sync(store) -> dict | None:
     from . import appapi as A
 
     now = dt.datetime.now()
-    try:
-        last = dt.datetime.strptime(str(store.get_meta(BG_SYNC_META) or ""),
-                                    "%Y-%m-%d %H:%M:%S")
-        if (now - last).total_seconds() < BG_SYNC_GAP:
-            return None
-    except ValueError:
-        pass
+    if now.timestamp() - _last_pull(store) < BG_SYNC_GAP:
+        return None
 
     try:
         # sync_all 会按「配了哪个源」依次拉：佳明 / 高驰 / Keep。

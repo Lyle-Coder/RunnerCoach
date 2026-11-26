@@ -51,7 +51,8 @@ class SyncJob : JobService() {
                     val run = o.optJSONObject("run_new")
                     if (!force && run != null) {
                         Notify.emitRun(applicationContext,
-                            run.optDouble("km", 0.0), run.optLong("mins", 0))
+                            run.optDouble("km", 0.0), run.optLong("mins", 0),
+                            run.optInt("pace_s", 0), run.optString("date"))
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "通知这一段失败（不影响补传）", t)
