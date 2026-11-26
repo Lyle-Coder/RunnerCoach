@@ -272,6 +272,11 @@ class _Handler(SimpleHTTPRequestHandler):
                 pass
         out = {"ok": True, "new": int(r.get("new") or 0),
                "sources": r.get("sources") or [], "failed": r.get("failed") or []}
+        # 密钥过期必须单独转达：它不走「去登录」那条引导（只配 key 的机器
+        # 登录不了），界面上对应的是「去换一张」。
+        _nk = [str(x) for x in (r.get("need_key") or []) if x]
+        if _nk:
+            out["need_key"] = _nk
         _nl = [str(x) for x in (r.get("need_login") or []) if x]
         if _nl:
             # 静默过太久是这次报障的根源：会话过期 → 什么都没发生 → 用户以为

@@ -355,10 +355,30 @@ def status(with_today: bool = True) -> dict:
     except Exception:
         pass
 
+    # 官方 API 密钥是第三条通道：它没有会话，`logged_in` 永远是 False。
+    # App 的「下拉同步」和首启登录框以前只认 `logged_in`，于是**只配了 key
+    # （没存密码——那正是用 key 的目的）的机器一拉就弹登录框**，明明能同步。
+    # 把这条判据显式交出去，让界面按「有没有可用数据源」判断，而不是按会话。
+    try:
+        from . import garmin_api as _GA_S
+
+        _api = _GA_S.state()
+        _api_set = bool(_api.get("has_key"))
+        _api_exp = bool(_api.get("expired"))
+        _api_left = _api.get("days_left")
+    except Exception:      # noqa: BLE001 - 读不到 key 就当没有，不影响状态页
+        _api_set, _api_exp, _api_left = False, False, None
+
     return {
         "ok": True,
         "logged_in": session_ok,
         "email": _cfg().get("email"),
+        # 只用 API key 的机器：这三个字段是它「接通过佳明」的唯一凭据。
+        # 分开给「配过」和「过期」，界面才能说对那句话——过期的 key 该去换一张，
+        # 不是去登录（佳明登录页强制人机校验，这类机器根本登不进去）。
+        "api_key": _api_set,
+        "api_expired": _api_exp,
+        "api_days_left": _api_left,
         "days": st.get("days", 0),
         "activities": st.get("activities", 0),
         "first": st.get("first"),
@@ -1326,11 +1346,20 @@ def sync_all(days: int = 1) -> dict:
         failed: list[str] = []
         need_login: list[str] = []
         need_key: list[str] = []
-        # 佳明「配过源」的判据：有会话 **或** 有可用的 API key。
+        # 佳明「配过源」的判据：有会话 **或** 有 API key。
         # 只配了 key（从没走浏览器登录）的机器，以前会被判成没配、永远不同步。
+        # key **过期**也算「配过」：跳过它只会让数据悄悄停更，用户什么提示都
+        # 收不到。让它跑一次，`sync()` 会回 need_key，界面才说得清「去换一张」。
         from . import garmin_api as _GA4
 
-        _garmin_alive = lambda: _garmin_session_ok() or _GA4.usable()   # noqa: E731
+        def _garmin_alive() -> bool:
+            if _garmin_session_ok() or _GA4.usable():
+                return True
+            try:
+                return bool(_GA4.state().get("has_key"))
+            except Exception:      # noqa: BLE001 - 读不到状态就当没配
+                return False
+
         for name, fn, key, alive in (
             ("garmin", sync, "last_sync", _garmin_alive),
             ("coros", coros_sync, "last_sync_coros", _coros_session_ok),
@@ -1496,7 +1525,8 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
     from . import garmin_api as GA
 
     _api_auth_failed = False
-    if GA.usable():
+    _api_tried = GA.usable()
+    if _api_tried:
         try:
             got = GA.sync(days=days, end=end, force=force,
                           activity_pages=activity_pages, progress=cb, bulk=bulk)
@@ -1514,6 +1544,17 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
         if got and got.get("ok"):
             return _sync_with_body(got, days=days, with_body=with_body)
 
+    # 有 key 但已经过期（或没有密码可续期）：这时候该说「换一张 key」，
+    # 而不是「请登录」。只配 key 的机器没有账密，登录这条路对它根本走不通——
+    # 佳明登录页强制人机校验，程序里登不进去。
+    _key_expired = False
+    if not _api_auth_failed and not (email and password):
+        try:
+            _ks = GA.state()
+            _key_expired = bool(_ks.get("has_key")) and bool(_ks.get("expired"))
+        except Exception:      # noqa: BLE001 - 状态读不到就按原逻辑走
+            _key_expired = False
+
     # 日常增量一轮只有 8 个请求，0.5s 间隔在里面占三四秒；
     # 补历史、日常都收紧，靠 net.py 的 429 自适应兜底
     _gap = BULK_MIN_INTERVAL if bulk else FAST_MIN_INTERVAL
@@ -1522,11 +1563,15 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
     except MfaRequired:
         return {"ok": False, "need_mfa": True, "error": "续期需要邮箱验证码，请重新登录"}
     except AuthError as e:
-        if _api_auth_failed:
+        if _api_auth_failed or _key_expired:
             # key 失效 + 会话也不行：这时候喊「请登录」是错的引导——用户手里
             # 有一张坏 key，去换一张比再登一次更快，而且不会让人以为密码丢了。
             return {"ok": False, "need_key": True,
                     "error": "佳明 API 密钥已失效，去「我的 → 佳明」换一张"}
+        if _api_tried and not (email and password):
+            # 有 key 但这次没连上（网络/DNS/佳明抽风）：不是「该登录」。
+            # 只配 key 的机器没有密码，弹登录框会把人引到一条走不通的路。
+            return {"ok": False, "error": "佳明这次没连上，稍后会自动重试"}
         return {"ok": False, "need_login": True, "error": str(e)}
 
     store = Store(DB)
@@ -1546,9 +1591,12 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
         except Exception:      # noqa: BLE001 - 续期失败按「需要登录」处理
             renewed = False
         if not renewed and not (email and password):
-            if _api_auth_failed:
+            if _api_auth_failed or _key_expired:
                 return {"ok": False, "need_key": True,
                         "error": "佳明 API 密钥已失效，去「我的 → 佳明」换一张"}
+            if _api_tried:
+                # 有 key 只是这次没连上：别喊登录（理由同上）
+                return {"ok": False, "error": "佳明这次没连上，稍后会自动重试"}
             return {"ok": False, "need_login": True, "error": "会话已过期"}
         try:
             client = _client(email, password, min_interval=_gap)

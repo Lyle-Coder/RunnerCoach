@@ -107,6 +107,10 @@ class MainActivity : Activity() {
     private var port = 0
     private var activeTab = 0
     private var dayCount = 0
+    // 佳明官方 API key 现在能不能用。只配 key、没存密码的机器靠它算
+    // 「有没有数据源」——以前下拉同步与首启登录框只认账密，结果配了 key
+    // 也照样弹登录框。
+    private var garminApiOk = false
     private val tabRoots = mutableListOf<LinearLayout>()
     private val tabIcons = mutableListOf<ImageView>()
     // 简洁模式要藏掉「小组」tab，得留着 nav 本体按索引取子 view
@@ -1103,11 +1107,14 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             openGroup(g)
         }
 
-        // 首次装完是空库，直接把登录框弹出来，别让人对着一页「还没有东西」猜
+        // 首次装完是空库，直接把登录框弹出来，别让人对着一页「还没有东西」猜。
+        // 但**配过 API key 的机器不算空**：它没有会话（logged_in=false），
+        // 一启动就弹登录框，等于告诉用户「你配的 key 没用」。
         val s = apiCall("status")
         setStatus(s)
         val c = apiCall("coros_status")
-        if (!s.optBoolean("logged_in") && !c.optBoolean("logged_in")) {
+        if (!s.optBoolean("logged_in") && !c.optBoolean("logged_in")
+            && !s.optBoolean("api_key")) {
             ui { showLoginPicker() }
         }
         // 静默查一次新版本：延迟 6 秒，避开首屏渲染与登录框；24 小时节流
@@ -1143,8 +1150,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
 
     private fun setStatus(s: JSONObject) {
         val days = s.optInt("days")
+        val apiOk = s.optBoolean("api_key") && !s.optBoolean("api_expired")
         ui {
             dayCount = days
+            garminApiOk = apiOk
             updateSubtitle()
         }
     }
@@ -1169,9 +1178,28 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val hasC = !cEmail.isNullOrBlank()
         val hasK = !kMobile.isNullOrBlank()
         if (!hasG && !hasC && !hasK) {
-            // 手势已经拉开，但这次只是要去登录，先把指示器收回去
-            pull.cancel()
-            showLoginPicker()
+            // 手势已经拉开，但这次可能只是要去登录，先把指示器收回去。
+            // **只配了 key 的机器不走这条路**：它没有账密但有数据源，
+            // 以前这里一律弹登录框（明明能同步）。key 是刚配的话内存里还是
+            // 旧值，所以现查一次 status——一次桥接调用，比弹错框便宜。
+            thread {
+                val st = apiCall("status")
+                val hasKey = st.optBoolean("api_key")
+                val expired = st.optBoolean("api_expired")
+                ui {
+                    setStatus(st)
+                    when {
+                        hasKey && !expired -> doSync()
+                        // 配过但过期：这一步该换一张 key，不是去登录
+                        hasKey && expired ->
+                            toast("佳明 API 密钥过期了，去「我的 → 佳明」换一张")
+                        else -> {
+                            pull.cancel()
+                            showLoginPicker()
+                        }
+                    }
+                }
+            }
             return
         }
         doSync()
@@ -1192,13 +1220,18 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             val msgs = mutableListOf<String>()
             var okAny = false
             var garminDead = false
+            var garminKeyDead = false
             var garminMfa = false
             var corosDead = false
             var keepDead = false
             var err = ""
 
-            if (!gEmail.isNullOrBlank() && !gPwd.isNullOrBlank()) {
-                val r = apiCall("sync", 30, gEmail, gPwd)
+            val hasG = !gEmail.isNullOrBlank() && !gPwd.isNullOrBlank()
+            // 没有账密但有可用 key：传 null 让 Python 走官方 API 通道。
+            // 这条分支以前不存在，于是「只配了 key」的机器连同步都发不出去。
+            if (hasG || garminApiOk) {
+                val r = if (hasG) apiCall("sync", 30, gEmail, gPwd)
+                else apiCall("sync", 30, null, null)
                 when {
                     r.optBoolean("ok") -> {
                         // 增量同步：多数时候只拉今天/昨天，这里把「跳过」也报出来，
@@ -1214,6 +1247,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     }
                     // 续期需要邮箱验证码 ≠ 密码错：弹验证码框，别让人以为登录失效
                     r.optBoolean("need_mfa") -> garminMfa = true
+                    // key 失效走「换一张」，别把人引去重新登录（登了也过不了验证码）
+                    r.optBoolean("need_key") -> garminKeyDead = true
                     r.optBoolean("need_login") -> garminDead = true
                     else -> err = "佳明：" + r.optString("error")
                 }
@@ -1268,6 +1303,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                         garminMfa -> {
                             toast("佳明会话续期需要邮箱验证码")
                             askMfa()
+                        }
+                        garminKeyDead -> {
+                            // 只换 key 就能解决；不要弹登录框、也不要弹验证码
+                            toast("佳明 API 密钥失效了，去「我的 → 佳明」换一张")
                         }
                         garminDead && corosDead -> {
                             toast("两个账号的登录都失效了，请重新登录")

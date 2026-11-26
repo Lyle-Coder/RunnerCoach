@@ -1966,6 +1966,23 @@ _AUTO_SYNC_JS = """<script>(function(){
      .then(function(r){return r.json();})
      .then(function(d){
        if(!d)return;
+       // key 失效单独说：点进去换一张就好，别让人以为要去登录
+       // （佳明登录页强制人机校验，只配 key 的机器根本登不进去）。
+       if(d.need_key&&d.need_key.length){
+         var t2=tip('',0);
+         var a2=document.createElement('a');
+         a2.href='/garmin-api';a2.textContent='佳明 API 密钥失效了，点这里换一张';
+         a2.style.cssText='color:#7fd1ff;text-decoration:underline';
+         t2.appendChild(a2);
+         var x2=document.createElement('span');
+         x2.textContent='×';x2.setAttribute('role','button');
+         x2.setAttribute('aria-label','关闭提示');
+         x2.style.cssText='margin-left:10px;color:#8aa0b8;cursor:pointer;'
+           +'padding:0 2px;font-size:15px;line-height:1';
+         x2.onclick=function(){t2.remove();};
+         t2.appendChild(x2);
+         return;
+       }
        if(d.need_login&&d.need_login.length){
          // 必须点名数据源：只说「登录已过期」会被理解成 App 账号出问题。
          var names={garmin:'佳明',coros:'高驰',keep:'Keep'};

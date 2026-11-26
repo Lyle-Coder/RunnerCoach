@@ -8773,7 +8773,7 @@ def run() -> int:
         assert 'href="/next' not in _src, f"{_f} 里还有指向新版页面的链接"
     # 佳明两条通道：同步先走 API key，失败静默退会话；key 失效不许喊「请登录」
     _aa2 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
-    assert "if GA.usable():" in _aa2 and "GA.sync(days=days" in _aa2, \
+    assert "_api_tried = GA.usable()" in _aa2 and "GA.sync(days=days" in _aa2, \
         "同步没有走官方 API 通道（会话还是唯一的取数路径）"
     assert "_api_auth_failed" in _aa2 and '"need_key": True' in _aa2, \
         "key 失效时还在让用户重新登录"
@@ -8782,6 +8782,14 @@ def run() -> int:
         "API 通道没声明「不提供课表」，plan.json 会被写成不可用"
     assert "Bearer " in _ga2 and "personal-api-key/token" in _ga2, \
         "令牌交换没接上"
+    # 只配 key 的机器不能弹登录框：2026-11-26 线上反馈「明明配了 key，
+    # 一拉同步还是蹦登录窗口」，根因是 App 只看账密、status 也不说有没有 key。
+    assert '"api_key": _api_set' in _aa2, "status 没把「有没有 API key」交给 App"
+    _kt_api = (KT / "MainActivity.kt").read_text(encoding="utf-8")
+    assert "garminApiOk" in _kt_api and 'optBoolean("api_key")' in _kt_api, \
+        "App 的下拉同步/首启还在只认账密，只配 key 会弹登录框"
+    assert 'apiCall("sync", 30, null, null)' in _kt_api, \
+        "只配 key 的机器发不出同步请求（没账密就跳过了佳明）"
     # 原生接口不许自己算指标：算法只在 metrics / todayapi
     _nat = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")
     assert "import metrics" not in _nat and "metrics." not in _nat, \
