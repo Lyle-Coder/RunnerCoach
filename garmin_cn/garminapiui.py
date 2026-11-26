@@ -82,10 +82,26 @@ def render(qs: dict | None = None) -> str:
             f'<div>保存于 <b>{_e(st.get("saved_at") or "—")}</b></div>'
             f'<div>有效期 {life}</div>'
             f'<div>Token <b>{"有效（到 " + _e(st.get("token_exp")) + "）" if st.get("token_alive") else "需要时自动换"}</b></div>'
-            '</div>')
+            f'<div>上次同步 <b>{_e(st.get("last_sync") or "还没跑过")}</b></div>'
+            '</div>'
+            '<form method="post" action="/garmin-api" style="margin-top:12px">'
+            '<button class="btn" name="action" value="sync">立即同步最近 7 天</button>'
+            '</form>')
     else:
         status = ('<div class="note">还没配。去 connect.garmin.cn 登录 → 设置 → '
                   '个人 API 令牌 → 生成，有效期选 90 天或一年，复制后粘到下面。</div>')
+
+    # 最短路径：佳明把入口藏得深（设置 → 个人 API 令牌），页面上直接给链接，
+    # 少一步「自己去翻」。key 只显示一次，所以「先复制再关」写在按钮旁边。
+    steps = (
+        '<div style="font-size:13px;line-height:1.9;color:var(--ink-2)">'
+        '① 点下面的按钮，用佳明账号登录（只需一次）<br>'
+        '② 页面里点 <b>Create Key</b>，有效期选 90 天或一年<br>'
+        '③ 复制那一串 key，返回本页粘贴（<b>它只显示这一次</b>）'
+        '</div>'
+        '<a class="btn" style="display:block;margin-top:12px;text-align:center" '
+        'href="https://connect.garmin.cn/app/settings/personalApiToken">'
+        '打开佳明「个人 API 令牌」页</a>')
 
     form = (
         '<form method="post" action="/garmin-api">'
@@ -136,6 +152,7 @@ def render(qs: dict | None = None) -> str:
                   '历史和设置都不受影响。</div></div>')
 
     body = (flash
+            + _card("三步拿到 key", steps)
             + _card("当前状态", status)
             + _card("配置", form)
             + _card("它和「浏览器登录」有什么不同", diff)

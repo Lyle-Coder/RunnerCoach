@@ -230,9 +230,14 @@ class _Handler(SimpleHTTPRequestHandler):
                 # 时 last_sync 还是空的，但会话票据在，这时候更该试一次。
                 # Keep 只看本地登录态：last_sync_keep 可能是旧版本留下的残值，
                 # 用户从没登录过时不该因为它触发一次同步（更不该提示失效）。
+                # `garmin_api.usable()` 也算「配过源」：只配了 API key、
+                # 从没走浏览器登录的机器，否则会被判成没源、永远不自动同步。
+                from . import garmin_api as _GA3
+
                 if not (st.get_meta("last_sync") or st.get_meta("last_sync_coros")
                         or A.keep_status().get("logged_in")
-                        or A._garmin_session_ok() or A._coros_session_ok()):
+                        or A._garmin_session_ok() or A._coros_session_ok()
+                        or _GA3.usable()):
                     return self._json({"ok": True, "skip": "no-source"})
                 st.set_meta("auto_sync_at", time.strftime("%Y-%m-%d %H:%M:%S"))
             finally:
@@ -2414,6 +2419,20 @@ class _Handler(SimpleHTTPRequestHandler):
         from . import garmin_api as GA
 
         act = (form.get("action") or ["save"])[0]
+        if act == "sync":
+            if not GA.usable():
+                return self._see_other(
+                    "/garmin-api?r=fail&msg=" + quote("先保存一张可用的 Key"))
+            try:
+                got = GA.sync(days=7)
+            except GA.ApiAuthError as e:
+                return self._see_other("/garmin-api?r=fail&msg=" + quote(str(e)))
+            except Exception as e:      # noqa: BLE001
+                return self._see_other(
+                    "/garmin-api?r=fail&msg=" + quote(f"{type(e).__name__}: {e}"))
+            msg = (f"拉了 {got.get('days')} 天、{got.get('activities')} 条活动"
+                   f"（{got.get('requests')} 次请求）")
+            return self._see_other("/garmin-api?r=ok&msg=" + quote(msg))
         if act == "clear":
             GA.clear()
             return self._see_other("/garmin-api?r=saved")
@@ -2693,6 +2712,9 @@ _HOME_FILES = (
     # 饮食记录是首页营养行，行程规则决定赛事提醒显不显示。少一个就是
     # 「改完配置回来看见旧页面」。
     "data/llm_config.json", "data/meals.json", "data/trip_rules.json",
+    # 佳明 API key 决定「我的」那行的文案（配没配、还剩几天），少一个就是
+    # 「刚配完回去看还是未配置」。
+    "data/garmin_api.json",
 )
 
 

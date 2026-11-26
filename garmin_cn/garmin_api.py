@@ -24,6 +24,7 @@ import urllib.request
 from pathlib import Path
 
 from . import secretstore
+from .client import GarminCNClient
 
 # 国区与国际区各一套（域名不同，路径一样）。用哪套由 key 所在区域决定，
 # 这里先按国区；国际区留常量，接的时候改一处就够。
@@ -121,6 +122,7 @@ def state() -> dict:
         "has_key": bool(key),
         "tail": key[-4:] if key else "",
         "saved_at": str(d.get("saved_at") or ""),
+        "last_sync": str(d.get("last_sync") or ""),
         "region": str(d.get("region") or "cn"),
         "days": days,
         "days_left": left,
@@ -292,3 +294,190 @@ def probe() -> dict:
     except ApiError as e:
         out["activities_error"] = str(e)[:120]
     return out
+
+
+# ---------------------------------------------------------------- 当客户端用
+class ApiAuthError(RuntimeError):
+    """key 或 token 被佳明拒绝（401/403）。和「网络不通」区分开。"""
+
+
+class _Counter:
+    """`SyncService` 会读 `client.net.count` 记请求数，这里只提供这一个字段。"""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+
+class ApiClient(GarminCNClient):
+    """把个人 API 包成 `GarminCNClient` 的形状，好让 `SyncService` 原样复用。
+
+    为什么不改同步引擎：它已经处理好增量、区间、活动翻页、字段归一化这些
+    麻烦事，而且被几百条测试盯着。这里只换「怎么发请求」，其余一行不动。
+
+    差别只有两点：目标是 `connectapi`（没有 `/gc-api` 前缀），鉴权是 Bearer
+    而不是 CSRF + Cookie。路径是同一套后端服务，这也是当初判断「能搬」的依据。
+    """
+
+    #: 课表（日历代办）不在这条通道里，同步时别去拉，也别把 plan.json 写坏
+    supports_plan = False
+
+    def __init__(self) -> None:
+        # 继承是为了白拿 `daily_summary` / `activities` / `sleep` / `hrv` 这些
+        # 现成方法（它们只依赖 `self.get`）。Cookie 那套（net / csrf）这里不用，
+        # 所以传 None 再换成一个只记请求数的桩。
+        super().__init__(net=None)      # type: ignore[arg-type]
+        self.net = _Counter()
+        self.last_errors = []
+        self.last_status = None
+
+    # 这些方法在 Cookie 通道里用来拿 CSRF，Bearer 下没有意义
+    def csrf(self):
+        return None
+
+    def refresh_csrf(self):
+        return None
+
+    def _headers(self) -> dict:
+        return {"Authorization": "Bearer " + token(), "User-Agent": UA,
+                "Accept": "application/json, text/plain, */*"}
+
+    def get(self, path: str, params: dict | None = None, *, tries: int | None = None,
+            timeout: int = 30, retries: int = 3):
+        """和 `GarminCNClient.get` 同语义：成功回 JSON，拿不到回 None。
+
+        唯一的区别是**鉴权失败必须抛出去**（`ApiAuthError`）。以前它和网络
+        错误混在一起回 None，上层就当「这次没数据」，于是 key 坏了界面上
+        什么都不说，用户只会觉得同步坏得很神秘。
+        """
+        d = _load()
+        base = DATA_INTL if d.get("region") == "intl" else DATA_CN
+        url = base + path
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+
+        tok = self._token_or_raise()
+        for attempt in range(max(1, retries)):
+            hdrs = {"Authorization": "Bearer " + tok, "User-Agent": UA,
+                    "Accept": "application/json, text/plain, */*"}
+            try:
+                self.net.count += 1
+                status, text, _ = _req(url, hdrs)
+            except ApiError as e:      # 网络层（DNS/超时/TLS）
+                if attempt == retries - 1:
+                    self.last_errors.append(f"{path}: {e}")
+                    return None
+                time.sleep(0.6 * (attempt + 1))
+                continue
+            self.last_status = status
+            if status == 401:
+                # token 可能被提前吊销（换 key / 后台删 key）：换一张再来一次。
+                # 换不到 = key 的问题，直接抛，不要伪装成「这次没数据」。
+                tok = self._token_or_raise(force=True)
+                continue
+            if status in (403, 429) and attempt < retries - 1:
+                time.sleep(1.2 * (attempt + 1))
+                continue
+            if status != 200:
+                self.last_errors.append(f"{path}: HTTP {status}")
+                return None
+            if not text.strip():
+                return None
+            import json as _json
+
+            try:
+                return _json.loads(text)
+            except ValueError:
+                self.last_errors.append(f"{path}: 返回不是 JSON")
+                return None
+        return None
+
+    def _token_or_raise(self, force: bool = False) -> str:
+        try:
+            return token(force=force)
+        except ApiError as e:
+            raise ApiAuthError(str(e)) from e
+
+    # ---- 身份：日汇总的 URL 里要带 displayName ----
+    def profile(self):
+        """先按网页那套拿 socialProfile，不行再从 settings 里取昵称。
+
+        个人 API 的文档里没有 socialProfile 这一条，但同一套后端通常还在；
+        拿不到就退回 settings 的 displayName。两者都没有时**返回 None 而不是
+        抛异常**——`daily_summary` 有「不带 dn」的备用 URL，抛了反而整轮同步
+        直接失败（第一次接的时候就是这么炸的）。
+        """
+        data = self.get("/userprofile-service/socialProfile")
+        if isinstance(data, dict) and data.get("displayName"):
+            self._display_name = data["displayName"]
+            return data
+        st = self.get(P_PROFILE)
+        if isinstance(st, dict):
+            name = st.get("displayName") or st.get("userName") or ""
+            if name:
+                self._display_name = name
+            return st
+        return None
+
+    @property
+    def display_name(self) -> str:
+        if not self._display_name:
+            try:
+                self.profile()
+            except Exception:      # noqa: BLE001 - 拿不到昵称不该中断同步
+                pass
+        return self._display_name or ""
+
+    # 设备名走的是另一套接口，个人层没有；返回空串，卡片就说「未命名设备」
+    def primary_device(self) -> str:
+        return ""
+
+
+def usable() -> bool:
+    """这条通道现在能不能用：有 key，且知道的有效期没过。"""
+    try:
+        st = state()
+    except Exception:      # noqa: BLE001
+        return False
+    if not st.get("has_key"):
+        return False
+    return not st.get("expired")
+
+
+def sync(days: int = 30, end: str | None = None, force: bool = False,
+         activity_pages: int = 1, progress=None, bulk: bool = False) -> dict:
+    """用 API key 跑一轮同步。只写 `garmin.db`，不碰 `plan.json`。
+
+    「只写库」是刻意的：课表属于另一条通道（日历接口），这条通道拿不到；
+    真去拉会 404，然后把 plan.json 写成「不可用」——那就是拿新功能弄坏旧功能。
+    """
+    from . import appapi as A
+    from .store import Store
+    from .sync import SyncService
+
+    store = Store(A.DB)
+    try:
+        svc = SyncService(ApiClient(), store)
+        res = svc.sync(days=days, end=end, extras=False, progress=progress,
+                       force=force, activity_pages=activity_pages, bulk=bulk)
+    finally:
+        try:
+            store.conn.close()
+        except Exception:      # noqa: BLE001
+            pass
+    try:
+        _d = _load()
+        _d["last_sync"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+        _save(_d)
+    except Exception:      # noqa: BLE001 - 记不上时间不影响同步
+        pass
+    return {"ok": True,
+            "via": "api",
+            "range": res.get("range"),
+            "days": res.get("days"),
+            "fetched": res.get("fetched", res.get("days")),
+            "skipped": res.get("skipped", 0),
+            "requests": res.get("requests", 0),
+            "activities": res.get("activities"),
+            "errors": res.get("errors"),
+            "earliest_activity": res.get("earliest_activity"),
+            "list_exhausted": bool(res.get("list_exhausted"))}

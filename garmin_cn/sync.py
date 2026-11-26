@@ -410,6 +410,12 @@ class SyncService:
         """
         from .plan import NEAR_SPAN_DAYS, fetch
 
+        # 个人 API 那条通道没有日历代办（Training/Calendar 只给企业版）。
+        # 不是「拉失败」，是「这条通道不提供」——直接跳过，`plan.json`
+        # 保持上一份由浏览器会话拉到的内容，别写成「课表不可用」。
+        if getattr(self.client, "supports_plan", True) is False:
+            return {"skipped": "no-calendar"}
+
         out = self.store.path.parent / "plan.json"
         if not full:
             full = self._plan_full_due()

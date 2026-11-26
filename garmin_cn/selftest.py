@@ -8771,6 +8771,17 @@ def run() -> int:
     for _f in ("garmin_cn/aiui.py", "garmin_cn/postureui.py", "garmin_cn/ui.py"):
         _src = (ROOT / _f).read_text(encoding="utf-8")
         assert 'href="/next' not in _src, f"{_f} 里还有指向新版页面的链接"
+    # 佳明两条通道：同步先走 API key，失败静默退会话；key 失效不许喊「请登录」
+    _aa2 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "if GA.usable():" in _aa2 and "GA.sync(days=days" in _aa2, \
+        "同步没有走官方 API 通道（会话还是唯一的取数路径）"
+    assert "_api_auth_failed" in _aa2 and '"need_key": True' in _aa2, \
+        "key 失效时还在让用户重新登录"
+    _ga2 = (ROOT / "garmin_cn/garmin_api.py").read_text(encoding="utf-8")
+    assert "supports_plan = False" in _ga2, \
+        "API 通道没声明「不提供课表」，plan.json 会被写成不可用"
+    assert "Bearer " in _ga2 and "personal-api-key/token" in _ga2, \
+        "令牌交换没接上"
     # 原生接口不许自己算指标：算法只在 metrics / todayapi
     _nat = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")
     assert "import metrics" not in _nat and "metrics." not in _nat, \

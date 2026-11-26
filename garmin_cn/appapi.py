@@ -1325,8 +1325,14 @@ def sync_all(days: int = 1) -> dict:
         used: list[str] = []
         failed: list[str] = []
         need_login: list[str] = []
+        need_key: list[str] = []
+        # 佳明「配过源」的判据：有会话 **或** 有可用的 API key。
+        # 只配了 key（从没走浏览器登录）的机器，以前会被判成没配、永远不同步。
+        from . import garmin_api as _GA4
+
+        _garmin_alive = lambda: _garmin_session_ok() or _GA4.usable()   # noqa: E731
         for name, fn, key, alive in (
-            ("garmin", sync, "last_sync", _garmin_session_ok),
+            ("garmin", sync, "last_sync", _garmin_alive),
             ("coros", coros_sync, "last_sync_coros", _coros_session_ok),
             # Keep 的 alive 以前是 None：只认「同步成功过」的 last_sync_keep。
             # 这有两个坑：①刚登录、还没同步过 → 永远不试；②从没登录过但
@@ -1367,11 +1373,18 @@ def sync_all(days: int = 1) -> dict:
                 failed.append(name)
                 if r.get("need_login") or r.get("need_mfa"):
                     need_login.append(name)
+                # key 失效单独记：这不是「该登录了」，而是「该换一张 key」。
+                # 混进 need_login 会让用户去重新登录（登了也没用，那条路还过不了
+                # 验证码），是最招人烦的一种错误引导。
+                if r.get("need_key"):
+                    need_key.append(name)
                 continue
             used.append(name)
         after = _act_count(store)
         out = {"ok": bool(used), "sources": used, "failed": failed,
                "new": max(0, after - before)}
+        if need_key:
+            out["need_key"] = need_key
         if need_login:
             # 交给界面提示「去「我的」重新连一下」。这是自动同步唯一救不了
             # 的情况：后台不能存密码，佳明 JWT 几小时一过期。
@@ -1471,6 +1484,36 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
             except Exception:
                 pass
 
+    # ---- 通道选择：官方 API 优先，浏览器会话兜底 -------------------------
+    # 为什么优先：会话两小时过期、续期要过 Cloudflare 门户，一夜能弹三次登录；
+    # API key 是长期的，换 token 不需要人。这条通道**只读健康与活动**，
+    # 课表（日历）仍然只能由会话拉——`SyncService.sync_plan` 会自己跳过。
+    #
+    # 冲突规则（很重要，别以后改成「两边都拉再合并」）：
+    #   1. 一轮同步只走一条通道，不做双写合并——半新半旧比整份旧更难解释；
+    #   2. API 失败（网络 / key 失效）**静默退到会话**，不因此弹登录；
+    #   3. 只有「会话也失败」才报 need_login，而且写操作（推课表）才值得打扰。
+    from . import garmin_api as GA
+
+    _api_auth_failed = False
+    if GA.usable():
+        try:
+            got = GA.sync(days=days, end=end, force=force,
+                          activity_pages=activity_pages, progress=cb, bulk=bulk)
+        except GA.ApiAuthError as e:
+            from . import diag as _dg2
+
+            _dg2.log_exc("sync.api.auth", e)
+            _api_auth_failed = True
+            got = None
+        except Exception as e:      # noqa: BLE001 - 任何意外都退回会话
+            from . import diag as _dg2
+
+            _dg2.log_exc("sync.api", e)
+            got = None
+        if got and got.get("ok"):
+            return _sync_with_body(got, days=days, with_body=with_body)
+
     # 日常增量一轮只有 8 个请求，0.5s 间隔在里面占三四秒；
     # 补历史、日常都收紧，靠 net.py 的 429 自适应兜底
     _gap = BULK_MIN_INTERVAL if bulk else FAST_MIN_INTERVAL
@@ -1479,6 +1522,11 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
     except MfaRequired:
         return {"ok": False, "need_mfa": True, "error": "续期需要邮箱验证码，请重新登录"}
     except AuthError as e:
+        if _api_auth_failed:
+            # key 失效 + 会话也不行：这时候喊「请登录」是错的引导——用户手里
+            # 有一张坏 key，去换一张比再登一次更快，而且不会让人以为密码丢了。
+            return {"ok": False, "need_key": True,
+                    "error": "佳明 API 密钥已失效，去「我的 → 佳明」换一张"}
         return {"ok": False, "need_login": True, "error": str(e)}
 
     store = Store(DB)
@@ -1498,6 +1546,9 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
         except Exception:      # noqa: BLE001 - 续期失败按「需要登录」处理
             renewed = False
         if not renewed and not (email and password):
+            if _api_auth_failed:
+                return {"ok": False, "need_key": True,
+                        "error": "佳明 API 密钥已失效，去「我的 → 佳明」换一张"}
             return {"ok": False, "need_login": True, "error": "会话已过期"}
         try:
             client = _client(email, password, min_interval=_gap)
@@ -1521,18 +1572,27 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
            "earliest_activity": res.get("earliest_activity"),
            "list_exhausted": bool(res.get("list_exhausted"))}
 
+    return _sync_with_body(out, days=days, with_body=with_body)
+
+
+def _sync_with_body(out: dict, days: int, with_body: bool) -> dict:
+    """同步成功后的收尾：体重来源、以及把会话交给云端网页版。
+
+    抽出来是因为现在有两条取数通道（API / 会话），收尾逻辑必须完全一样——
+    抄两遍的话，早晚有一边忘了补体重。
+    """
     if with_body:
         try:
             from . import body as B
 
-            n, recs = B.sync_preferred(store, HOME, days=min(max(days, 7), 120))
+            n, recs = B.sync_preferred(Store(DB), HOME, days=min(max(days, 7), 120))
             out["body"] = {"count": n, "latest": recs[-1]["date"] if recs else None}
-        except Exception as e:
+        except Exception as e:      # noqa: BLE001
             out["body"] = {"count": 0, "error": f"{type(e).__name__}: {e}"}
 
     # 顺手把登录态交给平台：网页版在服务器上，而服务器（机房 IP）过不了佳明
-    # 登录页的 Cloudflare 挑战，只能靠手机这边登录一次再传上去。节流在
-    # websession 内部，失败不影响同步结果。
+    # 登录页的 Cloudflare 挑战。走 API 通道时本地可能没有新鲜 Cookie，
+    # push 自己会 skip，失败也不影响同步结果。
     try:
         from . import websession
 
@@ -1541,7 +1601,6 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
             out["web_session"] = "已同步"
     except Exception:      # noqa: BLE001 - 回传是附赠动作
         pass
-
     return out
 
 
@@ -2676,7 +2735,10 @@ def plan_push(dry: bool = False, phase: str = "BASE") -> dict:
             return PP.push(None, week, km, phase, dry=True)
         return PP.push(_client(), week, km, phase)
     except AuthError as e:
-        return {"ok": False, "need_login": True, "error": f"佳明未登录：{e}"}
+        # 写操作（推课表到手表）**只能**走浏览器会话：个人 API 是只读的。
+        # 所以这里的提示要说得更准确——不是「佳明坏了」，而是「这一步需要登录」。
+        return {"ok": False, "need_login": True,
+                "error": f"推送到手表需要佳明登录（只读 API 做不到）：{e}"}
     except SessionExpired:
         return {"ok": False, "need_login": True, "error": "佳明会话已过期，请重新登录"}
     except Exception as e:  # noqa: BLE001
