@@ -642,7 +642,26 @@ def run() -> int:
     # 页面必须能把「未完成」标出来，也不能再把「已练」写成「今天休息」
     _ui_plan_src = Path(U.__file__).read_text(encoding="utf-8")
     assert '>未完成</span>' in _ui_plan_src, "周视图没有「未完成」标签"
-    assert "今天已完成" in _ui_plan_src, "今日卡片没有「今天已完成」分支"
+    # 今天这一课练完没有，必须有个标签（2.1.15 起是标题右上角的胶囊，
+    # 原来那行 12px 小字练完根本看不出来）
+    assert "def _plan_state(" in _ui_plan_src and '"已完成", "ok"' in _ui_plan_src, \
+        "今日卡片没有完成状态标签"
+    assert 'class="ph"' in _ui_plan_src and "今天 · " in _ui_plan_src, \
+        "首页/周视图没有把状态标在标题旁"
+    # 状态判定本身也要对：四种结局各测一次（首页与计划页共用这一个函数）
+    _it = [{"km": 10}]
+    assert U._plan_state({"items": _it, "acts": [{"km": 10.2}],
+                          "done": True}) == ("已完成", "ok")
+    assert U._plan_state({"items": _it, "acts": [{"km": 5}],
+                          "done": False})[0] == "已练"
+    assert U._plan_state({"items": _it, "acts": [],
+                          "done": False})[0] == "待完成"
+    assert U._plan_state({"items": [], "acts": [{"km": 5}],
+                          "done": False})[0] == "计划外"
+    assert U._plan_state({"items": [], "acts": [], "done": False})[0] == ""
+    # 活动记录两种口径（日历给 km，本地库给 distance_m）都要算得出实际值
+    assert U._plan_progress({"items": _it, "acts": [{"distance_m": 10200}]}) == "实际 10.20 km"
+    assert U._plan_progress({"items": _it, "acts": [{"km": 10.2}]}) == "实际 10.20 km"
     assert "今天练过" in _ui_plan_src and '>计划外</span>' in _ui_plan_src, \
         "没有把「练过」和「完成课表」分开，也没有计划外标签"
     assert "本周完成" in _ui_plan_src, "计划页没有统计本周完成情况"

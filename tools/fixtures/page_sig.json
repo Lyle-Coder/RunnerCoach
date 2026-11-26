@@ -1,7 +1,7 @@
 {
  "/": {
-  "nodes": 183,
-  "sig": "0672e0496584a377644cf2308ff2ea1bb2f1f114"
+  "nodes": 185,
+  "sig": "7ce35db037d05319c5f935decbd21c2fcf5dc78a"
  },
  "/history": {
   "nodes": 80,
@@ -12,8 +12,8 @@
   "sig": "69bbfa7d05a80939ed1e934fc70158337da394f2"
  },
  "/plan": {
-  "nodes": 102,
-  "sig": "538159cc0fb8519f168005522238b214b38f6fec"
+  "nodes": 104,
+  "sig": "8c099498d2bb2773bff6079f79d3352d2a73e0f0"
  },
  "/posture": {
   "nodes": 460,

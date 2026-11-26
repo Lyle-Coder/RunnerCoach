@@ -164,6 +164,11 @@ _BASE = """
   font-variant-numeric:tabular-nums}
 .rc-plan .what{min-width:0;flex:1}
 .rc-plan .t{font-size:16px;font-weight:600;line-height:1.35}
+/* 标题 + 完成胶囊：胶囊靠右、不抢标题宽度；课名过长只省略标题，不挤标签 */
+.rc-plan .th{display:flex;align-items:center;gap:8px;min-width:0}
+.rc-plan .th .t{min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
+.rc-plan .th .pill{flex:0 0 auto;height:22px;padding:0 8px;font-size:11px}
 .rc-plan .d{font-size:12px;color:var(--muted,#7C8FA8);margin-top:2px;
   line-height:1.5}
 .rc-plan .go{flex:0 0 auto;font-size:12px;color:var(--brand-ink,#8CC2FF);

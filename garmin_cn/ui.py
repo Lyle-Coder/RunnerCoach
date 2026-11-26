@@ -311,6 +311,10 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
   padding:16px 18px;position:relative;overflow:hidden}
 .plan-hero .t{font-size:var(--fs-h1,24px);font-weight:600;line-height:1.3;
   letter-spacing:-.6px}
+/* 标题 + 完成胶囊：首页与计划页共用一个函数渲染，样式也放一处 */
+.plan-hero .ph{display:flex;align-items:flex-start;gap:10px}
+.plan-hero .ph .t{flex:1;min-width:0}
+.plan-hero .ph .pill{flex:0 0 auto;margin-top:3px}
 /* 本周完成的 6 段小条：比「2/6 次」更容易一眼看出还剩几次 */
 .wseg{display:flex;gap:4px;align-items:center;margin-top:12px}
 .wseg i{flex:0 0 auto;width:26px;height:6px;border-radius:999px;
@@ -1696,6 +1700,10 @@ def home_model() -> dict:
     # 这种能一眼判断的信息，体积不变、信息量更大。
     _wp, _wd = int(pl.get("week_planned") or 0), int(pl.get("week_done") or 0)
     win_txt = (f"本周已完成 {_wd}/{_wp} 次" if _wp else "本周暂无训练安排")
+    # 今天这一课练完没有：只有「今天」那张才标，下一次的课没完成是正常的
+    _row = _plan_row(pl, real_today) if when == "今天" else {}
+    _pst, _pkind = _plan_state(_row)
+    _pprog = _plan_progress(_row)
 
     # ---- 最近 7 天 --------------------------------------------------------
     try:
@@ -1794,6 +1802,11 @@ def home_model() -> dict:
             "subwhen": subwhen,
             "title": title,
             "desc": desc,
+            # 完成状态与「计划 vs 实际」：首页这一条以前只有课名，练完
+            # 再回来看和没练时一模一样。
+            "state": _pst,
+            "state_kind": _pkind,
+            "progress": _pprog,
         },
         "week": {
             "day": day,
@@ -1900,16 +1913,25 @@ def _home_html(m: dict) -> str:
 
     # ---- 计划一条 --------------------------------------------------------
     p = m["plan"]
+    # 完成状态：只有「今天」这一条会出现（下一次的课还没到，标「待完成」是错的）
+    _st = str(p.get("state") or "")
+    _pill = (f'<span class="pill {esc(str(p.get("state_kind") or "mute"))}">'
+             f'{esc(_st)}</span>' if _st else "")
+    # 进度并进副标题：两条 12px 小字会把计划条撑成三行，反而更难扫
+    _desc = str(p.get("desc") or "")
+    _prog = str(p.get("progress") or "")
+    if _prog:
+        _desc = (_desc + " · " + _prog) if _desc else _prog
     # 没有元信息就不渲染副标题，别留一行空白把计划条撑厚。
-    desc_html = f'<div class="d">{esc(p["desc"])}</div>' if p["desc"] else ""
+    desc_html = f'<div class="d">{esc(_desc)}</div>' if _desc else ""
     # 整块可点：原来只有右上角「课表 →」那个小链接能点，手机上根本点不准。
     # 现在整张卡就是一个链接，右侧留个 › 作为「可以进去」的暗示。
     plan_html = (f'<a class="rc-panel rc-plan-panel rc-plan-link" href="/plan?from=today">'
                  f'<div class="rc-panel-hd"><span class="rc-eyebrow">{esc(p["eyebrow"])}</span>'
                  f'<span class="rc-win">{esc(p["win"])}</span></div>'
                  f'<div class="rc-plan"><div class="when"><b>{esc(p["when"])}</b>'
-                 f'{esc(p["subwhen"])}</div><div class="what"><div class="t">'
-                 f'{esc(p["title"])}</div>{desc_html}</div>'
+                 f'{esc(p["subwhen"])}</div><div class="what"><div class="th"><div class="t">'
+                 f'{esc(p["title"])}</div>{_pill}</div>{desc_html}</div>'
                  f'<span class="chev" aria-hidden="true">›</span>'
                  f'</div></a>')
 
@@ -2171,6 +2193,60 @@ def _plan_items_line(items: list[dict]) -> str:
         for x in items) or "—"
 
 
+def _plan_row(pl: dict, day: str) -> dict:
+    """取某一天的课表行。本周那 7 行带着 done/acts，`today` 字段不一定齐。"""
+    for w in pl.get("week") or []:
+        if str(w.get("date") or "") == day:
+            return w
+    t = pl.get("today") or {}
+    return t if str(t.get("date") or "") == day else {}
+
+
+def _plan_state(row: dict) -> tuple[str, str]:
+    """这一天练完没有：(文案, 胶囊类)。空文案表示不用标。
+
+    口径直接用 `plan.annotate` 算出的 done/trained，首页和计划页调同一个
+    函数——两处各判一次的话，同一天会出现「首页已完成、计划页待完成」。
+    """
+    its = [x for x in (row.get("items") or []) if not x.get("rest")]
+    acts = row.get("acts") or []
+    if row.get("done"):
+        return "已完成", "ok"
+    if its and acts:
+        return "已练", "warn"
+    if its:
+        return "待完成", "mute"
+    if acts:
+        return "计划外", "mute"
+    return "", ""
+
+
+def _plan_progress(row: dict) -> str:
+    """计划 vs 实际：有距离报距离，只有时长报时长，都没有就不编。"""
+    def _f(v) -> float:
+        try:
+            return float(v or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    its = [x for x in (row.get("items") or []) if not x.get("rest")]
+    acts = row.get("acts") or []
+    pk = sum(_f(x.get("km")) for x in its)
+    pm = sum(_f(x.get("minutes")) for x in its)
+    # 活动记录有两种口径：日历那套给 km / minutes，本地库给 distance_m /
+    # duration_s。只认一种，另一种就永远显示不出「实际」。
+    ak = sum(_f(a.get("distance_m")) or _f(a.get("km")) * 1000
+             for a in acts) / 1000
+    am = sum(_f(a.get("duration_s")) or _f(a.get("minutes")) * 60
+             for a in acts) / 60
+    # 只报实际值：上面那行已经是计划值，再写一遍「计划 10 km」等于同一句说两次
+    if pk and ak:
+        return f"实际 {ak:.2f} km"
+    if pm and am:
+        return f"实际 {am:.0f} 分钟"
+    return ""
+
+
 def _today_plan_card(pl: dict) -> str:
     """今日课表卡片：**课表**只说计划，实际练了什么单列一行。
 
@@ -2185,10 +2261,13 @@ def _today_plan_card(pl: dict) -> str:
     t = pl.get("today") or {}
     items = t.get("items") or []
     acts = t.get("acts") or []
-    # done 现在是「有计划且已完成」；trained 只表示「今天练过了」。
-    # 没排课但去骑了车，是 trained 而不是 done —— 不能算课表完成。
-    done = bool(t.get("done"))
+    # trained 只表示「今天练过了」；没排课但去骑了车，不能算课表完成。
+    # 状态文案统一走 `_plan_state`（和首页、本周 7 行同一个口径）。
     trained = bool(t.get("trained")) or bool(acts)
+    _st, _kind = _plan_state(t)
+    _st_html = f'<span class="pill {esc(_kind)}">{esc(_st)}</span>' if _st else ""
+    _prog = _plan_progress(t)
+    _prog_html = f'<div class="n">{esc(_prog)}</div>' if _prog else ""
 
     # 本地兜底（备赛课表 / 今日处方）不是佳明课表，必须写出来 —— 而且要写原因：
     # 只说「本地推算」，用户不知道该去重新登录还是该怪数据。
@@ -2202,8 +2281,6 @@ def _today_plan_card(pl: dict) -> str:
         more = "".join(
             f'<div class="n">另：{esc(x.get("name") or "训练")} · {esc(_plan_meta(x))}</div>'
             for x in items[1:])
-        badge = ('<div class="n" style="color:var(--brand-ink)">今天已完成</div>'
-                 if done else "")
         # 计划里的课 + 实际做完了：把完成的记录也列出来，别只放一个小角标
         if acts:
             more += "".join(
@@ -2219,9 +2296,10 @@ def _today_plan_card(pl: dict) -> str:
                     f'{_wd} / {_wt} 次">' + "".join(
                         f'<i class="{"on" if i < _wd else ""}"></i>'
                         for i in range(_wt)) + "</div>")
-        return (f'<div class="plan-hero"><div class="t">{esc(_plan_name(it.get("name")))}</div>'
+        return (f'<div class="plan-hero"><div class="ph"><div class="t">'
+                f'{esc(_plan_name(it.get("name")))}</div>{_st_html}</div>'
                 + (f'<div class="d">{esc(it.get("detail"))}</div>' if it.get("detail") else "")
-                + f'<div class="n">{esc(_plan_meta(it))}</div>{wseg}{badge}{more}{local_tag}</div>')
+                + f'<div class="n">{esc(_plan_meta(it))}</div>{_prog_html}{wseg}{more}{local_tag}</div>')
 
     nxt = pl.get("next_date")
     if nxt:
@@ -2246,8 +2324,9 @@ def _today_plan_card(pl: dict) -> str:
         # 这句说的是「练过了」，不是「完成了课表」。
         done_html = '<div class="n">今天的活动已同步，可在历史页查看。</div>'
 
-    return (f'<div class="plan-hero"><div class="t">今天休息</div>'
-            f'<div class="d">{tip}</div>{done_html}{local_tag}</div>')
+    return (f'<div class="plan-hero"><div class="ph"><div class="t">今天休息</div>'
+            f'{_st_html}</div><div class="d">{tip}</div>{_prog_html}{done_html}'
+            f'{local_tag}</div>')
 
 
 def plan_model(qs: dict | None = None) -> dict:
@@ -2331,7 +2410,14 @@ def plan_page(qs: dict | None = None) -> str:
         _dd = str(d.get("date") or "")[5:].replace("-", "/")
         _is_future = str(d.get("date") or "") > str(today_iso or "")
         if is_today:
-            tag = '<span class="pill brand">今天</span>'
+            # 今天这一行以前永远只写「今天」，练完也看不出来；把状态并进同一个
+            # 胶囊（两个胶囊在 380px 里会挤成两行）。
+            _st, _kind = _plan_state(d)
+            if _st:
+                _k = "brand" if _kind == "mute" else _kind
+                tag = f'<span class="pill {esc(_k)}">今天 · {esc(_st)}</span>'
+            else:
+                tag = '<span class="pill brand">今天</span>'
         elif d.get("done"):
             tag = '<span class="pill ok">已完成</span>'
         elif d.get("missed"):
