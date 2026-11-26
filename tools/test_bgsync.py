@@ -52,12 +52,13 @@ class ManifestTest(unittest.TestCase):
 
 
 class KotlinTest(unittest.TestCase):
-    def test_period_is_half_hour(self):
-        # 原先是 6 小时。改成 30 分钟是为了「跑完不久收到一条」：佳明不给 Push，
-        # 只能自己按周期去问。改这个值要连 BgSync 的类注释一起改，
-        # 并且想清楚耗电——每轮真正打网络的闸门在 bg.py 的 BG_SYNC_GAP。
-        self.assertRegex(BGSYNC_KT, r"PERIOD_MS\s*=\s*30\s*\*\s*60\s*\*\s*1000L",
-                         "周期不是 30 分钟，改这里要连文档一起改")
+    def test_period_is_quarter_hour(self):
+        # 原先是 6 小时 → 30 分钟 → 现在 15 分钟（JobScheduler 的最小周期，
+        # 再短就只能常驻前台服务，耗电且会被国产 ROM 杀）。佳明不给 Push，
+        # 周期是「跑完多久收到」的物理下限；每轮真正打网络的闸门在
+        # bg.py 的 BG_SYNC_GAP（10 分钟），所以 15 分钟不会翻倍费流量。
+        self.assertRegex(BGSYNC_KT, r"PERIOD_MS\s*=\s*15\s*\*\s*60\s*\*\s*1000L",
+                         "周期不是 15 分钟，改这里要连 BgSync 的类注释一起改")
 
     def test_schedule_is_idempotent(self):
         self.assertIn("getPendingJob(JOB_PERIODIC)", BGSYNC_KT,

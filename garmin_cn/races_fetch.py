@@ -46,6 +46,11 @@ TIMEOUT = 12
 PAGES = 2
 PER_PAGE = 100
 GAP_HOURS = 20          # 同一天里最多查一次（跨天就再来一轮）
+# 抓取时的两次等待。线上就该这么慢（别压人家服务器），但**自检里是纯浪费**：
+# 断网友好性测试要等两个 2 秒退避，一跑就是 4 秒白等。所以做成常量，
+# selftest 把它们设成 0（见 garmin_cn/selftest.py 的「离线自检」段）。
+RETRY_SLEEP = 2.0       # 第 1 页瞬时断连后的重试间隔
+PAGE_SLEEP = 1.5        # 翻页间隔（同域名串行）
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _ENT = {"&middot;": "·", "&amp;": "&", "&lt;": "<", "&gt;": ">",
@@ -211,7 +216,7 @@ def fetch(pages: int = PAGES, per_page: int = PER_PAGE,
             except Exception as e:             # noqa: BLE001 网络问题一律降级
                 stat["error"] = f"第 {page} 页：{e}"
                 if attempt == 0 and page == 1:
-                    time.sleep(2.0)
+                    time.sleep(RETRY_SLEEP)
         if stat["error"]:
             break
         one, sk = parse_list(html, today)
@@ -222,7 +227,7 @@ def fetch(pages: int = PAGES, per_page: int = PER_PAGE,
         if len(one) < per_page // 2:           # 这页已经不满，说明到末尾了
             break
         if page < pages:
-            time.sleep(1.5)                    # 同域名串行，别压人家服务器
+            time.sleep(PAGE_SLEEP)             # 同域名串行，别压人家服务器
 
     # 两页之间可能重复（运营把同一场挂了两次），按 id 去重
     seen, uniq = set(), []

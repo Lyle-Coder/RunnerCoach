@@ -64,6 +64,25 @@ def run() -> int:
     # 放在第一行——后面任何一次页面渲染都可能去补那 1.7 MB 素材。
     from garmin_cn import contentpack as _CPK
     _CPK.ENABLED = False
+
+    # 真正的「不联网」：本机配了高德 Key 的话，渲染赛事页会真的去打 staticmap
+    # 和反查地名——一次自检 6 张图、七八秒，还完全看网络脸色（弱网/代理一抖
+    # 就红成假失败，然后要花十分钟确认「是不是我改坏了」）。同理把网络的节流
+    # 等待也归零：它测的是「别压人家服务器」，不是逻辑。
+    # 要看真网络效果：RC_SELFTEST_NET=1 python cli.py selftest
+    if os.environ.get("RC_SELFTEST_NET") != "1":
+        from garmin_cn import basemap as _BMOFF
+        from garmin_cn import net as _NETOFF
+        from garmin_cn import races_fetch as _RFOFF
+        from garmin_cn import uipack as _UIOFF
+
+        _BMOFF.key = lambda: None                 # → 无底图回退，零请求
+        _NETOFF.Net._throttle = lambda self: None  # 不再按 min_interval 空等
+        _RFOFF.RETRY_SLEEP = 0.0
+        _RFOFF.PAGE_SLEEP = 0.0
+        # 后台补传那段会顺手问一次界面包清单（bg.py → uipack.refresh_async）。
+        # 自检只验「有没有真的调到」，不该真去下载一份 CSS。
+        _UIOFF.refresh_async = lambda: None
     from garmin_cn.sync import parse_activity, parse_hrv, parse_sleep
 
     assert parse_hrv({"hrvSummary": {"lastNightAvg": 62, "weeklyAvg": 55, "status": "BALANCED"}})["hrv_night"] == 62
@@ -9078,6 +9097,16 @@ def run() -> int:
         "出图前没恢复描边，存下来的图和手机版不一致"
     assert "share.MAX_BYTES" in _wa or "SHARE_MAX" in _wa, \
         "分享上传没有按服务端 2 MB 上限先缩档，大图会直接失败"
+
+    # tools/gate.py 是「按改动挑检查」的总入口。它靠一张映射表决定跑谁，
+    # 表里少一行＝那个测试从这天起再也没人跑（静默失效，最坏的一种）。
+    _gate = (ROOT / "tools/gate.py").read_text(encoding="utf-8")
+    for _t in ("cli.py", "tools/kernel_golden.py", "tools/page_golden.py",
+               "tools/text_audit.py", "tools/secret_scan.py",
+               "server/test_web.py", "server/test_manage.py",
+               "server/test_groups.py", "tools/test_native.py",
+               "tools/test_bgsync.py"):
+        assert _t in _gate, f"tools/gate.py 的映射表漏了 {_t}"
 
     # 全仓库只许从 kernel 引这两个模块（旧路径已经不存在了）
     for _f in list((ROOT / "garmin_cn").glob("*.py")) + \
