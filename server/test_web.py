@@ -11,6 +11,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import sys
 import tempfile
 import urllib.parse
@@ -395,6 +396,35 @@ def main() -> int:
               not (_kf[0].exists() if _kf else False), str(_kf))
         st, _, txt, _ = req("GET", "/app/me", cookie=ck_a)
         check("我的页回到「用 API 密钥」入口", "用 API 密钥" in txt, txt[:400])
+
+        print("\n3c2''. 历史/活动：页面里不留 App 专属死链")
+        # 网页版直接复用 garmin_cn 的页面，里面写着 App 的本机路由（/history、
+        # /garmin-api、/plan/edit…）。不改写，点了就落到落地页（Caddy 兜底），
+        # 看起来像「跳回首页」。
+        _ok_pre = re.compile(r"^/(app|w|s|api|content|fonts|basemap|media|data|"
+                             r"event-file|static)\b")
+        _clear_jobs()      # 打开 /app 会顺手排一次同步，别污染后面的断言
+        # /app 在没连数据源时会 303 到连接页，所以这三页挑的都是必开的；
+        # 今日页的 /garmin-api 那条由 selftest 盯改写表（见 webapp 断言）。
+        for _p in ("/app/me", "/app/history", "/app/plan"):
+            st, _, txt, _ = req("GET", _p, cookie=ck_a)
+            _bad = sorted({x for x in
+                           re.findall(r'(?<!data-)\b(?:href|action)="(/[^"]*)"', txt)
+                           if not _ok_pre.match(x)})
+            check(f"{_p} 没有指向落地页的死链", st == 200 and not _bad,
+                  f"{st} {_bad[:5]}")
+
+        # 历史页的「按日期或类型筛选」是 method=get 的表单，只改 href 不改
+        # action 的话，一按筛选就掉到落地页。
+        st, _, txt, _ = req("GET", "/app/history", cookie=ck_a)
+        check("历史页筛选表单在 /app 下", 'action="/app/history"' in txt, "")
+
+        # 改写之后参数还得真的到得了页面：选中态就是证据
+        st, _, txt, _ = req("GET", "/app/history?mode=list&start=2026-01-01"
+                                   "&end=2026-12-31&type=bike", cookie=ck_a)
+        check("历史筛选参数生效", st == 200
+              and '<option value="bike" selected>' in txt, f"{st}")
+        _clear_jobs()
 
         print("\n3c3. 网页版后台轮询（不打开页面也会更新）")
         # 只留这个用户的 web_seen：轮询每轮最多排 5 个，别的用户会占名额

@@ -6939,6 +6939,21 @@ def run() -> int:
         "下拉提交没走 JSON 分支，会整页跳转"
     assert "def _sync_on_load(" not in _wsapp, \
         "旧的「每 25 秒整页刷新」还在，会和下拉轮询打架"
+
+    # 网页版直接复用 App 的页面，里面的本机路由必须逐条改写，否则点了就落到
+    # 落地页（Caddy 的兜底），看起来像「跳回首页」。链接和表单都要管：
+    # 历史页的筛选是 method=get 的表单，只改 href 不够。
+    for _pair in ('action="/history"', 'action="/app/history"',
+                  'href="/garmin-api"', 'href="/app/garmin-api"',
+                  'href="/plan/edit"', 'href="/app/plan"'):
+        assert _pair in _wsapp, f"改写表缺一条：{_pair}"
+
+    # 活动图的「返回」要回来源：手机上那是原生返回，天然如此；网页版以前
+    # 写死回历史，从今日点进活动再返回会莫名其妙跳到历史页。
+    assert "__BACK__" in _wsapp and "== \"history\" else \"/app\"" in _wsapp, \
+        "活动图返回没有按来源分"
+    assert "'&from='" in _wsapp or "&from=" in _wsapp, \
+        "点活动行没带来源，返回只能靠猜"
     assert "def relay_enabled" in _wsapp and "if not relay_enabled():\n        return False" in _wsapp, \
         "没配中转机时不该排任务（会永远卡 pending）"
     _rsrc = (ROOT / "garmin_cn/relay.py").read_text(encoding="utf-8")

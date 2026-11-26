@@ -483,6 +483,9 @@ def _webify(html: str) -> str:
         html = html.replace(a, b)
     # App 的链接指向 /history、/view、/plan、/event；网页版要收进 /app 下。
     links = (
+        # 链接**和表单**都要改：历史页的筛选表单是 method=get action="/history"，
+        # 只改 href 的话，网页版一按「筛选」就落到落地页（看着像跳回了首页）。
+        ('action="/history"', 'action="/app/history"'),
         ('href="/history?', 'href="/app/history?'),
         ('href="/history"', 'href="/app/history"'),
         ('href="/view?', 'href="/app/view?'),
@@ -499,6 +502,15 @@ def _webify(html: str) -> str:
         ('href="/sports"', 'href="/app/me"'),
         ('href="/files"', 'href="/app/me"'),
         ('href="/ai"', 'href="/app/me"'),
+        # 今日页「HRV 今天还没同步到 · 去「佳明」体检」指的是 App 的 /garmin-api，
+        # 网页版这一页在 /app 下。不改写就会落到落地页。
+        ('href="/garmin-api"', 'href="/app/garmin-api"'),
+        # 下面三个是「本机 + 页面令牌」的写操作页（改课表 / 草稿 / 导训练到高驰），
+        # 网页版还没有对应实现。先收回计划页，别让人点了掉到落地页；
+        # 计划页那一轮会把它们真正接上。
+        ('href="/plan/edit"', 'href="/app/plan"'),
+        ('href="/plan/draft"', 'href="/app/plan"'),
+        ('href="/training"', 'href="/app/plan"'),
         ('href="/"', 'href="/app"'),
     )
     for a, b in links:
@@ -702,7 +714,9 @@ def _shell(html: str, active: str, banner: str = "", fresh: str = "",
           "document.addEventListener('click',function(e){var n=e.target;"
           "while(n&&n!==document){if(n.getAttribute){"
           "var aid=n.getAttribute('data-aid');"
-          "if(aid){location.href='/app/act?aid='+encodeURIComponent(aid);return;}}"
+          "if(aid){location.href='/app/act?aid='+encodeURIComponent(aid)"
+          "+'&from='+(location.pathname.indexOf('/app/history')===0?'history':'today');"
+          "return;}}"
           "n=n.parentNode;}},false);</script>")
     # 下拉同步：登录后才装（登录页没有可同步的东西，手势也没意义）
     html = html.replace("</body>", nav + (_PULL_JS if nav else "") + sw + "</body>", 1)
@@ -1638,7 +1652,14 @@ def _act_page(handler, me, qs: dict) -> None:
             html += report
         return _send_html(handler, html)
 
-    page = _ACT_WRAPPER.replace("__AID__", urllib.parse.quote(aid))
+    # 返回要回「你从哪进来的」：从历史列表点进来回历史，从今日点进来回今日。
+    # 手机上那个返回是原生的，天然如此；网页版以前写死回历史，从今日点进来
+    # 会莫名其妙跳到历史页。
+    back = "/app/history" if (qs.get("from") or [""])[0] == "history" else "/app"
+    # 先换 __BACK__ 再换 __AID__：aid 允许下划线，反过来会让一个叫 __BACK__
+    # 的活动编号把 iframe 的地址也改掉。
+    page = (_ACT_WRAPPER.replace("__BACK__", back)
+            .replace("__AID__", urllib.parse.quote(aid)))
     _send_html(handler, page)
 
 
@@ -1671,7 +1692,7 @@ html,body{margin:0;background:#0F1319}
   color:#9CC6FF;font:12px/1 -apple-system,system-ui,sans-serif}
 </style></head><body>
 <div id="box"></div>
-<a id="back" href="/app/history">‹ 返回</a>
+<a id="back" href="__BACK__">‹ 返回</a>
 <div id="link"></div>
 <button id="share" type="button">分享链接</button>
 <button id="save" type="button">存成图片</button>
