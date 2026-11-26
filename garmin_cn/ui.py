@@ -2964,10 +2964,13 @@ def me_page(web: bool = False, web_state: dict | None = None) -> str:
                 href="/app/garmin-api") +
             row("C", "高驰 COROS", _ws.get("coros") or c_sub,
                 href="/app/connect", tone="b") +
-            # 体重：App 那一行管的是「小米/华为怎么连」，网页只能看已经同步上来的
-            # 数值（佳明档案 / App 传过的小米）。没有就是没有，不假装。
+            # 体重：这一行说的是**数据源**（和 App 同一句话：小米/华为登没登、
+            # 当前用哪个），不是光报一个数。网页版的账密在服务器上，所以状态
+            # 由 webapp 算好传进来；数值只是附在后面。
             row("W", "体重数据",
-                _ws.get("weight") or "还没有体重记录", href="/app/ai", tone="a") +
+                _ws.get("weight") or f"小米 {m_ok} · 华为 {h_ok} · "
+                                     f"当前来源 {esc(pref_label)}",
+                href="/app/body", tone="a") +
             row("◍", "AI 模型服务", _ws.get("ai") or ai_sub,
                 href="/app/ai/settings", tone="b"))
     else:

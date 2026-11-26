@@ -9145,6 +9145,17 @@ def run() -> int:
     assert 'url("/fonts/\'' in _wa4 or "url(\"/fonts/" in _wa4, \
         "网页版没把衬线字体改写到 /v1/content/"
 
+    # ---- 体重数据源（网页版）--------------------------------------------
+    # 用户的原话：「我说的体重是体重数据源，和手机端一样，小米/华为」。
+    # 这一行说的必须是**来源**（登没登、当前用哪个），不是光报一个数字。
+    _wa9 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert "def _weight_row(" in _wa9 and "当前来源" in _wa9, \
+        "我的页体重行没写数据源"
+    assert 'if path == "/app/body"' in _wa9, "没有体重数据源页（小米登录没地方点）"
+    assert 'path.startswith("/app/body/")' in _wa9, "体重页的写动作没有入口"
+    assert "OAuth" in _wa9 or "只能在手机" in _wa9, \
+        "华为的授权限制没写清（网页端做不了，必须说明去手机）"
+
     # ---- 力量页：Tab 指过去必须真有页面 ---------------------------------
     # 今天的坑：改写把 /posture 指到了 /app/posture，但网页版从来没这一页，
     # 点了就是「页面不存在」。跳转目标必须和服务端路由对齐。

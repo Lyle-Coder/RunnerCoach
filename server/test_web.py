@@ -860,6 +860,15 @@ def main() -> int:
         # 底栏那个「小组」tab 是唯一入口；页内再来一次就是重复
         check("我的页只有底栏一个小组入口", mepage.count('href="/w"') == 1,
               str(mepage.count('href="/w"')))
+        # 体重那一行说的是**数据源**（小米/华为/当前来源），和 App 同一句
+        check("我的页体重行说的是数据源",
+              "小米" in mepage and "华为" in mepage and "当前来源" in mepage, "")
+        st, _, btxt, _ = req("GET", "/app/body", cookie=ck_a)
+        check("体重数据源页存在", st == 200 and "体重数据" in btxt, f"{st}")
+        check("体重页有小米登录表单",
+              'name="user"' in btxt and 'name="password"' in btxt, "")
+        check("体重页说清华为只能在手机授权",
+              "只能在手机" in btxt or "OAuth" in btxt, "")
         check("service worker 处理推送",
               "showNotification" in req("GET", "/app/sw.js")[2], "")
         check("service worker 处理点击",

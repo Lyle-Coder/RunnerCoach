@@ -1087,7 +1087,7 @@ def _me_page(handler, me, qs: dict) -> None:
         "garmin": _src if (_has_key(uid) or creds.get("garmin")) else "",
         "coros": ("已连接 " + str(creds["coros"]["email"]) if creds.get("coros")
                   else "未连接 · 点开可以登录"),
-        "weight": _weight_line(uid),
+        "weight": _weight_row(uid),
     }
     qs = dict(qs or {})
     qs["web_state"] = web_state
@@ -1096,6 +1096,146 @@ def _me_page(handler, me, qs: dict) -> None:
                         _push_card(uid), 1)
     return _send_html(handler, _shell(html, "/app/me",
                                       _banner(uid) if not msg else ""))
+
+
+def _body_page(handler, me, qs: dict) -> None:
+    """体重数据源（网页版）：小米登录 / 同步、当前来源、华为的去处。
+
+    为什么网页要单独一页：App 那一行点开是原生面板（小米验证码、华为授权
+    都在原生里走）。网页端只有一条能落地的路——**小米账号密码直连**
+    （`mi_login` 一次调完就落盘，不需要跨请求保持状态）；华为是 OAuth，
+    只能在手机上完成，这里如实说明并指向手机。
+    """
+    U = _U()
+    uid = int(me["user_id"])
+    msg = (qs.get("msg") or [""])[0]
+    st = _api_call(uid, "native", {"fn": "mi_status"})
+    hw = _api_call(uid, "native", {"fn": "hw_status"})
+    src = _api_call(uid, "native", {"fn": "body_sources"})
+    wline = _weight_line(uid)
+
+    mi_ok = bool(st.get("logged_in"))
+    hw_ok = bool(hw.get("logged_in"))
+    pref = str(src.get("preferred") or "auto")
+    labels = src.get("labels") or _BODY_LABELS
+    pref_label = labels.get(pref) or _BODY_LABELS.get(pref, pref)
+
+    note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
+
+    mi_desc = (f'已保存登录 · {H.escape(str(st.get("user") or ""))}'
+               if mi_ok else "未连接")
+    hw_desc = "已保存登录信息" if hw_ok else "未连接"
+
+    # 小米：账号密码直连。需要安全验证时会告诉他去手机（那一步要收码，
+    # 网页这边跨请求保持不住登录中间态，硬做只会更糟）。
+    mi_form = ('' if mi_ok else
+               '<form class="webform" method="post" action="/app/body/mi-login">'
+               '<label>小米账号（手机号或邮箱）</label>'
+               '<input type="text" name="user" autocomplete="username" required>'
+               '<label>密码</label>'
+               '<input type="password" name="password"'
+               'autocomplete="current-password" required>'
+               '<div class="webk">密码只在这一次登录里用，服务器只存能续期的令牌。'
+               '如果小米要你收验证码，去手机上完成，这里会提示。</div>'
+               '<div class="webrow"><button class="btn primary" type="submit">'
+               '登录并同步</button></div></form>')
+
+    mi_acts = (('<form method="post" action="/app/body/mi-sync" style="display:inline">'
+                '<button class="btn primary" type="submit">同步小米体重</button></form> '
+                '<form method="post" action="/app/body/mi-logout" style="display:inline">'
+                '<button class="btn" type="submit">断开小米</button></form>')
+               if mi_ok else "")
+
+    # 来源选择：同一份"当前来源"，换成表单（App 是原生选择器）
+    opts = "".join(
+        f'<option value="{H.escape(k)}"{" selected" if k == pref else ""}>'
+        f'{H.escape(str(v))}</option>'
+        for k, v in labels.items())
+    src_form = ('<form class="webform" method="post" action="/app/body/source">'
+                f'<label>当前来源</label><select name="source">{opts}</select>'
+                '<div class="webrow"><button class="btn" type="submit">保存</button>'
+                '</div></form>')
+
+    body = (note
+            + U.sec("体重数据", f'<div class="card">'
+                    f'<div class="kvline"><span>最新</span><b>{H.escape(wline)}</b></div>'
+                    f'<div class="kvline"><span>小米</span><b>{H.escape(mi_desc)}'
+                    f'</b></div>'
+                    f'<div class="kvline"><span>华为</span><b>{H.escape(hw_desc)}'
+                    f'</b></div>'
+                    f'<div class="kvline"><span>当前来源</span>'
+                    f'<b>{H.escape(pref_label)}</b></div></div>'
+                    + (f'<div class="card">{mi_acts}</div>' if mi_acts else ""))
+            + U.sec("小米账号", '<div class="card">' + mi_form
+                    + ('' if mi_form else
+                       '<p class="note" style="margin:0">已连接。换账号请先断开。</p>')
+                    + '</div>')
+            + U.sec("华为体重", '<div class="card"><p class="note" style="margin:0">'
+                    '华为体重的授权要走手机上的华为运动健康（OAuth），'
+                    '网页端做不了：请在那台手机上「我的 → 体重数据 → 华为」登录一次，'
+                    '之后同步过来的数值会出现在这里。</p></div>')
+            + U.sec("来源优先级", '<div class="card">' + src_form + '</div>')
+            + '<p class="webk">同一天多个来源时只取一个：秤 &gt; 佳明档案。'
+              '佳明的体重来自账号档案，通常是静态值。</p>')
+    html = U.page("APP · 体重数据", "体重数据", "小米 / 华为 / 佳明，谁说了算",
+                  body, U.chip("可随时断开"),
+                  back=("返回我的", "/app/me"),
+                  foot="账号密码只用于这一次登录；令牌存服务器，断开即删。")
+    _send_html(handler, _shell(html, "/app/me"))
+
+
+def _body_post(handler, me, act: str, form: dict) -> None:
+    """体重数据的写动作：小米登录 / 同步 / 断开 / 换来源。"""
+    uid = int(me["user_id"])
+    if act == "mi-login":
+        out = _api_call(uid, "native", {"fn": "mi_login",
+                                        "kwargs": {"user": str(form.get("user") or ""),
+                                                   "password": str(form.get("password") or "")}},
+                        timeout=60)
+        if not out.get("ok"):
+            msg = str(out.get("error") or "登录失败")
+            if out.get("need_verify"):
+                msg = "小米要求安全验证（验证码/人机校验），这一步只能在手机上完成"
+        else:
+            _api_call(uid, "native", {"fn": "mi_sync", "kwargs": {"days": 30}},
+                      timeout=90)
+            msg = "小米已连接，体重已同步"
+    elif act == "mi-sync":
+        out = _api_call(uid, "native", {"fn": "mi_sync", "kwargs": {"days": 30}},
+                        timeout=90)
+        msg = ("小米体重已同步" if out.get("ok")
+               else str(out.get("error") or "同步失败"))
+    elif act == "mi-logout":
+        _api_call(uid, "native", {"fn": "mi_logout"})
+        msg = "小米已断开，已存的体重保留"
+    elif act == "source":
+        out = _api_call(uid, "native", {"fn": "body_set_source",
+                                        "kwargs": {"source": str(form.get("source") or "")}})
+        msg = ("来源已切换" if out.get("ok")
+               else str(out.get("error") or "切换失败"))
+    else:
+        msg = "不认识的动作"
+    return _redirect(handler, "/app/body?msg=" + urllib.parse.quote(msg))
+
+
+_BODY_LABELS = {"auto": "自动（秤优先）", "mi": "小米", "huawei": "华为",
+                "ble": "蓝牙秤", "csv": "文件导入", "garmin": "佳明"}
+
+
+def _weight_row(uid: int) -> str:
+    """「我的 → 体重数据」那一行：**说来源**（和 App 同一句），数值附在后面。"""
+    mi = _api_call(uid, "native", {"fn": "mi_status"})
+    hw = _api_call(uid, "native", {"fn": "hw_status"})
+    src = _api_call(uid, "native", {"fn": "body_sources"})
+    mi_ok = "已保存登录信息" if mi.get("logged_in") else "未连接"
+    hw_ok = "已保存登录信息" if hw.get("logged_in") else "未连接"
+    pref = str(src.get("preferred") or "auto")
+    label = (src.get("labels") or _BODY_LABELS).get(pref) or _BODY_LABELS.get(pref, pref)
+    latest = _weight_line(uid)
+    if latest.startswith("还没有"):
+        latest = ""
+    return " · ".join(x for x in (f"小米 {mi_ok}", f"华为 {hw_ok}",
+                                  f"当前来源 {label}", latest) if x)
 
 
 def _weight_line(uid: int) -> str:
@@ -3470,6 +3610,8 @@ def handle_get(handler) -> None:
         kind = "plan-draft" if path.endswith("/draft") else "plan-edit"
         return _send_html(handler, _shell(_render(int(me["user_id"]), kind, qs),
                                           "/app", _banner(int(me["user_id"]))))
+    if path == "/app/body":
+        return _body_page(handler, me, qs)
     if path == "/app/posture":
         # 力量（体态评估）：和 App 同一份页面（postureui.render）。
         return _send_html(handler, _shell(_render(int(me["user_id"]), "posture", qs),
@@ -3525,6 +3667,8 @@ def handle_post(handler) -> None:
     path = u.path.rstrip("/") or "/app"
     # `/app/posture/*` 收的是**原始图片字节**（Content-Type: image/*），
     # 也必须赶在 `_read_form()` 之前分流——表单解析会把二进制体读坏。
+    if path.startswith("/app/body/"):
+        return _body_post(handler, me, path.rsplit("/", 1)[-1], form)
     if path.startswith("/app/posture/"):
         me = _me(handler)
         if not me:
