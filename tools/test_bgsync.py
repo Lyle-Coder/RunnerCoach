@@ -87,8 +87,25 @@ class PythonTest(unittest.TestCase):
     def test_api_whitelisted(self):
         from garmin_cn import appapi as A
 
-        for name in ("bg_catch_up", "bg_status"):
+        for name in ("bg_catch_up", "bg_status", "note_notify", "notify_state"):
             self.assertIn(name, A._API, f"{name} 没进 _API 白名单，App 调会报「没有这个接口」")
+
+    def test_run_notify_plumbing(self):
+        """跑完提醒：Kotlin 发得出去，Python 说得清状态。
+
+        线上踩过的坑：通知代码一直有，但「我的」页看不到通知开没开、也看不到
+        后台任务跑没跑，用户只能说「没有推送」，我们只能说「代码是通的」。
+        """
+        self.assertIn("fun emitRun(", NOTIFY_KT, "跑完提醒的入口没了")
+        self.assertIn("fun test(", NOTIFY_KT, "缺「发一条测试通知」的实现")
+        self.assertIn("fun statusText(", NOTIFY_KT, "缺通知状态文案")
+        self.assertIn('"notifyTest" ->', MAIN_KT, "我的页的测试按钮没人处理（data-act 没接）")
+        self.assertIn("note_notify", MAIN_KT, "Kotlin 没把通知权限回写给 Python")
+        self.assertIn("run_new", SYNCJOB_KT, "后台拉到新活动没交给通知")
+        self.assertIn("notify_state", (ROOT / "garmin_cn" / "ui.py").read_text(
+            encoding="utf-8"), "我的页没显示通知状态/测试入口")
+        self.assertIn('action="notifyTest"', (ROOT / "garmin_cn" / "ui.py").read_text(
+            encoding="utf-8"), "我的页没有「跑完提醒」卡片")
 
     def test_throttle(self):
         self.assertRegex(BG_PY, r"MIN_GAP\s*=\s*20\s*\*\s*60",

@@ -213,7 +213,7 @@ _API = {
     "keep_status", "keep_login", "keep_logout", "keep_sync",
     "meal_today", "meal_add", "meal_estimate",
     "calendar_list",
-    "bg_catch_up", "bg_status",
+    "bg_catch_up", "bg_status", "note_notify", "notify_state",
 }
 
 # 模型接口配置（App「设置」写入）：未来的 AI 点评等功能从这里读。
@@ -4678,6 +4678,48 @@ def bg_status() -> dict:
         return bg.status(store)
     finally:
         store.conn.close()
+
+
+def note_notify(flag: str = "") -> dict:
+    """Kotlin 侧回写「通知能不能弹」（`1` / `0`）。
+
+    Android 的通知权限只有原生知道，而「我的」页是 Python 渲染的。启动时和
+    点「发一条测试通知」时各回写一次；这里只存，不判断。
+    """
+    from .store import Store
+
+    store = Store(DB)
+    try:
+        store.set_meta("notify_ok", "1" if str(flag) == "1" else "0")
+    finally:
+        store.conn.close()
+    return {"ok": True}
+
+
+def notify_state() -> dict:
+    """「跑完提醒」现在的状态：权限 + 后台最近一次跑佳明的时间。
+
+    只读本地：`notify_ok` 由原生于启动时写入，`bg_sync_at` 由后台补传写入。
+    没跑过/没写过都返回空串，让界面自己决定怎么说。
+    """
+    from . import bg
+    from .store import Store
+
+    store = Store(DB)
+    try:
+        try:
+            ok = str(store.get_meta("notify_ok") or "")
+        except Exception:      # noqa: BLE001
+            ok = ""
+        try:
+            sync_at = str(store.get_meta(bg.BG_SYNC_META) or "")
+        except Exception:      # noqa: BLE001
+            sync_at = ""
+        st = bg.status(store)
+    finally:
+        store.conn.close()
+    return {"ok": True, "allowed": ok, "sync_at": sync_at,
+            "sent": st.get("result") or "", "due": st.get("due")}
 
 
 # ---------------------------------------------------------------- 自测

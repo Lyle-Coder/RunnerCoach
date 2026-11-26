@@ -2940,6 +2940,22 @@ def me_page() -> str:
     # 「补全历史」已经完全没有按钮了：它由 App 在每次刷新后**后台**由近到远
     # 自动往前挪，进度写在标题栏小字。这里只做只读展示，不提供点击 ——
     # 以前那个入口点开只有一个弹窗、跑完也只说「跳过 N 天」，用户只会觉得没反应。
+    # 「跑完提醒」的状态：先算出来，下面的「常用」网格要用。
+    # 为什么需要这一项：后台每 15 分钟（JobScheduler 最小周期）才可能弹一次，
+    # 用户没法判断「是这轮还没跑、还是通知被系统关了」。点一下就有答案：
+    # 弹得出来 = 权限和渠道都通；弹不出来 = 直接告诉他该去哪开。
+    try:
+        _ns = A.notify_state()
+    except Exception:      # noqa: BLE001 - 读不到就按「未确认」显示，别让页面挂
+        _ns = {}
+    _allow = str(_ns.get("allowed") or "")
+    _bg = str(_ns.get("sync_at") or "")
+    if _allow == "1":
+        _n_tile = "已开启 · 15 分钟一轮"
+    elif _allow == "0":
+        _n_tile = "被系统关掉了"
+    else:
+        _n_tile = ("上次拉数据 " + _bg[5:16]) if _bg else "点一下发测试通知"
     # 常用动作走 2 列网格：每张卡固定 68px，和账号行一样高。
     # 说明文字一律控制在一行内（≤14 字），长文案改去别处说。
     tool_tiles = acts_grid([
@@ -2951,6 +2967,11 @@ def me_page() -> str:
         act("⚙", "运动设置", "心率区间与骑行 FTP", href="/sports"),
         act("⇧", "导入到高驰", "预览训练课表", href="/training"),
         act("▦", "日历提醒", "同步到系统日历", action="calendarSync"),
+        # 跑完提醒：点一下发一条测试通知，顺便告诉你通知到底开没开
+        act("◔", "跑完提醒", _n_tile, action="notifyTest"),
+        # 诊断日志从「关于」折叠里提上来：崩溃时能一键复制才有用，
+        # 藏在折叠里等于没有（用户复述不清时，这个按钮是唯一的证据来源）。
+        act("!", "诊断日志", "复制日志排查问题", action="diag"),
     ])
     # 数据与备份：导出/导入是「换手机保命」的两个动作，放同一排最显眼
     data_tiles = acts_grid([
@@ -2961,8 +2982,6 @@ def me_page() -> str:
     ])
     # 诊断日志单独一行、样式压低：它只在出问题时才需要，不该抢网格的位置，
     # 但也不能藏进二级菜单——崩溃时用户复述不清，能一键复制才有用。
-    diag_row = row("!", "诊断日志", "遇到问题时，可以复制日志帮助排查",
-                   act="diag", tone="a")
 
     about_inner = ('<div class="rc-about"><div class="rc-about-h">' +
              BR.badge_html(30) +
@@ -2989,9 +3008,8 @@ def me_page() -> str:
     # 关于与诊断合成一块折叠：这两样都是「装完基本不再看」的东西，
     # 却原来各占一整块（logo + 两段说明 + 一行诊断），加起来接近半屏。
     # 默认收起时只留一行版本号——需要时点开，信息一条不少。
-    about = ('<details class="fold"><summary>关于与诊断 · v' + esc(VER) +
-             '<span class="fx">›</span></summary>' + about_inner +
-             '<div class="me-diag">' + diag_row + '</div></details>')
+    about = ('<details class="fold"><summary>关于 · v' + esc(VER) +
+             '<span class="fx">›</span></summary>' + about_inner + '</details>')
 
     body = ('<div class="me">' +
             sec("账号与数据", sources) +

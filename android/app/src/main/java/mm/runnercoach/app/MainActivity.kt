@@ -198,6 +198,18 @@ class MainActivity : Activity() {
             Log.w(TAG, "代码包挂载失败，继续用包内代码：" + t.message)
         }
 
+        // 通知权限只有 Kotlin 这边知道，而「我的」页是 Python 渲染的。
+        // 启动时回写一次，用户点「发一条测试通知」时再回写一次。
+        thread {
+            try {
+                api.callAttr("call", "note_notify",
+                    org.json.JSONArray()
+                        .put(if (Notify.allowed(this)) "1" else "0").toString())
+            } catch (t: Throwable) {
+                Log.w(TAG, "回写通知状态失败", t)
+            }
+        }
+
         // 内容根必须不透明：windowBackground 是带图标的开屏底，Activity 画出来
         // 之后若不盖住，1px 分割线和留白处会漏出那枚图标。
         val shell = LinearLayout(this).apply {
@@ -788,6 +800,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     "hw" -> showHwPanel()
                     "bodySource" -> showBodySourcePicker()
                     "planRefresh" -> refreshPlan()
+                    // 「发一条测试通知」：验证通知权限 + 渠道通不通。
+                    // 后台每一轮都要等 15 分钟，用户没法自己判断「是没跑完还是
+                    // 通知被关了」，这个按钮就是那个判据。
+                    "notifyTest" -> testNotify()
                     "gpx" -> pickGpx()
                     "attach" -> pickAttachment(null)
                     "amap" -> showAmapDialog()
@@ -2296,6 +2312,25 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 } else {
                     toast(r.optString("error", "保存失败"))
                 }
+            }
+        }
+    }
+
+    /** 发一条测试通知：顺手把「通知到底开没开」回写给 Python，「我的」页要显示。 */
+    private fun testNotify() {
+        val ok = Notify.test(this)
+        if (ok) {
+            toast("已发出，看通知栏")
+        } else {
+            toast("通知被系统关掉了：设置 → 通知 → RunnerCoach")
+        }
+        // 状态回写给「我的」页（页面下一次渲染就读到真实值）
+        thread {
+            try {
+                api.callAttr("call", "note_notify",
+                    org.json.JSONArray().put(if (ok) "1" else "0").toString())
+            } catch (t: Throwable) {
+                Log.w(TAG, "回写通知状态失败", t)
             }
         }
     }

@@ -6158,11 +6158,10 @@ def run() -> int:
     assert re.search(r"\.me \.grid\.three \.card\{[^}]*height:88px", _ucss, re.S), \
         "三张数值卡没固定高度"
     _ads = re.findall(r'<span class="ad">([^<]*)</span>', _me)
-    # 运动设置、高驰训练导入、日历提醒分别有独立入口；副标题仍保持单行。
-    # 12 → 10：「训练小组」挪到底部 tab（页内不再重复入口），「账号」挪到
-    # 「账号与数据」那一组列表行——它回答的是「这台机器连着谁」，不是工具。
-    # 2 列网格保持偶数，加单数会让最后一行只挂一张卡，看着像漏了一个。
-    assert len(_ads) == 10 and all(len(a) <= 14 for a in _ads), \
+    # 2 列网格必须偶数（单数会让最后一行只挂一张卡）。10 → 12：
+    # 「跑完提醒」和「诊断日志」进了「常用」（诊断原来藏在「关于」折叠里，
+    # 崩溃时根本找不到；跑完提醒要能一键验证通不通）。
+    assert len(_ads) == 12 and all(len(a) <= 14 for a in _ads), \
         f"网格卡数量或说明长度不对：{_ads}"
     assert any("系统日历" in a for a in _ads), "「我的」页没有日历提醒入口"
 
@@ -6309,8 +6308,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.16 → 188，代码包改在 Application 里挂）。
-    assert 'versionCode = 188' in (
+    # 每次发版要同步改这里（本次 2.1.17 → 189：我的页加「跑完提醒」测试入口）。
+    assert 'versionCode = 189' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次

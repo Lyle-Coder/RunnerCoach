@@ -212,4 +212,49 @@ object Notify {
         )
     }
 
+    /**
+     * 「我的」页那条「发一条测试通知」。
+     *
+     * 为什么需要它：跑完提醒要等后台真的跑一轮（15 分钟周期）才可能弹，
+     * 用户没法验证「到底是没跑完、还是通知被系统关了」。点一下就能把
+     * 「通知权限 + 渠道 + 弹得出来」这三件事一次验完。
+     *
+     * 返回是否真的发出去了（false = 权限被关，调用方要给出下一步指引）。
+     */
+    fun test(ctx: Context): Boolean {
+        if (!allowed(ctx)) return false
+        ensureRunChannel(ctx)
+        val it = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            ctx, 9002, it,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(ctx, CH_RUN)
+            .setSmallIcon(R.drawable.ic_tab_today)
+            .setContentTitle("提醒是通的")
+            .setContentText("这条能弹出来，跑完就会这样提醒你")
+            .setStyle(Notification.BigTextStyle().bigText(
+                "这条能弹出来，跑完就会这样提醒你。\n" +
+                "只有「后台那一轮拉到了新活动」才会弹，所以最快 15 分钟一次。"))
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return false
+        nm.notify(9002, n)
+        return true
+    }
+
+    /** 通知每一条现在能不能弹（权限 + 渠道），给「我的」页显示状态用。 */
+    fun statusText(ctx: Context): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            val ch = nm?.getNotificationChannel(CH_RUN)
+            if (ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE) {
+                return "被关掉了：设置 → 通知 → RunnerCoach → 跑完提醒"
+            }
+        }
+        return if (allowed(ctx)) "已开启" else "没有通知权限：设置 → 通知 → RunnerCoach"
+    }
+
 }
