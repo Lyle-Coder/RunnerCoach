@@ -7041,7 +7041,13 @@ def run() -> int:
     assert "def _creds_all" in _wsapp and "def _creds(uid: int, source" in _wsapp
     assert "ON CONFLICT(user_id,source)" in _wsapp, \
         "保存凭据还在按 user_id 覆盖"
-    assert 'for _key, _label in (("garmin", "佳明 Garmin"), ("coros", "高驰 COROS"))' in _wsapp, \
+    # 「我的」页现在和 App 同一份（`ui.me_page(web=True)`），多源这件事由两处
+    # 保证：页面里佳明/高驰各一行，webapp 用 web_creds 算出两段状态传进去。
+    _uisrc2 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert 'row("C", "高驰 COROS"' in _uisrc2, "我的页没有高驰那一行"
+    assert '_ws.get("coros")' in _uisrc2 and '_ws.get("garmin")' in _uisrc2, \
+        "网页版没把 web_creds 的状态传进页面（会显示成「未连接」）"
+    assert 'for _k in ("garmin", "coros")' in _wsapp, \
         "我的页只显示一个数据源"
     assert 'name="source" value="{_key}"' in _wsapp, "数据源不能按源单独删除"
     # 二级页必须有返回：只靠底栏的话用户找不到路（原话「进去之后返回无效」）。

@@ -408,7 +408,9 @@ def main() -> int:
         check("清除后文件没了",
               not (_kf[0].exists() if _kf else False), str(_kf))
         st, _, txt, _ = req("GET", "/app/me", cookie=ck_a)
-        check("我的页回到「用 API 密钥」入口", "用 API 密钥" in txt, txt[:400])
+        # 入口现在在「佳明 Garmin」那一行（页面和 App 同一份，不再有单独的按钮）
+        check("我的页有连佳明的入口（行内指向 API 页）",
+              '/app/garmin-api' in txt and "佳明 Garmin" in txt, txt[:400])
 
         print("\n3c2''. 历史/活动：页面里不留 App 专属死链")
         # 网页版直接复用 garmin_cn 的页面，里面写着 App 的本机路由（/history、

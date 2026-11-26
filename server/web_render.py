@@ -36,6 +36,11 @@ def main() -> int:
         html = history.view_page(qs)
     elif kind == "plan":
         html = ui.plan_page(qs)
+    elif kind == "me-web":
+        # 「我的」页：和 App 同一份 `ui.me_page(web=True)`。网页做不了的那些
+        # 本机动作（导出长图、导入文件、日历、账号卡片）不出现，能落地的改成
+        # /app 的 href；网页独有的（立即同步、跑完提醒、退出）也在这一份里。
+        html = ui.me_page(web=True, web_state=qs.get("web_state") or {})
     elif kind == "ai-page":
         # 教练页：**和 App 同一份**（`aiui.render`），页面自己用 fetch 打
         # `/api/v1/ai*` 与 `/ai/<action>`；那两套路径在网页版都由

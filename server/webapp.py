@@ -1055,123 +1055,57 @@ def _banner(uid: int, msg: str = "") -> str:
 
 
 def _me_page(handler, me, qs: dict) -> None:
-    U = _U()
-    uid = int(me["user_id"])
-    st = _stats(uid)
-    creds = _creds_all(uid)
-    msg = (qs.get("msg") or [""])[0]
-    note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
-    sess_ok = (_home(uid) / "data" / "session.json").exists()
-    has_key = _has_key(uid)
-    if creds or sess_ok or has_key:
-        # 一个用户可以同时连佳明和高驰，所以这里**逐个源列出来**，不是只写一个。
-        # 以前表主键只有 user_id，后连的会把先连的覆盖掉，页面上永远只剩一个。
-        src_html = ""
-        for _key, _label in (("garmin", "佳明 Garmin"), ("coros", "高驰 COROS")):
-            _r = creds.get(_key)
-            if _r:
-                src_html += (
-                    f'<div class="kvline"><span>{_label}</span>'
-                    f'<b class="kvgrow">{H.escape(str(_r["email"]))}</b>'
-                    f'<form method="post" action="/app/forget" style="margin:0">'
-                    f'<input type="hidden" name="source" value="{_key}">'
-                    '<button class="kvdel" type="submit" '
-                    f'aria-label="删除{_label}">删除</button></form></div>')
-        if not creds and sess_ok:
-            src_html = ('<div class="kvline"><span>佳明 Garmin</span>'
-                        '<b>登录态已导入</b></div>')
-        if sess_ok:
-            # 带时间：佳明 JWT 几小时就过期，用户看到「12:55 导入」才知道要不要
-            # 去 App 里再同步一次，比只写「已导入」有用。
-            try:
-                import datetime as _dt
+    """「我的」：和 App 同一份页面（`ui.me_page(web=True)`）。
 
-                _mt = (_home(uid) / "data" / "session.json").stat().st_mtime
-                _when = _dt.datetime.fromtimestamp(_mt).strftime("%m-%d %H:%M")
-            except OSError:
-                _when = ""
-            src_html += ('<div class="kvline"><span>登录态</span><b>已导入'
-                         + (f"（{_when}）" if _when else "") + '</b></div>')
-        if has_key:
-            # 官方 API 是独立的一条通道：能和工作账密/登录态并存，所以单独一行。
-            # 删除回密钥页（action=clear），不走 /app/forget——那不是「账号密码」。
-            src_html += (
-                '<div class="kvline"><span>佳明官方 API</span>'
-                '<a class="kvgrow" href="/app/garmin-api" '
-                'style="color:inherit">已配置 · 查看</a>'
-                '<form method="post" action="/app/garmin-api" style="margin:0">'
-                '<input type="hidden" name="action" value="clear">'
-                '<button class="kvdel" type="submit" '
-                'aria-label="删除佳明 API 密钥">删除</button></form></div>')
-        # 中转状态**不显示**：排队、刷新中、失败重试都是后台的事，用户在这里
-        # 看到只会以为哪里坏了。真需要他动手时，页面顶部横幅会说。
-        actions = (
-            '<form method="post" action="/app/sync" style="display:inline">'
-            '<button class="btn primary" type="submit">立即同步</button></form> '
-            '<a class="btn" href="/app/connect">管理数据源</a>'
-            + ("" if has_key else '<a class="btn" href="/app/garmin-api">'
-               '用 API 密钥</a>')
-        )
-    else:
-        # 现在支持佳明和高驰两个源，这里不能写死「佳明」——用户看到
-        # 「连接佳明账号」会以为高驰连不了。第二条是给 iPhone 用户的：
-        # 网页版没有 App，存不了密码也没法回传登录态，密钥是唯一能自己接通的。
-        src_html = '<div class="kvline"><span>数据源</span><b>未连接</b></div>'
-        actions = ('<a class="btn primary" href="/app/connect">连接数据源</a> '
-                   '<a class="btn" href="/app/garmin-api">用 API 密钥</a>')
-    stats = (f'<div class="kvline"><span>每日数据</span><b>{st["days"]} 天</b></div>'
-             f'<div class="kvline"><span>活动</span><b>{st["acts"]} 条</b></div>'
-             f'<div class="kvline"><span>上次同步</span><b>{H.escape(st["last"] or "—")}</b></div>')
+    以前这里是手写的一页，条目和 App 各自漂：App 加了「跑完提醒」，网页还
+    停在老四项。现在只剩一处要注入——`#webpush-slot` 换成真的推送卡片
+    （那段脚本是网页独有的，不属于 `ui`）。
+    """
+    uid = int(me["user_id"])
+    msg = (qs.get("msg") or [""])[0]
+    # 网页版的数据源现状来自 web_creds / 会话 / API 密钥，`ui.me_page` 读不到
+    # （它读的是 App 本机文件）。这里算好三段描述传进去，页面只管排版。
+    creds = _creds_all(uid)
+    _parts = []
+    for _k in ("garmin", "coros"):
+        _r = creds.get(_k)
+        _parts.append(f"{_k}={'已连接 ' + str(_r['email']) if _r else '未连接'}")
+    if _has_key(uid):
+        _parts.append("佳明官方 API 已配置")
+    if (_home(uid) / "data" / "session.json").exists():
+        _parts.append("登录态已导入")
+    _src = " · ".join(_parts)
+    web_state = {
+        "garmin": _src if (_has_key(uid) or creds.get("garmin")) else "",
+        "coros": ("已连接 " + str(creds["coros"]["email"]) if creds.get("coros")
+                  else "未连接 · 点开可以登录"),
+    }
+    qs = dict(qs or {})
+    qs["web_state"] = web_state
+    html = _render(uid, "me-web", qs)
+    html = html.replace('<div id="webpush-slot"></div>',
+                        _push_card(uid), 1)
+    return _send_html(handler, _shell(html, "/app/me",
+                                      _banner(uid) if not msg else ""))
+
+
+def _push_card(uid: int) -> str:
+    """网页版「跑完提醒」卡片（PWA + Web Push）。
+
+    iPhone 的硬限制直接写在卡片里：不装到主屏幕，这个按钮点不动。
+    写不清楚的话，用户点了没反应，会以为是我们坏了。
+    """
     n_subs = len(_push_subs(uid))
     try:
         vapid_pub = _push_keys()["pub"]
     except Exception:            # noqa: BLE001 - 磁盘/权限问题，页面还得能开
         vapid_pub = ""
-    # iPhone 的硬限制，直接写在卡片里：不装到主屏幕，这个按钮点不动。
-    # 不写清楚的话，用户点了没反应，会以为是我们坏了。
-    push_body = (
+    return (
         '<div id="pushbox" data-pub="' + H.escape(vapid_pub) + '"'
         ' data-n="' + str(n_subs) + '">'
         '<p class="note" id="pushnote">跑完数据同步到之后，手机响一下。</p>'
         '<div class="pager" id="pushbtns"></div></div>'
         '<script>' + _PUSH_JS + '</script>')
-    body = (note
-            + U.sec("账号与数据源", '<div class="card">' + src_html
-                    + '<div class="pager">' + actions + '</div></div>')
-            + U.sec("训练数据", '<div class="card">' + stats + '</div>')
-            + U.sec("跑完提醒", '<div class="card">' + push_body + '</div>')
-            + U.sec("设置", '<div class="card">'
-                    '<a class="setrow" href="/app/sports" style="text-decoration:none">'
-                    '<span>运动设置</span>'
-                    '<span class="note" style="flex:1 1 auto;margin:0">'
-                    '心率区间与骑行 FTP，影响负荷和强度计算</span>'
-                    '<span class="chev">›</span></a>'
-                    '<a class="setrow" href="/app/ai/settings" style="text-decoration:none">'
-                    '<span>模型服务</span>'
-                    '<span class="note" style="flex:1 1 auto;margin:0">'
-                    '教练用的模型与 Key，只存在这台服务器上</span>'
-                    '<span class="chev">›</span></a>'
-                    '<a class="setrow" href="/app/amap" style="text-decoration:none">'
-                    '<span>地图底图</span>'
-                    '<span class="note" style="flex:1 1 auto;margin:0">'
-                    f'高德 Web 服务 Key'
-                    + ("（已配置）" if _amap_key(uid) else "（未配置）")
-                    + '</span><span class="chev">›</span></a></div>')
-            + U.sec("小组", '<div class="card"><p class="note">'
-                    '网页端的小组是只读页：名次、榜、六件衫、足迹、赛事、动态。'
-                    '建赛事、审核、开关共享仍在 App。'
-                    '</p><div class="pager"><a class="btn" href="/w">打开小组页</a></div></div>')
-            + U.sec("关于", '<div class="card"><p class="note">'
-                    '网页版由服务器代为同步，数据保存在这台服务器上。'
-                    '删除数据源会移除加密账密与佳明会话，训练数据保留在账号目录。'
-                    f'</p><div class="pager"><a class="btn" href="/app/privacy">隐私说明</a>'
-                    '<form method="post" action="/app/logout" style="display:inline">'
-                    '<button class="btn" type="submit">退出登录</button></form>'
-                    '</div></div>'))
-    html = U.page("APP · 我的", "我的", "账号、数据源与隐私", body,
-                  U.chip("网页版") + U.chip(st["last"] or "未同步"),
-                  foot="账号与训练数据保存在你使用的服务器上；可随时删除。")
-    _send_html(handler, _shell(html, "/app/me"))
 
 
 # ---------------------------------------------------------------- 教练（AI）
@@ -1993,12 +1927,21 @@ def _connect_page(handler, me, qs: dict) -> None:
         note += ('<div class="webbanner">不想在这里存密码：用佳明官方 API 密钥，'
                  '只读、长期有效、不用登录。'
                  '<a href="/app/garmin-api">去配置</a></div>')
+    # 删除入口放在这一页：以前在「我的」页，而那一页现在和 App 用的是同一份
+    # 页面（`ui.me_page(web=True)`），App 没有「删除服务器上的账密」这件事。
+    # 表单也不能嵌进 rows（<a> 里套 <form> 是非法结构），放这儿正合适。
     existing = ""
-    for _r, _label in ((g_creds, "佳明"), (c_creds, "高驰")):
+    for _r, _label, _key in ((g_creds, "佳明", "garmin"),
+                             (c_creds, "高驰", "coros")):
         if _r:
             existing += ('<div class="webbanner">已连接 ' + _label + ' '
                          + H.escape(str(_r["email"]))
-                         + '，重新填写会替换这一个源。</div>')
+                         + '，重新填写会替换这一个源。'
+                         '<form method="post" action="/app/forget" '
+                         'style="display:inline;margin-left:8px">'
+                         f'<input type="hidden" name="source" value="{_key}">'
+                         '<button class="btn" type="submit">删除</button></form>'
+                         '</div>')
     # 没进组的人没人能替他刷新（中转按「同组」配对）。这句话必须在这里说，
     # 否则他填完密码会等一个永远不会被领走的任务。
     if not has_group(uid) and not relay_available(uid):
@@ -2049,7 +1992,7 @@ def _connect_page(handler, me, qs: dict) -> None:
         '<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0 4px">'
         '<input type="checkbox" name="consent" value="1" style="width:18px;height:18px;margin-top:2px">'
         '<span>我同意服务器保存加密后的账号密码，并每天替我在后台同步训练数据；'
-        '可随时在「我的」删除。</span></label>'
+        '可随时在「管理数据源」删除。</span></label>'
         '<div class="webrow"><button class="btn primary" type="submit">保存并同步</button>'
         '<a class="btn" href="/app">取消</a></div></form>'
         '<div class="webk">只保存加密后的密码，不出现在日志、页面或接口返回里。</div></div>'
@@ -2876,9 +2819,14 @@ def _push_keys() -> dict:
 
 
 def _push_subs(uid: int) -> list[dict]:
-    with _A().db() as c:
-        return [dict(r) for r in c.execute(
-            "SELECT * FROM push_subs WHERE user_id=? ORDER BY id", (int(uid),))]
+    """这台用户的所有订阅。**表不存在也要能返回空**：这个函数在「我的」页
+    渲染路径上，一个没跑过迁移的库不该让整页 500（本地预览就踩到了）。"""
+    try:
+        with _A().db() as c:
+            return [dict(r) for r in c.execute(
+                "SELECT * FROM push_subs WHERE user_id=? ORDER BY id", (int(uid),))]
+    except sqlite3.Error:
+        return []
 
 
 def _push_store(uid: int, endpoint: str, p256dh: str, auth: str, ua: str) -> None:

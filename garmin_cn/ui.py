@@ -2800,10 +2800,21 @@ def sports_page(token: str, message: str = "") -> str:
     return page("SPORTS · 运动设置", "运动设置", "可以分别设置跑步和骑行的参数", body, back=("返回我的", "/me"))
 
 
-def me_page() -> str:
-    """「我的」tab：数据源、低频动作、产物、关于。原本都在右上角 ⋮ 里。"""
+def me_page(web: bool = False, web_state: dict | None = None) -> str:
+    """「我的」tab：数据源、低频动作、产物、关于。原本都在右上角 ⋮ 里。
+
+    `web=True` 是网页版：**同一份页面**，只把「做不到的东西」换掉——
+    App 专属的本机动作（导出长图、导入文件、日历、诊断日志、账号卡片、
+    简洁模式、小米/华为体重）在网页上没有落点，就不出现；能落地的那些
+    （佳明 API、高驰登录、模型设置、地图底图、运动设置、隐私）改成 href
+    指向 /app 的页面。以前网页版是另写的一页，两边的条目和顺序都会各自漂。
+    """
     from . import appapi as A
 
+    # 网页版的数据源现状**不在 appapi 里**：网页的账密存在服务器库的
+    # web_creds 表（按 user_id + source），App 那套 status()/coros_status()
+    # 读的是本机文件。所以由 webapp 算好三段描述传进来，页面只负责排版。
+    _ws = web_state or {}
     st = A.status()
     cov = coverage()
     try:
@@ -2914,28 +2925,37 @@ def me_page() -> str:
     else:
         _g_desc = f"{g} · {esc(_mask_email(st.get('email')) or '未设置账号')}"
 
-    sources = (row("G", "佳明 Garmin", _g_desc, href="/garmin-api") +
-               row("C", "高驰 COROS", c_sub, act="login:coros", tone="b") +
-               row("K", "Keep", k_sub, act="login:keep", tone="b") +
-               # 三个体重行并成一行：小米/华为的登录放进来源选择器的「登录账号」，
-               # 少两行，语义反而更清楚（都在说「体重数据从哪来」）。
-               row("W", "体重数据",
-                   f"小米 {m_ok} · 华为 {h_ok} · 当前来源 {esc(pref_label)}",
-                   act="bodySource", tone="a") +
-               # 开关自己带 data-act，点它不会顺带打开设置；点行的其它地方才进配置
-               row("◍", "AI 模型服务", ai_sub, act="aiSettings", tone="b", go=False,
-                   switch=("on" if ai_on else "off"), sw_act="aiToggle") +
-               # 简洁模式：把「先不用」的模块整个藏起来，而不是灰掉。
-               # 灰按钮只会让人去点它试试，然后发现没什么用。
-               row("◐", "简洁模式",
-                   ("已开启 · 教练页仅显示今日建议和体重" if _simple
-                    else "已关闭 · 教练页显示全部功能"),
-                   act="simpleToggle", tone="a", go=False,
-                   switch=("on" if _simple else "off"), sw_act="simpleToggle") +
-               # 账号是「这台机器连着谁」的一部分，和数据源同组；原来和小组
-               # 一起塞在「常用」网格里，语义上像两个工具。小组那项已删——
-               # 底部导航有独立的「小组」tab，页内再来一个等于两个入口。
-               row("◎", "账号", _acc_desc, href="/account", tone="a"))
+    if web:
+        # 网页版能做的三件事：佳明 API/密钥、高驰登录、模型设置。其余行都是
+        # 本机能力（Keep 登录、小米/华为体重、简洁模式、账号卡片），没有落点。
+        sources = (
+            row("G", "佳明 Garmin", _ws.get("garmin") or _g_desc,
+                href="/app/garmin-api") +
+            row("C", "高驰 COROS", _ws.get("coros") or c_sub,
+                href="/app/connect", tone="b") +
+            row("◍", "AI 模型服务", _ws.get("ai") or ai_sub,
+                href="/app/ai/settings", tone="b"))
+    else:
+        sources = (row("G", "佳明 Garmin", _g_desc, href="/garmin-api") +
+                   row("C", "高驰 COROS", c_sub, act="login:coros", tone="b") +
+                   row("K", "Keep", k_sub, act="login:keep", tone="b") +
+                   # 三个体重行并成一行：小米/华为的登录放进来源选择器的「登录账号」，
+                   # 少两行，语义反而更清楚（都在说「体重数据从哪来」）。
+                   row("W", "体重数据",
+                       f"小米 {m_ok} · 华为 {h_ok} · 当前来源 {esc(pref_label)}",
+                       act="bodySource", tone="a") +
+                   # 开关自己带 data-act，点它不会顺带打开设置；点行的其它地方才进配置
+                   row("◍", "AI 模型服务", ai_sub, act="aiSettings", tone="b", go=False,
+                       switch=("on" if ai_on else "off"), sw_act="aiToggle") +
+                   # 简洁模式：把「先不用」的模块整个藏起来，而不是灰掉。
+                   # 灰按钮只会让人去点它试试，然后发现没什么用。
+                   row("◐", "简洁模式",
+                       ("已开启 · 教练页仅显示今日建议和体重" if _simple
+                        else "已关闭 · 教练页显示全部功能"),
+                       act="simpleToggle", tone="a", go=False,
+                       switch=("on" if _simple else "off"), sw_act="simpleToggle") +
+                   # 账号是「这台机器连着谁」的一部分，和数据源同组。
+                   row("◎", "账号", _acc_desc, href="/account", tone="a"))
 
     # 「补全历史」已经完全没有按钮了：它由 App 在每次刷新后**后台**由近到远
     # 自动往前挪，进度写在标题栏小字。这里只做只读展示，不提供点击 ——
@@ -2958,41 +2978,64 @@ def me_page() -> str:
         _n_tile = ("上次拉数据 " + _bg[5:16]) if _bg else "点一下发测试通知"
     # 常用动作走 2 列网格：每张卡固定 68px，和账号行一样高。
     # 说明文字一律控制在一行内（≤14 字），长文案改去别处说。
-    tool_tiles = acts_grid([
-        act("⇪", "导出今日看板", "生成长图", action="export"),
-        act("✂", "回放素材", f"{_clip_count()} 项照片和视频", action="clips"),
-        act("⌖", "地图底图",
-            "已设置 · 显示地图" if _map_on() else "未设置 · 仅显示轨迹",
-            action="amap"),
-        act("⚙", "运动设置", "心率区间与骑行 FTP", href="/sports"),
-        act("⇧", "导入到高驰", "预览训练课表", href="/training"),
-        act("▦", "日历提醒", "同步到系统日历", action="calendarSync"),
-        # 跑完提醒：点一下发一条测试通知，顺便告诉你通知到底开没开
-        act("◔", "跑完提醒", _n_tile, action="notifyTest"),
-        # 诊断日志从「关于」折叠里提上来：崩溃时能一键复制才有用，
-        # 藏在折叠里等于没有（用户复述不清时，这个按钮是唯一的证据来源）。
-        act("!", "诊断日志", "复制日志排查问题", action="diag"),
-    ])
-    # 数据与备份：导出/导入是「换手机保命」的两个动作，放同一排最显眼
-    data_tiles = acts_grid([
-        act("⇩", "导出数据", "打包历史与设置", action="dbExport"),
-        act("⇧", "导入数据", "先备份再覆盖", action="dbImport"),
-        act("◫", "导出文件", "查看图片和视频", href="/files"),
-        act("⭡", "检查更新", f"当前 v{VER}", action="update"),
-    ])
+    if web:
+        # 网页版能落地的六个动作：都有真实页面（_webify 会再把 /xxx 改写到 /app）。
+        # 「跑完提醒」单独一张卡（下面 webpush-slot 注入），不在网格里——
+        # 它要挂一段 JS，塞进网格会挤坏 68px 的固定高度。
+        tool_tiles = acts_grid([
+            act("⌖", "地图底图",
+                "已设置 · 显示地图" if _map_on() else "未设置 · 仅显示轨迹",
+                href="/app/amap"),
+            act("⚙", "运动设置", "心率区间与骑行 FTP", href="/app/sports"),
+            act("◍", "模型设置", "教练用的模型与 Key", href="/app/ai/settings"),
+            act("▤", "训练计划", "本周课表与草稿", href="/app/plan"),
+            act("◎", "我的小组", "榜单、赛事、动态", href="/w"),
+            act("▢", "隐私说明", "数据存在哪、怎么删", href="/app/privacy"),
+        ])
+        data_tiles = ""
+    else:
+        tool_tiles = acts_grid([
+            act("⇪", "导出今日看板", "生成长图", action="export"),
+            act("✂", "回放素材", f"{_clip_count()} 项照片和视频", action="clips"),
+            act("⌖", "地图底图",
+                "已设置 · 显示地图" if _map_on() else "未设置 · 仅显示轨迹",
+                action="amap"),
+            act("⚙", "运动设置", "心率区间与骑行 FTP", href="/sports"),
+            act("⇧", "导入到高驰", "预览训练课表", href="/training"),
+            act("▦", "日历提醒", "同步到系统日历", action="calendarSync"),
+            # 跑完提醒：点一下发一条测试通知，顺便告诉你通知到底开没开
+            act("◔", "跑完提醒", _n_tile, action="notifyTest"),
+            # 诊断日志从「关于」折叠里提上来：崩溃时能一键复制才有用，
+            # 藏在折叠里等于没有（用户复述不清时，这个按钮是唯一的证据来源）。
+            act("!", "诊断日志", "复制日志排查问题", action="diag"),
+        ])
+        # 数据与备份：导出/导入是「换手机保命」的两个动作，放同一排最显眼
+        data_tiles = acts_grid([
+            act("⇩", "导出数据", "打包历史与设置", action="dbExport"),
+            act("⇧", "导入数据", "先备份再覆盖", action="dbImport"),
+            act("◫", "导出文件", "查看图片和视频", href="/files"),
+            act("⭡", "检查更新", f"当前 v{VER}", action="update"),
+        ])
     # 诊断日志单独一行、样式压低：它只在出问题时才需要，不该抢网格的位置，
     # 但也不能藏进二级菜单——崩溃时用户复述不清，能一键复制才有用。
 
+    # 关于那段话两边不一样：App 是「数据只存本机」，网页是「存在你这台服务器」。
+    # 写反了就是在隐私说明里说假话，这条必须跟着平台走。
+    _about_txt = (
+        '数据保存在你使用的这台服务器上，可随时删除数据源或整份数据；'
+        '网页版自动同步、手机不进后台也能看到最新训练。'
+        '<a class="link-act" href="/app/privacy"> 隐私说明 →</a>'
+        if web else
+        '数据只存本机 App 私有目录，看板 / 图片 / 回放全本地生成；'
+        '无 CDN、远程字体与统计，卸载即清空。'
+        '<a class="link-act" href="/privacy"> 隐私说明 →</a>')
     about_inner = ('<div class="rc-about"><div class="rc-about-h">' +
              BR.badge_html(30) +
              f'<div><div class="lab">RunnerCoach · v{esc(VER)}</div>' +
              '<div class="note" style="margin-top:2px">跑步与骑行训练助手</div>'
              '</div></div>'
              '<div class="note" style="margin-top:8px;font-size:12px;line-height:1.65">'
-             '数据只存本机 App 私有目录，看板 / 图片 / 回放全本地生成；'
-             '无 CDN、远程字体与统计，卸载即清空。'
-             '<a class="link-act" href="/privacy"> 隐私说明 →</a>'
-             '</div></div>')
+             + _about_txt + '</div></div>')
 
     # 三个数字没必要各发一张卡：它们是一句话的三个分句。
     # 原来 3 张 stat 卡约 110px，换一行 30px，且一眼能连起来读。
@@ -3011,6 +3054,33 @@ def me_page() -> str:
     about = ('<details class="fold"><summary>关于 · v' + esc(VER) +
              '<span class="fx">›</span></summary>' + about_inner + '</details>')
 
+    if web:
+        # 网页版独有的两块：
+        # - 数据源下面那排按钮：立即同步（POST /app/sync）+ 管理数据源。App 里
+        #   没有「手动同步」这个概念（它自己会在后台拉），所以只有 web 有。
+        # - 「跑完提醒」：`webpush-slot` 由 webapp 换成真实卡片（要挂一段 JS），
+        #   复用同一份页面又不用把网页脚本塞进 ui。
+        _sync_row = ('<div class="pager">'
+                     '<form method="post" action="/app/sync" style="display:inline">'
+                     '<button class="btn primary" type="submit">立即同步</button></form>'
+                     ' <a class="btn" href="/app/connect">管理数据源</a></div>')
+        _members = ('<p class="note" style="margin:0">网页端的小组是只读页：名次、榜、'
+                    '六件衫、足迹、赛事、动态。建赛事、审核、开关共享仍在 App。'
+                    '</p><div class="pager"><a class="btn" href="/w">打开小组页</a></div>')
+        _logout = ('<form method="post" action="/app/logout" style="display:inline">'
+                   '<button class="btn" type="submit">退出登录</button></form>')
+        body = ('<div class="me">' +
+                sec("账号与数据", sources) +
+                _sync_row +
+                sec("常用", tool_tiles) +
+                sec("跑完提醒", '<div class="card"><div id="webpush-slot"></div></div>') +
+                sec("训练数据", stat_line) +
+                sec("小组", '<div class="card">' + _members + '</div>') +
+                sec("关于", about) +
+                '<div class="pager">' + _logout + '</div>' +
+                '</div>')
+        return page("ME · 我的", "我的", "账号、数据源与隐私", body,
+                    chip("网页版"), foot="训练数据保存在你使用的服务器上；可随时删除。")
     body = ('<div class="me">' +
             sec("账号与数据", sources) +
             sec("常用", tool_tiles) +
