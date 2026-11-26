@@ -3695,6 +3695,16 @@ def run() -> int:
     assert '"/usersummary-service/usersummary/daily", {"calendarDate": date}' in _ga3, \
         "日汇总没有用 calendarDate 的 personal 路径"
     assert "merge=self.partial" in _st_src, "写库没按通道能力选 merge"
+    # 增量不能把 30 天全重拉：一次就是六十多个请求，用户只觉得「更新变慢」。
+    assert "INCREMENTAL_DAYS" in _st_src and "todo = todo[-INCREMENTAL_DAYS:]" in _st_src, \
+        "增量同步没有回看上限，一次打开可能重拉几十天"
+    # 一条数据都没有的老日期要算「已结算」，否则每次打开都重拉一遍空响应
+    assert "return date < (dt.date.today() - dt.timedelta(days=7)).isoformat()" in _st_src, \
+        "空白老日期被永远当成「没同步过」，每次打开都白拉"
+    # 补数（用会话）必须节流，否则每次同步都走一遍会话续期
+    _aa_perf = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert 'store.get_meta("gapfill_at")' in _aa_perf, \
+        "补数没有节流，会话已失效时会一直重试"
     # API 通道缺的关键格要能用会话补（只补最近几天、只补缺的）
     _aa_gap = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     assert "def _fill_gaps(" in _aa_gap and "_fill_gaps()" in _aa_gap, \

@@ -528,24 +528,23 @@ class ApiClient(GarminCNClient):
     #   日汇总 /usersummary-service/usersummary/daily?calendarDate=
     #   电量  /wellness-service/wellness/bodyBattery/reports/daily?startDate=&endDate=
     def daily_summary(self, date: str):
+        # **不要**在这里引用 self.display_name：列表字面量是先把参数算完再交给
+        # `_first` 的，写成 f-string 就等于每拉一天都先查一次资料（socialProfile
+        # 404 + settings），白花两个请求。personal 域的日汇总本来就不需要昵称。
         return self._first([
             ("/usersummary-service/usersummary/daily", {"calendarDate": date}),
-            (f"/usersummary-service/usersummary/daily/{self.display_name}",
-             {"calendarDate": date}),
         ])
 
     def sleep(self, date: str):
-        return self._first([
-            (P_SLEEP, {"date": date}),
-            ("/wellness-service/wellness/dailySleepData", {"date": date}),
-        ])
+        # 只留官方路径：网页端那条在 personal 域上必然 404，留着就是每天多打
+        # 一次必定失败的请求（慢，还会在体检里写成「空」）。
+        return self._first([(P_SLEEP, {"date": date})])
 
     def body_battery_day(self, date: str, *, timeout: int = 30,
                          retries: int = 3):
         return self._first([
             ("/wellness-service/wellness/bodyBattery/reports/daily",
              {"startDate": date, "endDate": date}),
-            (f"/wellness-service/wellness/daily/bodyBattery/{date}", None),
         ], timeout=timeout, retries=retries)
 
     def daily_heart_rate(self, date: str):
@@ -565,7 +564,7 @@ def usable() -> bool:
     return not st.get("expired")
 
 
-def _log_coverage(store, res: dict) -> None:
+def _log_coverage(store, res: dict, seconds: float = 0.0) -> None:
     """把「这一轮到底拿到了哪几样」写进诊断日志。
 
     以前拿不到睡眠/HRV 时库里就是 NULL，和「从来没同步过」长得一模一样，
@@ -590,7 +589,8 @@ def _log_coverage(store, res: dict) -> None:
         parts.append(f"{d} 睡眠{mk(row, 'sleep_total_min')}"
                      f"/HRV{mk(row, 'hrv_night')}/静息{mk(row, 'resting_hr')}")
     errs = [str(x) for x in (res.get("errors") or [])][:3]
-    diag.log("sync.api", "；".join(parts)
+    cost = f"；{seconds:.1f}s / {res.get('requests') or 0} 次请求" if seconds else ""
+    diag.log("sync.api", "；".join(parts) + cost
              + (f"；错误 {' | '.join(errs)}" if errs else "；无错误"))
 
 
@@ -606,12 +606,13 @@ def sync(days: int = 30, end: str | None = None, force: bool = False,
     from .sync import SyncService
 
     store = Store(A.DB)
+    t0 = time.time()
     try:
         svc = SyncService(ApiClient(), store)
         res = svc.sync(days=days, end=end, extras=False, progress=progress,
                        force=force, activity_pages=activity_pages, bulk=bulk)
         try:
-            _log_coverage(store, res)
+            _log_coverage(store, res, time.time() - t0)
         except Exception:      # noqa: BLE001 - 记不上不影响同步结果
             pass
     finally:

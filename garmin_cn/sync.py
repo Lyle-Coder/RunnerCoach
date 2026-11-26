@@ -130,6 +130,11 @@ def parse_bb(payload: Any, tz_hours: int = 8) -> dict:
 # 留 30 天余量。
 LIGHT_AFTER_DAYS = 120
 
+# 增量同步最多回看几天。今天的看板/结论只用最近几周，更早的日期数据不会再变，
+# 缺了也不影响判断；每次打开都为了补几个空洞把 30 天重拉一遍，代价是几十个
+# 请求、好几秒钟——用户只会觉得「更新变慢了」。补历史走补历史那条路。
+INCREMENTAL_DAYS = 10
+
 # 远期课表多久全量补一次。日常只拉近 3 个月的日历（3 次请求），
 # 这个周期负责把 140 天之外的远期课补回来，别天天为它们多等 4 次往返。
 PLAN_FULL_EVERY_DAYS = 7
@@ -327,6 +332,11 @@ class SyncService:
             todo = list(dates)
         else:
             todo = [d for d in dates if d >= today or not self._settled(d)]
+            # 增量只看最近 10 天：更早的空洞（那天没戴表、当时没拉到）每次
+            # 打开都重拉一遍，`sync(30)` 就是 30 天 ×（日汇总+睡眠）六十多个
+            # 请求，用户只感觉到「更新变慢了」。真补老数据走补历史 / 补最近 7 天。
+            if len(todo) > INCREMENTAL_DAYS:
+                todo = todo[-INCREMENTAL_DAYS:]
         skipped = len(dates) - len(todo)
 
         # HRV 有区间接口：30 段逐日拉 = 30 次请求，一次区间 = 1 次。
@@ -386,8 +396,12 @@ class SyncService:
         synced = (row.get("synced_at") or "")[:10]
         if not synced or synced <= date:      # 当天同步的不算数：数据还没长齐
             return False
-        return any(row.get(k) is not None
-                   for k in ("steps", "sleep_total_min", "resting_hr"))
+        if any(row.get(k) is not None
+               for k in ("steps", "sleep_total_min", "resting_hr")):
+            return True
+        # 一条数据都没有：多半那天没戴表。7 天内再试（数据可能晚到），更早的
+        # 就是没有——以前它被当成「没同步过」，每次打开都重拉一遍，白花请求。
+        return date < (dt.date.today() - dt.timedelta(days=7)).isoformat()
 
     def _hrv_range(self, start: str, end: str) -> dict[str, dict]:
         """一次请求取整段 HRV，返回 {日期: 当日 HRV 对象}。

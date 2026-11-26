@@ -1683,6 +1683,21 @@ def _fill_gaps(days: int = 7) -> int:
                 missing.append(d)
         if not missing:
             return 0
+        # 补一次就够，但**失败也会留下空洞**（会话过期、那天真没有）。不节流的话
+        # 每次同步都会走一遍会话：创建客户端、可能还要续期，几秒起步，而且永远
+        # 补不上——用户的感觉就是「更新越来越慢」。6 小时内只试一次。
+        now = dt.datetime.now()
+        try:
+            last = dt.datetime.strptime(
+                str(store.get_meta("gapfill_at") or ""), "%Y-%m-%d %H:%M:%S")
+            if (now - last).total_seconds() < 6 * 3600:
+                return 0
+        except ValueError:
+            pass
+        try:
+            store.set_meta("gapfill_at", now.strftime("%Y-%m-%d %H:%M:%S"))
+        except Exception:      # noqa: BLE001 - 记不上就退化成不节流，不影响正确性
+            pass
         client = _client(None, None, min_interval=FAST_MIN_INTERVAL)
         svc = SyncService(client, store)
         ok = 0
