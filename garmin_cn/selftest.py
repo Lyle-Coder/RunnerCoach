@@ -9097,6 +9097,12 @@ def run() -> int:
         "出图前没恢复描边，存下来的图和手机版不一致"
     assert "share.MAX_BYTES" in _wa or "SHARE_MAX" in _wa, \
         "分享上传没有按服务端 2 MB 上限先缩档，大图会直接失败"
+    # 出图必须走 foreignObject（浏览器自己画）：普通模式会把 1px 描边按圆角
+    # 半径画成 18px 粗环，每块卡片外面套一圈框，和手机版不是一张图。
+    assert "foreignObjectRendering" in _wa, \
+        "网页版出图退回普通光栅化了，卡片描边会变成一圈粗框"
+    assert "h2c-nobd" in _wa, \
+        "foreignObject 失败时的兜底没隐掉描边，还是会出粗框"
 
     # tools/gate.py 是「按改动挑检查」的总入口。它靠一张映射表决定跑谁，
     # 表里少一行＝那个测试从这天起再也没人跑（静默失效，最坏的一种）。

@@ -1787,16 +1787,52 @@ html,body{margin:0;background:#0F1319}
     var rect = doc.body.getBoundingClientRect();
     var cw = Math.max(1080, Math.round(rect.width));
     var ch = Math.max(600, Math.ceil(rect.height) + 2);
-    win.html2canvas(doc.body, {
+    var base = {
       backgroundColor: '#0F1319', scale: Math.max(0.3, scale),
       width: cw, height: ch,
       // 克隆视口比画布大一圈：小了会出现滚动条，那 15px 是从正文里挤出来的，
       // 标题会被挤到换行——图看着和页面上不一样就是这么来的。
       windowWidth: cw + 24, windowHeight: ch + 24,
       scrollX: 0, scrollY: 0, useCORS: true, logging: false
-    }).then(function(canvas){
-      canvas.toBlob(function(blob){ cb(blob); }, 'image/png');
-    }).catch(function(e){ fail(e && e.message); });
+    };
+    // html2canvas 1.4.1 在「border-radius + 1px 描边」上有个坑：它按**圆角
+    // 半径**当描边厚度画，18px 圆角就变成 18px 粗环——每块卡片都像套了个框，
+    // 和手机上（WebView 直接 draw，只有一根发丝线）完全不是一张图。
+    // foreignObject 模式把渲染交还给浏览器，像素级一致；但 iOS 上它偶尔不出图
+    // （不报错、promise 也不落），所以带超时 + 空图检测，失败退回普通模式，
+    // 并且**先把描边隐掉**——宁可少一根发丝线，也不要那一圈粗框。
+    function fallback(){
+      var hide = doc.createElement('style');
+      hide.id = 'h2c-nobd';
+      hide.textContent = '.hero,.card{border-color:transparent!important}';
+      doc.head.appendChild(hide);
+      win.html2canvas(doc.body, base).then(function(canvas){
+        try { doc.head.removeChild(hide); } catch (e) {}
+        canvas.toBlob(function(blob){ cb(blob); }, 'image/png');
+      }).catch(function(e){ fail(e && e.message); });
+    }
+    var settled = false;
+    var timer = setTimeout(function(){
+      if (settled) return;
+      settled = true;
+      fallback();
+    }, 12000);
+    var opt = Object.assign({}, base, {foreignObjectRendering: true});
+    win.html2canvas(doc.body, opt).then(function(canvas){
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      canvas.toBlob(function(blob){
+        // 空图（foreignObject 在 iOS 上失败时就是这样）就别传了，走兜底
+        if (!blob || blob.size < 40000) return fallback();
+        cb(blob);
+      }, 'image/png');
+    }).catch(function(){
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fallback();
+    });
   }
   function shoot(mode){
     var doc = f.contentDocument;
