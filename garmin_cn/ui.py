@@ -1037,8 +1037,6 @@ AI_FIX = """
 .card{border-radius:18px;border-color:var(--line-brand);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.035),
     0 14px 34px -22px rgba(0,0,0,.9)}
-/* tabs 槽底比页面再深一点，选中项才浮得起来 */
-.tabs{background:var(--surface-2);border:1px solid var(--line-brand)}
 """ + BR.BRAND_CSS + """
 /* AI 页自带 CSS，用 h1 的角标伪元素补上同一枚品牌图标，不改它的 DOM。 */
 .top>div:first-child h1{display:flex;align-items:center;gap:9px}

@@ -53,6 +53,8 @@ body{margin:0;color:var(--ink);background:
   color:var(--ink-2);cursor:pointer}
 
 /* ---- 段控：44 高，选中用 surface-3 + 品牌描边 ---- */
+/* 五格分开，不套外框：外框的顶边会和选中项那道 1px 描边叠在一起，
+   看起来像「顶部框线画歪了」（2026-11-26 用户截图指出）。体态页也是这套。 */
 .tabs{display:flex;gap:4px;margin-bottom:20px}
 .tabs button{flex:1;height:44px;border:1px solid transparent;border-radius:var(--r-1);
   background:var(--surface-2);color:var(--ink-3);font:inherit;font-size:14px;
@@ -461,9 +463,15 @@ function setHead(kick, h1, chips) {
   (chips || []).forEach(t => {
     if (t) box.appendChild(el('span', 'chip', esc(t)));
   });
-  // 模型那颗胶囊放最后：它回答的是「谁在给建议」，不是「今天怎么样」。
+  // 模型那颗胶囊：页头没有事实胶囊时才露出来（对话页），
+  // 今日/体重已经有恢复度、结论、变化量，再多一颗就把两行撑满了；
+  // 而且模型名在建议卡右上角本来就有。
   const sub = $('#sub');
-  if (sub && sub.parentNode === box) box.appendChild(sub);
+  if (sub) {
+    const has = (chips || []).filter(Boolean).length > 0;
+    sub.style.display = has ? 'none' : '';
+    if (!has && sub.parentNode !== box) box.appendChild(sub);
+  }
 }
 
 async function loadStatus() {
@@ -887,6 +895,7 @@ function chatToBottom() {
 }
 
 async function viewChat() {
+  setHead('教练 · 对话', '问教练', []);
   STATE.chatLoaded = 0;          // 每次进页面都从最新一批重新拉，避免越翻越乱
   await loadChatHistory(false);
   renderChat();
