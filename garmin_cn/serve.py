@@ -470,6 +470,10 @@ class _Handler(SimpleHTTPRequestHandler):
         if u.path in ("/event-doc", "/event-doc.html"):
             from . import eventui
             return self._html(eventui.render_doc_page(parse_qs(u.query)))
+        if u.path in ("/garmin-api", "/garmin-api.html"):
+            from . import garminapiui
+
+            return self._html(garminapiui.render(parse_qs(u.query)))
         if u.path in ("/posture", "/posture.html"):
             # 和 AI 页面同一条闸门：它会把照片发给模型服务商，只许本机打开
             if not self._is_loopback():
@@ -1404,6 +1408,8 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         u = urlparse(self.path)
+        if u.path in ("/garmin-api", "/garmin-api.html"):
+            return self._garmin_api_post()
         if u.path.startswith("/api/v1/"):
             token = getattr(self.server, "token", "")
             if token and not self._gate(u, token):
@@ -2388,6 +2394,61 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": False,
                                "error": f"{type(e).__name__}: {e}"}, 503)
         return self._json({"ok": False, "error": "not_found"}, 404)
+
+    def _garmin_api_post(self) -> None:
+        """保存 / 测试 / 清除佳明个人 API Key。
+
+        表单提交（不是 JSON）：这一页不需要 JS，普通 form + 303 回来就够，
+        省掉「WebView 里 fetch 失败就白屏」这类问题。
+        """
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机配置"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 8192:
+                raise ValueError("参数过大或为空")
+            form = parse_qs(self.rfile.read(n).decode("utf-8"))
+        except (ValueError, OSError) as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
+
+        from . import garmin_api as GA
+
+        act = (form.get("action") or ["save"])[0]
+        if act == "clear":
+            GA.clear()
+            return self._see_other("/garmin-api?r=saved")
+        key = (form.get("key") or [""])[0].strip()
+        if key:
+            r = GA.save_key(key)
+            if not r.get("ok"):
+                return self._see_other(
+                    "/garmin-api?r=fail&msg=" + quote(str(r.get("error") or "")))
+        elif act == "test":
+            return self._see_other(
+                "/garmin-api?r=fail&msg=" + quote("先把 Key 粘进来"))
+        if act != "test":
+            return self._see_other("/garmin-api?r=saved")
+
+        p = GA.probe()
+        if p.get("ok"):
+            la = p.get("last_activity") or {}
+            msg = str(p.get("name") or "已连接")
+            if la:
+                msg += " · 最近一次：" + str(la.get("name") or "活动")
+                if la.get("date"):
+                    msg += "（" + str(la["date"]) + "）"
+            else:
+                msg += " · 还没有活动记录"
+            return self._see_other("/garmin-api?r=ok&msg=" + quote(msg))
+        return self._see_other(
+            "/garmin-api?r=fail&msg=" + quote(str(p.get("error") or "未知错误")))
+
+    def _see_other(self, location: str) -> None:
+        self.send_response(303)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.close_connection = True
 
     def _native_post(self, u) -> None:
         """写操作：`POST /api/v1/sync`（笔记 / 计划覆盖）、`POST /api/v1/plan/check`、

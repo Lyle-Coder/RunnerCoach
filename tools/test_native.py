@@ -94,6 +94,12 @@ def main() -> int:
     st, _, txt, _ = req("GET", "/me")
     check("/me 直接出旧页（不再 303 到新版）",
           st == 200 and "数据与设置" in txt, str(st))
+    st, _, txt, _ = req("GET", "/garmin-api")
+    check("佳明官方 API 配置页能打开",
+          st == 200 and "个人 API" in txt and "login:garmin" in txt, str(st))
+    st, _, txt, _ = req("GET", "/me")
+    check("「我的」里佳明那行指向配置页",
+          'href="/garmin-api"' in txt, str(st))
     st, _, txt, _ = req("GET", "/posture")
     check("/posture 是服务端渲染那一页",
           st == 200 and "体态评估" in txt, str(st))

@@ -1,0 +1,274 @@
+# -*- coding: utf-8 -*-
+"""佳明**官方**个人 API：一个长期 key 换 24 小时 Bearer token，只读拉数据。
+
+和 `auth.py` 那条路的区别（也是这个模块存在的理由）
+--------------------------------------------------
+`auth.py` 走的是**网页会话**：浏览器登录拿 `JWT_WEB`，两小时过期，续期要过
+Cloudflare 的门户，所以必须周期性让人重新登录。这条是佳明 2026-10 重新开放
+的 Personal API：几十天到一年的 key，自己换 24 小时 token，不需要密码、
+不需要人机验证、也不违反条款。代价是**只读**，而且没有 Training/Courses
+（写训练计划到手表仍然只能走网页那条路）。
+
+一份 key 只属于一个人，且佳明只在生成时显示一次——所以这里只做「粘贴保存」，
+不做「帮你从官网拉」：读那个页面本身又需要登录会话，等于绕回原来的问题。
+"""
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from . import secretstore
+
+# 国区与国际区各一套（域名不同，路径一样）。用哪套由 key 所在区域决定，
+# 这里先按国区；国际区留常量，接的时候改一处就够。
+TOKEN_URL_CN = ("https://personal.connectapi.garmin.cn"
+                "/personalapitoken-service/personal-api/personal-api-key/token")
+TOKEN_URL_INTL = ("https://personal.connectapi.garmin.com"
+                  "/personalapitoken-service/personal-api/personal-api-key/token")
+DATA_CN = "https://connectapi.garmin.cn"
+DATA_INTL = "https://connectapi.garmin.com"
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+
+# 数据接口（官方 Python 客户端里逐个列出来的那几个，路径一致）
+P_PROFILE = "/userprofile-service/userprofile/settings"
+P_ACTIVITIES = "/activitylist-service/activities/search/activities"
+P_DAILY = "/usersummary-service/v2/dailysummaries"
+P_SLEEP = "/sleep-service/sleep/dailySleep"
+P_HRV = "/hrv-service/hrv/{date}"
+P_STEPS = "/usersummary-service/stats/steps/daily/{a}/{b}"
+P_WEIGHT = "/weight-service/weight/range/{a}/{b}?includeAll=true"
+
+TIMEOUT = 15
+
+
+class ApiError(RuntimeError):
+    def __init__(self, msg: str, status: int = 0):
+        super().__init__(msg)
+        self.status = status
+
+
+def _home() -> Path:
+    from . import appapi as A
+
+    return A.HOME
+
+
+def key_path() -> Path:
+    return _home() / "data" / "garmin_api.json"
+
+
+# ---------------------------------------------------------------- 存取
+def _load() -> dict:
+    p = key_path()
+    if not p.exists():
+        return {}
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if isinstance(d.get("enc"), str):
+        try:
+            d = json.loads(secretstore.unprotect(d["enc"]))
+        except Exception:      # noqa: BLE001 - 换机器解不开就当作没有
+            return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _save(d: dict) -> None:
+    p = key_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    raw = json.dumps(d, ensure_ascii=False)
+    out = {"enc": secretstore.protect(raw)} if _can_encrypt() else json.loads(raw)
+    p.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    try:
+        p.chmod(0o600)
+    except OSError:
+        pass
+
+
+def _can_encrypt() -> bool:
+    try:
+        return bool(secretstore.available())
+    except Exception:      # noqa: BLE001
+        return False
+
+
+def state() -> dict:
+    """只读状态：有没有 key、尾巴四位、什么时候存的、token 还活着多久。"""
+    d = _load()
+    key = str(d.get("key") or "")
+    tok = str(d.get("token") or "")
+    exp = float(d.get("exp") or 0)
+    return {
+        "ok": True,
+        "has_key": bool(key),
+        "tail": key[-4:] if key else "",
+        "saved_at": str(d.get("saved_at") or ""),
+        "region": str(d.get("region") or "cn"),
+        "token_alive": bool(tok and exp > time.time()),
+        "token_exp": (dt.datetime.fromtimestamp(exp).strftime("%m-%d %H:%M")
+                      if exp else ""),
+    }
+
+
+def save_key(key: str, region: str = "cn") -> dict:
+    key = (key or "").strip()
+    if len(key) < 20 or " " in key or "\n" in key:
+        return {"ok": False, "error": "看起来不是 API Key（长度或格式不对）"}
+    d = _load()
+    if d.get("key") != key:
+        d["token"] = ""          # 换 key 就把旧 token 作废
+        d["exp"] = 0
+    d["key"] = key
+    d["region"] = region if region in ("cn", "intl") else "cn"
+    d["saved_at"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    _save(d)
+    return {"ok": True, **state()}
+
+
+def clear() -> dict:
+    try:
+        key_path().unlink()
+    except OSError:
+        pass
+    return {"ok": True, **state()}
+
+
+# ---------------------------------------------------------------- 网络
+def _opener():
+    # 明确不走环境代理：手机上本来没有代理，桌面端有 http_proxy 时
+    # urllib 会默认套上去，表现为「接口莫名其妙 502」。
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=_ctx()),
+    )
+
+
+def _ctx():
+    import ssl
+
+    try:
+        return ssl.create_default_context()
+    except Exception:      # noqa: BLE001
+        return ssl._create_unverified_context()      # noqa: SLF001
+
+
+def _req(url: str, headers: dict, method: str = "GET", body: bytes | None = None):
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with _opener().open(req, timeout=TIMEOUT) as r:
+            return r.status, r.read().decode("utf-8", "replace"), dict(r.headers)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace"), dict(e.headers or {})
+    except Exception as e:      # noqa: BLE001 - 网络错也当一种结果
+        raise ApiError(f"{type(e).__name__}: {e}") from e
+
+
+def _jwt_exp(tok: str) -> float:
+    try:
+        p = tok.split(".")[1]
+        p += "=" * (-len(p) % 4)
+        d = json.loads(base64.urlsafe_b64decode(p))
+        return float(d.get("exp") or 0)
+    except Exception:      # noqa: BLE001
+        return 0.0
+
+
+def token(force: bool = False) -> str:
+    """用 key 换 24 小时 Bearer token。缓存到「过期前 10 分钟」。"""
+    d = _load()
+    key = str(d.get("key") or "")
+    if not key:
+        raise ApiError("还没有保存 API Key")
+    now = time.time()
+    if not force and d.get("token") and float(d.get("exp") or 0) - 600 > now:
+        return str(d["token"])
+
+    url = TOKEN_URL_INTL if d.get("region") == "intl" else TOKEN_URL_CN
+    status, text, _ = _req(url, {"Authorization": f"ApiKey {key}",
+                                 "User-Agent": UA,
+                                 "Accept": "text/plain"}, method="POST")
+    tok = (text or "").strip().strip('"')
+    if status != 200:
+        # 401 = key 错 / 过期 / 被删；别的状态按网络或服务端问题报，别混为一谈
+        why = ("密钥无效或已过期" if status == 401 else f"HTTP {status}")
+        raise ApiError(f"{why}（{text.strip()[:120] or '无响应体'}）", status)
+    if tok.count(".") != 2:
+        # 官方客户端的实现里这个响应就是 JWT 文本，不是 JSON
+        try:
+            j = json.loads(text)
+            tok = str(j.get("access_token") or j.get("token") or "")
+        except ValueError:
+            tok = ""
+        if not tok:
+            raise ApiError("令牌端点没有返回 JWT")
+    exp = _jwt_exp(tok) or (now + 24 * 3600)
+    d.update(token=tok, exp=exp, token_at=int(now))
+    _save(d)
+    return tok
+
+
+def get(path: str, params: dict | None = None, force: bool = False) -> dict:
+    """带 Bearer 的 GET，返回解析后的 JSON（失败抛 ApiError）。"""
+    d = _load()
+    base = DATA_INTL if d.get("region") == "intl" else DATA_CN
+    url = base + path
+    if params:
+        url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
+    try:
+        tok = token(force=force)
+    except ApiError:
+        raise
+    status, text, _ = _req(url, {"Authorization": f"Bearer {tok}",
+                                 "User-Agent": UA,
+                                 "Accept": "application/json"})
+    if status == 401:
+        # token 可能被提前吊销：换一张再试一次，别急着报「密钥过期」
+        tok = token(force=True)
+        status, text, _ = _req(url, {"Authorization": f"Bearer {tok}",
+                                     "User-Agent": UA,
+                                     "Accept": "application/json"})
+    if status != 200:
+        raise ApiError(f"HTTP {status}：{text.strip()[:140]}", status)
+    try:
+        return json.loads(text) if text.strip() else {}
+    except ValueError as e:
+        raise ApiError(f"返回不是 JSON：{text[:80]}") from e
+
+
+def probe() -> dict:
+    """连通性自检：换 token → 读一次资料 → 读一条最近活动。
+
+    只回「能不能用、是谁的号、最近有没有数据」，不落任何业务表。接数据是
+    下一步，得先看见真实 JSON 再定映射，别拿猜的字段写进库里。
+    """
+    try:
+        prof = get(P_PROFILE)
+    except ApiError as e:
+        return {"ok": False, "status": e.status, "error": str(e)}
+    name = " ".join(x for x in (prof.get("displayName"), prof.get("fullName")) if x)
+    out = {"ok": True, "name": name or "（没读到昵称）",
+           "id": prof.get("profileId") or prof.get("id") or "",
+           "unit": (prof.get("userData") or {}).get("measurementSystem") or ""}
+    try:
+        acts = get(P_ACTIVITIES, {"start": 0, "limit": 1})
+        if isinstance(acts, list) and acts:
+            a = acts[0]
+            out["last_activity"] = {
+                "name": str(a.get("activityName") or "")[:40],
+                "date": str(a.get("startTimeLocal") or "")[:10],
+                "type": (a.get("activityType") or {}).get("typeKey") or "",
+            }
+        else:
+            out["last_activity"] = None
+    except ApiError as e:
+        out["activities_error"] = str(e)[:120]
+    return out

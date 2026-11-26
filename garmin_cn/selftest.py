@@ -491,7 +491,11 @@ def run() -> int:
     # 首页不再重复「数据覆盖」：「我的 → 本地数据」已经有同样三个数
     assert "数据覆盖" not in home, "首页的覆盖区块和「我的」页重复了"
     me = U.me_page()
-    assert "page-head" in me and 'data-act="login:garmin"' in me
+    assert "page-head" in me and 'href="/garmin-api"' in me
+    # 佳明登录没失联：入口搬到了「佳明」设置页（官方 API / 浏览器登录二选一）
+    from . import garminapiui as _gau
+    assert 'data-act="login:garmin"' in _gau.render({}), \
+        "佳明设置页没有浏览器登录入口，写课表那条路会失联"
     assert 'data-act="export"' in me, "一图流入口没迁到「我的」页，功能会失联"
     assert 'data-act="login:coros"' in me, "数据源行要直达对应登录"
     # settings 是 AI 设置，只许在教练页齿轮里

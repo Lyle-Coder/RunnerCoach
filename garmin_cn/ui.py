@@ -2746,12 +2746,20 @@ def me_page() -> str:
     _acc_desc = ((_acc.get("label") or "已登录") if _acc.get("logged_in")
                  else "未登录 · 去登录")
 
-    sources = (row("G", "佳明 Garmin",
-                   f"{g} · {esc(_mask_email(st.get('email')) or '未设置账号')}"
-                   + (" · 可查看或更换账号" if g == "已保存登录" else ""),
-                   act="login:garmin") +
-               row("C", "高驰 COROS", c_sub,
-                   act="login:coros", tone="b") +
+    # 佳明这一行进的是「怎么接佳明」的设置页：官方 API（长期、只读、不用密码）
+    # 和浏览器登录（旧路、两小时过期）都在那一页里选。以前这里直接拉起登录，
+    # 于是每次会话过期都得再点一次——现在默认走 API。
+    try:
+        from . import garmin_api as GAPI
+
+        _ga = GAPI.state()
+    except Exception:      # noqa: BLE001
+        _ga = {}
+    _g_desc = (f"官方 API 已配置（••••{_ga.get('tail')}）"
+               if _ga.get("has_key") else f"{g} · {esc(_mask_email(st.get('email')) or '未设置账号')}")
+
+    sources = (row("G", "佳明 Garmin", _g_desc, href="/garmin-api") +
+               row("C", "高驰 COROS", c_sub, act="login:coros", tone="b") +
                row("K", "Keep", k_sub, act="login:keep", tone="b") +
                # 三个体重行并成一行：小米/华为的登录放进来源选择器的「登录账号」，
                # 少两行，语义反而更清楚（都在说「体重数据从哪来」）。
