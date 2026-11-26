@@ -2535,6 +2535,10 @@ class _Handler(SimpleHTTPRequestHandler):
                 act = path.rsplit("/", 1)[-1]
                 if act == "meal":
                     out = N.ai_meal_add(body)
+                elif act == "quick":
+                    # 快捷食物的增删：热量由模型估（`nutrition.quick_estimate`），
+                    # 页面只传名字。会联网，所以和 AI 用同一道「只许本机」的闸。
+                    out = N.ai_quick_edit(body)
                 elif act == "chat":
                     out = N.ai_chat(str(body.get("text") or ""))
                 elif act == "chat_clear":

@@ -103,7 +103,7 @@ body{margin:0;color:var(--ink);background:
 .btn:active{opacity:.82}
 .btn.primary{background:var(--brand);border-color:transparent;color:#04121F;
   font-weight:600}
-.btn.sm{padding:7px 12px;font-size:12px;min-height:36px}
+.btn.sm{padding:7px 12px;font-size:12px;min-height:44px}
 .btn.wide{display:block;width:100%;text-align:center;margin-top:14px}
 .btn:disabled{opacity:.5}
 
@@ -159,7 +159,8 @@ svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
 .quick{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px;justify-content:center}
 .quick button{border:1px solid var(--line);background:var(--surface-2);
   border-radius:var(--r-pill);padding:7px 12px;font-size:12px;color:var(--ink-2);
-  font-family:inherit;cursor:pointer}
+  font-family:inherit;cursor:pointer;min-height:40px;display:inline-flex;
+  align-items:center}
 .composer{position:sticky;bottom:0;background:linear-gradient(180deg,rgba(7,11,18,0) 0%,var(--bg) 30%);
   padding:10px 0 calc(10px + env(safe-area-inset-bottom))}
 .composer .row{display:flex;gap:8px;align-items:flex-end;background:var(--surface);
@@ -216,10 +217,24 @@ details.adv[open] summary{margin-bottom:8px}
 .card .quick{justify-content:flex-start;margin-top:2px}
 .quick button i{font-style:normal;font-size:11px;color:var(--ink-3);margin-left:6px;
   font-variant-numeric:tabular-nums}
-.madd{display:grid;grid-template-columns:minmax(0,1fr) 74px 50px;gap:6px;margin-top:10px}
-.madd input{height:36px;padding:0 10px;border-radius:10px;border:1px solid var(--line);
-  background:var(--surface-2);color:var(--ink);font:inherit;font-size:14px;min-width:0}
-.madd input.num{text-align:right;font-variant-numeric:tabular-nums}
+/* 快捷食物：编辑入口 + 管理面板（2.1.15 去掉「手填名称+热量」那条——
+   用户不知道一份面多少 kcal，填一个数只是假精确）。热量由模型估一次存下来。 */
+.qeditrow{display:flex;justify-content:flex-end;margin:2px 0 0}
+.qedit{border:0;background:none;color:var(--ink-3);font-size:12px;
+  padding:8px 2px;min-height:40px;cursor:pointer}
+.qpanel{margin-top:4px;padding-top:10px;border-top:1px solid var(--line)}
+.qrow{display:flex;align-items:center;gap:10px;min-height:40px}
+.qrow .qn{flex:1 1 auto;min-width:0;font-size:14px;color:var(--ink);
+  overflow-wrap:anywhere}
+.qrow .qk{font-size:12px;color:var(--ink-3);white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.qrow .qx{border:0;background:none;color:var(--ink-3);font-size:16px;line-height:1;
+  width:40px;height:40px;display:inline-flex;align-items:center;
+  justify-content:center;cursor:pointer}
+.qadd{display:flex;gap:8px;margin-top:8px}
+.qadd input{flex:1 1 auto;min-width:0;height:44px;padding:0 12px;border-radius:10px;
+  border:1px solid var(--line);background:var(--surface-2);color:var(--ink);
+  font:inherit;font-size:14px}
 .quick button.on{background:var(--brand-soft);border-color:var(--line-brand);
   color:var(--brand-ink)}
 /* 选中要多清楚？光靠描边不够——一颗 78 kcal 的鸡蛋和小米粥长得差不多。
@@ -511,27 +526,39 @@ function buildMeal(home) {
   let target = {};
   let cur = home.meal || {};
   const picked = new Map();
-  const chips = [];
 
+  /* 快捷食物一行：点一下只是选中（可以连选几颗），按「记下」才落盘——
+     手滑点错一颗不会凭空多出一顿饭。 */
   const quick = el('div', 'quick');
-  (home.quick || []).slice(0, 8).forEach(q => {
-    const b = el('button', null, esc(q.name));
-    b.appendChild(el('i', null, String(q.kcal)));
-    b.onclick = () => {
-      if (picked.has(q.name)) {
-        picked.delete(q.name);
-        b.classList.remove('on');
-      } else {
-        picked.set(q.name, {name: q.name, kcal: Number(q.kcal) || 0,
-                            protein_g: q.protein_g || 0});
-        b.classList.add('on');
-      }
-      syncBar();
-    };
-    chips.push(b);
-    quick.appendChild(b);
-  });
-  if (chips.length) card.appendChild(quick);
+  card.appendChild(quick);
+
+  /* 编辑入口：手填「名称 + 热量」那条去掉了——用户并不知道半碗面多少 kcal，
+     填个数字只是假精确。这里的做法是只写名字，热量由模型按常见份量估一次，
+     存进 data/quick_foods.json，之后每次都是一次点击，不再联网。 */
+  const editRow = el('div', 'qeditrow');
+  const editBtn = el('button', 'qedit', '编辑快捷食物');
+  editRow.appendChild(editBtn);
+  card.appendChild(editRow);
+
+  const panel = el('div', 'qpanel');
+  panel.style.display = 'none';
+  card.appendChild(panel);
+
+  const listBox = el('div');
+  panel.appendChild(listBox);
+  const addRow = el('div', 'qadd');
+  const iname = el('input');
+  iname.placeholder = '加一个常吃的，比如 半碗面'; iname.maxLength = 20;
+  const addBtn = el('button', 'btn primary sm', '加');
+  addRow.appendChild(iname); addRow.appendChild(addBtn);
+  panel.appendChild(addRow);
+  const ptip = el('div', 'note', '热量由模型按常见份量估，加进来就固定；之后一点即记。');
+  panel.appendChild(ptip);
+  const pacts = el('div', 'mfoot');
+  const resetBtn = el('button', 'btn sm', '恢复默认');
+  const doneBtn = el('button', 'btn sm', '完成');
+  pacts.appendChild(resetBtn); pacts.appendChild(doneBtn);
+  panel.appendChild(pacts);
 
   /* 选中后才有确认条：看到「已选 2 项 · 445 kcal」再按「记下」，
      中间多一道，就是防手滑。 */
@@ -545,6 +572,15 @@ function buildMeal(home) {
   bar.appendChild(sum); bar.appendChild(btns);
   card.appendChild(bar);
 
+  const foot = el('div', 'mfoot');
+  const footTxt = el('span', 'dim small', '');
+  const shot = el('button', 'btn sm', '拍照 / 描述');
+  foot.appendChild(footTxt); foot.appendChild(shot);
+  card.appendChild(foot);
+
+  const note = el('div', 'note', '');
+  card.appendChild(note);
+
   function syncBar() {
     const n = picked.size;
     bar.style.display = n ? '' : 'none';
@@ -554,9 +590,111 @@ function buildMeal(home) {
     sum.textContent = '已选 ' + n + ' 项 · ' + Math.round(k) + ' kcal';
   }
 
+  /* 重画那一行按钮。只露前 10 个：再多就成了一堵墙，编辑面板里有全部。
+     新加的排在最前面，所以「加了却看不见」不会发生。 */
+  function drawChips() {
+    // 名单变了就清空选择：免得「选中的那颗刚被删掉」还留在待记录里
+    picked.clear();
+    quick.replaceChildren();
+    const all = home.quick || [];
+    if (!all.length) {
+      quick.appendChild(el('span', 'dim small', '还没有快捷食物。'));
+    }
+    all.slice(0, 10).forEach(q => {
+      const b = el('button', null, esc(q.name));
+      b.appendChild(el('i', null, String(q.kcal)));
+      b.onclick = () => {
+        if (picked.has(q.name)) {
+          picked.delete(q.name);
+          b.classList.remove('on');
+        } else {
+          picked.set(q.name, {name: q.name, kcal: Number(q.kcal) || 0,
+                              protein_g: q.protein_g || 0});
+          b.classList.add('on');
+        }
+        syncBar();
+      };
+      quick.appendChild(b);
+    });
+    syncBar();
+  }
+
+  function drawPanel() {
+    listBox.replaceChildren();
+    const all = home.quick || [];
+    if (!all.length) {
+      listBox.appendChild(el('div', 'note', '列表是空的。上面加一个，或者点「恢复默认」。'));
+      return;
+    }
+    all.forEach(q => {
+      const row = el('div', 'qrow');
+      row.appendChild(el('span', 'qn', esc(q.name)));
+      row.appendChild(el('span', 'qk', (Number(q.kcal) || 0) + ' kcal'));
+      const del = el('button', 'qx', '×');
+      del.setAttribute('aria-label', '删除 ' + q.name);
+      del.onclick = () => quickSend({action: 'remove', name: q.name});
+      row.appendChild(del);
+      listBox.appendChild(row);
+    });
+  }
+
+  function apply(items) {
+    home.quick = items || [];
+    drawChips();
+    drawPanel();
+  }
+
+  /* 增删都走这一个接口：action=add 时模型估热量（几秒），remove 是瞬时。
+     失败把人话放进 tip，不要把「HTTP 500」糊给用户。 */
+  function quickSend(body) {
+    return fetch('/api/v1/ai/quick', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body)
+    }).then(r => r.json()).then(j => {
+      if (!j.ok) { ptip.textContent = j.error || '没成功'; return false; }
+      apply(j.items || []);
+      return true;
+    }).catch(e => {
+      ptip.textContent = '没成功：' + ((e && e.message) || e);
+      return false;
+    });
+  }
+
+  editBtn.onclick = () => {
+    const open = panel.style.display !== 'none';
+    panel.style.display = open ? 'none' : '';
+    editBtn.textContent = open ? '编辑快捷食物' : '收起';
+    if (!open) { drawPanel(); ptip.textContent = '热量由模型按常见份量估，加进来就固定；之后一点即记。'; }
+  };
+  doneBtn.onclick = () => {
+    panel.style.display = 'none';
+    editBtn.textContent = '编辑快捷食物';
+  };
+  resetBtn.onclick = () => {
+    if (!confirm('恢复成内置的八样？你现在这份会被替换。')) return;
+    quickSend({action: 'reset'});
+  };
+
+  function addFlow() {
+    const name = (iname.value || '').trim();
+    if (!name || addBtn.disabled) return;
+    addBtn.disabled = true; addBtn.textContent = '估…';
+    ptip.textContent = '让模型估一下热量…';
+    quickSend({action: 'add', name: name}).then(ok => {
+      addBtn.disabled = false; addBtn.textContent = '加';
+      if (!ok) return;
+      iname.value = '';
+      const a = (home.quick || [])[0] || {};
+      ptip.textContent = '已加：' + (a.name || name) + ' ' + (a.kcal || '') + ' kcal'
+        + '（模型按常见份量估，可删掉重加）';
+    });
+  }
+  addBtn.onclick = addFlow;
+  iname.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addFlow(); } };
+
   cancel.onclick = () => {
     picked.clear();
-    chips.forEach(b => b.classList.remove('on'));
+    quick.querySelectorAll('button').forEach(b => b.classList.remove('on'));
     syncBar();
   };
   go.onclick = () => {
@@ -564,35 +702,10 @@ function buildMeal(home) {
     if (items.length) submit(items);
   };
 
-  const add = el('div', 'madd');
-  const n1 = el('input');
-  n1.placeholder = '吃了什么，比如 半碗面'; n1.maxLength = 30;
-  const n2 = el('input');
-  n2.className = 'num'; n2.inputMode = 'numeric'; n2.placeholder = 'kcal';
-  const ok = el('button', 'btn primary sm', '记');
-  ok.onclick = () => {
-    const name = (n1.value || '').trim();
-    const kcal = Number(n2.value || 0);
-    if (!name || !(kcal > 0)) { note.textContent = '写个名字、填个热量再记'; return; }
-    submit([{name: name, kcal: kcal, protein_g: 0}]).then(done => {
-      if (done) { n1.value = ''; n2.value = ''; }
-    });
-  };
-  add.appendChild(n1); add.appendChild(n2); add.appendChild(ok);
-  card.appendChild(add);
-
-  const foot = el('div', 'mfoot');
-  const footTxt = el('span', 'dim small', '');
-  const shot = el('button', 'btn sm', '拍照 / 描述');
   shot.onclick = () => {
     if (window.GC && GC.action) GC.action('mealShot');
     else note.textContent = '拍照记饮食要在 App 里用。';
   };
-  foot.appendChild(footTxt); foot.appendChild(shot);
-  card.appendChild(foot);
-
-  const note = el('div', 'note', '');
-  card.appendChild(note);
 
   function paint(meal) {
     cur = meal || {};
@@ -603,9 +716,8 @@ function buildMeal(home) {
     const its = cur.items || [];
     footTxt.textContent = its.length
       ? its.map(m => ((m.time ? m.time + ' ' : '') + (m.name || ''))).join('，')
-      : '热量不确定？拍照或描述，让模型估一次。';
+      : '点了快捷食物，或者拍照 / 描述让模型估。';
   }
-  paint(cur);
 
   function submit(items) {
     note.textContent = '记录中…';
@@ -618,7 +730,7 @@ function buildMeal(home) {
       if (!j.ok) { note.textContent = j.error || '没记上'; return false; }
       paint(j.meal || {});
       picked.clear();
-      chips.forEach(b => b.classList.remove('on'));
+      quick.querySelectorAll('button').forEach(b => b.classList.remove('on'));
       syncBar();
       note.textContent = '已记：' + items.map(x => x.name).join('、');
       if (home) home.meal = j.meal || home.meal;
@@ -629,6 +741,9 @@ function buildMeal(home) {
       return false;
     });
   }
+
+  drawChips();
+  paint(cur);
 
   return {
     card: card,

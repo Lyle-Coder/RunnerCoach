@@ -7581,6 +7581,30 @@ def run() -> int:
     assert 'data-act="simpleToggle"' in _kt7 or '"simpleToggle" -> toggleSimple()' in _kt7, \
         "App 侧没接简洁模式开关"
 
+    # ---- 饮食：删掉「手填名称+热量」，改成可编辑的快捷食物 -------------
+    # 用户不知道半碗面多少 kcal，手填只是假精确；热量交给模型估一次存下来，
+    # 之后一点即记。这条口径变了两次，钉住别再长回来。
+    _ai_src = (ROOT / "garmin_cn/aiui.py").read_text(encoding="utf-8")
+    assert "madd" not in _ai_src, "饮食又出现了手填名称+热量那一条"
+    assert "编辑快捷食物" in _ai_src and "/api/v1/ai/quick" in _ai_src, \
+        "没有快捷食物的编辑入口"
+    assert "qpanel" in _ai_src, "编辑面板没做"
+    _nsrc = (ROOT / "garmin_cn/nutrition.py").read_text(encoding="utf-8")
+    assert "QUICK_FILE" in _nsrc and "def quick_save" in _nsrc, "快捷食物不能保存"
+    assert "def quick_estimate" in _nsrc and "QUICK_PROMPT" in _nsrc, \
+        "热量没有交给模型估"
+    from garmin_cn import nutrition as _NN
+    assert _NN._quick_clean([]) == [], "空列表被填回来了（删光不该回落默认）"
+    assert _NN._quick_clean([{"name": "半碗面", "kcal": "300"}]) == [
+        {"name": "半碗面", "kcal": 300, "protein_g": 0}], "快捷食物清洗不对"
+    assert len(_NN.quick_foods()) <= _NN.QUICK_MAX, "快捷食物没有上限"
+    _gserv2 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert 'act == "quick"' in _gserv2 and "ai_quick_edit" in _gserv2, \
+        "快捷食物接口没接上（页面会 404）"
+    _nat2 = (ROOT / "garmin_cn/native.py").read_text(encoding="utf-8")
+    for _a in ('act == "add"', 'act == "remove"', 'act == "reset"'):
+        assert _a in _nat2, f"快捷食物缺 {_a}"
+
     # ---- 素材批量删除：删不掉的不能从列表里消失 ----------------------
     _cdir = Path(tempfile.mkdtemp())
     (_cdir / "ok.jpg").write_bytes(b"x")

@@ -143,8 +143,50 @@ def render_pages(tmp: Path) -> dict[str, Path]:
     out["plan"].write_text(ui.plan_page({}), encoding="utf-8")
     out["me"] = tmp / "me.html"
     out["me"].write_text(ui.me_page(), encoding="utf-8")
+    out["ai"] = tmp / "ai.html"
+    out["ai"].write_text(_ai_page(), encoding="utf-8")
     out.update(_group_pages(tmp))
     return out
+
+
+# 教练页（饮食卡）一直不在体检范围里，而它是「快捷食物一行 + 编辑面板」这种
+# 最容易挤爆的版式。这一页的 JS 从 `/api/v1/ai` 取数，file:// 下必失败，
+# 于是只能量到空状态——所以给一份桩：九颗长短不一的快捷食物 + 已记两餐，
+# 并自动点开编辑面板，一次把两处都量了。
+_AI_STUB = """<script>
+(function(){
+  var HOME = {ok:true, enabled:true, configured:true, model:"stub",
+    quick:[{name:"米饭 一碗",kcal:230},{name:"鸡蛋 一个",kcal:78},
+           {name:"牛奶 250ml",kcal:135},{name:"鸡胸肉 100g",kcal:165},
+           {name:"蛋白粉 一勺",kcal:120},{name:"香蕉 一根",kcal:105},
+           {name:"酸奶 一盒",kcal:110},{name:"全麦面包 两片",kcal:160},
+           {name:"楼下那家拌粉 一大碗",kcal:520}],
+    meal:{kcal:1250, items:[{time:"08:10", name:"米饭 一碗"},
+                            {time:"12:30", name:"鸡胸肉 100g"}]}};
+  var TODAY = {ok:true, nutrition:{kcal:2400, protein_g:150}};
+  window.fetch = function(u){
+    var k = String(u);
+    var d = k.indexOf("/meal") >= 0 ? {ok:true, meal:HOME.meal}
+          : (k.indexOf("/today") >= 0 ? TODAY : HOME);
+    return Promise.resolve({json:function(){return Promise.resolve(d);}});
+  };
+  window.addEventListener("load", function(){
+    setTimeout(function(){
+      var b = document.querySelector(".qedit");
+      if (b) b.click();
+    }, 250);
+  });
+})();
+</script>"""
+
+
+def _ai_page() -> str:
+    """教练页 + 桩数据（见 `_AI_STUB`），并把编辑面板点开。"""
+    from garmin_cn import aiui
+
+    html = aiui.render()
+    i = html.find("<script>")
+    return html if i < 0 else html[:i] + _AI_STUB + html[i:]
 
 
 def _group_pages(tmp: Path) -> dict[str, Path]:
