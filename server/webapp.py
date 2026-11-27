@@ -1137,7 +1137,7 @@ def _body_page(handler, me, qs: dict) -> None:
         # 那种来回——用户已经抱怨过一次了。
         cap = _api_call(uid, "native", {"fn": "mi_prepare_login",
                                         "kwargs": {"force": "cap" in (qs or {})}})
-        cap_img = (f'<img alt="图形验证码" style="height:46px;width:auto;flex:0 0 auto;border-radius:8px;'
+        cap_img = (f'<img alt="图形验证码" style="height:56px;width:auto;flex:0 0 auto;border-radius:8px;'
                    f'vertical-align:middle" src="data:image/jpeg;base64,'
                    f'{str(cap.get("jpeg_b64"))}">' if cap.get("jpeg_b64")
                    else f'<span class="webk">{H.escape(str(cap.get("error") or ""))}</span>')
@@ -1241,11 +1241,23 @@ def _body_page(handler, me, qs: dict) -> None:
 def _body_post(handler, me, act: str, form: dict) -> None:
     """体重数据的写动作：小米登录 / 同步 / 断开 / 换来源。"""
     uid = int(me["user_id"])
+
+    def f(k: str, d: str = "") -> str:
+        """表单值是**列表**（`parse_qs`），直接 str() 会得到 "['1529…']"。
+
+        这个坑让账号变成一堆引号中括号提交给小米，表现就是永远「验证码输入
+        错误」——用户看到的账号框里那几个方括号其实就是证据。
+        """
+        v = form.get(k)
+        if isinstance(v, list):
+            v = v[0] if v else ""
+        return str(v or d).strip()
+
     if act == "mi-login":
         out = _api_call(uid, "native", {"fn": "mi_login",
-                                        "kwargs": {"user": str(form.get("user") or ""),
-                                                   "password": str(form.get("password") or ""),
-                                                   "icode": str(form.get("icode") or "")}},
+                                        "kwargs": {"user": f("user"),
+                                                   "password": f("password"),
+                                                   "icode": f("icode")}},
                         timeout=60)
         if not out.get("ok"):
             msg = str(out.get("error") or "登录失败")
@@ -1261,7 +1273,7 @@ def _body_post(handler, me, act: str, form: dict) -> None:
             msg = "小米已连接，体重已同步"
     elif act == "mi-code":
         out = _api_call(uid, "native", {"fn": "mi_send_code",
-                                        "kwargs": {"icode": str(form.get("icode") or "")}},
+                                        "kwargs": {"icode": f("icode")}},
                         timeout=60)
         if out.get("need_captcha"):
             msg = str(out.get("error") or out.get("desc") or "先填图形验证码")
@@ -1270,7 +1282,7 @@ def _body_post(handler, me, act: str, form: dict) -> None:
                else str(out.get("error") or out.get("desc") or "发送失败"))
     elif act == "mi-verify":
         out = _api_call(uid, "native", {"fn": "mi_verify_code",
-                                        "kwargs": {"code": str(form.get("code") or "")}},
+                                        "kwargs": {"code": f("code")}},
                         timeout=60)
         if out.get("ok"):
             _api_call(uid, "native", {"fn": "mi_sync", "kwargs": {"days": 30}},
@@ -1290,7 +1302,7 @@ def _body_post(handler, me, act: str, form: dict) -> None:
         msg = "小米已断开，已存的体重保留"
     elif act == "source":
         out = _api_call(uid, "native", {"fn": "body_set_source",
-                                        "kwargs": {"source": str(form.get("source") or "")}})
+                                        "kwargs": {"source": f("source")}})
         msg = ("来源已切换" if out.get("ok")
                else str(out.get("error") or "切换失败"))
     else:

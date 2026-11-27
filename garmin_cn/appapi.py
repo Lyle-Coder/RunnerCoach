@@ -538,6 +538,13 @@ def mi_login(user: str, password: str, icode: str = "") -> dict:
         return {"ok": False, "error": "账号和密码都要填"}
     from . import mi as M
 
+    # 老版本把表单列表直接 str() 了，存下来是 "['1529…']"。这里兜一次：
+    # 去掉方括号和引号，别让脏账号继续被提交（用户看不出区别，只会觉得
+    # 「怎么填都说验证码错」）。
+    _u = str(user or "").strip()
+    if _u.startswith("[") and _u.endswith("]"):
+        _u = _u.strip("[]").strip().strip("'").strip('"').strip()
+    user = _u
     cloud = M.MiCloud(HOME)
     # 上一跳（87001）留下的设备 Cookie / 图形码配对标识要带上，
     # 否则填完码再提交，小米会当成另一台设备重新拦一次。

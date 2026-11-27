@@ -9151,6 +9151,14 @@ def run() -> int:
     assert 'url.startswith("/")' in _mi10 and "url = ACCOUNT + url" in _mi10, \
         "login_captcha 没把相对地址补成绝对地址（图形码会显示不出来）"
 
+    # 表单值是列表（parse_qs）：`str(form.get("user"))` 会变成 "['1529…']"，
+    # 于是账号以乱码提交、永远「验证码输入错误」。必须取第一个元素。
+    _wa11 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert 'str(form.get("user")' not in _wa11, \
+        "体重页把表单列表直接 str() 了（账号会变成 ['…']）"
+    assert 'def f(k: str, d: str = "") -> str:' in _wa11, \
+        "体重页没有统一的表单取值函数（列表坑会复发）"
+
     # ---- 小米登录的中间态（网页版要跨请求走完验证码）--------------------
     # App 里 `_MI["cloud"]` 常驻一个进程，登录→图形码→短信码共用同一个对象；
     # 网页版每个请求是新进程，必须把这一小份状态落盘（10 分钟），否则
