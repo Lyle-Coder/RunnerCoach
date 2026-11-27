@@ -330,25 +330,49 @@ def smtp_ready() -> bool:
     return bool(SMTP_HOST and SMTP_USER and SMTP_PASS)
 
 
-def send_email(to: str, code: str) -> None:
-    """SMTP 发验证码邮件（纯标准库 smtplib）。未配置 SMTP 时走开发模式回显。"""
-    if not smtp_ready():
-        print(f"  [email:dev] {to} 验证码 {code}", file=sys.stderr, flush=True)
-        return
-    import smtplib
+def verify_mail(to: str, code: str):
+    """组装验证码邮件。**送达率相关的头一个都不能省**：
+
+    - `Message-ID` / `Date`：smtplib 不会替你加，缺这两个是常见的垃圾特征
+      （QQ、163 尤其明显——这直接决定用户能不能在收件箱里看见它）；
+    - 纯文本 alternative：只有 HTML 的邮件垃圾分更高，纯文本客户端还会显示空白；
+    - `Reply-To`：noreply 是单向地址，但缺了它有些网关会判「不可回复」而加分。
+
+    这些不改内容，只让同一条邮件更容易进收件箱。
+    """
     from email.header import Header
+    from email.mime.multipart import MIMEMultipart
     from email.mime.text import MIMEText
-    from email.utils import formataddr
+    from email.utils import formataddr, formatdate, make_msgid
+
+    plain = (f"RunnerCoach\n\n你的登录验证码：{code}\n\n"
+             "5 分钟内有效。不是本人操作请忽略本邮件。\n")
     body = (
         f"<div style=\"font-family:-apple-system,sans-serif;max-width:420px;margin:0 auto\">"
         f"<h2 style=\"color:#1a7f5e\">RunnerCoach</h2>"
         f"<p>你的登录验证码：</p>"
         f"<p style=\"font-size:30px;font-weight:700;letter-spacing:6px;color:#111\">{code}</p>"
         f"<p style=\"color:#888\">5 分钟内有效。不是本人操作请忽略本邮件。</p></div>")
-    msg = MIMEText(body, "html", "utf-8")
+    msg = MIMEMultipart("alternative")
+    msg.attach(MIMEText(plain, "plain", "utf-8"))     # 纯文本在前：客户端优先挑它
+    msg.attach(MIMEText(body, "html", "utf-8"))
     msg["Subject"] = Header(f"RunnerCoach 验证码 {code}", "utf-8")
     msg["From"] = formataddr((str(Header("RunnerCoach", "utf-8")), SMTP_FROM))
     msg["To"] = to
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=SMTP_FROM.split("@")[-1] or None)
+    msg["Reply-To"] = SMTP_FROM
+    return msg
+
+
+def send_email(to: str, code: str) -> None:
+    """SMTP 发验证码邮件（纯标准库 smtplib）。未配置 SMTP 时走开发模式回显。"""
+    if not smtp_ready():
+        print(f"  [email:dev] {to} 验证码 {code}", file=sys.stderr, flush=True)
+        return
+    import smtplib
+
+    msg = verify_mail(to, code)
     try:
         if SMTP_PORT == 465:
             with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=15) as s:
