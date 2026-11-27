@@ -37,6 +37,13 @@ def main() -> int:
     elif kind == "plan":
         # web=True：快照过期时把「刷新计划」渲染成表单（网页没有原生桥）
         html = ui.plan_page(qs, web=True)
+    elif kind == "training":
+        # 导入训练到高驰：和 App 同一份（trainingui.render），web=True 只把
+        # 「授权」换成「生成链接 + 粘贴回调」——高驰回调钉在 127.0.0.1:53682，
+        # 服务器上点开等于永远收不到 code。
+        from garmin_cn import trainingui
+
+        html = trainingui.render(qs, web=True)
     elif kind == "posture":
         # 力量（体态评估）：和 App 同一份（postureui.render）。
         from garmin_cn import postureui

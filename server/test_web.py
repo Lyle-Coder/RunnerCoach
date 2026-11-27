@@ -364,6 +364,27 @@ def main() -> int:
         st, _, _, _ = req("POST", "/app/posture/assess?move=x", None, cookie=ck_a)
         check("力量页没带照片时回 400 而不是 500", st == 400, f"{st}")
 
+        # 训练页（导入高驰）：和 App 同一份 page，网页只换地址与授权方式
+        st, _, ttxt, _ = req("GET", "/app/training", cookie=ck_a)
+        check("训练页存在", st == 200 and "导入跑步与骑行训练" in ttxt, f"{st}")
+        check("训练页表单指向 /app（不是 App 的 /training）",
+              'action="/app/training"' in ttxt and "__training" not in ttxt, "")
+        check("训练页返回指向 /app/plan", "返回训练计划" in ttxt, "")
+        check("训练页的授权改成「生成授权链接」",
+              "生成授权链接" in ttxt and 'id="coros-auth"' not in ttxt, "")
+        # 没授权、没中间态时不该有粘贴框（按表单地址判断——页面正文里那句
+        # 「…打开它完成授权」会撞上「完成授权」这个子串）
+        check("训练页此时没有粘贴回调的表单",
+              'action="/app/training/finish"' not in ttxt, "")
+        st, js, _, _ = req("POST", "/app/training/status", {}, cookie=ck_a)
+        check("训练页状态接口可用", st == 200 and js.get("ok") is not False,
+              f"{st} {str(js)[:100]}")
+        st, js, _, _ = req("POST", "/app/training/submit", {"preview_id": "x"}, cookie=ck_a)
+        check("伪造的预览号被拒而不是 500",
+              st in (200, 400) and js.get("ok") is False, f"{st} {str(js)[:80]}")
+        st, js, _, _ = req("POST", "/app/training/nope", {"x": 1}, cookie=ck_a)
+        check("不认识的训练动作回 404", st == 404, f"{st}")
+
         st, _, txt, _ = req("GET", "/app/ai/settings", cookie=ck_a)
         check("模型设置页 200", st == 200 and "API Key" in txt, f"{st}")
         check("模型设置不回显 key", "api_key_hint" not in txt, "")

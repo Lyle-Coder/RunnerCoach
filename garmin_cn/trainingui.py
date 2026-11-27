@@ -138,10 +138,21 @@ def recent_payload() -> list[dict]:
     return out
 
 
-def render(qs=None, token=""):
+def render(qs=None, token="", web=False):
+    """导入训练到高驰。`web=True` 是网页版：**页面结构一字不改**，只换三处
+    做不到的东西——
+
+    - 表单和脚本指向 `/app/training`（App 是 `/training` 与 `/__training/*`）；
+    - 「授权高驰」不能起本机浏览器：回调固定 `127.0.0.1:53682`，服务器上点开
+      也回不来。改成「生成链接 → 你在自己电脑上打开 → 把地址栏粘回来」；
+    - 返回链接指向 `/app/plan`。
+
+    预览本身完全离线（`local_session` + `build`），所以不授权也能用。
+    """
     from . import appapi as A
     esc = ui.esc
     qs = qs or {}
+    base = "/app/training" if web else "/training"
     def value(key, default=""):
         return str((qs.get(key) or [default])[0])
     today = dt.date.today().isoformat()
@@ -152,7 +163,7 @@ def render(qs=None, token=""):
     no_intensity = value("no_intensity") == "1"
     def options(items, selected):
         return ''.join(f'<option value="{k}"{" selected" if k == selected else ""}>{v}</option>' for k, v in items)
-    form = ('<form method="get" action="/training" class="card" data-nopush>'
+    form = (f'<form method="get" action="{base}" class="card" data-nopush>'
             '<input type="hidden" name="preview" value="1">'
             '<label>训练项目<select name="sport">' + options((("auto", "跟随运动设置"), ("run", "跑步"), ("bike", "骑行")), sport) + '</select></label>'
             f'<label>训练原定日期<input type="date" name="source_date" value="{esc(source_date)}" required></label>'
@@ -172,9 +183,44 @@ def render(qs=None, token=""):
             date_label = row["date"] or "训练库"
             history += (f'<div class="card"><b>{esc(row["name"])}</b><p class="note">{esc(date_label)} · {state}</p>'
                         + (f'<button class="btn recheck" data-import-key="{row["import_key"]}" type="button">核对这条记录</button>' if row["state"] != "verified" else '') + '</div>')
-    auth = ('<div class="card"><b>高驰官方授权</b><p class="note">' +
-            ('高驰已连接。导入后，打开高驰 App 把课程同步到设备。' if authorized else '可以先预览，导入时再连接高驰账号。') +
-            '</p><button class="btn" id="coros-auth" type="button">' + ('重新授权' if authorized else '授权高驰') + '</button></div>')
+    pend = A.coros_mcp_pending_info() if web else {"pending": False}
+    if web:
+        # 网页版不能起本机浏览器：高驰把回调钉死在 `http://127.0.0.1:53682/callback`，
+        # 在服务器上点开授权页，同意之后浏览器会去连**用户自己那台机器**的
+        # 53682，服务器永远收不到 code。所以走「生成链接 → 自己打开 → 粘回来」，
+        # 中间态（PKCE verifier / state）落在 data/coros_pending.json 里跨请求带着。
+        if authorized:
+            auth = ('<div class="card"><b>高驰官方授权</b><p class="note">高驰已连接。'
+                    '导入后，打开高驰 App 把课程同步到设备。</p>'
+                    '<form method="post" action="/app/training/auth">'
+                    '<button class="btn" type="submit">重新授权</button></form></div>')
+        elif not pend.get("pending"):
+            auth = ('<div class="card"><b>高驰官方授权</b><p class="note">可以先预览，'
+                    '导入时需要连接高驰账号。点下面的按钮生成一条授权链接，'
+                    '<b>在你自己的电脑或手机浏览器里</b>打开它完成授权。</p>'
+                    '<form method="post" action="/app/training/auth">'
+                    '<button class="btn primary" type="submit">生成授权链接</button>'
+                    '</form></div>')
+        else:
+            _url = str(pend.get("url") or "")
+            auth = ('<div class="card"><b>高驰官方授权</b>'
+                    '<p class="note">在你自己设备的浏览器里打开这条链接并同意授权：</p>'
+                    f'<p style="overflow-wrap:anywhere"><a href="{esc(_url)}" target="_blank" '
+                    f'rel="noopener noreferrer">{esc(_url)}</a></p>'
+                    '<p class="note">同意后浏览器会跳到 '
+                    '<code>http://127.0.0.1:53682/callback?code=…</code>，'
+                    '那个页面打不开是正常的（那台机器上没有服务）。'
+                    '把地址栏里那一整条复制过来，粘在下面。</p>'
+                    '<form method="post" action="/app/training/finish" class="card-inline">'
+                    '<label>回调地址<input type="text" name="callback" required '
+                    'placeholder="http://127.0.0.1:53682/callback?code=…&amp;state=…"></label>'
+                    '<div class="webrow"><button class="btn primary" type="submit">'
+                    '完成授权</button></div></form>'
+                    '<p class="note">链接 15 分钟内有效；过期就刷新这一页重新生成。</p></div>')
+    else:
+        auth = ('<div class="card"><b>高驰官方授权</b><p class="note">' +
+                ('高驰已连接。导入后，打开高驰 App 把课程同步到设备。' if authorized else '可以先预览，导入时再连接高驰账号。') +
+                '</p><button class="btn" id="coros-auth" type="button">' + ('重新授权' if authorized else '授权高驰') + '</button></div>')
     preview, content, preview_id = {}, "", ""
     if value("preview") == "1":
         preview = A.coros_workout_preview(source_date, sport, destination, date, no_intensity)
@@ -193,17 +239,20 @@ def render(qs=None, token=""):
                         '>导入高驰</button><button class="btn" id="coros-check" type="button">检查导入结果</button></div></div>')
     style = '<style>.training form label{display:block;margin:12px 0}.training input:not([type=checkbox]),.training select{display:block;box-sizing:border-box;width:100%;padding:10px;margin-top:6px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px}.training .check{display:flex;gap:10px;align-items:start}.training .kvline{gap:12px;flex-wrap:wrap}.training .card{overflow-wrap:anywhere}.training button:disabled{opacity:.45}</style>'
     # Values are escaped into data attributes, never interpolated into JavaScript.
+    # `__BASE__` 是 App 的 `/training` / 网页的 `/app/training`：两边的页面代码
+    # 一字不差，只有这几个地址不同（下面 replace 一次）。
     script = '''<script>(function(){
 var root=document.getElementById('training'), msg=document.getElementById('training-result');
+var base='__BASE__';
 function show(s){msg.textContent=s;}
 function post(path,data){data=data||{};data.token=root.dataset.token;
-return fetch('/__training/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){return r.json();});}
+return fetch(base+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(function(r){return r.json();});}
 var auth=document.getElementById('coros-auth');
-auth.onclick=function(){
+if(auth)auth.onclick=function(){
 if(window.GC&&GC.action){GC.action('corosTrainingAuth');return;}
 auth.disabled=true;show('正在打开高驰官方授权页…');
 post('auth').then(function(r){if(!r.ok)throw Error(r.error||'无法打开授权页');
-var timer=setInterval(function(){fetch('/__training/status').then(function(x){return x.json();}).then(function(s){
+var timer=setInterval(function(){fetch(base+'/status').then(function(x){return x.json();}).then(function(s){
 if(!s.running){clearInterval(timer);auth.disabled=false;if(s.error){show(s.error);}else if(s.authorized){location.reload();}}});},2000);
 }).catch(function(e){auth.disabled=false;show(e.message);});};
 function send(check){var b=document.getElementById('coros-submit'),c=document.getElementById('coros-check');
@@ -220,11 +269,12 @@ button.disabled=true;show('正在核对导入记录…');post('recheck',{import_
 show(r.message||r.error||'核对完成');button.disabled=false;if(r.ok){button.parentNode.querySelector('.note').textContent='已核验，可在高驰 App 同步到设备';button.hidden=true;}
 }).catch(function(){button.disabled=false;show('暂时查不到导入结果，请稍后再检查。');});};});
 var dest=document.querySelector('[name=destination]');function toggle(){var input=document.querySelector('[name=date]');input.disabled=dest.value==='library';document.getElementById('date-label').hidden=input.disabled;}dest.onchange=toggle;toggle();
-})();</script>'''
+})();</script>'''.replace("__BASE__", base)
     body = (style + f'<div class="training" id="training" data-token="{esc(token)}" data-preview="{esc(preview_id)}">' +
             ui.sec("选择本地训练", form) + ui.sec("连接高驰", auth) +
             (ui.sec("导入预览", content) if content else '') +
             (ui.sec("最近导入", history) if history else '') +
             '<div class="card" id="training-result" role="status" aria-live="polite" style="white-space:pre-wrap">预览后点击「导入高驰」才会提交。</div></div>' + script)
     return ui.page("TRAINING · 高驰", "导入跑步与骑行训练", "从本机课表选择训练，预览后导入高驰", body,
-                   foot="仅在点击导入后，将所选训练发送至高驰账户。设备同步由高驰 App 完成。", back=("返回训练计划", "/plan"))
+                   foot="仅在点击导入后，将所选训练发送至高驰账户。设备同步由高驰 App 完成。",
+                   back=("返回训练计划", "/app/plan" if web else "/plan"))

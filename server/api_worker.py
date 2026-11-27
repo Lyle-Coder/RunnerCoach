@@ -27,7 +27,7 @@ def main() -> int:
 
     if kind not in ("today", "sync_pull", "sync_push", "share_meta",
                     "plan_check", "sports_get", "sports_save", "native",
-                    "posture_assess", "posture_clear", "event"):
+                    "posture_assess", "posture_clear", "event", "training"):
         print(f"unknown view: {kind}", file=sys.stderr)
         return 2
 
@@ -144,6 +144,30 @@ def main() -> int:
                     except Exception:       # noqa: BLE001
                         pass
                     out = {"ok": True, "result": res}
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    if kind == "training":
+        # 训练导入的写动作。和 App 的 `/__training/*` 调同一组 appapi 函数，
+        # 差别只在「谁读 JSON 谁读 HTTP 体」。
+        from garmin_cn import appapi as AA
+
+        act = str(payload.get("act") or "")
+        if act == "auth":
+            out = AA.coros_mcp_login_url()
+        elif act == "finish":
+            out = AA.coros_mcp_finish(str(payload.get("callback") or ""))
+        elif act == "status":
+            out = {**AA.coros_mcp_status(), **AA.coros_mcp_pending_info()}
+        elif act == "submit":
+            out = AA.coros_workout_submit(str(payload.get("preview_id") or ""))
+        elif act == "check":
+            out = AA.coros_workout_submit(str(payload.get("preview_id") or ""),
+                                          check_only=True)
+        elif act == "recheck":
+            out = AA.coros_workout_check(str(payload.get("import_key") or ""))
+        else:
+            out = {"ok": False, "error": f"不认识的动作：{act}"}
         sys.stdout.write(json.dumps(out, ensure_ascii=False))
         return 0
 

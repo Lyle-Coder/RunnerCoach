@@ -530,8 +530,9 @@ def _webify(html: str) -> str:
         ('action="/__plan/rules"', 'action="/app/plan/rules"'),
         ('href="/plan/edit"', 'href="/app/plan/edit"'),
         ('href="/plan/draft"', 'href="/app/plan/draft"'),
-        # 导训练到高驰（/training）还没接：先收回计划页，别让人点了掉到落地页
-        ('href="/training"', 'href="/app/plan"'),
+        # 导训练到高驰：`/app/training` 现在是真的页面了（P0-3）。
+        # 之前这里收回 /app/plan，是因为网页端没这一页。
+        ('href="/training"', 'href="/app/training"'),
         ('href="/sports"', 'href="/app/me"'),
         ('href="/files"', 'href="/app/me"'),
         ('href="/ai"', 'href="/app/me"'),
@@ -1252,6 +1253,61 @@ def _body_page(handler, me, qs: dict) -> None:
                   back=("返回我的", "/app/me"),
                   foot="账号密码只用于这一次登录；令牌存服务器，断开即删。")
     _send_html(handler, _shell(html, "/app/me"))
+
+
+def _training_json(handler, me, act: str) -> None:
+    """训练页里 fetch 发的四个动作：状态 / 导入 / 核对预览 / 复查记录。
+
+    页面脚本两边共用（`trainingui`），所以回包格式必须和 App 的
+    `/__training/*` 一致——这里只负责「读 JSON → 子进程 → 回 JSON」。
+    """
+    uid = int(me["user_id"])
+    # `_read_body()` 已经解析成 dict 了（body 不合法会抛 Gate），不要再 json.loads
+    try:
+        data = handler._read_body() or {}
+    except Exception:        # noqa: BLE001 - 体坏了就当没参数，前端会收到 error
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    payload = {"act": act}
+    for k in ("preview_id", "import_key", "token"):
+        if data.get(k):
+            payload[k] = str(data[k])
+    out = _api_call(uid, "training", payload, timeout=90)
+    return _json(handler, out, 200 if out.get("ok") else 400)
+
+
+def _training_form_post(handler, me, act: str, form: dict) -> None:
+    """训练页的两个**表单**动作：生成授权链接 / 用回调地址换 token。
+
+    网页版没法起本机浏览器：高驰把回调钉在 `http://127.0.0.1:53682/callback`，
+    在服务器上点开授权页，同意后浏览器会去连用户自己那台机器的 53682。
+    所以这里只生成链接（连同 PKCE 一起落盘），用户在自己设备上打开，
+    再把地址栏那条 127.0.0.1 的回调粘回来。
+    """
+    uid = int(me["user_id"])
+
+    def f(k: str, d: str = "") -> str:
+        v = form.get(k)
+        if isinstance(v, list):
+            v = v[0] if v else ""
+        return str(v or d).strip()
+
+    if act == "auth":
+        out = _api_call(uid, "training", {"act": "auth"}, timeout=60)
+        msg = ("授权链接已生成，在你自己设备的浏览器里打开它" if out.get("ok")
+               else str(out.get("error") or "生成授权链接失败"))
+    elif act == "finish":
+        cb = f("callback")
+        if not cb:
+            return _redirect(handler, "/app/training?msg="
+                             + urllib.parse.quote("先把回调地址粘进来"))
+        out = _api_call(uid, "training", {"act": "finish", "callback": cb}, timeout=60)
+        msg = ("高驰已连接，可以导入了" if out.get("ok")
+               else str(out.get("error") or "授权没完成"))
+    else:
+        return _json(handler, {"ok": False, "error": f"不认识的动作：{act}"}, 404)
+    return _redirect(handler, "/app/training?msg=" + urllib.parse.quote(msg))
 
 
 def _event_act_post(handler, me, act: str, form: dict) -> None:
@@ -3716,6 +3772,11 @@ def handle_get(handler) -> None:
                                           "/app", _banner(int(me["user_id"]))))
     if path == "/app/body":
         return _body_page(handler, me, qs)
+    if path == "/app/training":
+        # 导入训练到高驰：和 App 同一份（trainingui.render(web=True)）。
+        # 预览完全离线，所以没授权也能先用；导入那一步才要求授权。
+        return _send_html(handler, _shell(_render(int(me["user_id"]), "training", qs),
+                                          "/app/plan"))
     if path == "/app/posture":
         # 力量（体态评估）：和 App 同一份页面（postureui.render）。
         return _send_html(handler, _shell(_render(int(me["user_id"]), "posture", qs),
@@ -3785,12 +3846,24 @@ def handle_post(handler) -> None:
         if not me:
             return _json(handler, {"ok": False, "error": "请先登录"}, 401)
         return _ai_action_post(handler, me, path.rsplit("/", 1)[-1])
+    # 训练页里 **fetch 发 JSON** 的那几个（status/submit/check/recheck）也得赶在
+    # `_read_form()` 之前——同一个坑：表单解析会把请求体读空，之后 `_read_body()`
+    # 永远等不到，连接就挂住了。auth/finish 是普通表单，放在下面。
+    if path.startswith("/app/training/"):
+        _tact = path.rsplit("/", 1)[-1]
+        if _tact in ("status", "submit", "check", "recheck"):
+            me = _me(handler)
+            if not me:
+                return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+            return _training_json(handler, me, _tact)
     form = _read_form(handler)
     if path == "/app/login":
         return _login_post(handler, form)
     me = _me(handler)
     if not me:
         return _redirect(handler, "/app/login")
+    if path.startswith("/app/training/"):
+        return _training_form_post(handler, me, path.rsplit("/", 1)[-1], form)
     if path.startswith("/app/event/"):
         # 赛事写动作：和 App 的 `__event/*` 同一个 `eventact.act`，
         # 结果按 PRG 回跳（和 App 一样带 ok/err/at 三个参数）。

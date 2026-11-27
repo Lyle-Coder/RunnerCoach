@@ -9199,6 +9199,35 @@ def run() -> int:
     assert "getattr(AA," in _w10 or "getattr(AA, " in _w10, \
         "api_worker 只认 native，mi_status 这类会静默「没有这个接口」"
 
+    # ---- 训练页（导入高驰）：一份页面两个端 -----------------------------
+    # 三个坑，都是「页面共用、状态没跟上」：
+    #   1) 预览存在 `_PREVIEWS` 内存字典里，网页版预览和导入是两个进程 →
+    #      永远「预览已过期」（现在落盘到 data/coros_previews/）；
+    #   2) 高驰 OAuth 回调钉在 127.0.0.1:53682，网页版起不了本机浏览器，
+    #      PKCE 的 verifier 必须落盘才接得上（data/coros_pending.json）；
+    #   3) 页面脚本里的 `/__training/*` 必须跟着端走，否则 fetch 全 404。
+    _cw11 = (ROOT / "garmin_cn/coros_workout.py").read_text(encoding="utf-8")
+    assert "_preview_save(" in _cw11 and "_preview_load(" in _cw11, \
+        "训练预览没落盘（网页版导入会报「预览已过期」）"
+    assert "def _preview_file(" in _cw11 and "_TOKEN_RE" in _cw11, \
+        "预览文件名没做 token 形状校验（`../../` 可以穿越）"
+    _aa11 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "_mcp_pend_save(" in _aa11 and "_mcp_pend_load(" in _aa11, \
+        "高驰授权中间态没落盘（网页版「完成授权」会说会话失效）"
+    _pend_blk11 = _aa11.split("def _mcp_pend_save")[1].split("def _mcp_pend_load")[0]
+    assert "access_token" not in _pend_blk11 and "refresh_token" not in _pend_blk11, \
+        "高驰授权中间态把 token 写盘了（token 只该在 coros_mcp.json）"
+    _tu11 = (ROOT / "garmin_cn/trainingui.py").read_text(encoding="utf-8")
+    assert "'/__training/'" not in _tu11 and "__BASE__" in _tu11, \
+        "训练页脚本写死了 /__training（网页版会 404）"
+    assert "if(auth)auth.onclick" in _tu11, \
+        "训练页脚本没判空 coros-auth（网页版没有那个按钮，后面的事件全绑不上）"
+    _wa12 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert 'if path == "/app/training"' in _wa12, "网页版没有 /app/training 这一页"
+    _hp12 = _wa12.split("def handle_post")[1].split("form = _read_form")[0]
+    assert "/app/training/" in _hp12, \
+        "训练页的 JSON 动作必须在 _read_form 之前分流（否则请求体被读空、连接挂死）"
+
     # ---- 体重数据源（网页版）--------------------------------------------
     # 用户的原话：「我说的体重是体重数据源，和手机端一样，小米/华为」。
     # 这一行说的必须是**来源**（登没登、当前用哪个），不是光报一个数字。

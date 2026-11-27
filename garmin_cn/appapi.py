@@ -209,6 +209,7 @@ _API = {
     "account_info", "garmin_logout", "garmin_adopt", "data_source",
     "coros_status", "coros_login", "coros_logout", "coros_sync",
     "coros_mcp_status", "coros_mcp_login_url", "coros_mcp_finish",
+    "coros_mcp_pending_info",
     "coros_mcp_sleep", "coros_mcp_logout",
     "coros_workout_preview", "coros_workout_submit", "coros_workout_check",
     "keep_status", "keep_login", "keep_logout", "keep_sync",
@@ -1251,6 +1252,96 @@ def coros_login(email: str, password: str, region: str = "asia") -> dict:
 
 _MCP_PENDING: dict[str, object] = {}
 
+# 高驰授权的中间态。App 里 `_MCP_PENDING["cloud"]` 挂在一个常驻进程上：
+# 「点授权 → 用户在浏览器里同意 → 回调打回本机 53682 → finish 换 token」
+# 全程是同一个对象，PKCE 的 verifier / state 都还在。网页版每个请求是新进程，
+# 不落盘的话 `finish` 只会得到「请在同一个进程里重新发起」。
+# 只存这次授权要用的：region / client_id / verifier / state，**不存 token**
+# （token 由 CorosMcp.save() 自己写到 coros_mcp.json）。
+_MCP_PEND = "data/coros_pending.json"
+_MCP_PEND_TTL = 900
+
+
+def _mcp_pend_path():
+    return HOME / _MCP_PEND
+
+
+def _mcp_pend_save(cloud, url: str = "") -> None:
+    import json as _json
+    import time as _t
+
+    p = _mcp_pend_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(_json.dumps({
+            "ts": _t.time(),
+            "region": cloud.region,
+            "client_id": cloud.client_id,
+            "verifier": cloud._verifier,
+            "state": cloud._state,
+            # 授权页地址也存下来：网页版生成完链接要跳到下一页显示它，
+            # 重新调 authorize_url() 会换一整套 verifier/state，等于白点。
+            "url": url,
+        }, ensure_ascii=False), encoding="utf-8")
+        try:
+            p.chmod(0o600)
+        except OSError:
+            pass
+    except OSError:
+        pass                    # 存不下来就退回「重新点一次授权」，不影响主流程
+
+
+def _mcp_pend_load():
+    """把落盘的中间态还原成 CorosMcp；过期/损坏返回 None。"""
+    import json as _json
+    import time as _t
+
+    from . import coros_mcp as MC
+
+    p = _mcp_pend_path()
+    if not p.is_file():
+        return None
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+        if _t.time() - float(d.get("ts") or 0) > _MCP_PEND_TTL:
+            p.unlink(missing_ok=True)
+            return None
+        cloud = MC.CorosMcp(HOME, str(d.get("region") or "auto"))
+        cloud.client_id = str(d.get("client_id") or "")
+        cloud._verifier = str(d.get("verifier") or "")
+        cloud._state = str(d.get("state") or "")
+        return cloud if (cloud.client_id and cloud._verifier) else None
+    except Exception:      # noqa: BLE001 - 文件坏了就当没有
+        return None
+
+
+def _mcp_pend_clear() -> None:
+    try:
+        _mcp_pend_path().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def coros_mcp_pending_info() -> dict:
+    """有没有「等授权回调」的会话（网页版据此显示粘贴框）。
+
+    `url` 是建议用户在**自己电脑**上打开的授权页——回调固定
+    `http://127.0.0.1:53682/callback`，在服务器上点开也回不来。
+    """
+    import json as _json
+
+    cloud = _MCP_PENDING.get("cloud") or _mcp_pend_load()
+    if cloud is None:
+        return {"ok": True, "pending": False}
+    url = ""
+    try:
+        url = str(_json.loads(_mcp_pend_path().read_text(encoding="utf-8"))
+                  .get("url") or "")
+    except (OSError, ValueError):
+        url = ""
+    return {"ok": True, "pending": True, "url": url}
+
+
 
 def _coros_region() -> str:
     """高驰账号所在区域。
@@ -1293,6 +1384,7 @@ def coros_mcp_login_url(region: str = "") -> dict:
         cloud = MC.CorosMcp(HOME, region or _coros_region())
         url = cloud.authorize_url()
         _MCP_PENDING["cloud"] = cloud
+        _mcp_pend_save(cloud, url)   # 网页版跨请求要用（App 常驻进程用不到）
         return {"ok": True, "url": url, "callback": MC.CALLBACK,
                 "region": cloud.region,
                 "region_cn": MC.REGION_CN.get(cloud.region, cloud.region)}
@@ -1301,15 +1393,22 @@ def coros_mcp_login_url(region: str = "") -> dict:
 
 
 def coros_mcp_finish(callback: str) -> dict:
-    """把 WebView 截到的回调地址换成 token。"""
+    """把 WebView 截到的回调地址换成 token。
+
+    网页版是「用户在自己浏览器里授权 → 复制地址栏那条 127.0.0.1 回调 →
+    粘贴回来」，中间隔了两个请求，所以内存里没有就还原落盘的那份。
+    """
     try:
         from . import coros_mcp as MC
 
         cloud = _MCP_PENDING.get("cloud")
         if not isinstance(cloud, MC.CorosMcp):
+            cloud = _mcp_pend_load()
+        if not isinstance(cloud, MC.CorosMcp):
             return {"ok": False, "error": "授权会话已失效，请重新点一次授权"}
         r = cloud.finish(callback)
         _MCP_PENDING.pop("cloud", None)
+        _mcp_pend_clear()
         return {"ok": True, **r}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
@@ -1344,6 +1443,7 @@ def coros_mcp_logout() -> dict:
 
         MC.CorosMcp(HOME, _coros_region()).clear()
         _MCP_PENDING.pop("cloud", None)
+        _mcp_pend_clear()      # 顺手把「等回调」的中间态也清掉
         return {"ok": True}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
