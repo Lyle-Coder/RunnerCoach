@@ -569,7 +569,7 @@ def group_list() -> dict:
     if not AC.token():
         return {"ok": False, "native": True, "need_login": True,
                 "error": "小组要云端数据，先在「我的 → 账号」登录",
-                "hint": "/next/account"}
+                "hint": "/app/me"}
     try:
         res = G.groups()
     except Exception as e:      # noqa: BLE001 - 断网/超时都当「拿不到」
@@ -589,7 +589,7 @@ def group_board(gid: int, rng: str = "week") -> dict:
     if not AC.token():
         return {"ok": False, "native": True, "need_login": True,
                 "error": "小组要云端数据，先在「我的 → 账号」登录",
-                "hint": "/next/account"}
+                "hint": "/app/me"}
     rng = rng if rng in ("week", "month") else "week"
     try:
         res = G.board(int(gid), rng)

@@ -337,8 +337,10 @@ def main() -> int:
         check("模型设置页 200", st == 200 and "API Key" in txt, f"{st}")
         check("模型设置不回显 key", "api_key_hint" not in txt, "")
 
-        st, js, txt, _ = req("POST", "/app/ai/say", form={"text": ""}, cookie=ck_a)
-        check("空提问被拒", st == 200 and js.get("ok") is False, f"{st} {js}")
+        # 旧的 /app/ai/chat、/app/ai/say 已随自写聊天页一起删掉，现在走
+        # /ai/<action>；空提问由 aiapi 挡在门口。
+        st, js, _, _ = req("POST", "/ai/chat", {"text": ""}, cookie=ck_a)
+        check("空提问被拒", st in (400, 200) and js.get("ok") is False, f"{st} {js}")
 
         st, _, _, hdrs = req("POST", "/app/ai/settings", form={"act": "toggle"})
         check("开关 303", st == 303, f"{st}")

@@ -139,9 +139,10 @@ def main() -> int:
     st, js, _, _ = req("GET", "/api/v1/groups")
     # 2.1.0 起本机也转发组数据（用账号令牌问云端），未登录时说「先登录」，
     # 不再是 501——那条 501 会让 SPA 组页永远打不开。
+    # hint 指向网页版「我的」（`/next/account` 早已下线）
     check("本机组列表：未登录时说「先登录」（不再 501）",
           st == 200 and js.get("need_login") is True
-          and js.get("hint") == "/next/account", str(js)[:160])
+          and js.get("hint") == "/app/me", str(js)[:160])
 
     st, js, _, _ = req("GET", "/api/v1/nope")
     check("未知接口 404", st == 404 and js.get("error") == "not_found", str(st))

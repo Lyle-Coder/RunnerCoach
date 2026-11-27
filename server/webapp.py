@@ -53,10 +53,6 @@ def _M():
     return M
 
 
-def _Q():
-    return urllib.parse.parse_qs
-
-
 def init() -> None:
     """建表、建目录、把上次进程崩掉时卡在 running 的任务放回 pending。"""
     USERS_DIR.mkdir(parents=True, exist_ok=True)
@@ -463,16 +459,9 @@ body{padding-bottom:calc(64px + env(safe-area-inset-bottom))!important}
   color:var(--ink-4,#5A6C80);transform:rotate(90deg);transition:transform .15s}
 .webadv[open] summary::after{transform:rotate(-90deg)}
 .webadv[open] summary{color:var(--ink,#E9F0F8);margin-bottom:6px}
-.aibub{margin:10px 0;max-width:92%}
-.aibub .aiwho{font-size:11px;color:var(--ink-3,#7A8DA4);margin-bottom:4px}
-.aibub .aiat{margin-left:6px;opacity:.75}
-.aibub .aitext{padding:10px 12px;border-radius:12px;font-size:14px;line-height:1.68;
   background:var(--surface-2,#111B29);border:1px solid var(--line,rgba(255,255,255,.08));
   overflow-wrap:anywhere}
-.aibub.me{margin-left:auto}
-.aibub.me .aitext{background:var(--brand-soft,rgba(59,130,246,.14));
   border-color:var(--line-brand,rgba(96,165,250,.22))}
-.aibub.me .aiwho{text-align:right}
 .webadv .webform{margin-top:8px}
 """
 
@@ -1532,32 +1521,6 @@ def _ai_settings_post(handler, form: dict, me) -> None:
             "已保存，但测试没通过：" + str(t.get("error") or "未知原因"))
         return _redirect(handler, "/app/ai/settings?msg=" + urllib.parse.quote(msg))
     return _redirect(handler, "/app/ai/settings?msg=" + urllib.parse.quote("已保存"))
-
-
-def _ai_chat_post(handler, form: dict, me) -> None:
-    """没 JS 时的退路：POST 完回页面，历史里已经带上这一问一答。"""
-    v = form.get("text")
-    text = str(v[0]).strip() if isinstance(v, list) and v else ""
-    if not text:
-        return _redirect(handler, "/app/ai")
-    r = _ai(uid := int(me["user_id"]), "chat", {"text": text[:500]})
-    if not r.get("ok"):
-        return _redirect(handler, "/app/ai?msg=" + urllib.parse.quote(
-            str(r.get("error") or "没答上来")))
-    return _redirect(handler, "/app/ai")
-
-
-def _ai_say_post(handler, form: dict, me) -> None:
-    """给 fetch 用的 JSON 出口：返回这一句的回答，不整页刷新。"""
-    v = form.get("text")
-    text = str(v[0]).strip() if isinstance(v, list) and v else ""
-    if not text:
-        return _json(handler, {"ok": False, "error": "没有要问的内容"})
-    r = _ai(int(me["user_id"]), "chat", {"text": text[:500]})
-    out = {"ok": bool(r.get("ok")), "reply": str(r.get("reply") or ""),
-           "model": str(r.get("model") or ""),
-           "error": str(r.get("error") or "")}
-    return _json(handler, out)
 
 
 # ---------------------------------------------------------------- 高德底图
@@ -3430,18 +3393,6 @@ def auto_tick(force: bool = False) -> int:
     return queued
 
 
-def relay_latest(uid: int) -> dict:
-    """给界面看的中转状态：等多久、上次成功/失败。"""
-    try:
-        with _A().db() as c:
-            r = c.execute("SELECT * FROM relay_jobs WHERE user_id=? "
-                          "ORDER BY id DESC LIMIT 1", (int(uid),)).fetchone()
-            return dict(r) if r else {}
-    except sqlite3.Error:
-        return {}
-
-
-# ---------------------------------------------------------------- 同步队列
 def enqueue(uid: int, kind: str = "sync") -> bool:
     """排一个任务。同一用户同时只允许一个（同步和补全也互斥）。
 
@@ -3816,10 +3767,6 @@ def handle_post(handler) -> None:
         return _plan_op_post(handler, me, path.rsplit("/", 1)[-1], form)
     if path == "/app/ai/settings":
         return _ai_settings_post(handler, form, me)
-    if path == "/app/ai/chat":
-        return _ai_chat_post(handler, form, me)
-    if path == "/app/ai/say":
-        return _ai_say_post(handler, form, me)
     if path == "/app/amap":
         return _amap_post(handler, form, me)
     if path == "/app/garmin-api":
