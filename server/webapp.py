@@ -1168,6 +1168,12 @@ def _body_page(handler, me, qs: dict) -> None:
         # 「没收到？重新发送」。两个大蓝按钮并排是最容易点错的样子。
         _sent = bool(pend.get("sent"))
         _mk = str(pend.get("masked") or "")
+        if not _mk or _mk == "绑定的手机号":
+            # 小米这一步不给手机号，但账号本身常常就是手机号——拿它打码，
+            # 用户才能确认「发给的是我这个号」。
+            _u = "".join(ch for ch in str(pend.get("user") or "") if ch.isdigit())
+            if len(_u) == 11:
+                _mk = f"{_u[:3]}****{_u[-4:]}"
         _to = (f"短信（{H.escape(_mk)}）" if _mk and _mk != "绑定的手机号"
                else "你绑定的手机号")
         _head = ('<p class="note" style="margin:0 0 8px">密码已通过。小米要确认是'
