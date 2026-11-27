@@ -78,6 +78,13 @@ _check("page_golden", _py("tools/page_golden.py", "--check"),
             "garmin_cn/postureui.py", "garmin_cn/eventui.py",
             "garmin_cn/actcard.py", "garmin_cn/card.py"),
        "页面结构快照（改旧页面前后必跑）")
+_check("page_parity", _py("tools/page_parity.py", "--check"),
+       _any("garmin_cn/ui.py", "garmin_cn/history.py", "garmin_cn/aiui.py",
+            "garmin_cn/postureui.py", "garmin_cn/eventui.py",
+            "garmin_cn/trainingui.py", "garmin_cn/groupui.py",
+            "garmin_cn/privacytext.py",
+            "server/web_render.py", "server/webapp.py"),
+       "App 与网页版的**差异**不许变（只改一边会红）")
 _check("text_audit", _py("tools/text_audit.py"),
        _any("garmin_cn/", "docs/"),
        "文案规范，基线 54 处")

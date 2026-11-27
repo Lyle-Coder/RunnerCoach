@@ -9231,6 +9231,26 @@ def run() -> int:
     assert "_save_creds" not in _cp15, \
         "高驰连接又把密码存进 web_creds 了（应该只留 token）"
 
+    # ---- 跨端一致性：差异基线必须在，且是门禁的一项 ---------------------
+    # 这条守的是「只改了一边」这种事故：page_golden 各自跑都绿，但两端已经
+    # 不是一回事。工具比对的是**两端的差异**（不是两端必须相同），所以
+    # 「两边同步改」能过，「只改一边」会红。
+    _par17 = ROOT / "tools/page_parity.py"
+    assert _par17.is_file(), "缺跨端比对工具 tools/page_parity.py"
+    _parbase17 = ROOT / "tools/fixtures/page_parity.json"
+    assert _parbase17.is_file(), "缺跨端差异基线（先跑 tools/page_parity.py --save）"
+    _parjson17 = __import__("json").loads(_parbase17.read_text(encoding="utf-8"))
+    for _pg17 in ("home", "plan", "history", "me", "privacy", "posture",
+                  "event", "ai", "training"):
+        assert _pg17 in _parjson17, f"跨端基线里没有「{_pg17}」这一页"
+    _gate17 = (ROOT / "tools/gate.py").read_text(encoding="utf-8")
+    assert "page_parity" in _gate17, "跨端比对没挂进门禁（等于没人跑）"
+    # 隐私页不许再长出第二份正文：网页那段曾经是手写的，和 App 说的完全
+    # 不是一回事（App 说「不收集」，网页那段承认有账号和服务器）。
+    _wa17 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    _pv17 = _wa17.split("def _privacy_page")[1].split("\ndef ")[0]
+    assert "_render(" in _pv17, "隐私页在网页端没走同一份渲染（又手写了一份）"
+
     # ---- 上传通道：原始字节，不是 multipart -----------------------------
     # 附件（PDF/图片）和体态照片同一个模式：raw body → 临时文件 → 子进程读完删。
     # 三个必须成立的点：

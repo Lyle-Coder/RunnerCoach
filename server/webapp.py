@@ -2874,17 +2874,17 @@ def _view_page(handler, me, qs: dict) -> None:
     _send_html(handler, _shell(html, "/app/history", _banner(uid)))
 
 
-def _privacy_page(handler) -> None:
-    U = _U()
-    body = ('<div class="card"><p class="note" style="line-height:1.9">'
-            '网页版会保存你的登录邮箱、加密后的运动账号密码，以及从佳明/高驰同步的'
-            '训练数据（每日汇总、活动、睡眠、体重等）。这些数据只用于给你本人展示和'
-            '生成训练建议，不出售、不投放广告、不提供给无关第三方。<br><br>'
-            '你可以在「我的」里删除数据源（删除加密账密与会话），或退出登录。'
-            '需要删除全部训练数据时，发邮件联系管理员，确认身份后处理。<br><br>'
-            '训练建议仅用于个人参考，不构成医疗建议。</p></div>')
-    html = U.page("APP · 隐私", "隐私说明", "网页版的数据怎么处理", body,
-                  U.chip("不售卖"), foot="最后更新：2026-11-23")
+def _privacy_page(handler, me) -> None:
+    """隐私说明：和 App 同一份页面（`ui.privacy_page(web=True)`）。
+
+    以前这里是**手写的第二份**：文案和 App 那页说的完全不是一回事（网页这段
+    承认有账号和服务器，App 那段说「不收集、不托管」）。现在渲染一份，
+    正文按部署形态挑（`privacytext` 里两组都在，改的人一定看得到对方）。
+    """
+    # 隐私说明**不依赖用户数据**，未登录也必须能看（登录页上就有链接）。
+    # 用 uid=0 走渲染子进程：不会建目录，`privacy_page` 也不读任何文件。
+    uid = int(me["user_id"]) if me else 0
+    html = _render(uid, "privacy", {})
     _send_html(handler, _shell(html, "/app/me"))
 
 
@@ -3904,7 +3904,7 @@ def handle_get(handler) -> None:
             return _redirect(handler, _safe_next((qs.get("next") or [""])[0]) or "/app")
         return _login_page(handler, qs)
     if path == "/app/privacy":
-        return _privacy_page(handler)
+        return _privacy_page(handler, me)
     if path == "/app/logout":
         # 退出同时清「等验证码」的那个 Cookie，否则下次打开直接进第二步
         return _redirect(handler, "/app/login",

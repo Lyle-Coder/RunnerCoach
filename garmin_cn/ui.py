@@ -3132,12 +3132,19 @@ def me_page(web: bool = False) -> str:
     return page("ME · 我的", "数据与设置", "管理账号、数据备份和隐私", body, chips)
 
 
-def privacy_page() -> str:
+def privacy_page(web: bool = False) -> str:
     """隐私说明：App 内可独立引用的一页。
 
-    正文只有一份，在 `garmin_cn/privacytext.py`。这里只负责渲染，改文案别改这里。
+    正文都在 `garmin_cn/privacytext.py`（App 一组、网页一组，因为**事实不同**：
+    App 说「不收集、无账号体系」，网页版有账号也有服务器，照抄就是假话）。
+    这里只负责渲染，改文案别改这里。
     """
     from . import privacytext as PT
+
+    # 网页版换那一组正文；渲染代码仍然是这一份
+    _secs = PT.web_sections() if web else PT.sections()
+    _lede = PT.WEB_LEDE if web else PT.LEDE
+    _chip = PT.WEB_CHIP if web else PT.CHIP
 
     def _rich(txt: str) -> str:
         # `**粗体**` 与换行：先转义再套标签，顺序反了就会把用户文本当 HTML
@@ -3147,11 +3154,11 @@ def privacy_page() -> str:
         return out.replace("\n", "<br>")
 
     cards = "".join(
-        sec(title, '<div class="card"><div class="note" style="line-height:1.85">'
-                   + _rich(body) + "</div></div>")
-        for title, body in PT.SECTIONS)
-    return page("PRIVACY · 隐私", PT.TITLE, PT.LEDE, cards, chip(PT.CHIP),
-                back=("返回我的", "/me"))
+        sec(x["title"], '<div class="card"><div class="note" style="line-height:1.85">'
+                        + _rich(x["text"]) + "</div></div>")
+        for x in _secs)
+    return page("PRIVACY · 隐私", PT.TITLE, _lede, cards, chip(_chip),
+                back=("返回我的", "/app/me" if web else "/me"))
 
 
 def files_page(root: Path) -> str:

@@ -53,6 +53,10 @@ def main() -> int:
         from garmin_cn import trainingui
 
         html = trainingui.render(qs, web=True)
+    elif kind == "privacy":
+        # 隐私说明：和 App 同一份渲染（`ui.privacy_page`），正文换网页那一组
+        # ——App 的承诺是「不收集、无账号体系」，网页版有账号也有服务器。
+        html = ui.privacy_page(web=True)
     elif kind == "posture":
         # 力量（体态评估）：和 App 同一份（postureui.render）。
         from garmin_cn import postureui
