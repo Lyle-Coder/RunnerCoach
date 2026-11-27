@@ -1,0 +1,1513 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070B12">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230F1B2A'/%3E%3Cg fill='%238CC2FF'%3E%3Crect x='8' y='17' width='3' height='7' rx='1.5'/%3E%3Crect x='14' y='11' width='3' height='13' rx='1.5'/%3E%3Crect x='20' y='14' width='3' height='10' rx='1.5'/%3E%3C/g%3E%3C/svg%3E">
+<title>历史数据 · RunnerCoach</title>
+<style>
+:root{
+  /* 底色：4 级。页面底不用纯黑，留一点蓝，屏幕上才有层次 */
+  --bg:#070B12; --surface:#0D141F; --surface-2:#111B29; --surface-3:#16233A;
+  /* 发丝线：**白色透明，不用蓝**。蓝色描边会让整页像线框图 */
+  --line:rgba(255,255,255,.065); --line-brand:rgba(96,165,250,.22);
+  /* 比 --line 再实一档的白：开关槽、输入框底这类「需要摸得到」的控件 */
+  --line-strong:rgba(255,255,255,.12);
+  /* 文字：3 级。ink-3 也要过 4.5:1，暗屏下才读得清 */
+  --ink:#E9F0F8; --ink-2:#A6B8CD; --ink-3:#7A8DA4; --ink-inv:#F2F7FF;
+  /* 品牌 / 语义：主色只做关键动作、当前选中、数据强调，不做大面积背景 */
+  --brand:#3B82F6; --brand-soft:rgba(59,130,246,.12); --brand-ink:#9CC6FF;
+  --cyan:#22D3EE; --cyan-soft:rgba(34,211,238,.13);
+  --ok:#3FD39A; --ok-soft:rgba(63,211,154,.10);
+  --warn:#F5A524; --warn-soft:rgba(245,165,36,.10);
+  --bad:#F2555A;  --bad-soft:rgba(242,85,90,.10);
+  --blue:#5EA0FF; --blue-soft:rgba(94,160,255,.14);
+  /* 地图专用：多人共同跑过的格子（白）与波点衫的底色。
+     这两个不是界面色，是「图上的数据」，所以单列，别和 --surface 混用。 */
+  --map-shared:#F4F7FC;
+  /* 字阶：8 档，一档一职责，相邻至少差 2px */
+  --fs-dsp:32px; --fs-h1:24px; --fs-h2:20px; --fs-title:16px;
+  --fs-lead:15px; --fs-body:14px; --fs-cap:12px; --fs-micro:11px;
+  /* 间距：4pt 栅格 */
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px;
+  --sp-6:24px; --sp-8:32px;
+  /* 圆角：4 档，按组件分，不再「一张卡一个值」 */
+  --r-1:10px; --r-2:14px; --r-3:18px; --r-pill:999px;
+  /* 阴影：e1 普通卡（黑影 + 发丝线），e2 hero（品牌描边 + 蓝影，一页一处） */
+  --e1:0 1px 0 rgba(255,255,255,.03), 0 6px 18px -12px rgba(0,0,0,.9);
+  --e2:0 0 0 1px rgba(96,165,250,.20), 0 20px 44px -28px rgba(59,130,246,.45);
+}
+
+:root{
+  --surface2:var(--surface-2);
+  --line2:var(--line);
+  --ink2:var(--ink-2);
+  --muted:var(--ink-2);
+  --faint:var(--ink-3);
+  --amber:var(--warn); --amber-soft:var(--warn-soft);
+  --red:var(--bad); --red-soft:var(--bad-soft);
+  --r:var(--r-3);
+  --shadow:var(--e1);
+  /* 旧 --glow 是「品牌描边 + 蓝影」，现在只留给 hero（--e2）。
+     普通卡片一律用 --e1，所以这里指向 e1，误用也不会满屏发光。 */
+  --glow:var(--e1);
+}
+
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;color:var(--ink);line-height:1.6;font-size:14px;
+  background:var(--bg);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased}
+/* 两层辉光挪到固定伪元素：`background-attachment:fixed` 会让 WebView 在每次
+   滚动时重绘整面背景（而不是缓存成层），中低端机就是「滚动发涩、下拉闪一下」。
+   伪元素只合成一次，视觉效果完全一样。 */
+/* 一页一处辉光：页面本身只留一层极淡的冷色渐晕。
+   原来这里叠了两层（蓝 .17 + 青 .10），再加上页头 kicker 的 12px 文字发光、
+   积分卡的内发光、六件衫徽章的同色外环，一屏四处亮，焦点被摊平成一个
+   「哪里都在发光」的均值。现在页面这层只负责把顶部压出一点冷色，
+   辉光交给页面上唯一那个主数据卡。 */
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+  background:
+    radial-gradient(900px 520px at 78% -8%, rgba(59,130,246,.09), transparent 62%)}
+a{color:var(--brand-ink);text-decoration:none}
+/* 全局左右留白统一 16：原来 14，返回链接、标题、卡片、榜单行四种左边界
+   （14 / 16 / 14 / 25）混在一起，看着「说不上哪里没对齐」。
+   16 也让卡片内边距 16 与页面边距重合，文字落在同一条竖线上。 */
+.app{max-width:820px;margin:0 auto;padding:0 16px calc(30px + env(safe-area-inset-bottom))}
+.back{display:inline-flex;align-items:center;gap:5px;margin:8px 0 -4px;
+  min-height:44px;padding:0;
+  font-size:12px;color:var(--brand-ink);text-decoration:none}
+.back:active{opacity:.6}
+/* 页头不再画收尾横线。
+   原来用一道「蓝→青→透明」的 1px 渐变线给仪表盘收边，但页头下面紧跟着
+   就是卡片：卡片自己有发丝线边框，再叠一条蓝渐变线，两条线相距 19px，
+   看着像一条没对齐的分隔符。而且那条是蓝色的，和发丝线不是一套语言。 */
+.page-head{padding:20px 0 15px;margin-bottom:4px;position:relative}
+.page-head.after-back{padding-top:14px}
+/* 页头不再挂右上角动作按钮：0.6.13 起一图流归到「我的」页的低频动作里。
+   page() 的 action 参数仍留给二级页，首页不再传它。 */
+/* 有右上角动作时给标题和副标题留出位置，长标题不会钻到按钮底下 */
+.page-head.with-act h1,.page-head.with-act .lede{padding-right:92px}
+/* 页头右上角的单动作按钮（组页那个齿轮）。44px 是触控目标的下限，
+   不能只看图标 18px 就把它做小。 */
+.hact{position:absolute;right:0;top:12px;width:44px;height:44px;border-radius:14px;
+  display:flex;align-items:center;justify-content:center;font-size:16px;
+  color:var(--ink2);text-decoration:none;border:1px solid var(--line);
+  background:var(--surface-2)}
+.hact:active{background:var(--brand-soft);border-color:var(--line-brand)}
+/* kicker 不再做文字发光：11px 的字挂 12px 高斯模糊，在暗底上会糊成一团
+   青色雾，读起来是「亮」而不是「清楚」。颜色本身已经够区分。 */
+.kicker{font-size:11px;font-weight:600;letter-spacing:2px;color:var(--cyan)}
+/* 页头标题降到 24（--fs-h1）：它和卡片里的主数据（32，--fs-dsp）必须差一档，
+   否则「周末拉练队」和「63.8」一样大，第一眼不知道看哪个。
+   数字一屏只有一个，标题一页只有一个，两者的层级关系是固定的。 */
+.page-head h1{margin:6px 0 4px;font-size:var(--fs-h1,24px);font-weight:600;
+  letter-spacing:-.5px;line-height:1.25}
+.lede{margin:0;font-size:14px;color:var(--muted)}
+.meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:3px 9px;
+  border-radius:999px;background:rgba(15,22,34,.72);border:1px solid var(--line);color:var(--ink2)}
+.chip.ok{background:var(--brand-soft);border-color:rgba(59,130,246,.34);color:var(--brand-ink)}
+a.chip{min-height:44px;padding:0 14px;justify-content:center}
+.chip b{font-weight:600;color:var(--ink)}
+.chip.warn{background:var(--amber-soft);border-color:var(--warn);color:var(--warn)}
+/* 状态胶囊：形状统一，只换色调。
+   以前每处各写一套（绿的、蓝的、橙的、虚线的），同一屏里能出现三种圆角
+   和三个字号，看着像不同人做的。现在只许用这一个组件 + 五种色调。 */
+.pill{display:inline-flex;align-items:center;justify-content:center;height:26px;
+  padding:0 10px;border-radius:var(--r-pill);font-size:var(--fs-micro,11px);
+  font-weight:600;white-space:nowrap;border:1px solid transparent;
+  font-variant-numeric:tabular-nums}
+.pill.ok{color:var(--ok);background:var(--ok-soft);border-color:rgba(63,211,154,.28)}
+.pill.run{color:var(--brand-ink);background:var(--brand-soft);border-color:var(--line-brand)}
+.pill.warn{color:var(--warn);background:var(--warn-soft);border-color:rgba(245,165,36,.28)}
+.pill.bad{color:var(--bad);background:var(--bad-soft);border-color:rgba(242,85,90,.28)}
+/* 虚线灰：计划外、跳过这类「有这件事但不算计划内」的状态 */
+.pill.mute{color:var(--ink-3);background:transparent;border:1px dashed rgba(148,163,184,.38)}
+/* 中性胶囊：既不是状态也不是动作，只是「几个并列的选项」（今日建议、
+   筛选条件）。用灰边灰字，别和表示状态的彩色胶囊抢注意力。 */
+.pill.ghost{color:var(--ink-2);background:var(--surface-2);
+  border-color:var(--line)}
+/* 实心品牌色：只给「今天」这种唯一的当前项，一屏最多一个 */
+.pill.brand{color:var(--ink-inv);background:var(--brand);border-color:transparent}
+/* 区块间距统一 32：原来是 24 / 40 / 48 三种混着来（.sec 24、
+   页头下 40、区块后 48），同一屏里三种节奏，眼睛会觉得「说不出的不整齐」。 */
+.sec{margin-top:32px}
+.sec-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px}
+/* 区块标题从 12px 字距 1.4px 的小标改成 16px 粗体：小标那套是「杂志目录」
+   的做法，在手机上字太小、层级反而低于正文里的数字。 */
+.sec-head h2{margin:0;font-size:var(--fs-title,16px);font-weight:600;letter-spacing:0;
+  color:var(--ink);position:relative;padding-left:11px}
+/* 竖条：纯品牌色、16px 高。原来用青→蓝渐变 + 青色外发光，一屏六七个
+   区块就有六七个发光点，hero 的焦点被稀释掉了。 */
+.sec-head h2::before{content:"";position:absolute;left:0;top:50%;width:3px;height:16px;
+  margin-top:-8px;border-radius:2px;background:var(--brand)}
+.sec-head .more{font-size:var(--fs-body,14px);color:var(--brand-ink);
+  display:inline-flex;align-items:center;min-height:44px;padding:0 2px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grid.one{grid-template-columns:1fr}
+/* 恢复度卡里的 4 个分项：一行两项、各带一条 3px 的分数条。
+   原来这里是「睡眠 35% / HRV 30% …」一整行字，读得出权重却读不出得分。 */
+.mm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:14px}
+.mm .i{background:rgba(9,14,22,.52);border:1px solid var(--line2);
+  border-radius:10px;padding:8px 10px;min-width:0}
+.mm .n{font-size:11px;color:var(--muted);letter-spacing:.3px}
+.mm .v{font-size:14px;font-weight:600;margin-top:1px;
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mm .d{font-size:11px;color:var(--faint);margin-top:1px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mm .b{height:3px;border-radius:999px;background:var(--line);
+  overflow:hidden;margin-top:6px}
+.mm .b i{display:block;height:100%;border-radius:999px;
+  background:linear-gradient(90deg,var(--brand),var(--cyan))}
+/* 睡眠 / 体重这类「一项一个数」的卡：大数字 + 一行说明 + 迷你趋势线 */
+/* 竖向数据格：--surface-2 底，不加边框和阴影（卡里套卡会显脏） */
+.vital{background:var(--surface-2);border-radius:var(--r-2);padding:12px 13px 10px;
+  min-width:0}
+.vital .k{font-size:11px;letter-spacing:.6px;color:var(--muted)}
+.vital .num{font-size:24px;font-weight:600;line-height:1.15;margin-top:3px;
+  letter-spacing:-.6px;font-variant-numeric:tabular-nums;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vital .num small{font-size:12px;font-weight:500;letter-spacing:0;
+  color:var(--muted);margin-left:3px}
+.vital .sub{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.5;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  overflow:hidden}
+.vital .sub2{font-size:12px;color:var(--faint);margin-top:2px;line-height:1.5;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  overflow:hidden}
+.vital .spark{margin-top:6px;display:block}
+.vital .none{font-size:12px;color:var(--faint);margin-top:8px}
+/* 普通卡片：--surface 平底 + 1px 发丝线（§4.3）。
+   原来是 180° 深蓝渐变 + 顶沿一道蓝色高光：全站三十多张卡各有一道高光，
+   叠在一起就是「满屏科技感」的来源，而参考稿的卡是平的。 */
+.card{background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--r);padding:16px;
+  box-shadow:var(--shadow);position:relative;overflow:hidden}
+.card.flat{background:transparent;border-style:dashed;box-shadow:none}
+/* 相邻两张卡必须留 12：设置页里「加入表单 + 原因提示」曾经是两张边框相贴，
+   看上去像一张画坏了的卡。 */
+.card+.card{margin-top:12px}
+.card.flat::after{display:none}
+.card.brand{background:
+  radial-gradient(340px 190px at 84% -10%, rgba(59,130,246,.32), transparent 70%),
+  linear-gradient(180deg,rgba(20,32,52,.96),rgba(12,19,31,.96));
+  border-color:var(--line-brand);box-shadow:var(--glow)}
+.card h3{margin:0 0 10px;font-size:12px;font-weight:600;letter-spacing:1.2px;color:var(--muted)}
+.hero{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}
+/* 主视觉数字：实色 + 负字距。
+   原来走「白→蓝」渐变 + 投影辉光，被设计语言 §3.1 规则 6 明确禁掉——
+   渐变文字在高分屏上边缘发虚，外发光又和 hero 的唯一焦点打架。
+   现在是 --ink 实色，靠 32px 的字号和字重抓眼，不需要底色渐变。 */
+.big{font-size:32px;font-weight:600;line-height:1;letter-spacing:-1.2px;
+  font-variant-numeric:tabular-nums;color:var(--ink)}
+.big small{font-size:14px;font-weight:500;letter-spacing:0;color:var(--muted);
+  margin-left:6px;-webkit-text-fill-color:var(--muted);filter:none}
+.hero-side{text-align:right;font-size:12px;color:var(--muted)}
+.hero-side b{display:block;font-size:15px;color:var(--ink)}
+.bar{height:6px;border-radius:999px;background:var(--brand-soft);overflow:hidden;margin-top:14px}
+.bar i{display:block;height:100%;border-radius:999px;
+  background:linear-gradient(90deg,var(--cyan),var(--brand));
+  box-shadow:0 0 14px rgba(59,130,246,.75)}
+.lab{font-size:12px;color:var(--muted);letter-spacing:.2px}
+.val{font-size:20px;font-weight:600;line-height:1.2;margin-top:4px;
+  font-variant-numeric:tabular-nums;color:var(--ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.val.sm{font-size:20px}
+.note{font-size:12px;color:var(--faint);margin-top:3px}
+.row{display:flex;align-items:center;gap:12px;
+  background:var(--surface);
+  border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:8px;
+  color:inherit;cursor:pointer;box-shadow:var(--shadow)}
+.row:active{background:var(--brand-soft);border-color:var(--line-brand)}
+/* 当前选中的周期行：左侧一道蓝条 + 蓝底。滚动列表里要一眼看出
+   「现在这张柱状图讲的是哪个月」，否则点完还是一排一模一样的行。 */
+.row.on{background:var(--surface-2);border-color:var(--line-brand);
+  box-shadow:inset 2px 0 0 var(--brand)}
+.row.on .t{color:var(--ink)}
+.row.on .go{color:var(--brand-ink)}
+/* 图标底座：--surface-2 + 品牌色字形（§4.7）。
+   原来是蓝青渐变 + 内发光，一屏十几行就是十几块霓虹方块。 */
+.row .ic{flex:0 0 auto;width:34px;height:34px;border-radius:var(--r-1);display:flex;
+  align-items:center;justify-content:center;font-size:15px;font-weight:600;
+  background:var(--surface-2);color:var(--brand-ink);border:1px solid var(--line)}
+.row .ic.b{color:var(--brand-ink)}
+.row .ic.a{color:var(--warn)}
+.row .tx{min-width:0;flex:1}
+/* 标题最多两行：活动名是「日期 时间 · 名称」拼出来的，长一点就被截成
+   省略号，看不出是哪次。参数行本来就会换行，不用 nowrap。 */
+.row .t{font-size:14px;font-weight:600;line-height:1.35;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  overflow:hidden;word-break:break-word}
+.row .d{font-size:12px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+.row .go{margin-left:auto;color:var(--faint);font-size:16px;flex:0 0 auto}
+/* 行尾开关：和数据源那种「当前用哪个」不同，它表示服务开不开。
+   视觉上只有 38×22，但**命中区做到 44×44**——22px 高的可点元素手指按不准，
+   audit 也会判「矮可点」。轨道用 ::before 画，滑块仍由 <i> 表示。
+   点击命中开关自己，事件委托从 e.target 往上找，不会连带触发整行动作。 */
+.row .sw{position:relative;flex:0 0 auto;margin-left:auto;width:44px;height:44px;
+  cursor:pointer}
+.row .sw::before{content:"";position:absolute;left:3px;top:11px;width:38px;height:22px;
+  border-radius:10px;background:var(--line-strong);transition:background .18s}
+.row .sw i{position:absolute;left:5px;top:13px;width:18px;height:18px;border-radius:50%;
+  background:var(--ink-inv);transition:transform .18s,background .18s}
+.row .sw.on::before{background:var(--ok)}
+.row .sw.on i{transform:translateX(16px);background:var(--bg)}
+.acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+/* 「我的」页 2 列网格：图标在左，标题 + 一行说明在右，整卡固定 68px，
+   与账号行（67px）同一节奏。旧版是竖排「图标 / 标题 / 最多两行说明」，
+   副标题有的 1 行有的 2 行，被 grid 拉伸后同排 136px、下一排只有 119px，
+   两组网格之间也差一截；说明一律单行省略后所有卡片严格等高。 */
+.act{display:grid;grid-template-columns:28px minmax(0,1fr);
+  grid-template-rows:auto auto;column-gap:9px;row-gap:2px;
+  align-content:center;box-sizing:border-box;height:68px;padding:8px 10px;
+  background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--r);color:inherit;
+  cursor:pointer;box-shadow:var(--shadow);min-width:0}
+.act:active{background:var(--brand-soft);border-color:var(--line-brand)}
+.act .ai{grid-row:1/3;align-self:center;width:28px;height:28px;border-radius:10px;
+  display:flex;align-items:center;justify-content:center;font-size:14px;
+  background:var(--surface-2);
+  color:var(--brand-ink);border:1px solid var(--line)}
+.act .at,.act .ad{min-width:0;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.act .at{font-size:14px;font-weight:600;line-height:1.25;color:var(--ink)}
+.act .ad{display:block;font-size:11px;line-height:1.35;color:var(--muted)}
+/* 只读卡片（如「AI 模型服务」）：不暗示可点，也就不该有按下态 */
+.act.flat{cursor:default}
+.act.flat:active{background:var(--surface);border-color:var(--line)}
+/* 只收紧「我的」页的节奏，别的 tab 留白一概不动 */
+.me .sec{margin-top:16px}
+.me .sec-head{margin-bottom:8px}
+.me-diag{margin-top:10px}
+.me .grid.three .card{box-sizing:border-box;height:88px;padding:7px 9px}
+.me .grid.three .val{font-size:20px;line-height:1.15;margin-top:2px}
+.me .grid.three .note{font-size:11px;line-height:1.3;margin-top:2px;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+  overflow:hidden}
+.me .rc-about{padding:12px 14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  border:1px solid var(--line);background:rgba(15,22,34,.72);color:var(--ink2);
+  border-radius:999px;padding:0 16px;min-height:44px;font-size:14px;
+  font-family:inherit;cursor:pointer}
+/* 主按钮：品牌实色 + 白字（§4.6）。
+   原来是蓝→青渐变 + 深色字 + 蓝影，一屏几个就变成一片青光；
+   现在只靠实色和字重区分层级，一屏最多一个。 */
+.btn.primary{background:var(--brand);border-color:transparent;
+  color:var(--ink-inv);font-weight:600}
+/* 危险按钮（解散组这类不可逆动作）：红描边 + 红字，不填实色——
+   填实色会让人以为「这已经按下去了」。全局一份，别在页面里各写一套。 */
+.btn.danger{border-color:rgba(242,85,90,.42);color:var(--bad)}
+.btn.danger:active{background:var(--bad-soft)}
+.btn:active{opacity:.85}
+.empty{padding:20px 4px;font-size:14px;color:var(--muted);line-height:1.8}
+/* 行内空态（引导设计 §5 / 设计语言 §4.15）：44px 虚线行，左「为什么空」、
+   右「点这里能做什么」。空态必须带动作，只写一句「暂无数据」等于把用户
+   留在原地。整行可点，命中区就是 44，不靠文字撑。 */
+.gaprow{display:flex;align-items:center;gap:12px;min-height:44px;
+  margin-top:12px;padding:0 12px;border:1px dashed var(--line-strong);
+  border-radius:var(--r-2);font-size:var(--fs-body,14px);color:var(--ink-3);
+  text-decoration:none}
+.gaprow b{margin-left:auto;font-weight:600;color:var(--brand-ink);white-space:nowrap}
+.gaprow:active{background:var(--surface-2)}
+.link-act{display:inline-flex;align-items:center;min-height:44px;
+  color:var(--brand-ink);text-decoration:none}
+.foot{margin-top:30px;padding-top:14px;border-top:1px solid var(--line2);
+  font-size:11px;color:var(--faint);line-height:1.8}
+form.filters{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+form.filters label{display:inline-flex;gap:5px;align-items:center;font-size:12px;color:var(--muted)}
+input,select{font-family:inherit;font-size:12px;color:var(--ink);
+  background:var(--surface-2);border:1px solid var(--line);border-radius:10px;
+  padding:7px 9px;max-width:100%}
+input:focus,select:focus{outline:none;border-color:var(--brand);
+  box-shadow:0 0 0 3px var(--brand-soft)}
+.pager{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+/* 训练计划：今日课表 + 本周 7 天 */
+.plan-hero{background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--r-3);
+  padding:16px 18px;position:relative;overflow:hidden}
+.plan-hero .t{font-size:var(--fs-h1,24px);font-weight:600;line-height:1.3;
+  letter-spacing:-.6px}
+/* 标题 + 完成胶囊：首页与计划页共用一个函数渲染，样式也放一处 */
+.plan-hero .ph{display:flex;align-items:flex-start;gap:10px}
+.plan-hero .ph .t{flex:1;min-width:0}
+.plan-hero .ph .pill{flex:0 0 auto;margin-top:3px}
+/* 本周完成的 6 段小条：比「2/6 次」更容易一眼看出还剩几次 */
+.wseg{display:flex;gap:4px;align-items:center;margin-top:12px}
+.wseg i{flex:0 0 auto;width:26px;height:6px;border-radius:999px;
+  background:var(--line-strong)}
+.wseg i.on{background:var(--brand)}
+.plan-hero .d{font-size:14px;color:var(--ink2);margin-top:6px;line-height:1.7}
+.plan-hero .n{font-size:12px;color:var(--muted);margin-top:10px}
+.plan-hero .n + .n{margin-top:4px}
+.wk{display:flex;flex-direction:column;gap:7px}
+/* 周课表行：日期列 | 内容 | 状态贴右。
+   日期列原来是 40px，「周二」两字加日期就装不下，中文被逐字折行、和卡片
+   重叠——设计语言 §4.8 记的就是这个 bug。现在 56px + 一道竖发丝线，
+   日期和课名分开，眼睛不用猜「周四」是日期还是课名的一部分。 */
+.wrow{display:grid;grid-template-columns:56px minmax(0,1fr) auto;
+  align-items:center;column-gap:12px;
+  background:var(--surface);
+  border-radius:var(--r-2);padding:11px 13px;border:1px solid var(--line)}
+.wrow .wd{display:flex;flex-direction:column;gap:1px;white-space:nowrap;
+  align-self:stretch;justify-content:center;padding-right:9px;
+  box-shadow:inset -1px 0 0 var(--line);
+  font-size:15px;font-weight:600;color:var(--ink);line-height:1.25}
+.wrow .wd i{font-style:normal;font-size:11px;font-weight:400;color:var(--ink-3)}
+.wrow .wb{min-width:0;font-size:16px;font-weight:600;line-height:1.4}
+.wrow .wb em{display:block;font-style:normal;font-size:12px;color:var(--muted);
+  font-weight:400;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 今天这一行：整行描品牌色边 + 抬升面。
+   原来是「左侧 3px 条」——一条竖线在整行里太弱，扫一眼分不出哪行是今天。 */
+.wrow.today{background:var(--surface-2);border-color:var(--line-brand);
+  box-shadow:0 0 0 1px var(--line-brand)}
+.wrow.today .wd{color:var(--brand-ink);box-shadow:inset -1px 0 0 rgba(96,165,250,.22)}
+.wrow.rest .wb{color:var(--muted);font-weight:400}
+/* 草稿页要看清「为什么这么排」和每节课的说明，不能像周视图那样省略号截断 */
+.whyrow{display:flex;gap:8px;font-size:12px;color:var(--ink2);
+  padding:7px 0;border-bottom:1px solid var(--line2)}
+.whyrow:last-child{border-bottom:0}
+.whyrow .wno{flex:0 0 14px;color:var(--muted);font-variant-numeric:tabular-nums}
+.whyrow .wtxt{flex:1 1 auto;min-width:0;line-height:1.55;word-break:break-word}
+.wrow.dwk .wb em{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.5}
+.override{display:flex;align-items:center;gap:6px;font-size:12px;
+  color:var(--muted);margin-top:10px;line-height:1.5}
+.override input{width:16px;height:16px;accent-color:var(--brand)}
+/* 表单里的开关：纯 CSS，状态由 input:checked 驱动，提交时跟着表单走。
+   和「我的」页那个 .sw 不一样——那个走 data-act 调原生，这个必须能被 submit。 */
+.tsw{position:relative;display:inline-block;width:46px;height:26px;
+  flex:0 0 46px;cursor:pointer}
+.tsw input{position:absolute;inset:0;width:100%;height:100%;margin:0;
+  opacity:0;cursor:pointer;z-index:1}
+.tsw i{position:absolute;inset:0;border-radius:999px;
+  background:var(--line-strong);transition:background .16s;pointer-events:none}
+.tsw i::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;
+  border-radius:50%;background:var(--ink-3);
+  transition:transform .16s,background .16s}
+.tsw input:checked + i{background:var(--ok)}
+.tsw input:checked + i::after{transform:translateX(20px);background:var(--bg)}
+.tsw input:focus-visible + i{box-shadow:0 0 0 3px rgba(59,130,246,.3)}
+.kvline{display:flex;justify-content:space-between;gap:12px;font-size:12px;
+  color:var(--ink2);padding:7px 0;border-bottom:1px solid var(--line2)}
+.kvline:last-child{border-bottom:0}
+.kvline b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;
+  /* 长 URL / 长单词（计划的导入来源就是一条 https 链接）以前会撑破卡片，
+     手机上更明显：右侧直接顶出屏幕。min-width:0 让 flex 子项能收缩，
+     overflow-wrap 让它在任意位置断行，而不是整段挤成一条。 */
+  min-width:0;overflow-wrap:anywhere;text-align:right}
+/* ---- 训练小组：一组一张卡 ----
+   原来是一行一条（组名 + 一句「本周第 N/M 名」）。三个组叠在一起是三条
+   同构的细线，看完只知道「我有三个组」，不知道每个组里我过得怎么样。
+   一组一卡，卡上回答三件事：这个组多大、我在里面第几、我在这儿拿到了什么。 */
+.gcard{display:block;padding:16px;margin-bottom:12px;text-decoration:none;
+  color:inherit;background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-3)}
+.gcard:last-child{margin-bottom:0}
+.gcard:active{background:var(--surface-2)}
+.gc-h{display:flex;align-items:center;gap:8px}
+.gc-n{flex:1 1 auto;min-width:0;font-size:var(--fs-title,16px);font-weight:600;
+  color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gc-h .chev{flex:0 0 auto;color:var(--muted);font-size:15px}
+/* 概述一行：几个人、全组这周跑了多少。名次放下一行单独说，不挤在这 */
+.gc-m{margin:3px 0 0;font-size:var(--fs-cap,12px);color:var(--ink-3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 我在这组的位置：左边名次、右边里程（里程是这一屏的第二个大数字） */
+.gc-me{display:flex;align-items:baseline;gap:8px;margin-top:9px}
+.gc-me .rk{font-size:var(--fs-body,14px);font-weight:600;color:var(--ink);
+  white-space:nowrap}
+.gc-me .rk i{font-style:normal;font-weight:400;font-size:var(--fs-micro,11px);
+  color:var(--ink-3);margin-left:6px}
+.gc-me .km{margin-left:auto;font-size:var(--fs-title,16px);font-weight:600;
+  color:var(--brand-ink);font-variant-numeric:tabular-nums}
+.gc-me .km i{font-style:normal;font-size:var(--fs-micro,11px);font-weight:400;
+  color:var(--ink-3);margin-left:2px}
+/* 目标：一条 3px 进度 + 一行小字。没有目标就整块不出现（不留空条） */
+.gc-goal{margin-top:9px}
+.gc-goal .bar{height:3px;border-radius:2px;background:var(--line);overflow:hidden}
+.gc-goal .bar>i{display:block;height:100%;border-radius:2px;background:var(--brand)}
+.gc-goal p{margin:5px 0 0;font-size:var(--fs-micro,11px);color:var(--ink-3)}
+/* 成就：六件衫画满六个位置（没拿到的空心），右边挂探索徽章。
+   只画拿到的那几件，就看不出「这组里我还有几件没拿到」。 */
+.gc-hon{display:flex;align-items:center;gap:3px;margin-top:11px;padding-top:10px;
+  border-top:1px solid var(--line2)}
+.gc-hon .jsh{width:19px;height:19px}
+.gc-hon .hn{margin-left:5px;font-size:var(--fs-micro,11px);font-weight:600;
+  color:var(--ink-2);white-space:nowrap}
+.gc-hon .jx{width:17px;height:17px;margin-left:auto;color:var(--brand-ink)}
+.gc-hon .jsh.off + .jsh.off{margin-left:0}
+.rank{display:flex;align-items:center;gap:9px;min-height:56px;padding:0;
+  border-bottom:1px solid var(--line2)}
+.rank:last-child{border-bottom:0}
+.rank .no{flex:0 0 22px;font-size:12px;color:var(--muted);
+  font-variant-numeric:tabular-nums}
+/* 名字不再吃掉全部剩余宽度：flex 让名字紧贴图标，里程用 margin-left:auto 顶到右边。
+   之前 .nm 是 1 1 auto，图标被推到最右侧，看着像「名字和徽章各在一头」。 */
+.rank .nm{flex:0 1 auto;min-width:0;font-size:14px;color:var(--ink2);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank .sub{font-size:11px;color:var(--muted);margin-left:5px}
+/* 名字后面的标记位：只放图形（衫 + 探索徽章），不放文字。
+   单独一层是为了不参与 .nm 的省略号——名字太长时截名字，图标不能被截掉。 */
+.rank .mk{flex:0 0 auto;display:flex;align-items:center;gap:3px}
+/* 15px：比名字的字号略大一点，才能在 14px 的字旁边看出是件衣服 */
+.rank .jr{width:15px;height:15px}
+.rank .km{flex:0 0 auto;margin-left:auto;font-size:14px;font-weight:600;
+  color:var(--ink);font-variant-numeric:tabular-nums}
+/* 单位不省：「42.3」单独一行是跑量还是配速、是公里还是英里，全靠猜。
+   数字用 600，单位退成 11px 的 --ink-3——单位是注解，不是数据。 */
+.rank .km i{font-style:normal;font-size:var(--fs-micro,11px);font-weight:400;
+  color:var(--ink-3);margin-left:2px}
+.rank.me{background:var(--brand-soft);border-radius:10px;margin:0 -8px;padding:0 8px}
+/* 榜单被截到前 10 时，我和前 10 之间那一行省略号：不是数据，是「这里断了」。
+   不给它 56px 行高，否则空出一块，看着像缺了第 11 名。 */
+.rk-gap{display:flex;align-items:center;justify-content:center;height:24px;
+  color:var(--ink-3);font-size:12px;letter-spacing:2px}
+/* 「完整榜单」这类区块末尾的唯一动作：占满一行，和上面的榜单同宽 */
+.btn.full{display:flex;width:100%;box-sizing:border-box}
+.chal{padding:10px 0;border-bottom:1px solid var(--line2);display:block;
+  color:inherit;text-decoration:none}
+.chal:last-child{border-bottom:0}
+.chal:active{opacity:.85}
+.chal .t{font-size:14px;font-weight:600;color:var(--ink);display:flex;
+  align-items:center;gap:8px}
+/* 赛事卡整张可点：右侧 › 是唯一的「这里能进去」的线索 */
+.chal .t .chev{margin-left:auto;color:var(--ink-3);font-size:15px;line-height:1}
+.chal .m{font-size:11px;color:var(--muted);margin-top:3px}
+/* 赛事详情里「已达成」的日期：绿、小、不换行，挂在名字后面 */
+.rank .done{font-size:var(--fs-micro,11px);color:var(--ok);white-space:nowrap}
+.bar{height:5px;border-radius:3px;background:var(--line2);margin-top:7px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--brand);border-radius:3px}
+.bar.done i{background:var(--ok)}
+/* 无框区块：组页里除了「远征」那张入口，其余数据块都直接铺在页面上。
+   每条卡都有 1px 边框 + 圆角 + 内阴影，六个区块叠起来就是一堵墙；
+   数据本身有分隔线，不需要再给它们各发一个盒子。
+   左边留 11px 是为了和区块标题对齐——标题前面有 3px 竖条 + 8px 间距，
+   正文不缩进的话，榜单行会比「本周榜」这几个字明显靠左，看着像没对齐。 */
+.flat{padding:2px 0 2px 11px}
+/* 折叠：一年用一次的（建赛事、换邀请码）默认收起，行本身当标题用。
+   summary 去掉默认三角，换成右侧一个会转的 ›，展开与否一眼能看出来。 */
+.fold{border-top:1px solid var(--line2);margin-top:12px}
+/* 卡片后面紧跟的折叠入口（组列表底部的「再加入一个组」）要再让开一点：
+   12 是卡与卡的距离，卡片和「下一块」之间该是 20。 */
+.fold-gap{margin-top:20px}
+/* 卡后面紧跟一句说明时别贴着卡边 */
+.card+.note{margin-top:12px}
+.fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;
+  gap:8px;min-height:44px;font-size:12px;color:var(--brand-ink)}
+.fold>summary::-webkit-details-marker{display:none}
+.fold>summary .fx{margin-left:auto;color:var(--muted);transition:transform .15s}
+.fold[open]>summary .fx{transform:rotate(90deg)}
+/* 折叠块里的正文（不给的话表单会贴着分隔线，还没有左右留白） */
+.foldbody{padding:2px 0 10px}
+/* 不可逆动作前的确认勾选：44 高、整行可点 */
+.ckline{display:flex;align-items:center;gap:9px;min-height:44px;
+  font-size:var(--fs-cap,12px);color:var(--ink-2);cursor:pointer}
+.ckline input{width:18px;height:18px;margin:0;flex:0 0 auto;
+  accent-color:var(--brand)}
+/* 展开态的「再加一个 / 建一个」是个入口标题，不是「更多」小尾巴：
+   提到正文档、改用正文色，并给下面卡片留出呼吸。 */
+.fold-lg>summary{font-size:var(--fs-body,14px);font-weight:600;color:var(--ink);
+  padding-bottom:8px}
+.fold-lg>summary .fx{color:var(--ink-3)}
+/* 设置项一行一个：左边名字、右边控件，没有外框，只靠间距分组 */
+/* 分段控件：一条胶囊槽 + 选中块。一屏里两组（粒度 / 运动类型）用同一形态，
+   比两排散装 chip 更容易看出「这是单选」。 */
+/* 分段控件：一条胶囊槽 + 选中块。
+   宽度跟内容走（max-content），不铺满整行——铺满时四五个选项被拉得一样宽，
+   看着像导航栏，反而看不出「这是一组单选」。 */
+.seg{display:flex;gap:3px;background:var(--surface-2);border-radius:var(--r-pill);
+  padding:3px;margin-bottom:8px;width:max-content;max-width:100%}
+.seg a{flex:0 1 auto;min-height:44px;display:flex;align-items:center;
+  justify-content:center;border-radius:var(--r-pill);text-decoration:none;
+  font-size:var(--fs-cap,12px);color:var(--ink-2);white-space:nowrap;padding:0 14px;
+  border:1px solid transparent}
+/* 选中块用品牌色描边 + 淡底：和 `.pill.run` 同一套语义，用户不用重新学 */
+.seg a.ok{background:var(--brand-soft);border-color:var(--line-brand);
+  color:var(--ink);font-weight:600}
+/* 历史概览：三个数在一张卡里，用竖线切成三格。
+   三张独立小卡会把「本月 / 本年 / 累计」读成三个并列指标，其实是一句
+   递进的话；一格一竖线才是同一件事的三个时间尺度。 */
+.ovrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-3);padding:14px 0;margin:2px 0 0}
+.ovc{padding:0 12px;min-width:0}
+.ovc+.ovc{border-left:1px solid var(--line)}
+.ovc .v{font-size:var(--fs-h1,24px);font-weight:600;letter-spacing:-.8px;
+  color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ovc .v small{font-size:var(--fs-micro,11px);font-weight:500;letter-spacing:0;
+  color:var(--ink-3);margin-left:3px}
+.ovc .k{margin-top:2px;font-size:var(--fs-micro,11px);color:var(--ink-3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 周期行：左列「周期 + 状态」/ 中列「数据 + 横条」/ 右侧箭头。
+   原来一行里塞「图标 + 月份·中文月 + 次数·里程·小时」，中文月和数字挤在
+   一起，一列读下来完全没有对齐的边。 */
+.prow{display:grid;grid-template-columns:auto minmax(0,1fr) 12px;
+  align-items:center;column-gap:14px;margin-bottom:8px;padding:11px 13px;
+  border-radius:var(--r-2);background:var(--surface);border:1px solid var(--line);
+  text-decoration:none;color:inherit}
+.prow.on{background:var(--surface-2);border-color:var(--line-brand);
+  box-shadow:0 0 0 1px var(--line-brand)}
+.pm{display:flex;flex-direction:column;gap:3px;white-space:nowrap;
+  font-size:var(--fs-lead,15px);font-weight:600;color:var(--ink);
+  font-variant-numeric:tabular-nums}
+.pm i{font-style:normal;font-size:var(--fs-micro,11px);font-weight:400;color:var(--ink-3)}
+.pm i.now{color:var(--brand-ink)}
+.pd{min-width:0;font-size:var(--fs-cap,12px);color:var(--ink-2);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pb{display:block;height:4px;margin-top:7px;border-radius:999px;
+  background:var(--line);overflow:hidden}
+.pb i{display:block;height:100%;border-radius:999px;background:var(--brand)}
+.prow .go{font-size:16px;color:var(--ink-3);line-height:1}
+.prow.on .go{color:var(--brand-ink)}
+/* 连续空周期合并行：虚线边一眼看出「这里没有数据但可以展开」，
+   实线会和真实数据行混在一起。 */
+.gap{margin:0 0 8px}
+.gap>summary{display:flex;align-items:center;justify-content:space-between;
+  gap:10px;min-height:44px;padding:0 13px;list-style:none;cursor:pointer;
+  border:1px dashed var(--line);border-radius:var(--r-2);
+  font-size:12px;color:var(--ink-3)}
+.gap>summary::-webkit-details-marker{display:none}
+.gap[open]>summary{border-style:solid;color:var(--ink-2)}
+.gap .gx{font-size:11px;color:var(--ink-3)}
+.gap[open] .gx{opacity:0}
+.gap .gi{padding:6px 13px;font-size:11px;color:var(--ink-3)}
+/* 设置行按 §4.7 的列表行节奏：64 高、行间一条发丝线。
+   原来是 44——和按钮同高，一列下来控件几乎连成一串，看着像贴住的卡片。 */
+.setrow{display:flex;align-items:center;gap:10px;min-height:64px;
+  border-bottom:1px solid var(--line2)}
+.setrow:last-of-type{border-bottom:0}
+/* 标签列固定 52px：「转让组长」「路线共享」都是四字，44px 会折成两行。
+   只钉第一个 span，后面的说明文字要能自己撑开和换行。 */
+.setrow>span{font-size:12px;color:var(--muted)}
+.setrow>span:first-child{flex:0 0 52px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.setrow input,.setrow select{flex:1 1 auto;min-width:0;min-height:44px;
+  max-width:240px}
+/* 组页的表单输入：32px 是浏览器默认，手机上又细又难点。统一 44。 */
+.kvline input,.kvline select{min-height:44px;min-width:0}
+.setrow>.btn,.setrow>button{flex:0 0 auto}
+/* 小号只缩字号和内边距，**不缩触控高度**：34px 的按钮在手机上一半按不中，
+   体检（tools/audit_ui.py，阈值 40）也是这么判的。 */
+.btn.sm{min-height:44px;padding:0 12px;font-size:12px;border-radius:10px}
+/* 「我的」页三个数字一行说完：它们是一句话的三个分句，不需要各发一张卡 */
+.minirow{display:flex;flex-wrap:wrap;gap:4px 16px;padding:2px 0;
+  font-size:12px;color:var(--muted)}
+.minirow b{font-size:14px;font-weight:600;color:var(--ink);
+  font-variant-numeric:tabular-nums;margin-right:2px}
+/* 一行小字：把「还有谁没共享 / 谁是组长」这种备注压在榜单底下，
+   不再单开一个「成员」区块——成员就是榜上那些人。 */
+.tinyline{font-size:11px;color:var(--faint);margin-top:8px;line-height:1.5}
+/* 本周成绩条：我第几、多少分、穿着哪件衫。一行说完，不做榜单页。 */
+.sline{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 9px;
+  padding:9px 0 2px}
+.sline .rk{font-size:12px;color:var(--ink2);font-weight:600}
+.sline b{font-size:20px;font-weight:600;color:var(--ink);
+  font-variant-numeric:tabular-nums;letter-spacing:-.4px;line-height:1}
+.sline b i{font-style:normal;font-size:11px;font-weight:400;
+  color:var(--faint);margin-left:2px}
+.sline .tt{font-size:11px;color:var(--warn);background:var(--warn-soft);
+  border:1px solid var(--warn-soft);border-radius:999px;padding:1px 7px}
+/* 衫：一个小色块 + 名字。六件同时出现也不会挤，因为字号压到 10.5 */
+.sbit{display:inline-flex;align-items:center;gap:5px;font-size:11px;
+  color:var(--muted);white-space:nowrap}
+/* 9px 而不是 8px：圆点衫要在这一颗小点上画波点，8px 只能塞下 2×2 个红点，
+   远看和白衫没有区别；多给 1px 就能看出「白底红点」这件事。 */
+.sbit i{width:9px;height:9px;border-radius:50%;flex:0 0 9px;
+  box-shadow:0 0 0 1px rgba(255,255,255,.2) inset}
+.sline2{display:flex;flex-wrap:wrap;gap:4px 10px;padding:2px 0 8px}
+/* Bingo 5×5。grid item 默认 min-height:auto，会被文字撑高，一行里有长任务
+   时整行就会变高、格子不再方正；所以显式 min-height:0 + overflow:hidden。 */
+.bgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:2px 0 10px}
+.bcell{aspect-ratio:1/1;min-height:0;overflow:hidden;border-radius:10px;padding:3px;
+  border:1px solid var(--line2);background:rgba(255,255,255,.015);
+  display:flex;align-items:center;justify-content:center;text-align:center;
+  font-size:11px;line-height:1.3;color:var(--faint);letter-spacing:-.2px}
+.bcell.on{background:var(--brand-soft);border-color:rgba(59,130,246,.34);color:var(--ink)}
+.bcell.free{background:var(--cyan-soft);border-color:rgba(34,211,238,.3);color:var(--cyan)}
+/* 组内路线图。卡片贴边、图例压在下面一行——地图是主体，图例别抢高度。 */
+.gmapcard{padding:0;overflow:hidden}
+.gmap{display:block;width:100%;height:auto}
+.gmap .mapsrc{font:10px/1 -apple-system,system-ui,sans-serif;fill:rgba(232,240,251,.5)}
+.lgs{display:flex;flex-wrap:wrap;gap:6px 12px;padding:10px 12px 12px;
+  border-top:1px solid var(--line2)}
+.lgi{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--ink2)}
+.lgi i{width:9px;height:9px;border-radius:2px;flex:0 0 9px}
+.lgi b{font-weight:600;color:var(--muted)}
+/* 共同跑过的格子：白色,和地图上那条白带对应 */
+.lgi i.sh{background:var(--map-shared)}
+/* 跨省分片：每片一个小标题 + 一张图。标题给地名和格数，
+   不然三张图排下来分不清哪张是哪儿。 */
+.shard-h{display:flex;align-items:baseline;justify-content:space-between;
+  gap:10px;padding:14px 2px 6px;font-size:12px;font-weight:600;color:var(--ink)}
+.shard-h:first-child{padding-top:2px}
+.shard-h i{font-style:normal;font-size:11px;font-weight:400;color:var(--faint)}
+/* setrow 的左侧标签默认会被 flex 压缩换行（「路线共／享」），有需要时钉住 */
+.nowrap{white-space:nowrap;flex:0 0 auto}
+/* ---- 本周荣誉：六项收成一张卡里的六行，点哪行展哪行 ----
+   目标是「一屏看完六项」。所以收起态只留一行：衫型图标 + 称号 + 得主 + 颜色，
+   口径和完整榜都折在展开态里。六张独立卡片收起来也有 6 圈边框和 5 个 8px 间距，
+   光边距就占掉小半屏，所以并进一个容器、用分隔线分。 */
+.jsh{width:28px;height:28px;display:block;flex:0 0 auto}
+.jsh.lg{width:30px;height:30px}
+.hintro{margin:0 0 10px;font-size:var(--fs-cap,12px);color:var(--ink-3);
+  line-height:1.6}
+.hintro + .hintro{margin-top:4px}
+/* 「为什么叫衫」折在页尾：谈资，不该占首屏 */
+.hwhy{margin:12px 0 2px;font-size:var(--fs-cap,12px)}
+.hwhy>summary{display:flex;align-items:center;min-height:44px;cursor:pointer;
+  color:var(--brand-ink);list-style:none}
+.hwhy>summary::-webkit-details-marker{display:none}
+.hwhy .hintro{margin:0 0 4px}
+.honbox{background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-3);padding:0 14px;margin-bottom:10px}
+.hon{border-top:1px solid var(--line2)}
+.hon:first-child{border-top:0}
+/* 收起态一行：56px 高，和榜单行同节奏 */
+.hon>summary{list-style:none;display:flex;align-items:center;gap:9px;
+  min-height:56px;padding:5px 0;cursor:pointer}
+.hon>summary::-webkit-details-marker{display:none}
+.hon>summary:active{opacity:.72}
+.hon .hn{flex:0 0 auto;font-size:var(--fs-body,14px);font-weight:600;color:var(--ink);
+  white-space:nowrap}
+/* 得主：一行放不下就省略号；没得主时说原因，不能空着 */
+.hon .hw{flex:1 1 auto;min-width:0;font-size:var(--fs-cap,12px);color:var(--ink-3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hon .hw b{font-weight:600;color:var(--ink-2)}
+.hon .chev{flex:0 0 auto;color:var(--ink-3);font-size:15px;line-height:1;
+  transition:transform .16s}
+.hon[open] .chev{transform:rotate(90deg)}
+.hon .hbody{padding:0 0 10px 39px}
+.hon .hint{margin:0 0 2px;font-size:var(--fs-cap,12px);color:var(--ink-3);
+  line-height:1.5}
+/* 颜色标签：称号是主标，颜色退成第二层——收起态也能看出「这是黄衫那一项」 */
+.hon-tag{flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;height:22px;
+  padding:0 8px;border-radius:var(--r-pill);font-size:var(--fs-micro,11px);
+  font-weight:600;color:var(--ink-2);background:var(--surface-2);
+  border:1px solid var(--line)}
+.hon-tag i{width:6px;height:6px;border-radius:50%;background:var(--c)}
+/* 探索徽章那行不是衫：图标是「虚线方框 + 定位点」，和六件衫区分开。
+   边框画在 SVG 里（虚线描边），不是 CSS border——这样和衣服图标同尺寸对齐。 */
+.hon .jx{width:30px;height:30px;flex:0 0 auto;color:var(--brand-ink)}
+/* 完整榜：人少，全部列出来。每行 32px，比自己那行用品牌色标出来 */
+.hlist{list-style:none;margin:2px 0 0;padding:0}
+.hlist li{display:flex;align-items:center;gap:9px;min-height:32px;
+  font-size:var(--fs-body,14px);color:var(--ink2);border-top:1px solid var(--line2)}
+.hlist li:first-child{border-top:0}
+.hlist .n{flex:0 0 18px;font-size:var(--fs-micro,11px);color:var(--muted);
+  font-variant-numeric:tabular-nums}
+.hlist .a{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
+.hlist .v{flex:0 0 auto;font-weight:600;color:var(--ink);
+  font-variant-numeric:tabular-nums}
+.hlist li.me{color:var(--brand-ink)}
+.hlist li.me .a,.hlist li.me .v{color:var(--brand-ink)}
+.hlist li.win .a{font-weight:600;color:var(--ink)}
+
+/* ---- 小组页核心数据卡（名次 + 分数 + 称号 / 六件衫徽章） ----
+   参考稿的「一卡收拢核心数据」：分数是这张卡的主数，六件衫从两行文字
+   压成 6 枚 28px 圆徽章。得主信息进 title 和点击后的榜单页，不再铺在首屏。 */
+.scorecard{position:relative;background:var(--surface);
+  border:1px solid var(--line-brand);border-radius:var(--r-3);
+  padding:16px 16px 14px;margin-bottom:12px;
+  box-shadow:0 14px 34px -26px rgba(59,130,246,.55)}
+.sc-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.sc-k{display:block;font-size:var(--fs-body,14px);color:var(--ink-2)}
+.sc-v{margin-top:3px;font-size:var(--fs-dsp,32px);font-weight:600;line-height:1.05;
+  letter-spacing:-1px;color:var(--brand-ink);
+  font-variant-numeric:tabular-nums}
+.sc-v i{font-style:normal;font-size:var(--fs-title,16px);font-weight:400;
+  color:var(--ink-3);margin-left:3px;letter-spacing:0}
+/* 口径行：这是全页最大的数字，必须自己说清是什么分，不能让人猜。
+   12（--fs-cap）是能读的最小一档，再小就成了附注。 */
+.sc-note{margin-top:6px;font-size:var(--fs-cap,12px);color:var(--ink-3);
+  line-height:1.45}
+.sc-shirts{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin-top:14px;padding-top:13px;border-top:1px solid var(--line);
+  text-decoration:none;color:inherit;min-height:44px}
+.sc-badges{display:flex;align-items:center;gap:12px}
+/* 徽章就是那一组衫的小号版：没拿到是空心虚线衫，拿到了是实色衫。
+   原来画圆点——六个彩色圆点谁也说不清是衫还是标签，圆点衫的波点在
+   小圆上又和白衫糊成一片（1/6 看着像 6 件全有）。 */
+.sc-badges .jsh{width:26px;height:26px}
+.sc-more{font-size:var(--fs-micro,11px);color:var(--brand-ink);white-space:nowrap}
+/* 分数与称号的说明：挂在核心卡底部，一点就展开。
+   用户看到「50.6 分」和「同行者」两样东西，页面上没有任何地方能确认
+   它们是怎么来的——这行入口就是给这两个疑问的。 */
+.scorehow{margin-top:8px;border-top:1px solid var(--line)}
+.scorehow>summary{list-style:none;cursor:pointer;display:flex;align-items:center;
+  gap:8px;min-height:44px;font-size:var(--fs-cap,12px);color:var(--brand-ink)}
+.scorehow>summary::-webkit-details-marker{display:none}
+.scorehow>summary .fx{margin-left:auto;color:var(--muted);transition:transform .15s}
+.scorehow[open]>summary .fx{transform:rotate(90deg)}
+.scorehow .shbody{padding:2px 0 6px}
+/* 一项一份分数：名称 + 得分/权重，下面一条「我 vs 满分」的小条，
+   再下面一行原始数据（我 25.6 km · 最高 42.1 km）——没有最后这行，
+   「12.3/30」还是算不出为什么。 */
+.sp{padding:9px 0;border-bottom:1px solid var(--line2)}
+.sp:last-child{border-bottom:0}
+.sp-h{display:flex;align-items:baseline;justify-content:space-between;gap:10px;
+  font-size:var(--fs-cap,12px);color:var(--ink-2)}
+.sp-h b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.sp-h b i{font-style:normal;font-weight:400;color:var(--ink-3);
+  font-size:var(--fs-micro,11px)}
+.sp .bar{margin-top:6px}
+.sp-s{margin-top:4px;font-size:var(--fs-micro,11px);color:var(--muted)}
+.sp-t{margin:12px 0 4px;font-size:var(--fs-cap,12px);font-weight:600;
+  color:var(--ink-2)}
+
+/* ---- 目标入口行 ----
+   56px、整行可点。48px 是个尴尬的高度：它既不是「列表行 64」，也不是
+   「按钮 44」，在两组网格之间谁都不属于。取 56 = 44 触控区 + 上下各 6 的留白，
+   和榜单行（56）同高，视线扫下来是一条节奏。 */
+.goalrow{margin-bottom:12px}
+.goalrow>summary{display:flex;align-items:center;gap:10px;min-height:56px;
+  padding:0 14px;list-style:none;cursor:pointer;
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-2);color:inherit}
+.goalrow>summary::-webkit-details-marker{display:none}
+.goalrow .gk{font-size:var(--fs-lead,15px);font-weight:600;color:var(--ink);
+  white-space:nowrap}
+/* 12 而不是 11：这行里有「建议多少 km」「完成百分之几」，是影响决策的信息，
+   不是附注。用 --fs-micro 会让人以为可以跳过。 */
+.goalrow .gs{font-size:var(--fs-cap,12px);color:var(--ink-3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.goalrow .chev{margin-left:auto;color:var(--ink-3);font-size:16px;line-height:1}
+.goalrow[open]>summary{border-radius:var(--r-2) var(--r-2) 0 0;
+  background:var(--surface-2)}
+.goalrow .gbody{padding:2px 14px 12px;background:var(--surface-2);
+  border:1px solid var(--line);border-top:0;
+  border-radius:0 0 var(--r-2) var(--r-2)}
+/* 还没定目标时的一键入口气：和 goalrow 同高同底，只是右边多一个按钮。
+   左列两行（标题 + 建议），按钮跨两行居中；360 宽下按钮 ≤92px，
+   副文用省略号兜底，不把按钮挤出去。 */
+.goalcta{display:grid;grid-template-columns:minmax(0,1fr) auto;
+  grid-template-rows:auto auto;column-gap:12px;align-items:center;
+  min-height:56px;margin-bottom:12px;padding:8px 12px 8px 14px;
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-2)}
+.goalcta .gk{font-size:var(--fs-lead,15px);font-weight:600;color:var(--ink);
+  white-space:nowrap}
+.goalcta .gs{grid-column:1;font-size:var(--fs-cap,12px);color:var(--ink-3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.goalcta .btn.primary{grid-column:2;grid-row:1 / 3;white-space:nowrap}
+
+/* 小组页的「衫 / 目标 / 结对 / 预言」四行。
+   类名特意用 .kvrows 而不是 .wk——.wk 已经是计划页周课表的容器，
+   两处同名会让周课表被套进这里的 24px 列里，变成竖排叠字。 */
+/* 两列：标签列固定 24px，内容列自适应。原来那版把三项塞进 flex 换行，
+   每项语序还不一样（目标…已跑…达成 / 结对…我/他…逆袭），读起来像三句
+   不相干的话。 */
+.kvrows{display:grid;grid-template-columns:24px minmax(0,1fr);gap:4px 8px;
+  padding:2px 0 0;font-size:var(--fs-cap,12px);color:var(--ink2);line-height:1.5}
+.kvrows .k{color:var(--ink-3)}
+
+.kvrows .v{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kvrows .v.wrap{white-space:normal;overflow:visible;display:flex;flex-wrap:wrap;
+  gap:2px 9px}
+/* 左右都要留白：只给左边距的话，「已跑 38.1」会和「达成」粘成「38.1达成」 */
+.kvrows .v s{text-decoration:none;color:var(--muted);margin:0 7px}
+.kvrows .v b{font-weight:600;color:var(--ink)}
+.kvrows .v b.hit{color:var(--cyan)}
+/* 功能入口：4 列并列小图标。数据用行、功能用图标，两类东西形态不同才好扫。
+   不加卡片边框——加了就是四张大卡片，占掉一行多的高度；这里要的是「一排
+   应用图标」，主体应该是图标本身。 */
+/* 三列：六件衫从这个入口里去掉了（核心数据卡的徽章行就是它），
+   四个入口剩三个，还按四列排会在右边留一个空洞。
+   三列之后每格有 110px 宽，光放一个 34px 图标太空——所以每格升级成
+   「图标 + 名字 + 一个数 + 一条进度」，它才有资格占掉这一屏的高度。 */
+.qgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;
+  padding:4px 0 12px}
+.qg{display:flex;flex-direction:column;align-items:center;gap:4px;
+  padding:12px 6px 10px;border-radius:var(--r-2);text-decoration:none;min-width:0;
+  min-height:118px;background:var(--surface);border:1px solid var(--line)}
+.qg:active{background:var(--surface-2)}
+/* 没有进度条的格子：内容垂直居中，不然三格里只有它顶在上面、底下空一块 */
+.qg.nobar{justify-content:center}
+/* 入口图标：和 .row .ic 同一套（--surface-2 + 品牌色字形）。
+   原来是青→蓝渐变 + 内发光，四个方块在暗底上像四盏小灯。 */
+.qg .qi{width:40px;height:40px;border-radius:var(--r-2);display:flex;align-items:center;
+  justify-content:center;font-size:20px;font-style:normal;
+  background:var(--surface-2);color:var(--brand-ink);border:1px solid var(--line)}
+.qg .qn{font-size:12px;font-weight:600;color:var(--ink-2);white-space:nowrap;
+  max-width:100%;overflow:hidden;text-overflow:ellipsis}
+/* 数值和说明：一格只说一件事（Bingo 12/25 · 1 线 / 足迹 23 格 / 远征 128/240）。
+   数值 15 而不是 14——它比标签高一档，扫一眼先看到数。 */
+.qg .qv{margin-top:2px;font-size:var(--fs-lead,15px);font-weight:600;color:var(--ink);
+  line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.qg .qs{font-size:var(--fs-micro,11px);color:var(--ink-3);white-space:nowrap}
+/* 进度条：只在「有分母」的格子里出现（Bingo / 远征）。它比再写一行字便宜，
+   而且三个格子高度靠 min-height 对齐，有没有条都不影响。 */
+.qg .qb{width:100%;height:3px;border-radius:2px;background:var(--line);
+  margin-top:auto;overflow:hidden}
+.qg .qb>i{display:block;height:100%;background:var(--brand);border-radius:2px}
+/* 邀请码 + 复制：空榜那一块要能直接把码发出去，不用先钻进设置页 */
+.invrow{display:flex;align-items:center;gap:10px;margin-top:10px}
+.invrow .iv{font-size:var(--fs-lead,15px);font-weight:600;letter-spacing:1.6px;
+  color:var(--ink);font-variant-numeric:tabular-nums}
+/* ---- 动态：一条活动一张卡 ----
+   原来是一行一条：色点 + 昵称 + 「4.7 km · 26:41 · 爬升 32 m」+ 日期。
+   十八行叠起来像一张流水账，读不出「这次跑得怎么样」，评论还挤成一个小数字。
+   现在一条一卡：谁 / 多少（大字）/ 距离标尺 / 三项数据 / 最新三条评论。 */
+/* 卡片本身**不再是链接**：里面现在有评论表单和 details，
+   <a> 里嵌 form 是非法结构，点输入框会触发跳转。 */
+.acard{display:block;padding:13px 14px;margin-bottom:10px;
+  color:inherit;background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-3)}
+.acard:last-child{margin-bottom:0}
+.ac-h{display:flex;align-items:center;gap:7px;min-width:0}
+.fd{width:8px;height:8px;flex:0 0 auto;border-radius:50%;
+  box-shadow:0 0 0 1px rgba(255,255,255,.2) inset}
+.ac-n{font-size:var(--fs-body,14px);font-weight:600;color:var(--ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ac-h .fk{font-style:normal;flex:0 0 auto;font-size:var(--fs-micro,11px);
+  color:var(--muted)}
+.ac-d{flex:0 0 auto;margin-left:auto;font-size:var(--fs-micro,11px);
+  color:var(--faint);white-space:nowrap}
+/* 主数字：距离。这一屏只有一个 32 的字（和核心数据卡的分数同档） */
+.ac-km{font-size:var(--fs-dsp,32px);font-weight:600;color:var(--ink);
+  line-height:1;letter-spacing:-1px;font-variant-numeric:tabular-nums}
+.ac-km i{font-style:normal;font-size:var(--fs-cap,12px);font-weight:400;
+  color:var(--ink-3);margin-left:4px;letter-spacing:0}
+/* 剪影 + 数据：左图右字。图 72 是「能看清形状」的下限，
+   再小就只剩一团墨点；右侧两行（大数字 + 元信息）刚好和图等高。 */
+.ac-mid{display:flex;align-items:center;gap:12px;margin-top:12px}
+/* 轨迹剪影：浅底方块 + 成员色折线。底色比卡片亮一档，线才浮得出来 */
+/* 88 而不是 72：轨迹的形状细节（小弯、折返的尖角）在 72 里会被压成
+   「一条折线」，88 才看得出这是条真实的路线。 */
+.ac-tr{width:88px;height:88px;flex:0 0 auto;border-radius:var(--r-2);
+  background:var(--surface-2);border:1px solid var(--line2);
+  padding:7px;box-sizing:border-box}
+.ac-tr polyline{fill:none;stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round}
+/* 没有 GPS 的活动（室内/器械）或旧数据：占位方块，写「无轨迹」而不是画假线。
+   画一条装饰性曲线会让人以为那是他的路线。 */
+/* 占位用虚线框：视觉上像「这里本该有张图」，而不是一个空方块 */
+.ac-ph{width:88px;height:88px;flex:0 0 auto;border-radius:var(--r-2);
+  background:transparent;border:1px dashed var(--line-strong);
+  display:flex;align-items:center;justify-content:center;
+  font-size:var(--fs-micro,11px);color:var(--muted)}
+.ac-body{flex:1 1 auto;min-width:0}
+/* 元信息一行：时长 · 平均配速 · 爬升。放不下就省略，不折行——
+   折行会让同一屏里卡片高度参差。 */
+.ac-sub{margin:7px 0 0;font-size:var(--fs-cap,12px);color:var(--ink-3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+/* 最新三条评论：昵称淡一点、内容亮一点，一行一条，超出省略 */
+.ac-c{margin-top:12px;padding-top:2px;border-top:1px solid var(--line2)}
+/* 评论：收起时一行（最新一条 + 「共 N 条 ›」），点开在卡片里展开全部。
+   44 高是因为它是个可点区，和站内其它行同一档。 */
+.ac-cm>summary{display:flex;align-items:center;gap:8px;min-height:44px;
+  list-style:none;cursor:pointer;font-size:var(--fs-cap,12px)}
+.ac-cm>summary::-webkit-details-marker{display:none}
+.ac-sumline{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;color:var(--ink2)}
+.ac-sumline b{font-weight:600;color:var(--ink-3);margin-right:5px}
+.ac-sumline em{font-style:normal;font-size:15px;vertical-align:-1px}
+.ac-sumline.none{color:var(--muted)}
+.ac-cnt{flex:0 0 auto;color:var(--brand-ink);white-space:nowrap}
+/* 展开态：摘要行只剩「收起」，评论摘要和「去留一句」都该让位给下面的内容 */
+.ac-cm>summary .ac-cnt.up{display:none}
+.ac-cm[open]>summary{justify-content:flex-end}
+.ac-cm[open]>summary .ac-sumline{display:none}
+.ac-cm[open]>summary .ac-cnt:not(.up){display:none}
+.ac-cm[open]>summary .ac-cnt.up{display:inline}
+.ac-cb{padding:0 0 6px}
+/* 卡片内的「说一句」：输入框 + 发，一行 */
+.ac-say{display:flex;align-items:center;gap:8px;margin-top:4px}
+/* 这里**不能用 width:100%**：.cm-in 的 100% 在 flex 里会反过来把容器撑开
+   （百分比宽度 + flex-basis:auto 的循环依赖），评论一展开卡片就比屏幕宽，
+   出现横向滚动。basis 归零、靠 flex-grow 填满才是可缩的。 */
+.ac-say .cm-in{flex:1 1 0;width:auto;min-width:0}
+.ac-say button{flex:0 0 auto}
+.ac-c p{margin:0 0 5px;font-size:var(--fs-cap,12px);color:var(--ink2);
+  line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ac-c p:last-child{margin-bottom:0}
+.ac-c p b{font-weight:600;color:var(--ink-3);margin-right:5px}
+.ac-c p em{font-style:normal;font-size:15px;vertical-align:-1px}
+.ac-c .ac-more{display:block;margin-top:7px;font-size:var(--fs-micro,11px);
+  color:var(--brand-ink)}
+.ac-c .none{font-size:var(--fs-cap,12px);color:var(--muted)}
+/* 评论：表情一排按钮 + 一句话输入 */
+.erow{display:flex;gap:6px;flex-wrap:wrap;padding:2px 0 8px}
+.eform{margin:0}
+.ebtn{font-size:20px;line-height:1;padding:7px 10px;min-width:44px;
+  min-height:44px;border-radius:10px;
+  border:1px solid var(--line2);background:rgba(255,255,255,.02);cursor:pointer}
+.ebtn:active{background:var(--brand-soft);border-color:var(--line-brand)}
+/* 每行至少 44：有 › 的那条是 44 高的点击区，不统一的话同一屏里
+   评论行的行高会一条高一条矮，看着像漏了内边距。 */
+.cm{display:flex;align-items:center;gap:7px;min-height:44px;padding:7px 0;
+  border-bottom:1px solid var(--line2);font-size:12px;color:var(--ink2);
+  flex-wrap:wrap}
+.cm:last-child{border-bottom:0}
+.cm b{font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap}
+.cm .ce{font-size:16px;line-height:1}
+/* 评论正文：昵称 + 内容，占满剩余宽度，长句自然折行 */
+.cm-b{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:7px;
+  flex-wrap:wrap}
+/* 自己的评论才有这个 ›：40×44 的点击区，折起来比直接摆删除按钮安全得多 */
+.cm-more{flex:0 0 auto;margin-left:auto}
+.cm-more>summary{width:40px;height:44px;display:flex;align-items:center;
+  justify-content:center;list-style:none;cursor:pointer;color:var(--muted);
+  font-size:15px;transition:transform .16s}
+.cm-more>summary::-webkit-details-marker{display:none}
+/* 铅笔图标不旋转：转 90° 的铅笔是歪的，只换颜色表示「已展开」 */
+.cm-more[open]>summary{color:var(--brand-ink)}
+/* 展开后独占一行，别挤在评论右边 */
+.cm-more[open]{flex:1 1 100%;margin-left:0}
+/* 展开后箭头**浮回评论行的右侧**（绝对定位，不占流）。
+   留在流里的话，它那 44 高的点击区会在评论和操作区之间顶出一条空缝，
+   而且看着像多出一个孤立的行。 */
+.cm-more[open]{position:relative}
+.cm-more[open]>summary{position:absolute;right:0;top:-38px;
+  width:40px;height:36px;font-size:var(--fs-cap,12px)}
+.cm-act{margin:2px 0 0;padding:10px 12px;
+  border-radius:var(--r-1);background:var(--surface-2)}
+/* 编辑区顶上那一行「编辑这条评论」：原来的 › 点开只有一个输入框，
+   用户不知道这是编辑、还以为在评论「这条评论本身」。 */
+.cm-ed{font-size:var(--fs-cap,12px);font-weight:600;color:var(--ink-3);
+  margin:0 0 8px}
+/* 编辑区里的表情条：和输入框是一组，压紧一点，别把卡片撑高半屏 */
+.cm-act .erow{gap:5px;padding:7px 0 0}
+.cm-act .ebtn{min-width:40px;padding:5px 8px;font-size:16px}
+/* 发言表单：输入 + 发一行，表情插在下面。表情是「插进光标」不是「直接发」 */
+.sayf{margin:0}
+.sayf .erow{padding:7px 0 0}
+/* 编辑框：44 高、占满宽度，和站内其它输入框同一套 */
+.cm-in{width:100%;min-height:44px;padding:0 12px;box-sizing:border-box;
+  border-radius:var(--r-1);border:1px solid var(--line);
+  background:var(--surface);color:var(--ink);font-size:var(--fs-body,14px)}
+.cm-in:focus{outline:none;border-color:var(--line-brand)}
+/* 保存和删除并排：它们是一组操作，竖排会各占一行 */
+.cm-act .pager{margin:8px 0 0;justify-content:flex-start;gap:8px}
+/* 计划编辑：一行一天（左日期 / 中类型 / 右里程与时长）。
+   手机上宽度紧，用 flex 固定前两列、只让数字输入弹性收缩。 */
+/* 计划编辑：一行一天。用 grid 而不是 flex——select 的固有宽度由最长选项决定，
+   flex 收缩时它会把后面的输入框挤出卡片；grid 的 minmax(0,1fr) 才是真的可缩。 */
+/* 计划编辑：一天一块，两行堆叠（上：日期 + 类型；下：数值）。
+   试过 flex/grid/table 三种横排，select 的固有宽度都会在 360 宽的手机上把
+   输入框挤出卡片；堆成两行最笨但绝对不会溢出，手指也更好点。 */
+.prow{padding:10px 0;border-bottom:1px solid var(--line2)}
+.prow:last-child{border-bottom:0}
+.prow .p1{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.prow .p1 b{font-size:14px;color:var(--ink);font-weight:600}
+.prow .p1 b span{font-size:11px;color:var(--muted);margin-left:6px;font-weight:400}
+.prow .p1 select{width:118px;flex:0 0 118px;padding:6px 6px;font-size:12px}
+.prow .p2{display:flex;align-items:center;gap:7px;margin-top:7px}
+.prow .p2 input[type=number]{flex:1 1 auto;min-width:0;padding:8px 10px;
+  font-size:14px;text-align:center}
+.prow .p2 .unit{flex:0 0 auto;font-size:12px;color:var(--muted)}
+.prow .pinfo{font-size:12px;color:var(--muted);margin-top:6px}
+.prow.past{opacity:.5}
+.prow.cur{background:var(--brand-soft);border-radius:14px;
+  margin:0 -10px;padding:10px}
+/* 整块可点的计划条：点击面积从「一个小链接」扩到整张卡。
+   里面的排版全交给 .rc-plan 的 flex，这里只负责别把链接样式漏进去。 */
+a.rc-plan-link{color:inherit;text-decoration:none;cursor:pointer;
+  -webkit-tap-highlight-color:transparent;transition:border-color .16s}
+a.rc-plan-link:active{transform:scale(.997)}
+a.rc-plan-link:focus-visible{outline:2px solid var(--line-brand);outline-offset:2px}
+a.rc-plan-link .chev{flex:0 0 auto;font-size:20px;line-height:1;color:var(--muted);
+  opacity:.65;margin-left:2px}
+/* 表单里的数字输入统一收窄：默认宽度会把卡片撑破（手机上尤其明显） */
+.kvline b{flex:0 0 auto;min-width:0;display:flex;justify-content:flex-end}
+.kvline input[type=number]{width:88px;min-width:88px;padding:5px 6px;
+  font-size:12px;text-align:center}
+.kvline input[type=checkbox]{width:20px;height:20px;min-width:0;
+  accent-color:var(--brand)}
+@media(max-width:380px){
+  /* 只有普通 .grid 退成单列；.acts 是 68px 的紧凑卡，360 宽下两列仍放得下，
+     退成单列会让「我的」页凭空多出 4 行、又变回长列表。 */
+  .grid{grid-template-columns:1fr}
+  .big{font-size:32px}
+}
+@media(max-width:340px){.acts{grid-template-columns:1fr}}
+
+/* ---- RunnerCoach 品牌角标 / 水印：ui.py、card.py、actcard.py 共用 ---- */
+.rc-badge{position:relative;display:inline-flex;align-items:center;justify-content:center;
+  flex:none;line-height:0;overflow:hidden;border-radius:30%;
+  background:radial-gradient(120% 120% at 18% 0%,rgba(96,165,250,.30),transparent 62%),
+    linear-gradient(155deg,#16273D,#0B1524 72%);
+  border:1px solid rgba(96,165,250,.36);
+  box-shadow:0 0 20px -6px rgba(59,130,246,.85),inset 0 0 14px rgba(59,130,246,.22)}
+.rc-badge::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(135deg,rgba(255,255,255,.13),transparent 46%)}
+.rc-badge>svg{position:relative;z-index:1;width:80%;height:80%;display:block}
+.rc-wm{position:absolute;pointer-events:none;z-index:0;opacity:.055;
+  filter:drop-shadow(0 0 44px rgba(59,130,246,.7))}
+.rc-wm>svg{display:block;width:100%;height:100%}
+.rc-foot{display:inline-flex;align-items:center;gap:7px;vertical-align:middle}
+.rc-foot .rc-badge{width:22px;height:22px;border-radius:var(--r-1,10px);
+  box-shadow:0 0 10px -3px rgba(59,130,246,.8)}
+.rc-foot .rc-badge>svg{width:82%;height:82%}
+.foot .rc-foot{margin-right:8px;color:#8CC2FF;font-weight:600}
+.rc-about-h{display:flex;align-items:center;gap:12px}
+.rc-about-h .rc-badge{flex:none}
+.rc-surface{position:relative;z-index:1}
+.brandline{display:flex;align-items:center;gap:9px}
+.brandline .kicker{letter-spacing:1.6px}
+.card.brand::before{content:"";position:absolute;
+  right:-24px;top:-40px;width:116px;height:116px;pointer-events:none;
+  background:url("data:image/svg+xml,%3Csvg%20class%3D%22%22%20viewBox%3D%220%200%20130%20130%22%20width%3D%22116%22%20height%3D%22116%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cdefs%3E%3Cfilter%20id%3D%22rc-glow%22%20x%3D%22-45%25%22%20y%3D%22-45%25%22%20width%3D%22190%25%22%20height%3D%22190%25%22%3E%3CfeGaussianBlur%20stdDeviation%3D%224%22%2F%3E%3C%2Ffilter%3E%3C%2Fdefs%3E%3Cg%20filter%3D%22url%28%23rc-glow%29%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M55%2034%20H75%20C92.12%2034%20106%2047.88%20106%2065%20C106%2082.12%2092.12%2096%2075%2096%20H55%20C37.88%2096%2024%2082.12%2024%2065%20C24%2047.88%2037.88%2034%2055%2034%20Z%22%20fill%3D%22none%22%20stroke%3D%22%232E7BBF%22%20stroke-width%3D%2211%22%20stroke-opacity%3D%22.95%22%2F%3E%3Cpath%20d%3D%22M55%2048%20H75%20C84.39%2048%2092%2055.61%2092%2065%20C92%2074.39%2084.39%2082%2075%2082%20H55%20C45.61%2082%2038%2074.39%2038%2065%20C38%2055.61%2045.61%2048%2055%2048%20Z%22%20fill%3D%22none%22%20stroke%3D%22%232E5A80%22%20stroke-width%3D%224%22%20stroke-opacity%3D%22.8%22%2F%3E%3Cpath%20d%3D%22M22%2065%20H48%20L57%2047%20L68%2085%20L78%2056%20L85%2065%20H108%22%20fill%3D%22none%22%20stroke%3D%22%235FA8E0%22%20stroke-width%3D%2210%22%2F%3E%3Ccircle%20cx%3D%2222%22%20cy%3D%2265%22%20r%3D%2210%22%20fill%3D%22%234FD6A6%22%2F%3E%3Crect%20x%3D%2298%22%20y%3D%2255%22%20width%3D%2220%22%20height%3D%2220%22%20rx%3D%224%22%20fill%3D%22%23E06A5F%22%2F%3E%3C%2Fg%3E%3Cg%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M55%2034%20H75%20C92.12%2034%20106%2047.88%20106%2065%20C106%2082.12%2092.12%2096%2075%2096%20H55%20C37.88%2096%2024%2082.12%2024%2065%20C24%2047.88%2037.88%2034%2055%2034%20Z%22%20fill%3D%22none%22%20stroke%3D%22%235FA8E0%22%20stroke-width%3D%225%22%2F%3E%3Cpath%20d%3D%22M55%2048%20H75%20C84.39%2048%2092%2055.61%2092%2065%20C92%2074.39%2084.39%2082%2075%2082%20H55%20C45.61%2082%2038%2074.39%2038%2065%20C38%2055.61%2045.61%2048%2055%2048%20Z%22%20fill%3D%22none%22%20stroke%3D%22%232E5A80%22%20stroke-width%3D%223%22%2F%3E%3Cpath%20d%3D%22M22%2065%20H48%20L57%2047%20L68%2085%20L78%2056%20L85%2065%20H108%22%20fill%3D%22none%22%20stroke%3D%22%23CFE6FF%22%20stroke-width%3D%223.5%22%2F%3E%3Ccircle%20cx%3D%2222%22%20cy%3D%2265%22%20r%3D%228%22%20fill%3D%22%234FD6A6%22%2F%3E%3Crect%20x%3D%22100%22%20y%3D%2257%22%20width%3D%2216%22%20height%3D%2216%22%20rx%3D%223.5%22%20fill%3D%22%23E06A5F%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E") center/contain no-repeat;
+  opacity:.05;filter:drop-shadow(0 0 20px rgba(59,130,246,.45))}
+/* 「今日课表」那张卡不再压品牌水印：它上面是今天唯一要执行的动作，
+   右上角浮一个 5% 的图形只会被当成脏点。品牌水印留给「我的」页的
+   品牌卡（.card.brand）。 */
+
+/* ---- 首屏专用作用域：只影响今日 tab ------------------------------ */
+.rc-page .page-head.rc-compact{padding:10px 0 7px;margin-bottom:2px}
+.rc-page .page-head.rc-compact h1{font-size:20px;margin:4px 0 0}
+.rc-page .page-head.rc-compact .meta{margin-top:6px}
+.rc-screen{display:flex;flex-direction:column;gap:10px}
+
+/* 四级层级：L1 26 / L2 19 / L3 11.5–12.5 / L4 11，窗口标签必须贴着数字 */
+/* 面板标题：15px 粗体 + 3px 品牌竖条，和 app 其它页的 .sec-head 同一套语气。
+   原来是 11px 字距 1.5px 的「小标」，在手机上比正文里的数字还小，
+   层级是反的。 */
+.rc-eyebrow{font-size:var(--fs-lead,15px);font-weight:600;letter-spacing:0;
+  color:var(--ink,#E9F0F8);position:relative;padding-left:10px}
+.rc-eyebrow::before{content:"";position:absolute;left:0;top:50%;width:3px;
+  height:14px;margin-top:-7px;border-radius:2px;background:var(--brand)}
+/* 三级区块标题（§3.7 区块分级）：灰字、不画品牌竖条。原来七个区块都挂
+   15px 竖条区头，等于七个「重点」抢一屏、hero 被稀释。三级区（赛事 /
+   最近活动 / 延伸阅读）降成 12px 灰标题，把竖条留给 hero 之下的二级数据区。
+   类名用 lvl3 而不是 sec：ui.py 里已有 `.sec{margin-top:32px}` 给通用区块头
+   用，复用 sec 会让这个 32px 上边距作用到三级标题上，标题上方凭空多一块留白。 */
+.rc-eyebrow.lvl3{font-size:var(--fs-cap,12px);font-weight:600;letter-spacing:.4px;
+  color:var(--ink-3,#7A8DA4);padding-left:0}
+.rc-eyebrow.lvl3::before{display:none}
+.rc-win{font-size:var(--fs-micro,11px);color:var(--ink-3,#7A8DA4);
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.rc-num{font-variant-numeric:tabular-nums;font-weight:600;
+  color:var(--ink,#E8F0FB)}
+
+/* 面板：平底色 + 发丝线，和 app 其它卡片一致。
+   原来叠了两层：168° 渐进底 + 顶部一道蓝色高光，一屏六块就是六道高光，
+   卡片边缘看着发脏。 */
+.rc-panel{position:relative;overflow:hidden;border-radius:var(--r-3,18px);padding:12px;
+  background:var(--surface,#0D141F);
+  border:1px solid var(--line,rgba(255,255,255,.065))}
+.rc-panel>*{position:relative;z-index:1}
+.rc-panel-hd{display:flex;align-items:baseline;justify-content:space-between;
+  gap:8px;margin:0 0 8px}
+
+/* 恢复 hero：一句结论 + 一句解释在左、环在右、三格分解在下、建议胶囊收尾。
+   原来是「标题条 + 环 + 三条横条分解」，结论和标题分居两块，说的是同一件事。 */
+.rc-hero{display:flex;gap:14px;align-items:center}
+.rc-ring{flex:0 0 108px;width:108px;height:108px;display:block}
+.rc-ring.alert{filter:drop-shadow(0 0 14px rgba(242,85,90,.55))}
+.rc-hero-main{flex:1;min-width:0}
+.rc-hero-t{display:flex;align-items:center;gap:8px;font-size:var(--fs-h2,20px);
+  font-weight:600;letter-spacing:-.4px;color:var(--ink,#E9F0F8);line-height:1.3}
+/* 状态灯：绿=可以练 / 琥珀=降量 / 红=休息。9px 的小圆点，光晕很淡，
+   只是让「结论」有个形状，不参与页面级辉光。 */
+.rc-dot{flex:0 0 9px;width:9px;height:9px;border-radius:50%}
+.rc-dot.ok{background:var(--ok,#3FD39A);box-shadow:0 0 9px rgba(63,211,154,.55)}
+.rc-dot.warn{background:var(--warn,#F5A524);box-shadow:0 0 9px rgba(245,165,36,.5)}
+.rc-dot.bad{background:var(--bad,#F2555A);box-shadow:0 0 9px rgba(242,85,90,.5)}
+.rc-hero-p{margin:7px 0 0;font-size:var(--fs-body,14px);line-height:1.65;
+  color:var(--ink-2,#A6B8CD)}
+/* 三格分解：标签 + 数值一行，进度条压在下面对齐整列。
+   原来是「名称 | 横条 | 数值」三列并排，横条被挤在中间只剩几像素，
+   看不出比例，也没法和上面的大数字对齐。 */
+.rc-parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;
+  margin-top:11px;padding-top:10px;border-top:1px solid var(--line,rgba(255,255,255,.065))}
+.rc-part{display:grid;grid-template-columns:minmax(0,1fr) auto;
+  grid-template-areas:"n v" "b b";gap:5px 6px;align-items:center;min-width:0}
+.rc-part .n{grid-area:n;font-size:var(--fs-micro,11px);color:var(--ink-3,#7A8DA4);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc-part .b{grid-area:b;height:3px;border-radius:999px;background:rgba(255,255,255,.09);
+  overflow:hidden;min-width:0}
+.rc-part .b i{display:block;height:100%;border-radius:999px;
+  background:linear-gradient(90deg,var(--brand,#3B82F6),var(--brand-ink,#9CC6FF))}
+.rc-part .v{grid-area:v;font-size:var(--fs-body,14px);font-weight:600;text-align:right;
+  color:var(--ink,#E9F0F8);font-variant-numeric:tabular-nums}
+/* 建议：引导词独立占一行作小标题，建议胶囊在下一行各自成块。
+   原来「今日建议 + St24×2·爬楼梯 + 优先补觉」全挤一行，胶囊和文字
+   混排，扫一眼分不清哪是引导、哪是可点的建议。 */
+.rc-advice{display:block;margin-top:12px;padding-top:10px;
+  border-top:1px solid var(--line,rgba(255,255,255,.065));
+  font-size:var(--fs-micro,11px);color:var(--ink-2,#A6B8CD)}
+.rc-advice b{display:block;color:var(--ink-3,#7A8DA4);font-weight:600;
+  letter-spacing:.3px;margin-bottom:7px}
+.rc-advice .pill{font-size:var(--fs-cap,12px);height:28px;padding:0 12px}
+.rc-advice-list{display:flex;flex-wrap:wrap;gap:6px}
+
+/* 负荷带 60：三个数并列，**不是三张卡** */
+.rc-load{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  min-height:52px;padding:4px 0;
+  border-top:1px solid var(--line2,rgba(96,165,250,.09));
+  border-bottom:1px solid var(--line2,rgba(96,165,250,.09))}
+.rc-load-hd{grid-column:1/-1;display:flex;align-items:baseline;
+  justify-content:space-between;gap:8px;padding:0 2px 2px}
+.rc-load .item{padding:0 12px;border-right:1px solid var(--line2,rgba(96,165,250,.09));
+  min-width:0}
+.rc-load .item:first-child{padding-left:2px}
+.rc-load .item:last-child{border-right:0}
+.rc-load .k{font-size:11px;color:var(--muted,#7C8FA8)}
+.rc-load .v{font-size:20px;margin-top:1px;line-height:1.25}
+.rc-load .w{font-size:11px;color:var(--faint,#7689A2)}
+
+/* 身体面板 172：2×2，每格 数值 17 + 变化 + 22 高 sparkline */
+.rc-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+/* 今日营养一行：贴在身体面板底部。横屏（大于 900px）隐藏——那边有负荷图和
+   计划，一行小字反而挤，且固定行高不许多出高度。 */
+.rc-nutline{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;padding-top:7px;
+  border-top:1px solid var(--line,rgba(255,255,255,.065));
+  font-size:11px;color:var(--muted,#7C8FA8)}
+.rc-nutline span{white-space:nowrap}
+.rc-nutline i{font-style:normal;color:var(--faint,#7689A2)}
+/* 身体数据 2×2：--surface-2 底、**无边框**。
+   原来是「半透明底 + 1px 蓝边」套在大卡里，正是设计语言 §4.3 禁止的
+   「卡里套卡」——两层描边叠在一起，边缘会显脏。 */
+.rc-cell{border-radius:var(--r-2,14px);padding:7px 10px 6px;min-width:0;
+  background:var(--surface-2,#111B29)}
+.rc-cell .k{font-size:11px;color:var(--muted,#7C8FA8)}
+.rc-cell .v{font-size:16px;margin-top:2px;line-height:1.25}
+.rc-cell .v small{font-size:12px;font-weight:500;margin-left:3px;
+  color:var(--muted,#7C8FA8)}
+/* 刻意不写 nowrap/ellipsis：体重「7 日 -0.3 kg」被截成「较…」是噪音 */
+.rc-cell .sub{font-size:11px;color:var(--faint,#7689A2);line-height:1.45;
+  margin-top:2px}
+.rc-cell .spark{display:block;height:20px;margin-top:2px}
+
+/* 计划一条 72：只放「下一次」 */
+.rc-plan{display:flex;align-items:center;gap:12px;min-height:60px}
+.rc-plan .when{flex:0 0 58px;font-size:12px;color:var(--muted,#7C8FA8);
+  line-height:1.4}
+.rc-plan .when b{display:block;font-size:16px;color:var(--brand-ink,#8CC2FF);
+  font-variant-numeric:tabular-nums}
+.rc-plan .what{min-width:0;flex:1}
+.rc-plan .t{font-size:16px;font-weight:600;line-height:1.35}
+/* 标题 + 完成胶囊：胶囊靠右、不抢标题宽度；课名过长只省略标题，不挤标签 */
+.rc-plan .th{display:flex;align-items:center;gap:8px;min-width:0}
+.rc-plan .th .t{min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
+.rc-plan .th .pill{flex:0 0 auto;height:22px;padding:0 8px;font-size:11px}
+.rc-plan .d{font-size:12px;color:var(--muted,#7C8FA8);margin-top:2px;
+  line-height:1.5}
+.rc-plan .go{flex:0 0 auto;font-size:12px;color:var(--brand-ink,#8CC2FF);
+  display:inline-flex;align-items:center;min-height:44px;padding:0 2px}
+
+/* 最近 7 天 ≈300：一个大数 + 7 根柱 + 3 条样本 */
+/* 赛事提醒：标题 + 副文在左，状态胶囊在右。
+   原来是「橙色状态 + 日期 + 动作 + 赛事名」四段挤一行，先看到「预订过期
+   7 天」才知道是哪场比赛，语序和真正关心的顺序是反的。 */
+.rc-up{display:flex;align-items:center;gap:10px;padding:9px 2px;
+  border-top:1px solid var(--line,rgba(255,255,255,.065))}
+.rc-up:first-of-type{border-top:0}
+.rc-up-t{flex:1;min-width:0}
+.rc-up-t .tt{font-size:var(--fs-body,14px);font-weight:600;color:var(--ink,#E9F0F8);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 标题本身就是进赛事详情的入口：一屏「赛事提醒」里最该能点的是那场比赛。 */
+a.rc-up-t{text-decoration:none;color:inherit}
+a.rc-up-t .tt::after{content:" ›";color:var(--ink-3,#7A8DA4);font-weight:400}
+.rc-up-t .ss{margin-top:2px;font-size:var(--fs-micro,11px);color:var(--ink-3,#7A8DA4);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc-up-r{flex:none;display:flex;align-items:center;gap:2px}
+/* 视觉上只是个 15px 的铃铛，但命中区必须 44×44（手指按不准），
+   用负 margin 把多出来的高度吃掉，行高不受影响。 */
+.rc-bell{background:none;border:0;width:44px;height:44px;padding:0;
+  display:flex;align-items:center;justify-content:center;
+  margin:-9px -6px -9px 0;font-size:15px;cursor:pointer;opacity:.5;line-height:1}
+.rc-bell.on{opacity:1}
+/* 图标从 emoji 换成线性 SVG 后，行盒不再由字体撑高，显式 block 免得基线偏移 */
+.rc-bell svg{display:block}
+/* 首页「延伸阅读」：内容一行、换行破折号接数据源，多条轮播 */
+.rc-rd{margin-top:2px}
+.rc-rd .rdi{display:none}
+.rc-rd .rdi.on{display:block}
+.rc-rd .rdt{margin:0;font-size:14px;line-height:1.6;color:var(--ink,#E8F0FB)}
+.rc-rd .rds{margin:5px 0 0;font-size:12px;color:var(--faint,#7689A2)}
+/* 可点击切换：只有 JS 确认有多条时才加 .multi，单条时不该出现手型光标，
+   也不该顶着「轻点换一条」的提示却点了没反应。 */
+.rc-rd-panel.multi{cursor:pointer;-webkit-user-select:none;user-select:none}
+.rc-rd-panel.multi:active{opacity:.86}
+.rc-rd-more{font-size:11px;color:var(--faint,#7689A2);opacity:.8;margin-left:auto}
+.rc-week-hd{display:flex;align-items:flex-end;justify-content:space-between;gap:10px}
+.rc-week-hd .big-num{font-size:24px;line-height:1.15}
+.rc-week-hd .big-num small{font-size:12px;font-weight:500;margin-left:4px;
+  color:var(--muted,#7C8FA8)}
+.rc-week-hd .side{font-size:12px;color:var(--faint,#7689A2);text-align:right;
+  line-height:1.6}
+.rc-days{display:flex;gap:7px;align-items:flex-end;margin-top:10px;height:106px}
+.rc-day{flex:1;min-width:32px;height:100%;min-height:44px;
+  display:flex;flex-direction:column;justify-content:flex-end;align-items:center;
+  gap:4px;text-decoration:none;color:var(--faint,#7689A2)}
+.rc-day .bar{width:100%;max-width:44px;border-radius:6px 6px 3px 3px;
+  background:#1B3352;min-height:0}
+/* 零值只留一个基线点，绝不画 6px 假柱（沿用 history._month_bars 的修法） */
+.rc-day.zero .bar{height:0!important}
+.rc-day .dot{width:4px;height:4px;border-radius:50%;
+  background:var(--faint,#7689A2);opacity:.6;margin-bottom:2px}
+/* 只有今天那根是亮蓝：七根同色时看不出「哪天是今天」 */
+.rc-day.on .bar{background:var(--brand,#3B82F6);
+  box-shadow:0 0 16px -5px rgba(59,130,246,.9)}
+.rc-day .lbl{font-size:11px;line-height:1.2}
+.rc-day.on .lbl{color:var(--brand-ink,#8CC2FF)}
+.rc-samples{margin-top:8px;border-top:1px solid var(--line2,rgba(96,165,250,.09))}
+/* CTL/ATL 双线只在宽屏出现：竖屏首屏不占高度，大屏负荷面板才有图可读 */
+.rc-load-chart{display:none}
+/* 活动行：图标块 + 标题/摘要 + 右侧负荷。
+   原来是一行文字里塞「名称 · 距离 · 配速 · 负荷」，一列读下来每个字都在
+   变宽变窄；现在三列固定，眼睛只用横着扫一次。 */
+.rc-sample{display:grid;grid-template-columns:34px minmax(0,1fr) auto;
+  align-items:center;column-gap:10px;min-height:44px;padding:6px 0;
+  border-bottom:1px solid var(--line2,rgba(96,165,250,.09));
+  text-decoration:none;color:inherit}
+.rc-sample:last-child{border-bottom:0}
+.rc-sample .ico{width:34px;height:34px;border-radius:var(--r-1,10px);
+  display:flex;align-items:center;justify-content:center;
+  background:var(--surface-2,#111B29);color:var(--brand-ink,#9CC6FF)}
+.rc-sample .m{min-width:0}
+.rc-sample .t{font-size:var(--fs-body,14px);font-weight:600;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink,#E9F0F8)}
+.rc-sample .d{font-size:var(--fs-micro,11px);color:var(--ink-3,#7A8DA4);margin-top:2px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc-sample .r{font-size:var(--fs-micro,11px);color:var(--ink-3,#7A8DA4);
+  white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right}
+
+/* 宽屏铺开完全交给 @media，不再有横屏按钮：倾斜手机时系统已有
+   旋转入口，再来一个 App 按钮既重复又会触发额外的系统旋转提示。 */
+.rc-foot-line{margin-top:2px;font-size:11px;color:var(--faint,#7689A2);
+  text-align:center;letter-spacing:.2px}
+@media(max-width:380px){
+  .rc-hero{gap:10px}
+  .rc-ring{flex-basis:96px;width:96px;height:96px}
+  .rc-parts{gap:8px}
+  .rc-part .n{font-size:var(--fs-micro,11px)}
+  .rc-load .item{padding:0 8px}
+}
+@media(min-width:900px){
+.rc-page{max-width:none;padding:0 16px 0}
+.rc-page .page-head{padding:8px 0 8px;margin-bottom:6px}
+.rc-page .page-head h1{font-size:20px;margin:3px 0 0}
+.rc-page .page-head .meta{margin-top:6px}
+/* 1280×800 要把页脚也收进一屏：这里只压页脚留白，不动面板高度 */
+.rc-page .foot{margin-top:8px;padding-top:6px}
+.rc-screen{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));
+  grid-template-areas:
+    "h h h h l l l l b b b b"
+    "w w w w w w w w p p p p";
+  grid-template-rows:minmax(258px,1fr) minmax(312px,1fr);
+  gap:12px;height:calc(100vh - 160px);min-height:560px}
+.rc-hero-panel{grid-area:h}
+.rc-load{grid-area:l}
+.rc-body-panel{grid-area:b}
+/* 横屏隐藏今日营养行：body 面板在固定栅格里，多一行会把行高撑破 */
+.rc-nutline{display:none}
+.rc-week-panel{grid-area:w}
+.rc-plan-panel{grid-area:p}
+/* 面板内部可滚，页面本身不滚；1280×800 无页面滚动、无面板截断 */
+.rc-panel{overflow:auto}
+/* 负荷带在竖屏是一条裸带，大屏里补上面板外壳；三个数仍并列，只是
+   CTL 是这块的唯一主数，另两个降为 L2。 */
+.rc-load{width:100%;align-items:start;align-content:center;overflow:auto;
+  border:1px solid var(--line);border-radius:var(--r-3,18px);
+  padding:10px 12px;
+  background:linear-gradient(168deg,rgba(20,31,48,.92),rgba(11,18,29,.96))}
+.rc-load .item{padding:0 10px}
+.rc-load-chart{display:block;grid-column:1/-1;margin-top:12px}
+.rc-load-chart svg{display:block;width:100%;height:96px}
+.rc-load-chart .lg{display:flex;gap:14px;font-size:11px;
+  color:var(--faint,#7689A2);margin-top:4px}
+.rc-load-chart .lg i{display:inline-block;width:10px;height:2px;
+  margin-right:5px;vertical-align:middle;border-radius:2px}
+.rc-week .rc-days{height:80px}
+}
+
+@media (orientation:landscape) and (min-width:640px) and (max-height:520px){
+.rc-page{max-width:none;padding:0 10px 4px}
+.rc-page .page-head.rc-compact{padding:2px 0 3px;margin-bottom:2px}
+.rc-page .page-head.rc-compact .brandline{display:none}
+.rc-page .page-head.rc-compact h1{font-size:15px;margin:0}
+.rc-page .page-head.rc-compact .meta{margin-top:2px}
+.rc-page .foot{margin-top:3px;padding-top:2px;line-height:1.4}
+.rc-screen{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));
+  grid-template-areas:
+    "h h h h l l l l p p p p"
+    "w w w w w w b b b b b b";
+  grid-template-rows:minmax(0,1fr) minmax(0,1fr);
+  gap:8px;min-height:0;height:calc(100vh - 92px);
+  height:calc(100dvh - 92px)}
+.rc-hero-panel{grid-area:h}
+.rc-load{grid-area:l}
+.rc-plan-panel{grid-area:p}
+.rc-week-panel{grid-area:w}
+.rc-body-panel{grid-area:b}
+.rc-panel{padding:6px 9px;border-radius:var(--r-2,14px);overflow:hidden;
+  display:flex;flex-direction:column}
+.rc-panel-hd{margin:0 0 4px}
+.rc-hero{gap:8px}
+.rc-ring{flex:0 0 68px;width:68px;height:68px}
+.rc-parts{gap:6px 8px;margin-top:6px;padding-top:6px}
+.rc-part{gap:3px 4px}
+.rc-part .n,.rc-part .v{font-size:var(--fs-micro,11px)}
+.rc-advice{display:none}
+/* 横屏一屏放不下标题：负荷带那行文字收掉，只留三个数 */
+.rc-load-hd{display:none}
+/* 负荷带在窄横屏里改竖排三行、每行的窗口标签跟在数值后面，避免
+   三列各 ~55px 时标签换行把面板撑破。 */
+.rc-load{min-height:0;padding:2px 8px;align-content:center;overflow:hidden;
+  grid-template-columns:1fr;grid-template-rows:repeat(3,auto);gap:2px;
+  border-radius:var(--r-2,14px);
+  background:var(--surface-2,#111B29)}
+.rc-load .item{display:flex;align-items:baseline;gap:8px;padding:2px 0;
+  border-right:0;border-bottom:1px solid var(--line2,rgba(96,165,250,.09))}
+.rc-load .item:last-child{border-bottom:0}
+.rc-load .k,.rc-load .w{white-space:nowrap}
+.rc-load .w{margin-left:auto}
+.rc-load .v{font-size:15px}
+.rc-load-chart{display:none}
+/* 身体 2×2 在矮横屏里会纵向溢出，改成一行四格；变化说明在 ~90px 宽的
+   格子里必然折行，横屏先收起，数值与单位保持完整。 */
+.rc-body{flex:1;min-height:0;align-content:center;gap:5px;
+  grid-template-columns:repeat(4,minmax(0,1fr))}
+.rc-cell{padding:3px 6px;border-radius:var(--r-1,10px)}
+.rc-cell .v{font-size:14px;margin-top:0}
+.rc-cell .sub,.rc-cell .spark{display:none}
+.rc-week-hd .side{display:none}
+.rc-week{flex:1;min-height:0;display:flex;flex-direction:column}
+.rc-week .rc-days{flex:1;min-height:0;height:auto;gap:5px;margin-top:4px}
+.rc-day{min-width:24px}
+/* 0 值日给一根浅底短柱，别再留一个没有任何说明的孤立小点。 */
+.rc-day.zero .dot{display:none}
+.rc-day.zero .bar{min-height:4px;background:rgba(96,165,250,.22)}
+.rc-week-hd .big-num{font-size:20px}
+.rc-samples{display:none}
+.rc-plan{flex:1;min-height:0;gap:8px}
+.rc-plan .when{flex:0 0 46px}
+.rc-plan .when b{font-size:14px}
+.rc-plan .t{font-size:14px}
+.rc-plan .go{min-height:40px}
+.rc-foot-line{display:none}
+}
+/* 老小屏横过来只有 264~320px 高：页头页脚收掉，栅格吃 calc(100dvh - 30px)。
+   0.6.12 曾为了「五块全塞一屏」把面板标题、日期、指标名全砍掉，结果真机
+   640×264 复核发现 100px 的面板里只填了 36~61px，下半截大片空白、语义也丢了。
+   这一版反过来：标题/日期/指标名按 11px 底线全部恢复，面板改 flex column
+   让内容自己撑满，柱子和身体格跟着面板长高，0 值日不再留一个孤点。 */
+@media (orientation:landscape) and (min-width:640px) and (max-height:340px){
+.rc-page{padding:0 8px 2px}
+.rc-page .page-head.rc-compact{padding:0;margin-bottom:0}
+.rc-page .page-head.rc-compact h1{font-size:12px}
+.rc-page .page-head.rc-compact .meta{display:none}
+.rc-page .foot{display:none}
+.rc-screen{grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:5px;
+  height:calc(100vh - 30px);height:calc(100dvh - 30px)}
+/* 内容 flex:1 后自动吃满面板高度，不再上半截满、下半截空。 */
+.rc-panel{padding:3px 7px;display:flex;flex-direction:column}
+.rc-panel-hd{display:flex;margin:0 0 3px;line-height:1.1;flex:none}
+.rc-panel-hd .rc-win{display:none}
+.rc-ring{flex:0 0 52px;width:52px;height:52px}
+.rc-hero{flex:1;min-height:0;gap:10px;align-items:center}
+.rc-parts{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;
+  margin-top:0;padding-top:4px;align-content:center}
+.rc-advice{display:none}
+.rc-load{gap:0;padding:2px 6px;align-content:center}
+.rc-load .item{padding:0;border-bottom:0}
+.rc-load .v{font-size:14px}
+.rc-load .k,.rc-load .w{font-size:11px}
+/* 身体回到 2×2：每格约 150px 宽，指标名完整不截断，两行正好填满面板。 */
+.rc-body{flex:1;min-height:0;gap:4px;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-rows:repeat(2,minmax(0,1fr))}
+.rc-cell{padding:2px 6px;display:flex;flex-direction:column;justify-content:center}
+.rc-cell .k{font-size:11px;white-space:normal;overflow:visible;
+  text-overflow:clip;line-height:1.15}
+.rc-cell .v{font-size:14px;margin-top:1px}
+/* 周柱撑满面板：days flex:1 让柱子跟着长高；日期标签回来；0 值日给浅底柱，
+   不再留下一个没有任何说明的孤立小点。 */
+.rc-week{flex:1;min-height:0;display:flex;flex-direction:column}
+.rc-week .rc-days{flex:1;min-height:0;height:auto;gap:4px;margin-top:2px}
+.rc-day{min-width:24px;gap:2px}
+.rc-day .lbl{display:block;font-size:11px;line-height:1.1}
+.rc-day.zero .dot{display:none}
+.rc-day.zero .bar{min-height:4px;background:rgba(96,165,250,.22)}
+.rc-week-hd .big-num{font-size:15px}
+.rc-week-hd .side{display:none}
+/* 计划只有一行内容，垂直居中比贴着顶部更自然。 */
+.rc-plan-panel{justify-content:center}
+.rc-plan{flex:1;min-height:0;gap:8px}
+.rc-plan .go{min-height:32px}
+}
+
+@media (orientation:landscape){
+  .rc-up-panel,.rc-rd-panel{display:none!important}
+}
+@media (min-width:900px){
+  .rc-up-panel,.rc-rd-panel{display:none!important}
+}
+</style></head><body><div class="app">
+
+<header class="page-head">
+  
+  
+  <div class="brandline"><div class="kicker">HISTORY · 历史</div></div>
+  <h1>历史数据</h1><p class="lede">查看活动记录，以及每周、每月和每年的运动统计</p>
+  <div class="meta"><span class="chip ok">— 起</span><span class="chip">本机 · 离线可用</span></div>
+</header>
+<main><section class="sec"><div class="sec-head"><h2>概览</h2></div><div class="ovrow"><div class="ovc"><div class="v">0.0<small>km</small></div><div class="k">本月跑量</div></div><div class="ovc"><div class="v">0<small>km</small></div><div class="k">本年跑量</div></div><div class="ovc"><div class="v">0<small>km</small></div><div class="k">累计跑量</div></div></div><div class="tinyline">本月 0 次 · 今年 0 次 · 共 0 次 · 0 小时</div></section><section class="sec"><div class="sec-head"><h2>按周期查看</h2></div><div class="seg"><a class="ok" href="/history?mode=list&type=run" data-nopush>活动列表</a><a href="/history?mode=week&type=run" data-nopush>按周</a><a href="/history?mode=month&type=run" data-nopush>按月</a><a href="/history?mode=year&type=run" data-nopush>按年</a></div><div class="seg"><a class="ok" href="/history?mode=list&type=run" data-nopush>跑步</a><a class="" href="/history?mode=list&type=bike" data-nopush>骑行</a><a class="" href="/history?mode=list&type=all" data-nopush>全部运动</a></div></section><section class="sec"><div class="sec-head"><h2>活动</h2></div><div class="card" style="margin-bottom:10px"><h3>近 12 个月跑量（km） · 点击柱子查看对应月份</h3><svg viewBox="0 0 400 210" width="100%" xmlns="http://www.w3.org/2000/svg" style="display:block;max-width:520px;margin:0 auto"><defs><linearGradient id="mb" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#2563EB"/><stop offset="1" stop-color="#3B82F6"/></linearGradient></defs><a href="/history?mode=month&amp;type=run&amp;sel=2025-12" data-nopush><rect x="0" y="12" width="28" height="160" fill="transparent" pointer-events="all"/><circle cx="14" cy="170" r="2" fill="#7689A2" opacity=".55"/><text x="14" y="198" text-anchor="middle" font-size="11" fill="#7C8FA8">12月</text></a><a href="/history?mode=month&amp;type=run&amp;sel=2026-01" data-nopush><rect x="34" y="12" width="28" height="160" fill="transparent" pointer-events="all"/><circle cx="48" cy="170" r="2" fill="#7689A2" opacity=".55"/><text x="48" y="198" text-anchor="middle" font-size="11" fill="#7C8FA8">1月</text></a><a href="/history?mode=month&amp;type=run&amp;sel=2026-02" data-nopush><rect x="68" y="12" width="28" height="160" fill="transparent" pointer-events="all"/><circle cx="82" cy="170" r="2" fill="#7689A2" opacity=".55"/><text x="82" y="198" text-anchor="middle" font-size="11" fill="#7C8FA8">2月</text></a><a href="/history?mode=month&amp;type=run&amp;sel=2026-03" data-nopush><rect x="101" y="12" width="28" height="160" fill="transparent" pointer-events="all"/><circle cx="115" cy="170" r="2" fill="#7689A2" opacity=".55"/><text x="115" y="198" text-anchor="middle" font-size="11" fill="#7C8FA8">3月</text></a><a href="/history?mode=month&amp;type=run&amp;sel=2026-04" data-nopush><rect x="135" y="12" width="28" height="160" fill="transparent" pointer-events="all"/><circle cx="149" cy="170" r="2" fill="#7689A2" opacity=".55"/><text x="149" y="198" text-anchor="middle" font-size="11" fill="#7C8FA8">4月</text></a><a href="/history?mode=month&amp;type=run&amp;sel=2026-05" data-nopush><rect x="169" y="12" width="28" height="160" fill="transparent" pointer-events="all"/><circle cx="183" cy="170" r="2" fill="#7689A2" opacity=".55"/><text x="183" y="198" text-anchor="middle" font-size="11" fill="#7C8FA8">5月</text></a><a href="/history?mode=month&amp;type=run&amp;sel=2026-06" data-nopush><rect x="203" y="12" width="28" height="160" fill="transparent" pointer-events="all"/><circle cx="217" cy="170" r="2" fill="#7689A2" opacity=".55"/><text x="217" y="198" text-anchor="middle" font-size="11" fill="#7C8FA8">6月</text></a><a href="/history?mode=month&amp;type=run&amp;sel=2026-07" data-nopush><rect x="237" y="12" width="28" height="160" fill="transparent" pointer-events="all"/><circle cx="251" cy="170" r="2" fill="#7689A2" opacity=".55"/><text x="251" y="198" text-anchor="middle" font-size="11" fill="#7C8FA8">7月</text></a><a href="/history?mode=month&amp;type=run&amp;sel=2026-08" data-nopush><rect x="271" y="12" width="28" height="160" fill="transparent" pointer-events="all"/><circle cx="285" cy="170" r="2" fill="#7689A2" opacity=".55"/><text x="285" y="198" text-anchor="middle" font-size="11" fill="#7C8FA8">8月</text></a><a href="/history?mode=month&amp;type=run&amp;sel=2026-09" data-nopush><rect x="304" y="12" width="28" height="160" fill="transparent" pointer-events="all"/><circle cx="318" cy="170" r="2" fill="#7689A2" opacity=".55"/><text x="318" y="198" text-anchor="middle" font-size="11" fill="#7C8FA8">9月</text></a><a href="/history?mode=month&amp;type=run&amp;sel=2026-10" data-nopush><rect x="338" y="12" width="28" height="160" fill="transparent" pointer-events="all"/><circle cx="352" cy="170" r="2" fill="#7689A2" opacity=".55"/><text x="352" y="198" text-anchor="middle" font-size="11" fill="#7C8FA8">10月</text></a><a href="/history?mode=month&amp;type=run&amp;sel=2026-11" data-nopush><rect x="372" y="12" width="28" height="160" fill="transparent" pointer-events="all"/><circle cx="386" cy="170" r="2" fill="#7689A2" opacity=".55"/><text x="386" y="198" text-anchor="middle" font-size="11" fill="#7C8FA8">11月</text></a></svg></div><div class="empty">还没有活动记录。</div><a class="gaprow" href="/me">还没有连接数据源<b>去连接 →</b></a><div class="pager"></div><div class="note" style="margin-top:8px">当前 1~0 条 · 共 0 条 · 2026-10-22 ~ 2026-11-27</div></section><details class="fold"><summary>按日期或类型筛选<span class="fx">›</span></summary><form class="card filters" method="get" action="/history" data-nopush>
+      <input type="hidden" name="mode" value="list">
+      <label>开始日期 <input type="date" name="start" value=""></label>
+      <label>结束日期 <input type="date" name="end" value=""></label>
+      <label>运动类型 <select name="type">
+        <option value="all">全部运动</option>
+        <option value="run" selected>只看跑步</option>
+        <option value="bike">只看骑行</option>
+      </select></label>
+      <button class="btn primary" type="submit">筛选</button>
+      <div class="tags" style="width:100%">
+        <a class="chip" href="/history?mode=list&type=run&start=2026-10-29&end=2026-11-27" data-nopush>近 30 天</a>
+        <a class="chip" href="/history?mode=list&type=run&start=2026-08-30&end=2026-11-27" data-nopush>近 90 天</a>
+        <a class="chip" href="/history?mode=list&type=run&start=2025-11-28&end=2026-11-27" data-nopush>近 365 天</a>
+        <a class="chip" href="/history?mode=list&type=run" data-nopush>全部</a>
+      </div></form></details></main>
+<div class="foot"><div class="rc-foot"><span class="rc-badge " aria-hidden="true" style="width:18px;height:18px"><svg class="" viewBox="0 0 130 130" width="18" height="18" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rc-glow" x="-45%" y="-45%" width="190%" height="190%"><feGaussianBlur stdDeviation="4"/></filter></defs><circle cx="65" cy="65" r="48" fill="#3B82F6" opacity=".30" filter="url(#rc-glow)"/><g filter="url(#rc-glow)" stroke-linecap="round" stroke-linejoin="round"><path d="M55 34 H75 C92.12 34 106 47.88 106 65 C106 82.12 92.12 96 75 96 H55 C37.88 96 24 82.12 24 65 C24 47.88 37.88 34 55 34 Z" fill="none" stroke="#2E7BBF" stroke-width="11" stroke-opacity=".95"/><path d="M55 48 H75 C84.39 48 92 55.61 92 65 C92 74.39 84.39 82 75 82 H55 C45.61 82 38 74.39 38 65 C38 55.61 45.61 48 55 48 Z" fill="none" stroke="#2E5A80" stroke-width="4" stroke-opacity=".8"/><path d="M22 65 H48 L57 47 L68 85 L78 56 L85 65 H108" fill="none" stroke="#5FA8E0" stroke-width="10"/><circle cx="22" cy="65" r="10" fill="#4FD6A6"/><rect x="98" y="55" width="20" height="20" rx="4" fill="#E06A5F"/></g><g stroke-linecap="round" stroke-linejoin="round"><path d="M55 34 H75 C92.12 34 106 47.88 106 65 C106 82.12 92.12 96 75 96 H55 C37.88 96 24 82.12 24 65 C24 47.88 37.88 34 55 34 Z" fill="none" stroke="#5FA8E0" stroke-width="5"/><path d="M55 48 H75 C84.39 48 92 55.61 92 65 C92 74.39 84.39 82 75 82 H55 C45.61 82 38 74.39 38 65 C38 55.61 45.61 48 55 48 Z" fill="none" stroke="#2E5A80" stroke-width="3"/><path d="M22 65 H48 L57 47 L68 85 L78 56 L85 65 H108" fill="none" stroke="#CFE6FF" stroke-width="3.5"/><circle cx="22" cy="65" r="8" fill="#4FD6A6"/><rect x="100" y="57" width="16" height="16" rx="3.5" fill="#E06A5F"/></g></svg></span><span>RunnerCoach</span></div>数据只保存在本机，不上传任何第三方。</div>
+</div><script>
+(function(){
+  if (window.__gcUI) return;
+  window.__gcUI = true;
+  document.addEventListener('click', function(e){
+    var n = e.target;
+    while (n && n !== document) {
+      if (n.getAttribute) {
+        var aid = n.getAttribute('data-aid');
+        if (aid) { if (window.GC && GC.activity) GC.activity(aid); return; }
+        var act = n.getAttribute('data-act');
+        if (act) {
+          /* 有原生桥就拦掉 <a href> 的默认跳转：导航按钮既要唤起高德 App，
+             不能同时又开一次网页。桌面浏览器没有 GC，保留 href 兜底。
+             只拦链接本身，别把表单里按钮的 submit 一并取消掉。 */
+          if (window.GC && GC.action) {
+            if (n.getAttribute('href')) e.preventDefault();
+            GC.action(act);
+          }
+          return;
+        }
+      }
+      n = n.parentNode;
+    }
+  }, false);
+  /* 宽屏 / 横屏由 CSS 媒体查询自动铺成五面板，不再放按钮：倾斜手机时
+     系统已经给了旋转入口，App 再放一个横屏按钮只会重复，而且强制
+     requestedOrientation 还会额外弹出一次系统旋转提示。 */
+  /* 同页参数变化（日期 / 筛选 / 分页）一律 replace：不往历史栈堆条目，
+     返回键才能保持「二级页 → 所属 tab → 今日 → 退出」这条单一链路。 */
+  document.addEventListener('click', function(e){
+    var t = e.target, a = null;
+    if (t && t.closest) a = t.closest('a[data-nopush]');
+    if (!a) return;
+    var href = a.getAttribute('href');
+    if (!href) return;
+    e.preventDefault();
+    location.replace(href);
+  }, false);
+  document.addEventListener('submit', function(e){
+    var f = e.target;
+    if (!f || !f.hasAttribute || !f.hasAttribute('data-nopush')) return;
+    e.preventDefault();
+    var qs = new URLSearchParams(new FormData(f)).toString();
+    location.replace((f.getAttribute('action') || location.pathname) + (qs ? '?' + qs : ''));
+  }, false);
+})();
+</script></body></html>

@@ -130,6 +130,11 @@ def parse_bb(payload: Any, tz_hours: int = 8) -> dict:
 # 留 30 天余量。
 LIGHT_AFTER_DAYS = 120
 
+# 增量同步最多回看几天。今天的看板/结论只用最近几周，更早的日期数据不会再变，
+# 缺了也不影响判断；每次打开都为了补几个空洞把 30 天重拉一遍，代价是几十个
+# 请求、好几秒钟——用户只会觉得「更新变慢了」。补历史走补历史那条路。
+INCREMENTAL_DAYS = 10
+
 # 远期课表多久全量补一次。日常只拉近 3 个月的日历（3 次请求），
 # 这个周期负责把 140 天之外的远期课补回来，别天天为它们多等 4 次往返。
 PLAN_FULL_EVERY_DAYS = 7
@@ -201,6 +206,11 @@ class SyncService:
         # 已经翻到底。补历史靠它判断「账号从哪天开始有记录」，不用额外请求。
         self.earliest_activity: str | None = None
         self.activities_exhausted = False
+        # 这条通道能不能保证「一次拿到全部字段」。网页会话可以，官方 API
+        # 不一定（它的端点覆盖面和会话不一样）。拿不全时写库必须用 merge：
+        # `upsert_daily` 默认**整行覆盖**，少一个字段就会把那天已有的值
+        # 抹成 NULL——线上「配了 key 之后睡眠/HRV/静息心率全空」就是这么来的。
+        self.partial = bool(getattr(client, "partial", False))
 
     def sync_day(self, date: str, extras: bool = False,
                  hrv: dict | None = None, light: bool = False) -> dict:
@@ -218,11 +228,18 @@ class SyncService:
             raise
         if daily:
             row.update(parse_daily(daily, date))
+        else:
+            # 日汇总一条都没拿到（通道不支持 / 接口抽风 / 会话被顶）。
+            # **这条不能写库**：`upsert_daily` 是整行覆盖，空行落下去会把这一天
+            # 已有的睡眠、HRV、静息心率、身体电量全抹成 NULL——线上表现就是
+            # 「首页的 HRV、睡眠、心率突然都没了」，而且从此再也补不回来。
+            self.errors.append(f"{date}: 日汇总为空，跳过写库")
+            return row
 
         try:
             if light:
                 # 老日期只补日汇总：睡眠/HRV 不参与那段时间的任何判断
-                self.store.upsert_daily(row)
+                self.store.upsert_daily(row, merge=self.partial)
                 return row
             sleep = self.client.sleep(date)
             if sleep:
@@ -245,7 +262,7 @@ class SyncService:
         except Exception as e:
             self.errors.append(f"{date}: {type(e).__name__} {e}")
 
-        self.store.upsert_daily(row)
+        self.store.upsert_daily(row, merge=self.partial)
         # bb_now / bb_series 不在 DAILY_COLS 里（upsert 会忽略），单独回写一次：
         # 否则「此刻电量」永远只能看 daily summary 里那个早上的数。
         if bb_row:
@@ -299,7 +316,7 @@ class SyncService:
 
     def sync(self, days: int = 30, end: str | None = None, extras: bool = False,
              progress=None, force: bool = False, activity_pages: int = 1,
-             bulk: bool = False) -> dict:
+             bulk: bool = False, incremental: bool = True) -> dict:
         """同步最近 N 天（或截止到 `end` 往前 N 天）。
 
         增量是默认行为：**已经稳定的一天不会再拉一遍**。判定标准是
@@ -315,6 +332,15 @@ class SyncService:
             todo = list(dates)
         else:
             todo = [d for d in dates if d >= today or not self._settled(d)]
+            # 增量只看最近 10 天：更早的空洞（那天没戴表、当时没拉到）每次
+            # 打开都重拉一遍，`sync(30)` 就是 30 天 ×（日汇总+睡眠）六十多个
+            # 请求，用户只感觉到「更新变慢了」。真补老数据走补历史 / 补最近 7 天。
+            #
+            # **补历史必须关掉这个上限**（`incremental=False`）：那段区间是
+            # 调用方明确要的，砍成 10 天会让游标跳过 50 天、那些天永远补不上
+            # ——线上就出过这个事故。
+            if incremental and len(todo) > INCREMENTAL_DAYS:
+                todo = todo[-INCREMENTAL_DAYS:]
         skipped = len(dates) - len(todo)
 
         # HRV 有区间接口：30 段逐日拉 = 30 次请求，一次区间 = 1 次。
@@ -374,8 +400,12 @@ class SyncService:
         synced = (row.get("synced_at") or "")[:10]
         if not synced or synced <= date:      # 当天同步的不算数：数据还没长齐
             return False
-        return any(row.get(k) is not None
-                   for k in ("steps", "sleep_total_min", "resting_hr"))
+        if any(row.get(k) is not None
+               for k in ("steps", "sleep_total_min", "resting_hr")):
+            return True
+        # 一条数据都没有：多半那天没戴表。7 天内再试（数据可能晚到），更早的
+        # 就是没有——以前它被当成「没同步过」，每次打开都重拉一遍，白花请求。
+        return date < (dt.date.today() - dt.timedelta(days=7)).isoformat()
 
     def _hrv_range(self, start: str, end: str) -> dict[str, dict]:
         """一次请求取整段 HRV，返回 {日期: 当日 HRV 对象}。
@@ -409,6 +439,12 @@ class SyncService:
         以及 plan.json 超过 `PLAN_FULL_EVERY_DAYS` 天没全量时，才补齐远期。
         """
         from .plan import NEAR_SPAN_DAYS, fetch
+
+        # 个人 API 那条通道没有日历代办（Training/Calendar 只给企业版）。
+        # 不是「拉失败」，是「这条通道不提供」——直接跳过，`plan.json`
+        # 保持上一份由浏览器会话拉到的内容，别写成「课表不可用」。
+        if getattr(self.client, "supports_plan", True) is False:
+            return {"skipped": "no-calendar"}
 
         out = self.store.path.parent / "plan.json"
         if not full:

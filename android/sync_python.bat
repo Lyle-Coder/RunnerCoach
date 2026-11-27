@@ -24,19 +24,6 @@ if errorlevel 1 (
 rem golden fixtures are desktop-only
 if exist "app\src\main\python\kernel\tests" rmdir /s /q "app\src\main\python\kernel\tests"
 
-rem bundled SPA (/next). build output must ride along: code packs only ship
-rem *.py, so frontend changes need a real APK rebuild.
-if exist "app\src\main\python\garmin_cn\spaweb" rmdir /s /q "app\src\main\python\garmin_cn\spaweb"
-if exist "..\server\web\spa\index.html" (
-    xcopy "..\server\web\spa" "app\src\main\python\garmin_cn\spaweb\" /E /I /Y /Q >nul
-    if errorlevel 1 (
-        echo [x] spa copy failed
-        exit /b 1
-    )
-) else (
-    echo [!] server\web\spa missing: run npm run build in web\ first
-)
-
 for /d /r "app\src\main\python" %%D in (__pycache__) do @if exist "%%D" rmdir /s /q "%%D"
 
 rem selftest runs on desktop only (run.bat selftest); the app never calls it.

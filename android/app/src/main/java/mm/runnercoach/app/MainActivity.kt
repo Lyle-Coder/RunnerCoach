@@ -37,6 +37,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceError
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.CheckBox
@@ -55,6 +56,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -104,6 +107,10 @@ class MainActivity : Activity() {
     private var port = 0
     private var activeTab = 0
     private var dayCount = 0
+    // 佳明官方 API key 现在能不能用。只配 key、没存密码的机器靠它算
+    // 「有没有数据源」——以前下拉同步与首启登录框只认账密，结果配了 key
+    // 也照样弹登录框。
+    private var garminApiOk = false
     private val tabRoots = mutableListOf<LinearLayout>()
     private val tabIcons = mutableListOf<ImageView>()
     // 简洁模式要藏掉「小组」tab，得留着 nav 本体按索引取子 view
@@ -119,18 +126,16 @@ class MainActivity : Activity() {
     // 2dp 进度条不收：同步时还得看得见进度，占高可以忽略。
     private val chromeBars = mutableListOf<View>()
 
-    // 新版 SPA 自带底部导航：进 /next 时把原生那条收起来，否则屏幕上会叠两条
-    // 62dp 的导航条（一条原生、一条页面里的），把内容挤成一条缝。
-    // 只收「底部那两件」——顶栏和进度线在两边都要用。
     private var tabBar: View? = null
     private var bottomDivider: View? = null
-    private var spaChrome = false
 
     // 开屏：windowBackground 先给静态品牌底，这一层负责渐进辉光的呼吸动画。
     // 首屏 onPageFinished 后淡出；9 秒兜底，服务起不来也不会把界面糊住。
     private var splash: FrameLayout? = null
     private var splashStack: View? = null
     private var splashGlow: View? = null
+    private var splashText: TextView? = null
+    private var pageCommitted = false
     private var splashAnim: ObjectAnimator? = null
     private var splashAt = 0L
     private var splashGone = false
@@ -143,6 +148,8 @@ class MainActivity : Activity() {
 
     /** 点通知进来时要跳的组；服务没起来时先存着（0 = 没有）。 */
     private var pendingGid = 0
+    // 从「刚跑完」通知进来时带着日期，等服务起来再打开那天的看板
+    private var pendingView: String? = null
 
     /** 附件要落到哪一场：按钮上带着 slug，不回落到「下一场」 */
     private var pendingAttachSlug: String? = null
@@ -159,6 +166,8 @@ class MainActivity : Activity() {
         pendingGpx = gpxFrom(intent)
         // 点「小组通知」进来时带着组 id，同样等服务起来再跳
         pendingGid = intent.getIntExtra("gid", 0)
+        // 点「刚跑完」进来时带着日期：直接开那天的看板，别让用户再找一遍
+        pendingView = intent.getStringExtra("rc_view")
 
         // Python 侧的数据目录：APK 里的代码在只读 assets，必须指到 filesDir。
         // 一定要在 Python.start() 之前设好，所以放在最前面。
@@ -187,6 +196,18 @@ class MainActivity : Activity() {
             pack.callAttr("refresh_async")
         } catch (t: Throwable) {
             Log.w(TAG, "代码包挂载失败，继续用包内代码：" + t.message)
+        }
+
+        // 通知权限只有 Kotlin 这边知道，而「我的」页是 Python 渲染的。
+        // 启动时回写一次，用户点「发一条测试通知」时再回写一次。
+        thread {
+            try {
+                api.callAttr("call", "note_notify",
+                    org.json.JSONArray()
+                        .put(if (Notify.allowed(this)) "1" else "0").toString())
+            } catch (t: Throwable) {
+                Log.w(TAG, "回写通知状态失败", t)
+            }
         }
 
         // 内容根必须不透明：windowBackground 是带图标的开屏底，Activity 画出来
@@ -275,8 +296,32 @@ class MainActivity : Activity() {
                 }
             }
             webViewClient = object : WebViewClient() {
+                // 首屏「真的画出来了」才算加载完成。onPageFinished 在 500 页
+                // 和空响应上也会来一发，用它撤开屏会出现「撤了但黑着」。
+                override fun onPageCommitVisible(v: WebView, u: String) {
+                    if (u.startsWith("http://127.0.0.1:$port/")) {
+                        pageCommitted = true
+                        hideSplash()
+                    }
+                }
+
+                // 本机服务连不上时 WebView 只会留一片黑（没有任何提示）。
+                // 真机上「进去是黑屏」就是这么来的：撤了开屏、页面没来。
+                override fun onReceivedError(
+                    v: WebView, req: WebResourceRequest, err: WebResourceError
+                ) {
+                    if (!req.isForMainFrame) return
+                    // 兜底页已经画出来了：这次错误是「被顶掉的那次导航」报的，
+                    // 不能拿错误卡盖住已经能看到的内容。
+                    if (pageCommitted) return
+                    hideSplash()
+                    showLoadError(
+                        "错误 ${err.errorCode}：${err.description}", req.url.toString())
+                }
+
                 override fun onPageFinished(v: WebView, u: String) {
                     if (u.startsWith("http://127.0.0.1:$port/")) {
+                        pageCommitted = true
                         v.evaluateJavascript(BIND_JS, null)
                         // 页面内的链接也会切分区（如首页点「历史活动」），
                         // 底部导航的高亮要跟着 URL 走，不能只认点击。
@@ -332,7 +377,7 @@ class MainActivity : Activity() {
         shell.addView(pull, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         val bottomDivider = View(this).apply { setBackgroundColor(0xFF16202F.toInt()) }
         val tabBar = buildTabBar()
-        // 存一份引用：进 /next 时要单独把它收掉（SPA 自己有底部导航）
+        // 存一份引用：横屏切栏时要一起收（`chromeBars` 已经包含它们）
         this.tabBar = tabBar
         this.bottomDivider = bottomDivider
         chromeBars.add(bottomDivider)
@@ -352,7 +397,11 @@ class MainActivity : Activity() {
         applyChromeForOrientation()
         splashAt = SystemClock.elapsedRealtime()
         startSplashAnim()
-        sp.postDelayed({ hideSplash() }, 9000L)
+        // 开屏**不再**到点盲撤：以前 9 秒一到就撤，页面还没画完就是一片黑。
+        // 现在只有「首屏真的可见」才撤（onPageCommitVisible / onPageFinished），
+        // 6 秒没动静就换一句提示，20 秒还没动静就给一张能点重试的错误卡。
+        sp.postDelayed({ splashSlowHint() }, 6000L)
+        sp.postDelayed({ splashGiveUp() }, 20000L)
 
         // 签名校验放在 UI 挂好之后、服务启动之前：不阻塞冷启动，
         // 也不会因为弹窗盖在开屏上而看不见。
@@ -402,6 +451,12 @@ class MainActivity : Activity() {
             openGroup(g)
             return
         }
+        val day = intent?.getStringExtra("rc_view")
+        if (!day.isNullOrBlank()) {
+            if (port > 0) ui { web.loadUrl("http://127.0.0.1:" + port + "/view?date=" + day) }
+            else pendingView = day
+            return
+        }
         val u = gpxFrom(intent) ?: return
         if (port > 0) importGpx(u) else pendingGpx = u
     }
@@ -421,16 +476,6 @@ class MainActivity : Activity() {
         val land = resources.configuration.orientation ==
             Configuration.ORIENTATION_LANDSCAPE
         for (v in chromeBars) v.visibility = if (land) View.GONE else View.VISIBLE
-        applySpaChrome()
-    }
-
-    /** SPA 页里隐藏原生底部栏。横屏本来就全收，这里只补「竖屏 + /next」那条。 */
-    private fun applySpaChrome() {
-        val land = resources.configuration.orientation ==
-            Configuration.ORIENTATION_LANDSCAPE
-        val vis = if (spaChrome || land) View.GONE else View.VISIBLE
-        tabBar?.visibility = vis
-        bottomDivider?.visibility = vis
     }
 
     /** 开屏动画层：渐进底 + 呼吸辉光 + 品牌图块放大浮现 + 跑动进度线。 */
@@ -479,12 +524,13 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setShadowLayer(20f, 0f, 0f, 0x993B82F6.toInt())
         }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(24) })
-        stack.addView(TextView(this).apply {
+        splashText = TextView(this).apply {
             text = "正在准备今日数据…"
             textSize = 12.5f
             setTextColor(0xFF8FA4BF.toInt())
             letterSpacing = 0.06f
-        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        }
+        stack.addView(splashText, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         stack.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
             progressTintList = android.content.res.ColorStateList.valueOf(0xFF3B82F6.toInt())
@@ -504,6 +550,81 @@ class MainActivity : Activity() {
             repeatMode = ValueAnimator.REVERSE
             start()
         }
+    }
+
+    /** 6 秒还没出来：换一句提示，并用「Kotlin 自己取 HTML」这条兜底。
+     *
+     * 真机上出现过 WebView 请求本机服务一直挂着（服务对 curl/HttpURLConnection
+     * 都是 200），页面上什么也没有。可能是 WebView 的本地网络栈卡住——那就绕过
+     * 它：自己 GET 一次，把 HTML 直接塞进 WebView。比让人对着黑屏等有用。 */
+    private fun splashSlowHint() {
+        if (splashGone) return
+        splashText?.text = "首屏还在加载，正在换一种方式打开…"
+        fallbackLoad()
+    }
+
+    private fun fallbackLoad() {
+        val p = port
+        if (p == 0) return
+        thread {
+            var body: String? = null
+            var why = ""
+            try {
+                body = httpGet("http://127.0.0.1:" + p + "/", 6000)
+            } catch (t: Throwable) {
+                why = (t.message ?: t.javaClass.simpleName)
+            }
+            ui {
+                if (pageCommitted || splashGone) return@ui
+                if (body != null && body.isNotEmpty()) {
+                    web.loadDataWithBaseURL(
+                        "http://127.0.0.1:" + p + "/", body, "text/html", "utf-8", null)
+                    pageCommitted = true
+                    hideSplash()
+                } else {
+                    hideSplash()
+                    showLoadError(
+                        "服务在跑，但页面取不到：$why",
+                        "http://127.0.0.1:" + p + "/")
+                }
+            }
+        }
+    }
+
+    private fun httpGet(url: String, ms: Int): String {
+        val c = (URL(url).openConnection() as HttpURLConnection)
+        try {
+            c.connectTimeout = ms
+            c.readTimeout = ms
+            c.instanceFollowRedirects = true
+            if (c.responseCode != 200) throw IllegalStateException("HTTP " + c.responseCode)
+            return c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** 20 秒还没出来：给一张能点重试的卡。以前这里直接撤开屏，结果是黑屏。 */
+    private fun splashGiveUp() {
+        if (splashGone) return
+        hideSplash()
+        showLoadError("本地服务 20 秒没有响应", "http://127.0.0.1:$port/")
+    }
+
+    private fun showLoadError(detail: String, url: String) {
+        val retry = "http://127.0.0.1:$port/"
+        val safe = detail.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        val html = """<!doctype html><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<body style="margin:0;background:#070B12;color:#dbe3ee;font:15px/1.7 system-ui,-apple-system,'PingFang SC',sans-serif">
+<div style="padding:56px 24px">
+<div style="font-size:17px;font-weight:600;margin-bottom:8px">这一页没打开</div>
+<p style="color:#8fa4bf;font-size:13px;margin:0 0 20px;word-break:break-all">
+本地服务返回：$safe<br>$url</p>
+<a href="$retry" style="display:inline-block;padding:10px 18px;border-radius:10px;
+background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">重试</a>
+</div></body>"""
+        web.loadUrl("data:text/html;charset=utf-8," + android.net.Uri.encode(html))
     }
 
     /** 最短展示 0.95 秒，避免首屏秒开时一闪而过；淡出后把整层摘掉。 */
@@ -577,20 +698,6 @@ class MainActivity : Activity() {
         }
         val path = uri?.path ?: "/"
         when {
-            // 新版 SPA（/next/*）：历史栈由页面自己管（pushState），返回必须先问它。
-            //   "1"    已消费（逐级上退，滚动锚点会恢复）
-            //   "exit" 在今日根页 → 退出 App（交互树 §三）
-            //   "0"    不是 SPA 页/没装路由 → 兜底回今日 tab
-            // 不先问它的话，下面那些按旧路径写死的分支会把 /next/day/… 当成
-            // 「其它 tab」直接 goTab(今日)，等于从二级页一步飞回旧首页。
-            path.startsWith("/next") -> web.evaluateJavascript(
-                "(function(){try{return (window.__rcBack&&window.__rcBack())||'0'}" +
-                    "catch(e){return '0'}})()"
-            ) { raw ->
-                val v = (raw ?: "").trim().trim('"')
-                if (v == "exit") finish()
-                else if (v != "1") goTab(TAB_TODAY)
-            }
             // 看板默认回历史；从今日页进来的（from=today）回今日
             path.startsWith("/view") -> goTab(
                 if (uri?.getQueryParameter("from") == "today") TAB_TODAY else TAB_HISTORY)
@@ -658,8 +765,6 @@ class MainActivity : Activity() {
         }
         // tab 根：落到这些地址就把 WebView 的历史栈清掉，免得「今日→历史→今日」
         // 堆成三层、返回键在 tab 之间来回跳。
-        // **别把 /next 加进来**：SPA 的层级记在 history.state 里，清掉 WebView 的
-        // 栈之后 `__rcBack` 还是会说「已消费」，用户按返回就是没反应。
         return path == "/" || path == "/history" || path == "/ai" || path == "/me"
     }
 
@@ -695,6 +800,10 @@ class MainActivity : Activity() {
                     "hw" -> showHwPanel()
                     "bodySource" -> showBodySourcePicker()
                     "planRefresh" -> refreshPlan()
+                    // 「发一条测试通知」：验证通知权限 + 渠道通不通。
+                    // 后台每一轮都要等 15 分钟，用户没法自己判断「是没跑完还是
+                    // 通知被关了」，这个按钮就是那个判据。
+                    "notifyTest" -> testNotify()
                     "gpx" -> pickGpx()
                     "attach" -> pickAttachment(null)
                     "amap" -> showAmapDialog()
@@ -732,16 +841,11 @@ class MainActivity : Activity() {
     // 2.1.2 起默认仍是旧页面：新版还在补功能（教练设置抽屉、组内上传审核、
     // 远征、活动详情），真机上「功能少了、返回不好使」，所以先退回去。
     // 新版从「我的 → 试用新版界面」进，进去之后底部换 SPA 那一套。
-    private val TAB_URLS = arrayOf("/", "/ai", "/groups", "/history", "/me")
+    // 「我的」走 `?legacy=1`：`/me` 现在 303 到 SPA 的我的页，而 2.1.6 起
+    // 旧页面才是本体——底部五格都该落在旧页上。
+    private val TAB_URLS =
+        arrayOf("/", "/ai", "/groups", "/history", "/me")
 
-    /** 在**新版 SPA 里**按 tab 该去哪。
-     *
-     * 2.1.0 反过来过一次：五格全指 `/next*`，结果在旧页面（如 `/groups` 上传）
-     * 点 tab 会被拽回新版，手上流程断掉。所以两套目标必须分开，按当前所在
-     * 世界（`spaChrome`）挑一套。
-     */
-    private val TAB_URLS_SPA = arrayOf(
-        "/next", "/next/ai", "/next/group", "/next/history", "/next/me")
     private val TAB_ICONS = intArrayOf(
         R.drawable.ic_tab_today, R.drawable.ic_tab_coach,
         R.drawable.ic_tab_group, R.drawable.ic_tab_history, R.drawable.ic_tab_me)
@@ -843,36 +947,31 @@ class MainActivity : Activity() {
             toast("还在启动，稍等一下")
             return
         }
-        val urls = if (spaChrome) TAB_URLS_SPA else TAB_URLS
+        val urls = TAB_URLS
         val to = urls[i]
-        // 已经在那一页就别整页重载：旧页面上点同一个 tab 是最常见的误触
+        // 已经在那一页就别整页重载：旧页面上点同一个 tab 是最常见的误触。
+        //
+        // ⚠️ 这里踩过一次大坑：`to` 是 "/" 时 `trimEnd('/')` 得到**空串**，
+        // 而冷启动的 `web.url` 也是空/`about:blank` —— 两边都是空串被判成
+        // 「已经在那一页」，于是**首屏根本没加载**：开屏 9 秒后撤掉，一片黑。
+        // 所以先确认当前 URL 真的是本机页，再做比较；比较时把空路径归一成 "/"。
         val cur = web.url ?: ""
-        if (cur.substringAfter(":$port", cur).substringBefore("?").trimEnd('/')
-            == to.trimEnd('/')) {
+        if (cur.startsWith("http://127.0.0.1:$port") && _pathOf(cur) == _pathOf(to)) {
             return
         }
         web.loadUrl("http://127.0.0.1:$port$to")
     }
 
+    /** 路径归一：去掉查询串与结尾斜杠，空路径按 "/" 算。 */
+    private fun _pathOf(u: String): String {
+        val p = u.substringAfter(":$port", u).substringBefore("?").trimEnd('/')
+        return if (p.isEmpty()) "/" else p
+    }
+
     /** 页面内链接也会切分区，底部高亮跟着 URL 走，不能只认 tab 点击。 */
     private fun syncTabByUrl(url: String) {
         val path = url.substringAfter(":$port", url)
-        // /next/* 用自己的底部导航；其余旧页面靠原生那条。
-        val spa = path.startsWith("/next")
-        if (spa != spaChrome) {
-            spaChrome = spa
-            applySpaChrome()
-        }
         val t = when {
-            // 新版 SPA 的五个 tab 根（底部栏在 /next 里是收起的，这里只影响
-            // 顶栏副标题与「从旧页返回时高亮哪一格」）
-            path == "/next" || path == "/next/" -> TAB_TODAY
-            path.startsWith("/next/ai") -> TAB_COACH
-            path.startsWith("/next/group") -> TAB_GROUP
-            path.startsWith("/next/history") -> TAB_HISTORY
-            path.startsWith("/next/me") || path.startsWith("/next/sports") ||
-                path.startsWith("/next/files") || path.startsWith("/next/privacy") -> TAB_ME
-            path.startsWith("/next/plan") || path.startsWith("/next/day") -> TAB_TODAY
             // 小组这条线包括列表、组详情、远征（/run）——从组详情点进远征时
             // 底部应该停在「小组」，否则用户会以为自己掉出来了。
             path.startsWith("/groups") || path.startsWith("/run") -> TAB_GROUP
@@ -979,6 +1078,31 @@ class MainActivity : Activity() {
     }
 
     // ------------------------------------------------------------ 启动
+    /** 等服务真的能应答：HTTP 200 才算。最多等 ms 毫秒。 */
+    private fun waitForServer(p: Int, ms: Int): Boolean {
+        val end = SystemClock.elapsedRealtime() + ms
+        while (SystemClock.elapsedRealtime() < end) {
+            var c: HttpURLConnection? = null
+            try {
+                c = (URL("http://127.0.0.1:" + p + "/__ping").openConnection()
+                        as HttpURLConnection)
+                c.connectTimeout = 400
+                c.readTimeout = 400
+                if (c.responseCode == 200) return true
+            } catch (_: Throwable) {
+                // 还没起来，继续等
+            } finally {
+                c?.disconnect()
+            }
+            try {
+                Thread.sleep(120)
+            } catch (_: InterruptedException) {
+                return false
+            }
+        }
+        return false
+    }
+
     private fun bootServer() {
         val r = apiCall("start_server", 0)
         if (!r.optBoolean("ok")) {
@@ -986,6 +1110,16 @@ class MainActivity : Activity() {
             return
         }
         port = r.optInt("port")
+        // 服务返回 ok 只代表 bind 成功，不代表已经能 accept。真机上偶发
+        // 「先 loadUrl 再起来」，浏览器拿到 ERR_CONNECTION_REFUSED，留一片黑。
+        // 这里先真发一次 HTTP，通了再交给 WebView。
+        if (!waitForServer(port, 4000)) {
+            ui {
+                hideSplash()
+                showLoadError("本地服务没有响应", "http://127.0.0.1:$port/")
+            }
+            return
+        }
         ui { goTab(0) }
         // 冷启动阶段接到的 GPX：服务已就绪，这里补一次导入
         pendingGpx?.let { u ->
@@ -998,12 +1132,20 @@ class MainActivity : Activity() {
             pendingGid = 0
             openGroup(g)
         }
+        // 「刚跑完」通知：打开那一天的看板
+        pendingView?.let { d ->
+            pendingView = null
+            if (d.isNotBlank()) ui { web.loadUrl("http://127.0.0.1:" + port + "/view?date=" + d) }
+        }
 
-        // 首次装完是空库，直接把登录框弹出来，别让人对着一页「还没有东西」猜
+        // 首次装完是空库，直接把登录框弹出来，别让人对着一页「还没有东西」猜。
+        // 但**配过 API key 的机器不算空**：它没有会话（logged_in=false），
+        // 一启动就弹登录框，等于告诉用户「你配的 key 没用」。
         val s = apiCall("status")
         setStatus(s)
         val c = apiCall("coros_status")
-        if (!s.optBoolean("logged_in") && !c.optBoolean("logged_in")) {
+        if (!s.optBoolean("logged_in") && !c.optBoolean("logged_in")
+            && !s.optBoolean("api_key")) {
             ui { showLoginPicker() }
         }
         // 静默查一次新版本：延迟 6 秒，避开首屏渲染与登录框；24 小时节流
@@ -1039,8 +1181,10 @@ class MainActivity : Activity() {
 
     private fun setStatus(s: JSONObject) {
         val days = s.optInt("days")
+        val apiOk = s.optBoolean("api_key") && !s.optBoolean("api_expired")
         ui {
             dayCount = days
+            garminApiOk = apiOk
             updateSubtitle()
         }
     }
@@ -1065,9 +1209,28 @@ class MainActivity : Activity() {
         val hasC = !cEmail.isNullOrBlank()
         val hasK = !kMobile.isNullOrBlank()
         if (!hasG && !hasC && !hasK) {
-            // 手势已经拉开，但这次只是要去登录，先把指示器收回去
-            pull.cancel()
-            showLoginPicker()
+            // 手势已经拉开，但这次可能只是要去登录，先把指示器收回去。
+            // **只配了 key 的机器不走这条路**：它没有账密但有数据源，
+            // 以前这里一律弹登录框（明明能同步）。key 是刚配的话内存里还是
+            // 旧值，所以现查一次 status——一次桥接调用，比弹错框便宜。
+            thread {
+                val st = apiCall("status")
+                val hasKey = st.optBoolean("api_key")
+                val expired = st.optBoolean("api_expired")
+                ui {
+                    setStatus(st)
+                    when {
+                        hasKey && !expired -> doSync()
+                        // 配过但过期：这一步该换一张 key，不是去登录
+                        hasKey && expired ->
+                            toast("佳明 API 密钥过期了，去「我的 → 佳明」换一张")
+                        else -> {
+                            pull.cancel()
+                            showLoginPicker()
+                        }
+                    }
+                }
+            }
             return
         }
         doSync()
@@ -1088,13 +1251,18 @@ class MainActivity : Activity() {
             val msgs = mutableListOf<String>()
             var okAny = false
             var garminDead = false
+            var garminKeyDead = false
             var garminMfa = false
             var corosDead = false
             var keepDead = false
             var err = ""
 
-            if (!gEmail.isNullOrBlank() && !gPwd.isNullOrBlank()) {
-                val r = apiCall("sync", 30, gEmail, gPwd)
+            val hasG = !gEmail.isNullOrBlank() && !gPwd.isNullOrBlank()
+            // 没有账密但有可用 key：传 null 让 Python 走官方 API 通道。
+            // 这条分支以前不存在，于是「只配了 key」的机器连同步都发不出去。
+            if (hasG || garminApiOk) {
+                val r = if (hasG) apiCall("sync", 30, gEmail, gPwd)
+                else apiCall("sync", 30, null, null)
                 when {
                     r.optBoolean("ok") -> {
                         // 增量同步：多数时候只拉今天/昨天，这里把「跳过」也报出来，
@@ -1110,6 +1278,8 @@ class MainActivity : Activity() {
                     }
                     // 续期需要邮箱验证码 ≠ 密码错：弹验证码框，别让人以为登录失效
                     r.optBoolean("need_mfa") -> garminMfa = true
+                    // key 失效走「换一张」，别把人引去重新登录（登了也过不了验证码）
+                    r.optBoolean("need_key") -> garminKeyDead = true
                     r.optBoolean("need_login") -> garminDead = true
                     else -> err = "佳明：" + r.optString("error")
                 }
@@ -1164,6 +1334,10 @@ class MainActivity : Activity() {
                         garminMfa -> {
                             toast("佳明会话续期需要邮箱验证码")
                             askMfa()
+                        }
+                        garminKeyDead -> {
+                            // 只换 key 就能解决；不要弹登录框、也不要弹验证码
+                            toast("佳明 API 密钥失效了，去「我的 → 佳明」换一张")
                         }
                         garminDead && corosDead -> {
                             toast("两个账号的登录都失效了，请重新登录")
@@ -2138,6 +2312,25 @@ class MainActivity : Activity() {
                 } else {
                     toast(r.optString("error", "保存失败"))
                 }
+            }
+        }
+    }
+
+    /** 发一条测试通知：顺手把「通知到底开没开」回写给 Python，「我的」页要显示。 */
+    private fun testNotify() {
+        val ok = Notify.test(this)
+        if (ok) {
+            toast("已发出，看通知栏")
+        } else {
+            toast("通知被系统关掉了：设置 → 通知 → RunnerCoach")
+        }
+        // 状态回写给「我的」页（页面下一次渲染就读到真实值）
+        thread {
+            try {
+                api.callAttr("call", "note_notify",
+                    org.json.JSONArray().put(if (ok) "1" else "0").toString())
+            } catch (t: Throwable) {
+                Log.w(TAG, "回写通知状态失败", t)
             }
         }
     }

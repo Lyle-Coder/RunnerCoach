@@ -109,6 +109,20 @@ class MiNeedVerify(MiAuthError):
         self.info = info
 
 
+class MiNeedCaptcha(MiAuthError):
+    """**密码那一步**就被小米拦下要图形验证码（87001，新 IP / 新设备常见）。
+
+    和 `MiNeedVerify` 不是一回事：那个是「密码过了、要短信」；这个是
+    「连密码都还没验」。这里只带着验证码图片地址和当前会话，用户看图填码后
+    拿同一份 Cookie 再提交一次 auth2 就行。
+    """
+
+    def __init__(self, msg: str, url: str, res: dict):
+        super().__init__(msg)
+        self.url = url
+        self.res = res
+
+
 # ---------------------------------------------------------------- 底层密码学
 def rc4_drop1024(key: bytes, data: bytes) -> bytes:
     """小米的 RC4 变体：KSA 之后先空转 1024 字节再开始异或。"""
@@ -474,7 +488,7 @@ class MiCloud:
 
     # ---------- 登录 ----------
     def login(self, user: str, password: str, wait: int = 0, on_wait=None,
-              seed: str = "") -> dict:
+              seed: str = "", icode: str = "") -> dict:
         """serviceLoginAuth2：账号 + MD5(密码) 换会话。
 
         `wait>0` 时，若小米要求二次确认（手机弹窗），会在这段时间里轮询
@@ -507,6 +521,12 @@ class MiCloud:
             "_json": "true",
             "_locale": "zh_CN",
         }
+        # 图形验证码（87001 时才需要）。`_ick` 是配套的 Cookie，两处都要带，
+        # 否则小米认不出这张图是你刚才看的那张。
+        if icode:
+            form["icode"] = icode.strip()
+            if self._ick:
+                form["ick"] = self._ick
         _, hd, text = _http(
             "POST", f"{ACCOUNT}/pass/serviceLoginAuth2?_json=true",
             body=urllib.parse.urlencode(form),
@@ -517,6 +537,12 @@ class MiCloud:
         self.notify_url = res.get("notificationUrl") or ""
         self.captcha_url = res.get("captchaUrl") or ""
         if code != 0:
+            # 这一跳的 Cookie 要留着：填完图形码再提交时得带上同一台「设备」
+            jar0 = _cookie_dict(hd)
+            self._id_jar = {**self._id_jar, **jar0}
+            self._ick = jar0.get("ick", self._ick) or self._ick
+            if code in (87001, 87002) and self.captcha_url:
+                raise MiNeedCaptcha(_login_error(code, res), self.captcha_url, res)
             raise MiAuthError(_login_error(code, res))
 
         # passToken 常常只出现在 Set-Cookie 里，body 里没有；两边都收。
@@ -615,6 +641,48 @@ class MiCloud:
             jar["ick"] = self._ick
         hdrs["Cookie"] = _cookie_str(jar)
         return hdrs
+
+    def prefetch_captcha(self) -> bytes:
+        """**登录前**就先取一张图形验证码。
+
+        小米自己的登录页就是这样：图一直在，用户一起填。这样只有一次提交，
+        不会出现「密码提交完 → 说验证码错 → 再填一遍密码」那种来回折腾。
+        不需要 `_verify` 状态，直接 GET getCode。
+        """
+        url = ACCOUNT + CAPTCHA_PATH
+        _, hd, img = _http("GET", url, headers={"Referer": XHR_HEADERS["Referer"]},
+                           raw=True)
+        jar = _cookie_dict(hd)
+        self.captcha_url = url
+        self._ick = jar.get("ick", "")
+        self._id_jar = {**self._id_jar, **jar}
+        if not isinstance(img, bytes) or len(img) < 200 or img[:2] != b"\xff\xd8":
+            raise MiAuthError("图形验证码没取到（可能被风控了，等几分钟再试）")
+        return img
+
+    def login_captcha(self) -> bytes:
+        """取「密码那一步」的图形验证码（87001 之后才有地址）。
+
+        地址和 Cookie 是 auth2 那一跳给的，所以必须带着当时的 Cookie 去取，
+        否则小米会当成另一次会话，图对不上码。
+        """
+        url = (self.captcha_url or "").strip()
+        if not url:
+            raise MiAuthError("小米没给图形验证码地址，重新登录一次")
+        # 小米给的是**相对路径**（`/pass/getCode?icodeType=login&0.0048…`），
+        # `_http` 要绝对地址，不补 ACCOUNT 就会 "unknown url type: '/pass/…'"。
+        if url.startswith("//"):
+            url = "https:" + url
+        elif url.startswith("/"):
+            url = ACCOUNT + url
+        hdrs = {"Cookie": _cookie_str(self._id_jar)} if self._id_jar else {}
+        _, hd, img = _http("GET", url, headers=hdrs, raw=True)
+        jar = _cookie_dict(hd)
+        self._ick = jar.get("ick", self._ick) or self._ick
+        self._id_jar = {**self._id_jar, **jar}
+        if not isinstance(img, bytes) or len(img) < 200 or img[:2] != b"\xff\xd8":
+            raise MiAuthError("图形验证码没取到（可能被风控了，等几分钟再试）")
+        return img
 
     def captcha(self) -> bytes:
         """取一张图形验证码，返回 JPEG 原始字节（调用方存盘给用户看）。"""

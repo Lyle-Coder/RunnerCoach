@@ -26,7 +26,8 @@ def main() -> int:
         payload = {}
 
     if kind not in ("today", "sync_pull", "sync_push", "share_meta",
-                    "plan_check", "sports_get", "sports_save"):
+                    "plan_check", "sports_get", "sports_save", "native",
+                    "posture_assess", "posture_clear"):
         print(f"unknown view: {kind}", file=sys.stderr)
         return 2
 
@@ -101,6 +102,77 @@ def main() -> int:
         sys.stdout.write(json.dumps(out, ensure_ascii=False))
         return 0
 
+    if kind in ("posture_assess", "posture_clear"):
+        # 力量页（体态评估）：照片**不落盘**——父进程写进临时文件、这里读完
+        # 立刻删，base64 只在内存里过一遍发给模型。照片走 argv 会超长度限制
+        # （12 MB 的图 base64 之后 16 MB），所以传的是临时文件路径。
+        from garmin_cn import posture as P
+
+        if kind == "posture_clear":
+            from garmin_cn import posturestore as PS
+
+            PS.clear()
+            out = {"ok": True}
+        else:
+            import base64
+            from pathlib import Path as _P
+
+            fp = _P(str(payload.get("path") or ""))
+            move = str(payload.get("move") or "")
+            mime = str(payload.get("mime") or "image/jpeg")
+            try:
+                raw = fp.read_bytes() if fp.is_file() else b""
+            finally:
+                try:
+                    fp.unlink()
+                except OSError:
+                    pass
+            if not raw:
+                out = {"ok": False, "error": "没收到照片"}
+            elif move not in P.MOVES:
+                out = {"ok": False, "error": "未知动作"}
+            else:
+                try:
+                    res = P.assess(base64.b64encode(raw).decode(), move, mime=mime)
+                except Exception as e:      # noqa: BLE001 - 模型/解析都可能炸
+                    out = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+                else:
+                    try:
+                        from garmin_cn import posturestore as PS
+
+                        PS.save_result(move, res)
+                    except Exception:       # noqa: BLE001
+                        pass
+                    out = {"ok": True, "result": res}
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    if kind == "native":
+        # 通用转发：{fn, kwargs} → garmin_cn.native 里同名函数。
+        # 这样「App 上的 /api/v1/ai*」可以 1:1 映射到网页版，不用每加一个
+        # 接口就改一遍 if 链（原来那种写法漏一个就是 404）。
+        from garmin_cn import appapi as AA
+        from garmin_cn import native as N
+
+        _name = str(payload.get("fn") or "")
+        # 先找 native（页面聚合层），再退到 appapi（业务层）：
+        # `mi_status` / `body_sources` / `mi_pending_info` 这类只在 appapi 上，
+        # 只认 native 的话会静默回「没有这个接口」，页面就永远显示「未连接」。
+        fn = getattr(N, _name, None)
+        if not callable(fn):
+            fn = getattr(AA, _name, None)
+        if not callable(fn):
+            out = {"ok": False, "error": f"没有这个接口：{_name}"}
+        else:
+            try:
+                out = fn(**(payload.get("kwargs") or {}))
+            except TypeError as e:
+                out = {"ok": False, "error": f"参数不对：{e}"}
+            except Exception as e:      # noqa: BLE001 - 模型/网络都可能炸
+                out = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
     if kind in ("sync_pull", "sync_push"):
         from pathlib import Path
 
@@ -110,7 +182,7 @@ def main() -> int:
         try:
             plan = {}
             try:
-                plan = A.plan(False) or {}
+                plan = A.plan(False, fetch_missing=False) or {}
             except Exception:      # noqa: BLE001 - 计划坏了不该让同步整体失败
                 plan = {}
             if kind == "sync_pull":
@@ -123,7 +195,7 @@ def main() -> int:
                 out["pull"] = SY.pull(s, Path(A.HOME),
                                       int(payload.get("cursor") or 0),
                                       int(payload.get("window") or 35),
-                                      plan=A.plan(False) or plan)
+                                      plan=A.plan(False, fetch_missing=False) or plan)
         finally:
             try:
                 s.conn.close()
@@ -147,7 +219,7 @@ def main() -> int:
         if last:
             day = last
         try:
-            plan = A.plan(False) or {}
+            plan = A.plan(False, fetch_missing=False) or {}
         except Exception:      # noqa: BLE001 - 计划坏了不该让整页空着
             plan = {}
         dto = T.build(s, day, today=today if not want else day, plan=plan)

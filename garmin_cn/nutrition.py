@@ -89,8 +89,8 @@ def load_meals() -> dict:
 
 
 # 「一键记」的常见份量。数值是常见中位数：目的是把记录变成**一次点击**，
-# 不是当营养数据库用。要更准就走拍照识别或手填。
-# 放在这里而不是页面里，是为了以后调整份量不用重新发前端包。
+# 不是当营养数据库用。用户改过一次之后就用自己那份（`data/quick_foods.json`），
+# 这份只当默认值与「恢复默认」的来源。
 QUICK = (
     ("米饭 一碗", 230, 4.3),
     ("鸡蛋 一个", 78, 6.3),
@@ -101,11 +101,89 @@ QUICK = (
     ("酸奶 一盒", 110, 5.0),
     ("蛋白粉 一勺", 120, 24.0),
 )
+# 用户自己的那份。**空列表也要落盘**：删光是一个明确的状态，不能悄悄
+# 回落到内置那八样，否则「我删掉的怎么又回来了」。
+QUICK_FILE = HOME / "data" / "quick_foods.json"
+QUICK_MAX = 20
+
+QUICK_PROMPT = (
+    "你在给跑步爱好者估算「一次常吃份量」的热量。用户只给食物名字，可能带份量"
+    "（比如「米饭 一碗」「半碗面」）。按最常见的份量估：一碗米饭约 150g、"
+    "一个鸡蛋约 50g、一盒酸奶约 100g。只输出一个 JSON 对象，不要解释、不要代码块："
+    '{"kcal": 整数, "protein_g": 数字(一位小数), "note": "份量假设，15 字以内"}'
+)
+
+
+def _quick_clean(items) -> list[dict]:
+    out: list[dict] = []
+    for it in (items or [])[:QUICK_MAX]:
+        if not isinstance(it, dict):
+            continue
+        nm = str(it.get("name") or "").strip()[:20]
+        kc = num(it.get("kcal"))
+        if not nm or not kc or not 0 < kc <= 2000:
+            continue
+        out.append({"name": nm, "kcal": round(kc),
+                    "protein_g": round(num(it.get("protein_g")) or 0, 1)})
+    return out
 
 
 def quick_foods() -> list[dict]:
-    """快捷记录的候选（页面直接渲染成一行按钮）。"""
-    return [{"name": n, "kcal": k, "protein_g": p} for n, k, p in QUICK]
+    """快捷记录的候选（页面直接渲染成一行按钮）。
+
+    有用户自己那份就用它；没有文件才回落到内置默认。文件存在但读出空列表时
+    返回空——那是用户主动删光的结果，不该被"默认值"覆盖回去。
+    """
+    _ensure_migrated()
+    try:
+        raw = json.loads(QUICK_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return [{"name": n, "kcal": k, "protein_g": p} for n, k, p in QUICK]
+    items = raw.get("items") if isinstance(raw, dict) else raw
+    return _quick_clean(items)
+
+
+def quick_save(items) -> dict:
+    """整份保存（顺序即展示顺序）。校验在 `_quick_clean` 一处。"""
+    clean = _quick_clean(items)
+    QUICK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    QUICK_FILE.write_text(json.dumps({"items": clean}, ensure_ascii=False, indent=2),
+                          encoding="utf-8")
+    return {"ok": True, "items": clean}
+
+
+def quick_estimate(name: str) -> dict:
+    """只给名字，让模型估一份常见份量的热量与蛋白。
+
+    为什么要模型而不是内置表：用户吃的是「半碗面」「楼下那家拌粉」，
+    食物库覆盖不到；估一次、存下来，之后每次都是一次点击，不再花钱。
+    """
+    from . import llm
+
+    nm = str(name or "").strip()[:20]
+    if not nm:
+        raise ValueError("先写食物名字")
+    msg = [{"role": "system", "content": QUICK_PROMPT},
+           {"role": "user", "content": nm}]
+    r = llm.chat(msg, temperature=0.2, max_tokens=240)
+    obj = _json_obj(r.get("text") or "")
+    kcal = num(obj.get("kcal")) or 0
+    if not 0 < kcal <= 2000:
+        # 一次重试：模型偶尔在正文里解释一通，JSON 就没了
+        retry = msg + [
+            {"role": "assistant", "content": (r.get("text") or "")[:400]},
+            {"role": "user", "content": '只输出 JSON：{"kcal": 数字, "protein_g": 数字}'},
+        ]
+        r2 = llm.chat(retry, temperature=0.2, max_tokens=240)
+        obj = _json_obj(r2.get("text") or "")
+        kcal = num(obj.get("kcal")) or 0
+        r = r2
+    if not 0 < kcal <= 2000:
+        raise ValueError("模型没给出可用的热量，换个更具体的名字试试")
+    return {"name": nm, "kcal": round(kcal),
+            "protein_g": round(num(obj.get("protein_g")) or 0, 1),
+            "note": str(obj.get("note") or "")[:20],
+            "model": r.get("model")}
 
 
 def add_meal(date: str, name: str, kcal: float, protein_g: float | None = None,

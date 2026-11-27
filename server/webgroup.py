@@ -47,6 +47,19 @@ SHARED_COLOR = "#F4F7FC"
 OWNER_SHARE = 0.65
 
 CSS = """
+/* 组页正文仍在用这几套语义化 class（.rk / .seg / .glist / .g3 / .post），
+   外壳已经统一成 ui.page 那套（见 web.py::_page）。这里只补 ui 里没有的：
+   - `.sec h2` → App 的 `.sec .lab` 观感（小一号、加字距、上面留白）
+   - `.g3` 三格网格、`.rk` 榜单行、`.seg` 分段切换
+   注意：不要再往这里塞颜色/字体的“重定义”，那是 ui.CSS 的事；
+   一旦这里盖住 ui.CSS，两套壳又会分叉。 */
+.sec{margin-top:18px}
+.sec>h2{font-size:13px;font-weight:700;letter-spacing:.04em;color:var(--ink-2,#AFBDCD);
+  margin:0 0 8px;padding:0}
+.sec>.card,.sec>.g3{margin-top:0}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.g3 a{display:block;padding:12px 10px;border-radius:14px;text-decoration:none;
+  color:inherit;background:var(--card,#121E2C);border:1px solid var(--line,#23364A)}
 .back{display:inline-flex;align-items:center;gap:4px;color:var(--dim);
   font-size:13px;text-decoration:none;margin-bottom:6px;padding:4px 0}
 .back:hover{color:var(--fg)}

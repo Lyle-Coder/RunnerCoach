@@ -27,6 +27,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import uuid
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
@@ -52,14 +53,19 @@ def _M():
     return M
 
 
-def _Q():
-    return urllib.parse.parse_qs
-
-
 def init() -> None:
     """建表、建目录、把上次进程崩掉时卡在 running 的任务放回 pending。"""
     USERS_DIR.mkdir(parents=True, exist_ok=True)
     KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    # 服务器上没有 DPAPI，凭据会明文落盘。这里把加密后端指到 AES-GCM 密钥文件
+    # （`data/secret.key`，0600，第一次用时自动生成）。子进程都是复制
+    # `os.environ` 起的，所以在这里设一次，web_sync / web_render / web_key 全都有。
+    try:
+        from garmin_cn import secretstore as _SS
+
+        os.environ.setdefault(_SS.KEY_ENV, str(KEY_PATH.parent / "secret.key"))
+    except Exception:      # noqa: BLE001 - 加密后端装不上也不能让服务起不来
+        pass
     with _A().db() as c:
         c.execute("""
             CREATE TABLE IF NOT EXISTS web_creds(
@@ -102,6 +108,12 @@ def init() -> None:
                 finished INTEGER NOT NULL DEFAULT 0
             )""")
         c.execute("CREATE INDEX IF NOT EXISTS web_jobs_uid ON web_jobs(user_id,status)")
+        # 任务类型：sync（日常同步）/ backfill（历史补全）。老库没有这列，
+        # 补一次就行；历史行按 'sync' 处理。
+        cols = {r[1] for r in c.execute("PRAGMA table_info(web_jobs)")}
+        if "kind" not in cols:
+            c.execute("ALTER TABLE web_jobs ADD COLUMN kind TEXT NOT NULL "
+                      "DEFAULT 'sync'")
         c.execute("UPDATE web_jobs SET status='pending', started=0 WHERE status='running'")
         # 中转任务：服务器登录不了佳明，得由一台可信设备（组长的手机）领任务、
         # 在手机流量上登录、再把 Cookie 交回来。见 app.py 的 RC_RELAY_USER。
@@ -116,6 +128,22 @@ def init() -> None:
                 finished INTEGER NOT NULL DEFAULT 0
             )""")
         c.execute("CREATE INDEX IF NOT EXISTS relay_jobs_st ON relay_jobs(status)")
+        # 网页推送（PWA + Web Push）：一个用户可能有多台设备（手机 + 桌面），
+        # 所以按 endpoint 一条，不按 user_id 唯一。endpoint 就是设备身份：
+        # 推送服务回 404/410 表示这条订阅已经废了，直接删。
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS push_subs(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                endpoint TEXT NOT NULL UNIQUE,
+                p256dh TEXT NOT NULL,
+                auth TEXT NOT NULL,
+                ua TEXT NOT NULL DEFAULT '',
+                at INTEGER NOT NULL,
+                ok_at INTEGER NOT NULL DEFAULT 0,
+                fail INTEGER NOT NULL DEFAULT 0
+            )""")
+        c.execute("CREATE INDEX IF NOT EXISTS push_subs_uid ON push_subs(user_id)")
         # 谁领走的。交结果时校验「同一个 task 只能由领它的人推回来」——
         # 否则任何一台中转机只要猜个 job_id 就能把别人的任务标成完成/失败。
         rcols = {r["name"] for r in c.execute("PRAGMA table_info(relay_jobs)")}
@@ -251,6 +279,23 @@ def _del_creds(uid: int, source: str | None = None) -> None:
         pass
 
 
+def _has_key(uid: int) -> bool:
+    """这个用户有没有配佳明官方 API 密钥（只读、长期、不用密码的那条通道）。
+
+    网页版对 iPhone 用户来说没有 App，也就没有「浏览器登录回传登录态」那条路，
+    密钥是唯一能自己搞定的接入口，所以这一判据在今日页、同步任务、我的页
+    都要用同一份。
+    """
+    p = _home(uid) / "data" / "garmin_api.json"
+    if not p.is_file():
+        return False
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(d, dict) and bool(d.get("enc") or d.get("key"))
+
+
 def _touch_seen(uid: int) -> None:
     """记一次「这个人刚打开过网页」。5 分钟内不重复写，避免每屏一次 UPDATE。"""
     try:
@@ -368,12 +413,42 @@ body{padding-bottom:calc(64px + env(safe-area-inset-bottom))!important}
 .webform .webrow{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
 .webform .webrow .btn{flex:1}
 .webk{font-size:11px;color:var(--ink-3,#7A8DA4);line-height:1.7;margin-top:10px}
+/* 登录第二步：只读展示「验证码发到哪个邮箱」+ 换个账号 */
+.websent{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:10px 12px;
+  border-radius:12px;background:var(--surface-2,#111B29);
+  border:1px solid var(--line,rgba(255,255,255,.12));font-size:12px;
+  color:var(--ink-2,#B9C7D8)}
+.websent b{flex:1 1 auto;min-width:0;font-weight:600;color:var(--ink,#E9F0F8);
+  overflow-wrap:anywhere}
+.websent button{flex:0 0 auto;background:none;border:0;font:inherit;font-size:12px;
+  color:var(--brand-ink,#9CC6FF);padding:6px 2px;cursor:pointer}
+/* 行内文字动作：主按钮下面那些「重新发送 / 换个账号」之类 */
+.weblink{font-size:12px;color:var(--ink-3,#7A8DA4);margin-top:12px}
+.weblink a{color:var(--brand-ink,#9CC6FF);text-decoration:none}
+.weblink button{background:none;border:0;font:inherit;font-size:12px;
+  color:var(--brand-ink,#9CC6FF);padding:6px 2px 6px 2px;cursor:pointer}
 /* 数据源行：标签 / 账号 / 删除。账号要能吃掉中间的空间，长邮箱不挤掉按钮。 */
 .kvline .kvgrow{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;text-align:right}
 .kvdel{background:none;border:0;color:var(--warn,#F5A524);font-size:12px;
   padding:4px 0 4px 10px;cursor:pointer;white-space:nowrap}
 .webfresh{font-size:12px;color:var(--ink-3,#7A8DA4);padding:0 2px 8px;
   display:flex;align-items:center;gap:6px}
+/* 下拉同步：和手机端同一个手势、同一套文案（「↓ 下拉同步」/「松开同步」）。
+   状态条固定在视口顶部、默认藏在上面 52px 之外。 */
+.webpull{position:fixed;left:0;right:0;top:0;height:52px;z-index:70;
+  display:flex;align-items:center;justify-content:center;
+  background:#0B1220;color:#8CC2FF;font-size:13px;
+  transform:translateY(-52px);transition:transform .18s ease;
+  pointer-events:none}
+.webpull.on{transition:none}
+.webtoast{position:fixed;left:50%;z-index:80;pointer-events:none;
+  bottom:calc(96px + env(safe-area-inset-bottom));
+  transform:translate(-50%,10px);max-width:calc(100% - 32px);
+  padding:10px 14px;border-radius:12px;background:rgba(16,26,40,.97);
+  border:1px solid rgba(255,255,255,.12);color:#E9F0F8;
+  font-size:12px;line-height:1.6;opacity:0;
+  transition:opacity .18s ease,transform .18s ease}
+.webtoast.on{opacity:1;transform:translate(-50%,0)}
 .webfresh b{color:var(--ink,#E9F0F8);font-weight:600}
 .webadv{margin-top:14px;border-top:1px solid var(--line,rgba(255,255,255,.08));
   padding-top:12px}
@@ -384,16 +459,9 @@ body{padding-bottom:calc(64px + env(safe-area-inset-bottom))!important}
   color:var(--ink-4,#5A6C80);transform:rotate(90deg);transition:transform .15s}
 .webadv[open] summary::after{transform:rotate(-90deg)}
 .webadv[open] summary{color:var(--ink,#E9F0F8);margin-bottom:6px}
-.aibub{margin:10px 0;max-width:92%}
-.aibub .aiwho{font-size:11px;color:var(--ink-3,#7A8DA4);margin-bottom:4px}
-.aibub .aiat{margin-left:6px;opacity:.75}
-.aibub .aitext{padding:10px 12px;border-radius:12px;font-size:14px;line-height:1.68;
   background:var(--surface-2,#111B29);border:1px solid var(--line,rgba(255,255,255,.08));
   overflow-wrap:anywhere}
-.aibub.me{margin-left:auto}
-.aibub.me .aitext{background:var(--brand-soft,rgba(59,130,246,.14));
   border-color:var(--line-brand,rgba(96,165,250,.22))}
-.aibub.me .aiwho{text-align:right}
 .webadv .webform{margin-top:8px}
 """
 
@@ -421,6 +489,9 @@ def _webify(html: str) -> str:
         html = html.replace(a, b)
     # App 的链接指向 /history、/view、/plan、/event；网页版要收进 /app 下。
     links = (
+        # 链接**和表单**都要改：历史页的筛选表单是 method=get action="/history"，
+        # 只改 href 的话，网页版一按「筛选」就落到落地页（看着像跳回了首页）。
+        ('action="/history"', 'action="/app/history"'),
         ('href="/history?', 'href="/app/history?'),
         ('href="/history"', 'href="/app/history"'),
         ('href="/view?', 'href="/app/view?'),
@@ -432,11 +503,41 @@ def _webify(html: str) -> str:
         ('href="/me"', 'href="/app/me"'),
         ('href="/privacy"', 'href="/app/privacy"'),
         ('action="/__sports"', 'action="/app/sports"'),
-        # 计划页的「推到佳明手表」原来指向 App 的本机接口，网页上点了 404。
+        # 计划页的全部写操作：App 走 `/__plan/*`（本机 + 页面令牌），网页版收进
+        # `/app/plan/*`（会话鉴权），由 `_plan_op_post` → `web_plan.py` 子进程执行。
+        # 表单的 action 必须逐条改：漏一条就是「点了没反应 / 掉到落地页」。
+        # 先长后短、先具体后笼统，避免 `/plan/edit` 被 `/plan` 吃掉。
         ('action="/__plan/push"', 'action="/app/plan/push"'),
+        ('action="/__plan/save"', 'action="/app/plan/save"'),
+        ('action="/__plan/generate"', 'action="/app/plan/generate"'),
+        ('action="/__plan/confirm"', 'action="/app/plan/confirm"'),
+        ('formaction="/__plan/discard"', 'formaction="/app/plan/discard"'),
+        ('action="/__plan/clear"', 'action="/app/plan/clear"'),
+        ('action="/__plan/rules"', 'action="/app/plan/rules"'),
+        ('href="/plan/edit"', 'href="/app/plan/edit"'),
+        ('href="/plan/draft"', 'href="/app/plan/draft"'),
+        # 导训练到高驰（/training）还没接：先收回计划页，别让人点了掉到落地页
+        ('href="/training"', 'href="/app/plan"'),
         ('href="/sports"', 'href="/app/me"'),
         ('href="/files"', 'href="/app/me"'),
         ('href="/ai"', 'href="/app/me"'),
+        # 今日页「HRV 今天还没同步到 · 去「佳明」体检」指的是 App 的 /garmin-api，
+        # 网页版这一页在 /app 下。不改写就会落到落地页。
+        ('href="/garmin-api"', 'href="/app/garmin-api"'),
+        # 按需下发的素材（结局插画、衬线字体）。App 里走 `/content/<name>`，
+        # 云端只在 `/v1/content/<name>` 上发（见 server/app.py 的 _send_content）。
+        # 不改写就是「手机有图、网页一片空白」——不是 404，是页面干脆不画。
+        ('src="/content/', 'src="/v1/content/'),
+        ('url("/content/', 'url("/v1/content/'),
+        ('url(/content/', 'url(/v1/content/'),
+        ('url("/fonts/', 'url("/v1/content/'),
+        # 教练页（`aiui`）的「备赛」「力量」是两个独立文档，Tab 里直接
+        # location.href 跳过去。网页版的地址在 /app 下，不改写就是 404。
+        ("location.href = '/event'", "location.href = '/app/event'"),
+        ("location.href = '/posture'", "location.href = '/app/posture'"),
+        ("fetch('/__posture/assess", "fetch('/app/posture/assess"),
+        ("fetch('/__posture/clear'", "fetch('/app/posture/clear'"),
+        ("location.href = '/posture#mv-'", "location.href = '/app/posture#mv-'"),
         ('href="/"', 'href="/app"'),
     )
     for a, b in links:
@@ -469,7 +570,150 @@ def _group_links(html: str) -> str:
         'href="/groups?', 'href="/w?')
 
 
-def _shell(html: str, active: str, banner: str = "", fresh: str = "") -> str:
+_PULL_JS = """<script>(function(){
+  if (window.__rcPull) return; window.__rcPull = 1;
+  var H = 52, TRIG = 36, MAX = 66;
+  var bar = document.createElement('div');
+  bar.className = 'webpull'; bar.textContent = '↓ 下拉同步';
+  document.body.appendChild(bar);
+  var tip = document.createElement('div');
+  tip.className = 'webtoast'; document.body.appendChild(tip);
+  var tipT = 0;
+  function say(t, ms){
+    tip.textContent = t; tip.classList.add('on');
+    clearTimeout(tipT);
+    tipT = setTimeout(function(){ tip.classList.remove('on'); }, ms || 3200);
+  }
+  function atTop(){
+    return (window.pageYOffset || document.documentElement.scrollTop || 0) <= 0;
+  }
+  function place(y){ bar.style.transform = 'translateY(' + (y - H) + 'px)'; }
+  function hide(){ bar.classList.remove('on'); place(0); }
+  var startY = 0, pulling = false, busy = false, off = 0;
+  function begin(y){ if (busy) return; startY = y; off = 0; pulling = true;
+    bar.classList.add('on'); }
+  function move(y, ev){
+    if (!pulling) return;
+    var dy = y - startY;
+    if (dy <= 0){ off = 0; place(0); return; }
+    if (!atTop()){ pulling = false; hide(); return; }
+    if (ev && ev.cancelable) ev.preventDefault();
+    off = Math.min(dy * 0.5, MAX);
+    place(off);
+    bar.textContent = off >= TRIG ? '松开同步' : '↓ 下拉同步';
+  }
+  function end(){
+    if (!pulling) return;
+    pulling = false;
+    if (off >= TRIG) sync(); else hide();
+  }
+  document.addEventListener('touchstart', function(e){
+    if (busy || e.touches.length !== 1 || !atTop()) return;
+    begin(e.touches[0].clientY);
+  }, {passive: true});
+  document.addEventListener('touchmove', function(e){
+    if (pulling) move(e.touches[0].clientY, e);
+  }, {passive: false});
+  document.addEventListener('touchend', end, {passive: true});
+  document.addEventListener('touchcancel', function(){ pulling = false; hide(); },
+    {passive: true});
+  // 电脑上也能拉：只在页面顶部、且没在选文字时接管（否则没法复制正文）
+  var mouse = false;
+  document.addEventListener('mousedown', function(e){
+    if (busy || e.button !== 0 || !atTop()) return;
+    if (String(window.getSelection ? window.getSelection() : '')) return;
+    mouse = true; begin(e.clientY);
+  });
+  document.addEventListener('mousemove', function(e){ if (mouse) move(e.clientY, null); });
+  document.addEventListener('mouseup', function(){ if (mouse){ mouse = false; end(); } });
+
+  function jfetch(u, o){
+    return fetch(u, o).then(function(r){
+      var ct = (r.headers && r.headers.get('content-type')) || '';
+      if (ct.indexOf('json') < 0){
+        var e = new Error('login'); e.login = true; throw e;
+      }
+      return r.json();
+    });
+  }
+  function expired(){
+    say('登录已过期，正在去登录页…', 3000);
+    setBusy('');
+    setTimeout(function(){ location.href = '/app/login'; }, 1200);
+  }
+  function setBusy(t){
+    busy = !!t;
+    bar.classList.remove('on');
+    if (t){ bar.textContent = t; place(H); } else { place(0); }
+  }
+  function sync(){
+    setBusy('同步中…');
+    jfetch('/app/sync', {method: 'POST', cache: 'no-store',
+                         headers: {'X-Requested-With': 'fetch'}})
+      .then(function(){ poll(0); })
+      .catch(function(e){ if (e && e.login) return expired();
+                          fail('网络不通，稍后再试'); });
+  }
+  function poll(n){
+    jfetch('/app/sync/status', {cache: 'no-store'})
+      .then(function(j){
+        if (!j.ok) return expired();
+        var st = j.status;
+        if (st === 'error') return fail(j.error || '同步没成功');
+        if (st === 'done') return ok(j.msg || '已更新');
+        if (st === 'idle') return fail('还没开始同步，再拉一次');
+        if (st === 'wait') bar.textContent = '等中转机…';
+        if (n > 80){ setBusy(''); say('同步还在跑，过会儿再看'); return; }
+        setTimeout(function(){ poll(n + 1); }, 1500);
+      })
+      .catch(function(e){
+        if (e && e.login) return expired();
+        if (n > 20){ fail('网络不通，稍后再试'); return; }
+        setTimeout(function(){ poll(n + 1); }, 2000);
+      });
+  }
+  function ok(msg){
+    try {
+      sessionStorage.setItem('rcSyncDone', msg);
+      sessionStorage.setItem('rcScroll', String(window.pageYOffset || 0));
+    } catch (e) {}
+    busy = false;
+    bar.classList.remove('on');
+    bar.textContent = '已更新';
+    place(H);
+    location.reload();
+  }
+  function fail(msg){ setBusy(''); say(msg, 4200); }
+
+  // 打开页面时若正在同步（进页面会自动排一次），跟着它走，好了自动刷新。
+  // 以前是每 25 秒整页刷新、最多四次：慢、丢滚动位置，还刷掉刚展开的折叠。
+  jfetch('/app/sync/status', {cache: 'no-store'})
+    .then(function(j){
+      var st = j && j.ok ? j.status : '';
+      if (st === 'pending' || st === 'running' || st === 'wait'){
+        setBusy('同步中…');
+        if (st === 'wait') bar.textContent = '等中转机…';
+        poll(0);
+      }
+    })
+    .catch(function(){});
+
+  // 同步完成后 reload 回来的那一趟：说一句结果，并回到原来的位置
+  try {
+    var done = sessionStorage.getItem('rcSyncDone');
+    if (done){
+      sessionStorage.removeItem('rcSyncDone');
+      say('同步完成 · ' + done, 4200);
+      var y = parseInt(sessionStorage.getItem('rcScroll') || '0', 10);
+      sessionStorage.removeItem('rcScroll');
+      if (y > 0) setTimeout(function(){ window.scrollTo(0, y); }, 30);
+    }
+  } catch (e) {}
+})();</script>"""
+
+
+def _shell(html: str, active: str, banner: str = "", fresh: str = "",
+           nav: bool = True) -> str:
     html = _webify(html)
     if fresh:
         # 一行灰字挂在正文最上面：「旧」这件事要明确可见，别让人以为页面坏了
@@ -487,7 +731,9 @@ def _shell(html: str, active: str, banner: str = "", fresh: str = "") -> str:
         html = html.replace("</head>", head + "</head>", 1)
     else:
         html = head + html
-    nav = '<nav class="webnav">' + "".join(
+    # `nav=False` 给登录页用：未登录时点底部任何一个 tab 都会被弹回登录页，
+    # 那排按钮只会让人以为坏了。
+    nav = "" if not nav else '<nav class="webnav">' + "".join(
         '<a href="%s"%s>%s</a>' % (href, ' class="on"' if href == active else "", label)
         for href, label in _NAV) + "</nav>"
     sw = ("<script>if('serviceWorker' in navigator){"
@@ -495,22 +741,41 @@ def _shell(html: str, active: str, banner: str = "", fresh: str = "") -> str:
           "document.addEventListener('click',function(e){var n=e.target;"
           "while(n&&n!==document){if(n.getAttribute){"
           "var aid=n.getAttribute('data-aid');"
-          "if(aid){location.href='/app/act?aid='+encodeURIComponent(aid);return;}}"
+          "if(aid){location.href='/app/act?aid='+encodeURIComponent(aid)"
+          "+'&from='+(location.pathname.indexOf('/app/history')===0?'history':'today');"
+          "return;}"
+          # 计划页的「刷新计划 / 生成」是 App 里的原生按钮（data-act），网页版
+          # 没有桥，点了完全没反应。这里换成一个隐藏表单 POST 上去，服务端
+          # 走完 303 回来，横幅自己会说「训练计划已更新」。
+          "if(n.getAttribute('data-act')==='planRefresh'){"
+          "if(n.getAttribute('data-busy'))return;n.setAttribute('data-busy','1');"
+          "n.textContent='更新中…';var fm=document.createElement('form');"
+          "fm.method='post';fm.action='/app/plan/refresh';"
+          "document.body.appendChild(fm);fm.submit();return;}}"
           "n=n.parentNode;}},false);</script>")
-    html = html.replace("</body>", nav + sw + "</body>", 1)
+    # 下拉同步：登录后才装（登录页没有可同步的东西，手势也没意义）
+    html = html.replace("</body>", nav + (_PULL_JS if nav else "") + sw + "</body>", 1)
     return html
 
 
 def _U():
-    from garmin_cn import ui as U
+    try:
+        from garmin_cn import ui as U
+    except ModuleNotFoundError:
+        # 直接从 server/ 起进程（测试、单文件调试）时仓库根不在 sys.path 上。
+        # 正式部署由 systemd 的 PYTHONPATH 兜着，这里是给人手动跑用的。
+        import sys
+
+        sys.path.insert(0, str(APP_DIR.parent))
+        from garmin_cn import ui as U
 
     return U
 
 
-def _json(handler, obj) -> None:
+def _json(handler, obj, code: int = 200) -> None:
     """小 JSON 出口：只给页面里的 fetch 用（AI 对话不整页刷新）。"""
     raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-    handler.send_response(200)
+    handler.send_response(int(code))
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(raw)))
     handler.send_header("Cache-Control", "no-store")
@@ -530,86 +795,204 @@ def _error_page(msg: str, code: int = 200) -> str:
 
 
 # ---------------------------------------------------------------- 登录
+# 一套登录页，/app、/w、/manage 共用。以前三处各写一份，文案互相打脸
+# （/w 那份还说「今日训练、历史分析这些存在手机本地，网页上没有」），
+# 而且两处把 "web" 当成 IP 传给发码接口——所有网页用户共用一个
+# 30 次/天的 IP 配额，第 31 个人起全站都登不上。
+PEND = "rc_pend"          # 等验证码期间记着账号：刷新还在第二步，邮箱也不进 URL
+PEND_MAX = 900
+
+
+def _pend_account(handler) -> str:
+    for part in (handler.headers.get("Cookie") or "").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == PEND:
+            return urllib.parse.unquote(v).strip()
+    return ""
+
+
+def _pend_cookie(account: str) -> str:
+    bits = [f"{PEND}={urllib.parse.quote(account)}", "Path=/", "HttpOnly",
+            "SameSite=Lax", f"Max-Age={PEND_MAX}"]
+    if _A().TLS_CERT:
+        bits.append("Secure")
+    return "; ".join(bits)
+
+
+def _clear_pend() -> str:
+    return f"{PEND}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+
+
+def _safe_next(raw: str) -> str:
+    """登录后回到哪。只接受站内相对路径，别变成开放跳转。
+
+    有它是因为「会话过期 → 去登录 → 登录完回首页」以前是死路：在计划页
+    被踢出去，登回来还得自己再点一遍。
+    """
+    n = str(raw or "").strip()
+    if not n.startswith("/") or n.startswith("//") or "\\" in n or "\n" in n:
+        return ""
+    if n.startswith("/app/login") or n.startswith("/manage/login"):
+        return ""
+    return n
+
+
+def _login_url(msg: str = "", nxt: str = "", **extra) -> str:
+    q = {k: v for k, v in extra.items() if v}
+    if msg:
+        q["msg"] = msg
+    if nxt:
+        q["next"] = nxt
+    return "/app/login" + ("?" + urllib.parse.urlencode(q) if q else "")
+
+
 def _login_page(handler, qs: dict) -> None:
+    """两步：先填邮箱拿码，再填码（+ 昵称）。和 App 的账号页同一套顺序。
+
+    以前是一步式、两个按钮并排，「发送验证码」和「登录」看起来一样重，
+    点错就得到一句「填验证码」，很像页面坏了。
+    """
     U = _U()
-    msg = (qs.get("msg") or [""])[0]
-    email = (qs.get("account") or [""])[0]
-    dev = (qs.get("dev") or [""])[0]
+    one = lambda k: (qs.get(k) or [""])[0]        # noqa: E731
+    msg = one("msg")
+    nxt = _safe_next(one("next"))
+    dev = one("dev")
+    # 账号来源：等码的 Cookie → 上一轮表单带回来的 → 空
+    account = _pend_account(handler) or one("account").strip()
+
     note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
     if dev:
         note += f'<div class="webbanner warn">开发模式验证码：{H.escape(dev)}</div>'
-    body = (
-        note
-        + '<div class="card"><form class="webform" method="post" action="/app/login">'
-        '<label>邮箱</label>'
-        f'<input type="email" name="account" value="{H.escape(email)}" '
-        'autocomplete="username" placeholder="you@example.com" required>'
-        '<label>验证码</label>'
-        '<input type="text" name="code" inputmode="numeric" maxlength="6" '
-        'autocomplete="one-time-code" placeholder="6 位数字">'
-        '<div class="webrow">'
-        '<button class="btn" type="submit" name="action" value="send" '
-        'formnovalidate>发送验证码</button>'
-        '<button class="btn primary" type="submit" name="action" value="login">登录</button>'
-        '</div></form>'
-        '<div class="webk">首次登录自动注册。登录后可在「我的」里连接数据源，'
-        '服务器会为你在后台同步。账密用 AES-GCM 加密，可随时删除。</div></div>'
-    )
-    html = U.page("APP · 登录", "登录", "用邮箱验证码登录网页版", body,
-                  U.chip("网页版") + U.chip("数据在服务器"),
-                  foot="网页版只保存账号与同步数据；不售卖、不投放广告。")
-    _send_html(handler, _shell(html, ""))
+
+    if account:
+        # 第二步：账号只读展示 + 「换个账号」，验证码自动聚焦，
+        # 这样粘贴/自动填充的六位码可以直接进
+        body = (
+            note
+            + '<div class="card"><form class="webform" method="post" action="/app/login">'
+            f'<input type="hidden" name="account" value="{H.escape(account)}">'
+            f'<input type="hidden" name="next" value="{H.escape(nxt)}">'
+            '<div class="websent"><b>' + H.escape(account) + '</b>'
+            '<button type="submit" name="action" value="change" formnovalidate>'
+            '换个账号</button></div>'
+            '<label>验证码</label>'
+            '<input type="text" name="code" inputmode="numeric" maxlength="6" '
+            'autocomplete="one-time-code" placeholder="6 位数字" required autofocus>'
+            '<label>昵称（首次登录用）</label>'
+            '<input type="text" name="nickname" maxlength="16" '
+            'placeholder="榜上显示的名字，可留空" autocomplete="nickname">'
+            '<div class="webrow">'
+            '<button class="btn primary" type="submit" name="action" value="login">登录</button>'
+            '</div>'
+            # 「重新发送」做成行内文字链：两个一样宽的大按钮并排，用户分不清
+            # 哪个是主操作，而重发是低频动作。
+            '<div class="weblink">没收到？'
+            '<button type="submit" name="action" value="resend" formnovalidate>'
+            '重新发送验证码</button></div>'
+            '</form>'
+            '<div class="webk">验证码 5 分钟内有效，一分钟只能发一次。'
+            '首次登录会自动注册；昵称只在新账号时写入，榜上显示它。</div></div>'
+        )
+    else:
+        body = (
+            note
+            + '<div class="card"><form class="webform" method="post" action="/app/login">'
+            f'<input type="hidden" name="next" value="{H.escape(nxt)}">'
+            '<label>邮箱</label>'
+            '<input type="email" name="account" value="" autocomplete="username" '
+            'placeholder="you@example.com" required autofocus>'
+            '<div class="webrow">'
+            '<button class="btn primary" type="submit" name="action" value="send">'
+            '发送验证码</button>'
+            '</div></form>'
+            '<div class="webk">和 App 里登录的是同一个账号，不用另外注册。'
+            '登录后可以在「我的」里连接数据源，服务器替你在后台同步。</div>'
+            # 备案要求隐私政策可从站点直达，登录页是最自然的入口
+            '<div class="weblink"><a href="/app/privacy">隐私说明</a></div></div>'
+        )
+
+    html = U.page("ACCOUNT", "登录", "用邮箱收一条验证码，和 App 是同一个账号。",
+                  body, U.chip("网页版") + U.chip("数据在服务器"), foot="")
+    # 登录页不要底部 tab：未登录点「小组」只会被弹回来，看着像按钮坏了
+    _send_html(handler, _shell(html, "", nav=False))
 
 
 def _login_post(handler, form: dict) -> None:
     A = _A()
-    action = (form.get("action") or [""])[0]
-    account = (form.get("account") or [""])[0].strip()
-    code = (form.get("code") or [""])[0].strip()
-    if not account:
-        return _redirect(handler, "/app/login?msg=" + urllib.parse.quote("先填邮箱"))
-    if action == "send":
+
+    def f(k: str, d: str = "") -> str:
+        v = form.get(k)
+        return str(v[0]).strip() if isinstance(v, list) and v else d
+
+    action = f("action", "login")
+    account = f("account") or _pend_account(handler)
+    code = f("code")
+    nick = f("nickname")[:16]
+    nxt = _safe_next(f("next"))
+
+    if action == "change":
+        # 换账号：清掉等码状态，回第一步（也顺手把 hidden 里的账号抹掉）
+        return _redirect(handler, _login_url(nxt=nxt),
+                         headers=[("Set-Cookie", _clear_pend())])
+
+    if action in ("send", "resend"):
+        if not account:
+            return _redirect(handler, _login_url("先填邮箱", nxt))
         try:
+            # 真实客户端 IP：以前两处传字面量 "web"，全站共用一个 30 次/天的
+            # IP 配额，到点后所有人都收到「该网络今天验证码次数用完了」。
             r = A.api_sms_send({"account": account}, _ip(handler))
-            q = {"account": account, "msg": "验证码已发送"}
-            if r.get("dev_code"):
-                q["dev"] = r["dev_code"]
-            return _redirect(handler, "/app/login?" + urllib.parse.urlencode(q))
         except A.Gate as e:
-            return _redirect(handler, "/app/login?account=" + urllib.parse.quote(account)
-                             + "&msg=" + urllib.parse.quote(e.message))
+            return _redirect(handler, _login_url(e.message, nxt))
         except Exception as e:      # noqa: BLE001
-            return _redirect(handler, "/app/login?account=" + urllib.parse.quote(account)
-                             + "&msg=" + urllib.parse.quote(f"发送失败：{type(e).__name__}"))
+            return _redirect(handler, _login_url(f"发送失败：{type(e).__name__}", nxt))
+        # 码发出去了才记账号：邮箱写错时不该把人困在第二步
+        q = _login_url("验证码已发送，5 分钟内有效", nxt,
+                       **({"dev": r.get("dev_code")} if r.get("dev_code") else {}))
+        return _redirect(handler, q, headers=[("Set-Cookie", _pend_cookie(account))])
+
+    # 登录
+    if not account:
+        return _redirect(handler, _login_url("先填邮箱", nxt))
     if not code:
-        return _redirect(handler, "/app/login?account=" + urllib.parse.quote(account)
-                         + "&msg=" + urllib.parse.quote("填验证码"))
+        return _redirect(handler, _login_url("填一下验证码", nxt))
+    body = {"account": account, "code": code, "device_name": "网页版"}
+    if nick:
+        body["nickname"] = nick
     try:
-        r = A.api_auth({"account": account, "code": code,
-                        "device_name": "Web"}, _ip(handler))
+        r = A.api_auth(body, _ip(handler))
     except A.Gate as e:
-        return _redirect(handler, "/app/login?account=" + urllib.parse.quote(account)
-                         + "&msg=" + urllib.parse.quote(e.message))
+        # 失败留在第二步：重新发一条比回到第一步重填邮箱快
+        return _redirect(handler, _login_url(e.message, nxt),
+                         headers=[("Set-Cookie", _pend_cookie(account))])
     except Exception as e:      # noqa: BLE001
-        return _redirect(handler, "/app/login?account=" + urllib.parse.quote(account)
-                         + "&msg=" + urllib.parse.quote(f"登录失败：{type(e).__name__}"))
+        return _redirect(handler, _login_url(f"登录失败：{type(e).__name__}", nxt),
+                         headers=[("Set-Cookie", _pend_cookie(account))])
     tok = str(r.get("token") or "")
     if not tok:
-        return _redirect(handler, "/app/login?msg=" + urllib.parse.quote("登录失败"))
+        return _redirect(handler, _login_url("登录没成功，再试一次", nxt),
+                         headers=[("Set-Cookie", _pend_cookie(account))])
+    uid = _uid_of(A, tok, r)
+    if uid:
+        _home(uid)
+    # 登录成功要把「等码」状态清掉，否则下次打开登录页直接进第二步
+    _redirect(handler, nxt or "/app",
+              headers=[("Set-Cookie", _set_cookie(tok)),
+                       ("Set-Cookie", _clear_pend())])
+
+
+def _uid_of(A, tok: str, r: dict) -> int:
+    """把令牌换成 user_id：api_auth 不回 user_id 时补一次查询。"""
     try:
         uid = int(r.get("user_id") or 0)
     except (TypeError, ValueError):
         uid = 0
-    # api_auth 没回 user_id：用令牌换一次
-    if not uid:
-        try:
-            row = A._auth({"Authorization": "Bearer " + tok})
-            uid = int(row["user_id"])
-        except Exception:      # noqa: BLE001
-            uid = 0
     if uid:
-        _home(uid)
-    _redirect(handler, "/app", headers=[("Set-Cookie", _set_cookie(tok))])
+        return uid
+    try:
+        return int(A._auth({"Authorization": "Bearer " + tok})["user_id"])
+    except Exception:      # noqa: BLE001
+        return 0
 
 
 # ---------------------------------------------------------------- 我的
@@ -657,126 +1040,345 @@ def _banner(uid: int, msg: str = "") -> str:
         return f'<div class="webbanner">{H.escape(msg)}</div>'
     j = _job_latest(uid)
     if j.get("status") == "error":
-        return ('<div class="webbanner warn">'
-                + H.escape(str(j.get("message") or "数据没更新成功"))
-                + '　<a href="/app/connect">去重新连接</a></div>')
+        _m = str(j.get("message") or "数据没更新成功")
+        # 密钥过期和「没连上」是两回事：前者去换一张 key 就行，把人引到
+        # 连接页（要密码 / 要登录态）是错的引导。
+        if "密钥" in _m:
+            _to = '　<a href="/app/garmin-api">去换一张密钥</a>'
+        else:
+            _to = '　<a href="/app/connect">去重新连接</a>'
+        return '<div class="webbanner warn">' + H.escape(_m) + _to + '</div>'
     return ""
 
 
-def _sync_on_load(handler, uid: int, qs: dict) -> str:
-    """任务在跑（或等着中转机）时，页面自己转几次圈。
-
-    等中转机登录最长可能要几分钟，让用户手动刷新体验很差；但也别无限刷：
-    带 `_w` 计数，最多自动刷 4 次（约 2 分钟），之后交给「数据更新于」那行
-    如实说明。
-    """
-    try:
-        tries = int((qs.get("_w") or ["0"])[0])
-    except (TypeError, ValueError):
-        tries = 0
-    st = str(_job_latest(uid).get("status") or "")
-    if st not in ("pending", "running", "wait") or tries >= 4:
-        return ""
-    sep = "&" if "?" in handler.path else "?"
-    path = handler.path.split("?")[0]
-    return ("<script>setTimeout(function(){location.replace('%s%s_w=%d')},"
-            "25000);</script>" % (path, sep, tries + 1))
-
-
 def _me_page(handler, me, qs: dict) -> None:
+    """「我的」：和 App 同一份页面（`ui.me_page(web=True)`）。
+
+    以前这里是手写的一页，条目和 App 各自漂：App 加了「跑完提醒」，网页还
+    停在老四项。现在只剩一处要注入——`#webpush-slot` 换成真的推送卡片
+    （那段脚本是网页独有的，不属于 `ui`）。
+    """
+    uid = int(me["user_id"])
+    msg = (qs.get("msg") or [""])[0]
+    # 网页版的数据源现状来自 web_creds / 会话 / API 密钥，`ui.me_page` 读不到
+    # （它读的是 App 本机文件）。这里算好三段描述传进去，页面只管排版。
+    creds = _creds_all(uid)
+    _parts = []
+    for _k in ("garmin", "coros"):
+        _r = creds.get(_k)
+        _parts.append(f"{_k}={'已连接 ' + str(_r['email']) if _r else '未连接'}")
+    if _has_key(uid):
+        _parts.append("佳明官方 API 已配置")
+    if (_home(uid) / "data" / "session.json").exists():
+        _parts.append("登录态已导入")
+    _src = " · ".join(_parts)
+    web_state = {
+        "garmin": _src if (_has_key(uid) or creds.get("garmin")) else "",
+        "coros": ("已连接 " + str(creds["coros"]["email"]) if creds.get("coros")
+                  else "未连接 · 点开可以登录"),
+        "weight": _weight_row(uid),
+    }
+    qs = dict(qs or {})
+    qs["web_state"] = web_state
+    html = _render(uid, "me-web", qs)
+    html = html.replace('<div id="webpush-slot"></div>',
+                        _push_card(uid), 1)
+    return _send_html(handler, _shell(html, "/app/me",
+                                      _banner(uid) if not msg else ""))
+
+
+def _body_page(handler, me, qs: dict) -> None:
+    """体重数据源（网页版）：小米登录 / 同步、当前来源、华为的去处。
+
+    为什么网页要单独一页：App 那一行点开是原生面板（小米验证码、华为授权
+    都在原生里走）。网页端只有一条能落地的路——**小米账号密码直连**
+    （`mi_login` 一次调完就落盘，不需要跨请求保持状态）；华为是 OAuth，
+    只能在手机上完成，这里如实说明并指向手机。
+    """
     U = _U()
     uid = int(me["user_id"])
-    st = _stats(uid)
-    creds = _creds_all(uid)
     msg = (qs.get("msg") or [""])[0]
-    note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
-    sess_ok = (_home(uid) / "data" / "session.json").exists()
-    if creds or sess_ok:
-        # 一个用户可以同时连佳明和高驰，所以这里**逐个源列出来**，不是只写一个。
-        # 以前表主键只有 user_id，后连的会把先连的覆盖掉，页面上永远只剩一个。
-        src_html = ""
-        for _key, _label in (("garmin", "佳明 Garmin"), ("coros", "高驰 COROS")):
-            _r = creds.get(_key)
-            if _r:
-                src_html += (
-                    f'<div class="kvline"><span>{_label}</span>'
-                    f'<b class="kvgrow">{H.escape(str(_r["email"]))}</b>'
-                    f'<form method="post" action="/app/forget" style="margin:0">'
-                    f'<input type="hidden" name="source" value="{_key}">'
-                    '<button class="kvdel" type="submit" '
-                    f'aria-label="删除{_label}">删除</button></form></div>')
-        if not creds and sess_ok:
-            src_html = ('<div class="kvline"><span>佳明 Garmin</span>'
-                        '<b>登录态已导入</b></div>')
-        if sess_ok:
-            # 带时间：佳明 JWT 几小时就过期，用户看到「12:55 导入」才知道要不要
-            # 去 App 里再同步一次，比只写「已导入」有用。
-            try:
-                import datetime as _dt
+    st = _api_call(uid, "native", {"fn": "mi_status"})
+    hw = _api_call(uid, "native", {"fn": "hw_status"})
+    src = _api_call(uid, "native", {"fn": "body_sources"})
+    wline = _weight_line(uid)
 
-                _mt = (_home(uid) / "data" / "session.json").stat().st_mtime
-                _when = _dt.datetime.fromtimestamp(_mt).strftime("%m-%d %H:%M")
-            except OSError:
-                _when = ""
-            src_html += ('<div class="kvline"><span>登录态</span><b>已导入'
-                         + (f"（{_when}）" if _when else "") + '</b></div>')
-        # 中转状态**不显示**：排队、刷新中、失败重试都是后台的事，用户在这里
-        # 看到只会以为哪里坏了。真需要他动手时，页面顶部横幅会说。
-        actions = (
-            '<form method="post" action="/app/sync" style="display:inline">'
-            '<button class="btn primary" type="submit">立即同步</button></form> '
-            '<a class="btn" href="/app/connect">管理数据源</a>'
-        )
-    else:
-        # 现在支持佳明和高驰两个源，这里不能写死「佳明」——用户看到
-        # 「连接佳明账号」会以为高驰连不了。
-        src_html = '<div class="kvline"><span>数据源</span><b>未连接</b></div>'
-        actions = '<a class="btn primary" href="/app/connect">连接数据源</a>'
-    stats = (f'<div class="kvline"><span>每日数据</span><b>{st["days"]} 天</b></div>'
-             f'<div class="kvline"><span>活动</span><b>{st["acts"]} 条</b></div>'
-             f'<div class="kvline"><span>上次同步</span><b>{H.escape(st["last"] or "—")}</b></div>')
+    mi_ok = bool(st.get("logged_in"))
+    hw_ok = bool(hw.get("logged_in"))
+    pref = str(src.get("preferred") or "auto")
+    labels = src.get("labels") or _BODY_LABELS
+    pref_label = labels.get(pref) or _BODY_LABELS.get(pref, pref)
+
+    note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
+
+    mi_desc = (f'已保存登录 · {H.escape(str(st.get("user") or ""))}'
+               if mi_ok else "未连接")
+    hw_desc = "已保存登录信息" if hw_ok else "未连接"
+
+    # 小米：账号密码直连。需要安全验证时会告诉他去手机（那一步要收码，
+    # 网页这边跨请求保持不住登录中间态，硬做只会更糟）。
+    pend = _api_call(uid, "native", {"fn": "mi_pending_info"})
+    _wait_sms = bool(pend.get("pending")) and pend.get("kind") == "verify"
+    mi_form = ""
+    if not mi_ok and not _wait_sms:
+        # **一张表单填完**：账号 + 密码 + 图形码。图形码一进页面就备好（小米
+        # 登录页就是这样），所以不会出现「先填密码 → 报验证码错 → 再填密码」
+        # 那种来回——用户已经抱怨过一次了。
+        cap = _api_call(uid, "native", {"fn": "mi_prepare_login",
+                                        "kwargs": {"force": "cap" in (qs or {})}})
+        cap_img = (f'<img alt="图形验证码" style="height:56px;width:auto;flex:0 0 auto;border-radius:8px;'
+                   f'vertical-align:middle" src="data:image/jpeg;base64,'
+                   f'{str(cap.get("jpeg_b64"))}">' if cap.get("jpeg_b64")
+                   else f'<span class="webk">{H.escape(str(cap.get("error") or ""))}</span>')
+        pre = H.escape(str(cap.get("user") or ""))
+        mi_form = (
+            '<form class="webform" method="post" action="/app/body/mi-login">'
+            '<label>小米账号（手机号 / 邮箱 / 小米 ID）</label>'
+            f'<input type="text" name="user" autocomplete="username" '
+            f'value="{pre}" required>'
+            '<label>密码</label>'
+            '<input type="password" name="password" '
+            'autocomplete="current-password" required>'
+            '<label>图形验证码</label>'
+            '<div class="webrow"><input type="text" name="icode" maxlength="8" '
+            'required style="width:130px">' + cap_img + '</div>'
+            '<div class="webrow"><button class="btn primary" type="submit">'
+            '登录并同步</button></div></form>'
+            '<p class="webk">图看不清 <a href="/app/body?cap=1">换一张</a>。'
+            '密码只用于这次登录，服务器只存能续期的令牌。</p>'
+            '<form method="post" action="/app/body/mi-reset" style="margin-top:8px">'
+            '<button class="btn ghost" type="submit">重来一次</button></form>')
+
+    # 短信验证码这一步：和 App 一样分两步（先发码、再填码）。
+    # 网页版每个请求是新进程，中间态靠 `data/mi_pending.json`（10 分钟）接着走。
+    mi_verify = ""
+    if _wait_sms:
+        # 分两态：还没发 → 图 + 「发送验证码」；已经发了 → 只留「确认」+
+        # 「没收到？重新发送」。两个大蓝按钮并排是最容易点错的样子。
+        _sent = bool(pend.get("sent"))
+        _mk = str(pend.get("masked") or "")
+        if not _mk or _mk == "绑定的手机号":
+            # 小米这一步不给手机号，但账号本身常常就是手机号——拿它打码，
+            # 用户才能确认「发给的是我这个号」。
+            _u = "".join(ch for ch in str(pend.get("user") or "") if ch.isdigit())
+            if len(_u) == 11:
+                _mk = f"{_u[:3]}****{_u[-4:]}"
+        _to = (f"短信（{H.escape(_mk)}）" if _mk and _mk != "绑定的手机号"
+               else "你绑定的手机号")
+        _head = ('<p class="note" style="margin:0 0 8px">密码已通过。小米要确认是'
+                 f'你本人，会把验证码发到{_to}。</p>')
+        if _sent:
+            mi_verify = (
+                _head
+                + '<p class="note" style="margin:0 0 8px">验证码已发出，5 分钟内有效。'
+                  '收不到就点下面的「重新发送」。</p>'
+                + '<form class="webform" method="post" action="/app/body/mi-verify">'
+                  '<label>收到的验证码</label>'
+                  '<input type="text" name="code" inputmode="numeric" maxlength="8" '
+                  'autofocus required>'
+                  '<div class="webrow"><button class="btn primary" type="submit">'
+                  '确认</button></div></form>'
+                  '<form method="post" action="/app/body/mi-resend" style="margin-top:8px">'
+                  '<button class="btn" type="submit">没收到？重新发送</button></form>')
+        else:
+            cap = _api_call(uid, "native", {"fn": "mi_captcha"})
+            cap_img = ('<img alt="图形验证码" style="height:44px;width:auto;'
+                       'flex:0 0 auto;border-radius:8px;vertical-align:middle" '
+                       'src="data:image/jpeg;base64,' + str(cap["jpeg_b64"]) + '">'
+                       ) if cap.get("jpeg_b64") else ""
+            mi_verify = (
+                _head
+                + '<form class="webform" method="post" action="/app/body/mi-code">'
+                  '<label>图形验证码</label><div class="webrow">'
+                  '<input type="text" name="icode" maxlength="8" style="width:120px">'
+                + (cap_img or '<span class="webk">图没取到，点「重新发送」再来一次</span>')
+                + '</div>'
+                  '<div class="webrow"><button class="btn primary" type="submit">'
+                  '发送验证码</button></div></form>')
+
+    mi_acts = (('<form method="post" action="/app/body/mi-sync" style="display:inline">'
+                '<button class="btn primary" type="submit">同步小米体重</button></form> '
+                '<form method="post" action="/app/body/mi-logout" style="display:inline">'
+                '<button class="btn" type="submit">断开小米</button></form>')
+               if mi_ok else "")
+
+    # 来源选择：同一份"当前来源"，换成表单（App 是原生选择器）
+    opts = "".join(
+        f'<option value="{H.escape(k)}"{" selected" if k == pref else ""}>'
+        f'{H.escape(str(v))}</option>'
+        for k, v in labels.items())
+    src_form = ('<form class="webform" method="post" action="/app/body/source">'
+                f'<label>当前来源</label><select name="source">{opts}</select>'
+                '<div class="webrow"><button class="btn" type="submit">保存</button>'
+                '</div></form>')
+
     body = (note
-            + U.sec("账号与数据源", '<div class="card">' + src_html
-                    + '<div class="pager">' + actions + '</div></div>')
-            + U.sec("训练数据", '<div class="card">' + stats + '</div>')
-            + U.sec("设置", '<div class="card">'
-                    '<a class="setrow" href="/app/sports" style="text-decoration:none">'
-                    '<span>运动设置</span>'
-                    '<span class="note" style="flex:1 1 auto;margin:0">'
-                    '心率区间与骑行 FTP，影响负荷和强度计算</span>'
-                    '<span class="chev">›</span></a>'
-                    '<a class="setrow" href="/app/ai/settings" style="text-decoration:none">'
-                    '<span>模型服务</span>'
-                    '<span class="note" style="flex:1 1 auto;margin:0">'
-                    '教练用的模型与 Key，只存在这台服务器上</span>'
-                    '<span class="chev">›</span></a>'
-                    '<a class="setrow" href="/app/amap" style="text-decoration:none">'
-                    '<span>地图底图</span>'
-                    '<span class="note" style="flex:1 1 auto;margin:0">'
-                    f'高德 Web 服务 Key'
-                    + ("（已配置）" if _amap_key(uid) else "（未配置）")
-                    + '</span><span class="chev">›</span></a></div>')
-            + U.sec("小组", '<div class="card"><p class="note">'
-                    '网页端的小组是只读页：名次、榜、六件衫、足迹、赛事、动态。'
-                    '建赛事、审核、开关共享仍在 App。'
-                    '</p><div class="pager"><a class="btn" href="/w">打开小组页</a></div></div>')
-            + U.sec("新版界面（Beta）", '<div class="card"><p class="note">'
-                    '新前端把「今日」重写成单页应用：打开先出骨架、切换不整页刷新。'
-                    '旧页面一直保留，随时可以回来。'
-                    '</p><div class="pager">'
-                    '<a class="btn" href="/next">进入新版</a>'
-                    '<a class="btn" href="/app?spa=0">留在旧版</a></div></div>')
-            + U.sec("关于", '<div class="card"><p class="note">'
-                    '网页版由服务器代为同步，数据保存在这台服务器上。'
-                    '删除数据源会移除加密账密与佳明会话，训练数据保留在账号目录。'
-                    f'</p><div class="pager"><a class="btn" href="/app/privacy">隐私说明</a>'
-                    '<form method="post" action="/app/logout" style="display:inline">'
-                    '<button class="btn" type="submit">退出登录</button></form>'
-                    '</div></div>'))
-    html = U.page("APP · 我的", "我的", "账号、数据源与隐私", body,
-                  U.chip("网页版") + U.chip(st["last"] or "未同步"),
-                  foot="账号与训练数据保存在你使用的服务器上；可随时删除。")
+            + U.sec("体重数据", f'<div class="card">'
+                    f'<div class="kvline"><span>最新</span><b>{H.escape(wline)}</b></div>'
+                    f'<div class="kvline"><span>小米</span><b>{H.escape(mi_desc)}'
+                    f'</b></div>'
+                    f'<div class="kvline"><span>华为</span><b>{H.escape(hw_desc)}'
+                    f'</b></div>'
+                    f'<div class="kvline"><span>当前来源</span>'
+                    f'<b>{H.escape(pref_label)}</b></div></div>'
+                    + (f'<div class="card">{mi_acts}</div>' if mi_acts else ""))
+            + U.sec("小米账号", '<div class="card">' + (mi_verify or mi_form)
+                    + ('' if (mi_form or mi_verify) else
+                       '<p class="note" style="margin:0">已连接。换账号请先断开。</p>')
+                    + '</div>')
+            + U.sec("华为体重", '<div class="card"><p class="note" style="margin:0">'
+                    '华为体重的授权要走手机上的华为运动健康（OAuth），'
+                    '网页端做不了：请在那台手机上「我的 → 体重数据 → 华为」登录一次，'
+                    '之后同步过来的数值会出现在这里。</p></div>')
+            + U.sec("来源优先级", '<div class="card">' + src_form + '</div>')
+            + '<p class="webk">同一天多个来源时只取一个：秤 &gt; 佳明档案。'
+              '佳明的体重来自账号档案，通常是静态值。</p>')
+    html = U.page("APP · 体重数据", "体重数据", "小米 / 华为 / 佳明，谁说了算",
+                  body, U.chip("可随时断开"),
+                  back=("返回我的", "/app/me"),
+                  foot="账号密码只用于这一次登录；令牌存服务器，断开即删。")
     _send_html(handler, _shell(html, "/app/me"))
+
+
+def _body_post(handler, me, act: str, form: dict) -> None:
+    """体重数据的写动作：小米登录 / 同步 / 断开 / 换来源。"""
+    uid = int(me["user_id"])
+
+    def f(k: str, d: str = "") -> str:
+        """表单值是**列表**（`parse_qs`），直接 str() 会得到 "['1529…']"。
+
+        这个坑让账号变成一堆引号中括号提交给小米，表现就是永远「验证码输入
+        错误」——用户看到的账号框里那几个方括号其实就是证据。
+        """
+        v = form.get(k)
+        if isinstance(v, list):
+            v = v[0] if v else ""
+        return str(v or d).strip()
+
+    if act == "mi-login":
+        out = _api_call(uid, "native", {"fn": "mi_login",
+                                        "kwargs": {"user": f("user"),
+                                                   "password": f("password"),
+                                                   "icode": f("icode")}},
+                        timeout=60)
+        if not out.get("ok"):
+            msg = str(out.get("error") or "登录失败")
+            if out.get("need_captcha"):
+                # 图已经摆在表单里了，只需说清「码不对/过期」，让他照新图重填
+                msg = "图形验证码不对或已过期，照新图再填一次"
+        elif out.get("need_verify"):
+            # 密码过了，等验证码。中间态已落盘，下一步在同一页接着走。
+            msg = "密码已验证，请输入小米发来的验证码"
+        else:
+            _api_call(uid, "native", {"fn": "mi_sync", "kwargs": {"days": 30}},
+                      timeout=90)
+            msg = "小米已连接，体重已同步"
+    elif act == "mi-code":
+        out = _api_call(uid, "native", {"fn": "mi_send_code",
+                                        "kwargs": {"icode": f("icode")}},
+                        timeout=60)
+        if out.get("need_captcha"):
+            msg = str(out.get("error") or out.get("desc") or "先填图形验证码")
+            return _redirect(handler, "/app/body?cap=1&msg=" + urllib.parse.quote(msg))
+        msg = ("验证码已发出" if out.get("ok")
+               else str(out.get("error") or out.get("desc") or "发送失败"))
+    elif act == "mi-verify":
+        out = _api_call(uid, "native", {"fn": "mi_verify_code",
+                                        "kwargs": {"code": f("code")}},
+                        timeout=60)
+        if out.get("ok"):
+            _api_call(uid, "native", {"fn": "mi_sync", "kwargs": {"days": 30}},
+                      timeout=90)
+            msg = "小米已连接，体重已同步"
+        elif out.get("retry"):
+            msg = str(out.get("error") or "验证码不对，再试一次")
+        else:
+            msg = str(out.get("error") or "验证失败")
+    elif act == "mi-sync":
+        out = _api_call(uid, "native", {"fn": "mi_sync", "kwargs": {"days": 30}},
+                        timeout=90)
+        msg = ("小米体重已同步" if out.get("ok")
+               else str(out.get("error") or "同步失败"))
+    elif act == "mi-logout":
+        _api_call(uid, "native", {"fn": "mi_logout"})
+        msg = "小米已断开，已存的体重保留"
+    elif act == "source":
+        out = _api_call(uid, "native", {"fn": "body_set_source",
+                                        "kwargs": {"source": f("source")}})
+        msg = ("来源已切换" if out.get("ok")
+               else str(out.get("error") or "切换失败"))
+    else:
+        msg = "不认识的动作"
+    return _redirect(handler, "/app/body?msg=" + urllib.parse.quote(msg))
+
+
+_BODY_LABELS = {"auto": "自动（秤优先）", "mi": "小米", "huawei": "华为",
+                "ble": "蓝牙秤", "csv": "文件导入", "garmin": "佳明"}
+
+
+def _weight_row(uid: int) -> str:
+    """「我的 → 体重数据」那一行：**说来源**（和 App 同一句），数值附在后面。"""
+    mi = _api_call(uid, "native", {"fn": "mi_status"})
+    hw = _api_call(uid, "native", {"fn": "hw_status"})
+    src = _api_call(uid, "native", {"fn": "body_sources"})
+    mi_ok = "已保存登录信息" if mi.get("logged_in") else "未连接"
+    hw_ok = "已保存登录信息" if hw.get("logged_in") else "未连接"
+    pref = str(src.get("preferred") or "auto")
+    label = (src.get("labels") or _BODY_LABELS).get(pref) or _BODY_LABELS.get(pref, pref)
+    latest = _weight_line(uid)
+    if latest.startswith("还没有"):
+        latest = ""
+    return " · ".join(x for x in (f"小米 {mi_ok}", f"华为 {hw_ok}",
+                                  f"当前来源 {label}", latest) if x)
+
+
+def _weight_line(uid: int) -> str:
+    """「体重数据」那一行的副标题：最近一次体重 + 哪天 + 来源。
+
+    数据只在服务器库里（`daily.weight_kg`）：佳明体重由 API 同步补，App 传上来
+    的小米/华为体重也会落在这里。**取不到就说取不到**——写「未接入」比写一个
+    猜的数诚实。
+    """
+    db = _home(uid) / "data" / "garmin.db"
+    if not db.is_file():
+        return "还没有体重记录"
+    try:
+        c = sqlite3.connect("file:%s?mode=ro" % db.as_posix(), uri=True, timeout=5)
+        try:
+            r = c.execute("SELECT date, weight_kg, body_fat_pct FROM daily"
+                          " WHERE coalesce(weight_kg,0)>0"
+                          " ORDER BY date DESC LIMIT 1").fetchone()
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return "还没有体重记录"
+    if not r:
+        return "还没有体重记录 · 点开看怎么接入"
+    kg = float(r[1])
+    line = f"{kg:.1f} kg"
+    if r[2]:
+        line += f" · 体脂 {float(r[2]):.0f}%"
+    line += f" · {str(r[0])[5:].replace('-', '/')}"
+    return line
+
+
+def _push_card(uid: int) -> str:
+    """网页版「跑完提醒」卡片（PWA + Web Push）。
+
+    iPhone 的硬限制直接写在卡片里：不装到主屏幕，这个按钮点不动。
+    写不清楚的话，用户点了没反应，会以为是我们坏了。
+    """
+    n_subs = len(_push_subs(uid))
+    try:
+        vapid_pub = _push_keys()["pub"]
+    except Exception:            # noqa: BLE001 - 磁盘/权限问题，页面还得能开
+        vapid_pub = ""
+    return (
+        '<div id="pushbox" data-pub="' + H.escape(vapid_pub) + '"'
+        ' data-n="' + str(n_subs) + '">'
+        '<p class="note" id="pushnote">跑完数据同步到之后，手机响一下。</p>'
+        '<div class="pager" id="pushbtns"></div></div>'
+        '<script>' + _PUSH_JS + '</script>')
 
 
 # ---------------------------------------------------------------- 教练（AI）
@@ -812,114 +1414,6 @@ def _ai(uid: int, action: str, payload: dict | None = None,
         return json.loads(out.splitlines()[-1])
     except ValueError:
         return {"ok": False, "error": "模型服务返回了看不懂的内容"}
-
-
-def _bubble(m: dict) -> str:
-    role = str(m.get("role") or "")
-    who = "我" if role == "user" else "教练"
-    cls = "me" if role == "user" else "coach"
-    at = str(m.get("at") or "")
-    when = f'<span class="aiat">{H.escape(at[5:16])}</span>' if at else ""
-    text = H.escape(str(m.get("content") or "")).replace("\n", "<br>")
-    return (f'<div class="aibub {cls}"><div class="aiwho">{who}{when}</div>'
-            f'<div class="aitext">{text}</div></div>')
-
-
-def _ai_page(handler, me, qs: dict) -> None:
-    U = _U()
-    uid = int(me["user_id"])
-    msg = (qs.get("msg") or [""])[0]
-    st = _ai(uid, "status")
-    hist = _ai(uid, "chat_history", {"limit": 12})
-    msgs = hist.get("messages") or []
-
-    enabled = bool(st.get("ai_enabled") or st.get("configured"))
-    if st.get("configured"):
-        state = f'已连接 · {H.escape(str(st.get("model") or ""))}'
-        pill = U.chip(str(st.get("model") or "模型已配"))
-    elif st.get("ok"):
-        state = "还没配模型服务"
-        pill = U.chip("未配置")
-    else:
-        state = H.escape(str(st.get("error") or "读不到模型配置"))
-        pill = U.chip("不可用")
-
-    note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
-    if not st.get("configured"):
-        note += ('<div class="webbanner warn">教练要先连一个模型服务：'
-                 '<a href="/app/ai/settings">去配置</a>。自己的 Key 只存在你这台'
-                 '服务器的账号目录里。</div>')
-
-    if msgs:
-        chat = "".join(_bubble(m) for m in msgs
-                       if str(m.get("role") or "") in ("user", "assistant"))
-    else:
-        chat = ('<p class="note" style="margin:0">还没有聊过。可以问「这周该练什么」'
-                '「今天还能加量吗」「体重这段时间在怎么走」。</p>')
-
-    send = ('<form class="webform" id="aiform" method="post" action="/app/ai/chat">'
-            '<textarea name="text" id="aitext" placeholder="问教练一句…" '
-            'maxlength="500" required></textarea>'
-            '<div class="webrow"><button class="btn primary" type="submit" '
-            'id="aibtn">发送</button></div>'
-            '<div class="webk" id="aihint">回答要十几秒，等的时候别关页面。</div>'
-            '</form>')
-
-    # 有 JS 时走 fetch：不整页刷新，回答直接贴上来；没有 JS 就退回表单提交。
-    script = """<script>
-(function(){
-  var f=document.getElementById('aiform'); if(!f||!window.fetch) return;
-  var t=document.getElementById('aitext'), b=document.getElementById('aibtn');
-  var h=document.getElementById('aihint');
-  f.addEventListener('submit',function(e){
-    e.preventDefault();
-    var q=(t.value||'').trim(); if(!q||b.disabled) return;
-    b.disabled=true; b.textContent='正在想…'; h.textContent='模型正在读你的数据。';
-    var box=document.getElementById('aichat');
-    var mine=document.createElement('div');
-    mine.className='aibub me';
-    mine.innerHTML='<div class="aiwho">我</div><div class="aitext"></div>';
-    mine.querySelector('.aitext').textContent=q;
-    box.appendChild(mine);
-    t.value='';
-    var body=new URLSearchParams(); body.set('text',q);
-    fetch('/app/ai/say',{method:'POST',credentials:'same-origin',
-      headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
-      .then(function(r){return r.json();})
-      .then(function(d){
-        if(!d.ok){
-          h.textContent=d.error||'没答上来';
-          b.disabled=false; b.textContent='再试一次'; return;
-        }
-        var bub=document.createElement('div');
-        bub.className='aibub coach';
-        bub.innerHTML='<div class="aiwho">教练</div><div class="aitext"></div>';
-        bub.querySelector('.aitext').textContent=d.reply||'';
-        box.appendChild(bub);
-        bub.scrollIntoView({block:'end',behavior:'smooth'});
-        b.disabled=false; b.textContent='发送';
-        h.textContent=d.model?('答案来自 '+d.model):'';
-      })
-      .catch(function(){ h.textContent='网络断了，这句话没发出去'; 
-        b.disabled=false; b.textContent='再试一次'; });
-  });
-})();
-</script>"""
-
-    body = (note
-            + U.sec("模型服务", '<div class="card">'
-                    '<div class="kvline"><span>状态</span>'
-                    f'<b class="kvgrow">{state}</b></div>'
-                    '<div class="pager"><a class="btn" href="/app/ai/settings">'
-                    '模型设置</a></div></div>')
-            + U.sec("对话", '<div class="card" id="aichat">' + chat + '</div>'
-                    + '<div class="card">' + send + script + '</div>')
-            + '<p class="webk">对话存在你这台服务器上，换设备登录也接得上。'
-              '发出去的内容只送到你配的那个模型服务。</p>')
-    html = U.page("APP · 教练", "教练", "基于你自己的训练数据回答", body,
-                  pill or U.chip("网页版"),
-                  foot="健康数据只在你配的模型服务里过一次，不落地到别处。")
-    _send_html(handler, _shell(html, "/app/ai"))
 
 
 def _ai_state_text(cfg: dict) -> str:
@@ -1029,32 +1523,6 @@ def _ai_settings_post(handler, form: dict, me) -> None:
     return _redirect(handler, "/app/ai/settings?msg=" + urllib.parse.quote("已保存"))
 
 
-def _ai_chat_post(handler, form: dict, me) -> None:
-    """没 JS 时的退路：POST 完回页面，历史里已经带上这一问一答。"""
-    v = form.get("text")
-    text = str(v[0]).strip() if isinstance(v, list) and v else ""
-    if not text:
-        return _redirect(handler, "/app/ai")
-    r = _ai(uid := int(me["user_id"]), "chat", {"text": text[:500]})
-    if not r.get("ok"):
-        return _redirect(handler, "/app/ai?msg=" + urllib.parse.quote(
-            str(r.get("error") or "没答上来")))
-    return _redirect(handler, "/app/ai")
-
-
-def _ai_say_post(handler, form: dict, me) -> None:
-    """给 fetch 用的 JSON 出口：返回这一句的回答，不整页刷新。"""
-    v = form.get("text")
-    text = str(v[0]).strip() if isinstance(v, list) and v else ""
-    if not text:
-        return _json(handler, {"ok": False, "error": "没有要问的内容"})
-    r = _ai(int(me["user_id"]), "chat", {"text": text[:500]})
-    out = {"ok": bool(r.get("ok")), "reply": str(r.get("reply") or ""),
-           "model": str(r.get("model") or ""),
-           "error": str(r.get("error") or "")}
-    return _json(handler, out)
-
-
 # ---------------------------------------------------------------- 高德底图
 def _amap_conf(uid: int) -> Path:
     """和 App 同一个文件名：`<home>/data/amap.json`。"""
@@ -1159,6 +1627,108 @@ def _amap_post(handler, form: dict, me) -> None:
         "已保存，" + str(msg or "测试通过")))
 
 
+def _garmin_api_page(handler, me, qs: dict) -> None:
+    """佳明官方 API 密钥页。iPhone 用户没有 App，这里是唯一能自己接通的路。
+
+    页面本身复用 App 那份 `garminapiui.render(web=True)`：同一份文案、同一套
+    组件，只换表单地址和「密钥存在服务器」这条口径。不另写一套 HTML——
+    两套界面并存是上一轮返工的根因。
+    """
+    uid = int(me["user_id"])
+    html = _render(uid, "garmin-api", qs)
+    _send_html(handler, _shell(html, "/app/me"))
+
+
+def _garmin_api_post(handler, form: dict, me) -> None:
+    """保存 / 测试 / 清除佳明 API 密钥。
+
+    写盘交给 `web_key.py` 子进程（`GARMIN_HOME` 决定落到哪个用户目录），
+    父进程只把结果翻成一次 303 加一句人话。密钥不进日志、不回显、不进 URL。
+    """
+    def s(k: str) -> str:
+        v = form.get(k)
+        return str(v[0]).strip() if isinstance(v, list) and v else ""
+
+    uid = int(me["user_id"])
+    action = s("action") or "save"
+    if action == "sync":
+        if not _has_key(uid):
+            return _redirect(handler, "/app/garmin-api?r=fail&msg="
+                             + urllib.parse.quote("还没保存密钥"))
+        enqueue(uid)
+        return _redirect(handler, "/app/me?msg="
+                         + urllib.parse.quote("已开始同步，一分钟内完成"))
+    if action not in ("save", "test", "clear"):
+        action = "save"
+    key = s("key")
+    if action in ("health", "repair"):
+        # 体检 / 补数：都走 `web_key.py` 子进程（要 GARMIN_HOME 才能读这个用户的 key）
+        try:
+            out = _run_key_tool(uid, {"action": action, "key": "", "days": 0})
+        except (subprocess.TimeoutExpired, OSError):
+            out = {"ok": False, "msg": "佳明那边没响应，稍后再试"}
+        url = "/app/garmin-api?r=" + ("ok" if out.get("ok") else "fail")
+        msg = str(out.get("msg") or out.get("error") or "")
+        if msg:
+            url += "&msg=" + urllib.parse.quote(msg)
+        return _redirect(handler, url)
+    if action == "clear":
+        # 清除回「我的」：那一行的删除按钮也走这里，用户删完应该看见它消失
+        try:
+            out = _run_key_tool(uid, {"action": "clear", "key": "", "days": 0})
+        except (subprocess.TimeoutExpired, OSError):
+            out = {"ok": False, "error": "删除超时，再点一次"}
+        if not out.get("ok"):
+            return _redirect(handler, "/app/garmin-api?r=fail&msg="
+                             + urllib.parse.quote(
+                                 str(out.get("error") or "没删掉，再试一次")))
+        return _redirect(handler, "/app/me?msg="
+                         + urllib.parse.quote("已删除佳明 API 密钥"))
+    if not key:
+        return _redirect(handler, "/app/garmin-api?r=fail&msg="
+                         + urllib.parse.quote("先把 Key 粘进来"))
+    try:
+        days = int(s("days") or "90")
+    except ValueError:
+        days = 90
+    try:
+        out = _run_key_tool(uid, {"action": action, "key": key, "days": days})
+    except subprocess.TimeoutExpired:
+        return _redirect(handler, "/app/garmin-api?r=fail&msg="
+                         + urllib.parse.quote("佳明那边没响应，先只保存再试一次"))
+    if not out.get("ok"):
+        return _redirect(handler, "/app/garmin-api?r=fail&msg="
+                         + urllib.parse.quote(str(out.get("error") or "没保存成功")))
+    # 存好就排一次同步：以前这一步要用户自己再点「立即同步」，
+    # 而他刚填完只会回「我的」看一眼，看到「上次同步 —」又以为没生效。
+    enqueue(uid)
+    kind = "ok" if action == "test" else "saved"
+    msg = str(out.get("msg") or ("连上了" if kind == "ok" else ""))
+    url = "/app/garmin-api?r=" + kind
+    if msg:
+        url += "&msg=" + urllib.parse.quote(msg)
+    _redirect(handler, url)
+
+
+def _run_key_tool(uid: int, payload: dict) -> dict:
+    """把一次密钥操作交给子进程跑（它按 GARMIN_HOME 落盘），回最后一行 JSON。"""
+    env = os.environ.copy()
+    env["GARMIN_HOME"] = str(_home(uid))
+    env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
+    env["PYTHONUNBUFFERED"] = "1"
+    p = subprocess.run([sys.executable, str(APP_DIR / "web_key.py")],
+                       input=json.dumps(payload, ensure_ascii=False),
+                       env=env, cwd=str(APP_DIR),
+                       capture_output=True, text=True, timeout=60)
+    for line in reversed((p.stdout or "").strip().splitlines()):
+        try:
+            return json.loads(line)
+        except ValueError:
+            continue
+    err = (p.stderr or "").strip().splitlines()
+    return {"ok": False, "error": err[-1] if err else "密钥操作失败"}
+
+
 def _act_page(handler, me, qs: dict) -> None:
     """单次活动图。actcard 出的是独立整页（1080 宽），不能再套网页外壳。
 
@@ -1207,7 +1777,14 @@ def _act_page(handler, me, qs: dict) -> None:
             html += report
         return _send_html(handler, html)
 
-    page = _ACT_WRAPPER.replace("__AID__", urllib.parse.quote(aid))
+    # 返回要回「你从哪进来的」：从历史列表点进来回历史，从今日点进来回今日。
+    # 手机上那个返回是原生的，天然如此；网页版以前写死回历史，从今日点进来
+    # 会莫名其妙跳到历史页。
+    back = "/app/history" if (qs.get("from") or [""])[0] == "history" else "/app"
+    # 先换 __BACK__ 再换 __AID__：aid 允许下划线，反过来会让一个叫 __BACK__
+    # 的活动编号把 iframe 的地址也改掉。
+    page = (_ACT_WRAPPER.replace("__BACK__", back)
+            .replace("__AID__", urllib.parse.quote(aid)))
     _send_html(handler, page)
 
 
@@ -1240,7 +1817,7 @@ html,body{margin:0;background:#0F1319}
   color:#9CC6FF;font:12px/1 -apple-system,system-ui,sans-serif}
 </style></head><body>
 <div id="box"></div>
-<a id="back" href="/app/history">‹ 返回</a>
+<a id="back" href="__BACK__">‹ 返回</a>
 <div id="link"></div>
 <button id="share" type="button">分享链接</button>
 <button id="save" type="button">存成图片</button>
@@ -1272,6 +1849,24 @@ html,body{margin:0;background:#0F1319}
   });
   fit();
 
+  // 每块内容外面那圈 1px 描边，只在这张网页上收起来。
+  //
+  // 手机上看到的是缩到 390 宽的缩略图，1px 在那儿就是一丝发丝线；网页版是
+  // 把 1080 宽的整页直接铺在屏幕上，同一圈线被画实了，就成了「每块一个框」。
+  // 直接改 actcard.py 会把 App 出图也一起改掉，所以这里只注入一条**显示用**
+  // 样式；出图前摘掉（见 shoot），存图/分享出来的 PNG 和手机版一模一样。
+  var plainEl = null;
+  function applyPlain(){
+    var doc = f.contentDocument;
+    if (!doc || !doc.head || plainEl) return;
+    plainEl = doc.createElement('style');
+    plainEl.id = 'web-plain';
+    plainEl.textContent = '.hero,.card{border-color:transparent!important}';
+    doc.head.appendChild(plainEl);
+  }
+  f.addEventListener('load', applyPlain);
+  setTimeout(applyPlain, 60);
+
   // 存成图片：卡片是 HTML，网页版没有原生截屏，所以在浏览器里把这一页
   // 光栅化。html2canvas 本地托管（/app/static/），不走 CDN——出门在外
   // 网络不好时那一步最不该失败。
@@ -1283,15 +1878,89 @@ html,body{margin:0;background:#0F1319}
     try { if (fixEl && fixEl.parentNode) fixEl.parentNode.removeChild(fixEl); }
     catch (e) {}
     fixEl = null;
+    // 出图时摘掉的「去掉描边」样式，出完再挂回去（页面回到无框的显示态）
+    try {
+      var doc = f.contentDocument;
+      if (plainEl && doc && doc.head && !plainEl.parentNode) {
+        doc.head.appendChild(plainEl);
+      }
+    } catch (e) {}
   }
   function fail(msg){
     unfix();
+    // 两个按钮都要解锁：以前只放开了「存成图片」，分享那一路出图失败后
+    // 「分享链接」会一直停在「正在上传…」，只能整页刷新。
     btn.disabled = false;
     btn.textContent = '没出成图，重试';
+    if (btnShare) { btnShare.disabled = false; btnShare.textContent = '分享链接'; }
     console.log('save png failed: ' + msg);
   }
-  function shoot(mode){
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];
+    });
+  }
+  // 服务端 share.MAX_BYTES = 2 MB，这里留 5% 余量：base64 之后还要再涨 1/3，
+  // 而 app.py 的 _read_body 上限是 4 MB，两头都不能顶到线。
+  var SHARE_MAX = 1900 * 1024;
+  function grab(scale, cb){
     var doc = f.contentDocument, win = f.contentWindow;
+    // 尺寸必须在**点下去这一刻**量 body，不能用 data-h：
+    //   1. 卡片页报的是 documentElement.scrollHeight，它被 iframe 高度
+    //      （2250）垫底，长得比内容大 → 图底部拖一大片黑；
+    //   2. 同一张卡在不同字体下高度不一样，缓存一个数字必然对不上。
+    var rect = doc.body.getBoundingClientRect();
+    var cw = Math.max(1080, Math.round(rect.width));
+    var ch = Math.max(600, Math.ceil(rect.height) + 2);
+    var base = {
+      backgroundColor: '#0F1319', scale: Math.max(0.3, scale),
+      width: cw, height: ch,
+      // 克隆视口比画布大一圈：小了会出现滚动条，那 15px 是从正文里挤出来的，
+      // 标题会被挤到换行——图看着和页面上不一样就是这么来的。
+      windowWidth: cw + 24, windowHeight: ch + 24,
+      scrollX: 0, scrollY: 0, useCORS: true, logging: false
+    };
+    // html2canvas 1.4.1 在「border-radius + 1px 描边」上有个坑：它按**圆角
+    // 半径**当描边厚度画，18px 圆角就变成 18px 粗环——每块卡片都像套了个框，
+    // 和手机上（WebView 直接 draw，只有一根发丝线）完全不是一张图。
+    // foreignObject 模式把渲染交还给浏览器，像素级一致；但 iOS 上它偶尔不出图
+    // （不报错、promise 也不落），所以带超时 + 空图检测，失败退回普通模式，
+    // 并且**先把描边隐掉**——宁可少一根发丝线，也不要那一圈粗框。
+    function fallback(){
+      var hide = doc.createElement('style');
+      hide.id = 'h2c-nobd';
+      hide.textContent = '.hero,.card{border-color:transparent!important}';
+      doc.head.appendChild(hide);
+      win.html2canvas(doc.body, base).then(function(canvas){
+        try { doc.head.removeChild(hide); } catch (e) {}
+        canvas.toBlob(function(blob){ cb(blob); }, 'image/png');
+      }).catch(function(e){ fail(e && e.message); });
+    }
+    var settled = false;
+    var timer = setTimeout(function(){
+      if (settled) return;
+      settled = true;
+      fallback();
+    }, 12000);
+    var opt = Object.assign({}, base, {foreignObjectRendering: true});
+    win.html2canvas(doc.body, opt).then(function(canvas){
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      canvas.toBlob(function(blob){
+        // 空图（foreignObject 在 iOS 上失败时就是这样）就别传了，走兜底
+        if (!blob || blob.size < 40000) return fallback();
+        cb(blob);
+      }, 'image/png');
+    }).catch(function(){
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fallback();
+    });
+  }
+  function shoot(mode){
+    var doc = f.contentDocument;
     if (!doc || !doc.body) return fail('no body');
     // html2canvas 不支持 `background-clip:text`，大数字（距离/配速）那两格
     // 会被画成一块渐变糊，字看不清。出图前临时换成实色，出完就摘掉。
@@ -1305,65 +1974,94 @@ html,body{margin:0;background:#0F1319}
       '-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important}';
     doc.head.appendChild(fix);
     fixEl = fix;
-    // 尺寸必须在**点下去这一刻**量 body，不能用 data-h：
-    //   1. 卡片页报的是 documentElement.scrollHeight，它被 iframe 高度
-    //      （2250）垫底，长得比内容大 → 图底部拖一大片黑；
-    //   2. 同一张卡在不同字体下高度不一样，缓存一个数字必然对不上。
+    // 出图要的是「手机版那张图」：把显示用的无框样式摘下来，原始描边回来。
+    try {
+      if (plainEl && plainEl.parentNode) plainEl.parentNode.removeChild(plainEl);
+    } catch (e) {}
+
+    function save(blob){
+      var name = 'runnercoach-__AID__.png';
+      var file = null;
+      try { file = new File([blob], name, {type: 'image/png'}); } catch (e) {}
+      // iOS 上 `a[download]` 只会在新标签里打开图片，用户要再长按一次才能
+      // 存进相册；能走系统分享就直接走，「存储图像」一步到位。
+      if (file && navigator.canShare && navigator.canShare({files: [file]})) {
+        navigator.share({files: [file]}).then(function(){
+          btn.disabled = false; btn.textContent = '存成图片';
+        }).catch(function(){ dl(blob, name); });
+        return;
+      }
+      dl(blob, name);
+    }
+
+    if (mode === 'share') {
+      // 分享走 **1 倍**：1080 宽的 PNG 已经够清楚，2 倍图 base64 后能到 5 MB，
+      // 服务端 2 MB 直接拒。卡片里带底图时 1 倍也可能超，那就按 0.8 / 0.65 /
+      // 0.5 逐档缩——「图小一点」远好过「上传失败」。
+      var tries = [1, 0.8, 0.65, 0.5], i = 0;
+      (function next(){
+        grab(tries[i], function(blob){
+          if (!blob) return fail('blob');
+          if (blob.size > SHARE_MAX && i + 1 < tries.length) { i++; return next(); }
+          if (blob.size > SHARE_MAX) return fail('图太大');
+          upload(blob);
+        });
+      })();
+      return;
+    }
+    // 存图按比例降采样：1080×2600 两倍图是 2160×5200，iPhone 上会占掉
+    // 一百多 MB 内存，出图反而更容易失败。
     var rect = doc.body.getBoundingClientRect();
     var cw = Math.max(1080, Math.round(rect.width));
     var ch = Math.max(600, Math.ceil(rect.height) + 2);
-    // 长图按比例降采样：1080×2600 两倍图是 2160×5200，iPhone 上会占掉
-    // 一百多 MB 内存，出图反而更容易失败。
-    // 分享上传用 1 倍：1080 宽的 PNG 已经够清楚，2 倍图 base64 后
-    // 能到 5 MB，手机上既慢又容易超时。
-    var scale = mode === 'share' ? 1 : Math.min(2, 2400 / cw, 5200 / ch);
-    win.html2canvas(doc.body, {
-      backgroundColor: '#0F1319', scale: Math.max(1, scale),
-      width: cw, height: ch,
-      // 克隆视口比画布大一圈：小了会出现滚动条，那 15px 是从正文里挤出来的，
-      // 标题会被挤到换行——图看着和页面上不一样就是这么来的。
-      windowWidth: cw + 24, windowHeight: ch + 24,
-      scrollX: 0, scrollY: 0, useCORS: true, logging: false
-    }).then(function(canvas){
-      canvas.toBlob(function(blob){
-        if (!blob) return fail('blob');
-        if (mode === 'share') { upload(blob); return; }
-        var name = 'runnercoach-__AID__.png';
-        var file = null;
-        try { file = new File([blob], name, {type: 'image/png'}); } catch (e) {}
-        // iOS 上 `a[download]` 只会在新标签里打开图片，用户要再长按一次才能
-        // 存进相册；能走系统分享就直接走，「存储图像」一步到位。
-        if (file && navigator.canShare && navigator.canShare({files: [file]})) {
-          navigator.share({files: [file]}).then(function(){
-            btn.disabled = false; btn.textContent = '存成图片';
-          }).catch(function(){ dl(blob, name); });
-          return;
-        }
-        dl(blob, name);
-      }, 'image/png');
-    }).catch(function(e){ fail(e && e.message); });
+    grab(Math.min(2, 2400 / cw, 5200 / ch), function(blob){
+      if (!blob) return fail('blob');
+      save(blob);
+    });
   }
   function upload(blob){
     var rd = new FileReader();
+    rd.onerror = function(){
+      fail('read');
+      showLink('<b>这张图没读出来</b>，再点一次');
+    };
     rd.onload = function(){
       fetch('/api/v1/share', {
         method: 'POST', credentials: 'same-origin',
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json',
+                  'Accept': 'application/json'},
         body: JSON.stringify({aid: '__AID__', png: rd.result})
-      }).then(function(r){ return r.json(); }).then(function(j){
+      }).then(function(r){
+        // 不直接 r.json()：网关把这条路径兜成落地页时会返回 200 + HTML，
+        // 解析失败被 catch 成「网络问题」，真正的原因就再也看不见了。
+        return r.text().then(function(t){
+          var j = null;
+          try { j = JSON.parse(t); } catch (e) {}
+          if (j) return j;
+          throw new Error('HTTP ' + r.status);
+        });
+      }).then(function(j){
         unfix();
         btnShare.disabled = false; btnShare.textContent = '分享链接';
-        if (!j || !j.ok) { showLink('<b>没建成</b>' + (j && j.error || '')); return; }
+        if (!j || !j.ok) {
+          var why = j && j.error ? String(j.error) : '';
+          if (j && j.login) why = '登录已过期，刷新页面重进';
+          showLink('<b>没建成</b> ' + esc(why));
+          return;
+        }
         var url = location.origin + j.url;
-        showLink('<b>链接好了</b>，谁点都能看这张图：<br>' + url +
+        showLink('<b>链接好了</b>，谁点都能看这张图：<br>' + esc(url) +
                  '<br><button type="button" id="copylink">复制链接</button>');
         var cp = document.getElementById('copylink');
         if (cp) cp.onclick = function(){
           try { navigator.clipboard.writeText(url); cp.textContent = '已复制'; }
           catch (e) { cp.textContent = '长按上面的链接复制'; }
         };
-      }).catch(function(){ unfix(); btnShare.disabled = false;
-        btnShare.textContent = '分享链接'; showLink('<b>上传失败</b>，检查网络再试'); });
+      }).catch(function(e){
+        unfix(); btnShare.disabled = false; btnShare.textContent = '分享链接';
+        showLink('<b>上传失败</b>（' + esc(e && e.message || '网络中断') +
+                 '），检查网络再试');
+      });
     };
     rd.readAsDataURL(blob);
   }
@@ -1470,13 +2168,27 @@ def _connect_page(handler, me, qs: dict) -> None:
     c_creds = creds.get("coros")
     msg = (qs.get("msg") or [""])[0]
     note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
-    # 每个源各自说清楚状态：两个源互不影响，不再有「保存会覆盖」这种话
+    if not _has_key(uid):
+        # iPhone 用户既存不了密码也导不了登录态，先把这条路摆在最上面，
+        # 别让他先填一遍密码再被中转/验证码拦住。
+        note += ('<div class="webbanner">不想在这里存密码：用佳明官方 API 密钥，'
+                 '只读、长期有效、不用登录。'
+                 '<a href="/app/garmin-api">去配置</a></div>')
+    # 删除入口放在这一页：以前在「我的」页，而那一页现在和 App 用的是同一份
+    # 页面（`ui.me_page(web=True)`），App 没有「删除服务器上的账密」这件事。
+    # 表单也不能嵌进 rows（<a> 里套 <form> 是非法结构），放这儿正合适。
     existing = ""
-    for _r, _label in ((g_creds, "佳明"), (c_creds, "高驰")):
+    for _r, _label, _key in ((g_creds, "佳明", "garmin"),
+                             (c_creds, "高驰", "coros")):
         if _r:
             existing += ('<div class="webbanner">已连接 ' + _label + ' '
                          + H.escape(str(_r["email"]))
-                         + '，重新填写会替换这一个源。</div>')
+                         + '，重新填写会替换这一个源。'
+                         '<form method="post" action="/app/forget" '
+                         'style="display:inline;margin-left:8px">'
+                         f'<input type="hidden" name="source" value="{_key}">'
+                         '<button class="btn" type="submit">删除</button></form>'
+                         '</div>')
     # 没进组的人没人能替他刷新（中转按「同组」配对）。这句话必须在这里说，
     # 否则他填完密码会等一个永远不会被领走的任务。
     if not has_group(uid) and not relay_available(uid):
@@ -1527,7 +2239,7 @@ def _connect_page(handler, me, qs: dict) -> None:
         '<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0 4px">'
         '<input type="checkbox" name="consent" value="1" style="width:18px;height:18px;margin-top:2px">'
         '<span>我同意服务器保存加密后的账号密码，并每天替我在后台同步训练数据；'
-        '可随时在「我的」删除。</span></label>'
+        '可随时在「管理数据源」删除。</span></label>'
         '<div class="webrow"><button class="btn primary" type="submit">保存并同步</button>'
         '<a class="btn" href="/app">取消</a></div></form>'
         '<div class="webk">只保存加密后的密码，不出现在日志、页面或接口返回里。</div></div>'
@@ -1540,25 +2252,159 @@ def _connect_page(handler, me, qs: dict) -> None:
     _send_html(handler, _shell(html, "/app/me"))
 
 
+def _posture_post(handler, me, act: str, query: str) -> None:
+    """力量页的两个写动作：判读一张照片 / 清空记录。
+
+    照片只在内存里过一遍：这儿落到临时文件（子进程要读），子进程读完立刻删。
+    不写进用户目录——姿态照片比附件敏感，没有留在服务器上的理由。
+    """
+    uid = int(me["user_id"])
+    if act == "clear":
+        try:
+            handler._read_body()          # 读掉 body，保持连接干净
+        except Exception:                 # noqa: BLE001
+            pass
+        out = _api_call(uid, "posture_clear", {}, timeout=30)
+        return _json(handler, out, 200 if out.get("ok") else 400)
+    if act != "assess":
+        return _json(handler, {"ok": False, "error": "not_found"}, 404)
+    try:
+        n = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        n = 0
+    if not 0 < n <= 12 * 1024 * 1024:
+        return _json(handler, {"ok": False, "error": "没收到照片，或超过 12 MB"}, 400)
+    raw = handler.rfile.read(n)
+    q = urllib.parse.parse_qs(query or "")
+    move = str((q.get("move") or [""])[0])
+    mime = (handler.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+    if not mime.startswith("image/"):
+        mime = "image/jpeg"
+    tmpdir = _home(uid) / "tmp"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    fp = tmpdir / ("posture-%s.img" % uuid.uuid4().hex)
+    try:
+        fp.write_bytes(raw)
+        out = _api_call(uid, "posture_assess",
+                        {"path": str(fp), "move": move, "mime": mime}, timeout=90)
+    finally:
+        try:
+            fp.unlink()
+        except OSError:
+            pass
+    return _json(handler, out, 200 if out.get("ok") else 502)
+
+
+def _api_call(uid: int, kind: str, payload: dict, timeout: int = 60) -> dict:
+    """跑一次 api_worker 子进程，回 dict（失败也回 dict，不抛）。"""
+    from api import call as _call          # noqa: PLC0415 - 避免循环导入
+
+    try:
+        return _call(uid, kind, payload, timeout=timeout)
+    except Exception as e:                  # noqa: BLE001 - 超时/子进程崩
+        return {"ok": False, "error": str(e)[:120]}
+
+
+def _ai_action_post(handler, me, act: str) -> None:
+    """`POST /ai/<act>`：教练页的动作（status / chat / weight / test / config…）。
+
+    走的是 App 同一条 `native.ai_action`，所以页面 JS 一行都不用改。
+    """
+    try:
+        body = handler._read_body()
+    except Exception as e:            # noqa: BLE001 - Gate(400/413) 也走这里
+        return _json(handler, {"ok": False, "error": str(e)}, 400)
+    if not isinstance(body, dict):
+        body = {}
+    uid = int(me["user_id"])
+    # 真正的分派在 `aiapi.dispatch`（`web_ai.py` 子进程），和 App 的 /ai/<act>
+    # 完全同一条；不要走 native.ai_action——那是「今日建议/训练解读」的窄接口。
+    out = _ai(uid, act, body, timeout=90)
+    return _json(handler, out, 200 if out.get("ok") else 400)
+
+
+def _push_sub_post(handler, me, form: dict, act: str) -> None:
+    """订阅 / 退订 / 发测试通知。前端用 fetch，所以回 JSON。"""
+    uid = int(me["user_id"])
+    f = _flat(form)
+    if act == "subscribe":
+        endpoint = str(f.get("endpoint") or "")
+        p256dh = str(f.get("p256dh") or "")
+        auth = str(f.get("auth") or "")
+        if not (endpoint.startswith("https://") and p256dh and auth):
+            return _json(handler, {"ok": False, "error": "订阅数据不完整"}, 400)
+        _push_store(uid, endpoint, p256dh, auth,
+                    handler.headers.get("User-Agent") or "")
+        _push_log("新订阅 uid=%s %s…" % (uid, endpoint[:48]))
+        return _json(handler, {"ok": True, "count": len(_push_subs(uid))})
+    if act == "unsubscribe":
+        endpoint = str(f.get("endpoint") or "")
+        if endpoint:
+            _push_drop(endpoint)
+        return _json(handler, {"ok": True, "count": len(_push_subs(uid))})
+    # test：把「跑完」那条文案原样发一次，用户在设置页点一下就知道通没通
+    payload = {
+        "web_push": 8030,
+        "notification": {
+            "title": "提醒已开启",
+            "body": "以后跑完，数据同步到就会响这一下。",
+            "navigate": f"{_public_base()}/app",
+            "lang": "zh-CN",
+        },
+    }
+    r = push_to(uid, payload)
+    if not r.get("ok"):
+        _push_log("测试推送失败 uid=%s %s" % (uid, r.get("reason") or
+                                            "全部订阅都失败"))
+    return _json(handler, r)
+
+
+def _plan_op_post(handler, me, act: str, form: dict) -> None:
+    """计划页的写操作：save / generate / confirm / discard / clear / refresh / push。
+
+    跑在**用户的 GARMIN_HOME 子进程**里（`web_plan.py`）。以前这里的 push 是
+    主进程直接 `import appapi` 调 `plan_push()`——appapi 的 HOME/DB 是模块级
+    常量，主进程那份指向服务器自己的目录，等于拿错人的库去推、还拿错人的
+    会话去登录。这类错不会报错，只会「没有需要推送的课」。
+    """
+    env = os.environ.copy()
+    env["GARMIN_HOME"] = str(_home(int(me["user_id"])))
+    env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
+    env["PYTHONUNBUFFERED"] = "1"
+    payload = json.dumps({"act": act, "values": _flat(form)}, ensure_ascii=False)
+    try:
+        p = subprocess.run([sys.executable, str(APP_DIR / "web_plan.py")],
+                           input=payload, env=env, cwd=str(APP_DIR),
+                           capture_output=True, text=True, timeout=120)
+        out = {}
+        for line in reversed((p.stdout or "").strip().splitlines()):
+            try:
+                out = json.loads(line)
+                break
+            except ValueError:
+                continue
+        if not out:
+            err = (p.stderr or "").strip().splitlines()
+            out = {"ok": False, "error": err[-1] if err else "计划操作失败"}
+    except subprocess.TimeoutExpired:
+        out = {"ok": False, "error": "操作超时，稍后重试"}
+    if not out.get("ok"):
+        msg = str(out.get("error") or "操作失败")[:120]
+        back = "/app/plan/edit" if act in ("save", "clear") else "/app/plan"
+        return _redirect(handler, back + "?msg=" + urllib.parse.quote(msg))
+    back = str(out.get("back") or "/app/plan")
+    msg = str(out.get("msg") or "")
+    _redirect(handler, back + ("?msg=" + urllib.parse.quote(msg) if msg else ""))
+
+
 def _plan_push_post(handler, me) -> None:
     """把本周训练推到佳明日历。
 
-    App 走本机的 `/__plan/push`（还带 token 校验），网页版已经有会话鉴权，
-    这里直接调 `appapi.plan_push`，不复制业务逻辑。
+    App 走本机的 `/__plan/push`（还带 token 校验），网页版已经有会话鉴权；
+    真正的推送和别的计划写操作一样交给 `web_plan.py` 子进程，别在主进程里
+    直接 import appapi（那会把 HOME 定成服务器自己的目录）。
     """
-    from garmin_cn import appapi as A
-
-    try:
-        r = A.plan_push(False)
-    except Exception as e:      # noqa: BLE001
-        return _redirect(handler, "/app/plan?msg="
-                         + urllib.parse.quote(f"推送失败：{type(e).__name__}"))
-    if r.get("ok"):
-        msg = (f'已发送 {r.get("created")} 节训练到佳明日历'
-               if r.get("created") else "没有需要推送的课")
-    else:
-        msg = r.get("error") or "推送失败"
-    _redirect(handler, "/app/plan?msg=" + urllib.parse.quote(str(msg)[:120]))
+    return _plan_op_post(handler, me, "push", {})
 
 
 def _sports_post(handler, form: dict, me) -> None:
@@ -1694,21 +2540,33 @@ def _last_update(uid: int) -> str:
     return ""
 
 
+def _sync_state(uid: int) -> dict:
+    """同步状态：给页面里的 JS 轮询用。
+
+    以前是「每 25 秒整页刷新、最多四次」——刷屏、丢滚动位置，还要等半分钟
+    才知道结果。现在下拉后轮询这个接口，好了再刷一次。
+    """
+    j = _job_latest(uid)
+    st = str(j.get("status") or "") or "idle"
+    msg = str(j.get("message") or "")
+    err = ""
+    if st == "error":
+        err, msg = msg or "同步没成功", ""
+    return {"ok": True, "status": st, "msg": msg, "error": err,
+            "last": _last_update(uid),
+            "started": int(j.get("started") or j.get("created") or 0),
+            "now": int(time.time())}
+
+
 def _fresh_line(uid: int) -> str:
     """顶部那行灰字：数据到底有多新。这是本页唯一的「同步状态」出口。
 
     不写「同步完成」「同步失败」这类过程话，只写结果；`wait`（后台在救）也
     只显示时间，不显示原因——用户不需要知道中转机在不在线。
     """
+    # 只写结果，不写过程：「正在同步…」由顶部那条下拉指示器负责（页面里的
+    # JS 会盯着状态接口）。两处都写的话，进页面时同时出现两句「同步中」。
     at = _last_update(uid)
-    j = _job_latest(uid)
-    # 「正在同步…」只在**真的刚开始**时显示。任务排队超过 3 分钟还挂着，
-    # 多半是 worker 卡住或没人领，再转下去就是骗人——那时如实给时间，
-    # 让人知道看到的是什么时候的数据。
-    if j.get("status") in ("pending", "running"):
-        began = int(j.get("started") or j.get("created") or 0)
-        if began and time.time() - began < 180:
-            return '正在同步…'
     if not at:
         return ""
     return f'数据更新于 <b>{at}</b>'
@@ -1732,12 +2590,12 @@ def _auto_sync(uid: int) -> None:
 def _today_page(handler, me, qs: dict) -> None:
     uid = int(me["user_id"])
     msg = (qs.get("msg") or [""])[0]
-    if not _creds(uid) and not (_home(uid) / "data" / "session.json").is_file():
+    if (not _creds(uid) and not _has_key(uid)
+            and not (_home(uid) / "data" / "session.json").is_file()):
         return _redirect(handler, "/app/connect")
     _auto_sync(uid)
     html = _render(uid, "today", {})
     html = _shell(html, "/app", _banner(uid, msg), _fresh_line(uid))
-    html = html.replace("</body>", _sync_on_load(handler, uid, qs) + "</body>", 1)
     _send_html(handler, html)
 
 
@@ -1746,7 +2604,6 @@ def _history_page(handler, me, qs: dict) -> None:
     _auto_sync(uid)
     html = _render(uid, "history", qs)
     html = _shell(html, "/app/history", _banner(uid), _fresh_line(uid))
-    html = html.replace("</body>", _sync_on_load(handler, uid, qs) + "</body>", 1)
     _send_html(handler, html)
 
 
@@ -1796,6 +2653,28 @@ def _sw(handler) -> None:
     js = """const C='rc-web-v1';
 self.addEventListener('install',e=>{self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(clients.claim())});
+// 推送：服务器发过来的是同一份 JSON —— 新的 Safari（18.4+）自己就能按
+// web_push:8030 那段渲染，根本不会跑到这里；老一点的内核走这一条，我们在
+// 这里把它画成同样的通知。两条路必须显示同样的内容，否则「同一个提醒」在
+// 新旧手机上长得不一样。
+self.addEventListener('push',e=>{
+  let d={};
+  try{ d=e.data?e.data.json():{}; }catch(_){}
+  const n=d.notification||{};
+  const title=n.title||'RunnerCoach';
+  const opts={body:n.body||'',lang:n.lang||'zh-CN',icon:'/app/icon-192.png',
+              badge:'/app/icon-192.png',data:{url:n.navigate||'/app'}};
+  e.waitUntil(self.registration.showNotification(title,opts));
+});
+self.addEventListener('notificationclick',e=>{
+  e.notification.close();
+  const url=(e.notification.data&&e.notification.data.url)||'/app';
+  e.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true})
+    .then(list=>{
+      for(const c of list){ if(c.url===url){ return c.focus(); } }
+      return clients.openWindow(url);
+    }));
+});
 self.addEventListener('fetch',e=>{
   const u=new URL(e.request.url);
   if(e.request.method!=='GET')return;
@@ -2137,26 +3016,407 @@ def preheat_tick(force: bool = False) -> int:
     return queued
 
 
-def relay_latest(uid: int) -> dict:
-    """给界面看的中转状态：等多久、上次成功/失败。"""
+# ---------------------------------------------------------------- 推送
+# iPhone 网页版没有后台执行（iOS 不支持 Background Sync），所以「跑完提醒」
+# 只能由**服务器**推过去：PWA + Web Push。三条限制写在界面上，不糊弄用户：
+#   1. 必须是「添加到主屏幕」的网页，Safari 标签页收不到；
+#   2. 通知权限要用户点一下（Safari 的硬要求，不是我们没做）；
+#   3. 每次推送必须显示一条通知，不能静默。
+# 加密/签名在 `server/webpush.py`（纯 Python，RFC 8291 + 8292）。
+# ---------------------------------------------------------------- 推送
+_PUSH_JS = r"""(function(){
+  var box=document.getElementById('pushbox'); if(!box) return;
+  var btn=document.getElementById('pushbtns'), note=document.getElementById('pushnote');
+  var pub=box.getAttribute('data-pub');
+  // iOS 只允许「主屏幕上的网页」收推送；Safari 标签页里连权限框都弹不出来。
+  var standalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)
+                 || window.navigator.standalone===true;
+  var isIOS=/iP(hone|ad|od)/.test(navigator.userAgent);
+  function key(s){
+    var p=s.replace(/-/g,'+').replace(/_/g,'/');
+    p=p+'='.repeat((4-p.length%4)%4);
+    var raw=atob(p), a=new Uint8Array(raw.length);
+    for(var i=0;i<raw.length;i++) a[i]=raw.charCodeAt(i);
+    return a;
+  }
+  function post(url, body){
+    return fetch(url,{method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:body||''}).then(function(r){return r.json();});
+  }
+  function paint(sub){
+    btn.innerHTML='';
+    if(sub){
+      note.textContent='已开启：跑完、数据同步到，就响这一下（同步间隔 5 分钟）。';
+      var t=document.createElement('button');
+      t.type='button'; t.className='btn'; t.textContent='发一条测试通知';
+      t.onclick=function(){
+        t.disabled=true; t.textContent='正在发…';
+        post('/app/push/test').then(function(j){
+          note.textContent=j.ok?'已发送，几秒内应该会响':'没发出去：'
+            +(j.reason||'所有订阅都失败了');
+          t.disabled=false; t.textContent='发一条测试通知';
+        }).catch(function(){ note.textContent='没发出去：网络断了'; t.disabled=false; });
+      };
+      var off=document.createElement('button');
+      off.type='button'; off.className='btn'; off.textContent='关闭提醒';
+      off.onclick=function(){
+        sub.unsubscribe().then(function(){
+          return post('/app/push/unsubscribe','endpoint='+encodeURIComponent(sub.endpoint));
+        }).then(function(){ paint(null); });
+      };
+      btn.appendChild(t); btn.appendChild(off);
+      return;
+    }
+    note.textContent='跑完数据同步到之后，手机响一下。';
+    var on=document.createElement('button');
+    on.type='button'; on.className='btn primary'; on.textContent='开启跑完提醒';
+    on.onclick=function(){
+      // 权限必须在点击的同一个手势里问，晚一步 Safari 就不弹了
+      Notification.requestPermission().then(function(perm){
+        if(perm!=='granted'){
+          note.textContent='通知被拒绝了。到「设置 → 通知 → RunnerCoach」里打开，再回来点一次。';
+          return;
+        }
+        return navigator.serviceWorker.ready.then(function(reg){
+          return reg.pushManager.subscribe({userVisibleOnly:true,
+                                            applicationServerKey:key(pub)});
+        }).then(function(sub){
+          var k=sub.toJSON().keys||{};
+          return post('/app/push/subscribe',
+            'endpoint='+encodeURIComponent(sub.endpoint)
+            +'&p256dh='+encodeURIComponent(k.p256dh||'')
+            +'&auth='+encodeURIComponent(k.auth||''));
+        }).then(function(){ paint(true); });
+      }).catch(function(e){
+        note.textContent='开不了通知：'+(e&&e.message||e);
+      });
+    };
+    btn.appendChild(on);
+  }
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!pub){
+    note.textContent='这个浏览器不支持通知（iPhone 要 iOS 16.4 以上）。';
+    return;
+  }
+  if(isIOS&&!standalone){
+    note.innerHTML='先把它<b>添加到主屏幕</b>：Safari 里点「分享」→「添加到主屏幕」，'
+      +'再从桌面图标打开这一页，就能开提醒。';
+    return;
+  }
+  navigator.serviceWorker.ready.then(function(reg){
+    reg.pushManager.getSubscription().then(paint).catch(function(){paint(null);});
+  });
+})();"""
+
+PUSH_EVERY = 5 * 60        # 订阅了提醒的人，轮询压到 5 分钟（跑完 5~8 分钟可见）
+
+
+def _push_keys() -> dict:
+    """VAPID 密钥，第一次用时自动生成（`data/vapid.json`，0600）。"""
+    import webpush
+
+    return webpush.load_keys(APP_DIR / "data" / "vapid.json")
+
+
+def _push_subs(uid: int) -> list[dict]:
+    """这台用户的所有订阅。**表不存在也要能返回空**：这个函数在「我的」页
+    渲染路径上，一个没跑过迁移的库不该让整页 500（本地预览就踩到了）。"""
     try:
         with _A().db() as c:
-            r = c.execute("SELECT * FROM relay_jobs WHERE user_id=? "
-                          "ORDER BY id DESC LIMIT 1", (int(uid),)).fetchone()
-            return dict(r) if r else {}
+            return [dict(r) for r in c.execute(
+                "SELECT * FROM push_subs WHERE user_id=? ORDER BY id", (int(uid),))]
     except sqlite3.Error:
-        return {}
+        return []
 
 
-# ---------------------------------------------------------------- 同步队列
-def enqueue(uid: int) -> None:
+def _push_store(uid: int, endpoint: str, p256dh: str, auth: str, ua: str) -> None:
     with _A().db() as c:
-        row = c.execute("SELECT id FROM web_jobs WHERE user_id=? AND status IN "
-                        "('pending','running') LIMIT 1", (int(uid),)).fetchone()
+        c.execute("INSERT OR REPLACE INTO push_subs"
+                  "(user_id,endpoint,p256dh,auth,ua,at,ok_at,fail)"
+                  " VALUES(?,?,?,?,?,?,COALESCE((SELECT ok_at FROM push_subs"
+                  " WHERE endpoint=?),0),0)",
+                  (int(uid), endpoint, p256dh, auth, ua[:200], int(time.time()),
+                   endpoint))
+
+
+def _push_drop(endpoint: str) -> None:
+    with _A().db() as c:
+        c.execute("DELETE FROM push_subs WHERE endpoint=?", (endpoint,))
+
+
+def _push_log(msg: str) -> None:
+    """推送相关的失败记一行（`data/push.log`，超过 64 KB 就截半）。
+
+    为什么不写进任务 message：推送失败不影响同步，写进横幅只会让人以为
+    「同步坏了」。但要能事后查「为什么手机没收到」——那就得有日志。
+    """
+    try:
+        p = APP_DIR / "data" / "push.log"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if p.stat().st_size > 64 * 1024:
+                p.write_text("", encoding="utf-8")
+        except OSError:
+            pass
+        with p.open("a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%m-%d %H:%M:%S')} {msg[:300]}\n")
+    except OSError:
+        pass
+
+
+def push_to(uid: int, payload: dict) -> dict:
+    """给这个用户的所有设备推一条。返回 {ok, sent, gone}。
+
+    失败**不影响同步**：推送服务抖一下、订阅过期，都只是少一条通知。
+    """
+    import webpush
+
+    subs = _push_subs(uid)
+    if not subs:
+        return {"ok": False, "sent": 0, "gone": 0, "reason": "没有订阅"}
+    try:
+        keys = _push_keys()
+    except Exception as e:        # noqa: BLE001 - 磁盘满 / 权限不对
+        _push_log(f"密钥不可用：{e}")
+        return {"ok": False, "sent": 0, "gone": 0, "reason": str(e)}
+    sent = gone = 0
+    for sub in subs:
+        r = webpush.send(sub, keys, payload)
+        if r.get("ok"):
+            sent += 1
+            with _A().db() as c:
+                c.execute("UPDATE push_subs SET ok_at=?, fail=0 WHERE endpoint=?",
+                          (int(time.time()), sub["endpoint"]))
+        elif r.get("status") in (404, 410):
+            # 设备卸载了 / 订阅被系统回收：这条以后都不会成功，删掉
+            _push_drop(sub["endpoint"])
+            gone += 1
+        else:
+            with _A().db() as c:
+                c.execute("UPDATE push_subs SET fail=fail+1 WHERE endpoint=?",
+                          (sub["endpoint"],))
+            _push_log("%s → %s %s" % (sub["endpoint"][:48], r.get("status"),
+                                      r.get("error")))
+    return {"ok": sent > 0, "sent": sent, "gone": gone, "reason": ""}
+
+
+def _public_base() -> str:
+    """推送里要绝对地址（点通知直接进活动图）。"""
+    env = (os.environ.get("RC_PUBLIC_BASE") or "").strip().rstrip("/")
+    return env or "https://runnercoach.cn"
+
+
+def _newest_activity(uid: int) -> dict | None:
+    """从用户库里读最新一条活动（只读、不 import garmin_cn）。"""
+    db = _home(uid) / "data" / "garmin.db"
+    if not db.is_file():
+        return None
+    try:
+        c = sqlite3.connect("file:%s?mode=ro" % db.as_posix(), uri=True, timeout=5)
+        c.row_factory = sqlite3.Row
+        try:
+            r = c.execute("SELECT activity_id,date,type,name,duration_s,"
+                          "distance_m,pace_s_km,avg_hr FROM activities"
+                          " ORDER BY date DESC, start_ts DESC LIMIT 1").fetchone()
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return None
+    return dict(r) if r else None
+
+
+def notify_new_activity(uid: int, new_count: int = 0) -> dict:
+    """同步落库后推一条「刚跑完」。只推**今天**的活动，补历史不打扰。"""
+    a = _newest_activity(uid)
+    if not a:
+        return {"ok": False, "sent": 0, "gone": 0, "reason": "没有活动"}
+    if str(a.get("date") or "") != time.strftime("%Y-%m-%d"):
+        return {"ok": False, "sent": 0, "gone": 0, "reason": "最新的不是今天的"}
+    km = float(a.get("distance_m") or 0) / 1000.0
+    pace = int(a.get("pace_s_km") or 0)
+    kind = "跑" if str(a.get("type") or "").startswith(("running", "treadmill",
+                                                       "trail", "track")) else "练"
+    if km >= 0.1:
+        head = f"刚{kind}完：{km:.2f} km"
+        if pace:
+            head += f" · {pace // 60}'{pace % 60:02d}\"/km"
+    else:
+        mins = int(round(float(a.get("duration_s") or 0) / 60))
+        head = f"刚{kind}完：{mins} 分钟"
+    bits = [str(a.get("name") or "").strip()]
+    if a.get("avg_hr"):
+        bits.append(f"均心率 {int(a['avg_hr'])}")
+    body = " · ".join(x for x in bits if x) or "点开看这次的解读"
+    payload = {
+        # Declarative Web Push（Safari 18.4+）：浏览器自己按这段 JSON 渲染，
+        # 不用启动 service worker。老一点的内核走下面 SW 的 push 事件，
+        # 两边读的是同一份内容，不用维护两套。
+        "web_push": 8030,
+        "notification": {
+            "title": head,
+            "body": body,
+            "navigate": f"{_public_base()}/app/act?aid={a.get('activity_id')}",
+            "lang": "zh-CN",
+        },
+    }
+    return push_to(uid, payload)
+
+
+# ---------------------------------------------------------------- 自动轮询
+# 网页版没有后台定时器：没人打开页面，数据就一直是旧的。原来只在「打开页面」
+# 时排一次（`_auto_sync`，15 分钟节流），所以「一进来就是新的」只在用户连着
+# 访问时成立；隔半天再进来，看到的仍是半天前那份。
+#
+# 现在让 worker 空闲时顺带当调度器：给「最近打开过、又有一阵没同步」的人排
+# 一次。四条约束，避免变成给所有人做全量轮询：
+#   1. 只看最近 3 天打开过网页的人（不活跃的账号不值得占队列）；
+#   2. 距上次**日常同步**至少 15 分钟才再排——和 App 的 JobScheduler 周期
+#      （15 分钟，系统允许的最小值）对齐，页面上「数据更新于」的粒度就在这；
+#   3. 最新一条是 error（要用户动手，比如 key 过期）时 24 小时内不再重试，
+#      否则每半小时把同一个错误写一遍，横幅永远在闪；
+#   4. 每轮最多排 AUTO_PER_TICK 个，队列不会被一次扫描灌满。
+AUTO_EVERY = 60               # 每 60 秒最多扫一次
+AUTO_POLL_AFTER = 15 * 60     # 15 分钟没同步就排一次（同 App 的周期）
+AUTO_SEEN = 3 * 86400         # 只看最近 3 天打开过的人
+AUTO_ERROR_HOLD = 24 * 3600   # 等用户动手的错误，24 小时内不再试
+AUTO_PER_TICK = 5
+# 历史补全：与 App 同一套游标（meta.backfill_cursor），后台一段一段往前补。
+# 一段 60 天（App 是 180），因为服务器上一个任务限 300 秒、还可能有人排队。
+BACKFILL_EVERY = 15 * 60
+BACKFILL_SPAN = 60
+_AUTO_AT = 0.0
+
+
+def _meta_of_user(uid: int, key: str) -> str:
+    """直接读用户库里一个 meta 键（只读、不 import garmin_cn）。"""
+    db = _home(uid) / "data" / "garmin.db"
+    if not db.is_file():
+        return ""
+    try:
+        c = sqlite3.connect("file:%s?mode=ro" % db.as_posix(), uri=True, timeout=5)
+        try:
+            r = c.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+            return str(r[0] or "") if r else ""
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return ""
+
+
+def _backfill_due(uid: int, now: float) -> bool:
+    """这个用户现在该不该排一段历史补全。
+
+    三道闸，都只读本地、不联网：
+    - 没有登录态就没得补（`_backfill_garmin` 只走会话通道）；
+    - 已经补到最早了（`appapi` 落过 `backfill_done_at`）；
+    - 上一段补完不到 15 分钟——一段 60 天有上百次请求，不能连着打。
+    """
+    if not (_home(uid) / "data" / "session.json").is_file():
+        return False
+    if _meta_of_user(uid, "backfill_done_at"):
+        return False
+    try:
+        with _A().db() as c:
+            r = c.execute("SELECT finished FROM web_jobs WHERE user_id=? AND "
+                          "kind='backfill' AND status IN ('done','wait') "
+                          "ORDER BY id DESC LIMIT 1", (int(uid),)).fetchone()
+    except sqlite3.Error:
+        return False
+    if r and int(r["finished"] or 0) and now - int(r["finished"]) < BACKFILL_EVERY:
+        return False
+    return True
+
+
+def auto_tick(force: bool = False) -> int:
+    """给「有一阵没同步」的网页用户补一次，返回排了几个。
+
+    不碰中转、不碰预热：那两条有自己的节奏（见 `preheat_tick` / `request_relay`）。
+    这里只做一件事——把「页面打开时那次同步」搬到后台定时做，让用户打开就
+    直接看到新数据，而不是自己等两三秒。
+    """
+    global _AUTO_AT
+    now = time.time()
+    if not force and now - _AUTO_AT < AUTO_EVERY:
+        return 0
+    _AUTO_AT = now
+    try:
+        with _A().db() as c:
+            rows = c.execute("""
+                SELECT s.user_id AS uid,
+                       -- 只认**日常同步**的 finished。历史补全也算 done 的话，
+                       -- 每 15 分钟一段的补全会一直把「该同步了」这个钟拨回去，
+                       -- 日常同步永远排不上——线上就这么坏过一次：跑完 15 分钟，
+                       -- 库里连今天那条活动都没有，队列里全是 backfill。
+                       (SELECT MAX(finished) FROM web_jobs
+                          WHERE user_id=s.user_id AND status='done'
+                            AND kind='sync') AS last_done,
+                       (SELECT status FROM web_jobs WHERE user_id=s.user_id
+                          ORDER BY id DESC LIMIT 1) AS last_state,
+                       (SELECT finished FROM web_jobs WHERE user_id=s.user_id
+                          ORDER BY id DESC LIMIT 1) AS last_fin,
+                       (SELECT COUNT(*) FROM web_jobs WHERE user_id=s.user_id
+                          AND status IN ('pending','running')) AS live,
+                       -- 开了「跑完提醒」的人轮询要更勤（5 分钟）：他要的是
+                       -- 跑完不久手机响一下，15 分钟的粒度对这件事太粗。
+                       EXISTS(SELECT 1 FROM push_subs
+                                WHERE user_id=s.user_id) AS push_on
+                  FROM web_seen s WHERE s.at > ?""",
+                             (int(now - AUTO_SEEN),)).fetchall()
+    except sqlite3.Error:
+        return 0
+
+    queued = 0
+    for r in rows:
+        if queued >= AUTO_PER_TICK:
+            break
+        uid = int(r["uid"])
+        if int(r["live"] or 0):
+            continue
+        # 有新任务在跑/在等的时候不重复排（enqueue 也会再挡一次，这里先省查询）
+        last_done = int(r["last_done"] or 0)
+        last_fin = int(r["last_fin"] or 0)
+        last_state = str(r["last_state"] or "")
+        if last_state == "error" and last_fin and now - last_fin < AUTO_ERROR_HOLD:
+            continue
+        if not (_has_key(uid) or _creds(uid)
+                or (_home(uid) / "data" / "session.json").is_file()):
+            continue          # 什么源都没连，排了也是空转
+        # 日常同步：默认 15 分钟一轮；开了跑完提醒的人压到 5 分钟。
+        # 没到点的空档用来补历史（一段 60 天），和 App 同一个游标。
+        every = PUSH_EVERY if int(r["push_on"] or 0) else AUTO_POLL_AFTER
+        if last_done and now - last_done < every:
+            if _backfill_due(uid, now) and enqueue(uid, "backfill"):
+                queued += 1
+            continue
+        if enqueue(uid):
+            queued += 1
+    return queued
+
+
+def enqueue(uid: int, kind: str = "sync") -> bool:
+    """排一个任务。同一用户同时只允许一个（同步和补全也互斥）。
+
+    返回是否真的排上了：补历史要靠它判断「这一轮是不是已经排过」。
+    """
+    with _A().db() as c:
+        row = c.execute("SELECT id, kind, status FROM web_jobs WHERE user_id=? AND "
+                        "status IN ('pending','running') LIMIT 1",
+                        (int(uid),)).fetchone()
         if row:
-            return
-        c.execute("INSERT INTO web_jobs(user_id,status,created) VALUES(?,?,?)",
-                  (int(uid), "pending", int(time.time())))
+            # 用户按了「下拉同步」时队列里可能正躺着一截**还没开跑**的补全。
+            # 直接拒绝的话，这一下拉就没有任何效果（用户看到的是「同步中…」
+            # 然后数据还是旧的）。补全可以等，日常同步不能等——把它换成同步。
+            if (str(kind or "sync") == "sync"
+                    and str(row["status"]) == "pending"
+                    and str(row["kind"]) == "backfill"):
+                c.execute("UPDATE web_jobs SET kind='sync' WHERE id=?",
+                          (int(row["id"]),))
+                return True
+            return False
+        c.execute("INSERT INTO web_jobs(user_id,status,created,kind) "
+                  "VALUES(?,?,?,?)",
+                  (int(uid), "pending", int(time.time()), str(kind or "sync")))
+    return True
 
 
 def _claim():
@@ -2190,11 +3450,18 @@ def _finish(job_id: int, ok: bool, message: str, status: str = "") -> None:
 
 def _run_job(job: dict) -> None:
     uid = int(job["user_id"])
+    try:
+        kind = str(job["kind"] or "sync")
+    except (IndexError, KeyError):     # 老库补列之前排进来的行
+        kind = "sync"
     cr = _creds(uid)
     # 佳明现在只认「登录态」：服务器登录会被佳明的人机校验挡住，登录态由手机
     # App 回传或用户在连接页粘贴。没有账密但有登录态时，照样能同步。
     has_session = (_home(uid) / "data" / "session.json").exists()
-    if not cr and not has_session:
+    # 官方 API 密钥是第三条路，也是最省事的那条：只读、长期、不用密码。
+    # 它自己的调用在子进程里按 GARMIN_HOME 读盘，父进程只要知道「有没有」。
+    has_key = _has_key(uid)
+    if not cr and not has_session and not has_key:
         return _finish(int(job["id"]), False, "还没有连接数据源，需要先连接一次")
     if cr:
         try:
@@ -2212,15 +3479,24 @@ def _run_job(job: dict) -> None:
     env["GARMIN_HOME"] = str(_home(uid))
     env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
     env["PYTHONUNBUFFERED"] = "1"
-    payload = json.dumps({"source": source, "email": email,
-                          "password": password, "days": days}, ensure_ascii=False)
+    if kind == "backfill":
+        # 补历史不看 days：按游标一次补一段，App 那边是同一个游标
+        payload = json.dumps({"action": "backfill", "source": source,
+                              "email": email, "password": password,
+                              "span": BACKFILL_SPAN}, ensure_ascii=False)
+    else:
+        payload = json.dumps({"source": source, "email": email,
+                              "password": password, "days": days},
+                             ensure_ascii=False)
     try:
         p = subprocess.run([sys.executable, str(APP_DIR / "web_sync.py")],
                            input=payload, env=env, cwd=str(APP_DIR),
                            capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         # 佳明慢/网络卡：下一轮再来，不用惊动用户
-        return _finish(int(job["id"]), False, "同步超时，稍后重试", status="wait")
+        return _finish(int(job["id"]), False,
+                       "补历史超时，稍后重试" if kind == "backfill" else "同步超时，稍后重试",
+                       status="wait")
     out = {}
     for line in reversed((p.stdout or "").strip().splitlines()):
         try:
@@ -2229,12 +3505,34 @@ def _run_job(job: dict) -> None:
         except ValueError:
             continue
     if out.get("ok"):
+        if kind == "backfill":
+            if not out.get("ran"):
+                return _finish(int(job["id"]), True,
+                               "历史已补齐" if out.get("done")
+                               else "这次没补（没有登录态）")
+            seg = f"{out.get('start') or ''} ~ {out.get('end') or ''}"
+            tail = ("，已到最早记录" if out.get("done")
+                    else f"，下一段从 {out.get('cursor')} 往前")
+            return _finish(int(job["id"]), True, f"历史补全 {seg}{tail}")
+        new_n = int(out.get("new") or 0)
+        if new_n:
+            # 有新活动就顺手推一条「刚跑完」。推送失败不改任务结果——手机上
+            # 少一条通知，不该让整次同步显示成失败。
+            try:
+                notify_new_activity(uid, new_n)
+            except Exception as e:        # noqa: BLE001
+                _push_log("notify 失败：%s: %s" % (type(e).__name__, e))
         return _finish(int(job["id"]), True,
-                       f"新增 {int(out.get('new') or 0)} 条，{out.get('seconds', '?')} 秒")
+                       f"新增 {new_n} 条，{out.get('seconds', '?')} 秒")
     msg = str(out.get("error") or "").strip()
     if not msg:
         lines = (p.stderr or "").strip().splitlines()
         msg = lines[-1] if lines else "同步失败"
+    if out.get("need_key"):
+        # 密钥失效且会话也不行：让用户去换一张，别把人引到「重新登录」——
+        # 他手里有一张坏 key，换 key 比再登一次快，也不会以为密码丢了。
+        return _finish(int(job["id"]), False,
+                       "佳明 API 密钥失效了，去换一张")
     if out.get("need_mfa"):
         # 验证码只能本人完成。这里**故意不排中转**：让中转机去撞一次验证码
         # 只是多刷一次登录，反而更容易把账号挡在风控里。
@@ -2282,6 +3580,12 @@ def _worker_loop() -> None:
             preheat_tick()
         except Exception:      # noqa: BLE001 - 预热坏了不能拖死同步队列
             pass
+        # 轮询：给「最近打开过、又有一阵没同步」的人排一次，让网页版也是
+        # 打开即是新的（自己 60 秒节流，队列忙的时候排进来也要等）
+        try:
+            auto_tick()
+        except Exception:      # noqa: BLE001 - 轮询坏了不能拖死同步队列
+            pass
         job = _claim()
         if not job:
             _reset_stuck()
@@ -2306,21 +3610,6 @@ def start_worker() -> None:
 
 
 # ---------------------------------------------------------------- 路由入口
-def _spa_on(qs: dict) -> bool:
-    """要不要进新版（SPA）。
-
-    优先级：URL 上的 `?spa=1/0` > 环境变量 `RC_SPA=1`。这样内测用户拿一个
-    链接就能自己进退，不用等发版；出问题把 env 去掉、或让他点 `?spa=0`
-    就回到旧页面。**旧路径一直在**，这是灰度能成立的前提。
-    """
-    v = (qs.get("spa") or [""])[-1]
-    if v == "1":
-        return True
-    if v == "0":
-        return False
-    return os.environ.get("RC_SPA", "") == "1"
-
-
 def handle_get(handler) -> None:
     u = urllib.parse.urlsplit(handler.path)
     path = u.path.rstrip("/") or "/app"
@@ -2335,22 +3624,31 @@ def handle_get(handler) -> None:
         return _icon(handler, path.rsplit("/", 1)[-1])
     if path.startswith("/app/static/"):
         return _static(handler, path[len("/app/static/"):])
+    if path == "/app/sync/status":
+        # 页面里的下拉刷新轮询它。未登录给 401 JSON：返回 303 的话 fetch 会
+        # 拿到一整页登录 HTML，JS 解析失败只能报「网络不通」。
+        if not me:
+            return _json(handler, {"ok": False, "error": "登录已过期，刷新页面重登"})
+        return _json(handler, _sync_state(int(me["user_id"])))
     if path == "/app/login":
         if me:
-            return _redirect(handler, "/app")
+            # 已登录还点进来：去本来要去的地方，别白走一趟
+            return _redirect(handler, _safe_next((qs.get("next") or [""])[0]) or "/app")
         return _login_page(handler, qs)
     if path == "/app/privacy":
         return _privacy_page(handler)
     if path == "/app/logout":
+        # 退出同时清「等验证码」的那个 Cookie，否则下次打开直接进第二步
         return _redirect(handler, "/app/login",
                          headers=[("Set-Cookie", f"{COOKIE}=; Path=/; HttpOnly; "
-                                   "SameSite=Lax; Max-Age=0")])
+                                   "SameSite=Lax; Max-Age=0"),
+                                  ("Set-Cookie", _clear_pend())])
     if not me:
-        return _redirect(handler, "/app/login")
+        # 记住本来要去哪：以前被踢出去登录完只会回首页，还得自己再点一遍
+        back = path + (("?" + u.query) if u.query else "")
+        return _redirect(handler, _login_url(nxt=_safe_next(back)))
 
     if path == "/app":
-        if _spa_on(qs):
-            return _redirect(handler, "/next")
         return _today_page(handler, me, qs)
     if path == "/app/history":
         return _history_page(handler, me, qs)
@@ -2361,6 +3659,19 @@ def handle_get(handler) -> None:
     if path == "/app/plan":
         return _send_html(handler, _shell(_render(int(me["user_id"]), "plan", qs),
                                           "/app", _banner(int(me["user_id"]))))
+    if path in ("/app/plan/edit", "/app/plan/draft"):
+        # 编辑 / 草稿：App 里是「仅回环 + 页面令牌」的写操作页，网页版换成
+        # 会话鉴权（表单 POST 到 /app/plan/<act>，见 _plan_op_post）。写动作
+        # 仍然走同一个子进程，业务口径不在两处。
+        kind = "plan-draft" if path.endswith("/draft") else "plan-edit"
+        return _send_html(handler, _shell(_render(int(me["user_id"]), kind, qs),
+                                          "/app", _banner(int(me["user_id"]))))
+    if path == "/app/body":
+        return _body_page(handler, me, qs)
+    if path == "/app/posture":
+        # 力量（体态评估）：和 App 同一份页面（postureui.render）。
+        return _send_html(handler, _shell(_render(int(me["user_id"]), "posture", qs),
+                                          "/app/ai"))
     if path == "/app/event":
         return _send_html(handler, _shell(_render(int(me["user_id"]), "event", qs),
                                           "/app", _banner(int(me["user_id"]))))
@@ -2370,16 +3681,30 @@ def handle_get(handler) -> None:
     if path == "/app/act":
         return _act_page(handler, me, qs)
     if path == "/app/ai":
-        return _ai_page(handler, me, qs)
+        # 和 App 同一页（`aiui`）：今日建议 / 体重 / 对话 / 备赛 / 力量 五个 tab。
+        # 页面里的 fetch 打 `/api/v1/ai*` 与 `/ai/<action>`，网页版都由
+        # `server/api` 与下面 `handle_post` 转发到同一个 `native`。
+        return _send_html(handler, _shell(_render(int(me["user_id"]), "ai-page", qs),
+                                          "/app/ai"))
     if path == "/app/ai/settings":
         return _ai_settings_page(handler, me, qs)
     if path == "/app/amap":
         return _amap_page(handler, me, qs)
+    if path == "/app/garmin-api":
+        return _garmin_api_page(handler, me, qs)
     if path.startswith("/app/basemap/"):
         return _basemap(handler, me, path[len("/app/basemap/"):])
     if path == "/app/connect":
         return _connect_page(handler, me, qs)
     _send_html(handler, _error_page("这个页面不存在", 404), 404)
+
+
+def _flat(form: dict) -> dict:
+    """`parse_qs` 的结果是 `{k: [v]}`；子进程要的是扁平 `{k: v}`。"""
+    out = {}
+    for k, v in (form or {}).items():
+        out[k] = v[0] if isinstance(v, (list, tuple)) and v else v
+    return out
 
 
 def _read_form(handler) -> dict:
@@ -2396,24 +3721,56 @@ def _read_form(handler) -> dict:
 def handle_post(handler) -> None:
     u = urllib.parse.urlsplit(handler.path)
     path = u.path.rstrip("/") or "/app"
+    # `/app/posture/*` 收的是**原始图片字节**（Content-Type: image/*），
+    # 也必须赶在 `_read_form()` 之前分流——表单解析会把二进制体读坏。
+    if path.startswith("/app/posture/"):
+        me = _me(handler)
+        if not me:
+            return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+        return _posture_post(handler, me, path.rsplit("/", 1)[-1], u.query)
+    # `/ai/<action>` 收的是 **JSON**，而且必须赶在 `_read_form()` 之前分流：
+    # 表单解析会把请求体读空，之后 `_read_body()` 就永远等不到那两字节，
+    # 整个请求挂在那里（网页版「今日建议」报的就是这个：连接卡死 /
+    # 页面显示「服务返回的不是 JSON（HTTP 405）」）。
+    if path.startswith("/ai/"):
+        me = _me(handler)
+        if not me:
+            return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+        return _ai_action_post(handler, me, path.rsplit("/", 1)[-1])
     form = _read_form(handler)
     if path == "/app/login":
         return _login_post(handler, form)
     me = _me(handler)
     if not me:
         return _redirect(handler, "/app/login")
+    if path.startswith("/app/body/"):
+        # 体重数据源的动作是**普通表单**（小米账号密码/验证码/来源），
+        # 所以要放在 `_read_form()` 之后；放前面会连 me/form 都没定义。
+        act = path.rsplit("/", 1)[-1]
+        if act == "mi-resend":
+            _api_call(int(me["user_id"]), "native", {"fn": "mi_pend_unsend"})
+            return _redirect(handler, "/app/body?msg="
+                             + urllib.parse.quote("换一张图，重新发送"))
+        if act == "mi-reset":
+            _api_call(int(me["user_id"]), "native", {"fn": "mi_pending_clear"})
+            return _redirect(handler, "/app/body?msg="
+                             + urllib.parse.quote("已清掉这次的验证会话，重新登录"))
+        return _body_post(handler, me, act, form)
     if path == "/app/connect":
         return _connect_post(handler, form, me)
     if path == "/app/plan/push":
         return _plan_push_post(handler, me)
+    if path in ("/app/push/subscribe", "/app/push/unsubscribe", "/app/push/test"):
+        return _push_sub_post(handler, me, form, path.rsplit("/", 1)[-1])
+    if path.startswith("/app/plan/"):
+        # save / generate / confirm / discard / clear / rules / refresh
+        return _plan_op_post(handler, me, path.rsplit("/", 1)[-1], form)
     if path == "/app/ai/settings":
         return _ai_settings_post(handler, form, me)
-    if path == "/app/ai/chat":
-        return _ai_chat_post(handler, form, me)
-    if path == "/app/ai/say":
-        return _ai_say_post(handler, form, me)
     if path == "/app/amap":
         return _amap_post(handler, form, me)
+    if path == "/app/garmin-api":
+        return _garmin_api_post(handler, form, me)
     if path == "/app/sports":
         return _sports_post(handler, form, me)
     if path == "/app/import":
@@ -2422,7 +3779,14 @@ def handle_post(handler) -> None:
         # 不写 msg：让顶部横幅去说真实状态。以前这里发一条固定的
         # 「已加入同步队列」，任务 1 秒后失败也还是这句话，用户看到的永远是
         # 「没反应」；现在排队/进行中/失败/完成都由 _banner 按 job 状态显示。
-        enqueue(int(me["user_id"]))
+        uid = int(me["user_id"])
+        fresh = enqueue(uid)
+        if handler.headers.get("X-Requested-With") == "fetch":
+            # 下拉刷新：页面自己轮询状态，别整页跳转（会把滚动位置和
+            # 刚展开的折叠都弄丢）
+            out = _sync_state(uid)
+            out["queued"] = bool(fresh)
+            return _json(handler, out)
         return _redirect(handler, "/app")
     if path == "/app/forget":
         # 带 source 就只删那一个源（用户可以同时连佳明和高驰），

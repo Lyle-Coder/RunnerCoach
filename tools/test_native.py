@@ -86,23 +86,26 @@ def main() -> int:
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print(f"本地服务 127.0.0.1:{PORT}")
 
-    print("\n1. 内嵌 SPA")
-    st, _, txt, _ = req("GET", "/next/me")
-    check("/next/me 200", st == 200, str(st))
-    check("注入的运行时配置指向 /next/me",
-          '"me":"/next/me"' in txt, txt[:120])
-    check("脚本用的是 /next 前缀（否则资产全 404）",
-          "/next/assets/" in txt, txt[:200])
-
-    st, _, txt, _ = req("GET", "/next/nope/deep")
-    check("深链接回 index（前端路由自己画）", st == 200 and "/next/assets/" in txt,
-          str(st))
-
-    st, _, txt, _ = req("GET", "/next/day/2026-11-22")
-    check("二级页深链接能开（刷新/分享链接都靠它）",
-          st == 200 and "/next/assets/" in txt, str(st))
-    check("二级页也拿到运行时配置（否则底部导航会指错）",
-          "RC_NATIVE" in txt, txt[:120])
+    print("\n1. 只有一套界面（SPA 已下线）")
+    st, _, _, hdrs = req("GET", "/next")
+    check("/next 不再存在（302 回首页）",
+          st == 302 and hdrs.get("location") == "/",
+          f"{st} {hdrs.get('location')}")
+    st, _, txt, _ = req("GET", "/me")
+    check("/me 直接出旧页（不再 303 到新版）",
+          st == 200 and "数据与设置" in txt, str(st))
+    st, _, txt, _ = req("GET", "/garmin-api")
+    check("佳明官方 API 配置页能打开",
+          st == 200 and "个人 API" in txt and "login:garmin" in txt, str(st))
+    st, _, txt, _ = req("GET", "/me")
+    check("「我的」里佳明那行指向配置页",
+          'href="/garmin-api"' in txt, str(st))
+    st, _, txt, _ = req("GET", "/posture")
+    check("/posture 是服务端渲染那一页",
+          st == 200 and "体态评估" in txt, str(st))
+    st, _, txt, _ = req("GET", "/event")
+    check("/event 回旧版备赛页（不再 303 到新版）",
+          st == 200 and "rc-eyebrow" in txt, str(st))
 
     st, js, _, _ = req("GET", "/api/v1/me")
     check("我的页状态 200", st == 200 and js.get("ok"), str(js)[:160])
@@ -116,15 +119,6 @@ def main() -> int:
     check("覆盖范围是数字",
           isinstance((js.get("coverage") or {}).get("days"), int),
           str(js.get("coverage")))
-
-    print("\n2. 旧路由跳新版")
-    st, _, _, hdrs = req("GET", "/me")
-    check("/me 303 到 /next/me",
-          st == 303 and hdrs.get("location") == "/next/me",
-          f"{st} {hdrs.get('location')}")
-    st, _, txt, _ = req("GET", "/me?legacy=1")
-    check("?legacy=1 还能打开旧页面（回退通道）",
-          st == 200 and "试用新版界面" in txt, str(st))
 
     print("\n3. 本地接口")
     st, js, _, _ = req("GET", "/api/v1/today")
@@ -145,9 +139,10 @@ def main() -> int:
     st, js, _, _ = req("GET", "/api/v1/groups")
     # 2.1.0 起本机也转发组数据（用账号令牌问云端），未登录时说「先登录」，
     # 不再是 501——那条 501 会让 SPA 组页永远打不开。
+    # hint 指向网页版「我的」（`/next/account` 早已下线）
     check("本机组列表：未登录时说「先登录」（不再 501）",
           st == 200 and js.get("need_login") is True
-          and js.get("hint") == "/next/account", str(js)[:160])
+          and js.get("hint") == "/app/me", str(js)[:160])
 
     st, js, _, _ = req("GET", "/api/v1/nope")
     check("未知接口 404", st == 404 and js.get("error") == "not_found", str(st))
@@ -370,7 +365,9 @@ def main() -> int:
         "from garmin_cn import native as N;"
         "a=N.ai_meal_add({'name':'两个鸡蛋','kcal':156,'protein_g':12.6});"
         "b=N.ai_meal_add({'name':'x','kcal':0});"
-        "print(json.dumps({'a':a,'b':b},ensure_ascii=False))"
+        "c=N.ai_meal_add({'items':[{'name':'米饭','kcal':230},"
+        "{'name':'鸡蛋','kcal':78},{'name':'','kcal':50}]});"
+        "print(json.dumps({'a':a,'b':b,'c':c},ensure_ascii=False))"
     )
     r = subprocess.run([sys.executable, "-c", code], env=env2, cwd=str(ROOT),
                        capture_output=True, text=True, timeout=60)
@@ -388,6 +385,12 @@ def main() -> int:
           str(a.get("meal"))[:200])
     check("坏数据被拒且不写盘", (got.get("b") or {}).get("ok") is False,
           str(got.get("b"))[:120])
+    # 「先选定、后记录」是一次写多条：非法的那条跳过，合法的照记
+    c = got.get("c") or {}
+    check("批量记：一次落盘两条，空条目被跳过",
+          c.get("ok") is True and c.get("count") == 2
+          and (c.get("meal") or {}).get("kcal") == 156 + 230 + 78,
+          str(c)[:200])
 
     print("\n12. 教练对话（历史在服务端）")
     st, js, _, _ = req("GET", "/api/v1/ai/chat?offset=0&limit=5")

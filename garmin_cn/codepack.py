@@ -39,6 +39,16 @@ POINTER = ROOT / "current"               # 文本：当前生效的版本号
 META = ROOT / "latest.json"              # 上次问到的清单（离线也能显示状态）
 
 ENABLED = True            # 自检会关掉：不许联网、不许在仓库里造文件
+
+# 启动时"顺手更新"的两条闸：
+# - 每 30 分钟最多问一次（时间戳落盘，重启也算），离线也不会每次开都卡；
+# - 整个检查和下载共用 2.5 秒预算。超了就放弃、交给后台那条路（下次启动生效）。
+#   2.5 秒是照着 ANR 的门槛留的余量：冷启动阶段卡太久，用户点一下就会变成
+#   「应用无响应」。
+PREFETCH = True          # 启动时顺手更新；自检会关掉（不许联网）
+CHECK_GAP = 30 * 60
+STARTUP_BUDGET = 2.5
+STAMP = ROOT / "last_check"
 _last = {"checked": 0.0, "applied": "", "note": "", "pending": "", "error": ""}
 _busy = False
 _lock = threading.Lock()      # 模块级：每次 new 一个锁等于没有锁
@@ -74,10 +84,53 @@ def current_dir() -> Path | None:
     return d if any(d.glob("*.py")) else None
 
 
-def apply() -> dict:
-    """启动时调用：把已下载的代码包挂到包搜索路径最前面。没有就是 no-op。
+def _loaded_business() -> list[str]:
+    """已经从别处导入过的业务模块（不含装载器自己）。
 
-    必须在任何业务模块被 import 之前调用（Kotlin 那边是 Python.start() 之后、
+    用来挡「先 import 再挂包」：那会得到半新半旧的组合，比不更新更糟。
+    真机上踩过：后台同步先起进程、从 APK 导入了 `coach`，随后主界面把代码包
+    挂上，`aicoach` 从包里来、`coach` 还是旧版 → ImportError，整页打不开。
+    """
+    import sys
+
+    return sorted(n for n in list(sys.modules)
+                  if n.startswith("garmin_cn.") and n != "garmin_cn.codepack"
+                  and sys.modules.get(n) is not None)
+
+
+def _due(gap: int = CHECK_GAP) -> bool:
+    """距上次检查是否够久了。时间戳落盘，跨重启也认。"""
+    try:
+        return time.time() - float(STAMP.read_text(encoding="utf-8").strip()) >= gap
+    except (OSError, ValueError):
+        return True
+
+
+def _stamp() -> None:
+    try:
+        ROOT.mkdir(parents=True, exist_ok=True)
+        STAMP.write_text(str(int(time.time())), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def apply(prefetch: bool = True) -> dict:
+    """启动时调用：先顺手看看有没有新代码包，再把生效的那份挂上。
+
+    `prefetch=False` 只挂已下载的那份、不联网：`Application.onCreate` 要它
+    ——那里是**任何组件**（小组件、后台同步）起进程的必经之路，不能每次都
+    花两秒等网络，但必须赶在第一个业务模块 import 之前把包挂好。
+    
+
+    为什么要在挂载**之前**问一次：以前是「本次下载、下次生效」，用户得开两遍
+    App 才吃到修复——发布完一轮修复，隔几分钟再发一轮，就要开三遍。代码包
+    只有 1 MB 出头，冷启动时花两秒拿到手，就能**一次开到位**。
+
+    必须卡死预算：这段跑在主线程（Kotlin 的 onCreate），卡太久就是 ANR。
+    超过 `STARTUP_BUDGET` 一律放弃，交给 `refresh_async()` 慢慢下、下次生效
+    ——退化成老行为，而不是让 App 卡住。
+
+    还必须在任何业务模块被 import 之前调用（Kotlin 那边是 Python.start() 之后、
     getModule("garmin_cn.appapi") 之前）。晚了只会让一部分模块来自旧代码，
     那比不更新更糟。
     """
@@ -85,6 +138,13 @@ def apply() -> dict:
 
     if not ENABLED:
         return {"ok": True, "applied": "", "note": "已禁用"}
+    # 顺手更新（失败一律忽略：拉不到就用盘上那份）
+    if prefetch and PREFETCH and _due():
+        _stamp()
+        try:
+            refresh(budget=STARTUP_BUDGET)
+        except Exception:      # noqa: BLE001 - 更新失败绝不能拦启动
+            pass
     d = current_dir()
     if d is None:
         _last["note"] = "没有代码包"
@@ -113,6 +173,15 @@ def apply() -> dict:
     if want in paths:
         _last["applied"] = current_version()
         return {"ok": True, "applied": _last["applied"], "note": "已挂载"}
+    busy = _loaded_business()
+    if busy:
+        # 已经有一部分模块从 APK 导进来了。这时再挂代码包，导入路径就分成
+        # 两半：新模块从包里来、老模块还在 sys.modules 里，`from .coach import
+        # stance` 这种就会 ImportError。宁可这次继续用一致的旧代码，包留到
+        # 下次启动（指针不动，下次 apply 一开始就挂上）。
+        _last["applied"] = ""
+        _last["note"] = f"已有模块来自 APK（{busy[0]}），代码包下次生效"
+        return {"ok": True, "applied": "", "note": _last["note"]}
     try:
         pkg.__path__ = [want] + paths
     except Exception as e:  # noqa: BLE001 - 只读的 __path__ 就只能回落
@@ -192,7 +261,7 @@ def _sha(path: Path) -> str:
     return h.hexdigest()
 
 
-def _manifest(force: bool = False) -> dict:
+def _manifest(force: bool = False, timeout: float = 8) -> dict:
     """问服务器「最新代码包是哪个」。失败返回空字典（等于没有更新）。"""
     now = time.time()
     if not force and _last.get("checked") and now - _last["checked"] < 600:
@@ -212,7 +281,7 @@ def _manifest(force: bool = False) -> dict:
         url = f"{base}/v1/code/latest?base={urllib.parse.quote(cur, safe='')}"
         req = urllib.request.Request(url,
                                      headers={"User-Agent": "RunnerCoach/code"})
-        with urllib.request.urlopen(req, timeout=8) as r:
+        with urllib.request.urlopen(req, timeout=max(0.5, timeout)) as r:
             data = json.loads(r.read().decode("utf-8", "replace"))
     except Exception:      # noqa: BLE001
         return {}
@@ -227,11 +296,22 @@ def _manifest(force: bool = False) -> dict:
     return data
 
 
-def refresh(force: bool = False) -> dict:
-    """检查并下载。返回 {ok, changed, version}。"""
+def refresh(force: bool = False, budget: float | None = None) -> dict:
+    """检查并下载。返回 {ok, changed, version}。
+
+    `budget` 是这次最多花几秒（启动时用，见 `apply`）。预算用完就原样返回，
+    不留下半截目录——调用方（后台那条路）下次还会再来。
+    """
     if not ENABLED:
         return {"ok": True, "changed": False, "note": "已禁用"}
-    man = _manifest(force)
+    deadline = (time.time() + budget) if budget else None
+
+    def left(default: float) -> float:
+        if deadline is None:
+            return default
+        return max(0.4, min(default, deadline - time.time()))
+
+    man = _manifest(force, timeout=left(8))
     if not man:
         _last["note"] = "服务器上没有代码包"
         return {"ok": True, "changed": False, "note": _last["note"]}
@@ -256,8 +336,12 @@ def refresh(force: bool = False) -> dict:
         from . import tlstrust
         tlstrust.install()
         buf = io.BytesIO()
+        if deadline is not None and time.time() > deadline - 0.3:
+            # 预算是给启动用的：没时间下完就干脆不开始，免得留下 .tmp
+            return {"ok": True, "changed": False, "version": ver,
+                    "note": "这次没时间下，交给后台"}
         req = urllib.request.Request(url, headers={"User-Agent": "RunnerCoach/code"})
-        with urllib.request.urlopen(req, timeout=45) as r:
+        with urllib.request.urlopen(req, timeout=left(45)) as r:
             while True:
                 chunk = r.read(128 * 1024)
                 if not chunk:

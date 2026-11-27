@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import hmac
 import json
 import os
@@ -27,6 +28,7 @@ import re
 import secrets
 import socket
 import sys
+import threading
 import time
 from functools import partial
 from http.cookies import SimpleCookie
@@ -136,40 +138,6 @@ def _plan_days_from_form(values: dict) -> list[dict]:
     return days
 
 
-# 注入给内嵌 SPA 的运行时配置。`legacy` 是底部导航里还没搬进 SPA 的几页：
-# 它们只存在于 App 的本地服务（云端是 `/app/ai`、`/w`、`/app/me`）。
-_SPA_RUNTIME = (
-    '<script>window.RC_NATIVE={"legacy":{'
-    '"coach":"/next/ai","group":"/groups","me":"/next/me"},'
-    '"api":"/api/v1"};</script>'
-)
-
-
-# 已经搬进 SPA 的页面：旧路由 303 过去。书签、外部链接、Kotlin 里的旧地址都
-# 还指着这些路径，直接 404 等于把入口删了。
-#
-# 留两条例外：`?legacy=1`（内测期万一新版出问题，能立刻退回旧页对照）与「没有
-# 构建产物」（一个没跑过 npm build 的包不该把整站关掉）。`/ai` 不在表里——
-# 模型服务的设置抽屉还在旧页，`gcAction("aiSettings")` 的兜底是 `/ai#settings`。
-# 2.1.2：先把默认退回旧页面（真机反馈「功能少了、排版乱、返回不好使」），
-# 新版从「我的 → 试用新版界面」进。这里先清空，补齐一页就往回开一条——
-# 表在，机制在，只是现在不redirect。
-_SPA_MOVED: dict[str, str] = {}
-
-
-def _spa_root() -> Path:
-    """内嵌 SPA 的根目录；没有构建产物时返回那个不存在的位置。
-
-    桌面调试（`cli.py serve`）没跑过 sync_python，退回仓库里那份产物——
-    免得非要打一次包才能看新版页面。APK 里走不到这一支。
-    """
-    root = Path(__file__).resolve().parent / "spaweb"
-    if (root / "index.html").is_file():
-        return root
-    alt = root.parent.parent / "server" / "web" / "spa"
-    return alt if (alt / "index.html").is_file() else root
-
-
 def _int(v, default: int = 0) -> int:
     try:
         return int(v)
@@ -262,9 +230,14 @@ class _Handler(SimpleHTTPRequestHandler):
                 # 时 last_sync 还是空的，但会话票据在，这时候更该试一次。
                 # Keep 只看本地登录态：last_sync_keep 可能是旧版本留下的残值，
                 # 用户从没登录过时不该因为它触发一次同步（更不该提示失效）。
+                # `garmin_api.usable()` 也算「配过源」：只配了 API key、
+                # 从没走浏览器登录的机器，否则会被判成没源、永远不自动同步。
+                from . import garmin_api as _GA3
+
                 if not (st.get_meta("last_sync") or st.get_meta("last_sync_coros")
                         or A.keep_status().get("logged_in")
-                        or A._garmin_session_ok() or A._coros_session_ok()):
+                        or A._garmin_session_ok() or A._coros_session_ok()
+                        or _GA3.usable()):
                     return self._json({"ok": True, "skip": "no-source"})
                 st.set_meta("auto_sync_at", time.strftime("%Y-%m-%d %H:%M:%S"))
             finally:
@@ -299,15 +272,25 @@ class _Handler(SimpleHTTPRequestHandler):
                 pass
         out = {"ok": True, "new": int(r.get("new") or 0),
                "sources": r.get("sources") or [], "failed": r.get("failed") or []}
+        # 密钥过期必须单独转达：它不走「去登录」那条引导（只配 key 的机器
+        # 登录不了），界面上对应的是「去换一张」。
+        _nk = [str(x) for x in (r.get("need_key") or []) if x]
+        if _nk:
+            out["need_key"] = _nk
         _nl = [str(x) for x in (r.get("need_login") or []) if x]
         if _nl:
             # 静默过太久是这次报障的根源：会话过期 → 什么都没发生 → 用户以为
             # 「自动同步失效」。现在把这件事交给界面说清楚，让人知道该去重连。
             #
-            # 但**同一条提示 6 小时内只给一次**：佳明 JWT 两小时就过期，
-            # 每次打开都弹会把首页变成告警栏。戳存 meta（不是 localStorage）——
-            # 本地服务每次启动换端口，localStorage 的 origin 跟着变，存不住。
-            # 手动下拉走原生 doSync，不经过这里，所以手动同步永远即时反馈。
+            # **24 小时内只提醒一次**（以前是 6 小时，用户一晚上被弹 3 次）。
+            # 窗口按时间算，不按「哪个源」算：源集合一变（比如 keep 也过期）
+            # 就重新计时，会变成另一种「越弹越勤」。
+            #
+            # 戳存 meta 而不是 localStorage——本地服务每次启动换端口，
+            # localStorage 的 origin 跟着变，存不住。
+            # **同步成功也不清戳**：清了就等于「每次 JWT 到期都提醒一次」，
+            # 而 JWT 只有两小时。清戳只发生在用户手动重连成功时
+            # （`appapi.garmin_adopt` → `_clear_login_nag`）。
             _who = ",".join(sorted(_nl))
             _now = time.time()
             try:
@@ -316,8 +299,7 @@ class _Handler(SimpleHTTPRequestHandler):
                     _raw = str(st3.get_meta("login_nag") or "")
                     _ts, _, _prev = _raw.partition("|")
                     try:
-                        _recent = (_prev == _who
-                                   and _now - float(_ts or 0) < 6 * 3600)
+                        _recent = _now - float(_ts or 0) < 24 * 3600
                     except ValueError:
                         _recent = False
                     if _recent:
@@ -330,32 +312,14 @@ class _Handler(SimpleHTTPRequestHandler):
                 pass
             if _nl:
                 out["need_login"] = _nl
-        else:
-            # 这次没有要重连的源：清戳，下次真过期时立刻提示。
-            try:
-                st4 = Store(A.DB)
-                try:
-                    st4.set_meta("login_nag", "")
-                finally:
-                    st4.conn.close()
-            except Exception:
-                pass
         return self._json(out)
 
     def _do_GET(self) -> None:
         u = urlparse(self.path)
-        # 早于各个页面分支：搬走的页面统一 303，免得每个分支自己写一遍
-        _p = u.path[:-5] if u.path.endswith(".html") else (u.path or "/")
-        _to = _SPA_MOVED.get(_p or "/")
-        if (_to
-                and (parse_qs(u.query).get("legacy") or [""])[0] != "1"
-                and (Path(_spa_root()) / "index.html").is_file()):
-            self.send_response(303)
-            self.send_header("Location", _to)
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.close_connection = True
-            return
+        if u.path == "/__ping":
+            # App 启动时先用它确认服务真的能应答，再让 WebView loadUrl。
+            # 只看 bind 成功不够：真机上偶发「先加载后 accept」，那一下就是黑屏。
+            return self._json({"ok": True})
         if u.path == "/__sync/today":
             return self._auto_sync()
         if u.path in self._AI_PAGES:
@@ -372,10 +336,15 @@ class _Handler(SimpleHTTPRequestHandler):
         token = getattr(self.server, "token", "")
         if token and not self._gate(u, token):
             return
-        # 新版界面（重构中的 SPA）与它要的只读/写入接口。都放在 gate 之后：
-        # 局域网带访问码访问时，这条通道受同一套保护。
+        # 2.1.12 起没有「新版界面」了。旧书签、外部链接、以前分享出去的
+        # `/next/...` 一律回首页，不留死链。
         if u.path == "/next" or u.path.startswith("/next/"):
-            return self._spa()
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.close_connection = True
+            return
         if u.path.startswith("/api/v1/"):
             return self._native_api(u)
         # 五个 tab 的页面：同源、只读本地库，App 的 JS 桥照常挂在上面。
@@ -390,21 +359,12 @@ class _Handler(SimpleHTTPRequestHandler):
             # 图表与逐条明细——2.1.2 起先回旧页，等新版把图表补齐再切。
             return self._html(history.view_page(parse_qs(u.query)))
         if u.path in ("/history", "/history.html"):
-            return self._html(history.history_page(parse_qs(u.query)))
+            return self._html(cached_page(
+                "history?" + (u.query or ""),
+                lambda: history.history_page(parse_qs(u.query))))
         if u.path in ("/me", "/me.html"):
-            # 已经搬进 SPA 了。旧路由改成 302（书签、外部链接、Kotlin 底部 tab
-            # 都还指着 /me）。**没有构建产物时仍渲染旧页面**——否则一个没跑
-            # `npm run build` 的包会把人挡在账号与诊断外面。
-            want_legacy = (parse_qs(u.query).get("legacy") or [""])[0] == "1"
-            if (not want_legacy
-                    and (Path(_spa_root()) / "index.html").is_file()):
-                self.send_response(303)
-                self.send_header("Location", "/next/me")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.close_connection = True
-                return
-            return self._html(ui.me_page())
+            # 2.1.12 起 `/me` 就是这一页本身（以前会 303 到 SPA 的我的页）。
+            return self._html(cached_page("me", ui.me_page))
         if u.path in ("/run", "/run.html"):
             return self._html(self._run_page(parse_qs(u.query)))
         # 训练小组：三个页面共用同一个页面令牌，写操作全部 POST + 303
@@ -419,17 +379,6 @@ class _Handler(SimpleHTTPRequestHandler):
             msg = (q.get("msg") or [""])[0]
             from . import groupui
             if u.path.startswith("/account"):
-                # 已经搬进 SPA（`/next/account`）。但**从小组进来的**仍回旧页：
-                # 旧小组页还在用，它的返回按钮写的是「返回小组」，换成 SPA 会断链。
-                _from = (q.get("from") or [""])[0]
-                if (_from != "groups" and not (q.get("legacy") or [""])[0] == "1"
-                        and (Path(_spa_root()) / "index.html").is_file()):
-                    self.send_response(303)
-                    self.send_header("Location", "/next/account")
-                    self.send_header("Cache-Control", "no-store")
-                    self.end_headers()
-                    self.close_connection = True
-                    return
                 return self._html(groupui.account_page(
                     tok, msg, (q.get("account") or [""])[0],
                     (q.get("code") or [""])[0], (q.get("from") or [""])[0]))
@@ -498,7 +447,9 @@ class _Handler(SimpleHTTPRequestHandler):
                 self.server.sports_token = secrets.token_urlsafe(32)
             return self._html(ui.sports_page(self.server.sports_token))
         if u.path in ("/plan", "/plan.html"):
-            return self._html(ui.plan_page(parse_qs(u.query)))
+            return self._html(cached_page(
+                "plan?" + (u.query or ""),
+                lambda: ui.plan_page(parse_qs(u.query))))
         if u.path in ("/plan/edit", "/plan/edit.html", "/plan/draft", "/plan/draft.html"):
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
@@ -522,49 +473,24 @@ class _Handler(SimpleHTTPRequestHandler):
         if u.path in ("/privacy", "/privacy.html"):
             return self._html(ui.privacy_page())
         if u.path in ("/event", "/event.html"):
-            # 备赛页整体搬进 SPA 了（概览 / 检查点 / 补给 / 赛况 / 轨迹 / 行程 /
-            # 装备 / 资料 / 设置 / 新建），旧页不再渲染：`?legacy=1` 也一起收回，
-            # 留着它只会让「改了没生效」的排查多一条岔路。
-            # `?new=1` 也要转过去——新建现在是独立页 `/next/event/new`。
-            _q = parse_qs(u.query)
-            _slug = (_q.get("slug") or [""])[0].strip()
-            if (_q.get("new") or [""])[0] in ("1", "on"):
-                _to = "/next/event/new"
-            else:
-                _to = "/next/event" + (f"?slug={_slug}" if _slug else "")
-            self.send_response(303)
-            self.send_header("Location", _to)
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.close_connection = True
-            return
+            # 2.1.12：备赛页回旧版。`6e9c7b4` 曾把它整体交给 SPA，但真机对比
+            # 下来新版不如原来（用户明确要求放弃那一版）。
+            from . import eventui
+            return self._html(eventui.render_page(parse_qs(u.query)))
         if u.path in ("/event-doc", "/event-doc.html"):
-            # 附件详情页是旧页的一部分，跟着一起退休：附件本身仍由
-            # `/event-file/...` 直接给（PDF/图片由 WebView 自己打开）
-            self.send_response(303)
-            self.send_header("Location", "/next/event")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.close_connection = True
-            return
+            from . import eventui
+            return self._html(eventui.render_doc_page(parse_qs(u.query)))
+        if u.path in ("/garmin-api", "/garmin-api.html"):
+            from . import garminapiui
+
+            return self._html(garminapiui.render(parse_qs(u.query)))
         if u.path in ("/posture", "/posture.html"):
             # 和 AI 页面同一条闸门：它会把照片发给模型服务商，只许本机打开
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "姿态评估只允许本机打开"}, 403)
-            # 已经搬进 SPA：旧路由 303 过去（书签、旧链接还指着 /posture）。
-            # 和 /me 一样留 `?legacy=1` 与「没有构建产物」两条退路——一个没跑
-            # `npm run build` 的包不该把这一页整个关掉。
-            want_legacy = (parse_qs(u.query).get("legacy") or [""])[0] == "1"
-            if (not want_legacy
-                    and (Path(_spa_root()) / "index.html").is_file()):
-                self.send_response(303)
-                self.send_header("Location", "/next/posture")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.close_connection = True
-                return
+            # 2.1.12 起这一页就是普通页面（服务端渲染），不再有「新版」那一份。
             from . import postureui
-            return self._html(postureui.render())
+            return self._html(cached_page("posture", postureui.render))
         if u.path.startswith("/event-file/"):
             return self._event_file(u.path)
         if u.path.startswith("/basemap/"):
@@ -1492,6 +1418,8 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         u = urlparse(self.path)
+        if u.path in ("/garmin-api", "/garmin-api.html"):
+            return self._garmin_api_post()
         if u.path.startswith("/api/v1/"):
             token = getattr(self.server, "token", "")
             if token and not self._gate(u, token):
@@ -1908,7 +1836,9 @@ class _Handler(SimpleHTTPRequestHandler):
         store = Store(A.DB)
         client = None
         try:
-            client = A._client()
+            # revalidate=True：票据死了先续一次。否则这一轮补抓全是 401，
+            # 动态里就一片「无轨迹」——上报里程本身不需要佳明，但剪影需要。
+            client = A._client(revalidate=True)
         except Exception:      # noqa: BLE001 - 没客户端就不补抓，上报照常
             client = None
         try:
@@ -2379,18 +2309,6 @@ class _Handler(SimpleHTTPRequestHandler):
         self.send_header("Location", f"{back}?msg={quote(msg)}")
         self.end_headers()
 
-    # ---------------------------------------------------------------- 新版界面
-    def _spa(self) -> None:
-        """`/next`：内嵌的 SPA（构建产物随 Python 一起打进 APK）。
-
-        注入一小段运行时配置：同源页面没法自己知道「我被装进了 App」，
-        而底部导航里的教练 / 小组 / 我的仍是旧页面（M6 之前不搬）。
-        不注入的话那些 tab 会指向 `/app/ai` 这种只有云端才有的地址。
-        """
-        from . import spaserve
-
-        spaserve.serve(self, _spa_root(), inject=_SPA_RUNTIME)
-
     def _native_api(self, u) -> None:
         """`/api/v1/*`：内嵌 SPA 要的那几个接口，数据来自本机。"""
         qs = parse_qs(u.query)
@@ -2487,6 +2405,109 @@ class _Handler(SimpleHTTPRequestHandler):
                                "error": f"{type(e).__name__}: {e}"}, 503)
         return self._json({"ok": False, "error": "not_found"}, 404)
 
+    def _garmin_api_post(self) -> None:
+        """保存 / 测试 / 清除佳明个人 API Key。
+
+        表单提交（不是 JSON）：这一页不需要 JS，普通 form + 303 回来就够，
+        省掉「WebView 里 fetch 失败就白屏」这类问题。
+        """
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机配置"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 8192:
+                raise ValueError("参数过大或为空")
+            form = parse_qs(self.rfile.read(n).decode("utf-8"))
+        except (ValueError, OSError) as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
+
+        from . import garmin_api as GA
+
+        act = (form.get("action") or ["save"])[0]
+        if act == "sync":
+            if not GA.usable():
+                return self._see_other(
+                    "/garmin-api?r=fail&msg=" + quote("先保存一张可用的 Key"))
+            try:
+                got = GA.sync(days=7)
+            except GA.ApiAuthError as e:
+                return self._see_other("/garmin-api?r=fail&msg=" + quote(str(e)))
+            except Exception as e:      # noqa: BLE001
+                return self._see_other(
+                    "/garmin-api?r=fail&msg=" + quote(f"{type(e).__name__}: {e}"))
+            msg = (f"拉了 {got.get('days')} 天、{got.get('activities')} 条活动"
+                   f"（{got.get('requests')} 次请求）")
+            return self._see_other("/garmin-api?r=ok&msg=" + quote(msg))
+        if act == "health":
+            # 逐端点体检：只读，问清日汇总/睡眠/HRV/电量各有没有、解析出什么。
+            # 同步只会说「成功」，拿不到时一声不响，这条是给用户（也给我）看的。
+            try:
+                txt = GA.health_text(GA.health())
+            except Exception as e:      # noqa: BLE001
+                txt = f"体检失败：{type(e).__name__}: {e}"[:160]
+            bad = any(k in txt for k in ("空", "错", "缺", "读不懂"))
+            return self._see_other(
+                ("/garmin-api?r=fail&msg=" if bad else "/garmin-api?r=ok&msg=")
+                + quote(txt))
+        if act == "repair":
+            # 补数：强制重拉最近 7 天（API 优先，缺的字段用会话补），
+            # 完事再体检一次，把「补齐没有」如实说出来。
+            from . import appapi as A
+
+            try:
+                rr = A.sync(days=7, force=True)
+            except Exception as e:      # noqa: BLE001
+                rr = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            ok = bool(rr.get("ok"))
+            note = "已重拉最近 7 天" if ok else (
+                "重拉失败：" + str(rr.get("error") or "")[:80])
+            try:
+                note += "；" + GA.health_text(GA.health())
+            except Exception:      # noqa: BLE001 - 体检失败不影响「已重拉」这句
+                pass
+            return self._see_other(
+                ("/garmin-api?r=ok&msg=" if ok else "/garmin-api?r=fail&msg=")
+                + quote(note[:200]))
+        if act == "clear":
+            GA.clear()
+            return self._see_other("/garmin-api?r=saved")
+        key = (form.get("key") or [""])[0].strip()
+        try:
+            days = int((form.get("days") or ["0"])[0])
+        except ValueError:
+            days = 0
+        if key:
+            r = GA.save_key(key, days=days)
+            if not r.get("ok"):
+                return self._see_other(
+                    "/garmin-api?r=fail&msg=" + quote(str(r.get("error") or "")))
+        elif act == "test":
+            return self._see_other(
+                "/garmin-api?r=fail&msg=" + quote("先把 Key 粘进来"))
+        if act != "test":
+            return self._see_other("/garmin-api?r=saved")
+
+        p = GA.probe()
+        if p.get("ok"):
+            la = p.get("last_activity") or {}
+            msg = str(p.get("name") or "已连接")
+            if la:
+                msg += " · 最近一次：" + str(la.get("name") or "活动")
+                if la.get("date"):
+                    msg += "（" + str(la["date"]) + "）"
+            else:
+                msg += " · 还没有活动记录"
+            return self._see_other("/garmin-api?r=ok&msg=" + quote(msg))
+        return self._see_other(
+            "/garmin-api?r=fail&msg=" + quote(str(p.get("error") or "未知错误")))
+
+    def _see_other(self, location: str) -> None:
+        self.send_response(303)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.close_connection = True
+
     def _native_post(self, u) -> None:
         """写操作：`POST /api/v1/sync`（笔记 / 计划覆盖）、`POST /api/v1/plan/check`、
         `POST /api/v1/sports`（运动设置）。
@@ -2544,6 +2565,10 @@ class _Handler(SimpleHTTPRequestHandler):
                 act = path.rsplit("/", 1)[-1]
                 if act == "meal":
                     out = N.ai_meal_add(body)
+                elif act == "quick":
+                    # 快捷食物的增删：热量由模型估（`nutrition.quick_estimate`），
+                    # 页面只传名字。会联网，所以和 AI 用同一道「只许本机」的闸。
+                    out = N.ai_quick_edit(body)
                 elif act == "chat":
                     out = N.ai_chat(str(body.get("text") or ""))
                 elif act == "chat_clear":
@@ -2613,10 +2638,24 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": False,
                                "error": f"{type(e).__name__}: {e}"}, 503)
 
-    def _json(self, obj, code: int = 200) -> None:
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    def _maybe_gzip(self, raw: bytes) -> tuple[bytes, bool]:
+        """按 Accept-Encoding 压一下。小于 1 KB 的不值得压。"""
+        if len(raw) <= 1024:
+            return raw, False
+        if "gzip" not in (self.headers.get("Accept-Encoding") or "").lower():
+            return raw, False
+        try:
+            return gzip.compress(raw, 6), True
+        except Exception:      # noqa: BLE001 - 压不了就发明文
+            return raw, False
+
+    def _send_body(self, body: bytes, ctype: str, code: int = 200) -> None:
+        body, gz = self._maybe_gzip(body)
         self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", ctype)
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -2625,17 +2664,16 @@ class _Handler(SimpleHTTPRequestHandler):
         except BrokenPipeError:
             pass
 
+    def _json(self, obj, code: int = 200) -> None:
+        self._send_body(json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                        "application/json; charset=utf-8", code)
+
     def _html(self, html: str, code: int = 200) -> None:
-        body = html.encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        try:
-            self.wfile.write(body)
-        except BrokenPipeError:
-            pass
+        # 旧页面每张 100–130 KB，其中 90 KB 是同一份内联 CSS，而 WebView 每次
+        # 都带 `Accept-Encoding: gzip`。压完首屏从 117 KB 降到 ~16 KB——弱网和
+        # 低端机上这部分是实打实的传输与内存拷贝。
+        self._send_body(html.encode("utf-8"),
+                        "text/html; charset=utf-8", code)
 
     def _csv(self, text: str, filename: str) -> None:
         """下载一个 CSV。带 BOM：Excel 直接打开中文不乱码。"""
@@ -2687,7 +2725,7 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def _send_index(self) -> None:
         # 首页不再是产物文件列表：改成「今日」概览，文件清单降级到 /files。
-        self._html(ui.home_page())
+        self._html(home_html())
 
     def end_headers(self) -> None:
         if self.path.rsplit(".", 1)[-1].lower() in ("html", "htm"):
@@ -2697,6 +2735,85 @@ class _Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         # 只记路径，不记查询串（里面可能带令牌）
         sys.stderr.write("  %s %s\n" % (self.address_string(), self.path.split("?")[0]))
+
+
+# 首页缓存的键：这些文件一改就重渲染。比 TTL 靠谱——同步完立刻能看到新数字，
+# 又不会每次切 tab 都把 30 天指标重算一遍。
+_HOME_CACHE: dict = {"key": None, "html": "", "at": 0.0}
+_RENDER_CACHE: dict[str, tuple] = {}
+_HOME_LOCK = threading.Lock()
+_HOME_TTL = 120.0
+_HOME_FILES = (
+    "data/garmin.db", "data/sync.db", "data/plan.json",
+    "data/plan_overrides.json", "data/coach_notes.json",
+    "data/posture.json", "data/event.json", "data/settings.json",
+    # 这几份也直接决定页面内容：模型配置决定体态页 hero 走哪条分支，
+    # 饮食记录是首页营养行，行程规则决定赛事提醒显不显示。少一个就是
+    # 「改完配置回来看见旧页面」。
+    "data/llm_config.json", "data/meals.json", "data/trip_rules.json",
+    # 佳明 API key 决定「我的」那行的文案（配没配、还剩几天），少一个就是
+    # 「刚配完回去看还是未配置」。
+    "data/garmin_api.json",
+)
+
+
+def _home_stamp(home: Path) -> tuple:
+    out = []
+    for rel in _HOME_FILES:
+        try:
+            st = (home / rel).stat()
+        except OSError:
+            out.append(None)
+            continue
+        out.append((st.st_mtime_ns, st.st_size))
+    return tuple(out)
+
+
+def cached_page(key: str, fn) -> str:
+    """按数据版本缓存任意一张服务端渲染的页面。
+
+    `key` 里要带上路径和查询串（`plan?week=2026-11-24` 与 `/plan` 是两张页）。
+    失效条件同 `home_html`：数据文件变了就重渲染，另外 120 秒兜底。
+    """
+    from . import appapi as A
+
+    now = time.time()
+    stamp = _home_stamp(A.HOME)
+    hit = _RENDER_CACHE.get(key)
+    if hit and hit[0] == stamp and now - hit[2] < _HOME_TTL:
+        return hit[1]
+    html = fn()
+    if len(_RENDER_CACHE) > 24:      # 查询串会造出很多键，别让它无限长
+        _RENDER_CACHE.clear()
+    _RENDER_CACHE[key] = (stamp, html, now)
+    return html
+
+
+def home_html() -> str:
+    """渲染「今日」，带一层按数据版本失效的缓存。
+
+    为什么要缓存：这张页 117 KB、要算 30 天指标，切一次 tab 就重来一遍。
+    真机上「今日 → 小组 → 今日」能明显看到重画。缓存的失效条件不是时间，
+    而是**数据文件有没有变**（mtime+size），所以同步完不会看到旧数字。
+    """
+    from . import appapi as A
+
+    stamp = _home_stamp(A.HOME)
+    now = time.time()
+    if (_HOME_CACHE["html"] and _HOME_CACHE["key"] == stamp
+            and now - _HOME_CACHE["at"] < _HOME_TTL):
+        return _HOME_CACHE["html"]
+    # 服务启动时会有一个线程预热这张页（见 run_server）。两个调用方同时
+    # 渲染就是白算两遍 30 天指标，所以未命中时排队，进门后再查一次缓存。
+    with _HOME_LOCK:
+        stamp = _home_stamp(A.HOME)
+        now = time.time()
+        if (_HOME_CACHE["html"] and _HOME_CACHE["key"] == stamp
+                and now - _HOME_CACHE["at"] < _HOME_TTL):
+            return _HOME_CACHE["html"]
+        html = ui.home_page()
+        _HOME_CACHE.update(key=stamp, html=html, at=now)
+    return html
 
 
 def run_server(root: Path, lan: bool = False, port: int = 8765,
@@ -2724,6 +2841,18 @@ def run_server(root: Path, lan: bool = False, port: int = 8765,
         return 3
     srv.token = token or ""  # type: ignore[attr-defined]
     srv.daemon_threads = True
+
+    # 首屏预热：从 loadUrl 到浏览器真的发出 `/` 请求，中间还要建进程、初始化
+    # 网络栈（真机上这是几百毫秒）。这段时间用来把首页算出来，请求到达时直接
+    # 读缓存——桌面 curl 看不出差别，但 Chaquopy 里编译 3000 行 ui.py 加算 30
+    # 天指标是秒级的，重叠掉就是首屏少等一秒。失败一律吞掉，不影响服务。
+    def _warm() -> None:
+        try:
+            home_html()
+        except Exception:      # noqa: BLE001 - 预热失败只是没省下时间
+            pass
+
+    threading.Thread(target=_warm, name="rc-home-warm", daemon=True).start()
 
     # 素材（远征字体 / 结局插画）后台补。放在服务起来之后：先让首屏能开，
     # 再慢慢下那 1.7 MB。失败也不影响任何页面（有兜底）。

@@ -35,7 +35,33 @@ def main() -> int:
     elif kind == "view":
         html = history.view_page(qs)
     elif kind == "plan":
-        html = ui.plan_page(qs)
+        # web=True：快照过期时把「刷新计划」渲染成表单（网页没有原生桥）
+        html = ui.plan_page(qs, web=True)
+    elif kind == "posture":
+        # 力量（体态评估）：和 App 同一份（postureui.render）。
+        from garmin_cn import postureui
+
+        html = postureui.render(web=True)
+    elif kind == "me-web":
+        # 「我的」页：和 App 同一份 `ui.me_page(web=True)`。网页做不了的那些
+        # 本机动作（导出长图、导入文件、日历、账号卡片）不出现，能落地的改成
+        # /app 的 href；网页独有的（立即同步、跑完提醒、退出）也在这一份里。
+        html = ui.me_page(web=True, web_state=qs.get("web_state") or {})
+    elif kind == "ai-page":
+        # 教练页：**和 App 同一份**（`aiui.render`），页面自己用 fetch 打
+        # `/api/v1/ai*` 与 `/ai/<action>`；那两套路径在网页版都由
+        # `server/api`、`webapp` 转发到同一个 `native`。以前网页版是另写一页
+        # 聊天界面，于是「教练」tab 两边完全不同。
+        from garmin_cn import aiui
+
+        html = aiui.render()
+    elif kind in ("plan-edit", "plan-draft"):
+        # 编辑 / 草稿页在 App 里是「仅回环 + 页面令牌」的写操作页；网页版靠
+        # 会话鉴权（`webapp._me`），所以令牌传空串——两边的写动作走同一个
+        # `server/web_plan.py` 子进程，校验在哪一层不改变业务口径。
+        msg = (qs.get("msg") or [""])[0]
+        html = (ui.plan_draft_page("", msg) if kind == "plan-draft"
+                else ui.plan_edit_page("", msg))
     elif kind == "event":
         from garmin_cn import eventui
 
@@ -44,6 +70,12 @@ def main() -> int:
         # 运动设置：心率区间 / FTP。表单提交到 /app/sports，由 webapp 转成
         # sports.save_settings()，不经过 App 的 /__sports（那条只认本机）。
         html = ui.sports_page("", (qs.get("msg") or [""])[0])
+    elif kind == "garmin-api":
+        # 佳明官方 API 配置页：网页版（iPhone 没有 App）唯一的接入口。
+        # 同一份渲染函数，`web=True` 只换表单地址和几句文案。
+        from garmin_cn import garminapiui
+
+        html = garminapiui.render(qs, web=True)
     elif kind == "act":
         # 单次活动图：act_card_html 会把成品写进 output/，这里把内容读出来。
         # 网页版没有原生桥，`data-aid` 的点击由 webapp 注入的 JS 接住，

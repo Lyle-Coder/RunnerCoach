@@ -25,147 +25,240 @@ import html as _h
 import json
 
 CSS = D.TOKENS + D.ALIASES + """
-:root{
-  /* 教练页曾经自带一份色板，和 ui.py 各写各的——已经漂过一次：
-     这里的 --faint 是 #4E6076，比主色板暗两档，副标题在教练页明显更糊。
-     现在统一引用 design.py，只留这几个历史别名。 */
-  --card:var(--surface);
-  --line-2:var(--line);
-  --green:var(--brand); --green-soft:var(--brand-soft);
-}
+/* 教练页（2.1.12 按 `docs/设计语言.md` §4.11 重排）。
+   类名统一 c- 前缀：这里的 hero 是「一句结论 + 一个动作」，和首页那张
+   多格 hero 语义不同，混用会让两页互相牵连。 */
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;color:var(--ink);
-  background:
-    radial-gradient(900px 520px at 78% -8%, rgba(59,130,246,.17), transparent 62%),
-    radial-gradient(680px 420px at 6% 2%, rgba(34,211,238,.10), transparent 60%),
-    var(--bg);
+body{margin:0;color:var(--ink);background:
+  radial-gradient(760px 420px at 82% -6%, rgba(59,130,246,.13), transparent 62%),
+  var(--bg);
   background-attachment:fixed;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
-  -webkit-font-smoothing:antialiased;line-height:1.6;font-size:14px;
+  -webkit-font-smoothing:antialiased;line-height:1.6;font-size:var(--fs-body);
   padding-bottom:env(safe-area-inset-bottom)}
-.wrap{max-width:720px;margin:0 auto;padding:16px 14px 24px}
-.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
-.top h1{margin:0;font-size:20px;font-weight:600;letter-spacing:.2px}
-.top .sub{font-size:12px;color:var(--muted);margin-top:2px}
-.gear{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:var(--card);
-  display:flex;align-items:center;justify-content:center;font-size:16px;color:var(--ink-2);cursor:pointer}
-.tabs{display:flex;gap:6px;background:rgba(9,14,22,.9);border:1px solid rgba(96,165,250,.12);border-radius:14px;padding:4px;margin-bottom:14px}
-.tabs button{flex:1;border:0;background:transparent;color:var(--ink-2);font-size:14px;font-weight:500;
-  padding:8px 0;border-radius:10px;font-family:inherit;cursor:pointer;transition:.15s}
-.tabs button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:12px}
-.card h3{margin:0 0 10px;font-size:12px;font-weight:600;color:var(--muted);letter-spacing:1px}
-.head{font-size:20px;font-weight:600;line-height:1.35;letter-spacing:.2px}
-.focus{font-size:14px;color:var(--ink-2);margin-top:6px}
+.wrap{max-width:720px;margin:0 auto;padding:20px 16px 32px}
+
+/* ---- 页头：kicker → h1 → 导语 → 胶囊（§4.11 第一段） ---- */
+.top{position:relative;margin-bottom:20px;padding-right:44px}
+.kicker{font-size:11px;font-weight:600;letter-spacing:2px;color:var(--brand-ink)}
+.top h1{margin:4px 0 0;font-size:24px;line-height:1.25;font-weight:600;letter-spacing:.2px}
+.lede{margin:6px 0 0;max-width:30em;font-size:14px;color:var(--ink-2)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
-.chip{font-size:12px;padding:3px 9px;border-radius:999px;background:var(--green-soft);color:#8CC2FF}
-.chip.gray{background:var(--line-2);color:var(--ink-2)}
-.chip.amber{background:var(--amber-soft);color:#F5C26B}
+.chip{font-size:11px;padding:4px 9px;border-radius:var(--r-pill);
+  border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2)}
+.chip:empty{display:none}
+.gear{position:absolute;right:0;top:0;width:36px;height:36px;border-radius:10px;
+  border:1px solid var(--line);background:var(--surface-2);
+  display:flex;align-items:center;justify-content:center;font-size:15px;
+  color:var(--ink-2);cursor:pointer}
+
+/* ---- 段控：44 高，选中用 surface-3 + 品牌描边 ---- */
+/* 五格分开，不套外框：外框的顶边会和选中项那道 1px 描边叠在一起，
+   看起来像「顶部框线画歪了」（2026-11-26 用户截图指出）。体态页也是这套。 */
+.tabs{display:flex;gap:4px;margin-bottom:20px}
+.tabs button{flex:1;height:44px;border:1px solid transparent;border-radius:var(--r-1);
+  background:var(--surface-2);color:var(--ink-3);font:inherit;font-size:14px;
+  font-weight:500;cursor:pointer;transition:.12s}
+.tabs button.on{background:var(--surface-3);border-color:var(--line-brand);
+  color:var(--brand-ink)}
+
+/* ---- 卡片 ---- */
+.card{background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-3);padding:16px}
+.card+.card{margin-top:12px}
+
+/* ---- ① hero：本页唯一发光 ---- */
+.c-hero{background:linear-gradient(180deg,var(--surface-2) 0%,var(--surface) 62%);
+  box-shadow:var(--e2)}
+.c-verdict{display:flex;align-items:center;gap:8px;font-size:20px;
+  font-weight:600;line-height:1.3;letter-spacing:-.2px}
+.c-dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--ink-3)}
+.c-dot.ok{background:var(--ok);box-shadow:0 0 10px rgba(63,211,154,.5)}
+.c-dot.warn{background:var(--warn);box-shadow:0 0 10px rgba(245,165,36,.45)}
+.c-dot.bad{background:var(--bad);box-shadow:0 0 10px rgba(242,85,90,.45)}
+.c-para{margin:6px 0 0;font-size:14px;line-height:1.65;color:var(--ink-2)}
+.c-fold{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+.c-fold>summary{cursor:pointer;font-size:12px;color:var(--ink-3);list-style:none}
+.c-fold>summary::-webkit-details-marker{display:none}
+.c-fold>summary::after{content:" ›"}
+.c-fold[open]>summary::after{content:" ⌄"}
+.c-why{margin:8px 0 0;font-size:14px;line-height:1.75;color:var(--ink-2);
+  white-space:pre-wrap}
+.c-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin-top:12px;font-size:11px;color:var(--ink-3);flex-wrap:wrap}
+
+/* ---- ② 二级：16/600 + 3px 品牌竖条 ---- */
+.c-sec{font-size:16px;font-weight:600;margin:0 0 10px;padding-left:9px;position:relative}
+.c-sec::before{content:"";position:absolute;left:0;top:3px;bottom:3px;width:3px;
+  border-radius:2px;background:var(--brand)}
+/* ---- ③ 三级：12/600 灰字，不画竖条 ---- */
+.c-lvl3{font-size:12px;font-weight:600;letter-spacing:1.2px;
+  color:var(--ink-3);margin:0 0 8px}
+.c-sub{font-size:12px;color:var(--ink-3);margin:14px 0 8px}
+
+/* ---- 按钮 ---- */
+.btn{border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2);
+  border-radius:var(--r-1);padding:9px 14px;font-size:14px;font-family:inherit;
+  cursor:pointer;white-space:nowrap}
+.btn:active{opacity:.82}
+.btn.primary{background:var(--brand);border-color:transparent;color:#04121F;
+  font-weight:600}
+.btn.sm{padding:7px 12px;font-size:12px;min-height:44px}
+.btn.wide{display:block;width:100%;text-align:center;margin-top:14px}
+.btn:disabled{opacity:.5}
+
+/* ---- 列表（做 / 不做） ---- */
 ul.list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:9px}
 ul.list li{display:flex;gap:9px;font-size:14px;line-height:1.6;color:var(--ink-2)}
-ul.list li .ic{flex:0 0 auto;width:17px;height:17px;border-radius:50%;font-size:11px;
+ul.list li .ic{flex:none;width:17px;height:17px;border-radius:50%;font-size:11px;
   display:flex;align-items:center;justify-content:center;margin-top:2px;font-weight:600}
-.ic.yes{background:var(--green-soft);color:var(--green)}
-.ic.no{background:var(--line-2);color:var(--muted)}
-.ic.warn{background:var(--amber-soft);color:var(--amber)}
-.watch{display:flex;gap:9px;background:var(--amber-soft);border-radius:14px;padding:11px 13px;
-  font-size:14px;color:#7A5A0E;line-height:1.55}
-.why{font-size:14px;color:var(--ink-2);line-height:1.75;white-space:pre-wrap}
-.meta{font-size:11px;color:var(--faint);margin-top:12px;display:flex;justify-content:space-between;
-  gap:8px;align-items:center;flex-wrap:wrap}
-.btn{border:1px solid var(--line);background:var(--card);color:var(--ink-2);border-radius:10px;
-  padding:8px 13px;font-size:12px;font-family:inherit;cursor:pointer;white-space:nowrap;flex:0 0 auto}
-.btn:active{background:rgba(59,130,246,.14)}
-.btn.primary{background:linear-gradient(135deg,#3B82F6,#22D3EE);border-color:transparent;color:#04121F;font-weight:600}
-.btn.primary:active{background:#2A6FE0}
-.btn:disabled{opacity:.5}
+.ic.yes{background:var(--brand-soft);color:var(--brand-ink)}
+.ic.no{background:var(--surface-3);color:var(--ink-3)}
+.ic.warn{background:var(--warn-soft);color:var(--warn)}
+.focus{font-size:14px;color:var(--ink-2);margin-top:6px}
+.c-warn{display:flex;gap:9px;background:var(--warn-soft);border-radius:10px;
+  padding:10px 12px;font-size:14px;line-height:1.55;color:var(--warn);
+  margin-top:12px}
+.note{font-size:12px;color:var(--ink-3);margin-top:6px;line-height:1.65}
+
+/* ---- 体重页：趋势与营养四格 ---- */
+svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
+.kv{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.kv div{background:var(--surface-2);border-radius:var(--r-1);padding:9px 8px;
+  text-align:center}
+.kv .v{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.kv .k{font-size:11px;color:var(--ink-3);margin-top:2px}
+
+/* ---- 骨架屏 / 错误 / 空态 ---- */
 .skel{height:14px;border-radius:6px;background:linear-gradient(90deg,#16202F 25%,#22304A 37%,#16202F 63%);
   background-size:400% 100%;animation:sh 1.2s ease infinite;margin-bottom:9px}
 @keyframes sh{0%{background-position:100% 50%}100%{background-position:0 50%}}
-.empty{text-align:center;padding:22px 10px;color:var(--muted);font-size:14px;line-height:1.7}
+.empty{text-align:center;padding:22px 10px;color:var(--ink-3);font-size:14px;line-height:1.7}
 .empty b{display:block;color:var(--ink);font-size:15px;font-weight:600;margin-bottom:6px}
-.err{border-left:3px solid var(--red);background:var(--red-soft);border-radius:10px;padding:12px 14px;
-  font-size:14px;color:#8C2F2A;line-height:1.65}
+.err{border-left:3px solid var(--bad);background:var(--bad-soft);border-radius:10px;
+  padding:12px 14px;font-size:14px;color:var(--ink-2);line-height:1.65}
 .err b{display:block;margin-bottom:4px}
-.det{margin-top:8px;font-size:12px;color:var(--faint)}
+.det{margin-top:8px;font-size:12px;color:var(--ink-3)}
 .det summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
-.quote{font-size:12px;color:var(--muted);background:rgba(9,14,22,.9);border-radius:10px;padding:8px 10px;
-  margin-top:8px;white-space:pre-wrap;max-height:160px;overflow:auto}
-.kv{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:4px}
-.kv div{background:rgba(9,14,22,.9);border-radius:10px;padding:9px 8px;text-align:center}
-.kv .v{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
-.kv .k{font-size:11px;color:var(--muted);margin-top:2px}
-/* 聊天 */
+.quote{font-size:12px;color:var(--ink-3);background:var(--surface-2);border-radius:10px;
+  padding:8px 10px;margin-top:8px;white-space:pre-wrap;max-height:160px;overflow:auto}
+
+/* ---- 对话 ---- */
 .chat{display:flex;flex-direction:column;gap:10px;min-height:40vh}
-.msg{max-width:86%;padding:10px 13px;border-radius:14px;font-size:14px;line-height:1.65;
-  white-space:pre-wrap;word-break:break-word}
-.msg.u{align-self:flex-end;background:linear-gradient(135deg,#3B82F6,#2A6FE0);color:#F2F8FF;border-bottom-right-radius:5px}
-.msg.a{align-self:flex-start;background:var(--card);border:1px solid var(--line);
+.msg{max-width:86%;padding:10px 13px;border-radius:14px;font-size:14px;
+  line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.msg.u{align-self:flex-end;background:var(--brand);color:#F2F8FF;
+  border-bottom-right-radius:5px}
+.msg.a{align-self:flex-start;background:var(--surface);border:1px solid var(--line);
   border-bottom-left-radius:5px}
-.msg.a.think{color:var(--muted);font-style:normal}
-/* 归档提示：不是一条对话，是分隔线，所以居中 + 虚线 + 不占气泡宽度 */
-.msg.sys{align-self:center;max-width:92%;background:transparent;border:1px dashed var(--line);
-  color:var(--muted);font-size:12px;padding:5px 10px;border-radius:10px}
-/* 「加载更早」：贴在对话顶部，虚线弱化，别跟气泡抢注意力 */
-.chat .more{align-self:center;margin:2px auto 4px;color:var(--muted);border-style:dashed}
-.quick{display:flex;gap:7px;flex-wrap:wrap;margin-top:4px}
-.quick button{border:1px solid var(--line);background:var(--card);border-radius:999px;
-  padding:7px 12px;font-size:12px;color:var(--ink-2);font-family:inherit}
+.msg.a.think{color:var(--ink-3)}
+.msg.sys{align-self:center;max-width:92%;background:transparent;
+  border:1px dashed var(--line);color:var(--ink-3);font-size:12px;
+  padding:5px 10px;border-radius:10px}
+.chat .more{align-self:center;margin:2px auto 4px;color:var(--ink-3);border-style:dashed}
+.quick{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px;justify-content:center}
+.quick button{border:1px solid var(--line);background:var(--surface-2);
+  border-radius:var(--r-pill);padding:7px 12px;font-size:12px;color:var(--ink-2);
+  font-family:inherit;cursor:pointer;min-height:40px;display:inline-flex;
+  align-items:center}
 .composer{position:sticky;bottom:0;background:linear-gradient(180deg,rgba(7,11,18,0) 0%,var(--bg) 30%);
   padding:10px 0 calc(10px + env(safe-area-inset-bottom))}
-.composer .row{display:flex;gap:8px;align-items:flex-end;background:var(--card);border:1px solid var(--line);
-  border-radius:14px;padding:7px 7px 7px 12px}
-.composer textarea{flex:1;border:0;outline:0;resize:none;font-family:inherit;font-size:14px;
-  line-height:1.5;max-height:110px;background:transparent;color:var(--ink);padding:6px 0}
-.composer .send{width:34px;height:34px;border-radius:10px;border:0;background:linear-gradient(135deg,#3B82F6,#22D3EE);color:#04121F;
-  font-size:15px;flex:0 0 auto;cursor:pointer}
+.composer .row{display:flex;gap:8px;align-items:flex-end;background:var(--surface);
+  border:1px solid var(--line);border-radius:14px;padding:7px 7px 7px 12px}
+.composer textarea{flex:1;border:0;outline:0;resize:none;font-family:inherit;
+  font-size:14px;line-height:1.5;max-height:110px;background:transparent;
+  color:var(--ink);padding:6px 0}
+.composer .send{width:34px;height:34px;border-radius:10px;border:0;
+  background:var(--brand);color:#04121F;font-size:15px;flex:0 0 auto;cursor:pointer}
 .composer .send:disabled{background:#243246}
-/* 设置抽屉 */
+
+/* ---- 设置抽屉 ---- */
 .sheet{position:fixed;inset:0;background:rgba(3,6,11,.62);display:none;z-index:40}
 .sheet.on{display:block}
-.panel{position:absolute;left:0;right:0;bottom:0;max-height:88vh;overflow:auto;background:var(--bg);
-  border-radius:18px 18px 0 0;padding:18px 16px calc(24px + env(safe-area-inset-bottom));
-  animation:up .22s ease}
+.panel{position:absolute;left:0;right:0;bottom:0;max-height:88vh;overflow:auto;
+  background:var(--bg);border-radius:18px 18px 0 0;
+  padding:18px 16px calc(24px + env(safe-area-inset-bottom));animation:up .22s ease}
 @keyframes up{from{transform:translateY(18px);opacity:.6}to{transform:none;opacity:1}}
 .panel h2{margin:0 0 4px;font-size:16px;font-weight:600}
-.panel .hint{font-size:12px;color:var(--muted);line-height:1.6;margin-bottom:14px}
-.seg{display:flex;gap:6px;background:rgba(9,14,22,.9);border:1px solid rgba(96,165,250,.12);border-radius:10px;padding:4px;margin-bottom:14px}
-.seg button{flex:1;border:0;background:transparent;padding:8px 0;border-radius:10px;font-size:14px;
-  font-family:inherit;color:var(--ink-2);font-weight:500}
-.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06)}
-label.f{display:block;font-size:12px;color:var(--muted);margin:12px 0 5px}
-input.f,select.f,textarea.f{width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;
-  font-size:14px;font-family:inherit;background:var(--card);color:var(--ink);outline:0}
-input.f:focus,select.f:focus{border-color:var(--green)}
+.panel .hint{font-size:12px;color:var(--ink-3);line-height:1.6;margin-bottom:14px}
+.seg{display:flex;gap:4px;background:var(--surface-2);border:1px solid var(--line);
+  border-radius:var(--r-1);padding:4px;margin-bottom:14px}
+.seg button{flex:1;border:0;background:transparent;padding:8px 0;border-radius:10px;
+  font-size:14px;font-family:inherit;color:var(--ink-3);font-weight:500;cursor:pointer}
+.seg button.on{background:var(--surface-3);color:var(--ink)}
+label.f{display:block;font-size:12px;color:var(--ink-3);margin:12px 0 5px}
+input.f,select.f,textarea.f{width:100%;border:1px solid var(--line);border-radius:10px;
+  padding:10px 12px;font-size:14px;font-family:inherit;background:var(--surface);
+  color:var(--ink);outline:0}
+input.f:focus,select.f:focus{border-color:var(--line-brand)}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.note{font-size:12px;color:var(--faint);line-height:1.65;margin-top:6px}
 .act{display:flex;gap:8px;margin-top:16px}
 .act .btn{flex:1;text-align:center;padding:11px 0}
-.bal{display:flex;align-items:baseline;gap:8px;background:var(--card);border:1px solid var(--line);
-  border-radius:14px;padding:12px 14px;margin-top:10px}
+.bal{display:flex;align-items:baseline;gap:8px;background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--r-2);padding:12px 14px;margin-top:10px}
 .bal .n{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
-.bal .u{font-size:12px;color:var(--muted)}
+.bal .u{font-size:12px;color:var(--ink-3)}
 details.adv{margin-top:14px;border-top:1px dashed var(--line);padding-top:6px}
-details.adv summary{cursor:pointer;color:var(--muted);font-size:12px;padding:4px 0}
+details.adv summary{cursor:pointer;color:var(--ink-3);font-size:12px;padding:4px 0}
 details.adv[open] summary{margin-bottom:8px}
 .step{display:inline-block;min-width:18px;height:18px;line-height:18px;text-align:center;
-  border-radius:10px;background:var(--green-soft);color:var(--green);font-size:11px;margin-right:6px}
+  border-radius:10px;background:var(--brand-soft);color:var(--brand-ink);
+  font-size:11px;margin-right:6px}
 .spin{display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,.4);
-  border-top-color:#8CC2FF;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-1px}
+  border-top-color:var(--brand-ink);border-radius:50%;animation:sp .7s linear infinite;
+  vertical-align:-1px}
 @keyframes sp{to{transform:rotate(360deg)}}
-svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
-.foot{text-align:center;font-size:11px;color:var(--faint);line-height:1.7;margin-top:18px}
+/* ---- 卡片区头 / 饮食 / 建议（2.1.13：按 Ai 那版重排） ---- */
+.card>header{display:flex;align-items:baseline;justify-content:space-between;
+  gap:10px;margin-bottom:6px}
+.eyebrow{font-size:12px;font-weight:600;letter-spacing:.8px;color:var(--ink-3)}
+.dim{color:var(--ink-3)}
+.small{font-size:12px}
+.card .quick{justify-content:flex-start;margin-top:2px}
+.quick button i{font-style:normal;font-size:11px;color:var(--ink-3);margin-left:6px;
+  font-variant-numeric:tabular-nums}
+/* 快捷食物：编辑入口 + 管理面板（2.1.15 去掉「手填名称+热量」那条——
+   用户不知道一份面多少 kcal，填一个数只是假精确）。热量由模型估一次存下来。 */
+.qeditrow{display:flex;justify-content:flex-end;margin:2px 0 0}
+.qedit{border:0;background:none;color:var(--ink-3);font-size:12px;
+  padding:8px 2px;min-height:40px;cursor:pointer}
+.qpanel{margin-top:4px;padding-top:10px;border-top:1px solid var(--line)}
+.qrow{display:flex;align-items:center;gap:10px;min-height:40px}
+.qrow .qn{flex:1 1 auto;min-width:0;font-size:14px;color:var(--ink);
+  overflow-wrap:anywhere}
+.qrow .qk{font-size:12px;color:var(--ink-3);white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.qrow .qx{border:0;background:none;color:var(--ink-3);font-size:16px;line-height:1;
+  width:40px;height:40px;display:inline-flex;align-items:center;
+  justify-content:center;cursor:pointer}
+.qadd{display:flex;gap:8px;margin-top:8px}
+.qadd input{flex:1 1 auto;min-width:0;height:44px;padding:0 12px;border-radius:10px;
+  border:1px solid var(--line);background:var(--surface-2);color:var(--ink);
+  font:inherit;font-size:14px}
+.quick button.on{background:var(--brand-soft);border-color:var(--line-brand);
+  color:var(--brand-ink)}
+/* 选中要多清楚？光靠描边不够——一颗 78 kcal 的鸡蛋和小米粥长得差不多。
+   前面加个勾，误触也一眼看得出「这是选中，不是已记」。 */
+.quick button.on::before{content:"✓";font-size:11px;margin-right:5px}
+.mbar{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin-top:8px;padding:7px 9px 7px 11px;border-radius:10px;
+  background:var(--surface-2);border:1px solid var(--line-brand)}
+.mbarB{display:flex;gap:6px;flex:none}
+.mfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
+.dhead{display:block;font-size:16px;font-weight:600;line-height:1.45;margin:2px 0 0}
+.sk{border-radius:10px;background:linear-gradient(90deg,#16202F 25%,#22304A 37%,#16202F 63%);
+  background-size:400% 100%;animation:sh 1.2s ease infinite}
+.foot{text-align:center;font-size:11px;color:var(--ink-3);line-height:1.7;margin-top:24px}
 """
 
 BODY = """
 <div class="wrap">
-  <div class="top">
-    <div>
-      <h1>AI 教练</h1>
-      <div class="sub" id="sub">正在读取状态…</div>
-    </div>
+  <header class="top">
+    <div class="kicker" id="kick">教练</div>
+    <h1 id="h1">今天</h1>
+    <div class="chips" id="chips"><span class="chip" id="sub">正在读取状态…</span></div>
     <div class="gear" id="gear" title="模型服务">⚙</div>
-  </div>
+  </header>
 
   <div class="tabs" id="tabs">__TABS__</div>
 
@@ -337,6 +430,8 @@ function errBox(j, retry) {
     rate:   ['请求太频繁', '等 30 秒再试。连续失败先确认账户额度。', 'retry'],
     net:    ['网络到不了', '检查手机网络；平台额度还需要电脑开机且隧道客户端在运行。', 'retry'],
     data:   ['数据读不到', '先在 App 里同步一次，或确认今天有数据。', 'gap'],
+    /* 算不出来 ≠ 没数据：这类是程序或本地库的问题，别让人去重新同步 */
+    bug:    ['出了个程序问题', '已经记进「我的 → 诊断日志」。点「重新生成」再试一次；还不行就把那条日志发我。', 'retry'],
     upstream: ['模型服务报错', '这多半是上游临时故障，稍后重试。', 'retry'],
     pay_off: ['在线支付未开通', '用兑换码充值，或联系管理员开通微信支付。', 'gap'],
     request: ['请求被拒绝', '换一个模型试试，或检查模型名是否写错。', 'retry']
@@ -372,141 +467,428 @@ function skeletons(n) {
 }
 
 /* ---------------- 今日 ---------------- */
+async function getJSON(url) {
+  try {
+    const r = await fetch(url, {cache: 'no-store'});
+    let j = null;
+    try { j = await r.json(); } catch (e) { j = null; }
+    return j || {ok: false, error: 'HTTP ' + r.status};
+  } catch (e) {
+    return {ok: false, error: String((e && e.message) || e)};
+  }
+}
+
+/* 页头跟着 tab 换。标题写「今天的事实」（今天的课 / 体重数值），不是功能名
+   ——这一版最要紧的一条：第一眼看到的是今天，不是「AI 教练」。 */
+function setHead(kick, h1, chips) {
+  const k = $('#kick'), h = $('#h1'), box = $('#chips');
+  if (k) k.textContent = kick || '教练';
+  if (h) h.textContent = h1 || '今天';
+  if (!box) return;
+  box.querySelectorAll('.chip').forEach(n => { if (n.id !== 'sub') n.remove(); });
+  (chips || []).forEach(t => {
+    if (t) box.appendChild(el('span', 'chip', esc(t)));
+  });
+  // 模型那颗胶囊：页头没有事实胶囊时才露出来（对话页），
+  // 今日/体重已经有恢复度、结论、变化量，再多一颗就把两行撑满了；
+  // 而且模型名在建议卡右上角本来就有。
+  const sub = $('#sub');
+  if (sub) {
+    const has = (chips || []).filter(Boolean).length > 0;
+    sub.style.display = has ? 'none' : '';
+    if (!has && sub.parentNode !== box) box.appendChild(sub);
+  }
+}
+
+async function loadStatus() {
+  if (STATE.today) return STATE.today;
+  const d = await getJSON('/api/v1/today');
+  STATE.today = (d && d.ok !== false) ? d : {};
+  return STATE.today;
+}
+
+async function loadHome() {
+  if (STATE.home) return STATE.home;
+  const d = await getJSON('/api/v1/ai');
+  STATE.home = (d && d.ok) ? d : {ok: false, enabled: false, quick: []};
+  return STATE.home;
+}
+
+/* ① 今天吃了什么：**全部本地**，不等模型。
+   快捷食物是「先选定、后记录」：点一下只是选中（可以连选几个），按「记下」才
+   落盘——手滑点错一颗不会凭空多出一顿饭。手填那行本来就要按按钮，不在此列。 */
+function buildMeal(home) {
+  const card = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '今天吃了什么'));
+  const meta = el('span', 'dim small', '还没记');
+  head.appendChild(meta);
+  card.appendChild(head);
+
+  let target = {};
+  let cur = home.meal || {};
+  const picked = new Map();
+
+  /* 快捷食物一行：点一下只是选中（可以连选几颗），按「记下」才落盘——
+     手滑点错一颗不会凭空多出一顿饭。 */
+  const quick = el('div', 'quick');
+  card.appendChild(quick);
+
+  /* 编辑入口：手填「名称 + 热量」那条去掉了——用户并不知道半碗面多少 kcal，
+     填个数字只是假精确。这里的做法是只写名字，热量由模型按常见份量估一次，
+     存进 data/quick_foods.json，之后每次都是一次点击，不再联网。 */
+  const editRow = el('div', 'qeditrow');
+  const editBtn = el('button', 'qedit', '编辑快捷食物');
+  editRow.appendChild(editBtn);
+  card.appendChild(editRow);
+
+  const panel = el('div', 'qpanel');
+  panel.style.display = 'none';
+  card.appendChild(panel);
+
+  const listBox = el('div');
+  panel.appendChild(listBox);
+  const addRow = el('div', 'qadd');
+  const iname = el('input');
+  iname.placeholder = '加一个常吃的，比如 半碗面'; iname.maxLength = 20;
+  const addBtn = el('button', 'btn primary sm', '加');
+  addRow.appendChild(iname); addRow.appendChild(addBtn);
+  panel.appendChild(addRow);
+  const ptip = el('div', 'note', '热量由模型按常见份量估，加进来就固定；之后一点即记。');
+  panel.appendChild(ptip);
+  const pacts = el('div', 'mfoot');
+  const resetBtn = el('button', 'btn sm', '恢复默认');
+  const doneBtn = el('button', 'btn sm', '完成');
+  pacts.appendChild(resetBtn); pacts.appendChild(doneBtn);
+  panel.appendChild(pacts);
+
+  /* 选中后才有确认条：看到「已选 2 项 · 445 kcal」再按「记下」，
+     中间多一道，就是防手滑。 */
+  const bar = el('div', 'mbar');
+  bar.style.display = 'none';
+  const sum = el('span', 'dim', '');
+  const btns = el('div', 'mbarB');
+  const cancel = el('button', 'btn sm', '取消');
+  const go = el('button', 'btn primary sm', '记下');
+  btns.appendChild(cancel); btns.appendChild(go);
+  bar.appendChild(sum); bar.appendChild(btns);
+  card.appendChild(bar);
+
+  const foot = el('div', 'mfoot');
+  const footTxt = el('span', 'dim small', '');
+  const shot = el('button', 'btn sm', '拍照 / 描述');
+  foot.appendChild(footTxt); foot.appendChild(shot);
+  card.appendChild(foot);
+
+  const note = el('div', 'note', '');
+  card.appendChild(note);
+
+  function syncBar() {
+    const n = picked.size;
+    bar.style.display = n ? '' : 'none';
+    if (!n) return;
+    let k = 0;
+    picked.forEach(it => { k += Number(it.kcal) || 0; });
+    sum.textContent = '已选 ' + n + ' 项 · ' + Math.round(k) + ' kcal';
+  }
+
+  /* 重画那一行按钮。只露前 10 个：再多就成了一堵墙，编辑面板里有全部。
+     新加的排在最前面，所以「加了却看不见」不会发生。 */
+  function drawChips() {
+    // 名单变了就清空选择：免得「选中的那颗刚被删掉」还留在待记录里
+    picked.clear();
+    quick.replaceChildren();
+    const all = home.quick || [];
+    if (!all.length) {
+      quick.appendChild(el('span', 'dim small', '还没有快捷食物。'));
+    }
+    all.slice(0, 10).forEach(q => {
+      const b = el('button', null, esc(q.name));
+      b.appendChild(el('i', null, String(q.kcal)));
+      b.onclick = () => {
+        if (picked.has(q.name)) {
+          picked.delete(q.name);
+          b.classList.remove('on');
+        } else {
+          picked.set(q.name, {name: q.name, kcal: Number(q.kcal) || 0,
+                              protein_g: q.protein_g || 0});
+          b.classList.add('on');
+        }
+        syncBar();
+      };
+      quick.appendChild(b);
+    });
+    syncBar();
+  }
+
+  function drawPanel() {
+    listBox.replaceChildren();
+    const all = home.quick || [];
+    if (!all.length) {
+      listBox.appendChild(el('div', 'note', '列表是空的。上面加一个，或者点「恢复默认」。'));
+      return;
+    }
+    all.forEach(q => {
+      const row = el('div', 'qrow');
+      row.appendChild(el('span', 'qn', esc(q.name)));
+      row.appendChild(el('span', 'qk', (Number(q.kcal) || 0) + ' kcal'));
+      const del = el('button', 'qx', '×');
+      del.setAttribute('aria-label', '删除 ' + q.name);
+      del.onclick = () => quickSend({action: 'remove', name: q.name});
+      row.appendChild(del);
+      listBox.appendChild(row);
+    });
+  }
+
+  function apply(items) {
+    home.quick = items || [];
+    drawChips();
+    drawPanel();
+  }
+
+  /* 增删都走这一个接口：action=add 时模型估热量（几秒），remove 是瞬时。
+     失败把人话放进 tip，不要把「HTTP 500」糊给用户。 */
+  function quickSend(body) {
+    return fetch('/api/v1/ai/quick', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body)
+    }).then(r => r.json()).then(j => {
+      if (!j.ok) { ptip.textContent = j.error || '没成功'; return false; }
+      apply(j.items || []);
+      return true;
+    }).catch(e => {
+      ptip.textContent = '没成功：' + ((e && e.message) || e);
+      return false;
+    });
+  }
+
+  editBtn.onclick = () => {
+    const open = panel.style.display !== 'none';
+    panel.style.display = open ? 'none' : '';
+    editBtn.textContent = open ? '编辑快捷食物' : '收起';
+    if (!open) { drawPanel(); ptip.textContent = '热量由模型按常见份量估，加进来就固定；之后一点即记。'; }
+  };
+  doneBtn.onclick = () => {
+    panel.style.display = 'none';
+    editBtn.textContent = '编辑快捷食物';
+  };
+  resetBtn.onclick = () => {
+    if (!confirm('恢复成内置的八样？你现在这份会被替换。')) return;
+    quickSend({action: 'reset'});
+  };
+
+  function addFlow() {
+    const name = (iname.value || '').trim();
+    if (!name || addBtn.disabled) return;
+    addBtn.disabled = true; addBtn.textContent = '估…';
+    ptip.textContent = '让模型估一下热量…';
+    quickSend({action: 'add', name: name}).then(ok => {
+      addBtn.disabled = false; addBtn.textContent = '加';
+      if (!ok) return;
+      iname.value = '';
+      const a = (home.quick || [])[0] || {};
+      ptip.textContent = '已加：' + (a.name || name) + ' ' + (a.kcal || '') + ' kcal'
+        + '（模型按常见份量估，可删掉重加）';
+    });
+  }
+  addBtn.onclick = addFlow;
+  iname.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addFlow(); } };
+
+  cancel.onclick = () => {
+    picked.clear();
+    quick.querySelectorAll('button').forEach(b => b.classList.remove('on'));
+    syncBar();
+  };
+  go.onclick = () => {
+    const items = Array.from(picked.values());
+    if (items.length) submit(items);
+  };
+
+  shot.onclick = () => {
+    if (window.GC && GC.action) GC.action('mealShot');
+    else note.textContent = '拍照记饮食要在 App 里用。';
+  };
+
+  function paint(meal) {
+    cur = meal || {};
+    const kcal = cur.kcal || 0;
+    const left = target.kcal ? Math.max(0, target.kcal - kcal) : null;
+    meta.textContent = (kcal ? kcal + ' kcal' : '还没记')
+      + (left != null ? ' · 还能吃 ' + left : '');
+    const its = cur.items || [];
+    footTxt.textContent = its.length
+      ? its.map(m => ((m.time ? m.time + ' ' : '') + (m.name || ''))).join('，')
+      : '点了快捷食物，或者拍照 / 描述让模型估。';
+  }
+
+  function submit(items) {
+    note.textContent = '记录中…';
+    go.disabled = true;
+    return fetch('/api/v1/ai/meal', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({items: items})
+    }).then(r => r.json()).then(j => {
+      go.disabled = false;
+      if (!j.ok) { note.textContent = j.error || '没记上'; return false; }
+      paint(j.meal || {});
+      picked.clear();
+      quick.querySelectorAll('button').forEach(b => b.classList.remove('on'));
+      syncBar();
+      note.textContent = '已记：' + items.map(x => x.name).join('、');
+      if (home) home.meal = j.meal || home.meal;
+      return true;
+    }).catch(e => {
+      go.disabled = false;
+      note.textContent = '没记上：' + ((e && e.message) || e);
+      return false;
+    });
+  }
+
+  drawChips();
+  paint(cur);
+
+  return {
+    card: card,
+    /* 营养目标在那份「今日」数据里，它要算 30 天指标；晚到就晚补，
+       不挡饮食这一块先出来。 */
+    setTarget: today => {
+      target = (today || {}).nutrition || {};
+      paint(cur);
+    }
+  };
+}
+
+/* ② 今日建议：慢的只有这一张卡。失败也只坏这一张，饮食和页头照样在。
+   建议本身缓存进 STATE.advice：切 tab 回来不再花钱重算一遍。 */
+function buildAdvice(home) {
+  const card = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '今日建议'));
+  const meta = el('span', 'dim small', '');
+  head.appendChild(meta);
+  card.appendChild(head);
+
+  const body = el('div');
+  card.appendChild(body);
+
+  function paint(j) {
+    body.replaceChildren();
+    meta.textContent = (j.cached ? '缓存 · ' : '') + (j.model || '')
+      + (j.elapsed ? ' · ' + j.elapsed + 's' : '');
+    body.appendChild(el('b', 'dhead', esc(j.headline || '今日建议')));
+    if (j.focus) body.appendChild(el('div', 'focus', esc(j.focus)));
+    if ((j.dos || []).length) {
+      const ul = el('ul', 'list');
+      ul.style.marginTop = '9px';
+      j.dos.forEach(t => {
+        const li = el('li');
+        li.appendChild(el('span', 'ic yes', '✓'));
+        li.appendChild(el('span', null, esc(t)));
+        ul.appendChild(li);
+      });
+      body.appendChild(ul);
+    }
+    if ((j.donts || []).length) {
+      const ul = el('ul', 'list');
+      ul.style.marginTop = '9px';
+      j.donts.forEach(t => {
+        const li = el('li');
+        li.appendChild(el('span', 'ic no', '×'));
+        li.appendChild(el('span', null, esc(t)));
+        ul.appendChild(li);
+      });
+      body.appendChild(ul);
+    }
+    if (j.watch) {
+      const w = el('div', 'c-warn');
+      w.appendChild(el('span', null, '⚠'));
+      w.appendChild(el('span', null, esc(j.watch)));
+      body.appendChild(w);
+    }
+    if (j.why) {
+      const d = el('details', 'det');
+      d.appendChild(el('summary', null, '为什么这么安排'));
+      d.appendChild(el('div', null, esc(j.why)));
+      body.appendChild(d);
+    }
+    const bar = el('div');
+    bar.style.marginTop = '10px';
+    const b = el('button', 'btn sm', '重新生成');
+    b.onclick = () => load(true);
+    bar.appendChild(b);
+    body.appendChild(bar);
+  }
+
+  async function load(force) {
+    if (!force && STATE.advice) { paint(STATE.advice); return; }
+    body.replaceChildren();
+    const s = el('div', 'sk', '');
+    s.style.height = '110px';
+    body.appendChild(s);
+    const j = await api('daily', {force: !!force});
+    if (!j.ok) {
+      body.replaceChildren();
+      meta.textContent = '';
+      body.appendChild(errBox(j, () => load(true)));
+      return;
+    }
+    STATE.advice = j;
+    paint(j);
+  }
+
+  if (home && home.enabled === false) {
+    body.appendChild(errBox({off: true, kind: 'off',
+      error: 'AI 教练已关闭。打开后每天给你一句结论和几条具体安排。'}, openSheet));
+  } else {
+    load(false);
+  }
+  return card;
+}
+
+/* ③ 训练解读：按需，一行入口，不占一张卡的位置。 */
+function buildReview(home) {
+  const card = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '训练解读'));
+  card.appendChild(head);
+  const res = el('div');
+  const row = el('div', 'mfoot');
+  row.appendChild(el('span', 'dim small', '想看看最近这次练得怎么样？'));
+  const b = el('button', 'btn sm', '分析最近一次训练');
+  b.disabled = !(home && home.enabled);
+  b.onclick = () => analyzeLast(b, res);
+  row.appendChild(b);
+  card.appendChild(row);
+  card.appendChild(res);
+  return card;
+}
+
 async function viewToday(force) {
   const v = $('#view');
-  if (cache.today && !force) { v.replaceChildren(cache.today); return; }
-  v.replaceChildren(el('div', 'card', ''));
-  v.firstChild.appendChild(skeletons(5));
+  const d = new Date();
+  const kick = '教练 · ' + (d.getMonth() + 1) + '-' + d.getDate();
+  setHead(kick, '今天', []);
 
-  const j = await api('daily', {force: !!force});
-  if (!j.ok) {
-    const box = el('div');
-    box.appendChild(errBox(j, () => viewToday(false)));
-    v.replaceChildren(box);
-    return;
-  }
-  const card = el('div', 'card');
-  card.appendChild(el('div', 'head', esc(j.headline || '今日建议')));
-  if (j.focus) card.appendChild(el('div', 'focus', esc(j.focus)));
-
-  if ((j.dos || []).length) {
-    card.appendChild(el('h3', null, '今天的安排'));
-    const ul = el('ul', 'list');
-    j.dos.forEach(t => {
-      const li = el('li');
-      li.appendChild(el('span', 'ic yes', '✓'));
-      li.appendChild(el('span', null, esc(t)));
-      ul.appendChild(li);
-    });
-    card.appendChild(ul);
-  }
-  if ((j.donts || []).length) {
-    const h = el('h3', null, '今天先别做'); h.style.marginTop = '16px';
-    card.appendChild(h);
-    const ul = el('ul', 'list');
-    j.donts.forEach(t => {
-      const li = el('li');
-      li.appendChild(el('span', 'ic no', '×'));
-      li.appendChild(el('span', null, esc(t)));
-      ul.appendChild(li);
-    });
-    card.appendChild(ul);
-  }
-  if (j.watch) {
-    const w = el('div', 'watch');
-    w.appendChild(el('span', null, '⚠'));
-    w.appendChild(el('span', null, esc(j.watch)));
-    w.style.marginTop = '16px';
-    card.appendChild(w);
-  }
-  if (j.why) {
-    const h = el('h3', null, '为什么'); h.style.marginTop = '16px';
-    card.appendChild(h);
-    card.appendChild(el('div', 'why', esc(j.why)));
-  }
-
-  const meta = el('div', 'meta');
-  meta.appendChild(el('span', null,
-    (j.cached ? '缓存 · ' : '') + esc(j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : '')));
-  const b = el('button', 'btn', '重新生成');
-  b.onclick = () => viewToday(true);
-  meta.appendChild(b);
-  card.appendChild(meta);
-
+  /* 饮食只依赖本地饮食记录（毫秒），先让它出来。页头那颗恢复度要算 30 天
+     指标，慢好几百毫秒——不能让它挡在「随手记一口」前面。 */
+  const home = await loadHome();
+  const meal = buildMeal(home);
   const frag = document.createDocumentFragment();
-  frag.appendChild(card);
-
-  // 最近一次训练：一句话解读，点开看详情
-  const last = el('div', 'card');
-  last.appendChild(el('h3', null, '上一次训练'));
-  last.appendChild(el('div', 'focus', '看看这次练得怎么样，下次有什么可以调整。'));
-  const ab = el('button', 'btn', '分析最近一次训练');
-  ab.style.marginTop = '12px';
-  ab.onclick = () => analyzeLast(ab, last);
-  last.appendChild(ab);
-  frag.appendChild(last);
-
-  // 拍照记饮食：识别结果由 App 原生弹框确认；保存后一图流/看板/教练上下文
-  // 读的都是同一份 meals.json，不需要在这里再传一遍。
-  const mealCard = el('div', 'card');
-  mealCard.appendChild(el('h3', null, '今天吃了什么'));
-  mealCard.appendChild(el('div', 'focus',
-    '拍张照，或直接写下吃了什么。补一句份量能让热量和营养估算更准。' +
-    '照片只用于这次识别。保存后可在每日看板和导出的长图里查看。'));
-  const mtxt = el('div', 'note', '正在读取今日记录…');
-  mtxt.style.marginTop = '10px';
-  mealCard.appendChild(mtxt);
-  const mbtn = el('button', 'btn primary', '记饮食（拍照 / 直接描述）');
-  mbtn.style.marginTop = '12px';
-  mbtn.onclick = () => {
-    if (window.GC && GC.action) GC.action('mealShot');
-    else alert('拍照记饮食需要在 App 里使用');
-  };
-  mealCard.appendChild(mbtn);
-  api('meal.today').then(m => {
-    if (!m || !m.ok) { mtxt.textContent = ''; return; }
-    mtxt.textContent = m.kcal
-      ? `今日已记 ${m.kcal} kcal · 蛋白 ${m.protein_g} g · ${m.count || 0} 项`
-      : '今天还没记录';
-  });
-  frag.appendChild(mealCard);
-
-  cache.today = frag;
+  frag.appendChild(meal.card);
+  frag.appendChild(buildAdvice(home));
+  frag.appendChild(buildReview(home));
   v.replaceChildren(frag);
+
+  loadStatus().then(today => {
+    meal.setTarget(today);
+    const items = (((today || {}).plan || {}).today || {}).items || [];
+    const course = items.map(x => x.name).filter(Boolean).join(' · ');
+    const rd = (today || {}).readiness || {};
+    setHead(kick, course || '今天',
+            [rd.score != null ? '恢复度 ' + rd.score : '', rd.verdict || '']);
+  });
 }
 
-async function analyzeLast(btn, host) {
-  btn.disabled = true; btn.textContent = '分析中…';
-  const j = await api('activity', {});     // 不带 id 时由后端取最近一条
-  btn.disabled = false; btn.textContent = '分析最近一次训练';
-  if (!j.ok) { host.replaceChildren(errBox(j, () => analyzeLast(btn, host))); return; }
-  const box = el('div');
-  box.appendChild(el('div', 'head', esc(j.title || '训练解读')));
-  box.appendChild(el('div', 'focus', esc(j.summary || '')));
-  const wrap2 = el('div');
-  if ((j.good || []).length || (j.improve || []).length) {
-    wrap2.style.marginTop = '12px';
-    const ul = el('ul', 'list');
-    (j.good || []).forEach(t => {
-      const li = el('li'); li.appendChild(el('span', 'ic yes', '✓'));
-      li.appendChild(el('span', null, esc(t))); ul.appendChild(li);
-    });
-    (j.improve || []).forEach(t => {
-      const li = el('li'); li.appendChild(el('span', 'ic no', '↑'));
-      li.appendChild(el('span', null, esc(t))); ul.appendChild(li);
-    });
-    box.appendChild(ul);
-  }
-  if (j.next) {
-    const w = el('div', 'watch');
-    w.appendChild(el('span', null, '→'));
-    w.appendChild(el('span', null, esc(j.next)));
-    w.style.marginTop = '12px';
-    w.style.background = 'var(--green-soft)'; w.style.color = '#0C6349';
-    box.appendChild(w);
-  }
-  host.replaceChildren(box);
-}
 
 /* ---------------- 体重 ---------------- */
 function spark(points, key) {
@@ -533,62 +915,100 @@ function spark(points, key) {
   return svg;
 }
 
+/* ---------------- 体重 ---------------- */
+function weightHeadParts(j) {
+  const pts = j.points || [];
+  const last = pts.length ? pts[pts.length - 1] : null;
+  const dl = Number(j.delta_total || 0);
+  const dw = Number(j.delta_per_week || 0);
+  const big = (last && last.weight != null) ? (Number(last.weight)).toFixed(1) + ' kg' : '—';
+  return ['体重 · 最近 ' + (j.days || 60) + ' 天', big, [
+    (dl > 0 ? '+' : '') + dl.toFixed(1) + ' kg',
+    (dw > 0 ? '+' : '') + dw.toFixed(2) + ' kg/周',
+    (j.stale_days ? '已 ' + j.stale_days + ' 天没称' : '')
+  ]];
+}
+
 async function viewWeight(force) {
   const v = $('#view');
-  if (cache.weight && !force) { v.replaceChildren(cache.weight); return; }
+  if (cache.weight && !force) {
+    if (cache.weightHead) setHead(cache.weightHead[0], cache.weightHead[1], cache.weightHead[2]);
+    v.replaceChildren(cache.weight);
+    return;
+  }
   v.replaceChildren(el('div', 'card', ''));
   v.firstChild.appendChild(skeletons(4));
 
   const j = await api('weight', {days: 60, force: !!force});
   if (!j.ok) {
+    setHead('体重 · 最近 60 天', '—', []);
     const box = el('div');
     box.appendChild(errBox(j, () => viewWeight(false)));
     v.replaceChildren(box);
     return;
   }
+  const hp = weightHeadParts(j);
+  setHead(hp[0], hp[1], hp[2]);
+  cache.weightHead = hp;
+
+  const pts = j.points || [];
+  const last = pts.length ? pts[pts.length - 1] : null;
   const frag = document.createDocumentFragment();
 
+  /* ① 曲线先出来：这一页最常被打开的理由是「我今天多少斤」，不是解读。 */
   const c1 = el('div', 'card');
-  c1.appendChild(el('h3', null, '最近 ' + j.days + ' 天'));
-  c1.appendChild(el('div', 'head', esc(j.summary || '体重趋势')));
-  const chips = el('div', 'chips');
-  const dl = Number(j.delta_total || 0);
-  chips.appendChild(el('span', 'chip' + (dl > 0 ? ' amber' : ''), (dl > 0 ? '+' : '') + dl.toFixed(1) + ' kg'));
-  chips.appendChild(el('span', 'chip gray', (Number(j.delta_per_week) > 0 ? '+' : '') +
-    Number(j.delta_per_week).toFixed(2) + ' kg/周'));
-  c1.appendChild(chips);
-  c1.appendChild(spark(j.points, 'weight'));
-  if (j.rate_verdict) c1.appendChild(el('div', 'why', esc(j.rate_verdict)));
+  c1.appendChild(spark(pts, 'weight'));
+  if (pts.length) {
+    const foot = el('div', 'mfoot');
+    foot.appendChild(el('span', 'dim small',
+      (pts[0].date || '—') + ' → ' + (last.date || '—')));
+    foot.appendChild(el('span', 'dim small', pts.length + ' 次称重'));
+    c1.appendChild(foot);
+  }
   frag.appendChild(c1);
 
-  if ((j.actions || []).length || (j.cautions || []).length) {
-    const c2 = el('div', 'card');
-    if ((j.actions || []).length) {
-      c2.appendChild(el('h3', null, '接下来两周'));
-      const ul = el('ul', 'list');
-      j.actions.forEach(t => {
-        const li = el('li'); li.appendChild(el('span', 'ic yes', '✓'));
-        li.appendChild(el('span', null, esc(t))); ul.appendChild(li);
-      });
-      c2.appendChild(ul);
-    }
-    if ((j.cautions || []).length) {
-      const h = el('h3', null, '注意'); h.style.marginTop = '16px';
-      c2.appendChild(h);
-      const ul = el('ul', 'list');
-      j.cautions.forEach(t => {
-        const li = el('li'); li.appendChild(el('span', 'ic warn', '!'));
-        li.appendChild(el('span', null, esc(t))); ul.appendChild(li);
-      });
-      c2.appendChild(ul);
-    }
-    frag.appendChild(c2);
+  /* ② 解读：慢的那一张，自己转圈，不挡曲线。 */
+  const c2 = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '解读'));
+  const meta = el('span', 'dim small',
+    (j.cached ? '缓存 · ' : '') + (j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : ''));
+  head.appendChild(meta);
+  c2.appendChild(head);
+  c2.appendChild(el('b', 'dhead', esc(j.summary || '体重趋势')));
+  const mkList = (arr, cls, mark) => {
+    if (!(arr || []).length) return;
+    const ul = el('ul', 'list');
+    ul.style.marginTop = '9px';
+    arr.forEach(t => {
+      const li = el('li');
+      li.appendChild(el('span', 'ic ' + cls, mark));
+      li.appendChild(el('span', null, esc(t)));
+      ul.appendChild(li);
+    });
+    c2.appendChild(ul);
+  };
+  mkList(j.actions, 'yes', '✓');
+  mkList(j.cautions, 'warn', '!');
+  if (j.rate_verdict) {
+    const d = el('details', 'det');
+    d.appendChild(el('summary', null, '这个速度合适吗'));
+    d.appendChild(el('div', null, esc(j.rate_verdict)));
+    c2.appendChild(d);
   }
+  const bar = el('div');
+  bar.style.marginTop = '10px';
+  const rb = el('button', 'btn sm', '重新分析');
+  rb.onclick = () => viewWeight(true);
+  bar.appendChild(rb);
+  c2.appendChild(bar);
+  frag.appendChild(c2);
 
+  /* ③ 吃法：目标四格 + 一句话。 */
   if (j.nutrition || (j.target && j.target.target_kcal)) {
     const c3 = el('div', 'card');
-    c3.appendChild(el('h3', null, '吃法'));
-    if (j.nutrition) c3.appendChild(el('div', 'why', esc(j.nutrition)));
+    c3.appendChild(el('div', 'c-lvl3', '吃法'));
+    if (j.nutrition) c3.appendChild(el('div', 'c-why', esc(j.nutrition)));
     const t = j.target || {};
     if (t.target_kcal) {
       const kv = el('div', 'kv');
@@ -599,23 +1019,15 @@ async function viewWeight(force) {
         d.appendChild(el('div', 'k', k + ' · ' + u));
         kv.appendChild(d);
       });
-      kv.style.marginTop = '12px';
       c3.appendChild(kv);
     }
     frag.appendChild(c3);
   }
 
-  const meta = el('div', 'meta');
-  meta.appendChild(el('span', null,
-    (j.cached ? '缓存 · ' : '') + esc(j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : '')));
-  const b = el('button', 'btn', '重新分析');
-  b.onclick = () => viewWeight(true);
-  meta.appendChild(b);
-  frag.appendChild(meta);
-
   cache.weight = frag;
   v.replaceChildren(frag);
 }
+
 
 /* ---------------- 对话 ---------------- */
 const QUICK = ['今天的心率区间怎么控制？', '这周跑量是不是加太快了？', '比赛前两周该怎么减量？'];
@@ -647,6 +1059,7 @@ function chatToBottom() {
 }
 
 async function viewChat() {
+  setHead('教练 · 对话', '问教练', []);
   STATE.chatLoaded = 0;          // 每次进页面都从最新一批重新拉，避免越翻越乱
   await loadChatHistory(false);
   renderChat();

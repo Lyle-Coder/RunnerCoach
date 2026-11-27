@@ -156,7 +156,8 @@ object Notify {
      *
      * 固定用同一个通知 id：一次跑步只该有一条，反复唤醒不能变成刷屏。
      */
-    fun emitRun(ctx: Context, km: Double, minutes: Long) {
+    fun emitRun(ctx: Context, km: Double, minutes: Long,
+                paceSec: Int = 0, date: String = "") {
         if (!allowed(ctx)) {
             Log.i(TAG, "没有通知权限，丢掉一条跑完提醒")
             return
@@ -169,10 +170,19 @@ object Notify {
                 if (isNotEmpty()) append(" · ")
                 append(minutes).append(" 分钟")
             }
+            // 配速是跑者第一眼想看的数：固定 Locale.US，免得某些区域把 ' 换成别的
+            if (paceSec > 0) {
+                if (isNotEmpty()) append(" · ")
+                append(String.format(java.util.Locale.US, "%d'%02d\"",
+                    paceSec / 60, paceSec % 60))
+            }
             if (isEmpty()) append("点开查看")
         }
+        // 点进去直接是那一天看板：那里有这次活动的逐条明细，
+        // 比落在今日页再找一遍强。
         val it = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (date.isNotBlank()) putExtra("rc_view", date)
         }
         val pi = PendingIntent.getActivity(
             ctx, 9001, it,
@@ -181,7 +191,8 @@ object Notify {
             .setSmallIcon(R.drawable.ic_tab_today)
             .setContentTitle(head)
             .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text + " · 正在同步"))
+            .setStyle(Notification.BigTextStyle()
+                .bigText(if (date.isNotBlank()) text + " · 点开看这次的数据" else text))
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
@@ -199,6 +210,51 @@ object Notify {
                 setShowBadge(false)
             }
         )
+    }
+
+    /**
+     * 「我的」页那条「发一条测试通知」。
+     *
+     * 为什么需要它：跑完提醒要等后台真的跑一轮（15 分钟周期）才可能弹，
+     * 用户没法验证「到底是没跑完、还是通知被系统关了」。点一下就能把
+     * 「通知权限 + 渠道 + 弹得出来」这三件事一次验完。
+     *
+     * 返回是否真的发出去了（false = 权限被关，调用方要给出下一步指引）。
+     */
+    fun test(ctx: Context): Boolean {
+        if (!allowed(ctx)) return false
+        ensureRunChannel(ctx)
+        val it = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            ctx, 9002, it,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(ctx, CH_RUN)
+            .setSmallIcon(R.drawable.ic_tab_today)
+            .setContentTitle("提醒是通的")
+            .setContentText("这条能弹出来，跑完就会这样提醒你")
+            .setStyle(Notification.BigTextStyle().bigText(
+                "这条能弹出来，跑完就会这样提醒你。\n" +
+                "只有「后台那一轮拉到了新活动」才会弹，所以最快 15 分钟一次。"))
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return false
+        nm.notify(9002, n)
+        return true
+    }
+
+    /** 通知每一条现在能不能弹（权限 + 渠道），给「我的」页显示状态用。 */
+    fun statusText(ctx: Context): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            val ch = nm?.getNotificationChannel(CH_RUN)
+            if (ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE) {
+                return "被关掉了：设置 → 通知 → RunnerCoach → 跑完提醒"
+            }
+        }
+        return if (allowed(ctx)) "已开启" else "没有通知权限：设置 → 通知 → RunnerCoach"
     }
 
 }

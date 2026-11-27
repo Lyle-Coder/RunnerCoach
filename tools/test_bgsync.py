@@ -52,12 +52,13 @@ class ManifestTest(unittest.TestCase):
 
 
 class KotlinTest(unittest.TestCase):
-    def test_period_is_half_hour(self):
-        # 原先是 6 小时。改成 30 分钟是为了「跑完不久收到一条」：佳明不给 Push，
-        # 只能自己按周期去问。改这个值要连 BgSync 的类注释一起改，
-        # 并且想清楚耗电——每轮真正打网络的闸门在 bg.py 的 BG_SYNC_GAP。
-        self.assertRegex(BGSYNC_KT, r"PERIOD_MS\s*=\s*30\s*\*\s*60\s*\*\s*1000L",
-                         "周期不是 30 分钟，改这里要连文档一起改")
+    def test_period_is_quarter_hour(self):
+        # 原先是 6 小时 → 30 分钟 → 现在 15 分钟（JobScheduler 的最小周期，
+        # 再短就只能常驻前台服务，耗电且会被国产 ROM 杀）。佳明不给 Push，
+        # 周期是「跑完多久收到」的物理下限；每轮真正打网络的闸门在
+        # bg.py 的 BG_SYNC_GAP（10 分钟），所以 15 分钟不会翻倍费流量。
+        self.assertRegex(BGSYNC_KT, r"PERIOD_MS\s*=\s*15\s*\*\s*60\s*\*\s*1000L",
+                         "周期不是 15 分钟，改这里要连 BgSync 的类注释一起改")
 
     def test_schedule_is_idempotent(self):
         self.assertIn("getPendingJob(JOB_PERIODIC)", BGSYNC_KT,
@@ -86,8 +87,25 @@ class PythonTest(unittest.TestCase):
     def test_api_whitelisted(self):
         from garmin_cn import appapi as A
 
-        for name in ("bg_catch_up", "bg_status"):
+        for name in ("bg_catch_up", "bg_status", "note_notify", "notify_state"):
             self.assertIn(name, A._API, f"{name} 没进 _API 白名单，App 调会报「没有这个接口」")
+
+    def test_run_notify_plumbing(self):
+        """跑完提醒：Kotlin 发得出去，Python 说得清状态。
+
+        线上踩过的坑：通知代码一直有，但「我的」页看不到通知开没开、也看不到
+        后台任务跑没跑，用户只能说「没有推送」，我们只能说「代码是通的」。
+        """
+        self.assertIn("fun emitRun(", NOTIFY_KT, "跑完提醒的入口没了")
+        self.assertIn("fun test(", NOTIFY_KT, "缺「发一条测试通知」的实现")
+        self.assertIn("fun statusText(", NOTIFY_KT, "缺通知状态文案")
+        self.assertIn('"notifyTest" ->', MAIN_KT, "我的页的测试按钮没人处理（data-act 没接）")
+        self.assertIn("note_notify", MAIN_KT, "Kotlin 没把通知权限回写给 Python")
+        self.assertIn("run_new", SYNCJOB_KT, "后台拉到新活动没交给通知")
+        self.assertIn("notify_state", (ROOT / "garmin_cn" / "ui.py").read_text(
+            encoding="utf-8"), "我的页没显示通知状态/测试入口")
+        self.assertIn('action="notifyTest"', (ROOT / "garmin_cn" / "ui.py").read_text(
+            encoding="utf-8"), "我的页没有「跑完提醒」卡片")
 
     def test_throttle(self):
         self.assertRegex(BG_PY, r"MIN_GAP\s*=\s*20\s*\*\s*60",

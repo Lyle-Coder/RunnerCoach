@@ -53,7 +53,7 @@ def today(date: str | None = None) -> dict:
     try:
         day = _last_day(store, want or today_s)
         try:
-            plan = A.plan(False) or {}
+            plan = A.plan(False, fetch_missing=False) or {}
         except Exception:      # noqa: BLE001 - 计划坏了不该让整页空着
             plan = {}
         dto = T.build(store, day, today=today_s if not want else day, plan=plan)
@@ -253,6 +253,37 @@ def ai_meal_add(payload: dict) -> dict:
     from . import appapi as A
 
     body = payload or {}
+
+    # 批量：界面是「先选定几颗，再按记下」，一次请求落盘，别拆成 N 次写。
+    # 单条解析规则和下面完全一致，跳过不合法的条目而不是整批失败——点错
+    # 一颗不该把其它几颗一起废掉。
+    items = body.get("items")
+    if isinstance(items, list) and items:
+        clean = []
+        for it in items[:20]:
+            if not isinstance(it, dict):
+                continue
+            nm = str(it.get("name") or "").strip()[:30]
+            try:
+                kc = float(it.get("kcal") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not nm or not 0 < kc <= 3000:
+                continue
+            pr = it.get("protein_g")
+            try:
+                pr = float(pr) if pr not in (None, "") else 0
+            except (TypeError, ValueError):
+                pr = 0
+            clean.append({"name": nm, "kcal": kc, "protein_g": pr})
+        if not clean:
+            return {"ok": False, "error": "选中的食物没有可记录的热量"}
+        date = str(body.get("date") or "")
+        out = A.meal_add(clean, date)
+        if not out.get("ok"):
+            return out
+        return {"ok": True, "count": len(clean), "meal": A.meal_today(date)}
+
     name = str(body.get("name") or "").strip()[:30]
     if not name:
         return {"ok": False, "error": "先写吃了什么"}
@@ -272,6 +303,61 @@ def ai_meal_add(payload: dict) -> dict:
     if not out.get("ok"):
         return out
     return {"ok": True, "meal": A.meal_today(str(body.get("date") or ""))}
+
+
+def ai_quick_edit(payload: dict) -> dict:
+    """快捷食物的增 / 删 / 恢复默认。**只写名字，热量由模型估。**
+
+    为什么把「手填名称 + 热量」那条去掉：用户并不知道 230 kcal 还是 260，
+    自己填等于逼他先查一遍食物库；而模型按常见份量估一次、存下来，
+    之后每次都是一次点击。估错了删掉重加即可，不必给一个「改热量」的输入框。
+    """
+    from . import nutrition as N
+
+    body = payload or {}
+    act = str(body.get("action") or "add").strip().lower()
+    items = N.quick_foods()
+
+    if act == "add":
+        name = str(body.get("name") or "").strip()[:20]
+        if not name:
+            return {"ok": False, "error": "先写食物名字"}
+        if any(x["name"] == name for x in items):
+            return {"ok": False, "error": "这个已经在了"}
+        if len(items) >= N.QUICK_MAX:
+            return {"ok": False, "error": f"最多 {N.QUICK_MAX} 个，先删掉几个"}
+        try:
+            est = N.quick_estimate(name)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        except Exception as e:      # noqa: BLE001 - 模型没配 / 超时都走这里
+            return {"ok": False,
+                    "error": f"估不出来：{type(e).__name__}: {e}"[:160]}
+        # 新加的放最前面：快捷区只显示前几个，放后面等于加了却看不见
+        items.insert(0, {"name": est["name"], "kcal": est["kcal"],
+                         "protein_g": est.get("protein_g") or 0})
+        out = N.quick_save(items)
+        return {"ok": True, "items": out["items"], "added": est}
+
+    if act == "remove":
+        name = str(body.get("name") or "").strip()
+        if not name:
+            return {"ok": False, "error": "没说要删哪个"}
+        left = [x for x in items if x["name"] != name]
+        if len(left) == len(items):
+            return {"ok": False, "error": "列表里没有这个"}
+        out = N.quick_save(left)
+        return {"ok": True, "items": out["items"]}
+
+    if act == "reset":
+        # 恢复默认 = 删掉用户那份文件，读的时候自动回落到内置八样
+        try:
+            N.QUICK_FILE.unlink()
+        except OSError:
+            pass
+        return {"ok": True, "items": N.quick_foods()}
+
+    return {"ok": False, "error": f"不支持的操作：{act}"}
 
 
 def ai_weight_local(days: int = 60) -> dict:
@@ -483,7 +569,7 @@ def group_list() -> dict:
     if not AC.token():
         return {"ok": False, "native": True, "need_login": True,
                 "error": "小组要云端数据，先在「我的 → 账号」登录",
-                "hint": "/next/account"}
+                "hint": "/app/me"}
     try:
         res = G.groups()
     except Exception as e:      # noqa: BLE001 - 断网/超时都当「拿不到」
@@ -503,7 +589,7 @@ def group_board(gid: int, rng: str = "week") -> dict:
     if not AC.token():
         return {"ok": False, "native": True, "need_login": True,
                 "error": "小组要云端数据，先在「我的 → 账号」登录",
-                "hint": "/next/account"}
+                "hint": "/app/me"}
     rng = rng if rng in ("week", "month") else "week"
     try:
         res = G.board(int(gid), rng)
@@ -1669,7 +1755,7 @@ def plan_check(date: str, items=None, rest: bool = False, note: str = "") -> dic
 def _plan() -> dict:
     A, _, _ = _deps()
     try:
-        return A.plan(False) or {}
+        return A.plan(False, fetch_missing=False) or {}
     except Exception:      # noqa: BLE001 - 计划坏了不该让同步整体失败
         return {}
 

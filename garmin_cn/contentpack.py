@@ -31,7 +31,12 @@ HOME = (Path(_HOME_ENV).expanduser() if _HOME_ENV
         else Path(__file__).resolve().parent.parent)
 
 # 下载缓存目录。放 GARMIN_HOME 下面（可写），别写进包目录（只读）。
-DIR = HOME / "content"
+# 云端是例外：素材跟着服务端发布，落在 `assets/`（`server/app.py` 的
+# `CONTENT_DIR`，也就是 `RC_CONTENT_DIR`）。不认这个变量的话，网页版
+# 永远找不到插画和衬线字体——`exists()` 为假，页面干脆不渲染那张图，
+# 看上去就是「手机有图、网页没有」。
+_DIR_ENV = os.environ.get("RC_CONTENT_DIR", "").strip()
+DIR = (Path(_DIR_ENV).expanduser() if _DIR_ENV else HOME / "content")
 # 随包自带的（现在只剩证书之类的非素材文件；留着是为了兼容旧包）
 BUNDLED = Path(__file__).resolve().parent / "content"
 
@@ -124,7 +129,7 @@ def local(name: str) -> Path | None:
     那时它指向下载目录、里面没有素材。所以最后一步用 _pkg_file 顺
     `__path__` 去真包里找——找得到就说明它其实一直随 APK 在。
     """
-    for d in (DIR, BUNDLED):
+    for d in (DIR, HOME / "assets", BUNDLED):
         p = d / name
         if p.is_file() and p.stat().st_size > 0:
             return p

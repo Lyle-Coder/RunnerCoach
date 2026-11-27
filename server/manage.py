@@ -153,28 +153,6 @@ def _back(gid: int, tab: str, msg: str) -> tuple:
 
 
 # ---------------------------------------------------------------- 页面
-def login_page(msg: str = "", account: str = "", sent: bool = False) -> bytes:
-    if sent:
-        body = ('<div class=card><h2 style="margin-top:0">输入验证码</h2>'
-                '<form method=post action="/manage/login">'
-                f'<input type=hidden name=account value="{_e(account)}">'
-                '<p class=sub>验证码已发到 ' + _e(account) + '，10 分钟内有效。</p>'
-                '<input name=code inputmode=numeric autocomplete=one-time-code '
-                'placeholder="6 位验证码" maxlength=8 style="margin-bottom:12px">'
-                '<button>登录</button>'
-                '<a href="/manage" style="margin-left:12px">换个账号</a>'
-                '</form></div>')
-        return _page("登录", body, msg=msg)
-    body = ('<div class=card><h2 style="margin-top:0">用 App 里的账号登录</h2>'
-            '<form method=post action="/manage/send">'
-            '<input name=account placeholder="手机号或邮箱" autocomplete=username '
-            'style="margin-bottom:12px">'
-            '<button>发送验证码</button></form>'
-            '<p class=sub style="margin-bottom:0">账号与 App 里登录的同一个，'
-            '不需要另外注册。</p></div>')
-    return _page("登录", body, msg=msg)
-
-
 def groups_page(me) -> bytes:
     import groups as G
 
@@ -485,33 +463,14 @@ def handle_post(path: str, form: dict, cookie: str | None) -> tuple:
     me = me_of(cookie)
     if path == "/manage" or path == "/manage/":
         return (303, b"", "text/plain", {"Location": "/manage"})
-    if path == "/manage/send":
-        account = s("account").strip()
-        import app as A
-
-        try:
-            r = A.api_sms_send({"account": account}, "web")
-        except Exception as e:      # noqa: BLE001 - Gate 也走这里
-            return (200, login_page(str(getattr(e, "message", e))), "text/html; charset=utf-8", {})
-        masked = account
-        return (200, login_page(account=masked, sent=True), "text/html; charset=utf-8", {})
-    if path == "/manage/login":
-        import app as A
-
-        account = s("account").strip()
-        code = s("code").strip()
-        try:
-            r = A.api_auth({"account": account, "code": code,
-                            "device_name": "RunnerCoach 网页后台"}, "web")
-        except Exception as e:      # noqa: BLE001
-            return (200, login_page(str(getattr(e, "message", e)), account, True),
-                    "text/html; charset=utf-8", {})
-        return (303, b"", "text/plain",
-                {"Location": "/manage", "Set-Cookie": _cookie_header(str(r["token"]))})
+    if path in ("/manage/send", "/manage/login"):
+        # 老地址不致 404；未登录看到的就是 /app/login，没人会点到这两个。
+        return (303, b"", "text/plain", {"Location": "/app/login?next=/manage"})
     if path == "/manage/logout":
         return (303, b"", "text/plain",
-                {"Location": "/manage",
-                 "Set-Cookie": f"{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"})
+                {"Location": "/app/login",
+                 "Set-Cookie": f"{COOKIE}=; Path=/; HttpOnly; SameSite=Lax; "
+                               "Max-Age=0"})
     if path == "/manage/act":
         if me is None:
             return (303, b"", "text/plain", {"Location": "/manage"})
@@ -561,11 +520,15 @@ def handle_get(path: str, query: dict, cookie: str | None) -> tuple:
     me = me_of(cookie)
     if path in ("/manage", "/manage/"):
         if me is None:
-            return (200, login_page(), "text/html; charset=utf-8", {})
+            # 登录页只有一份（`/app/login`）：三处各写一套的后果是文案互相
+            # 打脸、发码还把 "web" 当 IP 传（全站共用一个配额）。
+            q = urllib.parse.urlencode({"next": "/manage"})
+            return (303, b"", "text/plain", {"Location": f"/app/login?{q}"})
         return (200, groups_page(me), "text/html; charset=utf-8", {})
     if path.startswith("/manage/export/"):
         if me is None:
-            return (303, b"", "text/plain", {"Location": "/manage"})
+            q = urllib.parse.urlencode({"next": path})
+            return (303, b"", "text/plain", {"Location": f"/app/login?{q}"})
         raw = path[len("/manage/export/"):]
         try:
             gid = int(raw.split(".")[0])
@@ -574,7 +537,8 @@ def handle_get(path: str, query: dict, cookie: str | None) -> tuple:
         return export_csv(me, gid)
     if path.startswith("/manage/g/"):
         if me is None:
-            return (303, b"", "text/plain", {"Location": "/manage"})
+            q = urllib.parse.urlencode({"next": path})
+            return (303, b"", "text/plain", {"Location": f"/app/login?{q}"})
         try:
             gid = int(path[len("/manage/g/"):].split("/")[0])
         except ValueError:

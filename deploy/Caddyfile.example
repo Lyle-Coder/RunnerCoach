@@ -8,11 +8,19 @@
 #
 # 源站 8443 是自签证书，反代时必须跳过校验；APK 走 8088 明文只读端口。
 
-runnercoach.cn {
+# 裸域与 www 都服务同一份内容：备案核查两个地址都会打开，
+# 而 www 先解析生效时若做 301 到裸域，反而会打不开。
+runnercoach.cn, www.runnercoach.cn {
 	encode gzip
 
 	# 后台/接口：登录、同步、组、管理页都走 8443
-	@api path /v1/* /manage /manage/* /w /w/* /health /app /app/*
+	#
+	# `/api/*` 和 `/s/*` 一个都不能少，它们不在 `/app` 前缀下面：
+	#   /api/v1/share  活动图的「分享链接」把 PNG POST 上来（网页版唯一的上传口）
+	#   /s/<token>     分享页本身，以及 /s/<token>/card.png
+	# 漏掉它们不会 404，而是被最后那条 handle 兜成静态落地页并返回 200——
+	# 前端 fetch 拿到一段 HTML，JSON 解析炸掉，页面就显示「上传失败，检查网络」。
+	@api path /v1/* /api /api/* /s /s/* /manage /manage/* /w /w/* /health /app /app/*
 	handle @api {
 		reverse_proxy https://127.0.0.1:8443 {
 			transport http {

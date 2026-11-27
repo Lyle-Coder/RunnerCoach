@@ -71,6 +71,17 @@ PORTAL_HEADERS = {
     "Origin": SSO,
     "Referer": PORTAL_SIGNIN_URL,
 }
+# 「有 SSO 会话」和「有可鉴权的票」是两件事：
+#   - 票（JWT_WEB / SESSIONID）能直接调数据接口；
+#   - SSO 会话（PORTAL 的 `SESSION`、CAS 的 `CASTGC`）不能调数据，但能换一张新票。
+# 浏览器托管登录拿到的是**大写 `SESSION`**（域 sso.garmin.cn、path /portal），
+# 以前的守卫只认 JWT_WEB/SESSIONID/session，于是把「手里有 SSO 会话」误判成
+# 「什么都没有」，续期直接放弃 —— 用户看到的就是「JWT 一到点就弹登录」。
+_SSO_SESSION = {"JWT_WEB", "SESSIONID", "SESSION", "session", "CASTGC"}
+# 判断「这次有没有换到新会话」只看这几枚：CASTGC 每次登录都会变，算进来会把
+# 「没换票」误判成「换了」。
+_SIG_NAMES = {"JWT_WEB", "SESSIONID", "SESSION", "session"}
+
 PORTAL_PAGE_HEADERS = {
     "User-Agent": PORTAL_UA,
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -357,6 +368,11 @@ class GarminCNAuth:
             )
         return {"csrf": csrf, "profile": profile, "fresh": self.fresh_exchange}
 
+    def has_sso_session(self) -> bool:
+        """手里有没有能换票的 SSO 会话（比「有票」宽一档）。"""
+        jar = getattr(getattr(self, "net", None), "jar", None) or ()
+        return bool({c.name for c in jar} & _SSO_SESSION)
+
     def _has_session_cookie(self) -> bool:
         names = {c.name for c in self.net.jar}
         return bool(names & {"JWT_WEB", "SESSIONID", "session"})
@@ -367,8 +383,9 @@ class GarminCNAuth:
         只看 JWT_WEB / SESSIONID / session 这几枚，别把 CASTGC 之类
         每次登录都会变的 Cookie 算进来——否则「没换会话」会被误判成「换了」。
         """
-        names = {"JWT_WEB", "SESSIONID", "session"}
-        return tuple(sorted((c.name, c.value) for c in self.net.jar if c.name in names))
+        jar = getattr(getattr(self, "net", None), "jar", None) or ()
+        return tuple(sorted((c.name, c.value) for c in jar
+                            if c.name in _SIG_NAMES))
 
     def _extract_csrf(self, html: str) -> str | None:
         return extract_csrf(html)
@@ -480,6 +497,19 @@ class GarminCNAuth:
         return {"cookies": count, "csrf": csrf, "profile": profile}
 
     # ---------------- 复用 ----------------
+    def _renew_log(self, why: str) -> None:
+        """续期失败的原因写进诊断日志。
+
+        这条日志是「一天被弹五次登录」唯一能远程对账的东西：CAS 是回登录页
+        还是 401、是网络还是真的被拒，只有现场知道。写失败一律吞掉。
+        """
+        try:
+            from . import diag
+
+            diag.log_exc("auth.renew", why)
+        except Exception:      # noqa: BLE001
+            pass
+
     def renew(self) -> bool:
         """不碰密码，看看能不能把过期的票续回来。
 
@@ -495,13 +525,14 @@ class GarminCNAuth:
         只在**已有会话 Cookie** 时尝试：没有任何 Cookie 时去访问登录页，只会
         拿到一个未登录的登录页，白白多一次请求。
         """
-        if not (self.net.get_cookie("JWT_WEB") or self.net.get_cookie("SESSIONID")
-                or self.net.get_cookie("CASTGC") or self.net.get_cookie("session")):
+        if not self.has_sso_session():
+            self._renew_log("没有任何会话 Cookie，只能重新登录")
             return False
         before = self._session_sig()
         try:
             self.net.request("GET", PORTAL_SIGNIN_URL, headers=PORTAL_PAGE_HEADERS)
-        except Exception:      # noqa: BLE001 - 网络问题不该被当成「需要重登」
+        except Exception as e:      # noqa: BLE001 - 网络问题不该被当成「需要重登」
+            self._renew_log(f"访问门户失败：{type(e).__name__}: {e}")
             return False
         changed = self._session_sig() != before
         state, _ = self.verify_state()
@@ -509,13 +540,24 @@ class GarminCNAuth:
         # 「服务端明说 401」时一律不写盘——那张死票盖下去，下一次连原始 Cookie
         # 都没了，只能重新登录，比不续还糟。
         if state == "expired":
+            self._renew_log(f"票据没换到且接口明确拒绝：{self.last_verify or '401'}")
             return False
         if state == "unknown" and not changed:
+            self._renew_log(
+                f"门户没下发新票：{self.last_verify or 'unknown'}（可能要求人机验证）")
             return False
         csrf = self._csrf_from_cookies() or self.refresh_csrf()
         if csrf:
             self.net.set_cookie("connect-csrf-token", csrf)
         self.net.save_session()
+        # 成功也留一条：只看失败日志分不清「每次都续不上」和「续上了但两小时
+        # 后又到期」——这两种要改的地方完全不同。
+        try:
+            from . import diag
+
+            diag.log_exc("auth.renew", "ok：已换到新票")
+        except Exception:      # noqa: BLE001
+            pass
         return True
 
     def ensure_session(self) -> bool:

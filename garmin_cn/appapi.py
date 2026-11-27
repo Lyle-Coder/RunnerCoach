@@ -139,6 +139,14 @@ def _client(email: str | None = None, password: str | None = None,
             # 校验/续期过程中服务端可能轮换过 Cookie，重新从磁盘读一次最新值
             net = Net(auth.session_path, min_interval=min_interval)
 
+    # 票被服务端清掉了，但 SSO 会话还在（浏览器托管登录后很常见）：先免密码续
+    # 一次。少了这一步会直接落到「还没有登录，或会话已过期」——用户明明刚登录过，
+    # 却被要求再登一次。
+    if not ok and auth.has_sso_session():
+        ok = auth.renew()
+        if ok:
+            net = Net(auth.session_path, min_interval=min_interval)
+
     if not ok and email and password:
         auth.login(email, password)      # 可能要验证码，交给上层处理
         net = Net(auth.session_path, min_interval=min_interval)
@@ -193,7 +201,8 @@ _API = {
     "set_llm_config", "get_llm_config", "ai", "ai_toggle", "simple_toggle",
     "simple_state",
     "mi_status", "mi_login", "mi_captcha", "mi_send_code", "mi_verify_code",
-    "mi_logout", "mi_sync",
+    "mi_logout", "mi_sync", "mi_pending_info", "mi_login_captcha",
+    "mi_pending_clear", "mi_prepare_login", "mi_pend_unsend",
     "hw_status", "hw_import", "hw_login", "hw_probe", "hw_sync", "hw_logout",
     "hw_login_start", "hw_login_finish", "hw_login_cancel",
     "body_sources", "body_set_source", "check_update",
@@ -205,7 +214,7 @@ _API = {
     "keep_status", "keep_login", "keep_logout", "keep_sync",
     "meal_today", "meal_add", "meal_estimate",
     "calendar_list",
-    "bg_catch_up", "bg_status",
+    "bg_catch_up", "bg_status", "note_notify", "notify_state",
 }
 
 # 模型接口配置（App「设置」写入）：未来的 AI 点评等功能从这里读。
@@ -306,7 +315,7 @@ def env_info() -> dict:
     }
 
 
-def status() -> dict:
+def status(with_today: bool = True) -> dict:
     try:
         store = Store(DB)
         st = store.stats()
@@ -317,7 +326,9 @@ def status() -> dict:
     # 两处各写一份迟早会不一致。
     session_ok = _garmin_session_ok()
 
-    today_info = _today(store) if st.get("days") else None
+    # `with_today=False`：首页自己会 `derive` 一次，别再算第二遍（首屏渲染
+    # 少一次 30 天指标计算）。App 顶栏要 `today`，那边保持默认 True。
+    today_info = (_today(store) if (with_today and st.get("days")) else None)
     last_sync = store.get_meta("last_sync")
     # 「补全历史」是后台慢慢往前挪的游标：退到下限之前都算还欠着。
     # 下限不再固定 8 年，而是数据源里最早那条活动（缓存值，这里不联网探测）。
@@ -345,10 +356,30 @@ def status() -> dict:
     except Exception:
         pass
 
+    # 官方 API 密钥是第三条通道：它没有会话，`logged_in` 永远是 False。
+    # App 的「下拉同步」和首启登录框以前只认 `logged_in`，于是**只配了 key
+    # （没存密码——那正是用 key 的目的）的机器一拉就弹登录框**，明明能同步。
+    # 把这条判据显式交出去，让界面按「有没有可用数据源」判断，而不是按会话。
+    try:
+        from . import garmin_api as _GA_S
+
+        _api = _GA_S.state()
+        _api_set = bool(_api.get("has_key"))
+        _api_exp = bool(_api.get("expired"))
+        _api_left = _api.get("days_left")
+    except Exception:      # noqa: BLE001 - 读不到 key 就当没有，不影响状态页
+        _api_set, _api_exp, _api_left = False, False, None
+
     return {
         "ok": True,
         "logged_in": session_ok,
         "email": _cfg().get("email"),
+        # 只用 API key 的机器：这三个字段是它「接通过佳明」的唯一凭据。
+        # 分开给「配过」和「过期」，界面才能说对那句话——过期的 key 该去换一张，
+        # 不是去登录（佳明登录页强制人机校验，这类机器根本登不进去）。
+        "api_key": _api_set,
+        "api_expired": _api_exp,
+        "api_days_left": _api_left,
         "days": st.get("days", 0),
         "activities": st.get("activities", 0),
         "first": st.get("first"),
@@ -386,6 +417,22 @@ def login(email: str, password: str) -> dict:
     return {"ok": True, "need_mfa": False, "name": name}
 
 
+def _clear_login_nag() -> None:
+    """手动重连成功后清掉提示节流戳。
+
+    自动同步的提醒是「同一源 24 小时内只弹一次」；用户按提示重连好了，下一次
+    真过期应该立刻还能提醒，而不是被上一次的戳压住。
+    """
+    try:
+        store = Store(DB)
+        try:
+            store.set_meta("login_nag", "")
+        finally:
+            store.conn.close()
+    except Exception:      # noqa: BLE001 - 清不掉不影响登录
+        pass
+
+
 def garmin_adopt(cookies_json: str) -> dict:
     """接住应用内浏览器登录拿回来的 Cookie。
 
@@ -413,6 +460,7 @@ def garmin_adopt(cookies_json: str) -> dict:
     except Exception as e:      # noqa: BLE001
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
+    _clear_login_nag()
     p = result.get("profile") or {}
     name = " ".join(x for x in (p.get("displayName"), p.get("fullName")) if x)
     return {"ok": True, "name": name, "fresh": bool(result.get("fresh"))}
@@ -480,7 +528,7 @@ def mi_status() -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
-def mi_login(user: str, password: str) -> dict:
+def mi_login(user: str, password: str, icode: str = "") -> dict:
     """账号密码登录小米健康云。要求安全验证时返回 need_verify=True。
 
     密码只在本次调用里用（MiCloud 也只在内存留一份用于验证后自动重登），
@@ -490,12 +538,37 @@ def mi_login(user: str, password: str) -> dict:
         return {"ok": False, "error": "账号和密码都要填"}
     from . import mi as M
 
+    # 老版本把表单列表直接 str() 了，存下来是 "['1529…']"。这里兜一次：
+    # 去掉方括号和引号，别让脏账号继续被提交（用户看不出区别，只会觉得
+    # 「怎么填都说验证码错」）。
+    _u = str(user or "").strip()
+    if _u.startswith("[") and _u.endswith("]"):
+        _u = _u.strip("[]").strip().strip("'").strip('"').strip()
+    user = _u
     cloud = M.MiCloud(HOME)
+    # 上一跳（87001）留下的设备 Cookie / 图形码配对标识要带上，
+    # 否则填完码再提交，小米会当成另一台设备重新拦一次。
+    _prev = _mi_pend_load()
+    _seed = ""
+    if _prev is not None and _prev.captcha_url:
+        cloud.captcha_url = _prev.captcha_url
+        cloud._id_jar = dict(_prev._id_jar)
+        cloud._ick = _prev._ick
+        # **Cookie 也要带上**：图形码和这台「设备」绑在一起，只把 ick 当表单
+        # 字段传是不够的——auth2 那次请求得是同一份会话，否则小米认不出
+        # 你看的是哪张图，永远回「验证码输入错误」。
+        _seed = M._cookie_str(cloud._id_jar)
     with _MI["lock"]:
         try:
-            cloud.login(user, password)
+            cloud.login(user, password, icode=icode, seed=_seed)
+        except M.MiNeedCaptcha as e:
+            _MI["cloud"] = cloud
+            _mi_pend_save(cloud, user=user)
+            return {"ok": False, "need_captcha": True,
+                    "error": "小米要图形验证码（新设备/异地登录会拦）"}
         except M.MiNeedVerify as e:
             _MI["cloud"] = cloud          # 验证材料挂在这个实例上，后续步骤要用
+            _mi_pend_save(cloud, user=user)   # 网页版跨请求要用（App 常驻进程用不到）
             info = e.info or {}
             flag = str(info.get("flag") or "")
             return {"ok": True, "need_verify": True,
@@ -509,12 +582,270 @@ def mi_login(user: str, password: str) -> dict:
             _MI["cloud"] = None
             return {"ok": False, "error": f"连不上小米服务器：{e}"}
         _MI["cloud"] = None
+        _mi_pend_clear()
     return {"ok": True, "logged_in": True, "user_id": _mask_uid(cloud.user_id)}
+
+
+# 小米登录的**中间态**。App 里 `_MI["cloud"]` 常驻一个进程，登录→图形码→短信码
+# 三步共用同一个对象；网页版每个请求是一个新进程，所以必须把这一小份状态
+# 落盘（10 分钟有效，过时就删）。
+# 只存「验证链路」需要的东西：**不存密码**——密码只在判断 ssecurity 缺失时
+# 用来重登，那条路失败会让人重来一次（和 App 的提示一致），不值得为它落盘。
+_MI_PEND = "data/mi_pending.json"
+_MI_PEND_TTL = 600
+
+
+def _mi_pend_path():
+    return HOME / _MI_PEND
+
+
+def _mi_pend_save(cloud, user: str = "") -> None:
+    import base64 as _b64
+    import json as _json
+    import time as _t
+
+    p = _mi_pend_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(_json.dumps({
+            "ts": _t.time(),
+            "user": user,
+            "kind": ("verify" if cloud._verify else
+                     ("captcha" if cloud.captcha_url else "")),
+            "captcha_url": cloud.captcha_url,
+            "region": cloud.region,
+            "verify_url": cloud.verify_url,
+            "notify_url": cloud.notify_url,
+            "verify": cloud._verify,
+            "id_jar": cloud._id_jar,
+            "ick": cloud._ick,
+            "user_id": cloud.user_id,
+            "pass_token": cloud.pass_token,
+            "cookie_raw": cloud.cookie_raw,
+            "cookie": cloud._cookie,
+            "ssecurity": (_b64.b64encode(cloud._ssecurity).decode()
+                          if cloud._ssecurity else ""),
+            "pragma": cloud.pragma_security,
+        }, ensure_ascii=False), encoding="utf-8")
+        try:
+            p.chmod(0o600)
+        except OSError:
+            pass
+    except Exception:      # noqa: BLE001 - 存不下来就退回「请重新登录」
+        pass
+
+
+def _mi_pend_load():
+    """把落盘的中间态还原成一个 MiCloud（过期/损坏都返回 None）。"""
+    import base64 as _b64
+    import json as _json
+    import time as _t
+
+    from . import mi as M
+
+    p = _mi_pend_path()
+    if not p.is_file():
+        return None
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+        if _t.time() - float(d.get("ts") or 0) > _MI_PEND_TTL:
+            p.unlink(missing_ok=True)
+            return None
+        cloud = M.MiCloud(HOME, region=str(d.get("region") or "cn"))
+        cloud.captcha_url = str(d.get("captcha_url") or "")
+        cloud.verify_url = str(d.get("verify_url") or "")
+        cloud.notify_url = str(d.get("notify_url") or "")
+        cloud._verify = d.get("verify") or {}
+        cloud._id_jar = d.get("id_jar") or {}
+        cloud._ick = str(d.get("ick") or "")
+        cloud.user_id = str(d.get("user_id") or "")
+        cloud.pass_token = str(d.get("pass_token") or "")
+        cloud.cookie_raw = str(d.get("cookie_raw") or "")
+        cloud._cookie = str(d.get("cookie") or "")
+        cloud.pragma_security = str(d.get("pragma") or "")
+        if d.get("ssecurity"):
+            cloud._ssecurity = _b64.b64decode(str(d["ssecurity"]))
+        # 有两种中间态：等图形码（只有 captcha_url）或等短信号。
+        return cloud if (cloud._verify or cloud.captcha_url) else None
+    except Exception:      # noqa: BLE001 - 文件坏了就当没有
+        return None
+
+
+def _mi_pend_clear() -> None:
+    try:
+        _mi_pend_path().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _mi_pend_mark_sent() -> None:
+    """记下「验证码已经发出去了」——页面据此把「发送」表单收起来，只留「确认」。"""
+    import json as _json
+    import time as _t
+
+    p = _mi_pend_path()
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+    except Exception:      # noqa: BLE001
+        return
+    d["sent_at"] = _t.time()
+    try:
+        p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        p.chmod(0o600)
+    except Exception:      # noqa: BLE001
+        pass
+
+
+def mi_pend_unsend() -> dict:
+    """「没收到？重新发送」：把已发状态清掉，回去显示图形码 + 发送。"""
+    import json as _json
+
+    p = _mi_pend_path()
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+        d.pop("sent_at", None)
+        d.pop("cap_b64", None)          # 重新发要换一张图
+        p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        p.chmod(0o600)
+    except Exception:      # noqa: BLE001
+        return {"ok": False}
+    return {"ok": True}
+
+
+def mi_pending_info() -> dict:
+    """有没有「等验证码」的登录在进行（网页要据此显示对应表单）。
+
+    `kind` 有两种：
+    - `captcha`：密码那一步就被 87001 拦下，要图形验证码（连密码都还没验）；
+    - `verify`：密码过了，要短信/邮件验证码。
+    """
+    cloud = _MI.get("cloud") or _mi_pend_load()
+    if cloud is None:
+        return {"ok": True, "pending": False}
+    if not cloud._verify:
+        if not cloud.captcha_url:
+            return {"ok": True, "pending": False}
+        return {"ok": True, "pending": True, "kind": "captcha",
+                "user": _mi_pend_user()}
+    v = cloud._verify or {}
+    flag = str(v.get("flag") or "")
+    _sent = False
+    try:
+        import json as _json
+
+        _sent = bool(_json.loads(_mi_pend_path().read_text(encoding="utf-8"))
+                     .get("sent_at"))
+    except Exception:      # noqa: BLE001
+        _sent = False
+    return {"ok": True, "pending": True, "kind": "verify", "sent": _sent,
+            "user": _mi_pend_user(),
+            "channel": "sms" if flag == "4" else ("email" if flag == "8" else ""),
+            "masked": str(v.get("masked") or "绑定的手机号")}
+
+
+def _mi_pend_user() -> str:
+    """中间态里记的账号（只用来回填输入框，不是秘密）。"""
+    import json as _json
+
+    p = _mi_pend_path()
+    if not p.is_file():
+        return ""
+    try:
+        return str(_json.loads(p.read_text(encoding="utf-8")).get("user") or "")
+    except Exception:      # noqa: BLE001
+        return ""
+
+
+def mi_prepare_login(force: bool = False) -> dict:
+    """进页面就先备好一张图形验证码（小米登录页就是这么做的）。
+
+    这样「账号 + 密码 + 图形码」**一次提交**，不会出现
+    「填密码 → 报验证码错 → 再填一遍密码」的来回。图缓存在中间态里，
+    和 ick 一起，保证「看到的」就是「提交时用的」。
+    """
+    import base64
+    import json as _json
+
+    from . import mi as M
+
+    p = _mi_pend_path()
+    if not force and p.is_file():
+        try:
+            d = _json.loads(p.read_text(encoding="utf-8"))
+            if d.get("cap_b64"):
+                return {"ok": True, "jpeg_b64": str(d["cap_b64"]),
+                        "user": str(d.get("user") or "")}
+        except Exception:      # noqa: BLE001
+            pass
+    cloud = M.MiCloud(HOME)
+    with _MI["lock"]:
+        try:
+            img = cloud.prefetch_captcha()
+        except M.MiError as e:
+            return {"ok": False, "error": str(e)}
+    _mi_pend_save(cloud, user=_mi_pend_user())
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+    except Exception:      # noqa: BLE001
+        d = {}
+    d["cap_b64"] = base64.b64encode(img).decode()
+    try:
+        p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        p.chmod(0o600)
+    except Exception:      # noqa: BLE001
+        pass
+    return {"ok": True, "jpeg_b64": d["cap_b64"], "user": d.get("user") or ""}
+
+
+def mi_login_captcha(force: bool = False) -> dict:
+    """「密码那一步」的图形验证码（JPEG base64）。
+
+    **默认返回缓存的那张**：每取一次小米都会换图并换掉配对 Cookie（ick），
+    页面一刷新就重取的话，用户看到的是上一张、提交的是下一张的 ick——永远
+    「验证码输入错误」。只有用户主动点「换一张」才重新取。
+    """
+    import base64
+    import json as _json
+
+    cloud = _MI.get("cloud") or _mi_pend_load()
+    if cloud is None or not cloud.captcha_url:
+        return {"ok": False, "error": "没有待验证的登录，请重新输入账号密码"}
+    p = _mi_pend_path()
+    cached = ""
+    if not force and p.is_file():
+        try:
+            cached = str(_json.loads(p.read_text(encoding="utf-8")).get("cap_b64") or "")
+        except Exception:      # noqa: BLE001
+            cached = ""
+    if cached:
+        return {"ok": True, "jpeg_b64": cached}
+    from . import mi as M
+
+    with _MI["lock"]:
+        try:
+            img = cloud.login_captcha()
+        except M.MiError as e:
+            return {"ok": False, "error": str(e)}
+    b64 = base64.b64encode(img).decode()
+    _mi_pend_save(cloud)              # 新的 ick 先落盘（这一步会整份重写）
+    # 再把图追加进去：图和 ick 必须一起存，下次渲染直接拿这张，
+    # 提交时用的还是同一个 ick（顺序反了会被 _mi_pend_save 整份覆盖掉）。
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+    except Exception:          # noqa: BLE001
+        d = {}
+    d["cap_b64"] = b64
+    try:
+        p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        p.chmod(0o600)
+    except Exception:          # noqa: BLE001
+        pass
+    return {"ok": True, "jpeg_b64": b64}
 
 
 def mi_captcha() -> dict:
     """取一张图形验证码（JPEG），base64 给界面直接显示。"""
-    cloud = _MI.get("cloud")
+    cloud = _MI.get("cloud") or _mi_pend_load()
     if cloud is None:
         return {"ok": False, "error": "没有进行中的登录，请重新输入账号密码"}
     from . import mi as M
@@ -531,7 +862,7 @@ def mi_captcha() -> dict:
 
 def mi_send_code(icode: str) -> dict:
     """带图形验证码请求下发短信/邮件验证码。码不对时 need_captcha=True。"""
-    cloud = _MI.get("cloud")
+    cloud = _MI.get("cloud") or _mi_pend_load()
     if cloud is None:
         return {"ok": False, "error": "没有进行中的登录，请重新输入账号密码"}
     from . import mi as M
@@ -542,6 +873,8 @@ def mi_send_code(icode: str) -> dict:
         except M.MiError as e:
             return {"ok": False, "error": str(e), "need_captcha": True}
     ok = str(r.get("code")) == "0"
+    if ok:
+        _mi_pend_mark_sent()
     out = {"ok": ok, "code": r.get("code"),
            "desc": str(r.get("desc") or r.get("reason") or "")}
     if not ok:
@@ -551,7 +884,7 @@ def mi_send_code(icode: str) -> dict:
 
 def mi_verify_code(code: str) -> dict:
     """提交短信/邮件验证码。`retry=True` 表示码填错，可以重输。"""
-    cloud = _MI.get("cloud")
+    cloud = _MI.get("cloud") or _mi_pend_load()
     if cloud is None:
         return {"ok": False, "error": "没有进行中的登录，请重新输入账号密码"}
     from . import mi as M
@@ -566,6 +899,7 @@ def mi_verify_code(code: str) -> dict:
         except M.MiError as e:
             return {"ok": False, "error": f"连不上小米服务器：{e}"}
         _MI["cloud"] = None
+        _mi_pend_clear()                  # 登录链路走完，落盘的中间态一并删掉
         cloud._cred = ("", "")            # 登录链路走完，内存里的账号密码不再需要
     return {"ok": True, "user_id": _mask_uid(r.get("userId") or cloud.user_id),
             "relogged": bool(r.get("relogged")), "partial": bool(r.get("partial"))}
@@ -1158,11 +1492,16 @@ def _act_count(store) -> int:
 
 
 def _latest_run(store) -> dict | None:
-    """最新一条跑步活动的摘要，给「刚跑完」通知用。"""
+    """最新一条跑步活动的摘要，给「刚跑完」通知用。
+
+    只在**真的刚跑完**时返回：后台第一次全量拉历史、或者在地铁里憋了两小时
+    才连上网，都会「拉到新活动」，但那时候弹「刚跑完」是撒谎。所以按活动
+    结束时间卡一个 3 小时的窗，超了就只入库、不通知。
+    """
     try:
         r = store.conn.execute(
-            "SELECT type, distance_m, duration_s FROM activities"
-            " ORDER BY date DESC, activity_id DESC LIMIT 1").fetchone()
+            "SELECT type, distance_m, duration_s, start_ts, date, activity_id"
+            " FROM activities ORDER BY date DESC, activity_id DESC LIMIT 1").fetchone()
         from .explore import is_run
 
         if not r or not is_run(r["type"]):
@@ -1170,7 +1509,21 @@ def _latest_run(store) -> dict | None:
         km = round(float(r["distance_m"] or 0) / 1000.0, 2)
         if km <= 0.2:
             return None       # 误触记录不值得弹通知
-        return {"km": km, "mins": int(float(r["duration_s"] or 0) // 60)}
+        dur = float(r["duration_s"] or 0)
+        try:
+            start = float(r["start_ts"] or 0)
+        except (TypeError, ValueError):
+            start = 0.0
+        if start and time.time() - (start + dur) > 3 * 3600:
+            return None
+        return {
+            "km": km,
+            "mins": int(dur // 60),
+            # 每公里秒数：通知里显示成 4'58"，比「42 分钟」更像个跑者关心的数
+            "pace_s": int(round(dur / km)) if dur and km else 0,
+            "date": str(r["date"] or ""),
+            "aid": str(r["activity_id"] or ""),
+        }
     except Exception:      # noqa: BLE001
         return None
 
@@ -1298,8 +1651,23 @@ def sync_all(days: int = 1) -> dict:
         used: list[str] = []
         failed: list[str] = []
         need_login: list[str] = []
+        need_key: list[str] = []
+        # 佳明「配过源」的判据：有会话 **或** 有 API key。
+        # 只配了 key（从没走浏览器登录）的机器，以前会被判成没配、永远不同步。
+        # key **过期**也算「配过」：跳过它只会让数据悄悄停更，用户什么提示都
+        # 收不到。让它跑一次，`sync()` 会回 need_key，界面才说得清「去换一张」。
+        from . import garmin_api as _GA4
+
+        def _garmin_alive() -> bool:
+            if _garmin_session_ok() or _GA4.usable():
+                return True
+            try:
+                return bool(_GA4.state().get("has_key"))
+            except Exception:      # noqa: BLE001 - 读不到状态就当没配
+                return False
+
         for name, fn, key, alive in (
-            ("garmin", sync, "last_sync", _garmin_session_ok),
+            ("garmin", sync, "last_sync", _garmin_alive),
             ("coros", coros_sync, "last_sync_coros", _coros_session_ok),
             # Keep 的 alive 以前是 None：只认「同步成功过」的 last_sync_keep。
             # 这有两个坑：①刚登录、还没同步过 → 永远不试；②从没登录过但
@@ -1340,11 +1708,18 @@ def sync_all(days: int = 1) -> dict:
                 failed.append(name)
                 if r.get("need_login") or r.get("need_mfa"):
                     need_login.append(name)
+                # key 失效单独记：这不是「该登录了」，而是「该换一张 key」。
+                # 混进 need_login 会让用户去重新登录（登了也没用，那条路还过不了
+                # 验证码），是最招人烦的一种错误引导。
+                if r.get("need_key"):
+                    need_key.append(name)
                 continue
             used.append(name)
         after = _act_count(store)
         out = {"ok": bool(used), "sources": used, "failed": failed,
                "new": max(0, after - before)}
+        if need_key:
+            out["need_key"] = need_key
         if need_login:
             # 交给界面提示「去「我的」重新连一下」。这是自动同步唯一救不了
             # 的情况：后台不能存密码，佳明 JWT 几小时一过期。
@@ -1424,7 +1799,7 @@ def coros_sync(days: int = 30, email: str = "", password: str = "") -> dict:
 def sync(days: int = 30, email: str | None = None, password: str | None = None,
          with_body: bool = True, progress=None, force: bool = False,
          end: str | None = None, activity_pages: int = 1,
-         bulk: bool = False) -> dict:
+         bulk: bool = False, incremental: bool = True) -> dict:
     """拉数据。`email/password` 只在会话过期时用来续一次，不会被写盘。
 
     增量是默认行为：已有数据且早已过完的日子不会再请求一遍，
@@ -1444,6 +1819,57 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
             except Exception:
                 pass
 
+    # ---- 通道选择：官方 API 优先，浏览器会话兜底 -------------------------
+    # 为什么优先：会话两小时过期、续期要过 Cloudflare 门户，一夜能弹三次登录；
+    # API key 是长期的，换 token 不需要人。这条通道**只读健康与活动**，
+    # 课表（日历）仍然只能由会话拉——`SyncService.sync_plan` 会自己跳过。
+    #
+    # 冲突规则（很重要，别以后改成「两边都拉再合并」）：
+    #   1. 一轮同步只走一条通道，不做双写合并——半新半旧比整份旧更难解释；
+    #   2. API 失败（网络 / key 失效）**静默退到会话**，不因此弹登录；
+    #   3. 只有「会话也失败」才报 need_login，而且写操作（推课表）才值得打扰。
+    from . import garmin_api as GA
+
+    _api_auth_failed = False
+    _api_tried = GA.usable()
+    if _api_tried:
+        try:
+            got = GA.sync(days=days, end=end, force=force,
+                          activity_pages=activity_pages, progress=cb, bulk=bulk)
+        except GA.ApiAuthError as e:
+            from . import diag as _dg2
+
+            _dg2.log_exc("sync.api.auth", e)
+            _api_auth_failed = True
+            got = None
+        except Exception as e:      # noqa: BLE001 - 任何意外都退回会话
+            from . import diag as _dg2
+
+            _dg2.log_exc("sync.api", e)
+            got = None
+        if got and got.get("ok"):
+            # 官方 API 有几天只回活动、不回日汇总/睡眠/HRV（端点权限或返回体差异）。
+            # 那几天的关键格会空着，首页就只剩「—」。有会话时用会话补一次——
+            # 只补最近 3 天、只补缺的那几天，补不到就算了，绝不反过来覆盖 API 写的数据。
+            try:
+                _fill_gaps()
+            except Exception as e:      # noqa: BLE001 - 补缺失败不能影响本轮结果
+                from . import diag as _dg3
+
+                _dg3.log_exc("sync.gapfill", e)
+            return _sync_with_body(got, days=days, with_body=with_body)
+
+    # 有 key 但已经过期（或没有密码可续期）：这时候该说「换一张 key」，
+    # 而不是「请登录」。只配 key 的机器没有账密，登录这条路对它根本走不通——
+    # 佳明登录页强制人机校验，程序里登不进去。
+    _key_expired = False
+    if not _api_auth_failed and not (email and password):
+        try:
+            _ks = GA.state()
+            _key_expired = bool(_ks.get("has_key")) and bool(_ks.get("expired"))
+        except Exception:      # noqa: BLE001 - 状态读不到就按原逻辑走
+            _key_expired = False
+
     # 日常增量一轮只有 8 个请求，0.5s 间隔在里面占三四秒；
     # 补历史、日常都收紧，靠 net.py 的 429 自适应兜底
     _gap = BULK_MIN_INTERVAL if bulk else FAST_MIN_INTERVAL
@@ -1452,16 +1878,41 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
     except MfaRequired:
         return {"ok": False, "need_mfa": True, "error": "续期需要邮箱验证码，请重新登录"}
     except AuthError as e:
+        if _api_auth_failed or _key_expired:
+            # key 失效 + 会话也不行：这时候喊「请登录」是错的引导——用户手里
+            # 有一张坏 key，去换一张比再登一次更快，而且不会让人以为密码丢了。
+            return {"ok": False, "need_key": True,
+                    "error": "佳明 API 密钥已失效，去「我的 → 佳明」换一张"}
+        if _api_tried and not (email and password):
+            # 有 key 但这次没连上（网络/DNS/佳明抽风）：不是「该登录」。
+            # 只配 key 的机器没有密码，弹登录框会把人引到一条走不通的路。
+            return {"ok": False, "error": "佳明这次没连上，稍后会自动重试"}
         return {"ok": False, "need_login": True, "error": str(e)}
 
     store = Store(DB)
     svc = SyncService(client, store)
     try:
         res = svc.sync(days=days, end=end, extras=False, progress=cb,
-                       force=force, activity_pages=activity_pages, bulk=bulk)
+                       force=force, activity_pages=activity_pages, bulk=bulk,
+                       incremental=incremental)
     except SessionExpired:
-        # 会话刚好过期：有凭据就重登一次再试，没有就让界面去登录
-        if not (email and password):
+        # 会话在同步途中过期：**先试免密码续期**，再决定是否让用户登录。
+        #
+        # 这里以前只在「存了邮箱+密码」时才重试，而明文密码早已按安全口径
+        # 删掉（`_save_cfg` 里 pop），于是这个分支永远走到「请重新登录」——
+        # 真机一天被弹好几次，就是它。`renew()` 不碰密码，失败也不比原来糟。
+        renewed = False
+        try:
+            renewed = GarminCNAuth(HOME).renew()
+        except Exception:      # noqa: BLE001 - 续期失败按「需要登录」处理
+            renewed = False
+        if not renewed and not (email and password):
+            if _api_auth_failed or _key_expired:
+                return {"ok": False, "need_key": True,
+                        "error": "佳明 API 密钥已失效，去「我的 → 佳明」换一张"}
+            if _api_tried:
+                # 有 key 只是这次没连上：别喊登录（理由同上）
+                return {"ok": False, "error": "佳明这次没连上，稍后会自动重试"}
             return {"ok": False, "need_login": True, "error": "会话已过期"}
         try:
             client = _client(email, password, min_interval=_gap)
@@ -1485,18 +1936,91 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
            "earliest_activity": res.get("earliest_activity"),
            "list_exhausted": bool(res.get("list_exhausted"))}
 
+    return _sync_with_body(out, days=days, with_body=with_body)
+
+
+def _fill_gaps(days: int = 7) -> int:
+    """用会话把最近几天缺的关键格补上，返回补了几天。
+
+    为什么只补「最近 7 天」：远端日期的睡眠/HRV 不会变，缺了多半是当时那轮
+    没拉到；补一次就够，不必把 30 天全再走一遍会话。之所以从 3 天放宽到 7 天：
+    整行覆盖那个 bug 会把连续几天的值一起抹掉，只补 3 天留了个尾巴。
+
+    为什么要存在：API 通道是**只读的官方接口**，字段覆盖面和网页会话不完全
+    一致。以前一条通道走到底，API 拉不到的部分就永远空着——用户看到的是
+    「首页的 HRV、睡眠、心率都没了」。这里只在**确实缺**的时候才多打几次请求，
+    补不到（会话过期/接口没给）也不报错、不打扰。
+    """
+    if not _garmin_session_ok():
+        return 0
+    try:
+        store = Store(DB)
+    except Exception:      # noqa: BLE001
+        return 0
+    try:
+        today = dt.date.today()
+        missing = []
+        for i in range(max(1, min(7, int(days)))):
+            d = (today - dt.timedelta(days=i)).isoformat()
+            try:
+                row = store.day(d) or {}
+            except Exception:      # noqa: BLE001
+                continue
+            if not (row.get("sleep_total_min") and row.get("hrv_night")
+                    and row.get("resting_hr")):
+                missing.append(d)
+        if not missing:
+            return 0
+        # 补一次就够，但**失败也会留下空洞**（会话过期、那天真没有）。不节流的话
+        # 每次同步都会走一遍会话：创建客户端、可能还要续期，几秒起步，而且永远
+        # 补不上——用户的感觉就是「更新越来越慢」。6 小时内只试一次。
+        now = dt.datetime.now()
+        try:
+            last = dt.datetime.strptime(
+                str(store.get_meta("gapfill_at") or ""), "%Y-%m-%d %H:%M:%S")
+            if (now - last).total_seconds() < 6 * 3600:
+                return 0
+        except ValueError:
+            pass
+        try:
+            store.set_meta("gapfill_at", now.strftime("%Y-%m-%d %H:%M:%S"))
+        except Exception:      # noqa: BLE001 - 记不上就退化成不节流，不影响正确性
+            pass
+        client = _client(None, None, min_interval=FAST_MIN_INTERVAL)
+        svc = SyncService(client, store)
+        ok = 0
+        for d in missing:
+            try:
+                svc.sync_day(d)
+                ok += 1
+            except Exception:      # noqa: BLE001 - 一天失败不耽误别的天
+                break
+        return ok
+    finally:
+        try:
+            store.conn.close()
+        except Exception:      # noqa: BLE001
+            pass
+
+
+def _sync_with_body(out: dict, days: int, with_body: bool) -> dict:
+    """同步成功后的收尾：体重来源、以及把会话交给云端网页版。
+
+    抽出来是因为现在有两条取数通道（API / 会话），收尾逻辑必须完全一样——
+    抄两遍的话，早晚有一边忘了补体重。
+    """
     if with_body:
         try:
             from . import body as B
 
-            n, recs = B.sync_preferred(store, HOME, days=min(max(days, 7), 120))
+            n, recs = B.sync_preferred(Store(DB), HOME, days=min(max(days, 7), 120))
             out["body"] = {"count": n, "latest": recs[-1]["date"] if recs else None}
-        except Exception as e:
+        except Exception as e:      # noqa: BLE001
             out["body"] = {"count": 0, "error": f"{type(e).__name__}: {e}"}
 
     # 顺手把登录态交给平台：网页版在服务器上，而服务器（机房 IP）过不了佳明
-    # 登录页的 Cloudflare 挑战，只能靠手机这边登录一次再传上去。节流在
-    # websession 内部，失败不影响同步结果。
+    # 登录页的 Cloudflare 挑战。走 API 通道时本地可能没有新鲜 Cookie，
+    # push 自己会 skip，失败也不影响同步结果。
     try:
         from . import websession
 
@@ -1505,7 +2029,6 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
             out["web_session"] = "已同步"
     except Exception:      # noqa: BLE001 - 回传是附赠动作
         pass
-
     return out
 
 
@@ -1532,9 +2055,11 @@ def sync_range(start: str, end: str | None = None,
         return {"ok": False, "error": "一次最多补 3 年（1095 天），请分段拉取"}
     pages = activity_pages if activity_pages is not None else min(
         20, max(1, (days + 29) // 30))
+    # incremental=False：区间是调用方点名要的，不能再被「只看最近 10 天」截断
     out = sync(days=days, email=email, password=password,
                with_body=with_body, progress=None, force=force,
-               end=e.isoformat(), activity_pages=pages, bulk=bulk)
+               end=e.isoformat(), activity_pages=pages, bulk=bulk,
+               incremental=False)
     if out.get("ok"):
         out["start"] = s.isoformat()
         out["end"] = e.isoformat()
@@ -1911,6 +2436,8 @@ EARLIEST_AT_META = "earliest_activity_at"
 EARLIEST_TTL = 30 * 86400
 EARLIEST_PROBE_PAGES = 60                # 最多翻 60 页（3600 条活动）
 EMPTY_STREAK_META = "backfill_empty_streak"
+# 补到头之后记一笔：网页版后台靠它决定「不用再排了」，不必每轮都去算一遍
+BACKFILL_DONE_META = "backfill_done_at"
 # 高驰自己一套游标：口径与佳明一样，但区间更短（90 天），因为它一次要拉的
 # 是「区间日汇总」，一年请求在手机上又慢又容易被限流。
 COROS_BACKFILL_META = "backfill_cursor_coros"
@@ -2169,6 +2696,10 @@ def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
                 reason = "empty_segments"
         store.set_meta(EMPTY_STREAK_META, str(streak))
         store.set_meta(BACKFILL_META, nxt.isoformat())
+        if done:
+            # 记一笔「已经补到头」。网页版后台只读这个标记，不重复排任务。
+            store.set_meta(BACKFILL_DONE_META,
+                           dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     finally:
         store.conn.close()
 
@@ -2178,6 +2709,15 @@ def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
             "activities": out.get("activities", 0),
             "cursor": nxt.isoformat(), "floor": floor.isoformat(),
             "earliest": earliest or "", "reason": reason}
+
+
+def backfill_step(span_days: int = 60) -> dict:
+    """由近到远补**一段**历史。网页版后台调这个，App 直接调 `_backfill_garmin`。
+
+    窗口比 App 小（App 180 天）：服务器上一个任务限 300 秒，还可能有别的用户
+    排队；60 天约 120 次请求，跑得稳，也比一次拉半年更早看见新数据。
+    """
+    return _backfill_garmin(span_days=max(14, min(180, int(span_days or 60))))
 
 
 def _fresh_at(store, key: str, ttl: int = EARLIEST_TTL) -> bool:
@@ -2413,12 +2953,15 @@ def _plan_local(today: str, days: set[str], note: str = "") -> dict:
 
 
 def plan(refresh: bool = False, date: str | None = None,
-         source: str = "auto") -> dict:
+         source: str = "auto", fetch_missing: bool = True) -> dict:
     """训练安排（佳明日历优先，Garmin Coach 兜底）。
 
     默认读同步时落下的 `data/plan.json`——零请求，断网也能看。
     `refresh=True` 才联网拉一次，失败不影响已有快照。
     `source`：auto / calendar / coach，见 `plan.fetch()`。
+    `fetch_missing=False`：快照不存在时**不联网**，直接走本地课表。首屏的
+    `/api/v1/today` 必须用这个——没同步过的人一开 App 就等佳明日历，
+    网络稍差就是十几秒的白屏。
     此读取入口只处理佳明快照与本地兜底；高驰导入在 coros_workout_*。
     """
     from .plan import annotate, fetch, load
@@ -2427,6 +2970,8 @@ def plan(refresh: bool = False, date: str | None = None,
     path = HOME / "data" / "plan.json"
     days = _activity_days(today)
     data = None if refresh else load(path)
+    if not data and not fetch_missing:
+        return _plan_local(today, days, note="课表还没同步")
     if not data:
         try:
             client = _client()
@@ -2635,7 +3180,10 @@ def plan_push(dry: bool = False, phase: str = "BASE") -> dict:
             return PP.push(None, week, km, phase, dry=True)
         return PP.push(_client(), week, km, phase)
     except AuthError as e:
-        return {"ok": False, "need_login": True, "error": f"佳明未登录：{e}"}
+        # 写操作（推课表到手表）**只能**走浏览器会话：个人 API 是只读的。
+        # 所以这里的提示要说得更准确——不是「佳明坏了」，而是「这一步需要登录」。
+        return {"ok": False, "need_login": True,
+                "error": f"推送到手表需要佳明登录（只读 API 做不到）：{e}"}
     except SessionExpired:
         return {"ok": False, "need_login": True, "error": "佳明会话已过期，请重新登录"}
     except Exception as e:  # noqa: BLE001
@@ -2998,19 +3546,27 @@ def act_card_html(activity_id: str, title: str | None = None,
                 return {"ok": False, "source": "coros",
                         "error": f"抓高驰明细失败（需要联网）：{type(e).__name__}: {e}"}
         elif not detail or (sport_family(row.get("type")) == "bike" and detail.get("adapter_version", 0) < 2):
-            try:
-                from . import activity as act
+            from . import activity as act
+            from . import garmin_api as GA
 
-                detail = act.ensure(store, _client(email, password), aid)
-            except (AuthError, SessionExpired):
-                if not detail:
-                    return {"ok": False, "need_login": True, "source": "garmin",
-                            "error": "这条活动的明细还没缓存，需要联网登录后抓一次"}
-            except Exception as e:
-                if not detail:
-                    return {"ok": False,
-                            "source": provider,
-                            "error": f"获取佳明活动明细失败：{e}"}
+            # 先走官方 API key：它是「iPhone 上唯一的接入口」，而活动明细以前
+            # 只认登录态，于是配了 key 的人点开活动图还是被弹「登录佳明」。
+            # API 拿不到（没 key / 没额度 / 接口变了）再退回登录态通道。
+            if GA.usable():
+                detail = act.ensure_api(store, aid,
+                                        sport=str(row.get("type") or "")) or detail
+            if not detail:
+                try:
+                    detail = act.ensure(store, _client(email, password), aid)
+                except (AuthError, SessionExpired):
+                    if not detail:
+                        return {"ok": False, "need_login": True, "source": "garmin",
+                                "error": "这条活动的明细还没缓存，需要联网登录后抓一次"}
+                except Exception as e:
+                    if not detail:
+                        return {"ok": False,
+                                "source": provider,
+                                "error": f"获取佳明活动明细失败：{e}"}
         if not detail:
             return {"ok": False, "error": "没拿到活动明细"}
 
@@ -4330,6 +4886,19 @@ def start_server(port: int = 0) -> dict:
     srv.daemon_threads = True
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
+    # 首屏预热：从 loadUrl 到浏览器真的发出 `/` 请求，中间还要建 WebView 进程、
+    # 初始化网络栈（真机上几百毫秒）。这段时间把首页算出来，请求到达时直接读
+    # 缓存——Chaquopy 里 import 一遍 ui.py 加算 30 天指标是秒级的，重叠掉就是
+    # 首屏少等一秒。失败一律吞掉：预热只是没省下时间，不影响服务。
+    def _warm() -> None:
+        try:
+            from .serve import home_html
+
+            home_html()
+        except Exception:      # noqa: BLE001
+            pass
+
+    threading.Thread(target=_warm, name="rc-home-warm", daemon=True).start()
     # 赛事数据每天抓一次（后台线程，失败静默）。放在这里而不是首页渲染里：
     # 服务起来就说明用户在用，晚 6 秒抓不会和首屏抢带宽。
     try:
@@ -4396,6 +4965,48 @@ def bg_status() -> dict:
         return bg.status(store)
     finally:
         store.conn.close()
+
+
+def note_notify(flag: str = "") -> dict:
+    """Kotlin 侧回写「通知能不能弹」（`1` / `0`）。
+
+    Android 的通知权限只有原生知道，而「我的」页是 Python 渲染的。启动时和
+    点「发一条测试通知」时各回写一次；这里只存，不判断。
+    """
+    from .store import Store
+
+    store = Store(DB)
+    try:
+        store.set_meta("notify_ok", "1" if str(flag) == "1" else "0")
+    finally:
+        store.conn.close()
+    return {"ok": True}
+
+
+def notify_state() -> dict:
+    """「跑完提醒」现在的状态：权限 + 后台最近一次跑佳明的时间。
+
+    只读本地：`notify_ok` 由原生于启动时写入，`bg_sync_at` 由后台补传写入。
+    没跑过/没写过都返回空串，让界面自己决定怎么说。
+    """
+    from . import bg
+    from .store import Store
+
+    store = Store(DB)
+    try:
+        try:
+            ok = str(store.get_meta("notify_ok") or "")
+        except Exception:      # noqa: BLE001
+            ok = ""
+        try:
+            sync_at = str(store.get_meta(bg.BG_SYNC_META) or "")
+        except Exception:      # noqa: BLE001
+            sync_at = ""
+        st = bg.status(store)
+    finally:
+        store.conn.close()
+    return {"ok": True, "allowed": ok, "sync_at": sync_at,
+            "sent": st.get("result") or "", "due": st.get("due")}
 
 
 # ---------------------------------------------------------------- 自测

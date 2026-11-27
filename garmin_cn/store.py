@@ -210,6 +210,38 @@ class Store:
         )
         self.conn.commit()
 
+    def set_weight(self, date: str, kg: float, body_fat: float | None = None,
+                   fill_only: bool = True) -> None:
+        """只写体重（+体脂）这一列。
+
+        为什么要单独一个口：`DAILY_COLS` **刻意不含** weight_kg/body_fat_pct
+        ——日汇总接口根本不给这几列，整行覆盖会把 App 同步来的体重抹成 NULL。
+        所以体重只能走这条窄通道：只碰这两列，能选「只填空值」。
+        """
+        day = str(date or "")[:10]
+        if not day or not kg:
+            return
+        cols = ["date", "weight_kg"]
+        vals: list = [day, float(kg)]
+        sets = ["weight_kg=%s" % ("COALESCE(weight_kg, excluded.weight_kg)"
+                                  if fill_only else "excluded.weight_kg")]
+        if body_fat is not None:
+            cols.append("body_fat_pct")
+            vals.append(float(body_fat))
+            sets.append("body_fat_pct=%s" % (
+                "COALESCE(body_fat_pct, excluded.body_fat_pct)"
+                if fill_only else "excluded.body_fat_pct"))
+        ph = ",".join("?" * len(cols))
+        try:
+            self.conn.execute(
+                f"INSERT INTO daily ({','.join(cols)}) VALUES ({ph}) "
+                f"ON CONFLICT(date) DO UPDATE SET {','.join(sets)}", vals)
+            self.conn.commit()
+        except sqlite3.OperationalError:
+            # 老库没有 weight_kg 列（_ensure 会补，但这里兜一次）
+            self.conn.rollback()
+            raise
+
     def _day_from_coros(self, day: str) -> bool:
         """这一天在库里是不是高驰写的（高驰的 raw 里必然有 rhr 键）。"""
         if not day:

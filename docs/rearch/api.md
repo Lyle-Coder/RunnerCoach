@@ -58,10 +58,14 @@
   "flags":     [{"level": "warn", "text": "近 7 天睡眠缺口 6.2 小时，优先补觉"}],
   "recent":    [{"aid": "664867544", "date": "2026-11-22", "type": "running",
                 "name": "西安市 - W3 周日 6km@E", "km": 6.01, "dur_s": 1902,
-                "pace_s": 317, "hr": 150}],
+                "pace_s": 317, "hr": 150, "load": 76}],
+  // 首屏「最近活动」的一周汇总：终点是 data_date（不是今天），km 按天对齐 dates
+  "week_act":  {"dates": ["2026-11-16", "…", "2026-11-22"],
+                "km": [3.02, 9.88, 11.01, 8.81, 9.27, 20.13, 6.01],
+                "count": 10, "dur_s": 49186, "ascent": 1636},
   "nutrition": {"ok": true, "target_kcal": 2453, "protein_g": 132,
                 "intake": {"kcal": 0, "protein_g": 0, "carb_g": 0, "fat_g": 0}},
-  "meta": {"stats_days": 30, "elapsed_ms": 380}
+  "meta": {"stats_days": 30, "total_days": 300, "elapsed_ms": 380}
 }
 ```
 
@@ -417,6 +421,9 @@ HOME/DB，和 `appapi` 不是一类东西。
 1. **数字只有一处算**。DTO 由 `garmin_cn/todayapi.py::build` 组装，它调
    `metrics.derive`。`server/api` 只做鉴权、子进程、缓存、序列化——
    不许在那里 import `metrics`，selftest 有断言拦着。
+1.1 **`week_act` 的终点是 `data_date`**：旧首页那排柱子画的是「数据最后
+   一天往前的 7 天」，按今天画会在没同步的日子里多出空柱，看着像这几天没练。
+
 2. **文案只有一处写**。结论 / 相对基线 / 今日建议都在 `todayapi`，
    `ui.py` 里那三个函数和首页那段是转发调用。改文案只改 `todayapi`。
 3. **数字缺失给 `null`，不给 0**。前端画「—」。0 会被当成真实值读走。

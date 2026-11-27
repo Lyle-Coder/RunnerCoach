@@ -102,9 +102,13 @@ def main() -> int:
         ck_b = "rc_tok=" + urllib.parse.quote(b)
 
         print("\n1. 登录页")
-        st, _, txt, _ = req("GET", "/manage")
-        check("未登录看到登录页", st == 200 and "发送验证码" in txt, f"{st}")
-        check("登录页没有组名泄漏", "我的组" not in txt, txt[:120])
+        # 登录页只有一份（/app/login）：/manage 未登录直接跳过去，
+        # 不再维护第二套（以前那套还错写「10 分钟内有效」，实际 5 分钟）。
+        st, _, _, hdrs = req("GET", "/manage")
+        _loc = hdrs.get("Location") or ""
+        check("未登录 /manage 跳统一登录页", st == 303 and "/app/login" in _loc,
+              f"{st} {_loc}")
+        check("跳转带了回跳地址", "next=%2Fmanage" in _loc, _loc)
 
         st, r, _, _ = req("POST", "/v1/group/create", {"name": "网页后台测试队"}, a)
         gid = int(r["group"]["id"])

@@ -11,6 +11,8 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import time
+import re
 import sys
 import tempfile
 import urllib.parse
@@ -23,6 +25,9 @@ os.environ["GROUPS_DB"] = str(TMP / "groups.db")
 os.environ["RC_SHARE_DIR"] = str(TMP / "shares")
 os.environ["RC_CODEPACK_DIR"] = str(TMP / "codepack")
 os.environ["RC_UIPACK_DIR"] = str(TMP / "uipack")
+# 用户目录也放进临时目录：/app 的页面现在会读 `<home>/data/` 里的密钥与会话，
+# 用默认的 server/users 会读到本机真实账号的数据，测试结论就不可信了。
+os.environ["RC_WEB_USERS"] = str(TMP / "users")
 os.environ["SMS_PROVIDER"] = "dev"
 os.environ.pop("SMTP_HOST", None)
 
@@ -44,9 +49,9 @@ def check(name: str, cond: bool, extra: str = "") -> None:
 
 
 def req(method: str, path: str, body=None, token: str = "", cookie: str = "",
-        form: dict | None = None):
+        form: dict | None = None, hdrs: dict | None = None):
     c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=15)
-    h = {}
+    h = dict(hdrs or {})
     data = None
     if form is not None:
         data = urllib.parse.urlencode(form).encode()
@@ -62,6 +67,11 @@ def req(method: str, path: str, body=None, token: str = "", cookie: str = "",
     r = c.getresponse()
     raw = r.read()
     hdrs = dict(r.getheaders())
+    # 一次响应可以有多条 Set-Cookie（登录成功要同时种会话、清等码状态）。
+    # dict() 只会留下最后一条，断言就看不到 rc_tok 了。
+    _sc = [v for k, v in r.getheaders() if k.lower() == "set-cookie"]
+    if len(_sc) > 1:
+        hdrs["Set-Cookie"] = _sc
     c.close()
     text = raw.decode("utf-8", "ignore")
     try:
@@ -108,27 +118,103 @@ def main() -> int:
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         print("\n1. 登录")
-        st, _, txt, _ = req("GET", "/w")
-        check("未登录看到登录页", st == 200 and "发送验证码" in txt, f"{st}")
-        check("登录页说清了网页只有组数据", "今日训练" in txt, txt[:100])
+        # 登录页只剩一份（/app/login），/w 与 /manage 未登录都跳过去；
+        # 以前三处各写一套，文案互相打脸。
+        st, _, _, hdrs = req("GET", "/w")
+        check("未登录 /w 跳统一登录页", st == 303
+              and "/app/login" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+        st, _, _, hdrs = req("GET", "/manage")
+        check("未登录 /manage 也跳统一登录页", st == 303
+              and "/app/login" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
 
-        # /w/send 用独立邮箱测：同一账号 60 秒内只能发一次码，
-        # 拿主账号测会撞限频，看起来像「页面坏了」。
-        st, _, txt, _ = req("POST", "/w/send",
-                            form={"account": "sendonly@example.com"})
-        check("发码后进验证码页", st == 200 and "输入验证码" in txt, f"{st}")
+        st, _, txt, _ = req("GET", "/app/login")
+        check("登录第一步只有邮箱", st == 200 and "发送验证码" in txt
+              and 'name="code"' not in txt and 'name="nickname"' not in txt, f"{st}")
+        check("登录页不再有底部 tab", 'class="webnav"' not in txt, "")
+        check("登录页不写「网页没有今日训练」", "今日训练、历史分析" not in txt, "")
+        check("登录页能进隐私说明", '/app/privacy' in txt, "")
+        st, _, txt, _ = req("GET", "/app/privacy")
+        check("未登录也能看隐私说明", st == 200 and "隐私" in txt, f"{st}")
 
-        # 主账号：先从 /v1 拿 dev 码，再走 /w/login 验证
+        # 第二步：发码用独立邮箱（同一账号 60 秒内只能发一次）
+        st, _, _, hdrs = req("POST", "/app/login",
+                             form={"action": "send",
+                                   "account": "sendonly@example.com"})
+        check("发码后回第二步", st == 303
+              and "验证码已发送" in urllib.parse.unquote(hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+        setc = hdrs.get("Set-Cookie") or ""
+        check("种了等码 Cookie（邮箱不进 URL）", "rc_pend=" in setc
+              and "HttpOnly" in setc, setc)
+        _q = urllib.parse.unquote(hdrs.get("Location") or "")
+        check("邮箱不在跳转地址里", "sendonly" not in _q, _q)
+
+        # 带 Cookie 再打开登录页 → 第二步（刷新不用重填邮箱）
+        _pend = "rc_pend=" + (setc.split("rc_pend=")[1].split(";")[0])
+        st, _, txt, _ = req("GET", "/app/login", cookie=_pend)
+        check("刷新留在验证码这一步", st == 200 and 'name="code"' in txt
+              and 'name="nickname"' in txt and "换个账号" in txt, f"{st}")
+
+        # 主账号：先从 /v1 拿 dev 码，再走统一登录页验证（昵称随登录写入）
         st, r, _, _ = req("POST", "/v1/sms/send", {"account": "runner@example.com"})
         code = r.get("dev_code") or ""
-        st, _, _, hdrs = req("POST", "/w/login",
-                             form={"account": "runner@example.com", "code": code})
+        st, _, _, hdrs = req("POST", "/app/login",
+                             form={"action": "login", "account": "runner@example.com",
+                                   "code": code, "nickname": "网页跑者"})
         check("登录成功 303", st == 303, f"{st}")
-        setc = hdrs.get("Set-Cookie") or hdrs.get("set-cookie") or ""
+        _loc = hdrs.get("Location") or ""
+        check("登录后进今日页", _loc == "/app", _loc)
+
+        _raw = hdrs.get("Set-Cookie") or ""
+        setc = " || ".join(_raw) if isinstance(_raw, list) else _raw
         check("种了会话 Cookie", "rc_tok=" in setc and "HttpOnly" in setc, setc)
         _tok = urllib.parse.unquote(
             (setc.split("rc_tok=")[1].split(";")[0] if "rc_tok=" in setc else ""))
         ck_a = "rc_tok=" + urllib.parse.quote(_tok)
+        # 被踢出去再登录要回到原来那一页，不是回首页
+        st, r, _, _ = req("POST", "/v1/sms/send", {"account": "next@example.com"})
+        st, _, _, hdrs = req("POST", "/app/login",
+                             form={"action": "login", "account": "next@example.com",
+                                   "code": r.get("dev_code") or "",
+                                   "next": "/app/plan"})
+        check("登录后回原来那一页", st == 303
+              and hdrs.get("Location") == "/app/plan", hdrs.get("Location") or "")
+
+        # 站外地址不许当回跳（防止变成开放跳转）
+        st, r, _, _ = req("POST", "/v1/sms/send", {"account": "evil@example.com"})
+        st, _, _, hdrs = req("POST", "/app/login",
+                             form={"action": "login", "account": "evil@example.com",
+                                   "code": r.get("dev_code") or "",
+                                   "next": "//evil.example.com/x"})
+        check("站外 next 被忽略", st == 303
+              and hdrs.get("Location") == "/app", hdrs.get("Location") or "")
+
+        # 验证码错：留在第二步（不然要重新填邮箱），并说明原因
+        st, r, _, _ = req("POST", "/v1/sms/send", {"account": "wrong@example.com"})
+        st, _, _, hdrs = req("POST", "/app/login",
+                             form={"action": "login", "account": "wrong@example.com",
+                                   "code": "000000"})
+        _q = urllib.parse.unquote(hdrs.get("Location") or "")
+        _sc = hdrs.get("Set-Cookie") or ""
+        _sc = " || ".join(_sc) if isinstance(_sc, list) else _sc
+        check("验证码错留在第二步", st == 303 and "验证码不对" in _q
+              and "rc_pend=" in _sc, f"{_q} | {_sc}")
+
+        # 换个账号：清掉等码状态回第一步
+        st, _, _, hdrs = req("POST", "/app/login",
+                             form={"action": "change"}, cookie=_pend)
+        _sc = hdrs.get("Set-Cookie") or ""
+        _sc = " || ".join(_sc) if isinstance(_sc, list) else _sc
+        check("换个账号清掉等码状态", st == 303 and "Max-Age=0" in _sc, _sc)
+
+        # 退出也要清掉等码状态，否则下次打开直接进第二步
+        st, _, _, hdrs = req("GET", "/app/logout", cookie="rc_tok=" + urllib.parse.quote(_tok))
+        _sc = hdrs.get("Set-Cookie") or ""
+        _sc = " || ".join(_sc) if isinstance(_sc, list) else _sc
+        check("退出清两条 Cookie", st == 303 and "rc_tok=" in _sc and "rc_pend=" in _sc,
+              _sc)
         # 组操作换一个带昵称的账号：/w/login 没有昵称字段（网页登录不需要），
         # 而榜单显示的是组内 alias，空昵称会让「显示自己的名字」这条断言失真。
         a = login("alpha@example.com", "跑者甲")
@@ -167,7 +253,8 @@ def main() -> int:
         check("组页有荣誉入口", f"/w/g/{gid}/shirts" in txt, "")
         check("组页有三个探索格", f"/w/g/{gid}/bingo" in txt
               and f"/w/g/{gid}/map" in txt, "")
-        check("组页有二级页返回", 'class=back' in txt, "")
+        # 外壳换成 ui.page 后属性带引号了，两种写法都认
+        check("组页有二级页返回", 'class="back"' in txt or "class=back" in txt, "")
 
         st, _, txt, _ = req("GET", f"/w/g/{gid}/board", cookie=ck_a)
         check("榜单页 200", st == 200 and "完整榜单" in txt, f"{st}")
@@ -201,14 +288,59 @@ def main() -> int:
         print("\n3c. 教练页 / 模型服务 / 底图")
         st, _, txt, _ = req("GET", "/app/ai", cookie=ck_a)
         check("教练页 200", st == 200 and "教练" in txt, f"{st}")
-        check("没配模型时给出去处", "/app/ai/settings" in txt, txt[:300])
+        # 教练页现在和 App 是同一份（aiui.render）：五个 tab + 齿轮设置入口。
+        # 以前这里是另写的一页聊天界面，两边长得完全不一样。
+        for _tab in ("今日", "体重", "对话", "备赛", "力量"):
+            check(f"教练页有「{_tab}」tab", _tab in txt, txt[:200])
+        check("教练页有设置齿轮（不再只有网页那一个配置页）",
+              'id="gear"' in txt, txt[:200])
+        st, js, _, _ = req("GET", "/api/v1/ai", cookie=ck_a)
+        check("教练页首屏接口可用（不再回 501「只在那台手机上」）",
+              st == 200 and js.get("ok") is not False and "error" not in js,
+              f"{st} {str(js)[:120]}")
+        # 教练页的写动作是 JSON POST：以前 1) 服务端不认 /ai/ 路由（405），
+        # 2) 就算认了，表单解析会先把请求体读空，_read_body 永远等不到 → 连接挂死。
+        st, js, _, _ = req("POST", "/ai/config.get", {}, cookie=ck_a)
+        check("教练页写动作能回 JSON（不再是 405/挂死）",
+              st == 200 and js.get("ok") is not False, f"{st} {str(js)[:100]}")
+        st, js, _, _ = req("POST", "/ai/status_nope", {"x": 1}, cookie=ck_a)
+        check("未知的教练动作回 400 而不是 500",
+              st in (400, 404) and not js.get("ok"), f"{st} {str(js)[:120]}")
+
+        # 计划页：快照过期要能自己说清，并给一个能点的刷新（网页没有原生桥）
+        st, _, ptxt, _ = req("GET", "/app/plan", cookie=ck_a)
+        check("计划页有刷新计划的入口（表单）",
+              st == 200 and "/app/plan/refresh" in ptxt, f"{st}")
+        check("计划页不再只有原生 data-act 的刷新",
+              'data-act="planRefresh">刷新计划' not in ptxt, "")
+
+        # 教练页的备赛/力量是独立文档，Tab 里 location.href 过去，网页版要改写
+        st, _, atxt, _ = req("GET", "/app/ai", cookie=ck_a)
+        check("备赛/力量 tab 指向 /app 下的地址",
+              "location.href = '/app/event'" in atxt
+              and "location.href = '/app/posture'" in atxt, atxt[:200])
+
+        # 两个跳转目标必须真的存在，否则点了就是「页面不存在」
+        st, _, etxt, _ = req("GET", "/app/event", cookie=ck_a)
+        check("备赛页存在", st == 200 and "赛事" in etxt, f"{st}")
+        st, _, ptxt, _ = req("GET", "/app/posture", cookie=ck_a)
+        check("力量页存在", st == 200 and "体态评估" in ptxt, f"{st}")
+        check("力量页的照片上传指向 /app（不是 App 的 /__posture）",
+              "/app/posture/assess" in ptxt and "__posture" not in ptxt, "")
+        check("力量页说的是「先传到服务器」而不是「不经过服务器」",
+              "先传到你自己的这台服务器" in ptxt
+              and "不经过 RunnerCoach" not in ptxt, "")
+        st, _, _, _ = req("POST", "/app/posture/assess?move=x", None, cookie=ck_a)
+        check("力量页没带照片时回 400 而不是 500", st == 400, f"{st}")
 
         st, _, txt, _ = req("GET", "/app/ai/settings", cookie=ck_a)
         check("模型设置页 200", st == 200 and "API Key" in txt, f"{st}")
         check("模型设置不回显 key", "api_key_hint" not in txt, "")
 
-        st, js, txt, _ = req("POST", "/app/ai/say", form={"text": ""}, cookie=ck_a)
-        check("空提问被拒", st == 200 and js.get("ok") is False, f"{st} {js}")
+        # 旧的 /app/ai/chat、/app/ai/say 已随自写聊天页一起删掉，现在走
+        # /ai/<action>；空提问由 aiapi 挡在门口。
+        st, js, _, _ = req("POST", "/ai/chat", {"text": ""}, cookie=ck_a)
+        check("空提问被拒", st in (400, 200) and js.get("ok") is False, f"{st} {js}")
 
         st, _, _, hdrs = req("POST", "/app/ai/settings", form={"act": "toggle"})
         check("开关 303", st == 303, f"{st}")
@@ -219,6 +351,247 @@ def main() -> int:
 
         st, _, _, hdrs = req("POST", "/app/amap", form={"act": "clear"})
         check("删底图 Key 303", st == 303, f"{st}")
+
+        print("\n3c2. 佳明官方 API 密钥（iPhone 的接入口）")
+        st, _, txt, _ = req("GET", "/app/garmin-api", cookie=ck_a)
+        check("密钥页 200", st == 200 and "官方 API" in txt, f"{st}")
+        check("表单打到 /app 这一侧",
+              'action="/app/garmin-api"' in txt and 'action="/garmin-api"' not in txt,
+              txt[:300])
+        check("写了密钥存在服务器", "加密后保存在服务器上" in txt, txt[-400:])
+        check("二级页有返回", '/app/me' in txt, "")
+
+        _KEY = "test-KEY-0123456789abcdef0123456789abcdef"
+        st, _, _, hdrs = req("POST", "/app/garmin-api",
+                             form={"action": "save", "key": _KEY, "days": "90"},
+                             cookie=ck_a)
+        check("保存密钥 303 到本页 r=saved",
+              st == 303 and "r=saved" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+        check("密钥没进 URL", _KEY not in (hdrs.get("Location") or ""), "")
+
+        _kf = sorted((TMP / "users").glob("*/data/garmin_api.json"))
+        check("密钥落到这个用户目录", len(_kf) >= 1, str(_kf))
+        _kraw = _kf[0].read_text(encoding="utf-8") if _kf else ""
+        check("密钥没明文落盘", _KEY not in _kraw and '"enc"' in _kraw, _kraw[:120])
+
+        st, _, txt, _ = req("GET", "/app/garmin-api", cookie=ck_a)
+        check("页面认到已连（尾号 + 剩余天数）",
+              "已连着佳明" in txt and "cdef" in txt and "还剩" in txt, txt[:400])
+        check("不回显完整密钥", _KEY not in txt, "")
+
+        # 只有密钥、没有账密也不能被赶去连接页——这正是 iPhone 用户的形态
+        st, _, txt, hdrs = req("GET", "/app", cookie=ck_a)
+        check("只配密钥也能进今日页",
+              st == 200 and 'class="webnav"' in txt and "webnav" in txt
+              and hdrs.get("Location") is None,
+              f"{st} {hdrs.get('Location')}")
+
+        st, _, txt, _ = req("GET", "/app/me", cookie=ck_a)
+        check("我的页列出官方 API", "佳明官方 API" in txt, txt[:400])
+
+        print("\n3c2'. 下拉同步（与手机端对齐）")
+        # 页面上要真的装了那个手势脚本，而且旧的「每 25 秒整页刷新」要没了
+        st, _, txt, _ = req("GET", "/app", cookie=ck_a)
+        check("今日页装了下拉同步", st == 200 and "__rcPull" in txt
+              and "↓ 下拉同步" in txt, f"{st}")
+        check("去掉了 25 秒整页刷新", "_w=1" not in txt and "_w=2" not in txt, "")
+        st, _, txt, _ = req("GET", "/app/login")
+        check("登录页不装下拉同步", "__rcPull" not in txt, "")
+
+        # 状态接口：未登录给 JSON（不能 303，否则 fetch 拿到一整页 HTML）
+        st, js, _, _ = req("GET", "/app/sync/status")
+        check("未登录的状态接口是 JSON", st == 200 and js.get("ok") is False, f"{st} {js}")
+
+        st, js, _, _ = req("GET", "/app/sync/status", cookie=ck_a)
+        check("状态接口有 status 与 last",
+              js.get("ok") is True and "status" in js and "last" in js, str(js)[:160])
+
+        # 下拉触发的提交：要求 JSON 回包，且只排一次（重复拉不会排两次）
+        _muid = int(app._auth({"Authorization": "Bearer " + a})["user_id"])
+
+        def _clear_jobs():
+            with app.db() as c:
+                c.execute("DELETE FROM web_jobs WHERE user_id=?", (_muid,))
+
+        _clear_jobs()
+        st, js, _, _ = req("POST", "/app/sync", cookie=ck_a,
+                           hdrs={"X-Requested-With": "fetch"})
+        check("下拉同步回 JSON 而不是 303",
+              st == 200 and js.get("ok") is True and js.get("queued") is True,
+              f"{st} {js}")
+        st, js, _, _ = req("POST", "/app/sync", cookie=ck_a,
+                           hdrs={"X-Requested-With": "fetch"})
+        check("同一时刻只排一个任务", js.get("queued") is False, str(js)[:120])
+        st, js, _, _ = req("GET", "/app/sync/status", cookie=ck_a)
+        check("排队后状态是 pending", js.get("status") in ("pending", "running"),
+              str(js)[:120])
+        _clear_jobs()
+
+        st, _, _, hdrs = req("POST", "/app/garmin-api", form={"action": "sync"},
+                             cookie=ck_a)
+        check("立即同步 303 回我的",
+              st == 303 and "/app/me" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+
+        st, _, _, hdrs = req("POST", "/app/garmin-api", form={"action": "clear"},
+                             cookie=ck_a)
+        check("清除密钥 303 回我的",
+              st == 303 and "/app/me" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+        check("清除后文件没了",
+              not (_kf[0].exists() if _kf else False), str(_kf))
+        st, _, txt, _ = req("GET", "/app/me", cookie=ck_a)
+        # 入口现在在「佳明 Garmin」那一行（页面和 App 同一份，不再有单独的按钮）
+        check("我的页有连佳明的入口（行内指向 API 页）",
+              '/app/garmin-api' in txt and "佳明 Garmin" in txt, txt[:400])
+
+        print("\n3c2''. 历史/活动：页面里不留 App 专属死链")
+        # 网页版直接复用 garmin_cn 的页面，里面写着 App 的本机路由（/history、
+        # /garmin-api、/plan/edit…）。不改写，点了就落到落地页（Caddy 兜底），
+        # 看起来像「跳回首页」。
+        _ok_pre = re.compile(r"^/(app|w|s|api|content|fonts|basemap|media|data|"
+                             r"event-file|static)\b")
+        _clear_jobs()      # 打开 /app 会顺手排一次同步，别污染后面的断言
+        # /app 在没连数据源时会 303 到连接页，所以这三页挑的都是必开的；
+        # 今日页的 /garmin-api 那条由 selftest 盯改写表（见 webapp 断言）。
+        for _p in ("/app/me", "/app/history", "/app/plan"):
+            st, _, txt, _ = req("GET", _p, cookie=ck_a)
+            _bad = sorted({x for x in
+                           re.findall(r'(?<!data-)\b(?:href|action)="(/[^"]*)"', txt)
+                           if not _ok_pre.match(x)})
+            check(f"{_p} 没有指向落地页的死链", st == 200 and not _bad,
+                  f"{st} {_bad[:5]}")
+
+        # 历史页的「按日期或类型筛选」是 method=get 的表单，只改 href 不改
+        # action 的话，一按筛选就掉到落地页。
+        st, _, txt, _ = req("GET", "/app/history", cookie=ck_a)
+        check("历史页筛选表单在 /app 下", 'action="/app/history"' in txt, "")
+
+        # 改写之后参数还得真的到得了页面：选中态就是证据
+        st, _, txt, _ = req("GET", "/app/history?mode=list&start=2026-01-01"
+                                   "&end=2026-12-31&type=bike", cookie=ck_a)
+        check("历史筛选参数生效", st == 200
+              and '<option value="bike" selected>' in txt, f"{st}")
+        _clear_jobs()
+
+        print("\n3c3. 网页版后台轮询（不打开页面也会更新）")
+        # 只留这个用户的 web_seen：轮询每轮最多排 5 个，别的用户会占名额
+        with app.db() as c:
+            _row = c.execute("SELECT user_id FROM web_seen ORDER BY at DESC "
+                             "LIMIT 1").fetchone()
+            _uid = int(_row[0]) if _row else 0
+            c.execute("DELETE FROM web_seen WHERE user_id<>?", (_uid,))
+        check("拿到测试用户", _uid > 0, str(_uid))
+
+        def _jobs(sql: str, args=()) -> None:
+            with app.db() as c:
+                c.execute(sql, args)
+
+        def _pending(uid: int) -> int:
+            with app.db() as c:
+                return int(c.execute(
+                    "SELECT COUNT(*) FROM web_jobs WHERE user_id=? AND "
+                    "status IN ('pending','running')", (uid,)).fetchone()[0])
+
+        _kh = webapp._home(_uid) / "data" / "garmin_api.json"
+        _kh.write_text(json.dumps({"key": "k" * 40}), encoding="utf-8")
+        _now = webapp.time.time()
+
+        # 上次同步是 45 分钟前 → 该排一次
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,created,started,finished)"
+              " VALUES(?,?,?,?,?)", (_uid, "done", int(_now - 3000),
+                                     int(_now - 2980), int(_now - 2700)))
+        webapp.auto_tick(force=True)
+        check("45 分钟没同步会排一次", _pending(_uid) == 1, str(_pending(_uid)))
+
+        # 只有历史补全刚跑完、日常同步已经 40 分钟没跑 → 还是要排同步。
+        # 线上坏过：补全每 16 分钟一段，把「该同步了」的钟一直拨回去，
+        # 结果是「跑完 15 分钟，库里连今天那条活动都没有」。
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,kind,created,started,finished)"
+              " VALUES(?,?,?,?,?,?)", (_uid, "done", "sync", int(_now - 2500),
+                                       int(_now - 2480), int(_now - 2400)))
+        _jobs("INSERT INTO web_jobs(user_id,status,kind,created,started,finished)"
+              " VALUES(?,?,?,?,?,?)", (_uid, "done", "backfill", int(_now - 600),
+                                       int(_now - 580), int(_now - 300)))
+        webapp.auto_tick(force=True)
+        with app.db() as c:
+            _row = c.execute("SELECT kind FROM web_jobs WHERE user_id=? AND "
+                             "status='pending'", (_uid,)).fetchone()
+        check("补全跑完不能把日常同步的钟拨回去",
+              bool(_row) and str(_row["kind"]) == "sync",
+              str(dict(_row) if _row else "没排"))
+
+        # 队列里躺着一截还没开跑的补全时按「下拉同步」：要换成同步，不能不理人
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,kind,created)"
+              " VALUES(?,?,?,?)", (_uid, "pending", "backfill", int(_now)))
+        check("下拉同步能把排队中的补全顶掉",
+              webapp.enqueue(_uid) is True, "enqueue 拒绝了")
+        with app.db() as c:
+            _row = c.execute("SELECT kind FROM web_jobs WHERE user_id=? AND "
+                             "status='pending'", (_uid,)).fetchone()
+        check("顶掉后跑的是同步", bool(_row) and str(_row["kind"]) == "sync",
+              str(dict(_row) if _row else ""))
+
+        # 刚同步过（5 分钟前）→ 不排
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,created,started,finished)"
+              " VALUES(?,?,?,?,?)", (_uid, "done", int(_now - 400),
+                                     int(_now - 390), int(_now - 300)))
+        webapp.auto_tick(force=True)
+        check("刚同步过不重复排", _pending(_uid) == 0, str(_pending(_uid)))
+
+        # 上次是要用户动手的错误（key 过期）→ 24 小时内不再试
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,message,created,finished)"
+              " VALUES(?,?,?,?,?)", (_uid, "error", "佳明 API 密钥失效了",
+                                     int(_now - 5000), int(_now - 3600)))
+        webapp.auto_tick(force=True)
+        check("要用户动手的错误不刷屏", _pending(_uid) == 0, str(_pending(_uid)))
+
+        # 有登录态、又没补到头 → 用同步的空档排一段历史补全
+        _sess = webapp._home(_uid) / "data" / "session.json"
+        _sess.write_text("[]", encoding="utf-8")
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,created,started,finished)"
+              " VALUES(?,?,?,?,?)", (_uid, "done", int(_now - 400),
+                                     int(_now - 390), int(_now - 300)))
+        webapp.auto_tick(force=True)
+        with app.db() as c:
+            _row = c.execute("SELECT kind FROM web_jobs WHERE user_id=? AND "
+                             "status='pending'", (_uid,)).fetchone()
+        check("同步没到点时排历史补全",
+              bool(_row) and str(_row["kind"]) == "backfill",
+              str(dict(_row) if _row else "没排"))
+
+        # 补到最早之后就不该再排（appapi 落了 backfill_done_at）
+        import sqlite3 as _sq
+        _gdb = webapp._home(_uid) / "data" / "garmin.db"
+        _c = _sq.connect(str(_gdb))
+        _c.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
+        _c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('backfill_done_at','2026-11-26 12:00:00')")
+        _c.commit(); _c.close()
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _jobs("INSERT INTO web_jobs(user_id,status,created,started,finished)"
+              " VALUES(?,?,?,?,?)", (_uid, "done", int(_now - 400),
+                                     int(_now - 390), int(_now - 300)))
+        webapp.auto_tick(force=True)
+        check("补到头就不再排", _pending(_uid) == 0, str(_pending(_uid)))
+
+        # 什么都没连（没 key / 没账密 / 没会话）→ 不排
+        _sess.unlink()
+        _kh.unlink()
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        webapp.auto_tick(force=True)
+        check("没连数据源不排空转任务", _pending(_uid) == 0, str(_pending(_uid)))
+
+        _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
+        _wsrc = (Path(__file__).resolve().parent / "webapp.py").read_text(encoding="utf-8")
+        check("worker 循环里挂了轮询（不是只写了函数）",
+              "auto_tick()" in _wsrc.split("def _worker_loop")[1][:800], "")
 
         st, _, txt, _ = req("GET", "/app/static/html2canvas.min.js", cookie="")
         check("出图脚本可访问", st == 200, f"{st}")
@@ -238,8 +611,12 @@ def main() -> int:
         check("登录后 200", st == 200 and js.get("ok") is True, f"{st} {txt[:160]}")
         for _k in ("date", "data_date", "stale_days", "readiness", "load",
                    "sleep", "body", "vitals", "plan", "advice", "flags",
-                   "recent", "meta"):
+                   "recent", "week_act", "meta"):
             check(f"接口有 {_k}", _k in js, txt[:160])
+        # 首屏那排柱子靠它：dates 和 km 必须一一对齐，否则柱子会串位
+        check("week_act 对齐",
+              len(js["week_act"]["dates"]) == len(js["week_act"]["km"]),
+              str(js.get("week_act"))[:120])
         check("数字是 JSON 数字或 null",
               js["readiness"]["score"] is None
               or isinstance(js["readiness"]["score"], int), str(js["readiness"]))
@@ -438,6 +815,133 @@ def main() -> int:
         st, _, page, _ = req("GET", "/s/not-a-real-token")
         check("坏 token 404", st == 404, str(st))
 
+        print("\n3.62 计划页：编辑 / 草稿 / 刷新（App 的写操作页搬上网页）")
+
+        st, _, page, _ = req("GET", "/app/plan/edit", cookie=ck_a)
+        check("编辑页 200", st == 200, str(st))
+        check("编辑页不再指向本机接口", "/__plan/" not in page, page[:200])
+        check("编辑页表单落在 /app/plan/save",
+              'action="/app/plan/save"' in page, page[:200])
+        check("编辑页有底部 tab（和其它页面同一套壳）",
+              'class="webnav"' in page, "")
+        st, _, page, _ = req("GET", "/app/plan/draft", cookie=ck_a)
+        check("草稿页 200（没有草稿也给说明）", st == 200, str(st))
+        check("草稿页「调整目标」指向编辑页",
+              'href="/app/plan/edit"' in page, page[:200])
+        # 未登录不能提交写操作（会话是第一道闸，别靠页面藏按钮）
+        st, _, _, _ = req("POST", "/app/plan/save",
+                          form={"d0_date": "2026-12-01", "d0_kind": "rest"})
+        check("未登录提交课表被挡回登录", st == 303, str(st))
+
+        st, js, txt, hdrs = req("POST", "/app/plan/save",
+                                form={"d0_date": "2026-12-01", "d0_kind": "easy",
+                                      "d0_km": "8"}, cookie=ck_a)
+        check("保存课表 303 回编辑页", st == 303
+              and "/app/plan/edit" in (hdrs.get("Location") or ""), str(st))
+        _ov = sorted((Path(os.environ["RC_WEB_USERS"]).glob("*/data/plan_overrides.json")))
+        check("改动落在这个用户自己的目录里",
+              bool(_ov) and "2026-12-01" in _ov[0].read_text(encoding="utf-8"),
+              str(_ov[:1]))
+
+        st, js, txt, hdrs = req("POST", "/app/plan/refresh", cookie=ck_a)
+        check("刷新计划 303 回计划页（没登录佳明也要给人话）",
+              st == 303 and "/app/plan" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+
+        print("\n3.63 跑完提醒（PWA + Web Push）")
+
+        # 我的页要给出开关（在 PWA 里才有「开启」按钮，标签页里给的是说明）
+        st, _, mepage, _ = req("GET", "/app/me", cookie=ck_a)
+        check("我的页有「跑完提醒」", st == 200 and "跑完提醒" in mepage, str(st))
+        check("推送公钥下发给页面", 'id="pushbox" data-pub="' in mepage
+              and len(mepage.split('data-pub="')[1].split('"')[0]) > 60, "")
+        # 和 App 同一份页面：数据源四行都在；且不再有重复入口
+        # （模型设置曾在上面一行和网格里各出现一次，小组在网格和底栏各一次）
+        for _k in ("佳明 Garmin", "高驰 COROS", "体重数据", "AI 模型服务"):
+            check(f"我的页有「{_k}」", _k in mepage, mepage[:200])
+        check("我的页不再重复「模型设置」入口", "模型设置" not in mepage, "")
+        # 底栏那个「小组」tab 是唯一入口；页内再来一次就是重复
+        check("我的页只有底栏一个小组入口", mepage.count('href="/w"') == 1,
+              str(mepage.count('href="/w"')))
+        # 体重那一行说的是**数据源**（小米/华为/当前来源），和 App 同一句
+        check("我的页体重行说的是数据源",
+              "小米" in mepage and "华为" in mepage and "当前来源" in mepage, "")
+        st, _, btxt, _ = req("GET", "/app/body", cookie=ck_a)
+        check("体重数据源页存在", st == 200 and "体重数据" in btxt, f"{st}")
+        check("体重页有小米登录表单",
+              'name="user"' in btxt and 'name="password"' in btxt, "")
+        check("体重页说清华为只能在手机授权",
+              "只能在手机" in btxt or "OAuth" in btxt, "")
+        # 小米登录要能在网页上走完两步（发码 + 填码）：造一份「等验证码」的
+        # 中间态，页面就该出现发码/填码两个表单。中间态是跨请求落盘的，所以
+        # 这里直接写文件，等于模拟「密码那一步刚过」。
+        _pend = []
+        for _d in Path(os.environ["RC_WEB_USERS"]).glob("*/data"):
+            (_d / "mi_pending.json").write_text(
+                '{"ts": %d, "region": "cn", "verify": {"flag": "4",'
+                ' "masked": "138****1234", "context": "x", "apply_token": "y"},'
+                ' "id_jar": {}, "verify_url": "", "notify_url": ""}'
+                % int(time.time()), encoding="utf-8")
+            _pend.append(_d)
+        st, _, btxt2, _ = req("GET", "/app/body", cookie=ck_a)
+        # 还没发短信：只该有「图形码 + 发送验证码」，不该同时摆出「确认」
+        check("短信未发时只有发送入口",
+              st == 200 and "/app/body/mi-code" in btxt2
+              and "/app/body/mi-verify" not in btxt2,
+              "两个提交按钮一起出现，用户不知道该点哪个")
+        check("验证码页显示掩码手机号",
+              "138****1234" in btxt2, btxt2[:200])
+        # 发出去之后：只留「确认」，发送换成「重新发送」
+        for _d in _pend:
+            (_d / "mi_pending.json").write_text(
+                '{"ts": %d, "sent_at": %d, "region": "cn", "verify": {"flag": "4",'
+                ' "masked": "138****1234", "context": "x", "apply_token": "y"},'
+                ' "id_jar": {}, "verify_url": "", "notify_url": ""}'
+                % (int(time.time()), int(time.time())), encoding="utf-8")
+        st, _, btxt3, _ = req("GET", "/app/body", cookie=ck_a)
+        check("短信已发时只留确认",
+              st == 200 and "/app/body/mi-verify" in btxt3
+              and "/app/body/mi-code" not in btxt3
+              and "/app/body/mi-resend" in btxt3, f"{st}")
+        # 87001（密码那一步就要图形码）是另一种中间态：要出现「图形验证码」表单
+        for _d in _pend:
+            (_d / "mi_pending.json").write_text(
+                '{"ts": %d, "kind": "captcha", "region": "cn", "verify": {},'
+                ' "captcha_url": "https://account.xiaomi.com/pass/getCode?x=1",'
+                ' "id_jar": {}, "verify_url": "", "notify_url": ""}'
+                % int(time.time()), encoding="utf-8")
+        st, _, ctxt, _ = req("GET", "/app/body", cookie=ck_a)
+        check("87001 时页面给出图形验证码这一格",
+              st == 200 and 'name="icode"' in ctxt, f"{st}")
+        check("图形码有「换一张」和「重来一次」",
+              "?cap=1" in ctxt and "/app/body/mi-reset" in ctxt, "")
+        for _d in _pend:
+            (_d / "mi_pending.json").unlink(missing_ok=True)
+        check("service worker 处理推送",
+              "showNotification" in req("GET", "/app/sw.js")[2], "")
+        check("service worker 处理点击",
+              "notificationclick" in req("GET", "/app/sw.js")[2], "")
+
+        # 订阅：缺字段要 400，齐了要落库（endpoint 是唯一键，重复订不会翻倍）
+        _ep = "https://web.push.apple.com/abc123"
+        st, js, _, _ = req("POST", "/app/push/subscribe",
+                           form={"endpoint": _ep}, cookie=ck_a)
+        check("不完整的订阅被拒", st == 400 and not js.get("ok"), str(st))
+        _k = {"endpoint": _ep, "p256dh": "B" * 87, "auth": "a" * 22}
+        st, js, _, _ = req("POST", "/app/push/subscribe", form=_k, cookie=ck_a)
+        check("订阅成功", st == 200 and js.get("count") == 1, str(js))
+        st, js, _, _ = req("POST", "/app/push/subscribe", form=_k, cookie=ck_a)
+        check("同一台设备重复订阅不翻倍", js.get("count") == 1, str(js))
+        # 订阅之后，这个用户的轮询间隔要压到 5 分钟
+        check("订阅后轮询压到 5 分钟",
+              webapp.PUSH_EVERY < webapp.AUTO_POLL_AFTER, "")
+        # 测试推送：沙箱里连不上推送服务，但接口必须**回 JSON 而不是 500**
+        st, js, _, _ = req("POST", "/app/push/test", cookie=ck_a)
+        check("测试推送失败也说人话", st == 200 and "ok" in js, str(js)[:120])
+        st, js, _, _ = req("POST", "/app/push/unsubscribe",
+                           form={"endpoint": _ep}, cookie=ck_a)
+        check("退订后计数归零", st == 200 and js.get("count") == 0, str(js))
+
         print("\n3.61 代码包按 APK 版本各存一份")
 
         # 造两份索引：最新的是给 2.0.4 的，另外单独给 2.0.3 留一份。
@@ -509,37 +1013,20 @@ def main() -> int:
         check("含 url() 的样式被拒（返回空）", st == 200 and js.get("css") == "",
               str(js)[:160])
 
-        print("\n3.6 新版静态页与灰度开关")
-        st, _, txt, hdrs = req("GET", "/next")
-        check("/next 可访问", st == 200 and "root" in txt, f"{st}")
-        st, _, txt, _ = req("GET", "/next/history")
-        check("深链接回 index（history 回退）", st == 200 and "root" in txt, str(st))
-        st, _, txt, _ = req("GET", "/next/assets/nope-123.js")
-        check("找不到的资产不抛 500", st == 200, str(st))
-
-        st, _, txt, hdrs = req("GET", "/app?spa=1", cookie=ck_a)
-        check("?spa=1 跳到 /next",
-              st in (302, 303) and hdrs.get("Location") == "/next",
+        print("\n3.6 只有一套界面（SPA 已下线）")
+        st, _, txt, hdrs = req("GET", "/next", cookie=ck_a)
+        check("/next 已下线（303/302 回首页）",
+              st in (302, 303) and hdrs.get("Location") in ("/", "/app"),
               f"{st} {hdrs.get('Location')}")
-        # 这个测试用户没连数据源，旧页面自己会 303 到「连接数据源」——重要的是
-        # 别被送去 /next。所以只断言「没跳新版」，不硬要求 200。
-        st, _, txt, hdrs = req("GET", "/w?spa=1", cookie=ck_a)
-        check("小组旧页在开关下跳新版",
-              st in (302, 303) and hdrs.get("Location") == "/next/group",
+        # 灰度开关一并退休：带 ?spa=1 也只是旧页面，绝不跳新版
+        st, _, txt, hdrs = req("GET", "/app?spa=1", cookie=ck_a)
+        check("?spa=1 不再跳新版",
+              "/next" not in (hdrs.get("Location") or ""),
               f"{st} {hdrs.get('Location')}")
         st, _, txt, hdrs = req("GET", f"/w/g/{gid}?spa=1", cookie=ck_a)
-        check("组页旧路径也跳新版",
-              st in (302, 303) and hdrs.get("Location") == f"/next/group/{gid}",
+        check("组页带 ?spa=1 也留在旧页",
+              "/next" not in (hdrs.get("Location") or ""),
               f"{st} {hdrs.get('Location')}")
-        st, _, txt, _ = req("GET", f"/w/g/{gid}?spa=0", cookie=ck_a)
-        check("?spa=0 仍是旧组页", st == 200 and "本周榜" in txt, f"{st}")
-
-        st, _, txt, hdrs0 = req("GET", "/app?spa=0", cookie=ck_a)
-        if st in (302, 303):
-            check("?spa=0 不回新版", hdrs0.get("Location") != "/next",
-                  str(hdrs0.get("Location")))
-        else:
-            check("?spa=0 仍是旧页面", st == 200 and "恢复度" in txt, str(st))
 
         print("\n4. 权限")
         st, _, txt, _ = req("GET", f"/w/g/{gid}", cookie="")
