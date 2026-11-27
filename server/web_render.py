@@ -63,9 +63,11 @@ def main() -> int:
         html = (ui.plan_draft_page("", msg) if kind == "plan-draft"
                 else ui.plan_edit_page("", msg))
     elif kind == "event":
+        # web=True：附件上传/改名、GPX、规程截图 OCR 都不渲染（走 raw 通道，
+        # 网页端还没有），改成一句「请在手机上添加」。
         from garmin_cn import eventui
 
-        html = eventui.render_page(qs)
+        html = eventui.render_page(qs, web=True)
     elif kind == "sports":
         # 运动设置：心率区间 / FTP。表单提交到 /app/sports，由 webapp 转成
         # sports.save_settings()，不经过 App 的 /__sports（那条只认本机）。

@@ -872,7 +872,11 @@ def _hms(sec) -> str:
     return "%d:%02d:%02d" % (t // 3600, t % 3600 // 60, t % 60)
 
 
-def render_page(qs: dict | None = None) -> str:
+def render_page(qs: dict | None = None, web: bool = False) -> str:
+    """赛事页。`web=True` 是网页版：**附件上传 / 改名 / GPX / 规程截图 OCR 不渲染**
+    —— 这几样要走 multipart/raw 通道，网页端还没有；与其摆一个点不动的按钮，
+    不如说清楚「在手机上加」。
+    """
     qs = qs or {}
 
     def _q(k: str) -> str | None:
@@ -1255,13 +1259,21 @@ def render_page(qs: dict | None = None) -> str:
                 f'<input type="hidden" name="name" value="{ui.esc(f["name"])}">'
                 '<button class="dfb danger" type="submit" '
                 f'aria-label="删除附件 {ui.esc(f["name"])}">删除</button></form>')
-            rows_f.append(
-                f'<div class="df"><div class="dfl">'
-                f'<a class="dfn" href="{prev}">{ui.esc(f["name"])}</a>'
-                f'<span class="dfs">{size}</span></div>'
-                f'<div class="dfa"><a class="dfb" href="{prev}">预览</a>'
-                f'<button class="dfb" data-act="openUrl:{url}" type="button">用其他应用打开</button>'
-                + del_form + "</div>" + rename_form + "</div>")
+            if web:
+                # 网页版：**不链接**。附件在用户目录里，网页还没有下载路由；
+                # 链接到 App 的 `/event-doc` 会 404，比不给链接更糟。
+                rows_f.append(
+                    f'<div class="df"><div class="dfl">'
+                    f'<span class="dfn">{ui.esc(f["name"])}</span>'
+                    f'<span class="dfs">{size} · 手机上看</span></div></div>')
+            else:
+                rows_f.append(
+                    f'<div class="df"><div class="dfl">'
+                    f'<a class="dfn" href="{prev}">{ui.esc(f["name"])}</a>'
+                    f'<span class="dfs">{size}</span></div>'
+                    f'<div class="dfa"><a class="dfb" href="{prev}">预览</a>'
+                    f'<button class="dfb" data-act="openUrl:{url}" type="button">用其他应用打开</button>'
+                    + del_form + "</div>" + rename_form + "</div>")
         files_html = ('<div class="dg">附件 · 点名字在软件内预览；PDF / Office 走系统应用</div>'
                       + "".join(rows_f))
 
@@ -1288,10 +1300,13 @@ def render_page(qs: dict | None = None) -> str:
         + "规程 PDF、参赛号截图可以点右上「传附件」直接选文件。"
         + '<b>订好的酒店 / 航班 / 高铁请到 <a href="#trip">行程与预订</a> 单条添加</b>：'
         + "那里能定位并在赛道图上标点，也会单独提醒。</p>"
-        + '<div class="pager" style="margin:10px 0 2px">'
-          f'<div class="btn primary" data-act="attach:{slug}">传附件</div>'
-          '<span class="fhint" style="margin-left:10px">PDF / 图片 / 文本，单个 ≤ 20 MB</span>'
-          "</div>"
+        + ("" if web else
+           '<div class="pager" style="margin:10px 0 2px">'
+           f'<div class="btn primary" data-act="attach:{slug}">传附件</div>'
+           '<span class="fhint" style="margin-left:10px">PDF / 图片 / 文本，单个 ≤ 20 MB</span>'
+           "</div>")
+        + ("<p class=\"hint\">网页版暂不支持上传附件（PDF / 图片），"
+           "这几项请在手机上添加。</p>" if web else "")
         + ("".join(docs_rows) if docs_rows else
            '<div class="sub2">还没有文字资料，下面加一条。</div>')
         + files_html + doc_form)

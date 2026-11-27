@@ -27,7 +27,7 @@ def main() -> int:
 
     if kind not in ("today", "sync_pull", "sync_push", "share_meta",
                     "plan_check", "sports_get", "sports_save", "native",
-                    "posture_assess", "posture_clear"):
+                    "posture_assess", "posture_clear", "event"):
         print(f"unknown view: {kind}", file=sys.stderr)
         return 2
 
@@ -144,6 +144,16 @@ def main() -> int:
                     except Exception:       # noqa: BLE001
                         pass
                     out = {"ok": True, "result": res}
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    if kind == "event":
+        # 赛事写动作：和 App 的 `__event/*` 调**同一个** `eventact.act`，
+        # 两边只有「结果怎么变成跳转」不同（App 是 303 Handler，这边回 JSON）。
+        from garmin_cn import eventact
+
+        out = eventact.act(str(payload.get("act") or ""),
+                           payload.get("form") or {})
         sys.stdout.write(json.dumps(out, ensure_ascii=False))
         return 0
 

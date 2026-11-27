@@ -94,6 +94,11 @@ _check("test_web", _py("server/test_web.py"),
 _check("test_manage", _py("server/test_manage.py"),
        _any("server/manage.py", "server/webapp.py", "server/app.py"),
        "后台管理页与权限")
+_check("test_eventact", _py("tools/test_eventact.py"),
+       _any("garmin_cn/eventact.py", "garmin_cn/eventui.py", "garmin_cn/event.py",
+            "garmin_cn/ingest.py", "garmin_cn/serve.py"),
+       why="赛事写动作（App/网页共用）")
+
 _check("test_groups", _py("server/test_groups.py"),
        _any("server/groups.py", "server/ranking.py", "server/live.py",
             "server/web.py", "server/webgroup.py",

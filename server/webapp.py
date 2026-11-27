@@ -498,6 +498,20 @@ def _webify(html: str) -> str:
         ('action="/view"', 'action="/app/view"'),
         ('href="/plan?', 'href="/app/plan?'),
         ('href="/plan"', 'href="/app/plan"'),
+        # 赛事写动作：网页版能做的这几个改成 /app/event/<kind>；
+        # 附件上传 / GPX / 规程截图 OCR 走不了表单，页面在网页模式下不渲染。
+        ('action="/__event/new"', 'action="/app/event/new"'),
+        ('action="/__event/import"', 'action="/app/event/import"'),
+        ('action="/__event/prev"', 'action="/app/event/prev"'),
+        ('action="/__event/target"', 'action="/app/event/target"'),
+        ('action="/__event/fuel"', 'action="/app/event/fuel"'),
+        ('action="/__event/course"', 'action="/app/event/course"'),
+        ('action="/__event/race"', 'action="/app/event/race"'),
+        ('action="/__event/trip"', 'action="/app/event/trip"'),
+        ('action="/__event/gear"', 'action="/app/event/gear"'),
+        ('action="/__event/remind"', 'action="/app/event/remind"'),
+        ('action="/__event/delete"', 'action="/app/event/delete"'),
+        ('action="/__event/doc"', 'action="/app/event/doc"'),
         ('href="/event?', 'href="/app/event?'),
         ('href="/event"', 'href="/app/event"'),
         ('href="/me"', 'href="/app/me"'),
@@ -1238,6 +1252,40 @@ def _body_page(handler, me, qs: dict) -> None:
                   back=("返回我的", "/app/me"),
                   foot="账号密码只用于这一次登录；令牌存服务器，断开即删。")
     _send_html(handler, _shell(html, "/app/me"))
+
+
+def _event_act_post(handler, me, act: str, form: dict) -> None:
+    """`POST /app/event/<act>`：赛事页的写动作（新建 / 目标 / 行程 / 装备…）。
+
+    和 App 的 `__event/*` 走同一个 `garmin_cn/eventact.py::act`——校验文案、
+    成功提示、落在哪一块，全都只有一份。这里只做「表单 → 子进程 → 303」。
+    """
+    uid = int(me["user_id"])
+    from garmin_cn import eventact          # 只为拿 KINDS（判断认不认识这个动作）
+
+    if act not in eventact.KINDS:
+        return _json(handler, {"ok": False,
+                               "error": f"网页版还不支持这个动作：{act}"}, 404)
+    # 表单值统一成单值字符串：eventact 只认 {key: str}
+    flat = {}
+    for k, v in (form or {}).items():
+        flat[k] = str(v[0]) if isinstance(v, list) and v else str(v or "")
+    out = _api_call(uid, "event", {"act": act, "form": flat}, timeout=60)
+    if out.get("path") == "/":
+        return _redirect(handler, "/app")
+    q = []
+    if out.get("slug"):
+        q.append("slug=" + urllib.parse.quote(str(out["slug"])))
+    if out.get("err"):
+        q.append("err=" + urllib.parse.quote(str(out["err"])))
+    elif out.get("msg"):
+        q.append("ok=" + urllib.parse.quote(str(out["msg"])))
+    if out.get("anchor"):
+        q.append("at=" + urllib.parse.quote(str(out["anchor"])))
+    loc = "/app/event" + (("?" + "&".join(q)) if q else "")
+    if out.get("anchor"):
+        loc += "#" + str(out["anchor"])
+    return _redirect(handler, loc)
 
 
 def _body_post(handler, me, act: str, form: dict) -> None:
@@ -3743,6 +3791,10 @@ def handle_post(handler) -> None:
     me = _me(handler)
     if not me:
         return _redirect(handler, "/app/login")
+    if path.startswith("/app/event/"):
+        # 赛事写动作：和 App 的 `__event/*` 同一个 `eventact.act`，
+        # 结果按 PRG 回跳（和 App 一样带 ok/err/at 三个参数）。
+        return _event_act_post(handler, me, path.rsplit("/", 1)[-1], form)
     if path.startswith("/app/body/"):
         # 体重数据源的动作是**普通表单**（小米账号密码/验证码/来源），
         # 所以要放在 `_read_form()` 之后；放前面会连 me/form 都没定义。

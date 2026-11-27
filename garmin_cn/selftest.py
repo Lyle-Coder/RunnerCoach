@@ -9159,6 +9159,28 @@ def run() -> int:
     assert 'def f(k: str, d: str = "") -> str:' in _wa11, \
         "体重页没有统一的表单取值函数（列表坑会复发）"
 
+    # ---- 赛事写动作：一份代码两个端 -------------------------------------
+    # 以前这些动作长在 serve.py 的 Handler 里（读表单 + 调模块 + 拼 303 混在一起），
+    # 网页端拿不到 Handler，只能整段重写——校验文案和跳转立刻开始漂。
+    import re as _re13
+
+    from garmin_cn import eventact as _EA13
+
+    _ev13 = (ROOT / "garmin_cn/eventui.py").read_text(encoding="utf-8")
+    _acts13 = set(_re13.findall(r'action="/__event/([a-z_]+)"', _ev13))
+    # 走 raw/multipart 通道的（附件上传/改名、GPX、规程截图 OCR）：网页端不渲染控件
+    _raw13 = {"attach", "file", "gpx", "cp_ocr"}
+    _miss13 = _acts13 - set(_EA13.KINDS) - _raw13
+    assert not _miss13, f"这些赛事动作还没有共用的 act：{sorted(_miss13)}"
+    _srv13 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    for _m13 in ("_event_race", "_event_edit", "_event_trip", "_event_doc",
+                 "_event_gear", "_event_delete", "_event_ingest", "_event_remind"):
+        _blk13 = _srv13.split(f"def {_m13}(")[1].split("\n    def ")[0]
+        assert "_event_do(" in _blk13, f"{_m13} 没有走 eventact（又在自己解析表单）"
+    _wa13 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert 'path.startswith("/app/event/")' in _wa13, "网页没有赛事写动作路由"
+    assert 'action="/__event/course"' in _wa13, "赛事表单没有改写到 /app"
+
     # ---- 小米登录的中间态（网页版要跨请求走完验证码）--------------------
     # App 里 `_MI["cloud"]` 常驻一个进程，登录→图形码→短信码共用同一个对象；
     # 网页版每个请求是新进程，必须把这一小份状态落盘（10 分钟），否则

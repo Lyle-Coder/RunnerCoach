@@ -323,6 +323,37 @@ def main() -> int:
         # 两个跳转目标必须真的存在，否则点了就是「页面不存在」
         st, _, etxt, _ = req("GET", "/app/event", cookie=ck_a)
         check("备赛页存在", st == 200 and "赛事" in etxt, f"{st}")
+        check("赛事页的表单指向 /app（不是 App 的 __event）",
+              'action="/app/event/' in etxt and "__event" not in etxt, "")
+
+        # 赛事写动作：网页版和 App 调同一个 eventact，页面上的按钮必须真的能改
+        st, _, _, hd = req("POST", "/app/event/new",
+                           form={"name": "网页赛事", "date": "2027-05-01",
+                                 "distance_km": "30", "ascent_m": "900"},
+                           cookie=ck_a)
+        loc = urllib.parse.unquote(hd.get("Location") or "")
+        check("网页能新建赛事", st == 303 and "slug=" in loc, f"{st} {loc}")
+        _slug = ""
+        if "slug=" in loc:
+            _slug = loc.split("slug=")[1].split("&")[0]
+        st, _, dtxt, _ = req("GET", f"/app/event?slug={_slug}", cookie=ck_a)
+        check("新建的赛事能在网页打开",
+              st == 200 and "网页赛事" in dtxt, f"{st}")
+        st, _, _, hd = req("POST", "/app/event/target",
+                           form={"slug": _slug, "goal_hh": "4", "goal_mm": "30"},
+                           cookie=ck_a)
+        check("网页能改目标", st == 303 and "err=" not in (hd.get("Location") or ""),
+              f"{st} {hd.get('Location')}")
+        st, _, _, hd = req("POST", "/app/event/gear",
+                           form={"slug": _slug, "idx": "0", "done": "1"},
+                           cookie=ck_a)
+        check("网页能勾装备", st == 303, f"{st}")
+        st, _, _, hd = req("POST", "/app/event/delete",
+                           form={"slug": _slug}, cookie=ck_a)
+        check("网页能删赛事", st == 303
+              and "err=" not in (hd.get("Location") or ""), f"{st}")
+        st, js, _, _ = req("POST", "/app/event/nope", form={}, cookie=ck_a)
+        check("不认识的赛事动作回 404 而不是 500", st == 404, f"{st}")
         st, _, ptxt, _ = req("GET", "/app/posture", cookie=ck_a)
         check("力量页存在", st == 200 and "体态评估" in ptxt, f"{st}")
         check("力量页的照片上传指向 /app（不是 App 的 /__posture）",
