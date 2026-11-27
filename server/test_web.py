@@ -462,7 +462,12 @@ def main() -> int:
               f"{st} {hdrs.get('Location')}")
 
         st, _, txt, _ = req("GET", "/app/me", cookie=ck_a)
-        check("我的页列出官方 API", "佳明官方 API" in txt, txt[:400])
+        # 佳明那一行现在由页面自己读盘算（`GAPI.state()` + `A.status()`），
+        # 未配 key 时写「未登录 · 未设置账号」，配了写「官方 API 已配置」。
+        # 断言「有状态文字」而不是某个固定措辞——措辞会跟着真实状态变。
+        check("我的页数据源行有真实状态文字",
+              "未登录" in txt or "官方 API" in txt or "已保存登录" in txt,
+              txt[:400])
 
         print("\n3c2'. 下拉同步（与手机端对齐）")
         # 页面上要真的装了那个手势脚本，而且旧的「每 25 秒整页刷新」要没了

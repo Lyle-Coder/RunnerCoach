@@ -279,6 +279,21 @@ def _del_creds(uid: int, source: str | None = None) -> None:
         pass
 
 
+def _coros_email(uid: int) -> str:
+    """高驰 token 里记着的账号（`data/coros_auth.json`）。
+
+    高驰连上之后只留 token，`web_creds` 里不再有它的条目；页面要显示
+    「已连接 xxx@xx」就得从这份 token 读——和 `CorosCloud.load()` 同一个来源，
+    不另存一份。
+    """
+    p = _home(uid) / "data" / "coros_auth.json"
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(d.get("email") or "") if isinstance(d, dict) else ""
+
+
 def _has_key(uid: int) -> bool:
     """这个用户有没有配佳明官方 API 密钥（只读、长期、不用密码的那条通道）。
 
@@ -1075,26 +1090,9 @@ def _me_page(handler, me, qs: dict) -> None:
     """
     uid = int(me["user_id"])
     msg = (qs.get("msg") or [""])[0]
-    # 网页版的数据源现状来自 web_creds / 会话 / API 密钥，`ui.me_page` 读不到
-    # （它读的是 App 本机文件）。这里算好三段描述传进去，页面只管排版。
-    creds = _creds_all(uid)
-    _parts = []
-    for _k in ("garmin", "coros"):
-        _r = creds.get(_k)
-        _parts.append(f"{_k}={'已连接 ' + str(_r['email']) if _r else '未连接'}")
-    if _has_key(uid):
-        _parts.append("佳明官方 API 已配置")
-    if (_home(uid) / "data" / "session.json").exists():
-        _parts.append("登录态已导入")
-    _src = " · ".join(_parts)
-    web_state = {
-        "garmin": _src if (_has_key(uid) or creds.get("garmin")) else "",
-        "coros": ("已连接 " + str(creds["coros"]["email"]) if creds.get("coros")
-                  else "未连接 · 点开可以登录"),
-        "weight": _weight_row(uid),
-    }
-    qs = dict(qs or {})
-    qs["web_state"] = web_state
+    # 数据源现状由页面自己读盘算（`A.status()` / `coros_status()` … 读的都是
+    # `HOME/data/`，渲染子进程的 GARMIN_HOME 就是这个人）。父进程不再算一份传进去
+    # ——同一件事两套判断，少传一项就显示错。
     html = _render(uid, "me-web", qs)
     html = html.replace('<div id="webpush-slot"></div>',
                         _push_card(uid), 1)
@@ -1268,7 +1266,9 @@ def _account_page(handler, me, qs: dict) -> None:
     row = dict(me)
     uid = int(row["user_id"])
     qs = dict(qs or {})
-    qs["web_state"] = {
+    # 注意：这里传的是**账号信息**（服务器库里的），和「数据源状态」不是一回事
+    # ——后者由页面自己读 `HOME/data/` 算，父进程不再插手。
+    qs["acct_state"] = {
         "logged_in": True,
         "label": str(A._mask(str(row.get("phone") or "")) or ""),
         "nickname": str(row.get("nickname") or ""),
@@ -1487,22 +1487,6 @@ def _body_post(handler, me, act: str, form: dict) -> None:
 
 _BODY_LABELS = {"auto": "自动（秤优先）", "mi": "小米", "huawei": "华为",
                 "ble": "蓝牙秤", "csv": "文件导入", "garmin": "佳明"}
-
-
-def _weight_row(uid: int) -> str:
-    """「我的 → 体重数据」那一行：**说来源**（和 App 同一句），数值附在后面。"""
-    mi = _api_call(uid, "native", {"fn": "mi_status"})
-    hw = _api_call(uid, "native", {"fn": "hw_status"})
-    src = _api_call(uid, "native", {"fn": "body_sources"})
-    mi_ok = "已保存登录信息" if mi.get("logged_in") else "未连接"
-    hw_ok = "已保存登录信息" if hw.get("logged_in") else "未连接"
-    pref = str(src.get("preferred") or "auto")
-    label = (src.get("labels") or _BODY_LABELS).get(pref) or _BODY_LABELS.get(pref, pref)
-    latest = _weight_line(uid)
-    if latest.startswith("还没有"):
-        latest = ""
-    return " · ".join(x for x in (f"小米 {mi_ok}", f"华为 {hw_ok}",
-                                  f"当前来源 {label}", latest) if x)
 
 
 def _weight_line(uid: int) -> str:
@@ -2338,7 +2322,9 @@ def _connect_page(handler, me, qs: dict) -> None:
     uid = int(me["user_id"])
     creds = _creds_all(uid)
     g_creds = creds.get("garmin")
-    c_creds = creds.get("coros")
+    # 高驰连上之后只留 token（`data/coros_auth.json`），`web_creds` 里不再有它；
+    # 展示用账号从那份 token 里读（和 `CorosCloud.load()` 同一个来源）。
+    c_email = _coros_email(uid)
     msg = (qs.get("msg") or [""])[0]
     note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
     if not _has_key(uid):
@@ -2351,11 +2337,11 @@ def _connect_page(handler, me, qs: dict) -> None:
     # 页面（`ui.me_page(web=True)`），App 没有「删除服务器上的账密」这件事。
     # 表单也不能嵌进 rows（<a> 里套 <form> 是非法结构），放这儿正合适。
     existing = ""
-    for _r, _label, _key in ((g_creds, "佳明", "garmin"),
-                             (c_creds, "高驰", "coros")):
-        if _r:
+    for _email, _label, _key in ((str(g_creds["email"]) if g_creds else "", "佳明", "garmin"),
+                                 (c_email, "高驰", "coros")):
+        if _email:
             existing += ('<div class="webbanner">已连接 ' + _label + ' '
-                         + H.escape(str(_r["email"]))
+                         + H.escape(_email)
                          + '，重新填写会替换这一个源。'
                          '<form method="post" action="/app/forget" '
                          'style="display:inline;margin-left:8px">'
@@ -2384,8 +2370,7 @@ def _connect_page(handler, me, qs: dict) -> None:
         '<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0 4px">'
         '<input type="checkbox" name="consent" value="1" required '
         'style="width:18px;height:18px;margin-top:2px">'
-        '<span>我同意服务器加密保存佳明账号密码，用于自动保持登录、定期更新数据。'
-        '如果你手机上没装 App，队里开了「帮队友」的设备可能会替你登录一次；'
+        '<span>我同意加密保存佳明账号密码，仅用于「帮队友」的设备代登录；'
         '密码不会显示在任何页面或日志里，可随时删除。</span></label>'
         '<div class="webrow"><button class="btn primary" type="submit">保存</button>'
         '<a class="btn" href="/app">取消</a></div></form>'
@@ -2405,17 +2390,16 @@ def _connect_page(handler, me, qs: dict) -> None:
         '<input type="hidden" name="source" value="coros">'
         '<label>账号（邮箱）</label>'
         '<input type="email" name="email" autocomplete="username" '
-        f'value="{H.escape(str(c_creds["email"]) if c_creds else "")}">'
+        f'value="{H.escape(c_email)}" required>'
         '<label>密码</label>'
         '<input type="password" name="password" autocomplete="current-password" '
-        'placeholder="AES-GCM 加密后保存">'
-        '<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0 4px">'
-        '<input type="checkbox" name="consent" value="1" style="width:18px;height:18px;margin-top:2px">'
-        '<span>我同意服务器保存加密后的账号密码，并每天替我在后台同步训练数据；'
-        '可随时在「管理数据源」删除。</span></label>'
-        '<div class="webrow"><button class="btn primary" type="submit">保存并同步</button>'
+        'placeholder="只在这次登录时用" required>'
+        '<div class="webrow"><button class="btn primary" type="submit">登录并同步</button>'
         '<a class="btn" href="/app">取消</a></div></form>'
-        '<div class="webk">只保存加密后的密码，不出现在日志、页面或接口返回里。</div></div>'
+        # 高驰是普通账密直连，登录成功后就只留 token —— 密码不落盘。
+        # 以前这里存的是「加密后的密码」，每次同步都塞给子进程，没有必要。
+        '<div class="webk">密码只用于这一次登录：服务器只保存高驰发的令牌'
+        '（可续期，24 小时一换），不保存密码。想断开就去「删除」。</div></div>'
     )
     # 二级页必须有返回：这页从「我的」进来，只靠底栏的话用户找不到路。
     html = U.page("APP · 连接数据源", "连接数据源", "服务器代你同步", body,
@@ -2648,10 +2632,29 @@ def _connect_post(handler, form: dict, me) -> None:
     consent = (form.get("consent") or [""])[0] == "1"
     if source not in ("garmin", "coros"):
         source = "garmin"
-    if not consent:
-        return _redirect(handler, "/app/connect?msg=" + urllib.parse.quote("要先勾选同意"))
     if not email or "@" not in email or not password:
         return _redirect(handler, "/app/connect?msg=" + urllib.parse.quote("账号和密码都要填"))
+
+    if source == "coros":
+        # 高驰是**普通账密直连**：连接时就登录一次，token 落到
+        # `data/coros_auth.json`（和 App 同一份），之后就只读 token 同步。
+        # 以前是把密码存进 `web_creds`，每次同步都把它塞给子进程——
+        # 密码在盘上躺着、还每次过一遍管道，没有必要。
+        out = _api_call(uid, "native",
+                        {"fn": "coros_login",
+                         "kwargs": {"email": email, "password": password}},
+                        timeout=90)
+        if not out.get("ok"):
+            return _redirect(handler, "/app/connect?msg=" + urllib.parse.quote(
+                "高驰登录失败：" + str(out.get("error") or "账号或密码不对")[:120]))
+        _del_creds(uid, "coros")       # 老版本存过密码的，顺手清掉
+        enqueue(uid)
+        _region = out.get("region_cn") or out.get("region") or ""
+        return _redirect(handler, "/app/me?msg=" + urllib.parse.quote(
+            f"高驰已连接{f'（{_region}）' if _region else ''}，正在同步"))
+
+    if not consent:
+        return _redirect(handler, "/app/connect?msg=" + urllib.parse.quote("要先勾选同意"))
     try:
         _save_creds(uid, source, email, password)
     except Exception as e:      # noqa: BLE001
@@ -2662,7 +2665,7 @@ def _connect_post(handler, form: dict, me) -> None:
         (_home(uid) / "data" / "session.json").unlink()
     except OSError:
         pass
-    if source == "garmin" and relay_enabled():
+    if relay_enabled():
         # 佳明：直接排中转任务。服务器自己登不进去，先跑一次同步只会白等
         # 一次 401，再回过头去排任务。
         if request_relay(uid):
@@ -3634,7 +3637,11 @@ def _run_job(job: dict) -> None:
     # 官方 API 密钥是第三条路，也是最省事的那条：只读、长期、不用密码。
     # 它自己的调用在子进程里按 GARMIN_HOME 读盘，父进程只要知道「有没有」。
     has_key = _has_key(uid)
-    if not cr and not has_session and not has_key:
+    # 高驰连上之后**只留 token**（`data/coros_auth.json`），`web_creds` 里
+    # 没有它的条目了。这里必须认这条路，否则「连接成功却同步不动」——
+    # 会被判成「还没有连接数据源」。
+    has_coros = (_home(uid) / "data" / "coros_auth.json").is_file()
+    if not cr and not has_session and not has_key and not has_coros:
         return _finish(int(job["id"]), False, "还没有连接数据源，需要先连接一次")
     if cr:
         try:
@@ -3645,7 +3652,10 @@ def _run_job(job: dict) -> None:
                            "保存的账号读不出来了，需要重新连接")
         source, email = str(cr["source"]), str(cr["email"])
     else:
-        password, source, email = "", "garmin", ""
+        password, email = "", ""
+        # 没有保存的密码时按「盘上有谁的 token」选通道：佳明优先（保持原行为，
+        # 一用户一主源），佳明一条通道都没有时才走高驰。
+        source = "garmin" if (has_session or has_key) else "coros"
     st = _stats(uid)
     days = 30 if st["days"] == 0 else 3
     env = os.environ.copy()

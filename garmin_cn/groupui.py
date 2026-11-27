@@ -231,7 +231,7 @@ def _km(m: int | float | None) -> str:
 # ---------------------------------------------------------------- 账号
 def account_page(token: str, message: str = "", account: str = "",
                  dev_code: str = "", from_: str = "", web: bool = False,
-                 web_state: dict | None = None) -> str:
+                 acct: dict | None = None) -> str:
     """账号页。`from_="groups"` 时返回小组，其余返回「我的」。
 
     同一个页面两个入口（我的 tab / 小组未登录），页内返回必须跟来源一致，
@@ -240,7 +240,7 @@ def account_page(token: str, message: str = "", account: str = "",
     `web=True` 是网页版：
     - **未登录不渲染发码表单**——网页版有统一登录页（`/app/login`），
       在这里再放一套，就是两个登录入口（也是两套限流与两步流程）；
-    - 账号现状由 `web_state` 传（网页的账号在服务器库 `users` 表，
+    - 账号现状由 `acct` 传（网页的账号在服务器库 `users` 表，
       `AC.state()` 读的是本机 `data/account.json`，在这里是空的）；
     - 表单地址改成 `/app/account/*`，令牌走 Cookie，不再需要隐藏字段。
     """
@@ -251,12 +251,12 @@ def account_page(token: str, message: str = "", account: str = "",
     _back = ((("返回小组", "/w") if w else ("返回小组", "/groups"))
              if from_ == "groups" else ("返回我的", "/app/me" if w else "/me"))
     tok = "" if w else _tok(token)
-    st = (web_state or {"logged_in": False, "label": ""}) if w else AC.state()
+    st = (acct or {"logged_in": False, "label": ""}) if w else AC.state()
     msg = _msg(message)
     if st["logged_in"]:
         if w:
             # 网页版：昵称与账号都在 users 行上（webapp 算好传进来）
-            _nick = str((web_state or {}).get("nickname") or "")
+            _nick = str((acct or {}).get("nickname") or "")
         else:
             _me = AC.me()
             _nick = str((_me or {}).get("nickname") or "") if _me.get("ok") else ""

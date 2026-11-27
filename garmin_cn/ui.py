@@ -2836,7 +2836,7 @@ def sports_page(token: str, message: str = "") -> str:
     return page("SPORTS · 运动设置", "运动设置", "可以分别设置跑步和骑行的参数", body, back=("返回我的", "/me"))
 
 
-def me_page(web: bool = False, web_state: dict | None = None) -> str:
+def me_page(web: bool = False) -> str:
     """「我的」tab：数据源、低频动作、产物、关于。原本都在右上角 ⋮ 里。
 
     `web=True` 是网页版：**同一份页面**，只把「做不到的东西」换掉——
@@ -2847,10 +2847,12 @@ def me_page(web: bool = False, web_state: dict | None = None) -> str:
     """
     from . import appapi as A
 
-    # 网页版的数据源现状**不在 appapi 里**：网页的账密存在服务器库的
-    # web_creds 表（按 user_id + source），App 那套 status()/coros_status()
-    # 读的是本机文件。所以由 webapp 算好三段描述传进来，页面只负责排版。
-    _ws = web_state or {}
+    # 数据源现状**两个端只有一份算法**：`status()` / `coros_status()` /
+    # `mi_status()` / `hw_status()` 读的都是 `HOME/data/` 下的文件
+    # （session.json / coros_auth.json / mi_auth.json …），而网页版渲染子进程
+    # 的 `GARMIN_HOME` 就是这个人，读到的和 App 完全一样。
+    # 以前这里是「父进程查服务器库 web_creds 再传进来」（web_state），
+    # 于是同一件事有两套判断，`web_state` 少传一项就显示错。
     st = A.status()
     cov = coverage()
     try:
@@ -2965,18 +2967,15 @@ def me_page(web: bool = False, web_state: dict | None = None) -> str:
         # 网页版能做的三件事：佳明 API/密钥、高驰登录、模型设置。其余行都是
         # 本机能力（Keep 登录、小米/华为体重、简洁模式、账号卡片），没有落点。
         sources = (
-            row("G", "佳明 Garmin", _ws.get("garmin") or _g_desc,
-                href="/app/garmin-api") +
-            row("C", "高驰 COROS", _ws.get("coros") or c_sub,
-                href="/app/connect", tone="b") +
+            row("G", "佳明 Garmin", _g_desc, href="/app/garmin-api") +
+            row("C", "高驰 COROS", c_sub, href="/app/connect", tone="b") +
             # 体重：这一行说的是**数据源**（和 App 同一句话：小米/华为登没登、
             # 当前用哪个），不是光报一个数。网页版的账密在服务器上，所以状态
             # 由 webapp 算好传进来；数值只是附在后面。
             row("W", "体重数据",
-                _ws.get("weight") or f"小米 {m_ok} · 华为 {h_ok} · "
-                                     f"当前来源 {esc(pref_label)}",
+                f"小米 {m_ok} · 华为 {h_ok} · 当前来源 {esc(pref_label)}",
                 href="/app/body", tone="a") +
-            row("◍", "AI 模型服务", _ws.get("ai") or ai_sub,
+            row("◍", "AI 模型服务", ai_sub,
                 href="/app/ai/settings", tone="b") +
             # 账号卡片：网页版和 App 是同一份 `groupui.account_page`。
             # 之前这一行被拿掉，是因为网页账号在 `users` 表、而那一页读的是

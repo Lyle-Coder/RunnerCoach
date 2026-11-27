@@ -7041,14 +7041,18 @@ def run() -> int:
     assert "def _creds_all" in _wsapp and "def _creds(uid: int, source" in _wsapp
     assert "ON CONFLICT(user_id,source)" in _wsapp, \
         "保存凭据还在按 user_id 覆盖"
-    # 「我的」页现在和 App 同一份（`ui.me_page(web=True)`），多源这件事由两处
-    # 保证：页面里佳明/高驰各一行，webapp 用 web_creds 算出两段状态传进去。
+    # 「我的」页现在和 App 同一份（`ui.me_page(web=True)`），多源这件事由
+    # **页面自己读盘**保证：佳明/高驰/体重/AI 各一行，状态来自 `A.status()` 等
+    # （读 `HOME/data/`，和 App 读到的是同一批文件）。
     _uisrc2 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
     assert 'row("C", "高驰 COROS"' in _uisrc2, "我的页没有高驰那一行"
-    assert '_ws.get("coros")' in _uisrc2 and '_ws.get("garmin")' in _uisrc2, \
-        "网页版没把 web_creds 的状态传进页面（会显示成「未连接」）"
-    assert 'for _k in ("garmin", "coros")' in _wsapp, \
-        "我的页只显示一个数据源"
+    assert 'row("W", "体重数据"' in _uisrc2, "我的页没有体重那一行"
+    assert "_g_desc" in _uisrc2 and "c_sub" in _uisrc2, \
+        "我的页没有把数据源状态算出来（会显示成空白）"
+    # 多源的另一个保证在**服务器侧**：连接页按 (user_id, source) 各存一条，
+    # 高驰那条现在换成了 token 文件，但「两个源互不覆盖」这一点不能退。
+    assert "PRIMARY KEY(user_id, source)" in _wsapp, \
+        "web_creds 主键退回 user_id 了（后填的源会覆盖先填的）"
     assert 'name="source" value="{_key}"' in _wsapp, "数据源不能按源单独删除"
     # 二级页必须有返回：只靠底栏的话用户找不到路（原话「进去之后返回无效」）。
     assert 'back=("返回我的", "/app/me")' in _wsapp, \
@@ -9199,12 +9203,37 @@ def run() -> int:
     assert "getattr(AA," in _w10 or "getattr(AA, " in _w10, \
         "api_worker 只认 native，mi_status 这类会静默「没有这个接口」"
 
+    # ---- 数据源状态：只许一份算法（P1-1）--------------------------------
+    # 以前「我的」页的状态是父进程查服务器库 `web_creds` 算出来、再作为
+    # `web_state` 传进渲染子进程的；而 App 和 `A.status()` 读的是 `HOME/data/`
+    # 下的文件。同一件事两套判断，少传一项就显示错（体重行就这么错过一次）。
+    # 现在渲染子进程的 GARMIN_HOME 就是这个人，页面直接读盘算。
+    _ui15 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    _sig15 = _ui15.split("def me_page")[1].split("\n")[0]   # 只看签名那一行
+    assert "web_state" not in _sig15, \
+        "me_page 又开始接收 web_state（数据源状态会有第二套算法）"
+    _wa15 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert "web_state" not in _wa15, \
+        "webapp 又在给页面算数据源状态（应该由页面读 HOME/data 自己算）"
+    # 高驰连上之后只留 token（data/coros_auth.json），没有 web_creds 条目。
+    # 调度器必须认这条路，否则「连接成功但同步不动」。
+    assert "has_coros" in _wa15 and "coros_auth.json" in _wa15, \
+        "同步调度不认高驰 token（只有 web_creds 才算连过）"
+    # 高驰连接必须是「登录一次拿 token」，不许再往 web_creds 存密码
+    # 只看「高驰分支」那一小段：佳明分支本来就该调 _save_creds（relay 要用密码）
+    _cp15 = _wa15.split("def _connect_post")[1].split('if source == "coros":')[1] \
+        .split("if not consent:")[0]
+    assert "coros_login" in _cp15, \
+        "高驰连接没有真的登录一次（只存了密码，token 拿不到）"
+    assert "_save_creds" not in _cp15, \
+        "高驰连接又把密码存进 web_creds 了（应该只留 token）"
+
     # ---- 账号页：一份页面两个端 -----------------------------------------
     # 网页的账号在服务器库（users 表），App 的在本机 data/account.json；
     # 所以 web_state 必须由 webapp 传进去，否则页面永远显示「未登录」。
     _gu14 = (ROOT / "garmin_cn/groupui.py").read_text(encoding="utf-8")
-    assert "web: bool = False" in _gu14 and "web_state" in _gu14, \
-        "account_page 没有 web 开关（网页只能用本机账号状态）"
+    assert "web: bool = False" in _gu14 and "acct: dict | None = None" in _gu14, \
+        "account_page 没有 web 开关 / 账号现状入参（网页只能用本机账号状态）"
     _wa14 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
     assert 'if path == "/app/account"' in _wa14, "网页版没有 /app/account"
     # 账号的写动作是普通表单：必须在 `_read_form()` **之后**，否则 me/form 未定义
@@ -9245,9 +9274,11 @@ def run() -> int:
     # ---- 体重数据源（网页版）--------------------------------------------
     # 用户的原话：「我说的体重是体重数据源，和手机端一样，小米/华为」。
     # 这一行说的必须是**来源**（登没登、当前用哪个），不是光报一个数字。
-    _wa9 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
-    assert "def _weight_row(" in _wa9 and "当前来源" in _wa9, \
+    # 体重行的状态现在由**页面自己读盘**算（`mi_status`/`hw_status`/`body_sources`），
+    # 父进程那份 `_weight_row` 已经删掉——同一件事不许留两套判断。
+    assert 'row("W", "体重数据"' in _ui15 and "当前来源" in _ui15, \
         "我的页体重行没写数据源"
+    _wa9 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
     assert 'if path == "/app/body"' in _wa9, "没有体重数据源页（小米登录没地方点）"
     assert 'path.startswith("/app/body/")' in _wa9, "体重页的写动作没有入口"
     assert "OAuth" in _wa9 or "只能在手机" in _wa9, \
@@ -9276,8 +9307,9 @@ def run() -> int:
     assert "import_garmin" in _ga7, "体重没走 body 表（体重页/AI 读的是它）"
     _st7 = (ROOT / "garmin_cn/store.py").read_text(encoding="utf-8")
     assert "def set_weight(" in _st7, "缺体重专用写入口（整行覆盖会抹掉体重）"
-    # 我的页：网页版要有体重这一行，且数值来自服务器库
-    assert '_ws.get("weight")' in _uisrc2, "网页版「我的」没有体重行"
+    # 我的页：网页版要有体重这一行，状态来自页面自己读盘
+    assert 'row("W", "体重数据"' in _uisrc2, "网页版「我的」没有体重行"
+    assert "body_sources()" in _uisrc2, "体重行的「当前来源」没算出来"
     assert "_weight_line" in _wsapp, "我的页没算体重那一行的文案"
 
     # ---- 教练页/计划页的三个「网页版专属坑」-----------------------------

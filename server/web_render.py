@@ -40,11 +40,11 @@ def main() -> int:
     elif kind == "account":
         # 账号：和 App 同一份（groupui.account_page）。web=True 时不渲染发码
         # 表单——网页有统一登录页 `/app/login`，这里再摆一套就是两个入口；
-        # 账号现状由 web_state 传（App 读本机 account.json，网页读 users 表）。
+        # 账号现状由 acct_state 传（App 读本机 account.json，网页读 users 表）。
         from garmin_cn import groupui
 
         html = groupui.account_page("", web=True,
-                                    web_state=qs.get("web_state") or {},
+                                    acct=qs.get("acct_state") or {},
                                     from_=str((qs.get("from") or [""])[0]))
     elif kind == "training":
         # 导入训练到高驰：和 App 同一份（trainingui.render），web=True 只把
@@ -62,7 +62,7 @@ def main() -> int:
         # 「我的」页：和 App 同一份 `ui.me_page(web=True)`。网页做不了的那些
         # 本机动作（导出长图、导入文件、日历、账号卡片）不出现，能落地的改成
         # /app 的 href；网页独有的（立即同步、跑完提醒、退出）也在这一份里。
-        html = ui.me_page(web=True, web_state=qs.get("web_state") or {})
+        html = ui.me_page(web=True)
     elif kind == "ai-page":
         # 教练页：**和 App 同一份**（`aiui.render`），页面自己用 fetch 打
         # `/api/v1/ai*` 与 `/ai/<action>`；那两套路径在网页版都由
