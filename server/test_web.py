@@ -882,12 +882,25 @@ def main() -> int:
                 % int(time.time()), encoding="utf-8")
             _pend.append(_d)
         st, _, btxt2, _ = req("GET", "/app/body", cookie=ck_a)
-        check("体重页有发验证码的入口",
+        # 还没发短信：只该有「图形码 + 发送验证码」，不该同时摆出「确认」
+        check("短信未发时只有发送入口",
               st == 200 and "/app/body/mi-code" in btxt2
-              and "/app/body/mi-verify" in btxt2,
-              "页面里没有验证码表单（小米要二次验证就没法登录）")
+              and "/app/body/mi-verify" not in btxt2,
+              "两个提交按钮一起出现，用户不知道该点哪个")
         check("验证码页显示掩码手机号",
               "138****1234" in btxt2, btxt2[:200])
+        # 发出去之后：只留「确认」，发送换成「重新发送」
+        for _d in _pend:
+            (_d / "mi_pending.json").write_text(
+                '{"ts": %d, "sent_at": %d, "region": "cn", "verify": {"flag": "4",'
+                ' "masked": "138****1234", "context": "x", "apply_token": "y"},'
+                ' "id_jar": {}, "verify_url": "", "notify_url": ""}'
+                % (int(time.time()), int(time.time())), encoding="utf-8")
+        st, _, btxt3, _ = req("GET", "/app/body", cookie=ck_a)
+        check("短信已发时只留确认",
+              st == 200 and "/app/body/mi-verify" in btxt3
+              and "/app/body/mi-code" not in btxt3
+              and "/app/body/mi-resend" in btxt3, f"{st}")
         # 87001（密码那一步就要图形码）是另一种中间态：要出现「图形验证码」表单
         for _d in _pend:
             (_d / "mi_pending.json").write_text(

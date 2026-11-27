@@ -1164,35 +1164,42 @@ def _body_page(handler, me, qs: dict) -> None:
     # 网页版每个请求是新进程，中间态靠 `data/mi_pending.json`（10 分钟）接着走。
     mi_verify = ""
     if _wait_sms:
-        if pend.get("channel") == "email":
-            _to = f'邮件（{H.escape(str(pend.get("masked") or ""))}）'
-        elif pend.get("channel") == "sms":
-            _to = f'短信（{H.escape(str(pend.get("masked") or ""))}）'
+        # 分两态：还没发 → 图 + 「发送验证码」；已经发了 → 只留「确认」+
+        # 「没收到？重新发送」。两个大蓝按钮并排是最容易点错的样子。
+        _sent = bool(pend.get("sent"))
+        _mk = str(pend.get("masked") or "")
+        _to = (f"短信（{H.escape(_mk)}）" if _mk and _mk != "绑定的手机号"
+               else "你绑定的手机号")
+        _head = ('<p class="note" style="margin:0 0 8px">密码已通过。小米要确认是'
+                 f'你本人，会把验证码发到{_to}。</p>')
+        if _sent:
+            mi_verify = (
+                _head
+                + '<p class="note" style="margin:0 0 8px">验证码已发出，5 分钟内有效。'
+                  '收不到就点下面的「重新发送」。</p>'
+                + '<form class="webform" method="post" action="/app/body/mi-verify">'
+                  '<label>收到的验证码</label>'
+                  '<input type="text" name="code" inputmode="numeric" maxlength="8" '
+                  'autofocus required>'
+                  '<div class="webrow"><button class="btn primary" type="submit">'
+                  '确认</button></div></form>'
+                  '<form method="post" action="/app/body/mi-resend" style="margin-top:8px">'
+                  '<button class="btn" type="submit">没收到？重新发送</button></form>')
         else:
-            _to = "短信或邮件"
-        # 发短信这一步小米也常常要图形码，所以图**一直摆着**（不藏在一层
-        # 点击后面），省得「点了发送 → 说要图形码 → 再点一次」。
-        cap = _api_call(uid, "native", {"fn": "mi_captcha"})
-        cap_img = ('<img alt="图形验证码" style="height:44px;width:auto;flex:0 0 auto;border-radius:8px;'
-                   'vertical-align:middle" src="data:image/jpeg;base64,'
-                   + str(cap["jpeg_b64"]) + '">') if cap.get("jpeg_b64") else ""
-        mi_verify = (
-            '<p class="note" style="margin:0 0 8px">密码已通过。小米要确认是你本人，'
-            f'验证码会发到{_to}。</p>'
-            '<form class="webform" method="post" action="/app/body/mi-code">'
-            + ('<label>图形验证码</label><div class="webrow">'
-               '<input type="text" name="icode" maxlength="8" '
-               'style="width:120px">' + cap_img + '</div>'
-               if cap_img else '')
-            + '<div class="webrow"><button class="btn primary" type="submit">'
-            '发送验证码</button></div></form>'
-            '<form class="webform" method="post" action="/app/body/mi-verify" '
-            'style="margin-top:10px">'
-            '<label>收到的验证码</label>'
-            '<input type="text" name="code" inputmode="numeric" maxlength="8" required>'
-            '<div class="webrow"><button class="btn primary" type="submit">'
-            '确认</button></div></form>'
-            '<p class="webk">验证码有效期 5 分钟；过期就再点一次「发送验证码」。</p>')
+            cap = _api_call(uid, "native", {"fn": "mi_captcha"})
+            cap_img = ('<img alt="图形验证码" style="height:44px;width:auto;'
+                       'flex:0 0 auto;border-radius:8px;vertical-align:middle" '
+                       'src="data:image/jpeg;base64,' + str(cap["jpeg_b64"]) + '">'
+                       ) if cap.get("jpeg_b64") else ""
+            mi_verify = (
+                _head
+                + '<form class="webform" method="post" action="/app/body/mi-code">'
+                  '<label>图形验证码</label><div class="webrow">'
+                  '<input type="text" name="icode" maxlength="8" style="width:120px">'
+                + (cap_img or '<span class="webk">图没取到，点「重新发送」再来一次</span>')
+                + '</div>'
+                  '<div class="webrow"><button class="btn primary" type="submit">'
+                  '发送验证码</button></div></form>')
 
     mi_acts = (('<form method="post" action="/app/body/mi-sync" style="display:inline">'
                 '<button class="btn primary" type="submit">同步小米体重</button></form> '
@@ -3783,6 +3790,10 @@ def handle_post(handler) -> None:
         # 体重数据源的动作是**普通表单**（小米账号密码/验证码/来源），
         # 所以要放在 `_read_form()` 之后；放前面会连 me/form 都没定义。
         act = path.rsplit("/", 1)[-1]
+        if act == "mi-resend":
+            _api_call(int(me["user_id"]), "native", {"fn": "mi_pend_unsend"})
+            return _redirect(handler, "/app/body?msg="
+                             + urllib.parse.quote("换一张图，重新发送"))
         if act == "mi-reset":
             _api_call(int(me["user_id"]), "native", {"fn": "mi_pending_clear"})
             return _redirect(handler, "/app/body?msg="

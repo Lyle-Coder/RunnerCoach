@@ -202,7 +202,7 @@ _API = {
     "simple_state",
     "mi_status", "mi_login", "mi_captcha", "mi_send_code", "mi_verify_code",
     "mi_logout", "mi_sync", "mi_pending_info", "mi_login_captcha",
-    "mi_pending_clear", "mi_prepare_login",
+    "mi_pending_clear", "mi_prepare_login", "mi_pend_unsend",
     "hw_status", "hw_import", "hw_login", "hw_probe", "hw_sync", "hw_logout",
     "hw_login_start", "hw_login_finish", "hw_login_cancel",
     "body_sources", "body_set_source", "check_update",
@@ -678,6 +678,40 @@ def _mi_pend_clear() -> None:
         pass
 
 
+def _mi_pend_mark_sent() -> None:
+    """记下「验证码已经发出去了」——页面据此把「发送」表单收起来，只留「确认」。"""
+    import json as _json
+    import time as _t
+
+    p = _mi_pend_path()
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+    except Exception:      # noqa: BLE001
+        return
+    d["sent_at"] = _t.time()
+    try:
+        p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        p.chmod(0o600)
+    except Exception:      # noqa: BLE001
+        pass
+
+
+def mi_pend_unsend() -> dict:
+    """「没收到？重新发送」：把已发状态清掉，回去显示图形码 + 发送。"""
+    import json as _json
+
+    p = _mi_pend_path()
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+        d.pop("sent_at", None)
+        d.pop("cap_b64", None)          # 重新发要换一张图
+        p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        p.chmod(0o600)
+    except Exception:      # noqa: BLE001
+        return {"ok": False}
+    return {"ok": True}
+
+
 def mi_pending_info() -> dict:
     """有没有「等验证码」的登录在进行（网页要据此显示对应表单）。
 
@@ -695,7 +729,16 @@ def mi_pending_info() -> dict:
                 "user": _mi_pend_user()}
     v = cloud._verify or {}
     flag = str(v.get("flag") or "")
-    return {"ok": True, "pending": True, "kind": "verify", "user": _mi_pend_user(),
+    _sent = False
+    try:
+        import json as _json
+
+        _sent = bool(_json.loads(_mi_pend_path().read_text(encoding="utf-8"))
+                     .get("sent_at"))
+    except Exception:      # noqa: BLE001
+        _sent = False
+    return {"ok": True, "pending": True, "kind": "verify", "sent": _sent,
+            "user": _mi_pend_user(),
             "channel": "sms" if flag == "4" else ("email" if flag == "8" else ""),
             "masked": str(v.get("masked") or "绑定的手机号")}
 
@@ -830,6 +873,8 @@ def mi_send_code(icode: str) -> dict:
         except M.MiError as e:
             return {"ok": False, "error": str(e), "need_captcha": True}
     ok = str(r.get("code")) == "0"
+    if ok:
+        _mi_pend_mark_sent()
     out = {"ok": ok, "code": r.get("code"),
            "desc": str(r.get("desc") or r.get("reason") or "")}
     if not ok:
