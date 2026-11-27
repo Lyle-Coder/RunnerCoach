@@ -527,6 +527,8 @@ def _webify(html: str) -> str:
         ('action="/__event/remind"', 'action="/app/event/remind"'),
         ('action="/__event/delete"', 'action="/app/event/delete"'),
         ('action="/__event/doc"', 'action="/app/event/doc"'),
+        # 附件的改名/删除：`eventact` 里的 `file_op`，和 App 同一个函数
+        ('action="/__event/file_op"', 'action="/app/event/file_op"'),
         ('href="/event?', 'href="/app/event?'),
         ('href="/event"', 'href="/app/event"'),
         ('href="/me"', 'href="/app/me"'),
@@ -2409,6 +2411,89 @@ def _connect_page(handler, me, qs: dict) -> None:
     _send_html(handler, _shell(html, "/app/me"))
 
 
+_EVENT_CTYPE = {
+    ".pdf": "application/pdf", ".png": "image/png",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8", ".gpx": "application/gpx+xml",
+    ".ics": "text/calendar",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
+
+
+def _event_file_get(handler, me, rel: str) -> None:
+    """赛事附件的下载/预览。路径校验用 `eventact.attachment_path`（和 App 一份）。
+
+    没有这条路由时，网页上的附件列表只能显示文件名——**看得见、打不开**，
+    比不显示更让人烦。扩展名白名单在共用校验里，这里只负责挑 Content-Type。
+    """
+    from garmin_cn import eventact
+
+    rel = urllib.parse.unquote(rel or "")
+    if "/" not in rel:
+        return _send_html(handler, _error_page("没有这个文件", 404), 404)
+    slug, fn = rel.split("/", 1)
+    p = eventact.attachment_path(_home(int(me["user_id"])), slug, fn)
+    if p is None:
+        return _send_html(handler, _error_page("没有这个文件", 404), 404)
+    raw = p.read_bytes()
+    handler.send_response(200)
+    handler.send_header("Content-Type",
+                        _EVENT_CTYPE.get(p.suffix.lower(),
+                                         "application/octet-stream"))
+    handler.send_header("Content-Length", str(len(raw)))
+    # 中文文件名要按 RFC 5987 编码：直接塞进头里会被浏览器按 latin-1 解成乱码
+    handler.send_header("Content-Disposition",
+                        "inline; filename*=UTF-8''" + urllib.parse.quote(fn))
+    handler.send_header("Cache-Control", "private, no-store")
+    handler.send_header("Connection", "close")
+    handler.end_headers()
+    try:
+        handler.wfile.write(raw)
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+
+
+def _upload_post(handler, me, kind: str, query: str) -> None:
+    """统一的上传入口：`POST /app/upload/<kind>?参数` 收原始字节。
+
+    为什么不用 multipart：标准库里没有解析器，手写一份等于多一处会出错的
+    二进制处理；raw body + query 参数已经够用（页面用 fetch 发 File 对象）。
+    """
+    uid = int(me["user_id"])
+    q = urllib.parse.parse_qs(query or "")
+
+    def one(k: str) -> str:
+        v = q.get(k)
+        return str((v[0] if v else "") or "").strip()
+
+    if kind != "event-file":
+        return _json(handler, {"ok": False, "error": f"不认识的上传类型：{kind}"}, 404)
+    try:
+        n = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        n = 0
+    if not 0 < n <= 20 * 1024 * 1024:
+        return _json(handler, {"ok": False, "error": "文件为空或超过 20 MB"}, 400)
+    raw = handler.rfile.read(n)
+    tmpdir = _home(uid) / "tmp"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    fp = tmpdir / ("upload-%s.bin" % uuid.uuid4().hex)
+    try:
+        fp.write_bytes(raw)
+        out = _api_call(uid, "event",
+                        {"act": "attach",
+                         "form": {"slug": one("slug"), "name": one("name")},
+                         "path": str(fp)}, timeout=60)
+    finally:
+        try:
+            fp.unlink()
+        except OSError:
+            pass
+    return _json(handler, out, 200 if out.get("ok") else 400)
+
+
 def _posture_post(handler, me, act: str, query: str) -> None:
     """力量页的两个写动作：判读一张照片 / 清空记录。
 
@@ -3851,6 +3936,8 @@ def handle_get(handler) -> None:
                                           "/app", _banner(int(me["user_id"]))))
     if path == "/app/body":
         return _body_page(handler, me, qs)
+    if path.startswith("/app/event-file/"):
+        return _event_file_get(handler, me, path[len("/app/event-file/"):])
     if path == "/app/account":
         return _account_page(handler, me, qs)
     if path == "/app/training":
@@ -3913,6 +4000,14 @@ def handle_post(handler) -> None:
     path = u.path.rstrip("/") or "/app"
     # `/app/posture/*` 收的是**原始图片字节**（Content-Type: image/*），
     # 也必须赶在 `_read_form()` 之前分流——表单解析会把二进制体读坏。
+    # 上传通道：**原始文件字节**（Content-Type 由客户端给），必须赶在
+    # `_read_form()` 之前分流——表单解析会把二进制体读坏。
+    # 模式与 posture 一致：落临时文件、子进程读完即删，不留在用户目录里。
+    if path.startswith("/app/upload/"):
+        me = _me(handler)
+        if not me:
+            return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+        return _upload_post(handler, me, path.rsplit("/", 1)[-1], u.query)
     if path.startswith("/app/posture/"):
         me = _me(handler)
         if not me:

@@ -8516,7 +8516,8 @@ def run() -> int:
     assert 'value="edit"' in _eh, "资料页没有「改」表单，名称改不了"
     assert 'class="dtime"' in _eh, "资料页没把识别到的时间点显示出来"
     assert "/event-doc?slug=self-2026" in _eh, "附件没有软件内预览入口"
-    assert 'action="/__event/file"' in _eh, "附件没有改名入口"
+    # 动作名 = URL 后缀 = `eventact` 的 kind（`file_op`），三处保持一致
+    assert 'action="/__event/file_op"' in _eh, "附件没有改名入口"
     assert 'class="dimg"' in _EVUI.render_doc_page(
         {"slug": ["self-2026"], "name": ["号码布.png"]}), "图片预览打不开"
     (_ed / "规程.pdf").write_bytes(b"%PDF-1.4")
@@ -9172,8 +9173,10 @@ def run() -> int:
 
     _ev13 = (ROOT / "garmin_cn/eventui.py").read_text(encoding="utf-8")
     _acts13 = set(_re13.findall(r'action="/__event/([a-z_]+)"', _ev13))
-    # 走 raw/multipart 通道的（附件上传/改名、GPX、规程截图 OCR）：网页端不渲染控件
-    _raw13 = {"attach", "file", "gpx", "cp_ocr"}
+    # 走 raw/multipart 通道的（GPX、规程截图 OCR）：网页端还不渲染控件。
+    # 附件上传/改名已经从这份清单里移走了（P1-3：`attach` / `file_op` 进了
+    # `eventact`，网页走 `/app/upload/event-file` 和 `/app/event/file_op`）。
+    _raw13 = {"gpx", "cp_ocr"}
     _miss13 = _acts13 - set(_EA13.KINDS) - _raw13
     assert not _miss13, f"这些赛事动作还没有共用的 act：{sorted(_miss13)}"
     _srv13 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
@@ -9227,6 +9230,29 @@ def run() -> int:
         "高驰连接没有真的登录一次（只存了密码，token 拿不到）"
     assert "_save_creds" not in _cp15, \
         "高驰连接又把密码存进 web_creds 了（应该只留 token）"
+
+    # ---- 上传通道：原始字节，不是 multipart -----------------------------
+    # 附件（PDF/图片）和体态照片同一个模式：raw body → 临时文件 → 子进程读完删。
+    # 三个必须成立的点：
+    #   1. `/app/upload/` 要在 `_read_form()` **之前**分流，否则二进制体被读坏；
+    #   2. 附件路径校验只有一份（`eventact.attachment_path`），App 也调它；
+    #   3. 上传的落点只能是赛事目录，不能顺着 `..` 跑到用户数据里。
+    from garmin_cn import eventact as _EA16
+
+    assert "attach" in _EA16.KINDS and "file_op" in _EA16.KINDS, \
+        "附件上传/改名没进 eventact（网页端会退回「打电话给手机」）"
+    assert "def attachment_path(" in (ROOT / "garmin_cn/eventact.py").read_text(
+        encoding="utf-8"), "附件路径校验没抽成共用函数"
+    _wa16 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert 'if path.startswith("/app/upload/")' in _wa16, "网页没有上传通道"
+    _hp16 = _wa16.split("def handle_post")[1].split("form = _read_form")[0]
+    assert "/app/upload/" in _hp16, \
+        "上传通道必须在 _read_form 之前分流（否则二进制体被读坏）"
+    assert 'path.startswith("/app/event-file/")' in _wa16, "网页打不开赛事附件"
+    # App 那边的路径校验也要走共用的那份，别再自己写一遍正则
+    _srv16 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert "eventact.attachment_path(" in _srv16, \
+        "App 的附件下载还在自己写路径白名单（两份会漂）"
 
     # ---- 账号页：一份页面两个端 -----------------------------------------
     # 网页的账号在服务器库（users 表），App 的在本机 data/account.json；

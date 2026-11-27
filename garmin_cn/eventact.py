@@ -31,7 +31,10 @@ import re
 # 文件类动作（附件改名/上传、GPX、规程截图 OCR）要 multipart/raw 通道，
 # 归到 `/app/upload/<kind>`，不在这一层。
 KINDS = ("new", "prev", "import", "target", "fuel", "course",
-         "race", "trip", "remind", "gear", "delete", "doc")
+         "race", "trip", "remind", "gear", "delete", "doc",
+         # 附件与改名：`attach` 需要额外传 `blob`（文件字节），
+         # 网页版从上传通道拿到临时文件，App 从内存直接传。
+         "attach", "file_op")
 
 
 def _res(ok: bool, msg: str = "", err: str = "", slug: str = "",
@@ -40,8 +43,12 @@ def _res(ok: bool, msg: str = "", err: str = "", slug: str = "",
             "slug": slug or "", "anchor": anchor, "path": path}
 
 
-def act(kind: str, form: dict) -> dict:
-    """执行一个赛事写动作。任何异常都转成 `err`，调用方不用 try。"""
+def act(kind: str, form: dict, blob: bytes | None = None) -> dict:
+    """执行一个赛事写动作。任何异常都转成 `err`，调用方不用 try。
+
+    只有 `attach` 需要 `blob`：App 从内存传，网页从上传通道的临时文件读。
+    文件名的清洗**只做一次**（`event.save_attachment`），这里不重复造。
+    """
     f = {k: (v[0] if isinstance(v, list) and v else v) for k, v in (form or {}).items()}
     f = {k: (str(v).strip() if v is not None else "") for k, v in f.items()}
 
@@ -68,6 +75,10 @@ def act(kind: str, form: dict) -> dict:
             return _doc(one)
         if kind in ("new", "prev", "import"):
             return _ingest(kind, one)
+        if kind == "attach":
+            return _attach(one, blob)
+        if kind == "file_op":
+            return _file_op(one)
     except ValueError as e:
         return _res(False, err=str(e), slug=one("slug"))
     except Exception as e:                        # noqa: BLE001 - 写盘失败也要人话
@@ -283,3 +294,73 @@ def _doc(one) -> dict:
     E.add_doc(slug, one("kind") or "misc", one("title") or "",
               one("body"), one("url"))
     return _res(True, msg="已加进资料", slug=slug, anchor="docs")
+
+
+# ---------------------------------------------------------------- 附件
+def _attach(one, blob) -> dict:
+    """存一份附件（规程 PDF / 海报 / 参赛号截图）。"""
+    from . import event as E
+
+    slug = one("slug")
+    name = one("name") or ""
+    if not slug:
+        # 不能回落到「下一场」：用户在看 105K 时「下一场」可能是 43K，
+        # 静默写错档案比报错难查得多
+        raise ValueError("缺少赛事参数")
+    if not name or not blob:
+        raise ValueError("文件为空或超过 20 MB")
+    if len(blob) > 20 * 1024 * 1024:
+        raise ValueError("文件超过 20 MB")
+    got = E.save_attachment(slug, name, blob)
+    return _res(True, msg="已添加附件 %s（%s）" % (got["name"], got["size_text"]),
+                slug=slug, anchor="docs")
+
+
+def _file_op(one) -> dict:
+    """附件的改名 / 删除。失败时的措辞和 App 逐字一致。"""
+    from . import event as E
+
+    slug = one("slug")
+    act = one("act")
+    try:
+        if act == "rename":
+            E.rename_file(slug, one("name"), one("new_name"))
+            return _res(True, msg="已改名", slug=slug, anchor="docs")
+        if act == "del":
+            E.remove_file(slug, one("name"))
+            return _res(True, msg="已删除附件", slug=slug, anchor="docs")
+        raise ValueError("不认识的操作")
+    except ValueError:
+        raise
+    except Exception as e:                        # noqa: BLE001
+        raise ValueError(("改名失败：%s" % e) if act == "rename"
+                         else ("删除失败：%s" % e)) from None
+
+
+# ---------------------------------------------------------------- 附件路径
+# 附件下载的**路径校验只有这一份**：App（serve.py）和网页版都调它。
+# 两套白名单迟早在扩展名上漂，漂了就是「手机能打开的 PDF 网页打不开」。
+_SLUG_RE = re.compile(r"[A-Za-z0-9._-]{1,60}")
+_FILE_RE = re.compile(
+    r'[^/\\<>:*?"|]{1,120}\.(pdf|png|jpe?g|txt|md|csv|gpx|ics|xlsx|docx)', re.I)
+
+
+def attachment_path(home, slug: str, fn: str):
+    """校验并返回附件路径；不合法 / 不存在返回 None。
+
+    **纯函数**：`home` 由调用方给。网页版在父进程里校验，那会儿 `event.EVENTS`
+    指向的是服务器根目录而不是这个人的目录，不能直接用模块级常量。
+    """
+    from pathlib import Path as _P
+
+    slug = str(slug or "")
+    fn = str(fn or "")
+    if not _SLUG_RE.fullmatch(slug) or not _FILE_RE.fullmatch(fn):
+        return None
+    base = (_P(home) / "data" / "events" / slug).resolve()
+    try:
+        p = (base / fn).resolve()
+        p.relative_to(base)      # `..` / 符号链接跳出 slug 目录的一律拒
+    except (ValueError, OSError):
+        return None
+    return p if p.is_file() else None

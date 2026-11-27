@@ -176,8 +176,23 @@ def main() -> int:
         # 两边只有「结果怎么变成跳转」不同（App 是 303 Handler，这边回 JSON）。
         from garmin_cn import eventact
 
+        # `attach` 要文件字节：父进程把 raw body 写进临时文件，这里读完就删
+        # （20 MB 的 PDF 走 argv 会超长度限制，只能走文件）。
+        blob = None
+        _tmp = str(payload.get("path") or "")
+        if _tmp:
+            from pathlib import Path as _P
+
+            try:
+                _p = _P(_tmp)
+                blob = _p.read_bytes() if _p.is_file() else None
+            finally:
+                try:
+                    _P(_tmp).unlink()
+                except OSError:
+                    pass
         out = eventact.act(str(payload.get("act") or ""),
-                           payload.get("form") or {})
+                           payload.get("form") or {}, blob=blob)
         sys.stdout.write(json.dumps(out, ensure_ascii=False))
         return 0
 

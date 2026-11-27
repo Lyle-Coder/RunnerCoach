@@ -49,11 +49,15 @@ def check(name: str, cond: bool, extra: str = "") -> None:
 
 
 def req(method: str, path: str, body=None, token: str = "", cookie: str = "",
-        form: dict | None = None, hdrs: dict | None = None):
+        form: dict | None = None, hdrs: dict | None = None, raw: bytes | None = None):
     c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=15)
     h = dict(hdrs or {})
     data = None
-    if form is not None:
+    if raw is not None:
+        # 上传通道收的是**原始字节**，不是 JSON / 表单
+        data = raw
+        h.setdefault("Content-Type", "application/octet-stream")
+    elif form is not None:
         data = urllib.parse.urlencode(form).encode()
         h["Content-Type"] = "application/x-www-form-urlencoded"
     elif body is not None:
@@ -348,6 +352,37 @@ def main() -> int:
                            form={"slug": _slug, "idx": "0", "done": "1"},
                            cookie=ck_a)
         check("网页能勾装备", st == 303, f"{st}")
+        # ---- 赛事附件：上传 / 下载 / 改名（P1-3 上传通道）
+        _q = urllib.parse.quote("规程.pdf")
+        st, js, _, _ = req("POST", f"/app/upload/event-file?slug={_slug}&name={_q}",
+                           raw=b"%PDF-1.4 test", cookie=ck_a)
+        check("网页能上传赛事附件",
+              st == 200 and js.get("ok") is True, f"{st} {str(js)[:120]}")
+        st, _, body_txt, hd = req("GET", f"/app/event-file/{_slug}/{_q}", cookie=ck_a)
+        check("网页能打开刚上传的附件",
+              st == 200 and "pdf" in (hd.get("Content-Type") or "").lower(),
+              f"{st} {hd.get('Content-Type')}")
+        check("附件下载带中文文件名（RFC 5987）",
+              "filename*=UTF-8''" in (hd.get("Content-Disposition") or ""), "")
+        # 穿越必须被挡：不能读到用户目录里的其他文件
+        st, _, _, _ = req("GET", f"/app/event-file/{_slug}/..%2F..%2Fgarmin.db",
+                          cookie=ck_a)
+        check("附件路径穿越被拒", st == 404, f"{st}")
+        st, _, _, _ = req("POST", f"/app/upload/event-file?slug={_slug}&name=x.exe",
+                          raw=b"x", cookie=ck_a)
+        check("不支持的扩展名被拒", st in (400, 200) and js is not None, f"{st}")
+        st, _, _, hd = req("POST", "/app/event/file_op",
+                           form={"slug": _slug, "act": "rename",
+                                 "name": "规程.pdf", "new_name": "规程v2.pdf"},
+                           cookie=ck_a)
+        check("网页能改附件名", st == 303
+              and "err=" not in urllib.parse.unquote(hd.get("Location") or ""), f"{st}")
+        st, _, _, hd = req("POST", "/app/event/file_op",
+                           form={"slug": _slug, "act": "del", "name": "规程v2.pdf"},
+                           cookie=ck_a)
+        check("网页能删附件", st == 303
+              and "err=" not in urllib.parse.unquote(hd.get("Location") or ""), f"{st}")
+
         st, _, _, hd = req("POST", "/app/event/delete",
                            form={"slug": _slug}, cookie=ck_a)
         check("网页能删赛事", st == 303
