@@ -37,6 +37,15 @@ def main() -> int:
     elif kind == "plan":
         # web=True：快照过期时把「刷新计划」渲染成表单（网页没有原生桥）
         html = ui.plan_page(qs, web=True)
+    elif kind == "account":
+        # 账号：和 App 同一份（groupui.account_page）。web=True 时不渲染发码
+        # 表单——网页有统一登录页 `/app/login`，这里再摆一套就是两个入口；
+        # 账号现状由 web_state 传（App 读本机 account.json，网页读 users 表）。
+        from garmin_cn import groupui
+
+        html = groupui.account_page("", web=True,
+                                    web_state=qs.get("web_state") or {},
+                                    from_=str((qs.get("from") or [""])[0]))
     elif kind == "training":
         # 导入训练到高驰：和 App 同一份（trainingui.render），web=True 只把
         # 「授权」换成「生成链接 + 粘贴回调」——高驰回调钉在 127.0.0.1:53682，

@@ -9199,6 +9199,20 @@ def run() -> int:
     assert "getattr(AA," in _w10 or "getattr(AA, " in _w10, \
         "api_worker 只认 native，mi_status 这类会静默「没有这个接口」"
 
+    # ---- 账号页：一份页面两个端 -----------------------------------------
+    # 网页的账号在服务器库（users 表），App 的在本机 data/account.json；
+    # 所以 web_state 必须由 webapp 传进去，否则页面永远显示「未登录」。
+    _gu14 = (ROOT / "garmin_cn/groupui.py").read_text(encoding="utf-8")
+    assert "web: bool = False" in _gu14 and "web_state" in _gu14, \
+        "account_page 没有 web 开关（网页只能用本机账号状态）"
+    _wa14 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert 'if path == "/app/account"' in _wa14, "网页版没有 /app/account"
+    # 账号的写动作是普通表单：必须在 `_read_form()` **之后**，否则 me/form 未定义
+    _hp14 = _wa14.split("def handle_post")[1].split("form = _read_form")
+    assert "/app/account/" not in _hp14[0], \
+        "/app/account/ 被放到了 _read_form 之前（me/form 未定义 → 500）"
+    assert "/app/account/" in _hp14[1], "网页没有账号页的写动作入口"
+
     # ---- 训练页（导入高驰）：一份页面两个端 -----------------------------
     # 三个坑，都是「页面共用、状态没跟上」：
     #   1) 预览存在 `_PREVIEWS` 内存字典里，网页版预览和导入是两个进程 →

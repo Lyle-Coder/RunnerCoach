@@ -1255,6 +1255,75 @@ def _body_page(handler, me, qs: dict) -> None:
     _send_html(handler, _shell(html, "/app/me"))
 
 
+def _account_page(handler, me, qs: dict) -> None:
+    """账号页：和 App 同一份 `groupui.account_page(web=True)`。
+
+    网页版的账号在服务器库（`users` 表），`AC.state()` 读的是 App 本机的
+    `data/account.json`——直接用会永远显示「未登录」。所以把现状算好传进去。
+    """
+    import app as A                     # noqa: PLC0415 - 只为复用脱敏
+
+    # `_auth()` 返回的是 sqlite3.Row：支持下标，**没有 .get()**。
+    # 先转 dict 再用，省得每个字段都写 try。
+    row = dict(me)
+    uid = int(row["user_id"])
+    qs = dict(qs or {})
+    qs["web_state"] = {
+        "logged_in": True,
+        "label": str(A._mask(str(row.get("phone") or "")) or ""),
+        "nickname": str(row.get("nickname") or ""),
+    }
+    html = _render(uid, "account", qs)
+    _send_html(handler, _shell(html, "/app/me"))
+
+
+def _account_post(handler, me, act: str, form: dict) -> None:
+    """账号页的写动作：改昵称 / 退出 / 注销。
+
+    逻辑直接复用服务端的 `app.api_set_nickname` / `api_delete_account`
+    ——网页也是这台服务器，没必要再走一遍 HTTP（那会多一份令牌处理和限流）。
+    """
+    import app as A                     # noqa: PLC0415
+
+    def f(k: str, d: str = "") -> str:
+        v = form.get(k)
+        if isinstance(v, list):
+            v = v[0] if v else ""
+        return str(v or d).strip()
+
+    if act == "nickname":
+        try:
+            r = A.api_set_nickname(me, {"nickname": f("nickname")})
+            msg = "昵称已改成 " + str(r.get("nickname") or "")
+        except A.Gate as e:
+            msg = str(e.message)
+        return _redirect(handler, "/app/account?msg=" + urllib.parse.quote(msg))
+
+    if act == "logout":
+        # 和 /app/logout 同一条：清令牌 + 清「等验证码」的 Cookie
+        return _redirect(handler, "/app/login",
+                         headers=[("Set-Cookie", f"{COOKIE}=; Path=/; HttpOnly; "
+                                   "SameSite=Lax; Max-Age=0"),
+                                  ("Set-Cookie", _clear_pend())])
+
+    if act == "delete":
+        if f("confirm") != "1":
+            return _redirect(handler, "/app/account?msg="
+                             + urllib.parse.quote("注销前要先勾选「我知道不能恢复」"))
+        try:
+            A.api_delete_account(me, {"confirm": "1"})
+        except A.Gate as e:
+            # 组长且组里还有人 → 409，这句话就是要给用户看的
+            return _redirect(handler, "/app/account?msg="
+                             + urllib.parse.quote(str(e.message)))
+        return _redirect(handler, "/app/login?msg=" + urllib.parse.quote("账号已注销"),
+                         headers=[("Set-Cookie", f"{COOKIE}=; Path=/; HttpOnly; "
+                                   "SameSite=Lax; Max-Age=0"),
+                                  ("Set-Cookie", _clear_pend())])
+
+    return _json(handler, {"ok": False, "error": f"不认识的动作：{act}"}, 404)
+
+
 def _training_json(handler, me, act: str) -> None:
     """训练页里 fetch 发的四个动作：状态 / 导入 / 核对预览 / 复查记录。
 
@@ -3772,6 +3841,8 @@ def handle_get(handler) -> None:
                                           "/app", _banner(int(me["user_id"]))))
     if path == "/app/body":
         return _body_page(handler, me, qs)
+    if path == "/app/account":
+        return _account_page(handler, me, qs)
     if path == "/app/training":
         # 导入训练到高驰：和 App 同一份（trainingui.render(web=True)）。
         # 预览完全离线，所以没授权也能先用；导入那一步才要求授权。
@@ -3862,6 +3933,10 @@ def handle_post(handler) -> None:
     me = _me(handler)
     if not me:
         return _redirect(handler, "/app/login")
+    if path.startswith("/app/account/"):
+        # 账号页的三个动作都是**普通表单**（改昵称/退出/注销）→ 放在
+        # `_read_form()` 之后。放前面会拿到未定义的 me/form（踩过一次）。
+        return _account_post(handler, me, path.rsplit("/", 1)[-1], form)
     if path.startswith("/app/training/"):
         return _training_form_post(handler, me, path.rsplit("/", 1)[-1], form)
     if path.startswith("/app/event/"):

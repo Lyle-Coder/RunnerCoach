@@ -2977,7 +2977,11 @@ def me_page(web: bool = False, web_state: dict | None = None) -> str:
                                      f"当前来源 {esc(pref_label)}",
                 href="/app/body", tone="a") +
             row("◍", "AI 模型服务", _ws.get("ai") or ai_sub,
-                href="/app/ai/settings", tone="b"))
+                href="/app/ai/settings", tone="b") +
+            # 账号卡片：网页版和 App 是同一份 `groupui.account_page`。
+            # 之前这一行被拿掉，是因为网页账号在 `users` 表、而那一页读的是
+            # App 本机文件（永远显示未登录）；现在由 webapp 把现状传进去。
+            row("◎", "账号", "昵称、退出、注销", href="/app/account", tone="a"))
     else:
         sources = (row("G", "佳明 Garmin", _g_desc, href="/garmin-api") +
                    row("C", "高驰 COROS", c_sub, act="login:coros", tone="b") +

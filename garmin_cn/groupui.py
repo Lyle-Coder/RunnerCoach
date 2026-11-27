@@ -230,36 +230,54 @@ def _km(m: int | float | None) -> str:
 
 # ---------------------------------------------------------------- 账号
 def account_page(token: str, message: str = "", account: str = "",
-                 dev_code: str = "", from_: str = "") -> str:
+                 dev_code: str = "", from_: str = "", web: bool = False,
+                 web_state: dict | None = None) -> str:
     """账号页。`from_="groups"` 时返回小组，其余返回「我的」。
 
     同一个页面两个入口（我的 tab / 小组未登录），页内返回必须跟来源一致，
     否则原生按 activeTab 回小组、页内按钮却回我的，两条返回链打架。
+
+    `web=True` 是网页版：
+    - **未登录不渲染发码表单**——网页版有统一登录页（`/app/login`），
+      在这里再放一套，就是两个登录入口（也是两套限流与两步流程）；
+    - 账号现状由 `web_state` 传（网页的账号在服务器库 `users` 表，
+      `AC.state()` 读的是本机 `data/account.json`，在这里是空的）；
+    - 表单地址改成 `/app/account/*`，令牌走 Cookie，不再需要隐藏字段。
     """
     from . import account as AC
 
-    _back = (("返回小组", "/groups") if from_ == "groups"
-             else ("返回我的", "/me"))
-    st = AC.state()
+    w = bool(web)
+    base_acc = "/app/account" if w else "/__account"
+    _back = ((("返回小组", "/w") if w else ("返回小组", "/groups"))
+             if from_ == "groups" else ("返回我的", "/app/me" if w else "/me"))
+    tok = "" if w else _tok(token)
+    st = (web_state or {"logged_in": False, "label": ""}) if w else AC.state()
     msg = _msg(message)
     if st["logged_in"]:
-        _me = AC.me()
-        _nick = str((_me or {}).get("nickname") or "") if _me.get("ok") else ""
+        if w:
+            # 网页版：昵称与账号都在 users 行上（webapp 算好传进来）
+            _nick = str((web_state or {}).get("nickname") or "")
+        else:
+            _me = AC.me()
+            _nick = str((_me or {}).get("nickname") or "") if _me.get("ok") else ""
         body = (msg
                 + sec("当前账号", '<div class="card">'
                       f'<div class="kvline"><span>账号</span><b>{esc(st["label"] or "已登录")}</b></div>'
-                      '<p class="note">令牌只存在这台手机里。换手机重新登录即可'
-                      '找回组和榜单。</p></div>')
+                      + ('<p class="note">登录态在浏览器的 Cookie 里，退出即失效；'
+                         '换个浏览器重新登录就能找回组和榜单。</p></div>'
+                         if w else
+                         '<p class="note">令牌只存在这台手机里。换手机重新登录即可'
+                         '找回组和榜单。</p></div>'))
                 # 账号昵称是建组/入组时的默认名字，在这里改一次就够
                 + sec("昵称", '<div class="flat">'
-                      f'<form action="/__account/nickname" method="post">{_tok(token)}'
+                      f'<form action="{base_acc}/nickname" method="post">{tok}'
                       '<div class="setrow"><span>昵称</span>'
                       f'<input type="text" name="nickname" maxlength="16" value="{esc(_nick)}" '
                       'placeholder="榜上显示的名字" aria-label="账号昵称">'
                       '<button class="btn sm" type="submit">改</button></div></form>'
                       '<div class="tinyline">建组、入组时默认用它；组里还可以单独改。</div>'
                       '</div>')
-                + f'<form action="/__account/logout" method="post">{_tok(token)}'
+                + f'<form action="{base_acc}/logout" method="post">{tok}'
                   '<div class="pager"><button class="btn" type="submit">退出登录</button></div></form>'
                 # 注销：隐私说明里承诺「随时能删」，页面上就必须有入口。
                 # 折起来 + 勾选 + 二次确认，和「解散小组」同一套处理。
@@ -267,14 +285,27 @@ def account_page(token: str, message: str = "", account: str = "",
                   '<span class="fx">›</span></summary><div class="foldbody">'
                   '<p class="note">账号立即失效，你在各小组的里程、评论、目标全部删除，'
                   '邮箱/手机号清空，不能恢复。</p>'
-                  f'<form action="/__account/delete" method="post">{_tok(token)}'
+                  f'<form action="{base_acc}/delete" method="post">{tok}'
                   '<label class="ckline"><input type="checkbox" name="confirm" value="1">'
                   ' 我知道注销不能恢复</label>'
                   '<div class="pager"><button class="btn danger" type="submit" '
                   'onclick="return confirm(\'注销账号？这个动作不能撤销\')">注销</button>'
                   '</div></form></div></details>')
         return page("ACCOUNT", "账号", "已登录", body,
-                    foot="登录令牌只存在这台手机里，不会上传到别处。",
+                    foot=("登录令牌只存在浏览器的 Cookie 里，退出即失效。" if w
+                          else "登录令牌只存在这台手机里，不会上传到别处。"),
+                    back=_back)
+
+    if w:
+        # 网页版别再摆一套发码表单：`/app/login` 才是唯一登录入口
+        # （两步、限流、Cookie 都在那边）。这里只做「你是谁 → 去登录」。
+        return page("ACCOUNT", "账号", "登录后可以建组、加入朋友的组",
+                    msg + '<div class="card"><p class="note">账号用于小组、榜单和'
+                    '平台额度，不绑定跑步数据。网页版登录在登录页完成：'
+                    '先填邮箱，再填收到的验证码。</p>'
+                    '<div class="pager"><a class="btn primary" '
+                    'href="/app/login?next=/app/account">去登录</a></div></div>',
+                    foot="登录令牌只存在浏览器的 Cookie 里，退出即失效。",
                     back=_back)
 
     tip = ""

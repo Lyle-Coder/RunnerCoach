@@ -385,6 +385,28 @@ def main() -> int:
         st, js, _, _ = req("POST", "/app/training/nope", {"x": 1}, cookie=ck_a)
         check("不认识的训练动作回 404", st == 404, f"{st}")
 
+        # 账号页：和 App 同一份 groupui.account_page(web=True)
+        st, _, atxt, _ = req("GET", "/app/account", cookie=ck_a)
+        check("账号页存在且显示当前账号", st == 200 and "当前账号" in atxt, f"{st}")
+        check("账号页不摆第二套发码表单",
+              "__account" not in atxt and "/app/account/send" not in atxt, "")
+        check("账号页三个动作都指向 /app",
+              'action="/app/account/nickname"' in atxt
+              and 'action="/app/account/logout"' in atxt
+              and 'action="/app/account/delete"' in atxt, "")
+        st, _, _ntxt, hd = req("POST", "/app/account/nickname",
+                               form={"nickname": "网页昵称"}, cookie=ck_a)
+        check("网页能改账号昵称", st == 303, f"{st} {hd.get('Location')} {_ntxt[:300]}")
+        st, _, atxt2, _ = req("GET", "/app/account", cookie=ck_a)
+        check("改完昵称在页面上回显", 'value="网页昵称"' in atxt2, "")
+        req("POST", "/app/account/nickname", form={"nickname": "老李"}, cookie=ck_a)
+        # 注销没勾确认：只提示，不能真动数据
+        st, _, _, hd = req("POST", "/app/account/delete", form={}, cookie=ck_a)
+        _loc = urllib.parse.unquote(hd.get("Location") or "")
+        check("注销没勾确认只提示", st == 303 and "先勾选" in _loc, f"{st} {_loc}")
+        st, _, nochk, _ = req("GET", "/app/account", cookie=ck_a)
+        check("没勾确认后账号还在", "当前账号" in nochk, "")
+
         st, _, txt, _ = req("GET", "/app/ai/settings", cookie=ck_a)
         check("模型设置页 200", st == 200 and "API Key" in txt, f"{st}")
         check("模型设置不回显 key", "api_key_hint" not in txt, "")
