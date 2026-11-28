@@ -9930,6 +9930,22 @@ def run() -> int:
     assert "def _group_entry(" in (ROOT / "server/webapp.py").read_text(encoding="utf-8"), \
         "「我的」页没有训练小组入口（单组用户只能在标签栏盲点）"
 
+    # ---- 足迹图例：每片只写这一片的里程 -----------------------------------
+    # 用户 2026-11-28 报「每个城市都显示总里程」：分片后 `cells` 已按片过滤，
+    # 但 `meters` 还是全场，`sum(meters.values())` 让每片写同一个数。
+    _gu20 = (ROOT / "garmin_cn/groupui.py").read_text(encoding="utf-8")
+    _w20b = (ROOT / "server/webgroup.py").read_text(encoding="utf-8")
+    assert "for c in cells) / 1000.0" in _gu20, \
+        "groupui._weight_label 又按 meters 全量求和了：分片后每片都会写总里程"
+    assert "for c in p[\"cells\"]) / 1000.0" in _w20b, \
+        "webgroup._shard_cards 又按 meters 全量求和了：分片后每片都会写总里程"
+    # 服务端替用户推格子只能补不能删：整周覆盖会把手机推的格子删掉一半
+    _gp20 = (ROOT / "server/groups.py").read_text(encoding="utf-8")
+    assert 'merge = bool(body.get("merge"))' in _gp20, \
+        "api_cells 的 merge 语义没了：网页同步会把手机推的格子覆盖掉"
+    assert '"merge": True' in _gp20, \
+        "report_from_home 推格子没走 merge：服务端轨迹少时会删掉手机推的格子"
+
     # ---- 计划状态：类型对不上不能算「已练」 -------------------------------
     # （断言在页面段；这里只守实现没被简化回去）
     _sp20 = (ROOT / "garmin_cn/sports.py").read_text(encoding="utf-8")

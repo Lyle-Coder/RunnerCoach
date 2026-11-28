@@ -819,8 +819,11 @@ def _shard_cards(uid: int, shards, people, weeks: int) -> str:
         legend = ""
         for p in sub:
             mm = p.get("meters") or {}
+            # **只算这一片**：`p["cells"]` 上面已经按 shard 过滤过，而 `meters`
+            # 是全场米数。直接 `sum(mm.values())` 会让每片都写同一个总里程——
+            # 西安 254.9km、安康也 254.9km（2026-11-28 用户报的就是这个）。
             try:
-                km = sum(float(v or 0) for v in mm.values()) / 1000.0
+                km = sum(float(mm.get(c) or 0) for c in p["cells"]) / 1000.0
             except (TypeError, ValueError):
                 km = 0.0
             val = f"{km:.1f}km" if km > 0.05 else f'{len(p["cells"])} 格'

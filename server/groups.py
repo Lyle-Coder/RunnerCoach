@@ -1208,7 +1208,9 @@ def report_from_home(uid: int, home, days: int = 30, cells: bool = True) -> dict
             cell_bodies.append({
                 "today": we.isoformat(),
                 "cells": list(mm),
-                "meters": {c: int(round(v)) for c, v in mm.items()}})
+                "meters": {c: int(round(v)) for c, v in mm.items()},
+                # 服务端替用户推，**只能补不能删**：见 `api_cells` 的 merge 注释
+                "merge": True})
     finally:
         try:
             store.conn.close()
@@ -2067,12 +2069,29 @@ def api_cells(me, gid: int, body: dict) -> dict:
         if CELL_RE.match(s) and s not in cells:
             cells.append(s)
 
+    # `merge=True`：只增不减。手机推的是真相（它手里有完整轨迹），
+    # 而**服务端按明细现算的那份可能更少**（`activity_detail` 只在点开活动卡时
+    # 才抓），整周覆盖会把手机推的格子删掉一半。所以网页同步/兜底这类
+    # 「服务端替用户推」的路径必须走 merge（2026-11-28）。
+    merge = bool(body.get("merge"))
+
     with db() as c:
         m = _require_member(c, gid, uid)
         if not m["map_share"]:
             raise GroupError(409, "还没打开路线共享")
         if (m["share_level"] or "summary") != "summary":
             raise GroupError(409, "数据共享已关闭，不接收路线")
+        if merge:
+            old: dict[str, int] = {}
+            for r in c.execute(
+                    "SELECT cell, meters FROM group_cell WHERE group_id=? AND"
+                    " week_start=? AND user_id=?",
+                    (gid, wf.isoformat(), uid)):
+                old[str(r["cell"])] = int(r["meters"] or 0)
+            for k, v in old.items():
+                # 同一格取较大值：合并不该把已经记下的里程改小
+                weights[k] = max(weights.get(k, 0), v)
+            cells = sorted(set(cells) | set(old))
         c.execute("DELETE FROM group_cell WHERE group_id=? AND week_start=? AND user_id=?",
                   (gid, wf.isoformat(), uid))
         c.executemany(

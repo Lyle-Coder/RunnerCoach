@@ -843,13 +843,20 @@ def _shared_count(people) -> int:
 
 
 def _weight_label(p: dict) -> str:
-    """图例上的数字：有跑量就写里程，没有（老数据）退回格数。"""
+    """图例上的数字：有跑量就写里程，没有（老数据）退回格数。
+
+    **只累计 `p["cells"]`**（不是 `meters` 的全部）：分片时调用方已经把
+    `cells` 过滤成这一片，`meters` 却还是全场。按 `meters` 求和会让每片都写
+    同一个总里程——「西安 254.9km、安康也 254.9km」（2026-11-28 用户报的）。
+    不分片时 `cells` 就是全部格子，两种情形同一个口径。
+    """
     mm = p.get("meters") or {}
+    cells = p.get("cells") or []
     try:
-        km = sum(float(v or 0) for v in mm.values()) / 1000.0
+        km = sum(float(mm.get(c) or 0) for c in cells) / 1000.0
     except (TypeError, ValueError):
         km = 0.0
-    return f"{km:.1f}km" if km > 0.05 else f'{len(p.get("cells") or [])} 格'
+    return f"{km:.1f}km" if km > 0.05 else f'{len(cells)} 格'
 
 
 def _op_of(hits: float, total: int = 1) -> float:

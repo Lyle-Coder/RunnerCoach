@@ -1652,6 +1652,45 @@ def main() -> int:
     _dbu.close()
     check("兜底不动格子", _cn2 == _cnt, f"{_cn2} vs {_cnt}")
 
+    # ---------------- 分片里程 & merge 只增不减
+    # 图例的公里数必须**只算这一片**：按 `meters` 全量求和会让每片都写同一个
+    # 总里程（西安 254.9km、安康也 254.9km，2026-11-28 用户报的就是这个）。
+    print("\n4.95 分片里程与 merge 语义")
+    import webgroup as WG2
+
+    _pp = [{"user_id": 1, "alias": "甲", "color": "#5EA0FF", "is_me": True,
+            "cells": ["1:1", "1:2"], "meters": {"1:1": 5000, "1:2": 3000,
+                                                "9:9": 90000}},
+           {"user_id": 2, "alias": "乙", "color": "#3FA76A", "is_me": False,
+            "cells": ["1:1"], "meters": {"1:1": 2000}}]
+    _sh = {"1:1", "1:2"}             # 只含 1:x 的片
+    _sub = [dict(p, cells=[c for c in p["cells"] if c in _sh]) for p in _pp]
+    _sub = [p for p in _sub if p["cells"]]
+    _km1 = sum(_sub[0]["meters"].get(c, 0) for c in _sub[0]["cells"]) / 1000.0
+    check("分片里程只算本片（9:9 的 90km 不算进来）",
+          abs(_km1 - 8.0) < 0.001, str(_km1))
+    # 网页版的实现也必须按 cells 求和，不能按 meters 全量（见 _shard_cards）
+    _wgs = (Path(__file__).resolve().parent / "webgroup.py").read_text(
+        encoding="utf-8")
+    check("_shard_cards 按本片格子求和",
+          "sum(float(mm.get(c) or 0) for c in p[\"cells\"])" in _wgs, "")
+
+    # merge：服务端替用户推格子时只增不减
+    _mcells = ["2:2", "2:3", "2:4"]
+    groups.api_cells({"user_id": _uid}, 1,
+                     {"today": _today, "cells": _mcells,
+                      "meters": {c: 1000 for c in _mcells}})
+    groups.api_cells({"user_id": _uid}, 1,
+                     {"today": _today, "cells": ["2:2"], "meters": {"2:2": 3000},
+                      "merge": True})
+    _dbu = sqlite3.connect(os.environ["GROUPS_DB"])
+    _rows = dict(_dbu.execute("SELECT cell, meters FROM group_cell"
+                              " WHERE group_id=1 AND user_id=? AND cell LIKE '2:%'",
+                              (_uid,)).fetchall())
+    _dbu.close()
+    check("merge 保留旧格子", set(_rows) == set(_mcells), str(_rows))
+    check("merge 取较大里程", _rows.get("2:2") == 3000, str(_rows))
+
     # ---------------- 汇总
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     srv.shutdown()
