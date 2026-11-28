@@ -245,6 +245,66 @@ def main() -> int:
         st, _, txt, _ = req("GET", "/w?list=1", cookie=ck_a)
         check("组列表显示组名", st == 200 and "网页测试队" in txt, f"{st}")
         check("组列表有成员数", "2 人" in txt, txt[:200])
+        # 组长要在卡片上看到自己的邀请码（这是「别人问我要码」时最常打开的页）。
+        # 键名是 `role` 而不是 SQL 里的 `my_role`——写错过一次，卡片上没「组长」。
+        check("组长卡片有角色和邀请码", "组长" in txt and "邀请码" in txt, txt[:300])
+        # 列表页必须能「加入 / 创建」：以前这里写的是「要在 App 里做，这里只能看」，
+        # 组员在电脑上拿到邀请码后只能被一句话打发走（2026-11-28）。
+        check("列表页有加入表单", 'action="/w/join"' in txt and 'name="code"' in txt, "")
+        check("列表页有创建表单", 'action="/w/create"' in txt and 'name="name"' in txt, "")
+        # 表单令牌由会话派生，页面上带着；缺了/错了服务端不执行
+        _ft = re.search(r'name="t" value="([0-9a-f]{16})"', txt)
+        check("表单带令牌", bool(_ft), txt[:200])
+        _form_token = _ft.group(1) if _ft else ""
+
+        # 组页的「我的小组」返回链接**不能**是 /w：单组时 /w 会 303 回同一个组，
+        # 点了等于原地打转，列表永远打不开（用户说的「无法进入、没有对应路径」）。
+        st, _, gtxt, _ = req("GET", f"/w/g/{gid}", cookie=ck_a)
+        _back = re.findall(r'class="back" href="([^"]+)"', gtxt)
+        check("组页返回不弹回自己", _back and "/w?list=1" in _back[0], str(_back))
+        check("组页底部有加入别的组入口", "/w?list=1" in gtxt, "")
+
+        # 网页表单真的能加入：另一个人建组，A 用邀请码从网页加进来
+        d = login("joiner@example.com", "网页乙")
+        st, r2, _, _ = req("POST", "/v1/group/create", {"name": "网页第二队"}, d)
+        gid2 = int(r2["group"]["id"])
+        code2 = (req("GET", f"/v1/group/{gid2}", token=d)[1].get("group") or {}).get(
+            "invite_code")
+        st, _, _, hdrs = req("POST", "/w/join",
+                             form={"t": _form_token, "code": code2}, cookie=ck_a)
+        check("网页表单能加入小组", st == 303 and
+              (hdrs.get("Location") or "").startswith(f"/w/g/{gid2}"),
+              f"{st} {hdrs.get('Location')}")
+        st, _, _, hdrs = req("POST", "/w/join",
+                             form={"t": "deadbeefdeadbeef", "code": code2}, cookie=ck_a)
+        check("令牌不对不执行", st == 303 and "msg=" in (hdrs.get("Location") or ""),
+              hdrs.get("Location") or "")
+
+        # 多组时列表页要都列出来，/w 不再直达某一个组
+        st, _, txt2, _ = req("GET", "/w?list=1", cookie=ck_a)
+        check("两个组都在列表里", "网页测试队" in txt2 and "网页第二队" in txt2, "")
+        st, _, _, hdrs = req("GET", "/w", cookie=ck_a)
+        check("多组时 /w 不再直达", st == 200 and not hdrs.get("Location"),
+              f"{st} {hdrs.get('Location')}")
+
+        # 网页表单能创建：建完直接进那个组。
+        # 用一个还没建过组的人——「已是组长不能再建」是业务规则，别拿 A 试。
+        e = login("maker@example.com", "网页丙")
+        ck_e = "rc_tok=" + urllib.parse.quote(e)
+        st, _, etxt, _ = req("GET", "/w?list=1", cookie=ck_e)
+        _eft = re.search(r'name="t" value="([0-9a-f]{16})"', etxt)
+        st, _, _, hdrs = req("POST", "/w/create",
+                             form={"t": _eft.group(1) if _eft else "",
+                                   "name": "网页自建队"}, cookie=ck_e)
+        check("网页表单能建组", st == 303 and "/w/g/" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
+        st, _, etxt2, _ = req("GET", "/w?list=1", cookie=ck_e)
+        check("建完能在列表里看到", "网页自建队" in etxt2, "")
+
+        # 「我的」页要有明确的小组入口（底部 tab 只有一格，单组还会直达）
+        st, _, mtxt, _ = req("GET", "/app/me", cookie=ck_a)
+        check("我的页有训练小组入口", st == 200 and 'href="/w?list=1"' in mtxt
+              and "训练小组" in mtxt, f"{st}")
 
         print("\n3. 组主页与榜单")
         req("POST", f"/v1/group/{gid}/report",

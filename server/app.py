@@ -1550,11 +1550,18 @@ class Handler(BaseHTTPRequestHandler):
             if is_web:
                 import web as W
 
-                fn = W.handle_post if method == "POST" else W.handle_get
+                if method == "POST":
+                    # 带上真实 IP：加入小组有「同一 IP 每天 30 次」的限流，
+                    # 传字面量 "web" 会让全站共用一个配额（登录发码踩过）。
+                    _ip = (self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+                           or self.client_address[0])
+                    code, body, ctype, extra = W.handle_post(path, form, cookie, _ip)
+                else:
+                    code, body, ctype, extra = W.handle_get(path, query, cookie)
             else:
                 fn = M.handle_post if method == "POST" else M.handle_get
-            code, body, ctype, extra = fn(path, form if method == "POST" else query,
-                                          cookie)
+                code, body, ctype, extra = fn(path, form if method == "POST" else query,
+                                              cookie)
         except Exception as e:      # noqa: BLE001 - 后台白屏比报错更难查
             code, body = 500, f"后台出错：{type(e).__name__}: {e}".encode("utf-8")
             ctype, extra = "text/plain; charset=utf-8", {}

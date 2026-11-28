@@ -272,7 +272,7 @@ def _fail(me, gid, err, title="小组"):
     msg = str(getattr(err, "message", err) or "打不开这个小组")
     body = ('<div class="card"><p class="sub" style="margin:0">' + _e(msg) + "</p></div>"
             '<p class="sub"><a href="/w?list=1">← 我的小组</a></p>')
-    return _page(title, body, me, back=("我的小组", "/w"))
+    return _page(title, body, me, back=("我的小组", "/w?list=1"))
 
 
 # ---------------------------------------------------------------- 片段
@@ -558,8 +558,11 @@ def group(me, gid: int, msg: str = "", qs: dict | None = None):
         + chal_html + explore + feed
     body += ('<p class="sub" style="margin-top:18px">榜上的数字来自每天的总里程、时长和爬升，'
              "没有轨迹、配速和心率。关掉共享的人不出现在榜上。"
-             "建赛事、改设置、开关共享在 App 的小组页里。</p>")
-    return _page(str(g.get("name") or "小组"), body, me, back=("我的小组", "/w"))
+             "建赛事、改设置、开关共享在 App 的小组页里。</p>"
+             # 单组用户从底部 tab 进来会被 /w 直接送进这个组，页内不给一个
+             # 「回列表」的入口就再也到不了「加入别的组」——2026-11-28。
+             f'<p class="sub"><a href="/w?list=1">我的小组 · 加入或创建别的组 ›</a></p>')
+    return _page(str(g.get("name") or "小组"), body, me, back=("我的小组", "/w?list=1"))
 
 
 # ---------------------------------------------------------------- 六件衫
@@ -1258,8 +1261,11 @@ def board(me, gid: int, query: dict):
 def handle(me, gid: int, rest: list[str], query: dict):
     """`/w/g/{gid}/{...}` 之后的路径。返回 (code, body, ctype, headers)。"""
     html = "text/html; charset=utf-8"
+    # `?msg=` 用在加入/创建小组跳回来之后：进了组也要看到那句结果，
+    # 否则点完没反馈，像没生效。
+    msg = (query.get("msg") or [""])[0]
     if not rest:
-        return (200, group(me, gid, "", query), html, {})
+        return (200, group(me, gid, msg, query), html, {})
     head = rest[0]
     if head == "board" and len(rest) == 1:
         return (200, board(me, gid, query), html, {})

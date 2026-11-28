@@ -9903,6 +9903,33 @@ def run() -> int:
         f"webgroup 的类名和 ui.CSS 撞了尺寸（会把版面压塌）：{_clash2}。"
         "改个带页面前缀的名字，别用两个字母的短类名")
 
+    # ---- 网页版「我的小组」：列表必须到得了，加入/创建必须点得动 -----------
+    # 2026-11-28 用户报「我的小组页面异常、无法进入、没有对应路径」。真因是
+    # `/w` 在只有 1 个组时 303 直达组页，而组页的返回链接又写着 `/w` ——
+    # 两者互指，列表页永远打不开，也就没有「加入别的组」的入口。
+    _w20 = (ROOT / "server/web.py").read_text(encoding="utf-8")
+    _wg20 = (ROOT / "server/webgroup.py").read_text(encoding="utf-8")
+    assert 'back=("我的小组", "/w")' not in _wg20, \
+        "组页返回链接又写成 /w 了：单组会被 303 弹回同一页，列表永远进不去"
+    assert 'back=("我的小组", "/w?list=1")' in _wg20, \
+        "组页「我的小组」必须指向 /w?list=1（绕过单组直达）"
+    assert "/w?list=1" in _wg20.split("def group(")[1][:9000], \
+        "组页底部没给「加入或创建别的组」的入口：单组用户没有别的路"
+    assert "def _join_card(" in _w20 and 'action="/w/join"' in _w20 \
+        and 'action="/w/create"' in _w20, \
+        "网页版没有加入/创建小组的表单（以前只写「去 App 里做」）"
+    assert "def _form_token(" in _w20 and "compare_digest" in _w20, \
+        "加入/创建小组没校验表单令牌：任何站点都能替你提交"
+    assert "G.api_join(" in _w20 and "G.api_create(" in _w20, \
+        "网页版的加入/创建没走 groups.api_*，另写了一套就迟早对不上"
+    assert "G.MAX_GROUPS_PER_USER" in _w20, \
+        "加入小组的上限要在页面里读 `groups.MAX_GROUPS_PER_USER`，别写死数字"
+    # 「我的」页要有一条明确的路（底部 tab 只有一格，而且单组会直达）
+    assert "group_row" in (ROOT / "server/web_render.py").read_text(encoding="utf-8"), \
+        "web_render 没把「训练小组」那一行交给 me_page"
+    assert "def _group_entry(" in (ROOT / "server/webapp.py").read_text(encoding="utf-8"), \
+        "「我的」页没有训练小组入口（单组用户只能在标签栏盲点）"
+
     # ---- 计划状态：类型对不上不能算「已练」 -------------------------------
     # （断言在页面段；这里只守实现没被简化回去）
     _sp20 = (ROOT / "garmin_cn/sports.py").read_text(encoding="utf-8")
