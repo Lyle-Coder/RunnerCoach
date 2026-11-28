@@ -1560,6 +1560,56 @@ def main() -> int:
     check("账号标识已清空（deleted-<id> 占位、revoked=1）",
           bool(_p) and _p[0][0] == 1 and _p[0][1] == "", str(_p))
 
+    # ---------------- 网页版同步后替用户进榜（report_from_home）
+    # `group_daily` 只有 App 的推送会写；网页用户（iPhone / 微信）没人推，
+    # 榜单就停在他最后一次用 App 的那天（2026-11-28 CocoTang 停在 11-21）。
+    print("\n4.9 网页版同步后替用户进榜")
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    import garmin_cn.group as _GP      # noqa: E402
+    from garmin_cn.store import Store  # noqa: E402
+
+    _home = Path(tempfile.mkdtemp(prefix="rc-home-", dir=str(TMP)))
+    (_home / "data").mkdir()
+    _today = dt.date.today().isoformat()
+    _st = Store(str(_home / "data" / "garmin.db"))
+    _st.upsert_activity({
+        "activity_id": "webtest-1", "date": _today,
+        "start_ts": _today + "T07:00:00", "type": "running", "name": "网页版同步",
+        "duration_s": 1800.0, "distance_m": 8000.0, "avg_hr": 140.0,
+        "max_hr": None, "calories": 500.0, "load": 40.0, "aerobic_te": None,
+        "anaerobic_te": None, "pace_s_km": 225.0, "ascent": 20.0,
+        "source": "coros", "raw": "{}",
+    })
+    _st.conn.commit()
+    _days = _GP.build_days(_st, None, 30)
+    _st.conn.close()
+    check("build_days 能从库里聚合出今天",
+          any(d.get("date") == _today and d.get("distance_m") == 8000 for d in _days),
+          str(_days[-1:])[:200])
+
+    _dbu = sqlite3.connect(os.environ["GROUPS_DB"])
+    _dbu.row_factory = sqlite3.Row
+    _uid = _dbu.execute("SELECT user_id FROM group_members WHERE alias='老李'"
+                        ).fetchone()["user_id"]
+    _dbu.close()
+    r = groups.report_from_home(_uid, _home)
+    check("report_from_home 写出日汇总", r.get("saved", 0) >= 1, str(r)[:200])
+    _dbu = sqlite3.connect(os.environ["GROUPS_DB"])
+    _row = _dbu.execute("SELECT distance_m, acts FROM group_daily"
+                        " WHERE user_id=? AND date=?", (_uid, _today)).fetchone()
+    _dbu.close()
+    check("榜单里有今天的 8 km", bool(_row) and _row[0] == 8000 and _row[1] == 1,
+          str(_row))
+    # 幂等：再跑一遍不会翻倍
+    groups.report_from_home(_uid, _home)
+    _dbu = sqlite3.connect(os.environ["GROUPS_DB"])
+    _row2 = _dbu.execute("SELECT distance_m FROM group_daily"
+                         " WHERE user_id=? AND date=?", (_uid, _today)).fetchone()
+    _dbu.close()
+    check("重复上报不叠加", _row2 and _row2[0] == 8000, str(_row2))
+    check("没有库的账号安静返回",
+          groups.report_from_home(_uid, _home / "nope").get("groups") == 0, "")
+
     # ---------------- 汇总
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     srv.shutdown()

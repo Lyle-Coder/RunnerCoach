@@ -4747,6 +4747,17 @@ def _run_job(job: dict) -> None:
             tail = ("，已到最早记录" if out.get("done")
                     else f"，下一段从 {out.get('cursor')} 往前")
             return _finish(int(job["id"]), True, f"历史补全 {seg}{tail}")
+        # 网页版也要进小组榜。`group_daily` **只有 App 的 report_group() 会写**，
+        # 网页用户（iPhone / 微信里打开）没人推 —— 于是「先用 App、后来只在网页
+        # 看」的人，榜单停在他最后一次用 App 的那天（2026-11-28 CocoTang 停在
+        # 11-21，可他的活动天天都在同步进来）。这里幂等重写最近 30 天；
+        # 失败只记日志，不影响这次同步的结果。
+        try:
+            import groups as _G
+
+            _G.report_from_home(uid, _home(uid))
+        except Exception as e:        # noqa: BLE001
+            _push_log("小组上报失败：%s: %s" % (type(e).__name__, e))
         new_n = int(out.get("new") or 0)
         if new_n:
             # 有新活动就顺手推一条「刚跑完」。推送失败不改任务结果——手机上

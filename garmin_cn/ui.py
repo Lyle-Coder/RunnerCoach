@@ -1744,6 +1744,9 @@ def home_model() -> dict:
             "load": f"负荷 {int(_ld)}" if _ld else "",
         })
 
+    # 「上次同步」两个源都要看：只接高驰的账号 `last_sync` 是 None，
+    # 以前拿它切片，界面上就剩一个空串（2026-11-28 CocoTang 的今日页）。
+    _ls_sync = str(st.get("last_sync") or st.get("last_sync_coros") or "")
     return {
         "today": today,
         "day": day,
@@ -1827,7 +1830,7 @@ def home_model() -> dict:
             "days": st.get("days") or 0,
             # 数据停在旧日期时，把「上次同步」换成可执行的提示。
             "sync": (f"数据截至 {_dd} · 下拉同步" if _stale else
-                     f"上次同步 {str(st.get('last_sync') or '—')[5:16]}"),
+                     f"上次同步 {(_ls_sync[5:16] or '—')}"),
         },
     }
 
@@ -3126,7 +3129,7 @@ def me_page(web: bool = False) -> str:
 
     # 三个数字没必要各发一张卡：它们是一句话的三个分句。
     # 原来 3 张 stat 卡约 110px，换一行 30px，且一眼能连起来读。
-    _ls = str(st.get("last_sync") or "")
+    _ls = str(st.get("last_sync") or st.get("last_sync_coros") or "")
     stat_line = (f'<div class="minirow">'
                  f'<span><b>{cov["days"]}</b> 天数据</span>'
                  f'<span><b>{cov["activities"]}</b> 条活动</span>'

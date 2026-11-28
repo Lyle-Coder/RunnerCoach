@@ -370,6 +370,10 @@ def status(with_today: bool = True) -> dict:
     # 少一次 30 天指标计算）。App 顶栏要 `today`，那边保持默认 True。
     today_info = (_today(store) if (with_today and st.get("days")) else None)
     last_sync = store.get_meta("last_sync")
+    # 只接了高驰的账号没有 `last_sync`，界面「上次同步」就剩一个空串
+    # （2026-11-28 用户看到的「上次同步 」后面什么都没有）。两个都取出来。
+    # **必须在这里取**：函数后半段 store 已经关了（下面会 close）。
+    last_sync_coros = store.get_meta("last_sync_coros")
     # 「补全历史」是后台慢慢往前挪的游标：退到下限之前都算还欠着。
     # 下限不再固定 8 年，而是数据源里最早那条活动（缓存值，这里不联网探测）。
     _cursor = store.get_meta(BACKFILL_META)
@@ -425,6 +429,7 @@ def status(with_today: bool = True) -> dict:
         "first": st.get("first"),
         "last": st.get("last"),
         "last_sync": last_sync,
+        "last_sync_coros": last_sync_coros,
         "today": today_info,
         "needs_backfill": need_bf,
         # 数据源里最早一条活动的日期（空 = 还没有记录）；界面用它说明「补到哪为止」
