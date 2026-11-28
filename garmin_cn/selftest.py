@@ -1393,6 +1393,39 @@ def run() -> int:
             assert "没取到任何记录" in str(_ke), f"失败提示不清楚：{_ke}"
         else:
             raise AssertionError("Keep 详情全失败时 activities() 回了 0 条而不是抛错")
+
+        # 详情路由 400（接口又改版）时不能整段报废：列表的 stats 里带
+        # distance/duration 就直接出摘要，宁可少心率也要有记录
+        # （2026-11-28 真机同步报的就是「running 详情：HTTP 400」→ 0 条）。
+        class _StatsOnly(_KP.KeepCloud):
+            def __init__(self):
+                super().__init__(_ktd)
+                self.token, self.token_at = "t", time.time()
+                self.calls = 0
+
+            def _req(self, method, path, *, params=None, form=None, _retry=True):
+                if path == _KP.STATS_API:
+                    if (params or {}).get("type") != "running":
+                        return {"data": {"records": [], "lastTimestamp": 0}}
+                    return {"data": {"lastTimestamp": 0, "records": [{"logs": [
+                        {"stats": {"id": "running_7",
+                                   "startTime": int(time.time() * 1000),
+                                   "duration": 1800, "distance": 5000,
+                                   "calorie": 300}}]}]}}
+                self.calls += 1
+                raise _KP.KeepError("Keep 接口 HTTP 400：缺 date")
+
+        _ko = _StatsOnly()
+        _kor = _ko.activities(30)
+        assert len(_kor) == 1 and _kor[0]["distance_m"] == 5000, \
+            f"详情挂了两条形状都失败时，没退回列表摘要：{_kor}"
+        assert _ko.calls <= 2, f"详情通道没熔断，撞了 {_ko.calls} 次（应为 2 次）"
+        assert "摘要" in _ko.notice, f"降级没告诉用户：{_ko.notice}"
+        # 详情出错要落盘一份完整报文：手机 Toast 只有两行，Spring 那句
+        # 「Required request parameter …」正好被截掉（2026-11-28）。
+        _ksrc2 = (ROOT / "garmin_cn/keep.py").read_text(encoding="utf-8")
+        assert "keep_error.txt" in _ksrc2 and "def _dump(" in _ksrc2, \
+            "Keep 接口报错没落 data/keep_error.txt，手机上只能看到截断的两行"
     # 首次连接只拉 30 天 → 历史页一片空白，用户会当成「同步坏了」。
     # 空的时候补一年，并且必须带上限（详情一条一请求，不做上限会转很久）。
     _ksrc = (ROOT / "garmin_cn/keep.py").read_text(encoding="utf-8")

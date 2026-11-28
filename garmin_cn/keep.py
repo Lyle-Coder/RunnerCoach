@@ -114,6 +114,8 @@ class KeepCloud:
         self.device_id = ""
         self.user_id = ""
         self.relogged = False
+        # 详情接口不可用时的降级说明（拿列表里的 stats 摘要凑），给上层拼提示用
+        self.notice = ""
 
     # ---------------- 凭据 ----------------
     def load(self) -> bool:
@@ -193,8 +195,18 @@ class KeepCloud:
                 # Spring 的 404 体（timestamp/status/path）对用户零信息量，
                 # 真正有用的是「哪个路由没了」——接口改版时一眼能看出来。
                 raise KeepError(f"接口不存在（HTTP 404）：{path}") from None
-            snippet = e.read().decode("utf-8", "replace")[:160]
-            raise KeepError(f"Keep 接口 HTTP {e.code}：{snippet}") from None
+            raw = e.read().decode("utf-8", "replace")
+            self._dump(f"{method} {url}\nHTTP {e.code}\n{raw[:2000]}")
+            # Spring 的错误体里只有 `message` 对人有意义（缺哪个参数、哪个字段
+            # 转不过去）。整块糊上去，手机上的 Toast 两行就截断了（2026-11-28）。
+            hint = ""
+            try:
+                j = json.loads(raw)
+                if isinstance(j, dict):
+                    hint = str(j.get("message") or j.get("error") or "")
+            except ValueError:
+                pass
+            raise KeepError(f"Keep 接口 HTTP {e.code}：{(hint or raw)[:160]}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise KeepError(f"连不上 Keep 服务器：{type(e).__name__}: {e}") from None
         try:
@@ -208,6 +220,20 @@ class KeepCloud:
             msg = out.get("message") or out.get("errorCode") or "未知错误"
             raise KeepError(f"Keep 返回错误：{msg}")
         return out
+
+    def _dump(self, text: str) -> None:
+        """把最近一次失败的完整报文落到 data/keep_error.txt。
+
+        手机上的 Toast 只有两行，Spring 那句「Required request parameter 'date'
+        …」正好在第三行。写盘是给排查留的；失败也不影响同步。
+        """
+        try:
+            (Path(self.home) / "data").mkdir(parents=True, exist_ok=True)
+            (Path(self.home) / "data" / "keep_error.txt").write_text(
+                time.strftime("%Y-%m-%d %H:%M:%S\n") + text + "\n",
+                encoding="utf-8")
+        except OSError:
+            pass
 
     # ---------------- 登录 ----------------
     def login(self, mobile: str, password: str) -> dict:
@@ -252,9 +278,17 @@ class KeepCloud:
         raise KeepAuthError("还没登录 Keep 账号")
 
     # ---------------- 数据 ----------------
-    def _detail(self, kind: str, stats_id: str) -> dict:
+    def _detail(self, kind: str, stats_id: str, date: str = "") -> dict:
+        """单条详情。`date` 是这条记录的日期（yyyyMMdd）。
+
+        v2 的日志路由是按日期分片的，不带 `date` 会 400（Spring 报缺必填参数，
+        2026-11-28 用户第一次真机同步撞上的就是这个）。带错了也只是查不到，
+        调用方会退回「用列表里的 stats 摘要」，不会整条丢。
+        """
         run_id = stats_id.split("_")[1] if "_" in stats_id else stats_id
-        r = self._req("GET", LOG_API.format(kind=kind, run_id=run_id))
+        params = {"date": date} if date else None
+        r = self._req("GET", LOG_API.format(kind=kind, run_id=run_id),
+                      params=params)
         return r.get("data") or {}
 
     def activities(self, days: int = 30, cap: int = 0) -> list[dict]:
@@ -269,6 +303,11 @@ class KeepCloud:
         # 取不到记录时**必须说为什么**。以前这两处 `except KeepError: break/continue`
         # 把接口改版、路由 404 全吞了，用户只看到「同步完成：Keep 0 条」，查不出原因。
         errs: list[str] = []
+        # 详情有两种形状（带 date / 不带）。第一次失败时两种都试一遍，记住能用
+        # 的那种；都不行就**关掉详情通道**——拿几百次请求去撞一个坏路由，只会让
+        # 同步转得更久，还多撞几次风控。关掉之后仍用列表里的 stats 出摘要。
+        detail_mode = "date"
+        degraded = 0
         for kind in ("running", "hiking", "cycling"):
             if cap and len(out) >= cap:
                 break
@@ -296,28 +335,50 @@ class KeepCloud:
                             oldest = t if oldest is None else min(oldest, t)
                             if t < cutoff:
                                 continue
-                        try:
-                            d = self._detail(kind, sid)
-                            row = parse(d, sid)
-                        except KeepAuthError:
-                            raise
-                        except KeepError as e:
-                            if len(errs) < 3:
-                                errs.append(f"{kind} 详情：{e}")
-                            continue
+                        day = (time.strftime("%Y%m%d", time.localtime(t))
+                               if t else "")
+                        d, row = {}, None
+                        if detail_mode:
+                            order = [detail_mode]
+                            if detail_mode == "date" and day:
+                                order.append("plain")     # 先按新形状，再退一步
+                            last_err = None
+                            for mode in order:
+                                try:
+                                    d = self._detail(
+                                        kind, sid, day if mode == "date" else "")
+                                    row = parse(d, sid)
+                                    detail_mode = mode    # 记住能用的形状
+                                    last_err = None
+                                    break
+                                except KeepAuthError:
+                                    raise
+                                except KeepError as e:
+                                    last_err, d, row = e, {}, None
+                            if last_err is not None:
+                                detail_mode = ""      # 详情通道熔断
+                                if len(errs) < 3:
+                                    errs.append(f"{kind} 详情：{last_err}")
                         if row:
                             out.append(row)
-                        elif not d:
-                            if len(errs) < 3:
-                                errs.append(f"{kind} 详情是空的（{sid}）")
-                        elif not any(k in d for k in ("distance", "distanceMeters",
-                                                      "duration", "durationSeconds")):
-                            # 字段名整个变了：把真实键名带出去，下次改版一眼能看出
-                            # 是「duration 改名了」还是路径换了。
-                            # （键在、值不能用的是拉伸/瑜伽这类记录，正常跳过，不算错。）
-                            if len(errs) < 3:
-                                errs.append(f"{kind} 字段对不上："
-                                            f"{','.join(sorted(d)[:6])}")
+                            continue
+                        # 详情没用上（路由改版 / 字段缺）：列表接口的 stats 里常常
+                        # 已经带 distance/duration/startTime，够写一条摘要。
+                        # 少心率、卡路里，但「有记录」比「0 条」有用得多。
+                        if st:
+                            row = parse(st, sid)
+                            if row:
+                                degraded += 1
+                                out.append(row)
+                                continue
+                        # 到这里：详情没给出可用字段、stats 也没凑出摘要。
+                        # 把**真实键名**带出去——「duration 改名了」和「路由换了」
+                        # 是两种病，键名一眼能分开。详情是空的就报 stats 的键，
+                        # 这样下次连改版的形状都不用猜。
+                        src = d if d else (st or {})
+                        if len(errs) < 3:
+                            errs.append(f"{kind} 字段对不上："
+                                        f"{','.join(sorted(src)[:6]) or '空'}")
                 if cap and len(out) >= cap:
                     break
                 last = data.get("lastTimestamp") or 0
@@ -335,6 +396,9 @@ class KeepCloud:
             seen.add(r["activity_id"])
             uniq.append(r)
         uniq.sort(key=lambda r: r.get("start_ts") or "", reverse=True)
+        if degraded:
+            self.notice = (f"{degraded} 条只有摘要（详情接口不可用，"
+                           f"缺心率和卡路里）")
         if not uniq and errs:
             # 一条都没拿到、又确实出过错 —— 这时候回「0 条」是骗人
             raise KeepError("没取到任何记录 · " + errs[0])
@@ -474,5 +538,6 @@ def sync(store, home: Path | str, days: int = 30, mobile: str = "",
     store.set_meta("last_sync_keep", time.strftime("%Y-%m-%d %H:%M"))
     return {"activities": len(rows), "days": days,
             "relogged": bool(cloud.relogged),
+            "notice": cloud.notice,
             "first": rows[-1]["date"] if rows else "",
             "last": rows[0]["date"] if rows else ""}
