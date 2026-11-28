@@ -5,6 +5,7 @@
     python tick.py --dry-run    # 只列出会结算哪些组，不写库
     python tick.py --quiet      # 没有要结算的就一声不吭（给高频 cron 用）
     python tick.py --no-media   # 只结算，不动素材（排查时用）
+    python tick.py --no-members # 跳过「组员榜单兜底」（排查时用）
 
 crontab（服务器是 UTC，脚本内部按北京时间算「今天」）：
 
@@ -129,6 +130,16 @@ def main() -> int:
     # 素材到期清理先做：和赛季内容配没配无关，配漏了内容也得照样清磁盘。
     if "--no-media" not in sys.argv:
         sweep_media(dry=dry, quiet=quiet)
+    # 组员榜单兜底：服务端上有库的人，替他补一次日汇总（不补格子，见
+    # `groups.push_members`）。App 不再上报、又不开网页的人靠这一步不掉榜。
+    if "--no-members" not in sys.argv:
+        try:
+            r = G.push_members(USERS_DIR)
+            if not quiet and r.get("homes"):
+                print(f"组员榜单兜底：{r['homes']} 个账号，写 {r['saved']} 天")
+        except Exception as e:      # noqa: BLE001 - 兜底失败不该拦住结算
+            if not quiet:
+                print(f"组员榜单兜底失败：{type(e).__name__}: {e}", file=sys.stderr)
     # 内容没配就别跑了，免得刷一屏 503 日志
     if not EXP.POOL_PATH.is_file():
         print(f"赛季内容未配置：{EXP.POOL_PATH}", file=sys.stderr)

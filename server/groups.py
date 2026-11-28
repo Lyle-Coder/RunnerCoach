@@ -1139,7 +1139,11 @@ def api_report(me, gid: int, body: dict) -> dict:
                 vigor=excluded.vigor,
                 ride_m=excluded.ride_m
         """, rows)
-    out = {"ok": True, "saved": len(rows), "skipped": 0, "share": m["share_level"]}
+    # `map` 是**这个组真实的路线共享开关**，回给客户端用来纠本地缓存：
+    # 客户端只在进组页时才刷新它（还带 3 天有效期），在网页上打开共享的人，
+    # 手机那边可能一直以为关着 → 永远不传足迹（2026-11-28 好几个组员就这样）。
+    out = {"ok": True, "saved": len(rows), "skipped": 0, "share": m["share_level"],
+           "map": bool(m["map_share"])}
     # 说出来，不静默改数：客户端传了不合理的爬升或格数，用户该知道被截了。
     # 两个字段分开报——老字段名 clamped_elev 被客户端读过，不能改语义。
     if clamped_elev:
@@ -1151,7 +1155,7 @@ def api_report(me, gid: int, body: dict) -> dict:
     return out
 
 
-def report_from_home(uid: int, home, days: int = 30) -> dict:
+def report_from_home(uid: int, home, days: int = 30, cells: bool = True) -> dict:
     """替网页版用户把最近 N 天的日汇总写进他所在的组。
 
     为什么必须由服务端来做：`group_daily` **只有 App 的 `report_group()` 会写**，
@@ -1192,7 +1196,7 @@ def report_from_home(uid: int, home, days: int = 30) -> dict:
         # 把「谁跑过」这件事传上去。
         today = dt.date.today()
         wf = today - dt.timedelta(days=today.weekday())
-        for k in range(4):
+        for k in (range(4) if cells else []):
             ws = wf - dt.timedelta(days=7 * k)
             we = min(ws + dt.timedelta(days=6), today)
             try:
@@ -1240,6 +1244,35 @@ def report_from_home(uid: int, home, days: int = 30) -> dict:
     if errs:
         out["errors"] = errs[:3]
     return out
+
+
+def push_members(users_dir, *, days: int = 30) -> dict:
+    """给「服务端上真有库」的组员补一次日汇总（只补榜单，**不动格子**）。
+
+    为什么还要这一步：`group_daily` 靠 App 自己推。`_run_job` 里已经在他本人
+    网页同步后补过一次，但「从来不开网页、App 又不再上报」的人等不到那一下。
+    tick 每 10 分钟兜一次，覆盖的只是 `users/<uid>/data/garmin.db` 存在的人
+    （目前是个位数），代价是一次 `build_days`。
+
+    **不补格子**：`api_cells` 是整周覆盖，而服务端手里的轨迹可能比手机少
+    （明细只在点开活动卡时才抓），替他推一次会把手机推的格子删掉一半。
+    """
+    root = Path(users_dir)
+    with db() as c:
+        uids = [int(r["user_id"]) for r in c.execute(
+            "SELECT DISTINCT user_id FROM group_members WHERE status='active'")]
+    homes = saved = 0
+    for uid in uids:
+        home = root / str(uid)
+        if not (home / "data" / "garmin.db").is_file():
+            continue
+        try:
+            r = report_from_home(uid, home, days=days, cells=False)
+        except Exception:      # noqa: BLE001 - 一个人坏了不拖累别人
+            continue
+        homes += 1
+        saved += int(r.get("saved") or 0)
+    return {"ok": True, "homes": homes, "saved": saved}
 
 
 # ---------------------------------------------------------------- 周成绩

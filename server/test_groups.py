@@ -1628,6 +1628,30 @@ def main() -> int:
     _dbu.close()
     check("group_cell 里有格子了", _cnt >= 1, f"{_cnt} 格")
 
+    # tick 兜底：给「服务端真有库」的组员补榜单（不动格子）
+    _root = Path(tempfile.mkdtemp(prefix="rc-users-", dir=str(TMP)))
+    _h2 = _root / str(_uid) / "data"
+    _h2.mkdir(parents=True)
+    _st4 = Store(str(_h2 / "garmin.db"))
+    _st4.upsert_activity({
+        "activity_id": "webtest-2", "date": _today,
+        "start_ts": _today + "T08:00:00", "type": "running", "name": "兜底",
+        "duration_s": 600.0, "distance_m": 2000.0, "avg_hr": None,
+        "max_hr": None, "calories": None, "load": None, "aerobic_te": None,
+        "anaerobic_te": None, "pace_s_km": 300.0, "ascent": 0.0,
+        "source": "coros", "raw": "{}",
+    })
+    _st4.conn.commit()
+    _st4.conn.close()
+    _pm = groups.push_members(_root)
+    check("push_members 扫到 1 个账号", _pm.get("homes") == 1, str(_pm))
+    # 只补榜单：不该因为兜底就把格子写一遍（cells=False）
+    _dbu = sqlite3.connect(os.environ["GROUPS_DB"])
+    _cn2 = _dbu.execute("SELECT COUNT(*) FROM group_cell WHERE user_id=?",
+                        (_uid,)).fetchone()[0]
+    _dbu.close()
+    check("兜底不动格子", _cn2 == _cnt, f"{_cn2} vs {_cnt}")
+
     # ---------------- 汇总
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     srv.shutdown()
