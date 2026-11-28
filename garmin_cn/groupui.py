@@ -805,17 +805,18 @@ SHARD_H = 190
 SHARED_COLOR = "#F4F7FC"
 
 
+# 一格由谁代表：跑量第一的人，且他的占比要到这个线。达不到就是「共同」。
+# 0.65 而不是 0.5 以上随便一个数：两人各跑 900 / 800 米时，说「这块是 A 的」
+# 没有意义；差到 2 倍以上才值得标成某个人的颜色。
+OWNER_SHARE = 0.65
+
+
 def _cell_owners(people) -> dict[str, tuple]:
-    """每格 → (代表者 uid 或 None=共同, 最大占比, 该格总里程)。
+    """每格 → (代表者 uid, 该人占比, 该格总里程)。
 
-    **2026-11-28 改口径：两人以上跑过就是「共同」（白色），不再按跑量判给
-    某一个人。**
-
-    旧规则是「谁在这格跑得最多、且占比 ≥65% 就算他的」。真跑起来几乎永远
-    成立——同一条路我跑四周、队友跑一次，占比就是 0.95，于是整段重叠全被
-    涂成我一个人的颜色，图上看着像「这块只有我跑过」。用户连着两次说
-    「和我相同的情况应该是白色，现在却是我的颜色」，问题就在这里。
-    共同的判定必须简单可预期：**只要不止一个人跑过，就是共同的**。
+    「代表者」由跑量决定，不是由谁最后画决定。没有跑量数据（老客户端只发
+    格子列表）时退回按人数平摊：两人各 0.5 < OWNER_SHARE，于是归为共同，
+    和之前的行为一致。
     """
     per: dict[str, dict[int, float]] = {}
     for p in people:
@@ -830,16 +831,15 @@ def _cell_owners(people) -> dict[str, tuple]:
     out: dict[str, tuple] = {}
     for c, d in per.items():
         tot = sum(d.values())
-        _best_u, best_m = max(d.items(), key=lambda x: x[1])
-        # 占比只留作说明（页面/调试用），不再参与归属判定
+        best_u, best_m = max(d.items(), key=lambda x: x[1])
         share = (best_m / tot) if tot > 0 else (1.0 / len(d))
-        out[c] = (None if len(d) > 1 else _best_u, share, tot)
+        out[c] = (best_u, share, tot)
     return out
 
 
 def _shared_count(people) -> int:
-    """共同格数：两人以上都跑过的格子。"""
-    return sum(1 for u, _sh, _t in _cell_owners(people).values() if u is None)
+    """共同格数（没有单一代表者的格子）。"""
+    return sum(1 for _, sh, _ in _cell_owners(people).values() if sh < OWNER_SHARE)
 
 
 def _weight_label(p: dict) -> str:
@@ -1590,10 +1590,13 @@ def _map_svg(pts, people, bm, EX, BM, w: int = MAP_W, h: int = MAP_H,
             return ((lon - lo0) / dlon * (W - 24) + 12,
                     (1 - (lat - la0) / dlat) * (H - 24) + 12)
 
-    # 归属只看**人数**：一格只有一个人跑过 → 他的颜色；两人以上跑过 → 共同
-    # （白色）。深浅另按「跑过几周」走，一眼看出哪片是常年跑的地方。
-    # （跑量只用来在页面上说明「这块跑得多不多」，不再决定归谁——见
-    #  `_cell_owners` 的注释，2026-11-28 改的。）
+    # 每格的归属由**跑量**决定：谁在这格里跑得最多、且占到 OWNER_SHARE 以上，
+    # 这块就归他的颜色；达不到就是「共同」（白色）。深浅另按「跑过几周」走，
+    # 一眼看出哪片是常年跑的地方。
+    #
+    # 归属看跑量、深浅看周数，两个维度分开：归属是「这块主要是谁的」，
+    # 深浅是「这块多常用」，混成一个数会让「偶尔跑一次的长距离」压过
+    # 「每周都跑的通勤」。
     #
     # 为什么不能靠绘制顺序：那样后画的会把先画的盖掉，A 和 B 跑同一条路时
     # A 等于从图上消失了。
@@ -1615,7 +1618,7 @@ def _map_svg(pts, people, bm, EX, BM, w: int = MAP_W, h: int = MAP_H,
     buckets: dict[tuple, list[str]] = {}
     for c, (u, share, tot) in owners.items():
         op = _op_of(hits_of[c], weeks) if c in hits_of else _op_meters(tot)
-        key = (u, round(op, 2))
+        key = (u if share >= OWNER_SHARE else None, round(op, 2))
         buckets.setdefault(key, []).append(c)
 
     def _quad(cells) -> str:
