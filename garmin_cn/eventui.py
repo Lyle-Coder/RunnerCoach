@@ -183,6 +183,8 @@ select.fi{cursor:pointer}
 /* 俯视图：SVG 是 720×360 的定尺，宽度拉满、高度按比例 */
 .cmap{margin-top:10px}
 .cmap svg{display:block;width:100%;height:auto;border-radius:10px}
+/* 盒子按设计比例（MAP_W:MAP_H）撑开，地图和轨迹一起等比缩放 */
+.cmap>div{max-width:100%}
 .maplg{display:flex;flex-wrap:wrap;gap:12px;margin:5px 0 2px;
   font-size:11px;color:var(--ink-2)}
 .maplg i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px}
@@ -480,8 +482,10 @@ def _course_map(slug: str, stats: dict) -> str:
     try:
         from . import actcard as AC
 
+        # fluid=True：备赛页是自适应宽度（手机上正文只有 ~350px），
+        # 死宽的 720px 地图会把右边整块切掉——「地图超出画面」。
         svg = AC.track_svg(line, E.MAP_W, E.MAP_H,
-                           basemap=bm, href=href, pins=pins)
+                           basemap=bm, href=href, pins=pins, fluid=True)
     except Exception:
         return ""
     cap = ("含高德底图 · 只作地形参考；<b>点标注可看位置，导航用下面的按钮</b>" if bm
