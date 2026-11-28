@@ -904,6 +904,26 @@ def main() -> int:
                        "distance_m": 5000, "duration_s": 1500}], "today": _d0}, a)
         st, r = req("GET", f"/v1/group/{gid}/news?since={_base}", None, a)
         check("自己跑的不通知自己", len(r.get("acts") or []) == 1, str(r))
+
+        # 骑行不能说成「跑了」：jf 那种 130 km 的骑行被写成「今天跑了 130 km」
+        # （2026-11-28 用户报的）。按 (人, 日期, 类型) 各一条，文案带对动词。
+        req("POST", f"/v1/group/{gid}/acts",
+            {"acts": [{"sid": "cccc0000dddd0003", "date": _d0, "kind": "ride",
+                       "distance_m": 130300, "duration_s": 21900}], "today": _d0}, b)
+        st, r = req("GET", f"/v1/group/{gid}/news?since={_base}", None, a)
+        _ride = [x for x in (r.get("acts") or []) if x.get("kind") == "ride"]
+        _run = [x for x in (r.get("acts") or []) if x.get("kind") == "run"]
+        check("跑步和骑行各一条", len(_ride) == 1 and len(_run) == 1,
+              str(r.get("acts")))
+        check("骑行文案说「骑了」", _ride and "骑了" in _ride[0].get("text", "")
+              and "跑了" not in _ride[0].get("text", ""),
+              str(_ride[0].get("text") if _ride else ""))
+        check("骑行文案带类型和里程",
+              _ride and _ride[0].get("kind_name") == "骑行"
+              and "130.3" in _ride[0].get("text", ""),
+              str(_ride[0] if _ride else ""))
+        check("跑步文案仍说「跑了」",
+              _run and "跑了" in _run[0].get("text", ""), str(_run[0] if _run else ""))
     finally:
         groups._now = _orig_now
 

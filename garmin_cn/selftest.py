@@ -6804,9 +6804,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.19 → 191：网页版底图/回放修复
-    # ——省流代理掐子资源、https 被当成 file://、回放页补 viewport meta）。
-    assert 'versionCode = 191' in (
+    # 每次发版要同步改这里（本次 2.1.20 → 192：组内通知按运动类型说「骑了 /
+    # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
+    assert 'versionCode = 192' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -9929,6 +9929,25 @@ def run() -> int:
         "web_render 没把「训练小组」那一行交给 me_page"
     assert "def _group_entry(" in (ROOT / "server/webapp.py").read_text(encoding="utf-8"), \
         "「我的」页没有训练小组入口（单组用户只能在标签栏盲点）"
+
+    # ---- 组内通知：骑行不许说成「跑了」 -----------------------------------
+    # 2026-11-28 用户报「把骑行数据按跑步通知了」：130 km 骑行写成「今天跑了」。
+    _gp21 = (ROOT / "server/groups.py").read_text(encoding="utf-8")
+    assert "_ACT_VERB = {" in _gp21 and '"ride": "骑了"' in _gp21, \
+        "通知动词表没了：骑行会被写成「跑了」"
+    assert "GROUP BY a.user_id, a.date, a.kind" in _gp21, \
+        "news 的 act 又按 (人,日期) 聚合了：跑+骑同一天会合成一条、动词串台"
+    assert "def _act_text(" in _gp21 and '"text": _act_text(' in _gp21, \
+        "通知整句没在服务端拼：改措辞就得发一个 APK"
+    _nt21 = (ROOT / "android/app/src/main/java/mm/runnercoach/app/Notify.kt"
+             ).read_text(encoding="utf-8")
+    assert '"ride" -> "骑了"' in _nt21, \
+        "Notify.kt 没有按 sport 选动词：骑行还会被通知成「跑了」"
+    assert 'who + " 今天跑了 "' not in _nt21, \
+        "Notify.kt 里又写死了「今天跑了」：所有运动都会被说成跑步"
+    _bg21 = (ROOT / "garmin_cn/bg.py").read_text(encoding="utf-8")
+    assert '"sport": str(c.get("kind") or "")' in _bg21, \
+        "bg.py 没把 sport 传给通知层：手机上分不出跑还是骑"
 
     # ---- 足迹图例：每片只写这一片的里程 -----------------------------------
     # 用户 2026-11-28 报「每个城市都显示总里程」：分片后 `cells` 已按片过滤，
