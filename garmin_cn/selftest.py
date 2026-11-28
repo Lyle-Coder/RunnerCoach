@@ -2689,6 +2689,15 @@ def run() -> int:
         "活动图底图又用回 SVG <image> 了（有些内核连请求都不发）"
     assert "background-image:url('" in _tile, \
         "活动图底图没走 CSS 背景层（底图会整块空白）"
+    # 备赛页的赛道图要跟着容器缩放：2026-11-28 用户报「地图超出画面」——
+    # 死宽 720px 塞进 ~350px 的正文栏，右边整块被切。fluid 模式必须做到三件事：
+    # 盒子按设计比例撑开、底图尺寸/位置换成百分比、SVG 用 viewBox + 100%。
+    # 少任何一件都是「路网和轨迹错位」。
+    assert "fluid=True" in (ROOT / "garmin_cn/eventui.py").read_text(encoding="utf-8"), \
+        "备赛页赛道图没开 fluid：死宽地图会超出正文栏"
+    assert "aspect-ratio" in _tile and "bw / w * 100" in _tile \
+        and "gtx / (w - bw) * 100" in _tile, \
+        "赛道图 fluid 模式没把盒子和底图换算成百分比（缩放后会和轨迹错位）"
 
     # 回放页「黑屏」的三条根因（2026-11-28 用户报了三轮，一次比一次贵）：
     #   1. 首帧排在资源后面 —— 底图 7 秒超时 ×3 轮，页面纯黑 20 秒；

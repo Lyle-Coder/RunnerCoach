@@ -456,7 +456,8 @@ def _poi_pins(pins: list, xy, w: int, h: int) -> str:
 
 
 def _track_on_map(track: list, w: int, h: int, bm: dict, theme: dict | None = None,
-                  href: str | None = None, pins: list | None = None) -> str:
+                  href: str | None = None, pins: list | None = None,
+                  fluid: bool = False) -> str:
     """底图版轨迹：底图当背景，折线仍由我们画。
 
     取景是我们自己用 location+zoom 定的（见 basemap.fit），并且那张图是按
@@ -495,6 +496,23 @@ def _track_on_map(track: list, w: int, h: int, bm: dict, theme: dict | None = No
     _ih = esc(_bh)
     gs, gtx, gty = g["s"], g["tx"], g["ty"]
     bw, bh = iw * gs, ih * gs
+    # `fluid=True`：跟着容器宽度缩放（备赛页那类自适应页面用）。
+    # 必须**底图也用百分比**：盒子一缩，px 尺寸就不跟着变，路网和轨迹会当场
+    # 错位（2026-11-28 用户报「地图超出画面、缩放有问题」——那次连盒子都是
+    # 720px 死宽，在 350px 的栏里右边被整块切掉）。
+    # 百分比语义：`background-position:p%` 里的 p 是「(盒 - 图) 的百分比」，
+    # 所以 p = tx / (w - bw)，与 px 版完全等价，缩放后依然对齐。
+    # SVG 用 `height:auto`（靠 viewBox 的固有比例定高），不用 `height:100%`：
+    # `aspect-ratio` 要 Chrome 88+，老 WebView 上撑不出高度，100% 会塌成 0。
+    if fluid:
+        _box = f'width:100%;aspect-ratio:{w}/{h}'
+        _bs = f"{bw / w * 100:.3f}% {bh / h * 100:.3f}%"
+        _bp = ("%.3f%% %.3f%%" % ((gtx / (w - bw) * 100) if (w - bw) else 0,
+                                  (gty / (h - bh) * 100) if (h - bh) else 0))
+    else:
+        _box = f"width:{w}px;height:{h}px"
+        _bs = f"{bw:.1f}px {bh:.1f}px"
+        _bp = f"{gtx:.1f}px {gty:.1f}px"
     d = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
 
     # 有带起终点的标注时不再画默认的绿点/红方块：同一个位置两套标记会打架
@@ -502,14 +520,14 @@ def _track_on_map(track: list, w: int, h: int, bm: dict, theme: dict | None = No
     marks = _poi_pins(pins, _xy, w, h) if has_se else _pins(pts)
     poi = "" if (has_se or not pins) else _poi_pins(pins, _xy, w, h)
     return f"""
-<div style="position:relative;display:inline-block;width:{w}px;height:{h}px;
+<div style="position:relative;display:inline-block;{_box};
      border-radius:10px;overflow:hidden;background:#0E131A;vertical-align:top">
 <div aria-hidden="true" style="position:absolute;inset:0;background-color:#0E131A;
      background-image:url('{_ih}');background-repeat:no-repeat;
-     background-size:{bw:.1f}px {bh:.1f}px;
-     background-position:{gtx:.1f}px {gty:.1f}px;
+     background-size:{_bs};
+     background-position:{_bp};
      filter:brightness({MAP_BRIGHT}) contrast({MAP_CONTRAST}) saturate({MAP_SAT})"></div>
-<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" style="position:relative;display:block"
+<svg viewBox="0 0 {w} {h}" {'width="100%"' if fluid else f'width="{w}" height="{h}"'} style="position:relative;display:block;{'width:100%;height:auto' if fluid else f'width:{w}px;height:{h}px'}"
      xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
   <defs>
     <clipPath id="trkclip"><rect x="0" y="0" width="{w}" height="{h}" rx="10"/></clipPath>
@@ -542,12 +560,14 @@ def _track_on_map(track: list, w: int, h: int, bm: dict, theme: dict | None = No
 
 def track_svg(track: list, w: int, h: int, photo: str | None = None,
               basemap: dict | None = None, theme: dict | None = None,
-              href: str | None = None, pins: list | None = None) -> str:
+              href: str | None = None, pins: list | None = None,
+              fluid: bool = False) -> str:
     th = theme or theme_for(None)
     if basemap:
         # href 给的是「服务端能取到这张图」的 URL：WebView 里 file:// 会被拦，
         # 页面必须走同源的 /basemap/xxx.png
-        return _track_on_map(track, w, h, basemap, th, href=href, pins=pins)
+        return _track_on_map(track, w, h, basemap, th, href=href, pins=pins,
+                             fluid=fluid)
 
     # 有标注时把 POI 一起塞进取景范围：只按轨迹算 bbox 的话，城里的酒店
     # 常常被甩到画幅外，标不上。轨迹的像素点仍只取前 len(track) 个。
