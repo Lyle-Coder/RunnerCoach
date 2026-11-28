@@ -230,10 +230,17 @@ def _map_on(store, gid: int) -> bool:
         return False
 
 
-def note_map(store, gid: int, on: bool) -> None:
-    """组页/设置页读到开关状态后，把它记到本地，供上报时用。"""
+def note_map(store, gid: int, on: bool, today: str | None = None) -> None:
+    """组页/设置页读到开关状态后，把它记到本地，供上报时用。
+
+    同时记时间戳：后台靠它判断缓存有多旧（见 `bg._prime_map`）。服务端的
+    默认值会变（2026-11-23 从「默认关」改成「默认开」），本地一个陈旧的
+    "0" 会让那台设备**永远**不传足迹——用户看着别人都有、自己没有。
+    """
     try:
         store.set_meta(f"group_map_{int(gid)}", "1" if on else "0")
+        store.set_meta(f"group_map_at_{int(gid)}",
+                       (today or dt.date.today().isoformat())[:10])
     except Exception:      # noqa: BLE001
         pass
 
@@ -254,18 +261,128 @@ def report_group(store, gid: int, today: str | None = None,
     # 下次上报会全量重发，天然自愈。
     if out.get("ok"):
         try:
-            from . import explore as EX
-
             if _map_on(store, gid):
-                mm = EX.week_cell_meters(store, today)
-                if mm:
-                    push_cells(gid, list(mm), mm, today)
+                push_my_cells(store, gid, today, client=client)
             acts = build_acts(store, today, client=client)
             if acts:
                 push_acts(gid, acts, today)
         except Exception:      # noqa: BLE001
             pass
     return out
+
+
+# 一次最多补抓几条明细。明细决定「有没有格子」，所以这个上限比动态那边
+# （`ACT_FETCH_MAX`）更要紧：太少会让老用户几个月都补不齐。
+CELL_FETCH_MAX = 6
+# 每周第一次上报时回填几周。服务端现在保留 52 周，客户端如果只推「本周」，
+# 某周没开 App 就永久缺那一块——地图上是一段空洞，看着像「没同步」。
+CELL_BACKFILL_WEEKS = 4
+
+
+def _ensure_detail(store, client, start: str, end: str,
+                   cap: int = CELL_FETCH_MAX) -> int:
+    """把区间内「够长、是跑步、还没有明细」的活动补齐，返回补到几条。
+
+    **这是足迹有没有东西的前提**：`explore.week_cell_meters()` 用
+    `INNER JOIN activity_detail` 取轨迹，没有明细就没有格子。而 App 的同步
+    （`sync.py`）**从不抓明细**——明细只在用户点开某条活动卡时才落库。
+    所以典型情况是：里程天天上报、榜上有名，地图上却一格都没有。
+
+    没登录/没网/额度用完都只是「这次补不到」，不抛异常：上报里程本身不需要
+    佳明，不能因为补不了轨迹把整轮上报弄失败。
+    """
+    if client is None and not _api_ready():
+        return 0
+    from . import activity as act
+    from .explore import is_run
+
+    try:
+        rows = store.conn.execute(
+            "SELECT a.activity_id, a.type, a.distance_m FROM activities a"
+            " WHERE a.date BETWEEN ? AND ? AND a.distance_m >= 1000"
+            "   AND NOT EXISTS (SELECT 1 FROM activity_detail d"
+            "                   WHERE d.activity_id = a.activity_id)"
+            " ORDER BY a.date DESC", (start, end)).fetchall()
+    except Exception:      # noqa: BLE001 - 库读不了就当没有要补的
+        return 0
+    got = 0
+    for r in rows:
+        if got >= cap:
+            break
+        if not is_run(r["type"]):
+            continue
+        aid = str(r["activity_id"])
+        try:
+            # 和活动卡同一条顺序：先走官方 API key（iPhone 上往往只有这条能走），
+            # 拿不到再退回会话。两条都不可用就这次不补，下次再试。
+            d = act.ensure_api(store, aid, sport=str(r["type"] or ""))
+            if not d and client is not None:
+                d = act.ensure(store, client, aid)
+            if d:
+                got += 1
+        except Exception:      # noqa: BLE001 - 单条失败不挡后面的
+            continue
+    return got
+
+
+def _api_ready() -> bool:
+    """有没有官方 API key。只读本地配置，不联网。"""
+    try:
+        from . import garmin_api as GA
+
+        return bool(GA.usable())
+    except Exception:      # noqa: BLE001
+        return False
+
+
+def _week_day(week_start: str, offset_days: int = 1) -> str:
+    """某周里的一天（默认周二）。服务端按这一天算所在周，不要求正好是周一。"""
+    d = dt.date.fromisoformat(week_start) + dt.timedelta(days=offset_days)
+    return d.isoformat()
+
+
+def push_my_cells(store, gid: int, today: str | None = None,
+                  client=None) -> dict:
+    """把「本周」的格子推上去；每周第一次再多回填几周。
+
+    只推本周时，某周没开 App 就永久缺那一块（服务端现在留 52 周，缺口会
+    一直留在图上）。所以按周做一次 4 周的回填，平时只推本周——回填要算 4 周
+    的格子、每条活动都要轨迹，天天做是白烧流量。
+    """
+    from . import explore as EX
+
+    day = dt.date.fromisoformat(today or dt.date.today().isoformat())
+    week_start = (day - dt.timedelta(days=day.weekday())).isoformat()
+    sent = 0
+
+    # 本周一定推（它是每天在变的那一块）
+    _ensure_detail(store, client, week_start, day.isoformat())
+    mm = EX.week_cell_meters(store, day.isoformat())
+    if mm:
+        r = push_cells(gid, list(mm), mm, day.isoformat())
+        sent += 1 if r.get("ok") else 0
+
+    # 回填：每周只做一次
+    try:
+        done = store.get_meta(f"group_cell_week_{int(gid)}")
+    except Exception:      # noqa: BLE001
+        done = None
+    if done != week_start:
+        for k in range(1, CELL_BACKFILL_WEEKS):
+            ws = (day - dt.timedelta(days=day.weekday() + 7 * k)).isoformat()
+            wend = (dt.date.fromisoformat(ws) + dt.timedelta(days=6)).isoformat()
+            # 回填周用更小的上限：一次补 4 周×8 条会让「立即上报」等太久
+            _ensure_detail(store, client, ws, wend, cap=4)
+            mm = EX.week_cell_meters(store, _week_day(ws, 3))
+            if not mm:
+                continue
+            r = push_cells(gid, list(mm), mm, _week_day(ws, 3))
+            sent += 1 if r.get("ok") else 0
+        try:
+            store.set_meta(f"group_cell_week_{int(gid)}", week_start)
+        except Exception:      # noqa: BLE001 - 记不下就下周再回填一遍，无害
+            pass
+    return {"ok": True, "pushed": sent}
 
 
 def flush_one(store, gid: int, payload: dict) -> dict:
@@ -467,10 +584,18 @@ def push_cells(gid: int, cells: list[str], meters: dict | None = None,
     return _call("POST", f"/v1/group/{int(gid)}/cells", body)
 
 
-def map_data(gid: int, today: str | None = None) -> dict:
-    """组内路线：每人的颜色 + 本周格子。"""
-    q = f"?today={today}" if today else ""
-    return _call("GET", f"/v1/group/{int(gid)}/map{q}")
+def map_data(gid: int, today: str | None = None, weeks: int | None = None) -> dict:
+    """组内足迹：每人的颜色 + 窗口内的格子。
+
+    `weeks` 是回看多少周（服务端默认 12）。2026-11 之前这里只有「本周」，
+    足迹每周清零；现在攒起来，所以必须能说清看的是哪一段。
+    """
+    q = []
+    if today:
+        q.append(f"today={today}")
+    if weeks:
+        q.append(f"weeks={int(weeks)}")
+    return _call("GET", f"/v1/group/{int(gid)}/map" + (("?" + "&".join(q)) if q else ""))
 
 
 def note_add(gid: int, rid: int, x: float, y: float,

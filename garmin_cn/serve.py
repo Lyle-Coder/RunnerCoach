@@ -391,7 +391,8 @@ class _Handler(SimpleHTTPRequestHandler):
             if len(seg) == 2 and seg[0].isdigit() and seg[1] == "bingo":
                 return self._html(groupui.bingo_page(tok, int(seg[0]), msg))
             if len(seg) == 2 and seg[0].isdigit() and seg[1] == "map":
-                return self._html(groupui.map_page(tok, int(seg[0]), msg))
+                return self._html(groupui.map_page(
+                    tok, int(seg[0]), msg, (q.get("w") or [None])[0]))
             if len(seg) == 2 and seg[0].isdigit() and seg[1] == "shirts":
                 return self._html(groupui.shirts_page(tok, int(seg[0]), msg))
             if len(seg) == 2 and seg[0].isdigit() and seg[1] == "settings":

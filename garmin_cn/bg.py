@@ -25,6 +25,12 @@
 缓存是 None（这台设备从没进过这个组的页面）时，这里**先拉一次 detail
 补缓存**，而不是默认当成开着——宁可少传，也不能因为一个后台任务把位置
 悄悄传上去。
+
+关于 `_client()`：这里会建一个**不带账号密码**的客户端，只为了在补传时
+给缺失的活动补抓明细（足迹格子是从明细的轨迹算出来的，见
+`group._ensure_detail`）。它不会去登录：没有会话就直接放弃，失败只记 diag。
+后台没有输入验证码的地方，密码登录在佳明那边也过不了，所以这条线永远
+不会变成「后台偷偷用你的密码登录」。
 """
 from __future__ import annotations
 
@@ -107,14 +113,17 @@ def _run(store, today: str | None, force: bool) -> dict:
         # 以前这里是「没登录就 return」，于是没进组 / 没登录云账号的机器后台
         # 一步都不跑——表现就是「只有打开 App 才更新」。拉佳明需要的是会话或
         # API key，跟云账号没关系，这两件事不该绑在一起。
-        run_new = _try_sync(store)
+        # 拉一次（可能被 10 分钟闸挡掉，也可能首页刚拉过）。**拉没拉成功
+        # 与「要不要弹跑完提醒」是两个问题**：提醒看的是库里有没有一条
+        # 「刚跑完、还没通知过」的跑步，见 `_pending_run()`。
+        _try_sync(store)
+        run_new = _pending_run(store)
 
         if not account.logged_in():
             # 没登录就没有组可补传，静默跳过：这不是错误，不该写日志。
-            out = {"ok": True, "skip": "no_account"}
-            if run_new:
-                out["run_new"] = run_new
-            return out
+            # 但跑完提醒跟云账号无关，还是要带出去。
+            return _with_run(store, {"ok": True, "skip": "no_account"},
+                             run_new, force)
 
         # 先看一眼有没有「替别人登录」的任务：这个不受 _due 节流影响，
         # 只在服务器显式把这台设备设成中转机时才有任务（否则 403，静默跳过）。
@@ -128,17 +137,20 @@ def _run(store, today: str | None, force: bool) -> dict:
 
         at = store.get_meta(KEY_AT) or ""
         if not force and not _due(at):
-            out = {"ok": True, "skip": "recent", "at": at, "relay": relay_info}
-            if run_new:
-                out["run_new"] = run_new
-            return out
+            # 节流只是「这一轮不用再上报」，但手上这条跑完提醒还得带出去：
+            # 周期性任务（force=False）会真的弹，用户不必等到下一轮。
+            return _with_run(store, {"ok": True, "skip": "recent", "at": at,
+                                     "relay": relay_info}, run_new, force)
 
         day = today or dt.date.today().isoformat()
         lst = G.groups()
         if not lst.get("ok"):
             # token 过期也会走到这里。不写 KEY_AT：失败不该把节流推后，
             # 否则用户重登后要等 20 分钟才轮到下一轮。
-            return {"ok": False, "error": lst.get("error") or "拉不到小组列表"}
+            # 拉不到组不影响「我刚跑完」这件事，提醒照样带出去。
+            return _with_run(store, {"ok": False,
+                                     "error": lst.get("error") or "拉不到小组列表"},
+                             run_new, force)
 
         # 小米体重：趁这一轮顺手把会话续一下。App 不是每天开，`passToken`
         # 靠「隔段时间回 serviceLogin 换一次票」活着；这里 12 小时最多一次，
@@ -163,11 +175,29 @@ def _run(store, today: str | None, force: bool) -> dict:
         gids = [int(x["id"]) for x in (lst.get("groups") or []) if x.get("id")]
         names = {int(x["id"]): str(x.get("name") or "小组")
                  for x in (lst.get("groups") or []) if x.get("id")}
+        # 上报时补抓活动明细需要一个客户端。**必须在这里建**：足迹格子是
+        # 从活动明细里的轨迹算出来的，而后台同步从来不抓明细——不传 client
+        # 的话，绝大多数人（只有后台同步、不点活动卡）的足迹永远是空的。
+        #
+        # 只在**本地确实有会话**时才建：没登录佳明（只用高驰）的人没必要
+        # 每 20 分钟撞一次 AuthError 往诊断里写一条。`_garmin_session_ok()`
+        # 只读 cookie 文件不联网。API key 那条路由 `group._ensure_detail`
+        # 自己判断，跟这里无关。
+        _client = None
+        try:
+            from . import appapi as _A
+
+            if _A._garmin_session_ok():
+                _client = _A._client()
+        except Exception as e:      # noqa: BLE001 - 没登录/离线都照常上报
+            diag.log_exc("bg.group_client", e)
+            _client = None
         sent = failed = 0
         for gid in gids:
             try:
-                _prime_map(store, gid)
-                r = G.report_group(store, gid, day, first=not G.seen(gid, store))
+                _prime_map(store, gid, day)
+                r = G.report_group(store, gid, day, first=not G.seen(gid, store),
+                                   client=_client)
                 if r.get("ok"):
                     sent += 1
                 else:
@@ -198,13 +228,11 @@ def _run(store, today: str | None, force: bool) -> dict:
             store.set_meta(KEY_RES, f"{sent}/{len(gids)}")
         except Exception:      # noqa: BLE001 - 记账失败不影响本次已传上去的数据
             pass
-        out = {"ok": True, "groups": len(gids), "sent": sent,
-               "failed": failed, "at": stamp, "news": news}
-        if run_new:
-            # 原生拿它发「刚跑完」通知。放在 news 之外单列：一个是组里的
-            # 社交消息，一个是自己的运动记录，两者不该混在同一个数组里。
-            out["run_new"] = run_new
-        return out
+        # 原生拿 run_new 发「刚跑完」通知。放在 news 之外单列：一个是组里的
+        # 社交消息，一个是自己的运动记录，两者不该混在同一个数组里。
+        return _with_run(store, {"ok": True, "groups": len(gids), "sent": sent,
+                                 "failed": failed, "at": stamp, "news": news},
+                         run_new, force)
     finally:
         if own:
             try:
@@ -241,13 +269,17 @@ def _last_pull(store) -> float:
 
 
 def _try_sync(store) -> dict | None:
-    """后台拉一次佳明云（今天）。有新活动就返回摘要，给系统通知用。
+    """后台拉一次佳明云（今天）。
 
     这是「跑完一段时间后手机自己弹一条」的唯一实现方式：佳明不给我们 Push
     （那要 Business 档 + 法人实体），只能自己按周期去问。周期越短越接近实时，
     但受限于 JobScheduler（最小 15 分钟）和佳明限流。
 
     失败一律返回 None：会话过期是常态，不该每小时往诊断里写一条错误。
+
+    **返回值不再用来决定要不要通知**（以前是 `r["run"] if r["new"]`）。原因
+    见 `_pending_run()`：`new` 是「这一轮新入库几条」，而首页同步会先把活动
+    写进库，等到后台这一轮拉的时候 `new` 已经是 0 了。
     """
     from . import appapi as A
 
@@ -257,7 +289,7 @@ def _try_sync(store) -> dict | None:
 
     try:
         # sync_all 会按「配了哪个源」依次拉：佳明 / 高驰 / Keep。
-        # 它内部自己开 Store、自己算新增数，这里只管节流和通知摘要。
+        # 它内部自己开 Store、自己算新增数，这里只管节流。
         r = A.sync_all(days=1)
     except Exception:      # noqa: BLE001 - 离线/会话过期都走这里
         try:
@@ -269,7 +301,74 @@ def _try_sync(store) -> dict | None:
         store.set_meta(BG_SYNC_META, now.strftime("%Y-%m-%d %H:%M:%S"))
     except Exception:
         pass
-    return r.get("run") if r.get("new") else None
+    return r
+
+
+# 「已经弹过跑完提醒」的那条活动 id。游标只在这条真的会被弹出去时推进。
+NOTIFY_RUN_META = "notify_run"
+
+
+def _pending_run(store) -> dict | None:
+    """库里有一条「刚跑完、还没通知过」的跑步就返回它。
+
+    为什么不能只看「这一轮拉到了几条新活动」（以前的做法）
+    --------------------------------------------------
+    首页自动同步（`serve._auto_sync`）也会拉数据，而且写的是同一套时间戳。
+    于是最典型的顺序是：
+
+        跑完 → 打开 App 看一眼 → 首页把活动拉进库 → 后台这一轮被 10 分钟闸
+        挡掉，或者拉到时 `new` 已经是 0 → `run_new` 永远为空 → 不弹通知。
+
+    用户看到的就是「数据明明同步到了，通知一条都没有」。所以判据改成
+    **库里有没有一条「3 小时内结束、还没通知过」的跑步**，跟谁拉进来的无关。
+
+    游标按 activity_id 存：换一条活动才会再弹一次，同一条不会重复打扰。
+    """
+    from . import appapi as A
+
+    try:
+        run = A._latest_run(store)
+    except Exception:      # noqa: BLE001 - 读不到就当作没有
+        return None
+    if not run:
+        return None
+    # 再卡一道日期：`_latest_run` 只在**有 start_ts** 时才判 3 小时窗，
+    # 高驰 / Keep 的记录没有 start_ts，那道窗会被整个跳过——第一次跑这个
+    # 判据时就会把上周的跑步弹成「刚跑完」。日期按本地算，昨天也算：
+    # 23:50 跑完、00:10 才同步的情况是真实的。
+    try:
+        today = dt.date.today()
+        d = dt.date.fromisoformat(str(run.get("date") or "")[:10])
+        if (today - d).days > 1:
+            return None
+    except ValueError:
+        return None       # 日期读不出来就别赌
+    aid = str(run.get("aid") or "")
+    try:
+        done = str(store.get_meta(NOTIFY_RUN_META) or "")
+    except Exception:      # noqa: BLE001
+        done = ""
+    if aid and aid == done:
+        return None
+    return run
+
+
+def _with_run(store, out: dict, run_new: dict | None, force: bool) -> dict:
+    """把「刚跑完」挂到补传结果上，并决定要不要推进游标。
+
+    **只有会真的弹出来的那一轮才推进**：`SyncJob` 对 nudge（`force=True`）
+    刻意不弹跑完提醒（用户正回到前台，页面已经刷新过了），所以 nudge 这一轮
+    绝不能把游标吃掉——否则用户在 App 里瞄一眼，这条提醒就永久丢了。
+    """
+    if not run_new:
+        return out
+    out["run_new"] = run_new
+    if not force:
+        try:
+            store.set_meta(NOTIFY_RUN_META, str(run_new.get("aid") or ""))
+        except Exception:      # noqa: BLE001 - 游标记不下最多再弹一次，不影响数据
+            pass
+    return out
 
 
 def _news_of(store, gid: int, gname: str) -> list[dict]:
@@ -320,18 +419,36 @@ def _news_of(store, gid: int, gname: str) -> list[dict]:
     return out
 
 
-def _prime_map(store, gid: int) -> None:
-    """本地还没记过这个组的开关时，拉一次 detail 补上。
+# 开关缓存多久算「新」。超过就重拉一次 detail 校准。
+MAP_CACHE_DAYS = 3
 
-    缓存成 "0"（明确关着）和没有记录（从没进过这组页面）是两件事：
-    前者要尊重，后者要查清楚。`group._map_on` 两者都返回 False，
-    所以在它之前补这一步，不然新设备永远传不上足迹。
+
+def _prime_map(store, gid: int, today: str | None = None) -> None:
+    """本地缓存过期或没有时，拉一次 detail 把「这个组开没开路线共享」校准。
+
+    缓存成 "0"（明确关着）和没有记录（从没进过这组页面）是两件事，
+    但**两者都会过期**：
+    - 没有记录 = 这台设备从没进过组页，`_map_on` 返回 False，永远不传；
+    - 记成 "0" 也可能过时——服务端的默认值在 2026-11-23 从「默认关」改成
+      「默认开」，一台在那之前进过组页的设备会一直把 "0" 当真理，用户看着
+      队友都有足迹、自己没有（用户报的「很多人没同步」有一部分就是这个）。
+
+    所以只读本地、不联网是不够的：`_map_on` 为假时**最多 3 天**就要问一次
+    服务端。读不到 detail（离线/没登录）就保持原值，下次再试。
     """
     try:
-        if store.get_meta(f"group_map_{int(gid)}") is not None:
-            return
+        val = store.get_meta(f"group_map_{int(gid)}")
+        at = store.get_meta(f"group_map_at_{int(gid)}") or ""
     except Exception:      # noqa: BLE001
         return
+    if val is not None and at:
+        try:
+            _t0 = dt.date.fromisoformat((today or dt.date.today().isoformat())[:10])
+            age = (_t0 - dt.date.fromisoformat(str(at)[:10])).days
+        except ValueError:
+            age = MAP_CACHE_DAYS + 1        # 时间戳坏了当成过期
+        if 0 <= age < MAP_CACHE_DAYS:
+            return
     from . import group as G
 
     d = G.detail(gid)
@@ -339,4 +456,4 @@ def _prime_map(store, gid: int) -> None:
         return
     me = d.get("me") or {}
     if "map_share" in me:
-        G.note_map(store, gid, bool(me.get("map_share")))
+        G.note_map(store, gid, bool(me.get("map_share")), today)

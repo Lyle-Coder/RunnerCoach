@@ -413,10 +413,18 @@ def handle_post(handler) -> None:
               "chat": "ai_chat", "chat_clear": "ai_chat_clear"}.get(act)
         if not fn:
             return _json(handler, {"ok": False, "error": "not_found"}, 404)
-        kw = body if act in ("meal", "quick") else {"text": str(body.get("text") or "")}
+        # `ai_meal_add` / `ai_quick_edit` 只收一个 payload dict：用 kwargs 传
+        # body 会变成 `items=` / `action=`，直接 TypeError「参数不对」
+        # ——网页版「记下」「编辑快捷食物」以前就是这么静默失败的。按位置传。
+        spec = {"fn": fn}
+        if act in ("meal", "quick"):
+            spec["args"] = [body]
+        elif act == "chat":
+            spec["kwargs"] = {"text": str(body.get("text") or "")}
+        # chat_clear 不收参数，空的 spec 就是「调一次 fn()」
         try:
             # 估热量/对话会等模型，和 App 一样给 75 秒
-            out = call(uid, "native", {"fn": fn, "kwargs": kw}, timeout=75)
+            out = call(uid, "native", spec, timeout=75)
         except RuntimeError as e:
             return _json(handler, {"ok": False, "error": str(e)}, 503)
         return _json(handler, out, 200 if out.get("ok") else 400)
@@ -428,6 +436,29 @@ def handle_post(handler) -> None:
             uid, body.get("ops") or [], int(body.get("cursor") or 0)))
     except RuntimeError as e:
         return _json(handler, {"ok": False, "error": str(e)}, 503)
+
+
+#: 分享页上额外展示的几个数字。只认这些键——`extra` 会原样出现在**公开**
+#: 页面上，任意键值漏过去就等于给自己开了个内容注入口子。
+_SHARE_EXTRA = ("dur_s", "hr", "ascent")
+
+
+def _clean_extra(raw) -> dict:
+    """白名单 + 数值 + 上界。非数字/超范围的直接丢掉，不报错（缺就不显示）。"""
+    out: dict = {}
+    if not isinstance(raw, dict):
+        return out
+    for k in _SHARE_EXTRA:
+        v = raw.get(k)
+        if v is None or isinstance(v, bool):
+            continue
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= f <= 100000:
+            out[k] = int(f) if f == int(f) else round(f, 1)
+    return out
 
 
 def _share(handler, uid: int, body: dict) -> None:
@@ -447,6 +478,7 @@ def _share(handler, uid: int, body: dict) -> None:
     aid = str(body.get("aid") or "")
     title = str(body.get("title") or "")
     km, pace_s = body.get("km"), body.get("pace_s")
+    extra = _clean_extra(body.get("extra"))
     if not title or km is None:
         # 客户端不需要知道标题和配速：让子进程去用户自己的库里取一次，
         # 存进 shares 表。分享页之后就只读那一行，不再起子进程。
@@ -456,10 +488,14 @@ def _share(handler, uid: int, body: dict) -> None:
                 title = title or str(meta.get("title") or "")
                 km = km if km is not None else meta.get("km")
                 pace_s = pace_s or meta.get("pace_s")
+                # 库里的值优先于客户端传的：客户端只是「能省一次子进程」，
+                # 真数据口径在库里。
+                extra = {**_clean_extra(meta.get("extra")), **extra}
         except RuntimeError:
             pass       # 取不到就退化成「一次跑步」，不影响建链接
     try:
-        res = share.create(uid, aid, png, title=title, km=km, pace_s=pace_s)
+        res = share.create(uid, aid, png, title=title, km=km, pace_s=pace_s,
+                           extra=extra or None)
     except ValueError as e:
         return _json(handler, {"ok": False, "error": str(e)}, 400)
     except Exception as e:      # noqa: BLE001 - 磁盘满了之类

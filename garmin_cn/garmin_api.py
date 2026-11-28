@@ -592,11 +592,18 @@ def sync_weight(store, days: int = 30, end: str | None = None) -> dict:
 
 
 def sync(days: int = 30, end: str | None = None, force: bool = False,
-         activity_pages: int = 1, progress=None, bulk: bool = False) -> dict:
+         activity_pages: int = 1, progress=None, bulk: bool = False,
+         incremental: bool = True) -> dict:
     """用 API key 跑一轮同步。只写 `garmin.db`，不碰 `plan.json`。
 
     「只写库」是刻意的：课表属于另一条通道（日历接口），这条通道拿不到；
     真去拉会 404，然后把 plan.json 写成「不可用」——那就是拿新功能弄坏旧功能。
+
+    `incremental` **必须原样传给 SyncService.sync**。默认 True 时它只重拉
+    最近 10 天（`INCREMENTAL_DAYS`），那是给「下拉刷新」用的；补历史要
+    传 False，否则一段 60 天只补最后 10 天，而游标照样往前跳 60 天——
+    中间 50 天**永久丢失**。2026-11-27 线上就是这么坏的：网页版配了 API key
+    的用户，历史里只剩零星几天，任务日志还写着「已到最早记录」。
     """
     from . import appapi as A
     from .store import Store
@@ -606,7 +613,8 @@ def sync(days: int = 30, end: str | None = None, force: bool = False,
     try:
         svc = SyncService(ApiClient(), store)
         res = svc.sync(days=days, end=end, extras=False, progress=progress,
-                       force=force, activity_pages=activity_pages, bulk=bulk)
+                       force=force, activity_pages=activity_pages, bulk=bulk,
+                       incremental=incremental)
         # 体重单独拉一次：日汇总里没有体重（`daily.weight_kg` 一直是空），
         # 而个人 API 有 `/weight-service/weight/range`。不拉这一步，网页版
         # 和教练页的「体重」就永远是「还没有体重记录」。

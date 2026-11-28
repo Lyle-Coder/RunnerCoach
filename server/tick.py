@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """定时预热：把该结算的组先结算掉，用户打开时就是最新状态。
 
-    python tick.py              # 结算所有到期组
+    python tick.py              # 结算所有到期组 + 清一遍过期素材
     python tick.py --dry-run    # 只列出会结算哪些组，不写库
     python tick.py --quiet      # 没有要结算的就一声不吭（给高频 cron 用）
+    python tick.py --no-media   # 只结算，不动素材（排查时用）
 
 crontab（服务器是 UTC，脚本内部按北京时间算「今天」）：
 
@@ -42,8 +43,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import expedition as EXP  # noqa: E402
 import groups as G  # noqa: E402
+import mediaclean as MC  # noqa: E402
 
 TZ_OFFSET = int(os.environ.get("TICK_TZ_OFFSET", "8"))
+USERS_DIR = Path(os.environ.get("RC_WEB_USERS")
+                 or (Path(__file__).resolve().parent / "users"))
 
 
 def today_local() -> dt.date:
@@ -56,6 +60,29 @@ def due(today: dt.date) -> list[int]:
     with G.db() as c:
         rows = c.execute("SELECT * FROM group_run_season WHERE ended=0").fetchall()
     return [int(r["group_id"]) for r in rows if not EXP._is_ready(dict(r), today)]
+
+
+def sweep_media(*, dry: bool = False, quiet: bool = False) -> dict:
+    """网页上传素材的到期清理（默认 8 小时，见 `mediaclean.py`）。
+
+    为什么挤在 tick 里：`tick` 已经是「每 10 分钟跑一次、以 `runnercoach`
+    身份跑、幂等」的进程，素材清理需要的东西一模一样。另建一个 timer 只是
+    多一份要记得装的东西（`deploy/install-*.sh` 漏一个就永远不生效）。
+
+    读的是每个账号一个几 KB 的 `clips.json`，没有到期项就不写盘；
+    实测几十个账号加起来不到 5 ms，不值得再加节流。
+    """
+    try:
+        r = MC.sweep(USERS_DIR, apply=not dry)
+    except Exception as e:      # noqa: BLE001 - 清理失败不该让赛季结算跑不掉
+        if not quiet:
+            print(f"素材清理失败：{type(e).__name__}: {e}", file=sys.stderr)
+        return {"removed": 0, "freed": 0, "homes": 0}
+    if r.get("removed") and not quiet:
+        flag = "预计释放" if dry else "已释放"
+        print(f"素材清理：{r['homes']} 个账号，删 {r['removed']} 项，"
+              f"{flag} {r['freed'] / 1048576:.1f} MB（保留 {r['hours']} 小时）")
+    return r
 
 
 def run(*, dry: bool = False, quiet: bool = False,
@@ -99,6 +126,9 @@ def main() -> int:
     # 「表还不存在」直接崩掉——那会在日志里留一条看不懂的 traceback。
     G.init_db()
     EXP.init_db()
+    # 素材到期清理先做：和赛季内容配没配无关，配漏了内容也得照样清磁盘。
+    if "--no-media" not in sys.argv:
+        sweep_media(dry=dry, quiet=quiet)
     # 内容没配就别跑了，免得刷一屏 503 日志
     if not EXP.POOL_PATH.is_file():
         print(f"赛季内容未配置：{EXP.POOL_PATH}", file=sys.stderr)

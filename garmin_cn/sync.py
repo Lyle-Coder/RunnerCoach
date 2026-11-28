@@ -374,6 +374,18 @@ class SyncService:
         acts = self.sync_activities(
             limit=20 if near else 60, max_pages=activity_pages, oldest=dates[0])
         plan = self.sync_plan(end, full=bool(bulk or force))
+        # 官方 API（个人 API key）**没有日历代办**（`garmin_api.supports_plan`
+        # 是 False，Training/Calendar 只给企业版），于是这条通道上 `sync_plan`
+        # 只能回 `{"skipped": "no-calendar"}`：活动天天更新，课表却停在**上一次
+        # 手动点「刷新计划」**那天。配了 API key 的用户看到的正是「同步过了，
+        # 计划还是半年前的」。这里换会话通道补一次——没登录态时 `A.plan` 自己
+        # 退回本地课表，不联网也不卡。
+        if isinstance(plan, dict) and plan.get("skipped") == "no-calendar":
+            try:
+                from . import appapi as _A      # 延迟导入：appapi 会 import 本模块
+                plan = _A.plan(True)
+            except Exception as e:      # noqa: BLE001 - 计划是附带品，不能拖垮同步
+                self.errors.append(f"plan/session: {type(e).__name__} {e}")
         self.store.set_meta("last_sync", dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
         self.store.set_meta("last_sync_end", end)
         return {

@@ -678,6 +678,35 @@ def run() -> int:
     assert U._plan_state({"items": [], "acts": [{"km": 5}],
                           "done": False})[0] == "计划外"
     assert U._plan_state({"items": [], "acts": [], "done": False})[0] == ""
+    # 类型对不上不算「已练」：课表 6 km 跑步、当天只骑了 4.2 km 通勤，那门课
+    # 根本没开始（线上实例，用户明确指出来过）。partial 由 `plan.annotate`
+    # 用**本地库的活动行**算（日历项只有名字，没有类型）。
+    assert U._plan_state({"items": [{"km": 6, "sport_key": "running"}],
+                          "acts": [{"km": 4.2}], "partial": False,
+                          "done": False})[0] == "待完成"
+    assert U._plan_state({"items": [{"km": 6, "sport_key": "running"}],
+                          "acts": [{"km": 4.2}], "partial": False,
+                          "done": False, "missed": True})[0] == "未完成"
+    # 类型对上了、量不够：这才是「已练」
+    assert U._plan_state({"items": [{"km": 6, "sport_key": "running"}],
+                          "acts": [{"km": 3}], "partial": True,
+                          "done": False})[0] == "已练"
+    # 记录里没有类型（partial=None）时不能误判成「没练」：宁可宽
+    assert U._plan_state({"items": [{"km": 6}], "acts": [{"km": 4.2}],
+                          "partial": None, "done": False})[0] == "已练"
+    from garmin_cn import sports as _SP3
+    assert _SP3.trained_family([{"sport_key": "running"}],
+                               [{"type": "cycling"}]) is False, \
+        "跑步课配骑行记录被判成同类型了"
+    assert _SP3.trained_family([{"sport_key": "running"}],
+                               [{"type": "trail_running"}]) is True, \
+        "越野跑没算成跑步（同一个 family）"
+    assert _SP3.trained_family([{"sport_key": "running"}], [{}]) is None, \
+        "记录没类型时应该回 None（判断不了），不能当「没练」"
+    # 「实际」只算同类型：跑步课不该把骑行里程算成一半
+    assert U._plan_progress({"items": [{"km": 6, "sport_key": "running"}],
+                             "acts": [{"km": 4.2}]}) == "", \
+        "把别的项目的里程算成这门课的「实际」了"
     # 活动记录两种口径（日历给 km，本地库给 distance_m）都要算得出实际值
     assert U._plan_progress({"items": _it, "acts": [{"distance_m": 10200}]}) == "实际 10.20 km"
     assert U._plan_progress({"items": _it, "acts": [{"km": 10.2}]}) == "实际 10.20 km"
@@ -1046,13 +1075,15 @@ def run() -> int:
             assert _bs.get_meta(BGM.KEY_AT) == "2026-01-01T00:00:00", \
                 "失败也把节流推后了"
 
-            # 没记过开关的组补一次 detail；明确关着（"0"）的不要打扰，
+            # 没记过开关的组补一次 detail；刚记过（带时间戳）的不要打扰，
             # 更不能被后台任务改成开
             GG.groups = lambda: {"ok": True, "groups": [{"id": 1}, {"id": 2}]}
             # 前面几轮已经把 group 1 的开关写进本地了，这里回到「从没进过页面」
             with _bs.conn:
                 _bs.conn.execute("DELETE FROM meta WHERE key LIKE 'group_map_%'")
+            # 2 号组：明确关着，而且是**刚刚**问过服务端（有当天时间戳）
             _bs.set_meta("group_map_2", "0")
+            _bs.set_meta("group_map_at_2", "2026-11-18")
             _bs.set_meta(BGM.KEY_AT, "2026-01-01T00:00:00")
             _asked: list[int] = []
 
@@ -1065,6 +1096,16 @@ def run() -> int:
             assert _asked == [1], f"只该问没有缓存的那个组，实际问了 {_asked}"
             assert _bs.get_meta("group_map_1") == "1", "补回来的开关没落本地"
             assert _bs.get_meta("group_map_2") == "0", "明确关着的开关被改成了开"
+
+            # 「关着」的缓存会过期：服务端默认值改过（默认关 → 默认开）。
+            # 一台把旧 "0" 一直当真理的设备，会永远不传足迹。
+            _asked.clear()
+            _bs.set_meta("group_map_at_2", "2026-11-01")     # 17 天前
+            _bs.set_meta(BGM.KEY_AT, "2026-01-01T00:00:00")
+            BGM.catch_up(store=_bs, today="2026-11-18", force=True)
+            assert 2 in _asked, "陈旧的开关缓存没去校准，设备会永远不传足迹"
+            assert _bs.get_meta("group_map_2") == "1", "校准后没按服务端的值更新"
+            assert _bs.get_meta("group_map_at_2") == "2026-11-18", "校准时间没写回"
 
             # 同一时刻只跑一轮：周期任务与前台 nudge 撞上时后者直接放弃
             BGM._LOCK.acquire()
@@ -1295,6 +1336,68 @@ def run() -> int:
     # 从没登录过 Keep 的人不该被提示「Keep 登录已失效」。
     assert 'keep_status().get("logged_in")' in _aps, \
         "Keep 还会被 last_sync_keep 骗去同步，没登录也提示失效"
+
+    # Keep 的接口版本踩过一次（2026-11-27）：统计在 /pd/v3/stats/detail，
+    # **单条详情在 /pd/v2/**。两处都写 v3 时详情路由根本不存在（Spring 404），
+    # 而 activities() 把异常吞了 →「同步完成：Keep 0 条」，用户完全查不出原因。
+    from garmin_cn import keep as _KP
+
+    assert _KP.LOG_API.startswith("/pd/v2/"), \
+        f"Keep 详情接口又换回 v3 了（实测 {_KP.LOG_API} 是 404）"
+
+    class _FakeKeep(_KP.KeepCloud):
+        """假 _req：只在 running 列表里给一条，详情由构造参数决定。"""
+
+        def __init__(self, detail, fail=""):
+            super().__init__(_ktd)
+            self.token, self.token_at = "t", time.time()
+            self.detail, self.fail, self.paths = detail, fail, []
+
+        def _req(self, method, path, *, params=None, form=None, _retry=True):
+            self.paths.append(path)
+            if path == _KP.STATS_API:
+                if (params or {}).get("type") != "running":
+                    return {"data": {"records": [], "lastTimestamp": 0}}
+                return {"data": {"lastTimestamp": 0, "records": [{"logs": [
+                    {"stats": {"id": "running_42",
+                               "startTime": int(time.time() * 1000)}}]}]}}
+            if self.fail:
+                raise _KP.KeepError(self.fail)
+            return {"data": self.detail}
+
+    with tempfile.TemporaryDirectory() as _ktd:
+        _know = int(time.time() * 1000)      # 必须落在 30 天窗口里
+        _k42 = _FakeKeep({"startTime": _know, "duration": 1800,
+                          "distance": 5000, "dataType": "outdoorRunning",
+                          "calorie": 320,
+                          "heartRate": {"averageHeartRate": 148}})
+        _krows = _k42.activities(30)
+        assert len(_krows) == 1, f"Keep 详情没解析出来：{_krows}"
+        _k0 = _krows[0]
+        assert _k0["distance_m"] == 5000 and _k0["duration_s"] == 1800 \
+            and _k0["type"] == "running" and _k0["activity_id"] == "keep_42", _k0
+        assert "/pd/v2/runninglog/42" in _k42.paths, \
+            f"详情没走 /pd/v2/<kind>log/<id>：{_k42.paths}"
+        # 字段套在 stats 里、或写全称，也得认（接口没坏、只是换了形状）
+        _kalt = _KP.parse({"stats": {"startTimestamp": int(time.time() * 1000),
+                                     "durationSeconds": 1800,
+                                     "distanceMeters": 5000,
+                                     "dataType": "outdoorRunning"}},
+                          "running_42")
+        assert _kalt and _kalt["distance_m"] == 5000, f"字段别名没认：{_kalt}"
+        # 详情全失败时**必须抛**，不能安静地回 0 条
+        try:
+            _FakeKeep({}, fail="接口不存在（HTTP 404）：/pd/v2/runninglog/42") \
+                .activities(30)
+        except _KP.KeepError as _ke:
+            assert "没取到任何记录" in str(_ke), f"失败提示不清楚：{_ke}"
+        else:
+            raise AssertionError("Keep 详情全失败时 activities() 回了 0 条而不是抛错")
+    # 首次连接只拉 30 天 → 历史页一片空白，用户会当成「同步坏了」。
+    # 空的时候补一年，并且必须带上限（详情一条一请求，不做上限会转很久）。
+    _ksrc = (ROOT / "garmin_cn/keep.py").read_text(encoding="utf-8")
+    assert 'get_meta("last_sync_keep")' in _ksrc and "cloud.activities(365, cap=120)" in _ksrc, \
+        "Keep 首次同步不再补一年历史（30 天之外全丢）"
     assert "login_nag" in _gserv, \
         "连接过期提示没有节流，每次打开都会弹"
     assert "关闭提示" in (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8"), \
@@ -1351,10 +1454,16 @@ def run() -> int:
     # 后台拉数据必须**先于**云账号判据：以前「没登录就 return」，
     # 没进组 / 没登录云账号的机器后台一步都不跑，表现就是「只有打开 App 才更新」。
     assert "BG_SYNC_GAP = 10 * 60" in _bgs, "后台拉佳的间隔不是 10 分钟"
-    _pull = _bgs.find("run_new = _try_sync(store)")
+    _pull = _bgs.find("_try_sync(store)")
     _gate = _bgs.find("if not account.logged_in():")
-    assert 0 < _pull < _gate, \
+    assert 0 <= _pull < _gate, \
         "后台拉数据被云账号判据挡在前面了（没进组的人只能靠打开 App 更新）"
+    # 「刚跑完」的判据必须是**库里的游标**，不能是「这一轮新增几条」：
+    # 首页自动同步会先把活动写进库，后台这一轮 `new` 就是 0，通知永久丢。
+    assert "def _pending_run(" in _bgs, "跑完提醒回到了「按新增条数」的老判据"
+    assert "NOTIFY_RUN_META" in _bgs, "跑完提醒没有游标，同一条会重复弹"
+    assert "_with_run(store," in _bgs, "提醒没有统一出口（游标推进点会分散）"
+    assert "run_new = _pending_run(store)" in _bgs, "没用库里的待提醒跑步"
     # 「刚跑完」通知的判据在 _latest_run：太旧的活动只入库、不弹「刚跑完」
     _lbs = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     assert "3 * 3600" in _lbs.split("def _latest_run")[1][:1200], \
@@ -2069,7 +2178,7 @@ def run() -> int:
                     "progress": 0.12, "explorer": 0},
             "goal": {"km": None, "max": 1000.0, "reported": False},
             "predict": {"mine": None, "bonus": {}}}
-        _GP.map_data = lambda gid, today=None: {
+        _GP.map_data = lambda gid, today=None, weeks=None: {
             "ok": True, "from": "2026-11-16", "to": "2026-11-22",
             "people": [], "hidden": 2, "cells": 0}
         _GP.feed = lambda gid, today=None, act=None: {
@@ -2425,7 +2534,7 @@ def run() -> int:
     _gmd = _GP.map_data
     try:
         _BM.ensure = lambda *a, **k: None       # 不联网，走无底图回退路径
-        _GP.map_data = lambda gid, today=None: {
+        _GP.map_data = lambda gid, today=None, weeks=None: {
             "ok": True, "from": "2026-11-16", "to": "2026-11-22", "hidden": 0,
             "cells": 4,
             "people": [
@@ -2461,15 +2570,21 @@ def run() -> int:
     _q2["meters"]["2:2"] = 2400
     _o3 = _GU._cell_owners([_q1, _q2])["2:2"]
     assert _o3[1] < _GU.OWNER_SHARE, "只差 1.25 倍就归给某个人了，应当算共同"
-    # 深浅：跑得越多越实
-    assert (_GU._op_of(300) < _GU._op_of(1200) < _GU._op_of(9000)), \
-        "格子深浅没随跑量递增"
+    # 深浅：2026-11 起按「窗口里跑过几周」，不按窗口内总里程——累积之后
+    # 同一格每跑一次就加一次里程，常跑的通勤会把分档顶满，深浅就没意义了。
+    assert (_GU._op_of(1, 12) < _GU._op_of(6, 12) < _GU._op_of(12, 12)), \
+        "格子深浅没随跑过的周数递增"
+    assert _GU._op_of(12, 12) == 0.80 and _GU._op_of(1, 52) == 0.30, \
+        "周数占比的档位边界不对"
+    # 老服务端不发 hits 时退回单周里程口径，必须仍然单调
+    assert (_GU._op_meters(300) < _GU._op_meters(1200) < _GU._op_meters(9000)), \
+        "没有 hits 时深浅没随里程递增"
 
     _bme2 = _BM.ensure
     _gmd2 = _GP.map_data
     try:
         _BM.ensure = lambda *a, **k: None
-        _GP.map_data = lambda gid, today=None: {
+        _GP.map_data = lambda gid, today=None, weeks=None: {
             "ok": True, "from": "2026-11-16", "to": "2026-11-22",
             "hidden": 0, "cells": 4, "people": [_p1, _p2]}
         _mh2 = _GU.map_page("TOK", 1)
@@ -2486,6 +2601,196 @@ def run() -> int:
     # 每片一条图例；多出来的那条就是修复前那个「对不上任何一张图」的全局图例
     assert _mh.count('class="lgi"') == 2, \
         f"图例数不对（{_mh.count('class="lgi"')} 条），可能又套了一层全局图例"
+
+    # ---- 底图在手机上的两个死法（2026-11-27） ---------------------------
+    # 用户报「网页端底图还有问题」：截图里格子画得好好的，底图整块空，
+    # 服务端日志里**一条 /app/basemap/ 请求都没有**。两条原因：
+    #  1) `<image href=...>` 只写 href。桌面浏览器认 SVG2 的 href，Android
+    #     WebView / 国产内核大量只认 `xlink:href`——不认就连请求都不发。
+    #  2) `<image>` 上挂 CSS `style="filter:brightness(...)"`。这个在旧内核上
+    #     会让整张图不渲染（`actcard` 早就踩过，换成 fe 原语并留了警告）。
+    # 渲染结果 + 源码都盯，避免哪天又写回去。
+    from pathlib import Path as _Path
+
+    _bmfake = {"png": _Path("gweb1-selftest-660x420.png"),
+               "meta": {"w": 660, "h": 420, "s": 1.0}}
+    _bmp = _BM.to_px
+    try:
+        # 只验「底图标签怎么写」，投影不必真算（真算要 meta 的 center/zoom）
+        _BM.to_px = lambda la, lo, m: (330.0, 210.0)
+        _svg_bm = _GU._map_svg(
+            [[34.2, 108.9], [34.3, 109.0]],
+            [{"user_id": 1, "alias": "我", "color": "#5EA0FF",
+              "cells": ["3420:10892"], "is_me": True}],
+            _bmfake, _EX, _BM)
+    finally:
+        _BM.to_px = _bmp
+    assert 'class="gmap"' in _svg_bm, "底图版足迹图没渲染出来"
+    # 组页的底图**不能再用 SVG `<image>`**：2026-11-27 用户手机上底图整块空白，
+    # 服务端日志里打开页面那一秒一条 /basemap/ 请求都没有——那个内核根本不加载
+    # SVG 图片（补 xlink:href 也没用）。现在走 svg 元素自己的 CSS 多重背景。
+    assert "<image" not in _svg_bm, \
+        "足迹图又用回 SVG <image> 了（有些内核不加载它，表现为底图整块空白）"
+    assert "background-image:" in _svg_bm and "/basemap/" in _svg_bm, \
+        "足迹图没有把底图写进 CSS 背景"
+    assert "linear-gradient(#0A14249E" in _svg_bm, \
+        "底图压暗层丢了（不再用 CSS filter，必须叠渐变层）"
+    for _f in ("garmin_cn/groupui.py", "server/webgroup.py"):
+        _src = (ROOT / _f).read_text(encoding="utf-8")
+        # 只盯着「组页底图」这两处：actcard 的轨迹底图有原生 fe 滤镜兜底，
+        # 不在这次回退范围内。
+        # 只看代码里的实际标签（注释里为了说明原因会提到 `<image>`）
+        _code = "\n".join(ln.split("#", 1)[0] for ln in _src.splitlines())
+        assert not re.search(r"<image\s+[a-z]", _code), \
+            f"{_f} 又出现 SVG <image> 标签（组页底图必须走 CSS 背景图）"
+
+    # 活动图的轨迹底图（2026-11-28）：同一个内核问题又来了一次——用户报
+    # 「活动图里底图还是拿不回来」。服务端能取到 200 的完整 PNG，raw 页里的
+    # href 也是对的 `/app/basemap/xxx.png`，但日志里一条请求都没有：那个内核
+    # 就是不加载 SVG `<image>`，双写 xlink 也救不了。只能和组页一样换 CSS
+    # 背景层（定位公式不变：background-size = 图尺寸×s，position = (tx,ty)）。
+    _ac = (ROOT / "garmin_cn/actcard.py").read_text(encoding="utf-8")
+    _acc = "\n".join(ln.split("#", 1)[0] for ln in _ac.splitlines())
+    _tile = _acc[_acc.index("def _track_on_map"):_acc.index("def track_svg")]
+    assert not re.search(r"<image\s+[a-z]", _tile), \
+        "活动图底图又用回 SVG <image> 了（有些内核连请求都不发）"
+    assert "background-image:url('" in _tile, \
+        "活动图底图没走 CSS 背景层（底图会整块空白）"
+
+    # 回放页「黑屏」的三条根因（2026-11-28 用户报了三轮，一次比一次贵）：
+    #   1. 首帧排在资源后面 —— 底图 7 秒超时 ×3 轮，页面纯黑 20 秒；
+    #   2. onload 就当成功 —— 缓存里是截断图时 onload 照样触发，drawImage
+    #      才静默失败，于是「图在，但一片空」；
+    #   3. 底图缓存给 max-age —— 重生成后名字不变，浏览器一整天用旧图。
+    _mo = (ROOT / "garmin_cn/motion.py").read_text(encoding="utf-8")
+    _moc = "\n".join(ln.split("//", 1)[0] for ln in _mo.splitlines())
+    assert _moc.index("bakeBase();\n  firstPaint();") < _moc.index("for (let round = 0"), \
+        "回放首帧又排在资源加载后面了（底图一慢就整页黑）"
+    assert "async function decodeOk(" in _moc, \
+        "load() 少了 decode 校验：坏图会被当成好图（onload 触发但画不出来）"
+    assert re.search(r"if \(await decodeOk\(im\)\) return im;", _moc), \
+        "decode 失败没有走重试（该换 ?r= 绕过缓存）"
+    # 底图 URL 必须带版本号：文件重生成后名字不变，浏览器缓存里那份（可能是
+    # 生成失败留下的坏图）就永远不回源。服务端 no-cache 只管新响应，管不到
+    # 已经躺在设备上的旧条目。
+    assert re.search(r'v=\{_ver\}', _moc), \
+        "回放底图 URL 没带版本号（设备上的旧缓存不会被替换）"
+    _acv = (ROOT / "garmin_cn/actcard.py").read_text(encoding="utf-8")
+    assert re.search(r'v=\{int\(_ver\)\}', _acv), \
+        "活动图底图 URL 没带版本号（设备上的旧缓存不会被替换）"
+
+    _wa = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    # `me` 是 sqlite3.Row，`.get()` 不存在 —— 写错就是 500，自检通道整个哑掉
+    _diag = _wa[_wa.index("def _diag_post"):_wa.index("def _clips_del_post")]
+    _diagc = "\n".join(ln.split("#", 1)[0] for ln in _diag.splitlines())
+    assert "me.get(" not in _diagc, \
+        "_diag_post 用了 me.get()：sqlite3.Row 没这个方法，自检上报会 500"
+    # 只盯底图这一段：图标/分享页那种「内容永不变」的静态资源给长缓存是对的。
+    # 起点要带参数：`_basemap_src`（内联那段）也以 `def _basemap` 开头，
+    # 只写前缀会从它开始切，把 `_static` 的长缓存也圈进来（2026-11-28 误红）。
+    _bm = _wa[_wa.index("def _basemap(handler, me, name"):_wa.index("def _send_file(")]
+    _bmc = "\n".join(ln.split("#", 1)[0] for ln in _bm.splitlines())
+    assert '"no-cache"' in _bmc, \
+        "活动图底图没回源校验（重生成后浏览器仍用旧图）"
+    assert "max-age=86400" not in _bmc, \
+        "活动图底图又给成长 max-age 了（一天内改了也不生效）"
+    assert '"ETag", etag' in _wa, \
+        "_send_file 不发 ETag：no-cache 会退化成每次都全量重传"
+
+    # 第五次（2026-11-28）：「底图又拿不回来」的服务端版本已经证明是清白的——
+    # PNG 完整、URL 正确、443 上 200，可用户手机上还是空白。真正的原因是
+    # 手机浏览器的省流代理拿不到子资源（组页 11-27 就栽过，改内联才好的）。
+    # 底线：**网页版的底图一律内联成 data URI**，页面里不许再有 `/basemap/`
+    # 这个第二请求。活动图那条 URL 在 `_asset_urls` 里换，回放那条在
+    # `motion.web_player` 里换（它是网页版专用外壳，App 那条路不受影响）。
+    _wac = "\n".join(ln.split("#", 1)[0] for ln in _wa.splitlines())
+    assert "def _basemap_src(" in _wac and "data:image/png;base64," in _wac, \
+        "活动图底图没内联（省流代理会把它拦成破图，表现就是「底图没了」）"
+    _au = _wac[_wac.index("def _asset_urls("):_wac.index("def _webify(")]
+    assert "_inline_basemaps(html, uid)" in _au, \
+        "_asset_urls 没内联底图（内联是唯一在所有内核上都成立的做法）"
+    assert _au.index("_inline_basemaps(html, uid)") < _au.index("re.sub("), \
+        "_asset_urls 没把内联放在最前面：先改前缀就再也认不出 /basemap/ 了"
+    assert "_asset_urls(html, uid)" in _wac, \
+        "活动图页没把 uid 交给 _asset_urls：底图退回 URL，手机上就是空白"
+    assert "_INLINE_MAX" in _wac and "220_000" in _wac, \
+        "内联上限丢了（和 webgroup 对不上时会出现「组页内联、活动图不内联」）"
+    # 第六次（同日）：内联**不是**解。292 KB 的 data URI 在夸克里一样不解码
+    # ——188 KB 的足迹底图内联是好的，所以不是「data URI 不支持」，是太大太长
+    # 被那条链路掐了。真正的解是不经过 `<img>` 子资源：fetch 取字节（XHR 不被
+    # 省流代理截），createImageBitmap 解码（不走 `<img>` 解码器），两头都绕开。
+    assert "async function loadBlob(" in _moc and "createImageBitmap(b)" in _moc, \
+        "回放取图没走 fetch+createImageBitmap（省流代理会掐掉 <img> 子资源）"
+    assert re.search(r"if \(ONLINE && typeof fetch === 'function'\)", _moc), \
+        "load() 没先试 fetch 那条路（file:// 预览才该退回 <img>）"
+    # https 页面被当成「本地文件」踩过一次：`protocol === 'http:'` 写死时，
+    # 网页版（https）上 fetch 和 ?r= 破缓存全都静默失效，白改一轮。
+    assert "const ONLINE = /^https?:$/.test(location.protocol);" in _moc, \
+        "协议判断又写死成 http 了：https 页面上 fetch/破缓存会静默不生效"
+    assert "const HTTP = location.protocol" not in _moc, \
+        "旧的 HTTP 常量还在：它把 https 当成 file://，网页版会走错分支"
+    assert "function iwOf(" in _moc and "naturalWidth || W" not in _moc, \
+        "图片尺寸又一处一处写 naturalWidth：ImageBitmap 上那是 undefined"
+    _wp = _moc[_moc.index("def web_player("):]
+    assert "_inline_base(" not in _wp[:3000], \
+        "web_player 又把底图内联回来了：292KB 的 data URI 不解码，页面还胀 4 倍"
+    # 模板是给 App 的 WebView 写的，没有 viewport meta：手机按 980 CSS px 排版再
+    # 整页缩到 332（×0.34）。canvas 是位图缩了照样清楚，`#rcbar` 那排 DOM 按钮
+    # 就剩 1/3 —— 用户 2026-11-28 说的「回放页按钮太小」，活动图页没这个毛病。
+    assert 'name="viewport"' in _wp and "width=device-width" in _wp, \
+        "网页版回放页没补 viewport meta：整页会被缩到 1/3，底部按钮小得点不住"
+    assert "padding-bottom:calc(76px" in _moc, \
+        "回放页底部没给按钮留位置：画布会被 #rcbar 压住"
+    # 开播不能排在资源后面：底图/素材只是好看，拿不到也得先动起来。
+    assert _moc.index("if (interactive) { try { play(); } catch (e) {} }") \
+        < _moc.index("for (let round = 0"), \
+        "回放又是「资源到齐才开播」了：底图一失败，画面就永远停在第 0 帧"
+
+    # 网页版足迹图（`server/webgroup._map_html`）走的是第三条路：底图是普通
+    # `<img>`，绝对定位叠在 svg 下面。2026-11-27 用户连着两次说「网页端还是
+    # 不对」，前两种在网页上都栽过：
+    #   · SVG `<image>` —— 只写 href 的内核不发请求，底图整块空；
+    #   · svg 自己的 `background-image` —— svg 有 preserveAspectRatio 居中留白
+    #     时，背景铺满整框、格子居中，两边错位；多背景百分比定位在老内核也不稳。
+    _wg9 = (ROOT / "server/webgroup.py").read_text(encoding="utf-8")
+    _wg9c = "\n".join(ln.split("#", 1)[0] for ln in _wg9.splitlines())
+    assert 'class="gbm"' in _wg9c and "_png_src(" in _wg9c, \
+        "网页足迹图的底图没走 _png_src（要先内联成 data URI）"
+    # 第四次返工的结论：手机浏览器（省流/云加速代理、关掉网络图片的 WebView）
+    # 会把子资源请求拦掉——服务端日志里一条 /basemap/ 都没有，页面上只有破图。
+    # 所以底图必须**内联进页面**，不能再指望第二个请求。
+    assert "data:image/png;base64," in _wg9c, \
+        "网页足迹图的底图没有内联（省流代理会把它拦成破图）"
+    assert '"/basemap/"' in _wg9c, \
+        "超大底图的 /basemap/ 兜底没了"
+    # 带冒号才算「真的写了内联样式」——注释/文档串里为了说明原因会提到它
+    assert "background-image:" not in _wg9c, \
+        "网页足迹图又用回 svg 的 CSS 背景了（和格子留白会错位）"
+    assert _wg9c.count("_map_html(") >= 3, \
+        "网页足迹图的调用点（分片 + 单片）没有全走 _map_html"
+
+    # ---- 足迹上传链路：明细 → 格子 → 回填 -------------------------------
+    # 2026-11-27 用户报「很多人没同步，同步了也没轨迹」。根因是
+    # `week_cell_meters` 是 activity_detail 的 INNER JOIN，而 App 同步从来不抓
+    # 明细（只在点开活动卡时抓）——里程报了、榜上有名，地图上却 0 格。
+    _gsrc2 = (ROOT / "garmin_cn/group.py").read_text(encoding="utf-8")
+    assert "def _ensure_detail(" in _gsrc2, "没有「算格子前先补抓明细」这一步"
+    assert "def push_my_cells(" in _gsrc2, "足迹推送没抽成函数，回填无从谈起"
+    _pm_src = _gsrc2.split("def push_my_cells(")[1].split("\ndef ")[0]
+    # 顺序是硬性的：先补明细，再算格子（反了就永远差一轮）
+    assert _pm_src.index("_ensure_detail(") < _pm_src.index("week_cell_meters("), \
+        "先算了格子再补明细——格子会永远落后一轮"
+    assert "CELL_BACKFILL_WEEKS" in _pm_src, "没有回填：某周没开 App 就永久缺一块"
+    assert "group_cell_week_" in _pm_src, "回填没有节流，每轮都会重推 4 周"
+    assert "push_my_cells(store, gid" in _gsrc2, "report_group 没接上足迹推送"
+    # 后台同步必须把客户端传下去，否则「只有后台同步」的人永远没有足迹
+    _bgsrc2 = (ROOT / "garmin_cn/bg.py").read_text(encoding="utf-8")
+    assert "client=_client" in _bgsrc2, "后台上报没传客户端，补抓明细做不了"
+    assert "bg.group_client" in _bgsrc2, "后台建客户端失败没有静默兜住"
+    # 「关着」的缓存也会过期：服务端默认值改过（默认关 → 默认开），
+    # 陈旧的 "0" 会让那台设备永远不传足迹
+    assert "group_map_at_" in _gsrc2, "开关缓存没记时间戳，陈旧值永远刷不掉"
+    assert "MAP_CACHE_DAYS" in _bgsrc2, "开关缓存没有过期策略"
 
     # 动态：组页只给最近几条 + 入口；详情页有表情按钮和留言框
     # 动态已经并进组页：不再有指向 /feed 的链接，评论在卡片里展开
@@ -3853,6 +4158,40 @@ def run() -> int:
     assert "client = _client(email, password, revalidate=True" in _aa_src, \
         "同步入口没有先校验会话"
 
+    # ---- 补历史的窗口不能在半路被截成 10 天 -------------------------------
+    # `SyncService.sync(incremental=True)` 只重拉最近 10 天（下拉刷新用）。
+    # API 通道（`garmin_api.sync`）以前没把这个开关透传下去，于是**配了
+    # API key 的账号**一段 60 天只补最后 10 天，游标却照样跳 60 天——中间
+    # 50 天永久丢失，而任务日志写着「已到最早记录」（2026-11-27 线上报障）。
+    _ga_src = (ROOT / "garmin_cn/garmin_api.py").read_text(encoding="utf-8")
+    assert "incremental: bool = True" in _ga_src, "garmin_api.sync 没有 incremental 参数"
+    assert "incremental=incremental" in _ga_src, \
+        "API 通道没把 incremental 传给 SyncService，补历史会被截成 10 天"
+    assert "incremental=incremental" in _aa_src, \
+        "appapi.sync 调 API 通道时没透传 incremental"
+    # 已经坏了的历史要能自愈：补完标记 + 大段空洞 → 重走一遍（只做一次）
+    assert "def _daily_big_gap(" in _aa_src, "没有空洞探测，坏掉的库永远补不回来"
+    assert "BACKFILL_HEAL_META" in _aa_src, "自愈没有「只做一次」的标记，会反复重跑"
+
+    # ---- 写操作要续签，不是「票死了就让人登录」 ---------------------------
+    # 推课表是唯一需要「能写的手」的动作。以前用裸 `_client()`：票过期（JWT
+    # 只有几小时）就 401 → 直接弹登录，而其实 SSO 会话还在、能静默换一张。
+    # 用户报的「手机上老让我重新登录、电脑上却正常」就是它——电脑那边随便
+    # 渲染一页都会 revalidate，顺手把票刷新了。
+    _aa_top = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    _ps_src = _aa_top.split("def plan_push(")[1].split("\ndef ")[0]
+    assert "_client(revalidate=True)" in _ps_src, \
+        "推计划没续签，票一过期就要用户重新登录"
+    _pc_src = _aa_top.split("def plan_push_clear(")[1].split("\ndef ")[0]
+    assert "_client(revalidate=True)" in _pc_src, "撤课表没续签"
+    # 「能续签」要看 SSO 会话 Cookie，不是「有票」
+    assert "def _garmin_renewable(" in _aa_top, "没有「能不能静默续签」的判据"
+    _rn_src = _aa_top.split("def _garmin_renewable(")[1].split("\ndef ")[0]
+    assert "has_sso_session()" in _rn_src, \
+        "续签判据看错了东西（要 SSO 会话，不是 JWT）"
+    assert "票过期会自动续签" in _aa_top, \
+        "账号卡没说清「能不能自动续签」，用户只能靠猜"
+
     # ---- 日常同步的请求节奏：5 秒里大半是 sleep 和远期课表 --------------
     from garmin_cn import plan as _PLN
     from garmin_cn import appapi as _AA4
@@ -4028,6 +4367,121 @@ def run() -> int:
         "没记录停留窗口，轮播取不到当前该显示第几张"
     assert "all.length > 2 && p._b > p._a" in _msrc2, "一个点多张照片没做轮播"
     assert "function popLayout(p, picked)" in _msrc2, "布局没接轮播选中的那一张"
+    # 网页版的视频导出：**编码必须在用户浏览器里**（WebCodecs），服务端只
+    # 发一页 HTML。这几条是防回退的——一旦有人改回「服务器 ffmpeg 串行队列」
+    # 或退到 MediaRecorder，就会红。
+    assert "def web_player(" in _msrc2, "网页版播放器外壳（自适应 + 存视频）没了"
+    assert "typeof VideoEncoder === 'undefined'" in _msrc2, \
+        "没做 WebCodecs 能力检测，老内核上会点了没反应"
+    assert "new VideoFrame(cv," in _msrc2, "没把画布逐帧交给 VideoEncoder"
+    assert "encodeQueueSize > 6" in _msrc2, \
+        "没做编码背压：1080×1920 一帧 8MB，硬塞会把手机内存吃光"
+    assert "MediaRecorder" not in _msrc2, \
+        "回退到 MediaRecorder 了：只能实时录，Chrome 出 WebM，发微信打不开"
+    assert (ROOT / "server/web/static/mp4-muxer.mjs").is_file(), \
+        "mp4 封装器没进仓库，网页版出不了片"
+    _rwsrc = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert 'if path == "/app/replay":' in _rwsrc, "网页版没有回放入口"
+    assert '".mjs": "application/javascript' in _rwsrc, \
+        "muxer 的 MIME 不是 JS，浏览器会拒绝执行模块（表现成「点了没反应」）"
+    assert "def _app_data(" in _rwsrc and '"Accept-Ranges", "bytes"' in _rwsrc, \
+        "素材通道不支持 Range，拖动进度条要等整段下完"
+    # 网页版插照片/视频：素材怎么进来是唯一和 App 不同的地方（相册选择器
+    # → 浏览器 input + 上传），后面全走同一套 clips_add / photo.match。
+    assert "clips: str = \"\"" in _msrc2 and "__CLIPS__" in _msrc2, \
+        "回放页没有「＋素材」入口（网页版就只能看、不能像手机上那样插照片）"
+    assert '.replace(\n        "__CLIPS__",' in _msrc2 or '"__CLIPS__",' in _msrc2, \
+        "「＋素材」占位没被替换，页面上会露出 __CLIPS__ 字样"
+    assert "_CLIP_MAX_BYTES" in _rwsrc and "while left > 0" in _rwsrc, \
+        "素材上传没分块写盘：一段 4K 视频几十 MB，一次 read 进内存会 OOM"
+    assert '"clips"' in _rwsrc and '"act": "upload"' in _rwsrc, \
+        "上传通道没接到 clips 子进程"
+    assert 'if path == "/app/clips":' in _rwsrc, "网页版没有素材库页面"
+    assert 'if path == "/app/clips/del":' in _rwsrc, "网页版删不了素材"
+    assert 'accept="image/*,video/*"' in _rwsrc, \
+        "素材页的上传框没写 accept，手机浏览器不会直接弹相册"
+    assert "能裁出想要的几秒" not in _rwsrc, \
+        "网页版文案抄了 App 的「能裁几秒」——这台设备上做不到裁剪，别这么写"
+    _apsrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def clips_upload(" in _apsrc, "上传素材没有落盘/登记的实现"
+    assert "shutil.move(str(src), str(dst))" in _apsrc, \
+        "上传的临时文件没搬进 data/media，回放取不到"
+    assert 're.sub(r"[^A-Za-z0-9._-]+", "-", stem)' in _apsrc, \
+        "落盘名没 ASCII 化：/app/data/media/<name> 的白名单只认这些字符"
+    assert "HEIC" in _apsrc and "兼容性最佳" in _apsrc, \
+        "HEIC 照片会「上传成功但显示不出来」，得说清怎么办"
+    _wksrc = (ROOT / "server/api_worker.py").read_text(encoding="utf-8")
+    assert '"meal_estimate", "clips"' in _wksrc, \
+        "api_worker 的 kind 白名单少了 clips（回上传就是 unknown view: clips）"
+    # 上传前压缩：回放里视频最多画到 840×780，4K 源是 9 倍浪费，而且
+    # iPhone 的 HEVC 只有 Safari 能放。压缩放在浏览器里做，服务器零成本。
+    assert "requestVideoFrameCallback" in _rwsrc, \
+        "上传前压缩没接 rVFC：只能靠逐帧 seek，手机上一帧几十毫秒，等不起"
+    assert "V_LONG = 1280" in _rwsrc and "V_BPS" in _rwsrc, \
+        "上传前压缩没限长边/码率，压了等于没压"
+    assert "isConfigSupported" in _rwsrc, \
+        "压缩前没探测编码器支持：Linux/部分 Chromium 没有 H.264 编码器，会直接抛异常"
+    assert "probeCodec" in _rwsrc and "'hvc1'" in _rwsrc, \
+        "没识别 HEVC：Chrome 解不了的片子会白等一整段压缩时间"
+    assert "requestVideoFrameCallback !== 'function'" in _rwsrc, \
+        "没做能力兜底：微信/老浏览器上会卡在压缩，而不是原样上传"
+    assert "MediaRecorder" not in _rwsrc, \
+        "压缩不能用 MediaRecorder：它只能实时录，30 秒片子就必须等 30 秒"
+    assert _rwsrc.index("await prepare(f") < _rwsrc.index("await put(f"), \
+        "顺序反了：先上传再压缩，等于白压（上传的还是原文件）"
+    # 网页上传的素材是**临时副本**：默认 8 小时自动删（`server/mediaclean.py`）。
+    # 三条不能错的：只删带 web 标记的、只删 data/media 下的、App 导入的不带标记。
+    assert "web=True" in _apsrc, "上传没打 web 标记：服务端不知道该删哪些，等于永久占盘"
+    assert '"web_ts"' in _apsrc and '"web": bool(web)' in _apsrc, \
+        "没记登记时刻，清理时算不出多大年纪（只能靠 added_at 兜，老记录还会漏）"
+    assert 'web: bool = False' in _apsrc, \
+        "clips_add 的 web 默认值必须是 False：App 相册导入的素材不能被打上标记"
+    _mcsrc = (ROOT / "server/mediaclean.py").read_text(encoding="utf-8")
+    assert 'if it.get("web") and born' in _mcsrc, \
+        "清理没按 web 标记过滤——会把用户从相册导入的素材一起删掉"
+    assert "p.parent != media" in _mcsrc, \
+        "清理没限定在 data/media 这一层：path 来自可改的 JSON，等于给了删任意文件的口子"
+    assert "RC_WEB_MEDIA_HOURS" in _mcsrc and "or 8" in _mcsrc, \
+        "保留期默认不是 8 小时（或没留调的口子）"
+    assert "sweep_tmp" in _mcsrc and "TMP_HOURS" in _mcsrc, \
+        "上传半成品没清：tmp/upload-*.bin 一次最多 160 MB，几个失败的上传就白占一截盘"
+    assert "def _bail(" in _apsrc, \
+        "上传被拒时临时文件没删（拒收也留着 160 MB 的副本，等于每失败一次多占一块盘）"
+    # 「有票」≠「票还能用」：JWT 只有几小时，`_client()` 默认只看 Cookie 有没有。
+    # 票死了的入口如果只提示「需要登录」，用户就得替程序点一次（登录=续签），
+    # 表现就是「为什么不能自动」。续签要提到公共函数，且这些入口都要用上。
+    assert "def _renew_client(" in _apsrc, "免密码续签没有被提成公共函数"
+    assert _apsrc.count("retry = _renew_client()") >= 2, \
+        "刷新计划 / 活动明细没有「先续签再重试」，票一死就只剩「请登录」"
+    assert "def _login_hint(" in _apsrc and _apsrc.count("_login_hint(") >= 3, \
+        "「需要登录」的话没统一：能续却续不上时不该喊「未登录」"
+    assert "佳明登录已过期" in _apsrc, "续不上时没告诉用户点一次登录就能恢复"
+    assert '"__CLIPS__"' not in _mcsrc, "占位符漏进清理模块了"
+    assert 'MC.purge(AA.HOME)' in _wksrc, \
+        "打开素材库不清理：用户要等到下次定时扫才看不见过期素材"
+    assert "MC.purge(appapi.HOME)" in (
+        ROOT / "server/web_render.py").read_text(encoding="utf-8"), \
+        "回放页不清理：传完直接开回放会出现「列表里没有、回放里有」"
+    _tksrc = (ROOT / "server/tick.py").read_text(encoding="utf-8")
+    assert "MC.sweep(USERS_DIR" in _tksrc, \
+        "定时兜底没接上：传完就再也不来的账号，素材会一直躺在磁盘上"
+    assert "sweep_media(dry=dry, quiet=quiet)" in _tksrc, \
+        "tick 主流程没调素材清理"
+    assert "自动删除" in _rwsrc, \
+        "页面没写保留期：用户第二天回来发现素材没了会以为丢数据"
+    # 监听队列：`socketserver` 默认 5，16 个并发就丢连接（实测 SSLEOFError）
+    _apsrv = (ROOT / "server/app.py").read_text(encoding="utf-8")
+    assert "request_queue_size = 128" in _apsrv, \
+        "监听队列还是默认的 5：十几个人同时开页面就会被内核丢 SYN"
+    assert "ThreadingHTTPServer((HOST, PORT)" not in _apsrv, \
+        "还有地方直接用 ThreadingHTTPServer 构造，监听队列又回到 5 了"
+    # 传输压缩：页面以前裸传，手机上每开一页多跑 100KB
+    assert "Content-Encoding" in _rwsrc and "_accepts_gzip(" in _rwsrc, \
+        "页面没做 gzip：/app 126KB、回放页 79KB 全量发给手机"
+    assert '"Vary", "Accept-Encoding"' in _rwsrc, \
+        "压缩响应没带 Vary，中间的代理可能把压缩体喂给不支持的客户端"
+    assert 'if len(raw) >= _GZIP_MIN and _accepts_gzip(handler)' in _rwsrc, \
+        "压缩没按客户端能力判断：curl/老客户端会拿到乱码"
     # 卡片必须跟着标记点走：固定居中时，标记点在哪都一样，
     # 看起来就是「照片和地图上的点没关系」。
     assert "const mky = Math.max(160, Math.min(H - 200, p.y));" in _msrc2, \
@@ -6308,8 +6762,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.17 → 189：我的页加「跑完提醒」测试入口）。
-    assert 'versionCode = 189' in (
+    # 每次发版要同步改这里（本次 2.1.19 → 191：网页版底图/回放修复
+    # ——省流代理掐子资源、https 被当成 file://、回放页补 viewport meta）。
+    assert 'versionCode = 191' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -7053,7 +7508,9 @@ def run() -> int:
     # 高驰那条现在换成了 token 文件，但「两个源互不覆盖」这一点不能退。
     assert "PRIMARY KEY(user_id, source)" in _wsapp, \
         "web_creds 主键退回 user_id 了（后填的源会覆盖先填的）"
-    assert 'name="source" value="{_key}"' in _wsapp, "数据源不能按源单独删除"
+    # 删除入口按源各一个：佳明看登录态、高驰看 token，两个源的「断开」
+    # 互不影响（以前挂在同一张表上，删一个把另一个也删了）。
+    assert _wsapp.count('action="/app/forget"') >= 2, "数据源不能按源单独删除"
     # 二级页必须有返回：只靠底栏的话用户找不到路（原话「进去之后返回无效」）。
     assert 'back=("返回我的", "/app/me")' in _wsapp, \
         "连接数据源页没有返回按钮"
@@ -7115,31 +7572,30 @@ def run() -> int:
     _gpy = (ROOT / "garmin_cn/group.py").read_text(encoding="utf-8")
     assert "def set_relayshare" in _gpy and "relayshare" in _gpy
 
-    # 新用户还没进组：没有任何人能替他登录。这时候**不能**排任务，
-    # 否则任务永远卡在 pending，用户等半天以为坏了。
+    # 新用户还没进组：以前这里会排「帮队友代登录」的任务，但密码登录被人机
+    # 验证挡死之后这条路已经废了（`/app/connect` 不再收佳明密码），
+    # 所以现在只要求：代登函数还在（老数据别崩），页面**不再承诺**这件事。
     for _need in ("def relay_workers_for", "def has_group"):
         assert _need in _gsrc, f"组模块缺 {_need}"
-    assert "def relay_available" in _wsapp, \
-        "只有「全网有没有志愿机」，没有「有没有人能帮我」"
-    assert "if not relay_available(uid):" in _wsapp, \
-        "没进组的新用户也会排任务，任务永远没人领"
-    assert "if not has_group(uid):" in _wsapp, \
-        "排不上任务时没说清「先加入小组」，用户不知道下一步"
-    assert "你还没加入小组" in _wsapp
-    # 登录框要有「显示密码」；续期要验证码时弹验证码框而不是登录框
+    assert "def relay_available" in _wsapp, "relay_available 被删了（老客户端会崩）"
+    assert "你还没加入小组" not in _wsapp, \
+        "又在对用户承诺「进组就有人帮你刷新」——密码登录已废，这句兑现不了"
+
+    # 登录框：「显示密码」只剩高驰 / 小米两个；佳明不再有密码框
     _kt5 = (KT / "MainActivity.kt").read_text(encoding="utf-8")
-    assert _kt5.count("addShowPassword(box") >= 3, "佳明/高驰/小米登录框要都能显示密码"
+    assert _kt5.count("addShowPassword(box") >= 2, "高驰/小米登录框要能显示密码"
     assert "TYPE_TEXT_VARIATION_VISIBLE_PASSWORD" in _kt5
-    assert "garminMfa" in _kt5 and "askMfa()" in _kt5, "续期要验证码时没弹验证码框"
-    assert 'r.optBoolean("need_mfa") || r.optBoolean("need_login") -> garminDead' not in _kt5, \
-        "need_mfa 还被当成密码失效，会弹登录框"
-    # 登录中的小卡片：提交后给明确反馈，成功关卡片，失败带错误重开（不丢输入）
+    assert "askMfa()" not in _kt5, "佳明登录还有验证码那一步（密码登录已删）"
+    assert "private fun doLogin(" not in _kt5, "App 里还留着佳明密码登录实现"
+    assert "private fun askGarminLogin(err: String? = null)" in _kt5, \
+        "App 的佳明登录入口没简化成「直接进浏览器」"
+    # 登录中的小卡片：提交后给明确反馈（佳明走浏览器校验，高驰还留账密）
     assert "private fun showLoginCard(" in _kt5, "没有登录中卡片，用户会以为没点中"
-    assert 'showLoginCard("正在登录佳明"' in _kt5 and 'showLoginCard("正在登录高驰"' in _kt5
+    assert 'showLoginCard("正在校验佳明登录"' in _kt5, "浏览器登录后没有校验中的反馈"
+    assert 'showLoginCard("正在登录高驰"' in _kt5
     assert _kt5.count("card.dismiss()") >= 2, "成功/失败都要先把卡片关掉"
-    assert "askGarminLogin(email, pwd," in _kt5, "佳明登录失败没有回填重开"
     assert "askCorosLogin(email, pwd, region," in _kt5, "高驰登录失败没有回填重开"
-    assert "重新登录佳明国区" in _kt5 and "重新登录 COROS 高驰" in _kt5
+    assert "重新登录 COROS 高驰" in _kt5
     assert "setText(pwd ?: \"\")" in _kt5, "重开时密码没带回去，用户要整栏重打"
 
 
@@ -7575,7 +8031,38 @@ def run() -> int:
     _kt6 = (KT / "MainActivity.kt").read_text(encoding="utf-8")
     assert '"mealShot" -> askMealPhoto()' in _kt6, "教练页的拍照入口没接上"
     assert 'apiCall("meal_estimate"' in _kt6 and 'apiCall("meal_add"' in _kt6
-    assert "mealShot" in (ROOT / "garmin_cn/aiui.py").read_text(encoding="utf-8")
+    _aiui6 = (ROOT / "garmin_cn/aiui.py").read_text(encoding="utf-8")
+    assert "mealShot" in _aiui6
+    # 2026-11-27：网页版以前只留一句「拍照记饮食要在 App 里用」。现在和
+    # 「力量」同一条路——藏一个 file 框，选完 raw body 传给 /__meal/est
+    # （网页版由 `_webify` 改成 /app/meal/est）。
+    assert "fetch('/__meal/est'" in _aiui6, "教练页又没给网页版留拍照入口"
+    assert "拍照记饮食要在 App 里用" not in _aiui6, \
+        "教练页还在说「要在 App 里用」（网页版已经能拍了）"
+    assert "mealEst(" in _aiui6 and "mpick.click()" in _aiui6, \
+        "教练页的拍照按钮没接上 file 框"
+    # 2026-11-27 二次：网页版上传那一行是常显的，再留一个「拍照 / 描述」按钮
+    # 就有两个入口指向同一个动作（设计语言 §4.11 铁律 2）。按钮只在有原生桥
+    # 的 App 里画；网页版不许再出现「点开才展开」的开关逻辑。
+    assert "if (hasGC) mrow.style.display = 'none'" in _aiui6, \
+        "网页版的上传行又变成默认藏起来了（应该常显，只有 App 才藏）"
+    assert "mrow.hidden" not in _aiui6, \
+        "上传行又用 hidden 藏了（.mshot{display:flex} 会盖掉它，藏不住）"
+    assert "if (hasGC)" in _aiui6 and "let shot = null" in _aiui6, \
+        "「拍照 / 描述」按钮没按原生桥是否存在的条件创建"
+    _wg6 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert '("fetch(\'/__meal/est", "fetch(\'/app/meal/est")' in _wg6, \
+        "_webify 没把 /__meal/est 改写成 /app/meal/est（网页上会 404）"
+    assert 'if path == "/app/meal/est"' in _wg6, "webapp 没有 /app/meal/est 的路由"
+    assert "def _meal_est_post" in _wg6, "缺少拍照识热量的上传处理"
+    _wk6 = (ROOT / "server/api_worker.py").read_text(encoding="utf-8")
+    assert '"meal_estimate"' in _wk6, "api_worker 没有 meal_estimate 分支"
+    # 记下 / 编辑快捷食物：native 那几个接口只收一个 payload dict，网页版
+    # 以前按 kwargs 传 body，直接 TypeError「参数不对」——记不下任何一餐。
+    _apiw6 = (ROOT / "server/api/__init__.py").read_text(encoding="utf-8")
+    assert 'spec["args"] = [body]' in _apiw6, \
+        "网页版「记下」又用 kwargs 传 body 了（ai_meal_add 会参数不对）"
+    assert 'isinstance(_args, list)' in _wk6, "api_worker 的 native 分支不支持按位置传参"
 
     # ---- 模型服务：第三方地址纠偏 / 鉴权头自动识别 / 多模态错误 --------
     from garmin_cn import llm as _LG
@@ -9016,6 +9503,22 @@ def run() -> int:
     assert "max-height:72vh" in _pv, "预览图没有限高，长图会铺满好几屏"
     assert "pvImg" in _pv and "full" in _pv, "预览图不能点开看原尺寸"
 
+    # 网页版同一页：附件地址收在 /app 下；PDF 那支必须换成普通链接
+    # （App 的 `data-act="openUrl:"` 在网页上没有原生桥，点了不会有反应）
+    _pvw = _EVUI.render_doc_page({"slug": ["self-2026"], "name": ["海报.png"]},
+                                 web=True)
+    assert "/app/event-file/self-2026/" in _pvw, \
+        "网页预览页的附件地址没收到 /app 下"
+    assert 'href="/app/event#docs"' in _pvw, \
+        "网页预览页的返回没落在 /app/event#docs"
+    (_ed / "手册.pdf").write_bytes(b"%PDF-1.4")
+    _pvd = _EVUI.render_doc_page({"slug": ["self-2026"], "name": ["手册.pdf"]},
+                                 web=True)
+    assert "在新窗口打开" in _pvd and "openUrl:" not in _pvd, \
+        "网页预览页还在用 openUrl: 原生桥（点了没反应）"
+    assert 'href="/app/event-doc"' not in _pvw, \
+        "网页预览页不该链回自己（附件行网页直接开原文件）"
+
     # 页面：赛事页要有识别入口和文字粘贴（建完赛事之后也能补）
     assert "cpocr:self-2026" in _th, "赛事页没有 CP 表识别入口"
     assert 'action="/__event/import"' in _th, "赛事页不能粘贴 CP 表文字"
@@ -9222,10 +9725,8 @@ def run() -> int:
     # 调度器必须认这条路，否则「连接成功但同步不动」。
     assert "has_coros" in _wa15 and "coros_auth.json" in _wa15, \
         "同步调度不认高驰 token（只有 web_creds 才算连过）"
-    # 高驰连接必须是「登录一次拿 token」，不许再往 web_creds 存密码
-    # 只看「高驰分支」那一小段：佳明分支本来就该调 _save_creds（relay 要用密码）
-    _cp15 = _wa15.split("def _connect_post")[1].split('if source == "coros":')[1] \
-        .split("if not consent:")[0]
+    # 连接页现在只剩高驰一条账密通道（佳明改浏览器登录，见下面那组断言）
+    _cp15 = _wa15.split("def _connect_post")[1].split("def _render")[0]
     assert "coros_login" in _cp15, \
         "高驰连接没有真的登录一次（只存了密码，token 拿不到）"
     assert "_save_creds" not in _cp15, \
@@ -9245,6 +9746,21 @@ def run() -> int:
         assert _pg17 in _parjson17, f"跨端基线里没有「{_pg17}」这一页"
     _gate17 = (ROOT / "tools/gate.py").read_text(encoding="utf-8")
     assert "page_parity" in _gate17, "跨端比对没挂进门禁（等于没人跑）"
+
+    # ---- 路由矩阵：两端差集必须登记 -------------------------------------
+    # 「力量页不存在」那次的根因：页面上有链接、地址没有路由，点下去 404。
+    # 两端三十多个页面靠人记不住，所以有一张表 + 一条反向校验（新增路由
+    # 不登记就红），并且在文档里明确写出「网页不做的那几个」及原因。
+    assert (ROOT / "tools/route_matrix.py").is_file(), \
+        "缺路由矩阵工具 tools/route_matrix.py"
+    _rmdoc18 = ROOT / "docs/路由矩阵.md"
+    assert _rmdoc18.is_file(), "缺 docs/路由矩阵.md（先跑 route_matrix.py --save）"
+    _rmtxt18 = _rmdoc18.read_text(encoding="utf-8")
+    for _sec18 in ("一、页面与静态资源", "二、两端的差集", "三、写动作（POST）"):
+        assert _sec18 in _rmtxt18, f"路由矩阵缺「{_sec18}」这一节"
+    assert "route_matrix" in _gate17, "路由矩阵没挂进门禁（等于没人跑）"
+    for _miss18 in ("`/files`", "`/run`", "`/event-doc`", "/__event/gpx"):
+        assert _miss18 in _rmtxt18, f"路由矩阵没登记 {_miss18} 在网页端的处置"
     # 隐私页不许再长出第二份正文：网页那段曾经是手写的，和 App 说的完全
     # 不是一回事（App 说「不收集」，网页那段承认有账号和服务器）。
     _wa17 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
@@ -9273,6 +9789,112 @@ def run() -> int:
     _srv16 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
     assert "eventact.attachment_path(" in _srv16, \
         "App 的附件下载还在自己写路径白名单（两份会漂）"
+
+    # ---- 计划快照必须跟着同步走 -----------------------------------------
+    # 官方 API（个人 API key）没有日历代办（`garmin_api.supports_plan=False`），
+    # `sync_plan` 只能回 skipped。以前两端都只看「同步成功」，于是活动天天更新、
+    # 课表永远停在**上一次手动点「刷新计划」**那天——用户报的「计划同步有问题」
+    # 就是这个。修法是换会话通道补一次（`A.plan(True)`），两端各一处。
+    _sy19 = (ROOT / "garmin_cn/sync.py").read_text(encoding="utf-8")
+    assert 'plan.get("skipped") == "no-calendar"' in _sy19, \
+        "官方 API 通道跳过计划后没有再补一次（课表会停在手动刷新那天）"
+    assert "from . import appapi as _A" in _sy19, \
+        "补拉计划没走会话通道（应该调 appapi.plan(True)）"
+    _ws19 = (ROOT / "server/web_sync.py").read_text(encoding="utf-8")
+    assert "_plan_stale()" in _ws19, \
+        "网页同步没有补计划快照（活动新、课表旧）"
+    # 只在快照过期时补，否则每次同步都发 7 个日历请求
+    assert "and _plan_stale()" in _ws19, "补拉计划没有做「过期才拉」的节流"
+
+    # ---- 佳明只留浏览器登录 ---------------------------------------------
+    # 登录页强制 reCAPTCHA，账号密码在程序里永远走不通（用户填完只会被弹回来）。
+    # 网页和 App 都只剩「浏览器登录 → 收登录态」这一条路。
+    _wa20 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert "佳明：在浏览器登录" in _wa20, "网页连接页没有浏览器登录入口"
+    assert "佳明：账号密码" not in _wa20, "网页连接页又在收佳明账号密码了"
+    assert "def _parse_cookies(" in _wa20, "登录态没有宽松解析（只认 JSON 的话没人会填）"
+    # 三种写法的识别在 `server/test_web.py` 里端到端测（那里能安全 import webapp，
+    # 这里只守「页面不再收密码」和「解析函数还在」）。
+
+    # ---- 静态资源：SVG 里的底图是 href，不是 src -------------------------
+    # actcard 出的是 `<image href="/basemap/x.png">`。以前网页只改 `src="/basemap/`，
+    # 于是活动图的轨迹底图 404，页面上就是一块黑、只剩一条发光折线——看起来
+    # 像「轨迹画错了」，用户报的「几处底图显示有问题」就是它。
+    from webapp import _asset_urls as _au20
+    assert _au20('<image href="/basemap/x.png">') == '<image href="/app/basemap/x.png">', \
+        "SVG 里的底图（href）没被改写，活动图会是一块黑"
+    assert _au20("<image href='/basemap/x.png'>") == "<image href='/app/basemap/x.png'>", \
+        "单引号的 href 没被改写"
+    assert _au20('<img src="/basemap/x.png">') == '<img src="/app/basemap/x.png">', \
+        "src 形式的底图没被改写"
+    assert _au20('<img src="/content/a.png">') == '<img src="/v1/content/a.png">', \
+        "content 资源没改到 /v1 下"
+    assert _au20('href="#/basemap/x"') == 'href="#/basemap/x"', \
+        "锚点被误改了"
+    assert "html = _asset_urls(html)" in _wa20, \
+        "_act_page 没走统一改写，活动图底图会 404"
+
+    # ---- 跨样式表类名不许撞 ---------------------------------------------
+    # webgroup 的 CSS 和 ui.CSS 同页加载，两边都是「裸类名」。只要 webgroup 用了
+    # 一个 ui.CSS 里已经**定过尺寸**的短类名，那个尺寸就会把整块版式压塌：
+    # `.fd` 在 ui.CSS 里是活动卡上 8px 的圆点，webgroup 拿它当动态行，
+    # 结果行高被压到 23px、内容 114px 全溢出，四行叠在一起。
+    # 这里只查「ui.CSS 定过 width/height」的那一类——那才是会把布局压坏的重叠。
+    import re as _re2
+    _wg2 = (ROOT / "server/webgroup.py").read_text(encoding="utf-8")
+    _wg_css2 = _wg2.split('CSS = """', 1)[1].split('"""', 1)[0]
+    _ui_css2 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    # 注释里会写示例（"不能叫 `.fd{...}`"），先去掉注释再扫，否则自己撞自己
+    _wg_css2 = _re2.sub(r"/\*.*?\*/", "", _wg_css2, flags=_re2.S)
+    # 这三套是**有意共用**的：webgroup 自己也会覆盖尺寸，不会塌
+    _shared_ok2 = {"bar", "pill", "gmap"}
+    _clash2 = []
+    for _c2 in sorted(set(_re2.findall(r"\.([a-zA-Z][\w-]*)\s*\{", _wg_css2))):
+        if _c2 in _shared_ok2:
+            continue
+        for _m2 in _re2.finditer(
+                r"(?<![\w-])\." + _re2.escape(_c2) + r"(?![\w-])\s*\{([^}]*)\}", _ui_css2):
+            if _re2.search(r"(?<![\w-])(width|height)\s*:", _m2.group(1)):
+                _clash2.append(_c2)
+                break
+    assert not _clash2, (
+        f"webgroup 的类名和 ui.CSS 撞了尺寸（会把版面压塌）：{_clash2}。"
+        "改个带页面前缀的名字，别用两个字母的短类名")
+
+    # ---- 计划状态：类型对不上不能算「已练」 -------------------------------
+    # （断言在页面段；这里只守实现没被简化回去）
+    _sp20 = (ROOT / "garmin_cn/sports.py").read_text(encoding="utf-8")
+    assert "def trained_family(" in _sp20, "运动类型匹配判据没了"
+    _pl20 = (ROOT / "garmin_cn/plan.py").read_text(encoding="utf-8")
+    assert 'w["partial"]' in _pl20, "plan.annotate 没有算 partial（界面只能看有没有活动）"
+
+    # ---- 教练能主动查数据、回答里能画图 -----------------------------------
+    # 简报只塞得下「今天」的聚合。用户问「爬楼比上周进步多少」时模型以前只
+    # 能说「数据里没有」，可库里那条活动的名字就叫「W4 周四 12层×2」。
+    # 现在给它一组**只读白名单**（`coachdata`）：需要确切数字时先查再答。
+    from garmin_cn import coachdata as _CD3
+    assert _CD3.parse('{"query":"weeks","n":3}') == {"query": "weeks", "n": 3}
+    assert _CD3.parse("```json\n{\"query\":\"daily\"}\n```") == {"query": "daily"}, \
+        "带围栏的查询请求认不出来"
+    assert _CD3.parse("今天完成 5km") is None, "把普通回答当成查询请求了"
+    assert _CD3.run({"query": "delete_all"})["ok"] is False, \
+        "白名单之外的名字被执行了（模型编一个就跑）"
+    # 图表标记过一遍白名单：饼图、非数字点、超长标题都要被挡掉或截断
+    _cl3 = _CD3.clean_charts(
+        'a [[chart:{"kind":"pie","rows":[["x",1]]}]] b '
+        '[[chart:{"kind":"bar","title":"' + "很长" * 20 + '","rows":[["本周",3],["坏","x"]]}]]')
+    assert "pie" not in _cl3, "不在白名单里的图表类型没被删掉"
+    assert '"bar"' in _cl3.replace(" ", ""), "正常的柱状图被误删了"
+    assert len(_cl3) < 200, "图表标题/标签没截断（前端会画成一条黑带）"
+    # 前端要真能画：消息走 renderRich，图表用内联 SVG（零依赖）
+    _au3 = (ROOT / "garmin_cn/aiui.py").read_text(encoding="utf-8")
+    for _need3 in ("function svgChart(", "function renderRich(", "CH_SPEC"):
+        assert _need3 in _au3, f"教练页缺 {_need3}（图表画不出来）"
+    assert "renderRich(m.content)" in _au3, "消息还在用纯文本渲染"
+    # 对话要接上这两样：先查数据，回答前过滤图表标记
+    _ac3 = (ROOT / "garmin_cn/aicoach.py").read_text(encoding="utf-8")
+    assert "coachdata as CD" in _ac3 and "CD.parse(" in _ac3, "对话没接数据查询"
+    assert "CD.clean_charts(" in _ac3, "回答里的图表标记没过滤"
 
     # ---- 账号页：一份页面两个端 -----------------------------------------
     # 网页的账号在服务器库（users 表），App 的在本机 data/account.json；

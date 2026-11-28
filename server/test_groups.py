@@ -638,11 +638,30 @@ def main() -> int:
                 {"km": 35, "predict": _uid_b, "today": "2026-11-18"}, a)
     check("报目标时能同时投票", st == 200 and r.get("predict") == _uid_b, f"{st} {r}")
 
+    # 周内（今天是周三）不结算：2026-11-27 用户报「这周还没结束就显示猜中并加分」。
     st, r = req("GET", f"/v1/group/{gid}/season?today=2026-11-18", None, a)
     _rows = {p["user_id"]: p for p in r.get("people") or []}
-    check("预言结算：猜错的人不加分",
+    check("周内 season 标着 closed=False", r.get("closed") is False, str(r.get("closed")))
+    check("周内不发加分（半周里程不能当结论）",
+          all(float(p.get("bonus") or 0) == 0.0 for p in r.get("people") or []),
+          str({u: p.get("bonus") for u, p in _rows.items()}))
+    _w2 = req("GET", f"/v1/group/{gid}/week?today=2026-11-18", None, a)[1]
+    check("周内预言不判猜中（页面写『周结束后结算』）",
+          all(x.get("result") == "pending"
+              for x in (_w2.get("predict") or {}).get("rows") or []),
+          str(_w2.get("predict")))
+    check("周内让分赛也是 pending",
+          all(p.get("result") == "pending" for p in _w2.get("pairs") or []),
+          str(_w2.get("pairs")))
+
+    # 同一周结束后回看：这时候才结算，加分并进那一周的总分。
+    st, r = req("GET", f"/v1/group/{gid}/season?week=2026-11-16&today=2026-11-23",
+                None, a)
+    _rows = {p["user_id"]: p for p in r.get("people") or []}
+    check("周结束后 closed=True", r.get("closed") is True, str(r.get("closed")))
+    check("结算后：猜错的人不加分",
           float(_rows[_uid_a].get("bonus") or 0) == 0.0, str(_rows[_uid_a]))
-    check("预言结算：被猜却完成的人 +3",
+    check("结算后：被猜却完成的人 +3",
           float(_rows[_uid_b].get("bonus") or 0) == 3.0, str(_rows[_uid_b]))
     check("加分并进了总分（不是另开一栏）",
           float(_rows[_uid_b]["score"]) >= 3.0, str(_rows[_uid_b]["score"]))
@@ -1338,6 +1357,65 @@ def main() -> int:
     with _db as _c:
         _n = _c.execute("SELECT COUNT(*) n FROM group_cell WHERE group_id=?", (gid,)).fetchone()["n"]
     check("库里也确实没有残留", int(_n) == 0, str(_n))
+
+    # ---------------- 足迹累积（2026-11 起不再每周清零）
+    print("\n11d. 足迹累积与配色")
+    st, r = req("POST", f"/v1/group/{gid}/mapshare", {"on": True}, a)
+    _old, _new = ["1:1", "1:2"], ["1:1", "2:2"]
+    st, r = req("POST", f"/v1/group/{gid}/cells",
+                {"cells": _old, "meters": {_old[0]: 1000}, "today": "2026-11-11"}, a)
+    check("上周的格子写入成功", st == 200 and r.get("saved") == 2, f"{st} {r}")
+    st, r = req("POST", f"/v1/group/{gid}/cells",
+                {"cells": _new, "meters": {_new[0]: 300, _new[1]: 1200},
+                 "today": "2026-11-18"}, a)
+    check("本周的格子写入成功", st == 200 and r.get("saved") == 2, f"{st} {r}")
+
+    st, r = req("GET", f"/v1/group/{gid}/map?today=2026-11-18&weeks=1", None, a)
+    _c1 = set((r.get("people") or [{}])[0].get("cells") or [])
+    check("weeks=1 只看本周", st == 200 and _c1 == set(_new), f"{st} {sorted(_c1)}")
+    check("weeks=1 的分母是 1", int(r.get("hit_weeks") or 0) == 1, str(r.get("hit_weeks")))
+    # 开着共享却没有格子的人要单独计数：不然「我开了，图上没有我」只能靠猜
+    check("开着共享但没格子的人被数出来",
+          int(r.get("silent") or 0) >= 1, str(r.get("silent")))
+
+    st, r = req("GET", f"/v1/group/{gid}/map?today=2026-11-18&weeks=4", None, a)
+    _p = (r.get("people") or [{}])[0]
+    check("week=4 把上周也算进来", st == 200 and set(_p.get("cells") or []) == {"1:1", "1:2", "2:2"},
+          f"{st} {sorted(_p.get('cells') or [])}")
+    check("两周都跑过的格子里程相加",
+          int((_p.get("meters") or {}).get("1:1") or 0) == 1300, str(_p.get("meters")))
+    check("同格带 hits=2（两周都跑过）",
+          int((_p.get("hits") or {}).get("1:1") or 0) == 2, str(_p.get("hits")))
+    check("只跑过一周的格子 hits=1",
+          int((_p.get("hits") or {}).get("1:2") or 0) == 1, str(_p.get("hits")))
+    check("分母是窗口里真正有数据的周数", int(r.get("hit_weeks") or 0) == 2,
+          str(r.get("hit_weeks")))
+
+    # 再推一次本周不能把上周的删掉——以前这里会按 28 天裁，等于每周清零
+    req("POST", f"/v1/group/{gid}/cells", {"cells": _new, "today": "2026-11-18"}, a)
+    st, r = req("GET", f"/v1/group/{gid}/map?today=2026-11-18&weeks=4", None, a)
+    _after = set(((r.get("people") or [{}])[0]).get("cells") or [])
+    check("重新推送本周不会清掉上周", _after == {"1:1", "1:2", "2:2"}, str(sorted(_after)))
+
+    st, r = req("GET", f"/v1/group/{gid}/map?today=2026-11-18&weeks=999", None, a)
+    check("weeks 超上限时被夹到 52", st == 200 and int(r.get("weeks") or 0) == 52,
+          str(r.get("weeks")))
+    st, r = req("GET", f"/v1/group/{gid}/map?today=2026-11-18&weeks=abc", None, a)
+    check("weeks 不是数字时退回默认 12", st == 200 and int(r.get("weeks") or 0) == 12,
+          str(r.get("weeks")))
+
+    # 配色：14 人的组里颜色必须互不相同（线上就是有两个人拿到同一块蓝）
+    _mem = [{"user_id": 100 + i} for i in range(14)]
+    _cols = groups._member_colors(_mem)
+    check("14 个人颜色互不相同", len(set(_cols.values())) == 14, str(_cols))
+    check("同一批人重复算颜色不变（入组顺序稳定）",
+          groups._member_colors(_mem) == _cols, "")
+    _big = [{"user_id": 300 + i} for i in range(30)]
+    check("人数超过调色板也不撞色",
+          len(set(groups._member_colors(_big).values())) == 30, "")
+    check("前 10 个仍是老顺序（老组颜色不跳）",
+          [groups._member_colors(_mem)[100 + i] for i in range(3)]
+          == groups.MAP_COLORS[:3], str(groups.MAP_COLORS[:3]))
 
     # ---------------- 账号昵称
     print("\n12. 账号昵称")

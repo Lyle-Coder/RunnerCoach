@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import hashlib
 import os
@@ -43,6 +44,9 @@ except Exception:      # noqa: BLE001 - 远征没部署时其它页照样能开
     X = None
 
 MAP_W, MAP_H = 660, 420
+# 足迹默认回看多少周。和 `groups.MAP_WEEKS` / `groupui.MAP_WEEKS_DEFAULT`
+# 三处必须一致：服务端夹范围、两端页面默认值都读这个口径。
+MAP_WEEKS = 12
 SHARED_COLOR = "#F4F7FC"
 OWNER_SHARE = 0.65
 
@@ -73,6 +77,17 @@ CSS = """
 .metop .nums b{display:block;font-size:19px;font-variant-numeric:tabular-nums}
 .metop .nums span{display:block;color:var(--dim);font-size:12px}
 .mefoot{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+/* `.pill` / `.sub` 原来只在 `manage.py`（管理后台）里有定义，组页借了同名类却
+   没有样式：胶囊没底、行内「查看全部」也没有留白——版式体检一量就是 19px 高，
+   手指点不中。用户页不引管理后台的样式表，这里各写一份自己的。 */
+.pill{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:2px 9px;
+  border-radius:999px;background:#222834;font-size:12px;color:var(--dim);
+  white-space:nowrap}
+.pill.a{min-height:40px;padding:0 12px;color:#9fd0ff;text-decoration:none}
+.pill.a.on{background:rgba(78,161,255,.18);border:1px solid rgba(78,161,255,.55);
+  color:#cfe6ff}
+.sub{color:var(--dim);font-size:13px;margin:10px 0 0}
+.sub a{display:inline-flex;align-items:center;min-height:40px}
 .mefoot .pill.a{color:#9fd0ff;text-decoration:none}
 .bar{height:6px;border-radius:99px;background:#232a35;overflow:hidden;margin-top:7px}
 .bar i{display:block;height:100%;background:var(--brand);border-radius:99px}
@@ -99,7 +114,33 @@ CSS = """
   font-size:11px;line-height:1.25;padding:3px;color:var(--dim);overflow-wrap:anywhere}
 .bg div.on{background:rgba(78,161,255,.18);border-color:rgba(78,161,255,.55);
   color:#cfe6ff;font-weight:600}
-.gmap{width:100%;height:auto;display:block;border-radius:12px;background:#0b1420}
+/* 足迹图：底图是**普通 <img> 叠在下面**，不是 SVG 里的 <image>，也不是
+   svg 元素自己的 CSS 背景。三个理由：一是部分内核（手机 WebView、老
+   Safari）根本不加载 SVG <image>，二是 svg 上的 background 会和
+   preserveAspectRatio 的留白对不上（格子居中留白、底图铺满），三是手机
+   浏览器的省流代理会把 `src="/app/basemap/…"` 这种子资源拦成破图——
+   所以图片来源优先用 data URI 内联（见 `_png_src`），彻底不要第二个请求。
+   压暗层 .62 和 App 那边 `#0A14249E` 是同一个值，两端不许各调各的。 */
+.gwrap{position:relative;border-radius:12px;overflow:hidden;
+  background:#0E1621;line-height:0}
+.gwrap img.gbm{position:absolute;left:0;top:0;width:100%;height:100%;
+  max-width:none}
+.gwrap i.gveil{position:absolute;left:0;top:0;right:0;bottom:0;
+  background:rgba(10,20,36,.62)}
+.gmap{position:relative;z-index:1;width:100%;height:auto;display:block}
+.jerseys{display:inline-flex;align-items:center;gap:4px;margin-right:2px}
+/* 衫：拿到的是实色，没拿到的是空心虚线。圆点衫必须有波点——
+   它和白衫的色号都是白，纯色画出来是两件一样的衣服（App 那边同理）。 */
+.jersey{width:16px;height:16px;border-radius:5px;display:inline-block;
+  border:1px dashed rgba(255,255,255,.28);background:transparent}
+.jersey.on{background:var(--c);border:1px solid var(--c)}
+.jersey.on.dots{background:radial-gradient(circle,#fafcff 34%,var(--c) 36%);
+  border-color:var(--c)}
+.shard-h{display:flex;align-items:baseline;gap:8px;margin:16px 0 8px;
+  font-size:13px;color:var(--fg,#E9F0F8);font-weight:600}
+.shard-h i{margin-left:auto;font-style:normal;font-weight:400;font-size:12px;
+  color:var(--dim)}
+.shard-h:first-of-type{margin-top:6px}
 .lgs{display:flex;flex-wrap:wrap;gap:10px 14px;margin-top:12px}
 .lgi{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--dim)}
 .lgi i{width:10px;height:10px;border-radius:3px;display:inline-block}
@@ -116,13 +157,17 @@ details.rank{margin:6px 0 0}
 details.rank summary{color:var(--dim);font-size:12px;cursor:pointer;list-style:none}
 details.rank summary::-webkit-details-marker{display:none}
 details.rank .in{padding:4px 0 0}
-.fd{padding:11px 0;border-bottom:1px solid var(--line)}
-.fd:last-child{border-bottom:0}
-.fd .a{display:flex;gap:8px;align-items:baseline}
-.fd .a b{font-size:14px}
-.fd .a .v{margin-left:auto;font-variant-numeric:tabular-nums;font-size:14px}
-.fd .c{color:var(--dim);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
-.fd .c i{color:#9fd0ff;font-style:normal}
+/* 动态行。**不能叫 `.fd`**：`ui.CSS` 里 `.fd` 是活动卡上那颗 8px 的圆点
+   （`.fd{width:8px;height:8px;border-radius:50%}`），两套样式同页加载时它会把
+   整行的高度压成 8px、内容溢出，四行叠在一起——2026-11-27 用户报的「严重的
+   显示问题」就是这个。跨样式表的类名一律带页面前缀，别再用两个字母的短名。 */
+.fdrow{padding:11px 0;border-bottom:1px solid var(--line)}
+.fdrow:last-child{border-bottom:0}
+.fdrow .a{display:flex;gap:8px;align-items:baseline}
+.fdrow .a b{font-size:14px}
+.fdrow .a .v{margin-left:auto;font-variant-numeric:tabular-nums;font-size:14px}
+.fdrow .c{color:var(--dim);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
+.fdrow .c i{color:#9fd0ff;font-style:normal}
 .kv{display:flex;gap:10px;padding:7px 0;font-size:14px}
 .kv .k{color:var(--dim);flex:0 0 auto}
 .kv .v{flex:1 1 auto;min-width:0;text-align:right;overflow-wrap:anywhere}
@@ -258,23 +303,74 @@ def _rank_rows(rows, by: str = "dist", shirts=None) -> str:
     return "".join(out)
 
 
-def _goal_line(week: dict, km: float) -> str:
+def _week_rows(week: dict, rows: list, uid: int) -> str:
+    """本周玩法（只读）：周期 / 目标 / 结对 / 预言。
+
+    App 那一块还能改目标、改预言；网页这一侧只读，但**信息不能缺**——
+    缺了整块，同一周两端口径就对不上（用户会以为网页版坏了）。
+    文案照抄 App 的 `groupui`：说「谁多背多少」，不把两个数斜杠拼在一起。
+    """
+    if not week.get("ok"):
+        return ""
+    out: list[str] = []
+
+    def row(k: str, v: str) -> None:
+        out.append(f'<div class="kv"><span class="k">{k}</span>'
+                   f'<span class="v">{v}</span></div>')
+
+    fr, to = str(week.get("from") or "")[5:], str(week.get("to") or "")[5:]
+    if fr and to:
+        row("周期", f'{_e(fr)} – {_e(to)} · 周日 24:00 截止')
+
     goal = week.get("goal") or {}
-    g = goal.get("km")
-    if not g:
+    mine = next((x for x in rows if x.get("is_me")), None)
+    done_km = float((mine or {}).get("distance_m") or 0) / 1000.0
+    gkm = goal.get("km")
+    if gkm:
+        gkm = float(gkm)
+        hit = done_km >= gkm
+        row("目标", f'已跑 {done_km:.1f} / {gkm:g} km · '
+                   + ("已达成" if hit else f"{done_km / gkm * 100:.0f}%"))
+    elif goal.get("suggest"):
+        row("目标", f'还没定 · 建议 {float(goal["suggest"]):g} km（近 4 周周均 × 0.8）')
+
+    pair = next((p for p in (week.get("pairs") or [])
+                 if uid in (p["small"]["user_id"], p["big"]["user_id"])), None)
+    if pair:
+        other = (pair["big"] if pair["small"]["user_id"] == uid else pair["small"])
+        me_side = (pair["small"] if pair["small"]["user_id"] == uid else pair["big"])
+        res = {"double": "双人徽章", "upset": "逆袭", "big_only": "让分达成",
+               "split": "一人达成", "none": "都还差一点"}.get(pair.get("result") or "", "")
+        hc = float(pair.get("handicap_km") or 0) or max(
+            0.0, float(pair["big"]["target"]) - float(pair["big"]["km"]))
+        if pair.get("even"):
+            txt = (f'{_e(other["alias"])} · 目标差不多，不打让分 · '
+                   f'各跑 {float(me_side["target"]):g} km')
+        else:
+            txt = (f'{_e(other["alias"])} · 我 {float(me_side["target"]):g} km · '
+                   f'他 {float(other["target"]):g} km（多背 {hc:g} km）')
+        row("结对", txt + (f' · {res}' if res else ""))
+
+    pred = (week.get("predict") or {}).get("mine")
+    if pred:
+        prow = next((r for r in (week.get("predict") or {}).get("rows") or []
+                     if r.get("user_id") == uid), {})
+        tail = {"hit": "猜中", "wrong": "被打脸", "pending": "周结束后结算",
+                "unknown": "还没结算"}.get(str(prow.get("result") or ""), "")
+        if prow.get("target_alias"):
+            row("预言", f'猜 {_e(prow["target_alias"])} 这周完不成'
+                       + (f' · {tail}' if tail else ""))
+
+    if not out:
         return ""
-    try:
-        g = float(g)
-        pct = (km / g * 100.0) if g > 0 else 0.0
-    except (TypeError, ValueError):
-        return ""
-    return (f'<span class="pill">目标 {g:g} km · {pct:.0f}%</span>')
+    return ('<div class="sec"><h2>本周玩法</h2><div class="card">'
+            + "".join(out) + "</div></div>")
 
 
 def _challenge_rows(chs, gid: int) -> str:
     if not chs:
-        return ('<p class="sub" style="margin:0">这周没有赛事。建赛事在 App 的小组页里，'
-                "网点一下就行。</p>")
+        return ('<p class="sub" style="margin:0">这周没有赛事。建赛事要进 App 的小组页，'
+                "网页这一侧只能看。</p>")
     out = ""
     for c in chs:
         pct = float(c.get("pct") or 0)
@@ -334,9 +430,23 @@ def group(me, gid: int, msg: str = "", qs: dict | None = None):
         foot = ""
         if title_txt:
             foot += f'<span class="pill">{_e(title_txt)}</span>'
+        # 六件衫的**图形**徽章：App 的名次卡上是 6 枚小衫，网页原来只有一行
+        # 「荣誉 2/6 ›」的文字入口，同一页看起来像两套产品。这里按 App 的
+        # 视觉语言补上——拿到的是实色，没拿到的是空心虚线。
+        _all_shirts = season.get("shirts") or []
+        _mine_ids = {str(x.get("id") or "") for x in my_shirts}
+        if _all_shirts:
+            _bs = ""
+            for _sh in _all_shirts:
+                _sid = str(_sh.get("id") or "")
+                _col = str(_sh.get("color") or "#8FA4BF")
+                _on = " on" if _sid in _mine_ids else ""
+                _cls = " dots" if str(_sh.get("pattern") or "") == "dots" else ""
+                _bs += (f'<i class="jersey{_on}{_cls}" style="--c:{_e(_col)}" '
+                        f'title="{_e(_sh.get("name") or "")}"></i>')
+            foot += f'<span class="jerseys">{_bs}</span>'
         foot += (f'<a class="pill a" href="/w/g/{gid}/shirts">荣誉 '
                  f'{len(my_shirts)}/6 ›</a>')
-        foot += _goal_line(week, km)
         if foot:
             core += f'<div class="mefoot">{foot}</div>'
         core += "</div>"
@@ -352,14 +462,18 @@ def group(me, gid: int, msg: str = "", qs: dict | None = None):
     board_html = ('<div class="sec"><h2>本周榜</h2><div class="card">'
                   + _rank_rows(_rows, "dist", shirts_of)
                   + "</div>")
+    # 榜单尾巴。App 这两件事分别是「全组里程一枚 chip」和「一个整宽按钮」，
+    # 网页版原来是两行裸 <p class="sub">，看着像漏了样式。
+    if total_km > 0:
+        board_html += (f'<p class="mefoot"><span class="chip">全组 '
+                       f'{total_km:.0f} km 本周</span></p>')
     more = ""
     if len(rows) > 10:
-        more = f'<p class="sub"><a href="/w/g/{gid}/board">完整榜单 · {len(rows)} 人 ›</a></p>'
+        more = ('<div class="pager"><a class="btn sm full" '
+                f'href="/w/g/{gid}/board">完整榜单 · 共 {len(rows)} 人 →</a></div>')
     else:
         more = (f'<p class="sub"><a href="/w/g/{gid}/board">换个周期看 ›</a></p>')
     board_html += more
-    if total_km > 0:
-        board_html += f'<p class="sub">全组本周 {total_km:.0f} km</p>'
     board_html += "</div>"
 
     # 赛事
@@ -422,7 +536,7 @@ def group(me, gid: int, msg: str = "", qs: dict | None = None):
         items = ""
         for a in frows:
             pace = _pace(a.get("distance_m"), a.get("duration_s"))
-            items += (f'<div class="fd"><div class="a"><b>{_e(a.get("alias"))}</b>'
+            items += (f'<div class="fdrow"><div class="a"><b>{_e(a.get("alias"))}</b>'
                       f'<span class="sub">{_e(a.get("kind_name"))} · '
                       f'{_rel_day(a.get("date"), today)}</span>'
                       f'<span class="v">{_km(a.get("distance_m"))} km'
@@ -436,7 +550,12 @@ def group(me, gid: int, msg: str = "", qs: dict | None = None):
         feed = ('<div class="sec"><h2>大家的动态</h2><div class="card">' + items + "</div>"
                 f'<p class="sub"><a href="/w/g/{gid}/feed">看全部动态 ›</a></p></div>')
 
-    body = (_W()._msg_box(msg) if msg else "") + core + board_html + chal_html + explore + feed
+    # 本周玩法：App 是「名次 → 玩法 → 榜单」，网页原来只有一枚目标 chip，
+    # 同一个页面少了一整块。这里补成只读的四行（周期/目标/结对/预言），
+    # 顺序与 App 一致，榜单因此还在第一屏。
+    week_block = _week_rows(week, rows, int(me["user_id"]))
+    body = (_W()._msg_box(msg) if msg else "") + core + week_block + board_html \
+        + chal_html + explore + feed
     body += ('<p class="sub" style="margin-top:18px">榜上的数字来自每天的总里程、时长和爬升，'
              "没有轨迹、配速和心率。关掉共享的人不出现在榜上。"
              "建赛事、改设置、开关共享在 App 的小组页里。</p>")
@@ -599,7 +718,26 @@ def _cells_meters(people) -> dict:
     return out
 
 
-def _op_of(meters: float) -> float:
+def _op_of(hits: float, total: int = 1) -> float:
+    """该格在窗口里被跑过几周 → 不透明度。和客户端 `groupui._op_of` 同一套档位。
+
+    累积之后不能按里程分档：同一个格子每跑一次加一次里程，常跑路口能到
+    单次长距离的十倍，几乎所有格子都会顶到最实，深浅就没了区分度。
+    """
+    if hits <= 0:
+        return 0.30
+    r = hits / max(1, total)
+    if r >= 0.60:
+        return 0.80
+    if r >= 0.30:
+        return 0.62
+    if r >= 0.15:
+        return 0.46
+    return 0.30
+
+
+def _op_meters(meters: float) -> float:
+    """老口径：单周里程 → 不透明度（服务端没发 hits 时用）。"""
     if meters <= 0:
         return 0.52
     if meters < 800:
@@ -650,12 +788,101 @@ def _user_basemap(uid: int, people, w: int, h: int):
         return None
 
 
-def _map_svg(people, bm=None) -> str:
-    """格子图。有底图就铺底图，没有就按经纬度等比铺满画幅。
+SHARD_H = 260
 
-    网页版不保证有底图：Key 是每个用户在本机（我的 → 地图底图）配的，没配
-    或者高德不通时只有格子。形状仍然是对的，页脚会把这件事说清。
+
+def _shard_cards(uid: int, shards, people, weeks: int) -> str:
+    """一片一张小地图 + 自己的图例。
+
+    为什么必须分片：取景是按**全部格子**的外框算的。西安 + 北京各跑一周，
+    一张图要装下 900 km，500 m 的格子掉到亚像素，什么都看不出来。分片之后
+    每片自己的外框、自己的底图，格子才画得出来。
+
+    片名优先用底图 meta 里的 `region`（`basemap.ensure` 取景时顺手逆地理
+    编码过的），没有就写「片区 N」——不再多打一次高德接口。
     """
+    out = ""
+    for i, sh in enumerate(shards, 1):
+        sset = set(sh)
+        sub = [dict(p, cells=[c for c in (p.get("cells") or []) if c in sset])
+               for p in people]
+        sub = [p for p in sub if p["cells"]]
+        if not sub:
+            continue
+        bm = _user_basemap(uid, sub, MAP_W, SHARD_H)
+        svg = _map_html(sub, bm, weeks=weeks, h=SHARD_H)
+        if not svg:
+            continue
+        legend = ""
+        for p in sub:
+            mm = p.get("meters") or {}
+            try:
+                km = sum(float(v or 0) for v in mm.values()) / 1000.0
+            except (TypeError, ValueError):
+                km = 0.0
+            val = f"{km:.1f}km" if km > 0.05 else f'{len(p["cells"])} 格'
+            legend += (f'<span class="lgi"><i style="background:{_e(p.get("color"))}"></i>'
+                       f'{_e(p.get("alias"))}<b>{val}</b></span>')
+        _sh2 = sum(1 for _, sh_, _ in _cells_meters(sub).values() if sh_ < OWNER_SHARE)
+        if _sh2:
+            legend += (f'<span class="lgi"><i style="background:{SHARED_COLOR}"></i>'
+                       f'共同<b>{_sh2}</b></span>')
+        name = str(((bm or {}).get("meta") or {}).get("region") or "") or f"片区 {i}"
+        # 片名去掉省名，只留「西安」这种能一眼定位的
+        name = name.split("·")[-1] if "·" in name else name
+        n = sum(len(p["cells"]) for p in sub)
+        out += (f'<div class="shard-h"><span>{_e(name)}</span><i>{n} 格</i></div>'
+                f'<div class="card">{svg}<div class="lgs">{legend}</div></div>')
+    return out
+
+
+def _fit(pts, bm, h=MAP_H):
+    """底图和格子**共用一套**变换，返回 (iw, ih, s, tx, ty, xy)。
+
+    两边各算一遍是「路网在左、脚印在右」的来源，所以这里只算一次。
+    """
+    la0 = min(p[0] for p in pts)
+    la1 = max(p[0] for p in pts)
+    lo0 = min(p[1] for p in pts)
+    lo1 = max(p[1] for p in pts)
+    meta = (bm or {}).get("meta") or {}
+    if bm and meta:
+        try:
+            from garmin_cn import basemap as BM
+
+            iw, ih = int(meta.get("w") or MAP_W), int(meta.get("h") or h)
+            s = float(meta.get("s") or min(MAP_W / max(iw, 1), h / max(ih, 1)))
+            pxs = [BM.to_px(lat, lon, meta) for lat, lon in pts]
+            cx = (min(x for x, _ in pxs) + max(x for x, _ in pxs)) / 2
+            cy = (min(y for _, y in pxs) + max(y for _, y in pxs)) / 2
+            tx = min(0.0, max(MAP_W - iw * s, MAP_W / 2 - cx * s))
+            ty = min(0.0, max(h - ih * s, h / 2 - cy * s))
+
+            def xy(lat, lon):
+                x, y = BM.to_px(lat, lon, meta)
+                return x * s + tx, y * s + ty
+
+            return iw, ih, s, tx, ty, xy
+        except Exception:      # noqa: BLE001 - meta 坏了就当没底图
+            pass
+    import math
+
+    mid = (la0 + la1) / 2.0
+    kx = max(0.05, math.cos(math.radians(mid)))
+    span_x = max((lo1 - lo0) * kx, 1e-6)
+    span_y = max(la1 - la0, 1e-6)
+    s = min((MAP_W - 28) / span_x, (h - 28) / span_y)
+    ox = (MAP_W - span_x * s) / 2.0
+    oy = (h - span_y * s) / 2.0
+
+    def xy(lat, lon):
+        return ox + (lon - lo0) * kx * s, oy + (la1 - lat) * s
+
+    return 0, 0, s, 0.0, 0.0, xy
+
+
+def _map_svg(people, bm=None, weeks: int = 1, h: int = MAP_H, geom=None) -> str:
+    """只画格子（透明底）。底图由 `_map_html` 用 <img> 铺在下面。"""
     if EX is None:
         return ""
     owners = _cells_meters(people)
@@ -666,49 +893,24 @@ def _map_svg(people, bm=None) -> str:
 
     corners = {c: EX.cell_corners(c) for c in owners}
     pts = [p for cs in corners.values() for p in cs]
-    lats = [p[0] for p in pts]
-    lons = [p[1] for p in pts]
-    la0, la1 = min(lats), max(lats)
-    lo0, lo1 = min(lons), max(lons)
+    _iw, _ih, _s, _tx, _ty, xy = geom or _fit(pts, bm, h)
 
-    iw, ih, s, tx, ty = 0, 0, 1.0, 0.0, 0.0
-    meta = (bm or {}).get("meta") or {}
-    if bm and meta:
-        # 和客户端 `_map_svg` 同一套变换：底图和格子共用一个 p*s+t，
-        # 不然会出现「路网在左、脚印在右」。
-        try:
-            from garmin_cn import basemap as BM
-
-            iw, ih = int(meta.get("w") or MAP_W), int(meta.get("h") or MAP_H)
-            s = float(meta.get("s") or min(MAP_W / max(iw, 1), MAP_H / max(ih, 1)))
-            pxs = [BM.to_px(lat, lon, meta) for lat, lon in pts]
-            cx = (min(x for x, _ in pxs) + max(x for x, _ in pxs)) / 2
-            cy = (min(y for _, y in pxs) + max(y for _, y in pxs)) / 2
-            tx = min(0.0, max(MAP_W - iw * s, MAP_W / 2 - cx * s))
-            ty = min(0.0, max(MAP_H - ih * s, MAP_H / 2 - cy * s))
-
-            def xy(lat, lon):
-                x, y = BM.to_px(lat, lon, meta)
-                return x * s + tx, y * s + ty
-        except Exception:      # noqa: BLE001 - meta 坏了就当没底图
-            bm = None
-    if not bm:
-        import math
-
-        mid = (la0 + la1) / 2.0
-        kx = max(0.05, math.cos(math.radians(mid)))
-        span_x = max((lo1 - lo0) * kx, 1e-6)
-        span_y = max(la1 - la0, 1e-6)
-        s = min((MAP_W - 28) / span_x, (MAP_H - 28) / span_y)
-        ox = (MAP_W - span_x * s) / 2.0
-        oy = (MAP_H - span_y * s) / 2.0
-
-        def xy(lat, lon):
-            return (ox + (lon - lo0) * kx * s, oy + (la1 - lat) * s)
+    hits_of: dict[str, int] = {}
+    for p in people:
+        for c, hv in (p.get("hits") or {}).items():
+            try:
+                hv = int(hv or 0)
+            except (TypeError, ValueError):
+                hv = 0
+            if hv > hits_of.get(c, 0):
+                hits_of[c] = hv
 
     buckets: dict[tuple, list[str]] = {}
     for c, (u, share, tot) in owners.items():
-        key = (u if share >= OWNER_SHARE else None, round(_op_of(tot), 2))
+        # 深浅按「跑过几周」（累积之后按里程分档会全部顶到最实），
+        # 老服务端不发 hits 时退回单周里程口径。和客户端同一份判断。
+        op = _op_of(hits_of[c], weeks) if c in hits_of else _op_meters(tot)
+        key = (u if share >= OWNER_SHARE else None, round(op, 2))
         buckets.setdefault(key, []).append(c)
 
     order = sorted(buckets.items(),
@@ -723,36 +925,120 @@ def _map_svg(people, bm=None) -> str:
             quad = [xy(lat, lon) for lat, lon in corners[c]]
             d += "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in quad) + " Z "
         paths += (f'<path d="{d}" fill="{_e(col)}" fill-opacity="{op:g}"'
-                  f' stroke="{_e(col)}" stroke-opacity=".95" stroke-width=".5"'
+                  f' stroke="{_e(col)}" stroke-opacity="1" stroke-width=".7"'
                   ' stroke-linejoin="round"/>')
 
-    # 底图必须压暗：高德给的是浅色图，直接铺在暗色卡片上像一张纸糊在屏幕上，
-    # 格子颜色也会被抢掉。和客户端同一个亮度，两端口径一致。
-    if bm:
-        try:
-            bg = (f'<image href="/app/basemap/{_e(bm["png"].name)}" x="0" y="0" '
-                  f'width="{iw}" height="{ih}" preserveAspectRatio="none" '
-                  'style="filter:brightness(.46) saturate(.6) contrast(1.04)" '
-                  f'transform="translate({tx:.2f},{ty:.2f}) scale({s:.4f})"/>')
-        except Exception:      # noqa: BLE001
-            bg = '<rect x="0" y="0" width="100%" height="100%" fill="#0b1420"/>'
-    else:
-        bg = '<rect x="0" y="0" width="100%" height="100%" fill="#0b1420"/>'
-    veil = ('<rect x="0" y="0" width="100%" height="100%" fill="#0A1424" '
-            'fill-opacity="0.32"/>')
-    credit = (f'<text x="{MAP_W - 8}" y="{MAP_H - 7}" text-anchor="end" '
-              'font-size="11" fill="#7C8A99">高德地图</text>' if bm else "")
-    return (f'<svg class="gmap" viewBox="0 0 {MAP_W} {MAP_H}" '
-            'xmlns="http://www.w3.org/2000/svg" role="img" aria-label="组内足迹格子">'
+    credit = (f'<text x="{MAP_W - 8}" y="{h - 7}" text-anchor="end" '
+              'font-size="11" fill="#8A98A8">高德地图</text>' if bm else "")
+    # preserveAspectRatio="none"：画幅比例和容器比例**永远一样**，格子就不会
+    # 因为引擎把 svg 高度算错（height:auto 在老内核上会退成 150px）而和底图错位。
+    return (f'<svg class="gmap" viewBox="0 0 {MAP_W} {h}" '
+            'preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg" '
+            'role="img" aria-label="组内足迹格子">'
             f'<defs><clipPath id="gm"><rect x="0" y="0" width="{MAP_W}" '
-            f'height="{MAP_H}" rx="12"/></clipPath></defs>'
-            f'<g clip-path="url(#gm)">{bg}{veil}{paths}{credit}</g></svg>')
+            f'height="{h}" rx="12"/></clipPath></defs>'
+            f'<g clip-path="url(#gm)">{paths}{credit}</g></svg>')
 
 
-def map_page(me, gid: int, msg: str = ""):
-    today = dt.date.today().isoformat()
+_INLINE_MAX = 220_000          # 单张超过这么多字节就不内联（base64 还要胀 1/3）
+_SRC_CACHE: dict = {}
+
+
+def _png_src(p) -> str:
+    """底图的 src：**能内联就内联成 data URI**，别让浏览器再发一个请求。
+
+    2026-11-27 第四次返工。这一轮把证据摆全了：
+
+    - 页面 HTML 是对的，`<img class="gbm" src="/app/basemap/gweb1-…-660x260.png">`；
+    - 那张图单独取是 200 / image/png / 140885 字节（`curl` 直连 8443 验过）；
+    - 但用户手机打开页面时，服务端日志里**一条 /basemap/ 请求都没有**，
+      页面上只有一个破图图标，格子和「高德地图」水印照常显示。
+
+    主文档能过、子资源一个都没到源站。这不是我们的代码：手机浏览器的
+    「省流 / 云加速」（QQ、UC、小米、百度都带）会把子资源丢给自己的代理，
+    代理连不上自签证书的源站就画破图；有些 WebView 干脆关了网络图片。
+    所以别再指望「再发一个请求」这条路，把它写进页面里。
+
+    代价是页面变大：140 KB 的 PNG 变成 188 KB 的 base64。足迹页一次也就
+    一两片，可接受；超过 `_INLINE_MAX` 的退回 `/basemap/<名字>`（正常浏览器照旧）。
+    """
     try:
-        mp = G.api_map(me, gid, {"today": [today]})
+        path = Path(p)
+        st = path.stat()
+    except Exception:      # noqa: BLE001 - 没底图就走调用方的兜底
+        return ""
+    key = (str(path), int(st.st_mtime), int(st.st_size))
+    hit = _SRC_CACHE.get(key)
+    if hit:
+        return hit
+    fallback = "/basemap/" + _e(path.name)
+    val = fallback
+    if st.st_size <= _INLINE_MAX:
+        try:
+            val = ("data:image/png;base64,"
+                   + base64.b64encode(path.read_bytes()).decode("ascii"))
+        except Exception:      # noqa: BLE001
+            val = fallback
+    if len(_SRC_CACHE) > 24:
+        _SRC_CACHE.clear()
+    _SRC_CACHE[key] = val
+    return val
+
+
+def _map_html(people, bm=None, weeks: int = 1, h: int = MAP_H) -> str:
+    """格子 + 底图。底图是**一张普通 <img>**，位置用百分比钉在容器上。
+
+    2026-11-27 三次踩坑，结论写在这里，别再改回去：
+      1. SVG `<image>` —— 手机 WebView 不加载，服务端日志里一条 /basemap/
+         请求都没有，页面只剩格子和一片深色。
+      2. svg 元素自身的 CSS `background-image` —— 桌面能看，但 svg 有
+         `preserveAspectRatio` 居中留白时，背景铺满整框、格子居中，两边
+         对不上；老内核的多重背景 + 百分比背景定位也不稳。
+      3. 现在：容器 `position:relative`，`<img>` 绝对定位在 in-flow 之外，
+         svg 正常撑开容器高度。`left/top/width/height` 全用百分比，
+         容器缩放时底图自动跟随，永远和格子同一个变换。
+      4. 图片来源优先 **data URI**（见 `_png_src`）：手机浏览器的省流代理
+         会把子资源拦成破图，页面里的图它拦不着。
+    """
+    if EX is None:
+        return ""
+    owners = _cells_meters(people)
+    if not owners:
+        return ""
+    corners = {c: EX.cell_corners(c) for c in owners}
+    pts = [p for cs in corners.values() for p in cs]
+    geom = _fit(pts, bm, h)
+    svg = _map_svg(people, bm, weeks=weeks, h=h, geom=geom)
+    if not svg:
+        return ""
+    iw, ih, s, tx, ty, _xy = geom
+    img = veil = ""
+    if iw and ih and bm:
+        try:
+            _n = _e((bm.get("png")).name)
+        except Exception:      # noqa: BLE001
+            _n = ""
+        if _n:
+            _src = _png_src(bm.get("png")) or ("/basemap/" + _n)
+            img = (f'<img class="gbm" alt="" src="{_src}"'
+                   f' style="left:{tx / MAP_W * 100:.3f}%;'
+                   f'top:{ty / h * 100:.3f}%;'
+                   f'width:{iw * s / MAP_W * 100:.3f}%;'
+                   f'height:{ih * s / h * 100:.3f}%">')
+            veil = '<i class="gveil"></i>'
+    return f'<div class="gwrap">{img}{veil}{svg}</div>'
+
+
+def map_page(me, gid: int, msg: str = "", query: dict | None = None):
+    today = dt.date.today().isoformat()
+    q = {"today": [today]}
+    try:
+        weeks = int(((query or {}).get("w") or [MAP_WEEKS])[0])
+    except (TypeError, ValueError):
+        weeks = MAP_WEEKS
+    q["weeks"] = [str(weeks)]
+    try:
+        mp = G.api_map(me, gid, q)
     except Exception as e:      # noqa: BLE001
         return _fail(me, gid, e, "足迹")
     if not mp.get("ok"):
@@ -762,6 +1048,9 @@ def map_page(me, gid: int, msg: str = ""):
     st = mp.get("me") or {}
     on = bool(st.get("map_share"))
     shared = sum(1 for _, sh, _ in _cells_meters(people).values() if sh < OWNER_SHARE)
+    weeks = int(mp.get("weeks") or weeks)
+    hit_weeks = int(mp.get("hit_weeks") or 1)
+    span = {4: "近 4 周", 12: "近 12 周", 52: "近 1 年"}.get(weeks, f"近 {weeks} 周")
 
     legend = ""
     for p in people:
@@ -775,24 +1064,52 @@ def map_page(me, gid: int, msg: str = ""):
                    f'{_e(p.get("alias"))}<b>{val}</b></span>')
     if shared:
         legend += f'<span class="lgi"><i style="background:{SHARED_COLOR}"></i>共同<b>{shared}</b></span>'
+    # 开着共享但没有格子的人：不说清的话「我明明开了，图上没有我」只能靠猜
+    silent = int(mp.get("silent") or 0)
+    if silent:
+        legend += (f'<span class="lgi"><i style="background:{SHARED_COLOR};opacity:.35">'
+                   f'</i>暂无轨迹<b>{silent}</b></span>')
 
-    svg = _map_svg(people, _user_basemap(int(me["user_id"]), people, MAP_W, MAP_H))
-    if svg:
-        card = f'<div class="card">{svg}<div class="lgs">{legend}</div></div>'
+    # 跨地域要分片。攒够几周之后，一个人的格子常常横跨几百公里（出差、回老家），
+    # 塞进一张图时取景要装下整片区域，500 m 的格子只剩零点几个像素——看着就是
+    # 「一张谁也看不清的地图」。App 那边早就是一片一张图（`groupui._shards_html`），
+    # 网页版以前没有，2026-11-27 用户报的就是这个。
+    _cells = [c for p in people for c in p.get("cells") or []]
+    _shards = EX.cluster_cells(_cells) if (EX is not None and _cells) else []
+    if len(_shards) > 1:
+        # 分片时每片自带卡片和图例，这里不能再套一层全局图例——
+        # 套了会在最下面多出一条「对不上任何一张图」的图例。
+        card = _shard_cards(int(me["user_id"]), _shards, people, hit_weeks)
     else:
-        card = ('<div class="card"><p class="sub" style="margin:0">'
-                "这周还没有人共享足迹。在 App 的足迹页打开开关，本周跑过的 500 米"
-                "格子就会出现在这里。</p></div>")
+        svg = _map_html(people, _user_basemap(int(me["user_id"]), people, MAP_W, MAP_H),
+                        weeks=hit_weeks)
+        if svg:
+            card = f'<div class="card">{svg}<div class="lgs">{legend}</div></div>'
+        else:
+            card = ('<div class="card"><p class="sub" style="margin:0">'
+                    f"{span}还没有人共享足迹。在 App 的足迹页打开开关，跑过的 500 米"
+                    "格子就会出现在这里。</p></div>")
 
+    # 范围切换：攒起来之后「看多久」是必须说清的一件事
+    rng = '<div class="mefoot" style="margin:0 0 12px">'
+    for w in (4, 12, 52):
+        label = {4: "近 4 周", 12: "近 12 周", 52: "近 1 年"}[w]
+        cls = "pill a on" if w == weeks else "pill a"
+        rng += f'<a class="{cls}" href="/w/g/{gid}/map?w={w}">{label}</a>'
+    rng += "</div>"
+
+    _all = sum(len(p.get("cells") or []) for p in people)
     state = (f'<div class="kv"><span class="k">我的共享</span>'
-             f'<span class="v">{"已开启" if on else "已关闭"} · 本周 '
-             f'{int(st.get("cells") or 0)} 格</span></div>')
+             f'<span class="v">{"已开启" if on else "已关闭"} · 我的格子 '
+             f'{int(st.get("cells") or 0)} 格 · 全组 {_all} 格</span></div>')
     body = (f'<div class="card">{state}'
             '<p class="sub" style="margin:8px 0 0">开关在 App 的足迹页；网页这一侧只能看。'
-            "</p></div>" + card
-            + '<p class="sub">每格的颜色归跑得最多的那个人；两个人跑量接近的格子显示为白色。'
+            "</p></div>" + rng + card
+            + '<p class="sub">每格的颜色归跑过这格最多的那个人，颜色越深说明这段时间'
+              "里跑过的周数越多；两个人跑量接近的格子显示为白色。"
               "地图上只有 500 米见方的格子和格内里程，没有轨迹线、没有配速、没有心率。"
-              "网页版不铺地图底图，格子形状和相对位置是准的。"
+              "底图用你自己在「我的 → 地图底图」里配的高德 Key 取；没配 Key 或者"
+              "高德不通时只画格子，形状和相对位置仍然是准的。"
               "关掉共享的那一刻，服务端会把这些格子删掉。</p>")
     return _page("足迹", body, me, back=("小组", f"/w/g/{gid}"))
 
@@ -864,7 +1181,7 @@ def feed(me, gid: int, msg: str = ""):
             bits.append(pace)
         if int(a.get("elevation_m") or 0) >= 20:
             bits.append(f'爬升 {int(a.get("elevation_m"))} m')
-        items += (f'<div class="fd"><div class="a"><b>{_e(a.get("alias"))}</b>'
+        items += (f'<div class="fdrow"><div class="a"><b>{_e(a.get("alias"))}</b>'
                   f'<span class="sub">{_e(a.get("kind_name"))} · '
                   f'{_rel_day(a.get("date"), today)}</span>'
                   f'<span class="v">{" · ".join(bits)}</span></div>')
@@ -951,45 +1268,42 @@ def handle(me, gid: int, rest: list[str], query: dict):
     if head == "bingo" and len(rest) == 1:
         return (200, bingo(me, gid), html, {})
     if head == "map" and len(rest) == 1:
-        return (200, map_page(me, gid), html, {})
+        return (200, map_page(me, gid, "", query), html, {})
     if head == "feed" and len(rest) == 1:
         return (200, feed(me, gid), html, {})
     if head == "challenge" and len(rest) == 2 and rest[1].isdigit():
         return (200, challenge(me, gid, int(rest[1])), html, {})
     if head == "exp" and len(rest) == 1:
-        return (200, _expedition(me, gid), html, {})
+        return (200, _expedition(me, gid, (query.get("msg") or [""])[0]), html, {})
     return (404, ("<h3>404</h3><p><a href='/w/g/%d'>回到小组</a></p>" % gid).encode(),
             html, {})
 
 
-def _expedition(me, gid: int):
-    """远征在网页上只有摘要：全图、补给、事件都要交互，App 里做。"""
+def _expedition(me, gid: int, msg: str = ""):
+    """远征主页：**直接复用 App 那一页**（`runsui.run_page`）。
+
+    以前这里只摆了三行摘要（当前幕 / 位置 / 补给）——同一个功能两端
+    「长得完全不一样」，用户当然觉得网页版是残的。远征页除了日历/推送
+    这类原生能力，其余全是服务端渲染的 SVG + 表单，没有理由不复用。
+
+    写入（选岔路、选事件、交试炼、救援、定周目标、营地升级）走
+    `/app/run/*`：网页这边是 Cookie 鉴权，直接调 `expedition.api_*`，
+    不需要 App 的页面令牌。
+    """
+    from garmin_cn import runsui as RS
+
+    if X is None:
+        return _fail(me, gid, "服务端没装远征模块", "远征")
     today = dt.date.today().isoformat()
-    body = ""
-    if X is not None:
-        try:
-            st = X.api_state(me, gid, {"today": [today]}) or {}
-        except Exception as e:      # noqa: BLE001
-            return _fail(me, gid, e, "远征")
-        sea = st.get("season") or {}
-        mine = st.get("mine") or {}
-        if st.get("ok"):
-            kv = []
-            act = sea.get("act_no") or sea.get("act")
-            if act:
-                kv.append(("当前幕", f"第 {act} 幕"))
-            for k, label in (("pos", "我的位置"), ("supply", "补给")):
-                if mine.get(k) is not None:
-                    kv.append((label, str(mine.get(k))))
-            rows = "".join(f'<div class="kv"><span class="k">{_e(k)}</span>'
-                           f'<span class="v">{_e(v)}</span></div>' for k, v in kv)
-            body = f'<div class="card">{rows}</div>' if rows else ""
-        else:
-            body = ('<div class="card"><p class="sub" style="margin:0">'
-                    + _e(st.get("error") or "远征还没开始") + "</p></div>")
-    else:
-        body = ('<div class="card"><p class="sub" style="margin:0">'
-                "服务端没装远征模块。</p></div>")
-    body += ('<p class="sub">远征要在地图上走、选补给、看事件，这些都在 App 的小组页里。'
-             "网页这一侧只能看当前进度。</p>")
-    return _page("远征", body, me, back=("小组", f"/w/g/{gid}"))
+    try:
+        st = X.api_state(me, gid, {"today": [today]}) or {}
+    except Exception as e:      # noqa: BLE001
+        return _fail(me, gid, e, "远征")
+    if not st.get("ok"):
+        return _fail(me, gid, st.get("error") or "远征还没开始", "远征")
+    # 外壳必须用 `webapp._shell`（`web._page` 只是把它包了一层）：
+    # 底栏、静态资源改写、`/groups→/w/g` 的链接重写都在那一层。
+    import webapp as WA
+
+    html = RS.run_page("", msg, st, gid)
+    return WA._shell(html, "/w").encode("utf-8")

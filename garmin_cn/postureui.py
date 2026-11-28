@@ -42,7 +42,7 @@ CSS = """
 .pt-para{margin:6px 0 10px;font-size:13px;line-height:1.65;color:var(--ink-2)}
 .pt-hn{flex:none;display:flex;flex-direction:column;align-items:flex-end;min-width:56px}
 .pt-hn b{font-size:32px;line-height:1;font-weight:650;font-variant-numeric:tabular-nums}
-.pt-hn span{margin-top:4px;font-size:10px;color:var(--ink-3)}
+.pt-hn span{margin-top:4px;font-size:11px;color:var(--ink-3)}
 .pt-btn-wide{display:block;width:100%;text-align:center;margin-top:14px}
 .pt-sec-hd{display:flex;align-items:center;justify-content:space-between;
   gap:8px;margin-bottom:10px}
@@ -55,7 +55,7 @@ CSS = """
   justify-content:center;gap:1px;padding:0 2px;border:1px solid transparent;
   border-radius:10px;background:var(--surface-2);color:var(--ink-3);font:inherit}
 .pt-pseg button b{font-size:11px;font-weight:600;white-space:nowrap}
-.pt-pseg button i{font-style:normal;font-size:10px;
+.pt-pseg button i{font-style:normal;font-size:11px;
   font-variant-numeric:tabular-nums;opacity:.8}
 .pt-pseg button.on{background:var(--surface-3);border-color:var(--line-brand);
   color:var(--brand-ink)}
@@ -68,7 +68,7 @@ CSS = """
   text-align:left}
 .pt-pmt{font-size:15px;font-weight:600}
 .pt-pmstat{align-self:start;margin-top:3px;padding:2px 8px;
-  border:1px solid var(--line);border-radius:999px;font-size:10px;
+  border:1px solid var(--line);border-radius:999px;font-size:11px;
   color:var(--ink-3);white-space:nowrap}
 .pt-pmstat.lv-ok{color:var(--ok);border-color:rgba(63,211,154,.34)}
 .pt-pmstat.lv-mild{color:var(--warn);border-color:rgba(245,165,36,.34)}

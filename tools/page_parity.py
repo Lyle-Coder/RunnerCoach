@@ -59,6 +59,9 @@ REPORT = ROOT / "tools" / "fixtures" / "page_parity.md"
 # (页面名, App 路径, 网页 render kind)
 # 只列**两端都有**的页面。账号页（`/account`）没有 App 侧的免登录入口，
 # 不在这里；`/files` 网页端不做（产物在手机上）。
+# `/event-doc`（附件预览）两端都有，但它需要真实附件文件，夹具里没有 ——
+# 用 `test_web` 的三条断言（页面存在 / 不用 openUrl: / 地址在 /app 下）守，
+# 别为了凑页数往夹具里塞二进制。
 PAGES = [
     ("home",     "/",                  "today"),
     ("plan",     "/plan?d=2026-11-26", "plan"),

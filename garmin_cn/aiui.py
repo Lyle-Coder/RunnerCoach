@@ -152,6 +152,17 @@ svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
 .msg.a{align-self:flex-start;background:var(--surface);border:1px solid var(--line);
   border-bottom-left-radius:5px}
 .msg.a.think{color:var(--ink-3)}
+.msg .tx{margin:0 0 5px}
+.msg .tx:last-child{margin-bottom:0}
+.msg .chrt{margin:9px 0 5px}
+.msg .chrt .cap{font-size:12px;color:var(--ink-3);margin-bottom:3px}
+.msg svg{width:100%;height:auto;display:block;overflow:visible}
+.msg svg .ax{stroke:var(--line);stroke-width:1}
+.msg svg .bar{fill:var(--brand,#5B9DFF)}
+.msg svg .ln{fill:none;stroke:var(--brand,#5B9DFF);stroke-width:2;stroke-linejoin:round;
+  stroke-linecap:round}
+.msg svg .dot{fill:var(--brand,#5B9DFF)}
+.msg svg text{fill:var(--ink-3);font-size:11px;font-family:inherit}
 .msg.sys{align-self:center;max-width:92%;background:transparent;
   border:1px dashed var(--line);color:var(--ink-3);font-size:12px;
   padding:5px 10px;border-radius:10px}
@@ -245,6 +256,12 @@ details.adv[open] summary{margin-bottom:8px}
   background:var(--surface-2);border:1px solid var(--line-brand)}
 .mbarB{display:flex;gap:6px;flex:none}
 .mfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
+/* 网页版的拍照/描述面板（App 里走原生桥，这块永远不展开）：
+   一个「拍照 / 选图」+ 一行文字描述，收在一行里，窄屏自动折行。 */
+.mshot{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.mshot input{flex:1 1 140px;min-width:0;height:40px;padding:0 12px;border-radius:10px;
+  border:1px solid var(--line);background:var(--surface-2);color:var(--ink);
+  font:inherit;font-size:14px}
 .dhead{display:block;font-size:16px;font-weight:600;line-height:1.45;margin:2px 0 0}
 .sk{border-radius:10px;background:linear-gradient(90deg,#16202F 25%,#22304A 37%,#16202F 63%);
   background-size:400% 100%;animation:sh 1.2s ease infinite}
@@ -389,6 +406,94 @@ JS = r"""
 const $ = s => document.querySelector(s);
 const el = (t, c, h) => { const n = document.createElement(t); if (c) n.className = c; if (h != null) n.innerHTML = h; return n; };
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// 回复里的图表标记：`[[chart:{"kind":"bar",...}]]`。
+// 为什么让模型给 spec 而不给 SVG：那等于允许它往页面里写标签。这里只认
+// kind/rows/title/unit 四个字段，数值自己算坐标，文字一律 esc。
+const CH_SPEC = /\[\[chart:(\{[\s\S]*?\})\]\]/g;
+function mdInline(s) {
+  // 先转义再认 **粗体**：转义在前，标签一定是我们自己插的
+  return esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+}
+function fmtNum(v) {
+  const n = Number(v);
+  if (!isFinite(n)) return '';
+  return Math.abs(n) >= 100 ? String(Math.round(n)) : String(Math.round(n * 10) / 10);
+}
+function svgChart(spec) {
+  const rows = (spec && spec.rows || []).filter(r => r && isFinite(Number(r[1])));
+  if (!rows.length) return '';
+  const vals = rows.map(r => Number(r[1]));
+  // 柱状图必须从 0 起（高度＝量），折线图要看的是波动，从数据的 min 起
+  // ——心率 50~54 从 0 起画，那条线会被压在顶上一条缝里。
+  const isLine = spec.kind === 'line';
+  const min = isLine ? Math.min.apply(null, vals) : 0;
+  let max = Math.max.apply(null, vals.concat([isLine ? min : 0]));
+  if (max - min < 1e-9) max = min + 1;
+  const span = (max - min) || 1;
+  const W = 360, H = 178, L = 6, R = 6, T = 26, B = 32;
+  const iw = W - L - R, ih = H - T - B, n = rows.length;
+  const bw = iw / n;
+  const y = v => T + ih - ((v - min) / span) * ih;
+  const cap = (spec.title || '') + (spec.unit ? '（' + spec.unit + '）' : '');
+  const o = ['<div class="chrt">'];
+  if (cap) o.push('<div class="cap">' + esc(cap) + '</div>');
+  o.push('<svg viewBox="0 0 ' + W + ' ' + H + '" role="img">');
+  o.push('<line x1="' + L + '" y1="' + (T + ih) + '" x2="' + (W - R) + '" y2="' + (T + ih) + '" class="ax"/>');
+  if (spec.kind === 'line') {
+    const pad = ih * .12;      // 顶端留白：首尾数值要写在点上方
+    const pts = rows.map((r, i) => [L + bw * (i + .5),
+                                   T + pad + (1 - (Number(r[1]) - min) / span) * (ih - pad)]);
+    o.push('<polyline points="' + pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + '" class="ln"/>');
+    pts.forEach(p => o.push('<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="2.6" class="dot"/>'));
+    // 只标首尾的数值：每个点都标在 360 宽里必然叠在一起
+    [0, n - 1].forEach(i => {
+      if (i < 0 || i >= n || n === 1) return;
+      o.push('<text x="' + pts[i][0].toFixed(1) + '" y="' + (pts[i][1] - 6).toFixed(1) +
+             '" text-anchor="middle">' + esc(fmtNum(vals[i])) + '</text>');
+    });
+  } else {
+    rows.forEach((r, i) => {
+      const v = Number(r[1]);
+      const x = L + bw * i + bw * .22, w = Math.max(3, bw * .56);
+      const yy = y(v), h = Math.max(2, y(min) - yy);
+      o.push('<rect x="' + x.toFixed(1) + '" y="' + yy.toFixed(1) + '" width="' + w.toFixed(1) +
+             '" height="' + h.toFixed(1) + '" rx="2.5" class="bar"/>');
+      o.push('<text x="' + (x + w / 2).toFixed(1) + '" y="' + (yy - 4).toFixed(1) +
+             '" text-anchor="middle">' + esc(fmtNum(v)) + '</text>');
+    });
+  }
+  // 横轴标签：点多时隔一个显示，否则汉字会挤成一团
+  rows.forEach((r, i) => {
+    // 点多时隔一个显示，但**最后一个必须显示**——「最新到哪天」是这图最
+    // 要紧的信息，跳掉它等于把结论藏了。
+    if (n > 7 && i % 2 && i !== n - 1) return;
+    o.push('<text x="' + (L + bw * (i + .5)).toFixed(1) + '" y="' + (H - 10) +
+           '" text-anchor="middle">' + esc(String(r[0]).slice(0, 5)) + '</text>');
+  });
+  o.push('</svg></div>');
+  return o.join('');
+}
+function renderRich(text) {
+  const s = text == null ? '' : String(text);
+  const out = [];
+  const pushText = chunk => {
+    chunk.split(/\n/).forEach(line => {
+      if (line.trim()) out.push('<div class="tx">' + mdInline(line) + '</div>');
+    });
+  };
+  let last = 0, m;
+  CH_SPEC.lastIndex = 0;
+  while ((m = CH_SPEC.exec(s))) {
+    pushText(s.slice(last, m.index));
+    let spec = null;
+    try { spec = JSON.parse(m[1]); } catch (e) { spec = null; }
+    if (spec) out.push(svgChart(spec));
+    last = CH_SPEC.lastIndex;
+  }
+  pushText(s.slice(last));
+  return out.join('');
+}
 /* 切显示状态一律走这里：某个节点哪天被删了，也只是少一处变化，
    不会抛 TypeError 把后面的整个抽屉打开流程打断。 */
 const shown = (sel, on) => { const n = $(sel); if (n) n.style.display = on ? '' : 'none'; };
@@ -574,14 +679,89 @@ function buildMeal(home) {
   bar.appendChild(sum); bar.appendChild(btns);
   card.appendChild(bar);
 
+  /* App 里点按钮弹原生三选一（拍照 / 相册 / 描述）；网页版没有原生桥，
+     上传那一行**直接就在卡片上**，所以不再画这个按钮——设计语言 §4.11
+     铁律 2：同一屏两个入口指向同一动作，只会让人犹豫点哪个。 */
+  const hasGC = !!(window.GC && window.GC.action);
   const foot = el('div', 'mfoot');
   const footTxt = el('span', 'dim small', '');
-  const shot = el('button', 'btn sm', '拍照 / 描述');
-  foot.appendChild(footTxt); foot.appendChild(shot);
+  foot.appendChild(footTxt);
+  let shot = null;
+  if (hasGC) {
+    shot = el('button', 'btn sm', '拍照 / 描述');
+    foot.appendChild(shot);
+  }
   card.appendChild(foot);
 
   const note = el('div', 'note', '');
   card.appendChild(note);
+
+  /* 网页版没有原生桥（App 那边是 `GC.action('mealShot')` 弹原生三选一），
+     照「力量」（体态评估）已经在网页上跑通的那条路办：藏一个 file 框，
+     选完直接把字节 POST 给服务端，服务端再交给同一个
+     `appapi.meal_estimate`。识别口径只有一份，两边结果不会不一样。 */
+  const mpick = el('input');
+  mpick.type = 'file'; mpick.accept = 'image/*';
+  mpick.hidden = true;   // 不写 capture：吃完了再拍的多，得让系统弹出「相机 / 相册」
+  card.appendChild(mpick);
+  const mrow = el('div', 'mshot');
+  /* 不能用 `hidden`：`.mshot{display:flex}` 是作者样式，会盖掉浏览器给
+     `[hidden]` 的 display:none——那正是「按钮点了没反应、上传行早就摊在
+     卡片上」的原因。要藏就写 display。 */
+  if (hasGC) mrow.style.display = 'none';   // App 里由「拍照 / 描述」唤起原生菜单
+  const mpicBtn = el('button', 'btn sm', '拍照 / 选图');
+  const mtext = el('input');
+  mtext.placeholder = '或写一句：一碗牛肉面，两个鸡蛋';
+  mtext.maxLength = 120;
+  const mestBtn = el('button', 'btn primary sm', '估');
+  mrow.appendChild(mpicBtn); mrow.appendChild(mtext); mrow.appendChild(mestBtn);
+  card.appendChild(mrow);
+  const mbusy = el('div', 'note', '');
+  mbusy.hidden = true;
+  card.appendChild(mbusy);
+
+  /* 估完直接进「已选」那一条，和点快捷食物是同一条确认/落盘路径：
+     网页上不再写第二套「保存」语义，按「记下」走的还是 `submit()`。 */
+  function mealEst(blob, text) {
+    mbusy.hidden = false;
+    mbusy.textContent = blob ? '在看图，通常 5–15 秒…' : '让模型按描述估一下…';
+    mpicBtn.disabled = true; mestBtn.disabled = true;
+    const opt = {method: 'POST'};
+    if (blob) {
+      opt.body = blob;
+      opt.headers = {'Content-Type': blob.type || 'image/jpeg'};
+    } else {
+      opt.body = '';
+      opt.headers = {'Content-Type': 'application/octet-stream'};
+    }
+    const q = text ? ('?note=' + encodeURIComponent(text)) : '';
+    return fetch('/__meal/est' + q, opt).then(r => r.json()).then(j => {
+      mpicBtn.disabled = false; mestBtn.disabled = false;
+      if (!j || !j.ok) {
+        mbusy.textContent = (j && j.error) || '没估出来';
+        return;
+      }
+      const items = (j.items || []).filter(x => x && x.name);
+      if (!items.length) {
+        mbusy.textContent = '没认出食物。补一句份量再试，比如「一碗牛肉面，两个鸡蛋」。';
+        return;
+      }
+      picked.clear();
+      quick.querySelectorAll('button').forEach(b => b.classList.remove('on'));
+      let kcal = 0;
+      items.forEach(it => {
+        const kc = Number(it.kcal) || 0;
+        kcal += kc;
+        picked.set(it.name, {name: it.name, kcal: kc, protein_g: it.protein_g || 0});
+      });
+      syncBar();
+      mbusy.textContent = '模型估了 ' + items.length + ' 项 · ' + Math.round(kcal) + ' kcal'
+        + (j.note ? '（' + j.note + '）' : '') + '，核对后按「记下」。';
+    }).catch(e => {
+      mpicBtn.disabled = false; mestBtn.disabled = false;
+      mbusy.textContent = '没成功：' + ((e && e.message) || e);
+    });
+  }
 
   function syncBar() {
     const n = picked.size;
@@ -704,9 +884,20 @@ function buildMeal(home) {
     if (items.length) submit(items);
   };
 
-  shot.onclick = () => {
-    if (window.GC && GC.action) GC.action('mealShot');
-    else note.textContent = '拍照记饮食要在 App 里用。';
+  if (shot) shot.onclick = () => { if (window.GC && GC.action) GC.action('mealShot'); };
+  mpicBtn.onclick = () => mpick.click();
+  mpick.onchange = () => {
+    const f = mpick.files && mpick.files[0];
+    mpick.value = '';
+    if (f) mealEst(f, (mtext.value || '').trim());
+  };
+  mestBtn.onclick = () => {
+    const t = (mtext.value || '').trim();
+    if (!t) { mbusy.hidden = false; mbusy.textContent = '先写一句吃了什么'; return; }
+    mealEst(null, t);
+  };
+  mtext.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); mestBtn.onclick(); }
   };
 
   function paint(meal) {
@@ -718,7 +909,7 @@ function buildMeal(home) {
     const its = cur.items || [];
     footTxt.textContent = its.length
       ? its.map(m => ((m.time ? m.time + ' ' : '') + (m.name || ''))).join('，')
-      : '点了快捷食物，或者拍照 / 描述让模型估。';
+      : '快捷食物点一下是选中，按「记下」才记录。';
   }
 
   function submit(items) {
@@ -1094,7 +1285,7 @@ function renderChat() {
       box.appendChild(el('div', 'msg sys',
         '更早的 ' + (STATE.digest.upto || 0) + ' 条已收进摘要，后面的回答会带上它'));
     }
-    CHAT.forEach(m => box.appendChild(el('div', 'msg ' + (m.role === 'user' ? 'u' : 'a'), esc(m.content))));
+    CHAT.forEach(m => box.appendChild(el('div', 'msg ' + (m.role === 'user' ? 'u' : 'a'), renderRich(m.content))));
   }
   frag.appendChild(box);
 

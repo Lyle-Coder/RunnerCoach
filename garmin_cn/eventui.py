@@ -1769,36 +1769,43 @@ _PREVIEW_TEXT = (".txt", ".md", ".csv", ".ics", ".json")
 _PREVIEW_IMG = (".png", ".jpg", ".jpeg")
 
 
-def render_doc_page(qs: dict | None = None) -> str:
+def render_doc_page(qs: dict | None = None, web: bool = False) -> str:
     """附件在软件内预览：图片直接显示，文本原样排版，PDF / Office 明说去哪看。
 
     WebView 没有内置 PDF 渲染器，硬塞 iframe 只会得到一块空白；
     这类文件老实给「用系统应用打开」，比做一个假预览诚实。
+
+    `web=True` 两处不同，都是**能力**差异不是设计差异：
+    - 附件地址在 `/app/event-file/` 下（网页版统一收进 /app）；
+    - 浏览器自己能内联 PDF，所以那支给「在新窗口打开」的普通链接，
+      而不是 App 的 `data-act="openUrl:"`（网页没有原生桥，点了不会有反应）。
     """
     qs = qs or {}
+    _base = "/app" if web else ""
 
     def _q(k: str) -> str:
         return (qs.get(k) or [""])[0].strip()
 
     slug, name = _q("slug"), _q("name")
     if not slug or not name or "/" in name or "\\" in name or name.startswith("."):
-        return ui.page("EVENT · 资料", "打不开这个附件", "", 
+        return ui.page("EVENT · 资料", "打不开这个附件", "",
                        '<div class="dbig">文件名不合法。</div>'
-                       '<div class="pager"><a class="btn" href="/event">返回赛事</a></div>',
-                       back=("返回赛事", "/event"))
+                       f'<div class="pager"><a class="btn" href="{_base}/event">'
+                       '返回赛事</a></div>',
+                       back=("返回赛事", f"{_base}/event"))
     try:
         slug = E.active_slug(slug)
     except ValueError:
         return ui.page("EVENT · 资料", "找不到这场赛事", "",
                        '<div class="dbig">赛事可能已经被删除。</div>',
-                       back=("返回赛事", "/event"))
+                       back=("返回赛事", f"{_base}/event"))
     fp = E._dir(slug) / name
     if not fp.is_file():
         return ui.page("EVENT · 资料", "附件不见了", "",
                        f'<div class="dbig">赛事目录里没有 {ui.esc(name)}。</div>',
-                       back=("返回赛事", "/event"))
+                       back=("返回赛事", f"{_base}/event"))
     suf = fp.suffix.lower()
-    raw_url = "/event-file/%s/%s" % (slug, _up.quote(name))
+    raw_url = "%s/event-file/%s/%s" % (_base, slug, _up.quote(name))
     if suf in _PREVIEW_IMG:
         body = (f'<img class="dimg" id="pvImg" src="{raw_url}" '
                 f'alt="{ui.esc(name)}">'
@@ -1816,6 +1823,11 @@ def render_doc_page(qs: dict | None = None) -> str:
         except OSError as e:
             text = "读不出来：%s" % e
         body = f'<pre class="dpre">{ui.esc(text)}</pre>'
+    elif web:
+        body = ('<div class="dbig">浏览器能直接打开 PDF；Office 文档请下载后用本地应用看。</div>'
+                f'<div class="pager" style="justify-content:center">'
+                f'<a class="btn primary" href="{raw_url}" target="_blank" '
+                'rel="noopener">在新窗口打开</a></div>')
     else:
         body = ('<div class="dbig">手机里没有内置的 PDF / Office 渲染器，'
                 '点下面用系统应用打开。</div>'
@@ -1827,4 +1839,5 @@ def render_doc_page(qs: dict | None = None) -> str:
                    f"{slug} · {size}",
                    '<div class="card">' + _PV_CSS + body + "</div>",
                    chips=ui.chip(suf.lstrip(".").upper()),
-                   back=("返回赛事", "/event#docs"))
+                   back=("返回赛事", f"{_base}/event#docs"))
+

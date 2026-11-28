@@ -160,6 +160,45 @@ def _client(email: str | None = None, password: str | None = None,
     return GarminCNClient(net)
 
 
+def _renew_client(revalidate: bool = False,
+                  min_interval: float = 0.5):
+    """票已经死了时，**免密码**续一次并返回新的 client；续不上返回 None。
+
+    为什么要有它
+    ------------
+    「有票」≠「票还能用」。`JWT_WEB` 只有几小时，`_client()` 默认只看本地
+    Cookie 有没有，于是票死了它照样返回一个 client，要等真正发请求才拿到
+    401（`SessionExpired`）。这条路以前只在同步里补过（先 `renew()` 再重试），
+    其它取数入口全靠用户自己救：刷新计划提示「会话过期」→ 用户去点登录
+    （点击登录做的就是续签）→ 立刻又能用。用户看到的就成了「为什么不能自动」。
+
+    所以把那段逻辑提成公共的，**只在已经失败之后调用**：正常路径一次请求
+    都不多付。`renew()` 本身不碰密码（靠 SSO 会话 Cookie），续不上说明 SSO
+    也过期了/佳明要求人机验证，那一步只能人来做。
+    """
+    try:
+        if not GarminCNAuth(HOME).renew():
+            return None
+    except Exception:      # noqa: BLE001 - 续签失败就是「需要人登一次」，不抛
+        return None
+    try:
+        return _client(revalidate=revalidate, min_interval=min_interval)
+    except Exception:      # noqa: BLE001
+        return None
+
+
+def _login_hint(err: object = "") -> str:
+    """「需要登录」这句话该怎么说。
+
+    能续却没续上时别喊「未登录」——用户会以为密码丢了、去翻账号，而其实
+    只是这一次网络没通。反过来 SSO 真的过期了，就得说清「需要人登一次」，
+    否则他会一直点刷新。
+    """
+    if _garmin_renewable():
+        return "佳明这次没连上，稍后会自动重试"
+    return "佳明登录已过期，去「我的 → 佳明」登录一次即可恢复"
+
+
 def _today(store: Store) -> dict:
     """一眼能用的今日摘要，给 App 首页用。算不出来就返回空壳，不抛。"""
     try:
@@ -1185,12 +1224,20 @@ def account_info(source: str = "garmin") -> dict:
                 **stats}
     cfg = _cfg()
     ok = _garmin_session_ok()
+    _ren = _garmin_renewable() if ok else False
+    if not ok:
+        _sess = "会话已失效，需要重新登录"
+    elif _ren:
+        _sess = "会话可用 · 票过期会自动续签"
+    else:
+        _sess = "会话可用 · 没有 SSO 会话，过期后要重新登录"
     return {"ok": True, "source": "garmin", "logged_in": ok,
             "account": _mask_mail(cfg.get("email")) if ok else "",
             "label": "Garmin 佳明",
             "region": "国区",
             "device": _garmin_device() if ok else "",
-            "session": "会话可用" if ok else "会话已失效，需要重新登录",
+            "session": _sess,
+            "renewable": _ren,
             **stats}
 
 
@@ -1935,7 +1982,8 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
     if _api_tried:
         try:
             got = GA.sync(days=days, end=end, force=force,
-                          activity_pages=activity_pages, progress=cb, bulk=bulk)
+                          activity_pages=activity_pages, progress=cb, bulk=bulk,
+                          incremental=incremental)
         except GA.ApiAuthError as e:
             from . import diag as _dg2
 
@@ -2538,6 +2586,8 @@ EARLIEST_PROBE_PAGES = 60                # 最多翻 60 页（3600 条活动）
 EMPTY_STREAK_META = "backfill_empty_streak"
 # 补到头之后记一笔：网页版后台靠它决定「不用再排了」，不必每轮都去算一遍
 BACKFILL_DONE_META = "backfill_done_at"
+# 一次性自愈标记：修「API 通道每段只补 10 天」那个 bug（见 _daily_big_gap）
+BACKFILL_HEAL_META = "backfill_healed_at"
 # 高驰自己一套游标：口径与佳明一样，但区间更短（90 天），因为它一次要拉的
 # 是「区间日汇总」，一年请求在手机上又慢又容易被限流。
 COROS_BACKFILL_META = "backfill_cursor_coros"
@@ -2665,6 +2715,23 @@ def _coros_session_ok() -> bool:
         return False
 
 
+def _garmin_renewable() -> bool:
+    """能不能**不碰密码**换一张新票。
+
+    靠的是 SSO 会话 Cookie（`CASTGC` / `GARMIN-SSO` / `session`）：带着它访问
+    一次 SSO 门户登录页，CAS 会自己 302 回来并下发新的 `JWT_WEB`（见
+    `auth.renew()`）。密码这条路已经没了——佳明登录页强制人机校验。
+
+    所以「有票」和「能续」是两件事：只导入了 `JWT_WEB`（比如从 F12 里只复制
+    了这一个值）时，票能用几小时，到期就只能重新登录。这里只读本地 Cookie
+    文件，不联网。
+    """
+    try:
+        return bool(GarminCNAuth(HOME).has_sso_session())
+    except Exception:      # noqa: BLE001 - 读不到就当不能续，界面会说清
+        return False
+
+
 def _garmin_session_ok() -> bool:
     """佳明会话是否还在。只看本地 cookie，不联网。"""
     try:
@@ -2700,6 +2767,47 @@ def data_source() -> dict:
             "any": garmin or coros}
 
 
+def _daily_big_gap(store, start: str, end: str, min_gap: int = 15) -> str:
+    """[start, end] 里最长的一段「一天记录都没有」的区间；够长就返回它的起点。
+
+    为什么要它：2026-11-27 发现补历史有个 bug——配了 API key 的账号，一段
+    60 天只补最后 10 天（`incremental` 没透传到 API 通道，被
+    `INCREMENTAL_DAYS` 截断），而游标照样往前跳 60 天，中间 50 天永久丢失；
+    更麻烦的是 `backfill_done_at` 也写了，之后再也不补。用户看到的就是
+    「历史数据还没拉完」，任务日志却写着「已到最早记录」。
+
+    bug 修好之后，这类库需要**再走一遍**。判据只读本地：`daily` 里有一段
+    连续 ≥15 天没有记录，就当作「补漏」而不是「那天没戴表」。
+    """
+    try:
+        rows = store.conn.execute(
+            "SELECT date FROM daily WHERE date BETWEEN ? AND ? ORDER BY date",
+            (start, end)).fetchall()
+    except Exception:      # noqa: BLE001 - 读不了就当没有洞
+        return ""
+    have = {str(r["date"])[:10] for r in rows}
+    try:
+        d = dt.date.fromisoformat(str(start)[:10])
+        stop = dt.date.fromisoformat(str(end)[:10])
+    except ValueError:
+        return ""
+    run = best_run = 0
+    cur = best = ""
+    while d <= stop:
+        key = d.isoformat()
+        if key in have:
+            run = 0
+            cur = ""
+        else:
+            if run == 0:
+                cur = key
+            run += 1
+            if run > best_run:
+                best_run, best = run, cur
+        d += dt.timedelta(days=1)
+    return best if best_run >= min_gap else ""
+
+
 def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
     """由近到远补**一段**历史，返回这一段的结果和「是否已经补到头」。
 
@@ -2723,6 +2831,19 @@ def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
             streak = int(store.get_meta(EMPTY_STREAK_META) or 0)
         except (TypeError, ValueError):
             streak = 0
+        # ---- 一次性自愈：修「每段只补 10 天」留下的空洞 ------------------
+        # 只在「已标记补完 + 没自愈过 + 确实有大段空洞」时重走一遍；自愈标记
+        # 落盘，所以「那天真没戴表」的库不会被反复重跑。
+        if (store.get_meta(BACKFILL_DONE_META)
+                and not store.get_meta(BACKFILL_HEAL_META) and earliest):
+            if _daily_big_gap(store, str(earliest), today.isoformat()):
+                store.set_meta(BACKFILL_META, today.isoformat())
+                store.set_meta(BACKFILL_DONE_META, "")
+                store.set_meta(EMPTY_STREAK_META, "0")
+                store.set_meta(BACKFILL_HEAL_META,
+                               dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+                raw = today.isoformat()
+                streak = 0
     finally:
         store.conn.close()
     try:
@@ -3076,8 +3197,10 @@ def plan(refresh: bool = False, date: str | None = None,
         try:
             client = _client()
         except AuthError as e:
-            # 没登录不是错误，是「换个数据源」：本地兜底比空白页有用
-            return _plan_local(today, days, note=f"佳明未登录：{e}")
+            # 没登录不是错误，是「换个数据源」：本地兜底比空白页有用。
+            # 但话要说准：`_client()` 在没有 Cookie 时已经试过续签，走到这里
+            # 说明 SSO 会话也没了——只有人登一次能恢复，别写「稍后自动重试」。
+            return _plan_local(today, days, note=_login_hint(e))
         except Exception as e:
             return _plan_local(today, days,
                                note=f"佳明连接失败：{type(e).__name__}")
@@ -3085,7 +3208,23 @@ def plan(refresh: bool = False, date: str | None = None,
             data = fetch(client, today, out_path=path, source=source,
                          activity_days=days)
         except SessionExpired:
-            return _plan_local(today, days, note="佳明会话过期，已改用本地课表")
+            # 票死了但 SSO 会话多半还在：先免密码续一次再重拉。
+            # 少了这一步，用户点了「刷新计划」看到的是「会话过期」→ 再去点
+            # 登录（点击登录做的就是续签）→ 立刻又能用，等于让他替程序点一次。
+            retry = _renew_client()
+            if retry is not None:
+                try:
+                    data = fetch(retry, today, out_path=path, source=source,
+                                 activity_days=days)
+                except Exception as e:  # noqa: BLE001 - 续完还失败就走本地
+                    data = None
+                    note = f"佳明读取失败：{type(e).__name__}"
+                else:
+                    note = ""
+            else:
+                note = _login_hint()
+            if not data:
+                return _plan_local(today, days, note=note or "佳明会话过期，已改用本地课表")
         except Exception as e:
             data = {"available": False, "reason": f"{type(e).__name__}: {e}"}
     if not data or not data.get("available"):
@@ -3278,7 +3417,12 @@ def plan_push(dry: bool = False, phase: str = "BASE") -> dict:
         km = week_target(data).get("km") or 0
         if dry:
             return PP.push(None, week, km, phase, dry=True)
-        return PP.push(_client(), week, km, phase)
+        # **必须 revalidate=True**：推课表是「此刻就要一张能写的手」，票过期
+        # 是最常见的情况（JWT 只有几小时）。以前这里用裸 `_client()`，票一死
+        # 就 401 → 直接弹「需要登录」——而其实 SSO 会话还在，能静默换一张。
+        # 用户报的「手机上老让我重新登录、电脑上却好好的」就是它：电脑那边
+        # 随便渲染一个页面都会走 revalidate，把票顺手刷新了。
+        return PP.push(_client(revalidate=True), week, km, phase)
     except AuthError as e:
         # 写操作（推课表到手表）**只能**走浏览器会话：个人 API 是只读的。
         # 所以这里的提示要说得更准确——不是「佳明坏了」，而是「这一步需要登录」。
@@ -3295,7 +3439,7 @@ def plan_push_clear() -> dict:
     from . import planpush as PP
 
     try:
-        return PP.clear(_client())
+        return PP.clear(_client(revalidate=True))
     except AuthError as e:
         return {"ok": False, "need_login": True, "error": f"佳明未登录：{e}"}
     except Exception as e:  # noqa: BLE001
@@ -3615,8 +3759,10 @@ def act_card_html(activity_id: str, title: str | None = None,
     `export_*` 把内容等比收进 9:16，避免分享面板对超长图二次裁切。
 
     与 `cli.py act --card` 的区别：直接调 `actcard.build_html`，不碰 `shoot()`
-    （那要无头 Chrome），也不取高德底图（`file://` 图片在 http 页面里加载不了，
-    而且离线优先）。轨迹回落到纯 SVG 矢量，断网也能出图。
+    （那要无头 Chrome）。底图会取，但给的是**同源 URL** `/basemap/<png>`：
+    `file://` 图片在 http 页面里加载不了，而相对根路径在 App 与网页版都成立
+    （网页版由 `webapp._asset_urls` 再改写成 `/app/basemap/`）。取不到底图时
+    轨迹回落到纯 SVG 矢量，断网也能出图。
 
     明细优先读库里的缓存；没有才联网抓一次并落库，之后就一直离线可用。
     高驰按原始活动记录识别，凭据由末尾两个独立参数传入；旧五参数调用保持兼容。
@@ -3659,9 +3805,17 @@ def act_card_html(activity_id: str, title: str | None = None,
                 try:
                     detail = act.ensure(store, _client(email, password), aid)
                 except (AuthError, SessionExpired):
+                    # 点开活动图才走到这里：票死了但 SSO 会话多半还在，
+                    # 续一次再抓，别一上来就弹「需要登录」。续不上才提示。
+                    retry = _renew_client()
+                    if retry is not None:
+                        try:
+                            detail = act.ensure(store, retry, aid)
+                        except Exception:      # noqa: BLE001
+                            detail = None
                     if not detail:
                         return {"ok": False, "need_login": True, "source": "garmin",
-                                "error": "这条活动的明细还没缓存，需要联网登录后抓一次"}
+                                "error": "这条活动的明细还没缓存，" + _login_hint()}
                 except Exception as e:
                     if not detail:
                         return {"ok": False,
@@ -3687,7 +3841,14 @@ def act_card_html(activity_id: str, title: str | None = None,
             got = BM.ensure(m_track, TRK_CW, TRK_CH, ident)
             if got:
                 name = Path(got["png"]).name
-                bm = {"png": f"/basemap/{name}", "meta": got["meta"]}
+                # `ver` 给下游缀在 URL 上：底图文件名只含「活动 + bounds」的
+                # hash，图重生成后名字不变，浏览器就会一直用缓存里那份（可能
+                # 是坏的）。mtime 一变 URL 就变，强制回源（2026-11-28）。
+                try:
+                    _ver = int(Path(got["png"]).stat().st_mtime)
+                except OSError:
+                    _ver = 0
+                bm = {"png": f"/basemap/{name}", "meta": got["meta"], "ver": _ver}
         html = build_html(row, detail, None, bm, title, privacy=mode)
         # 档位不同就换文件名：别让脱敏版和原图互相覆盖，也便于事后自证
         suffix = "" if mode == PV.MODE_NONE else f"-{mode}"
@@ -4372,10 +4533,129 @@ def clips_reprobe(clip_id: str) -> dict:
     return {"ok": False, "error": "没有这段素材"}
 
 
+# 网页版能收的素材扩展名。`/app/data/` 的读取白名单只认这几个
+# （见 `webapp._app_data` 的正则），多一个 HEIC 进来就是「上传成功、
+# 缩略图 404、回放黑卡」，不如在入口就拒绝并说清楚怎么办。
+CLIP_UPLOAD_EXT = {".jpg", ".jpeg", ".png", ".webp", ".mp4", ".m4v", ".mov"}
+
+
+def _ascii_stem(name: str, n: int = 24) -> str:
+    """落盘用的 ASCII 文件名主体（`/app/data/media/<name>` 只认这些字符）。"""
+    stem = Path(str(name or "")).stem
+    got = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-._")
+    return got[:n] or "clip"
+
+
+def clips_upload(tmp: str, name: str = "", taken_ms: float = 0) -> dict:
+    """网页版上传一段素材：字节先到 `tmp/`，这里搬进 `data/media/` 再登记。
+
+    App 那条是「相册选完 → 原生拷进 data/media → clips_add」；网页版没有
+    原生，上传的字节只能先落到服务器。除了这一步落盘，后面全是同一套代码
+    （探拍摄时间、挂到轨迹、回放插播），所以两端看到的效果一致。
+
+    文件名必须 ASCII 化：`/app/data/media/<name>` 的白名单是
+    `[A-Za-z0-9._-]{1,80}`，中文名会让「上传成功、缩略图 404」。原始名
+    （可能带 `IMG_20261114_174028` 这种时间戳）另存在 `name` 里，
+    `clips_add` 还要靠它抠拍摄时间。
+
+    `taken_ms` 是浏览器的 `File.lastModified`：EXIF / mvhd 都被剥掉时
+    （微信转发、截图、网页下载的图）这是最后一个「大致正确」的锚点。
+    """
+    src = Path(str(tmp or ""))
+
+    def _bail(msg: str) -> dict:
+        """失败就别把上传的临时文件留在 `tmp/` 里。
+
+        网页版一次最多传 160 MB，「拒收但留一份副本」等于每个失败的上传都
+        白占一块磁盘。`mediaclean` 两小时后会兜底扫掉，但没必要等它。
+        """
+        try:
+            src.unlink()
+        except OSError:
+            pass
+        return {"ok": False, "error": msg}
+
+    try:
+        size = src.stat().st_size
+    except OSError as e:
+        return {"ok": False, "error": f"没收到文件：{e}"}
+    if not src.is_file() or size <= 0:
+        return _bail("没收到文件")
+    real_name = (str(name or "").strip() or src.name)[:120]
+    ext = Path(real_name).suffix.lower()
+    if ext not in CLIP_UPLOAD_EXT:
+        if ext in (".heic", ".heif"):
+            return _bail("iPhone 的 HEIC 照片浏览器里显示不了：在「设置 → "
+                         "相机 → 格式」里选「兼容性最佳」，或者截图后再传")
+        return _bail(f"不支持的格式 {ext or '（没有扩展名）'}："
+                     "只收 JPG / PNG / WEBP / MP4 / MOV")
+    try:
+        h = hashlib.md5()
+        with src.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        digest = h.hexdigest()[:10]
+    except OSError as e:
+        return _bail(f"读不到上传的文件：{e}")
+    MEDIA.mkdir(parents=True, exist_ok=True)
+    dst = MEDIA / f"{_ascii_stem(real_name)}-{digest}{ext}"
+    # 同一份文件重复上传（多选时手滑选了两遍）：回「已经有了」。
+    # 不这么做的话，同一条轨迹位置上会并排两张一模一样的图。
+    for it in _clips_read():
+        if Path(str(it.get("path") or "")).name == dst.name:
+            # 重复上传：临时文件要自己清掉。这里提前 return，走不到下面的
+            # `shutil.move`，不清的话上传目录里会一直留着这份副本。
+            try:
+                src.unlink()
+            except OSError:
+                pass
+            return {"ok": True, "dup": True, "id": _clip_id(it),
+                    "name": it.get("name") or real_name,
+                    "kind": it.get("kind") or _kind_of(dst),
+                    "t_utc": it.get("t_utc"),
+                    "t_source": it.get("t_source") or "",
+                    "warn": "", "items": _clips_read()}
+    try:
+        if dst.exists():
+            dst.unlink()
+        shutil.move(str(src), str(dst))
+    except OSError as e:
+        return _bail(f"保存失败：{e}")
+    kind = _kind_of(dst)
+    out = clips_add(str(dst), name=real_name, kind=kind, taken_ms=taken_ms,
+                    web=True)
+    if not out.get("ok"):
+        try:
+            dst.unlink()          # 登记失败就别在磁盘上留孤儿
+        except OSError:
+            pass
+        return out
+    info = _probe_material(dst, name_hint=real_name)
+    codec = str(info.get("codec") or "").lower()
+    warn = ""
+    if kind == "video" and codec and codec != "avc1":
+        # 服务器没装 ffmpeg 时 `clip.ensure_playable` 只会原样返回：
+        # Safari 能解 HEVC，Chrome 不能（表现是黑卡片）。先说清楚，
+        # 别让人对着一段「加了但看不见」的视频找 bug。
+        warn = (f"这段视频是 {codec} 编码，Chrome 里放不出来；"
+                "iPhone 上用 Safari 打开，或先在相册里导出成 H.264")
+    item = {}
+    for it in out.get("items") or []:
+        if str(it.get("id") or "") == str(out.get("id") or ""):
+            item = it
+            break
+    return {"ok": True, "id": out.get("id"), "name": real_name, "kind": kind,
+            "bytes": size, "codec": codec, "warn": warn,
+            "t_utc": out.get("t_utc"), "t_source": out.get("t_source") or "",
+            "dur": item.get("dur") or 0, "w": item.get("w") or 0,
+            "h": item.get("h") or 0, "items": out.get("items") or []}
+
+
 def clips_add(path: str, name: str = "", dur: float = 0,
               w: int = 0, h: int = 0, kind: str = "",
               probe_from: str = "", taken_ms: float = 0,
-              rotate: int = 0, keep_src: str = "") -> dict:
+              rotate: int = 0, keep_src: str = "",
+              web: bool = False) -> dict:
     """登记一段素材。视频的剪辑由原生侧用 MediaExtractor/Muxer 无损完成，
     图片直接拷进来即可；这里只记录结果（文件应落在 `data/media/` 下）。
 
@@ -4393,6 +4673,10 @@ def clips_add(path: str, name: str = "", dur: float = 0,
 
     `keep_src` 是**保留下来**的原始文件（不是临时 cache）：再次剪辑要回到
     未裁的原片，否则只能在已经裁过的成品上二次裁，首段永远找不回来。
+
+    `web=True` 标记「网页上传的副本」，只在这种情况下才写 `web_ts`。
+    服务端按它决定谁可以到期删（见 `server/mediaclean.py`，默认 8 小时）；
+    App 从相册导入的素材没有这个标记，永远不删——那是用户自己的东西。
     """
     p = Path(str(path or ""))
     if not p.is_file():
@@ -4449,6 +4733,10 @@ def clips_add(path: str, name: str = "", dur: float = 0,
         "rotate": rot,
         # 原始文件（再次剪辑用）。为空表示这条是旧记录或图片，不能再改起点
         "src": str(Path(keep_src)) if keep_src else "",
+        # 网页上传的副本：带上登记时刻，服务端据此到期清理（`mediaclean`）。
+        # 不写这两个字段的老记录、以及 App 相册导入的素材都不受影响。
+        "web": bool(web),
+        "web_ts": int(time.time()) if web else 0,
     })
     _clips_write(items)
     return {"ok": True, "id": cid, "t_utc": t_utc, "t_source": t_src,

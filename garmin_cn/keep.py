@@ -36,7 +36,11 @@ from . import secretstore
 BASE = "https://api.gotokeep.com"
 LOGIN_API = "/v1.1/users/login"
 STATS_API = "/pd/v3/stats/detail"
-LOG_API = "/pd/v3/{kind}log/{run_id}"
+# 统计在 **v3**，单条详情在 **v2** —— 这是 2026-11-27 实测出来的：两处都写 v3 时，
+# `/pd/v3/runninglog/<id>` 是个不存在的路由（Spring 回 404 "No message available"），
+# 而 `/pd/v2/runninglog/<id>`、`/pd/v2/cyclinglog/…`、`/pd/v2/hikinglog/…` 都回 401
+# （路由在、要登录）。表现就是「同步成功但永远是 0 条」。
+LOG_API = "/pd/v2/{kind}log/{run_id}"
 
 UA = ("Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36 Keep/8.4.0")
@@ -185,6 +189,10 @@ class KeepCloud:
             if e.code in (401, 403) and _retry:
                 self._relogin()
                 return self._req(method, path, params=params, form=form, _retry=False)
+            if e.code == 404:
+                # Spring 的 404 体（timestamp/status/path）对用户零信息量，
+                # 真正有用的是「哪个路由没了」——接口改版时一眼能看出来。
+                raise KeepError(f"接口不存在（HTTP 404）：{path}") from None
             snippet = e.read().decode("utf-8", "replace")[:160]
             raise KeepError(f"Keep 接口 HTTP {e.code}：{snippet}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as e:
@@ -249,12 +257,21 @@ class KeepCloud:
         r = self._req("GET", LOG_API.format(kind=kind, run_id=run_id))
         return r.get("data") or {}
 
-    def activities(self, days: int = 30) -> list[dict]:
-        """最近 `days` 天的运动摘要（无轨迹、无分圈）。"""
+    def activities(self, days: int = 30, cap: int = 0) -> list[dict]:
+        """最近 `days` 天的运动摘要（无轨迹、无分圈）。
+
+        `cap` 是条数上限（0 = 不限）。首次连接要补一年历史时用它兜住耗时：
+        每条记录都要单独请求一次详情，一年几百条会把手机拖在那儿转圈。
+        """
         self.ensure_token()
         cutoff = time.time() - max(1, int(days)) * 86400
         out: list[dict] = []
+        # 取不到记录时**必须说为什么**。以前这两处 `except KeepError: break/continue`
+        # 把接口改版、路由 404 全吞了，用户只看到「同步完成：Keep 0 条」，查不出原因。
+        errs: list[str] = []
         for kind in ("running", "hiking", "cycling"):
+            if cap and len(out) >= cap:
+                break
             last, pages = 0, 0
             while True:
                 try:
@@ -262,7 +279,8 @@ class KeepCloud:
                         "dateUnit": "all", "type": kind, "lastDate": last})
                 except KeepAuthError:
                     raise
-                except KeepError:
+                except KeepError as e:
+                    errs.append(f"{kind} 列表：{e}")
                     break
                 data = r.get("data") or {}
                 records = data.get("records") or []
@@ -283,10 +301,25 @@ class KeepCloud:
                             row = parse(d, sid)
                         except KeepAuthError:
                             raise
-                        except KeepError:
+                        except KeepError as e:
+                            if len(errs) < 3:
+                                errs.append(f"{kind} 详情：{e}")
                             continue
                         if row:
                             out.append(row)
+                        elif not d:
+                            if len(errs) < 3:
+                                errs.append(f"{kind} 详情是空的（{sid}）")
+                        elif not any(k in d for k in ("distance", "distanceMeters",
+                                                      "duration", "durationSeconds")):
+                            # 字段名整个变了：把真实键名带出去，下次改版一眼能看出
+                            # 是「duration 改名了」还是路径换了。
+                            # （键在、值不能用的是拉伸/瑜伽这类记录，正常跳过，不算错。）
+                            if len(errs) < 3:
+                                errs.append(f"{kind} 字段对不上："
+                                            f"{','.join(sorted(d)[:6])}")
+                if cap and len(out) >= cap:
+                    break
                 last = data.get("lastTimestamp") or 0
                 pages += 1
                 if not last or pages >= MAX_PAGES:
@@ -302,6 +335,9 @@ class KeepCloud:
             seen.add(r["activity_id"])
             uniq.append(r)
         uniq.sort(key=lambda r: r.get("start_ts") or "", reverse=True)
+        if not uniq and errs:
+            # 一条都没拿到、又确实出过错 —— 这时候回「0 条」是骗人
+            raise KeepError("没取到任何记录 · " + errs[0])
         return uniq
 
 
@@ -309,16 +345,20 @@ def parse(detail: dict, stats_id: str) -> dict | None:
     """Keep 详情 → activities 行。缺时长/距离的直接丢（室内拉伸、课程记录）。"""
     if not isinstance(detail, dict):
         return None
-    start = _secs(detail.get("startTime"))
-    dur = _num(detail.get("duration"))
-    dist = _num(detail.get("distance"))
+    # v2 详情有的版本把字段套在 `stats` 里，也有把 distance 写全称的；
+    # 两种形状都认，免得「接口没坏、字段名换了」又变成静默 0 条。
+    if isinstance(detail.get("stats"), dict):
+        detail = {**detail, **detail["stats"]}
+    start = _secs(detail.get("startTime") or detail.get("startTimestamp"))
+    dur = _num(detail.get("duration") or detail.get("durationSeconds"))
+    dist = _num(detail.get("distance") or detail.get("distanceMeters"))
     if not start or not dur or not dist or dist < 200:
         return None
     local = time.localtime(start)
     dtype = str(detail.get("dataType") or "").strip()
     typ = TYPE_MAP.get(dtype.lower(), "other")
     hr = detail.get("heartRate") or {}
-    avg_hr = _num(hr.get("averageHeartRate"))
+    avg_hr = _num(hr.get("averageHeartRate") or hr.get("avgHeartRate"))
     if avg_hr is not None and avg_hr < 0:
         avg_hr = None
     run_id = stats_id.split("_")[1] if "_" in stats_id else stats_id
@@ -332,7 +372,7 @@ def parse(detail: dict, stats_id: str) -> dict | None:
         "distance_m": dist,
         "avg_hr": avg_hr,
         "max_hr": None,
-        "calories": _num(detail.get("calorie")),
+        "calories": _num(detail.get("calorie") or detail.get("calories")),
         "load": None,
         "aerobic_te": None,
         "anaerobic_te": None,
@@ -425,6 +465,10 @@ def sync(store, home: Path | str, days: int = 30, mobile: str = "",
         else:
             cloud.mobile, cloud.password = mobile.strip(), password
     rows = cloud.activities(days)
+    if not rows and not store.get_meta("last_sync_keep") and days < 365:
+        # 首次连接只拉最近 30 天，历史页就是一片空白——用户会当成「同步坏了」。
+        # 空的时候补一年，上限 120 条兜住耗时（详情要一条一请求）。
+        rows = cloud.activities(365, cap=120)
     for r in rows:
         store.upsert_activity(r)
     store.set_meta("last_sync_keep", time.strftime("%Y-%m-%d %H:%M"))

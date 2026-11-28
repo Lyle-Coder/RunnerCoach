@@ -1362,17 +1362,20 @@ def api_week(me, gid: int, query: dict) -> dict:
                       "even": even,
                       # 让出去多少：页面要写「他多背 15 km」，不是让他自己减
                       "handicap_km": round(max(0.0, b_target - b_km), 1)})
+    # 周内不下结论。`actual` 只到「今天」，拿半周里程去比整周目标，
+    # 周二就会判出「双人徽章」「猜中 +2」——用户报的正是这个。
+    closed = ranking.week_closed(today, wt)
     # 结果用纯函数算，和 api_season 里给分的口径必须是同一份
     flat = [{"slot": p["slot"], "small_uid": p["small"]["user_id"],
              "big_uid": p["big"]["user_id"],
              "small_target": p["small"]["target"], "big_target": p["big"]["target"],
              "even": p["even"]} for p in built]
-    res = {r["slot"]: r for r in ranking.pair_results(flat, actual)}
+    res = {r["slot"]: r for r in ranking.pair_results(flat, actual, closed=closed)}
     for p in built:
         p["result"] = res[p["slot"]]["result"]
 
     pred_map = {int(r["user_id"]): int(r["target_uid"]) for r in preds}
-    pres = ranking.prediction_result(pred_map, actual, goals)
+    pres = ranking.prediction_result(pred_map, actual, goals, closed=closed)
     my_pred = pred_map.get(uid)
 
     # Bingo 只报个进度（几点亮 / 几条线），整张卡另外用 /bingo 拉。
@@ -1384,6 +1387,9 @@ def api_week(me, gid: int, query: dict) -> dict:
     _bcard = B.card_for(_my_rows, _bm, gid, uid, wf.isoformat())
 
     return {"ok": True, "from": wf.isoformat(), "to": wt.isoformat(),
+            # 周是否已结束（让分赛/预言有没有结算）。页面拿它决定写
+            # 「猜中 +2」还是「周结束后结算」。
+            "closed": closed,
             "bingo": {"done": _bcard["done"], "total": _bcard["total"],
                       "lines": _bcard["line_count"]},
             "goal": {"km": goals.get(uid), "suggest": suggest,
@@ -1460,8 +1466,46 @@ def api_bingo(me, gid: int, query: dict) -> dict:
 # ---------------------------------------------------------------- 组内路线图
 # 每人一种颜色。序号按「入组顺序」，某个人关掉路线共享时不重排——否则
 # 他一关，别人的颜色全变，队里会以为换了人。
+#
+# 前 10 个是 2026-11 之前就有的顺序，**不要动**：换掉任何一个，现有组里
+# 每个人的颜色都会变一次。后面 10 个是补的——10 色撑不住 10 人以上的组，
+# 第 11 个人会和第 1 个人撞色（线上 14 人的组里就有两块一样的蓝）。
 MAP_COLORS = ["#5EA0FF", "#3FA76A", "#E8C43A", "#F2555A", "#B98CF6",
-              "#22D3EE", "#F5A524", "#FF7AB6", "#7DD3A0", "#C0C8D8"]
+              "#22D3EE", "#F5A524", "#FF7AB6", "#7DD3A0", "#C0C8D8",
+              "#8E7CFF", "#A8C63C", "#FF8A5B", "#2DD4BF", "#E879C8",
+              "#6FC3FF", "#FFB3C7", "#9AA86B", "#D9A6FF", "#8296B8"]
+
+
+def _member_colors(mem) -> dict[int, str]:
+    """组内成员 → 颜色。**同组不重复**，且按入组顺序保持稳定。
+
+    为什么不能用 `MAP_COLORS[i % len(MAP_COLORS)]`：模 10 意味着第 11 个人
+    拿到的颜色和第 1 个人一模一样。14 人的组里这就是两团同色的格子，看图
+    的人分不清哪块是谁（线上实例：Lyle 与宁宁姐姐都是 #5EA0FF）。
+
+    顺序仍是 joined_at，某个人关掉共享时别人的颜色不会跟着变；首选位被占
+    就往后顺延一个空位。人数超过调色板时按黄金角现生成色相——那样任何
+    人数下都不会撞，代价只是颜色没经过人工挑。
+    """
+    used: set[str] = set()
+    out: dict[int, str] = {}
+    n = len(MAP_COLORS)
+    for i, m in enumerate(mem):
+        uid = int(m["user_id"])
+        if uid in out:
+            continue
+        pick = ""
+        for k in range(n):          # 首选是 i，被占了就看 i+1、i+2…
+            c = MAP_COLORS[(i + k) % n]
+            if c not in used:
+                pick = c
+                break
+        if not pick:
+            # 137.5° 是黄金角：连续取色时相邻色相差得最开
+            pick = "hsl(%d,72%%,62%%)" % int((i * 137.508) % 360)
+        used.add(pick)
+        out[uid] = pick
+    return out
 # 一周 100 km 大概 200–300 格，600 是给「跑了两个马拉松 + 通勤」留的余量。
 MAX_CELLS = 600
 # 单格跑量上限。500 m 见方的一格，跑 50 km 已经是操场刷 100 圈的量级了，
@@ -1911,18 +1955,38 @@ def api_cells(me, gid: int, body: dict) -> dict:
             "INSERT OR IGNORE INTO group_cell(group_id,week_start,user_id,cell,meters)"
             " VALUES(?,?,?,?,?)",
             [(gid, wf.isoformat(), uid, k, int(weights.get(k, 0))) for k in cells])
-        # 只留最近 4 周：地图只看本周，旧格子留着没有用处，只是风险。
-        cutoff = (wf - dt.timedelta(days=28)).isoformat()
-        c.execute("DELETE FROM group_cell WHERE group_id=? AND week_start < ?",
-                  (gid, cutoff))
+        # 旧格子不再在这里按 28 天删。足迹是**攒起来**的东西（2026-11 起），
+        # 每次推送顺手删历史等于「每周清零」——用户跑到外地出差两周，回来
+        # 地图上就只剩本地那一条。过期统一交给 `deploy/cleanup.py` 按
+        # KEEP_WEEKS 裁，写入路径只负责写。
     return {"ok": True, "saved": len(cells), "week_start": wf.isoformat()}
 
 
+#: `api_map` 默认看多少周。12 周≈一个季度：能看出「常跑哪几条线」，
+#: 又不至于把一年的通勤全糊在同一张图上。
+MAP_WEEKS = 12
+MAX_MAP_WEEKS = 52
+
+
 def api_map(me, gid: int, query: dict) -> dict:
-    """本周组内路线：谁跑过哪些格子。只返回打开路线共享的人。"""
+    """组内足迹：谁跑过哪些 500 m 格子。
+
+    2026-11 起是**累积**的，不再只看本周：按 `weeks` 取一个滑动窗口
+    （默认 12 周），每格给三个数——窗口内总里程、跑过这格的周数、以及
+    归谁的判定所需的分母。客户端据此画深浅：**跑过的周数越多越实**，
+    比单周里程更能说明「这是他常跑的路线」。
+
+    只返回打开路线共享、且窗口内有格子的人。
+    """
     uid = int(me["user_id"])
     today = _today((query.get("today") or [None])[0])
     wf, wt = _week(today)
+    try:
+        weeks = int((query.get("weeks") or [MAP_WEEKS])[0])
+    except (TypeError, ValueError):
+        weeks = MAP_WEEKS
+    weeks = max(1, min(MAX_MAP_WEEKS, weeks))
+    since = wf - dt.timedelta(days=7 * (weeks - 1))
     with db() as c:
         _group(c, gid)
         _require_member(c, gid, uid)
@@ -1931,19 +1995,30 @@ def api_map(me, gid: int, query: dict) -> dict:
             " WHERE group_id=? AND status='active' ORDER BY joined_at, user_id",
             (gid,)).fetchall()
         rows = c.execute(
-            "SELECT user_id, cell, meters FROM group_cell"
-            " WHERE group_id=? AND week_start=? ORDER BY user_id",
-            (gid, wf.isoformat())).fetchall()
+            "SELECT user_id, cell, SUM(meters) m, COUNT(DISTINCT week_start) h"
+            " FROM group_cell WHERE group_id=? AND week_start>=?"
+            " GROUP BY user_id, cell ORDER BY user_id",
+            (gid, since.isoformat())).fetchall()
+        # 窗口里真正有数据的周数：分母用它，深浅才不会被「空周」拉淡
+        hit_weeks = int(c.execute(
+            "SELECT COUNT(DISTINCT week_start) n FROM group_cell"
+            " WHERE group_id=? AND week_start>=?",
+            (gid, since.isoformat())).fetchone()["n"] or 0)
 
     by: dict[int, list[str]] = {}
     bym: dict[int, dict[str, int]] = {}
+    byh: dict[int, dict[str, int]] = {}
     for r in rows:
         u = int(r["user_id"])
-        by.setdefault(u, []).append(str(r["cell"]))
-        bym.setdefault(u, {})[str(r["cell"])] = int(r["meters"] or 0)
+        cell = str(r["cell"])
+        by.setdefault(u, []).append(cell)
+        bym.setdefault(u, {})[cell] = int(r["m"] or 0)
+        byh.setdefault(u, {})[cell] = int(r["h"] or 0)
 
+    colors = _member_colors(mem)
     people = []
-    for i, m in enumerate(mem):
+    silent = 0          # 开着共享、但窗口里没有可用格子的成员
+    for m in mem:
         u = int(m["user_id"])
         if not m["map_share"]:
             continue
@@ -1952,20 +2027,30 @@ def api_map(me, gid: int, query: dict) -> dict:
             continue
         cells = by.get(u) or []
         if not cells:
+            # 开着共享却没有格子：要么这段时间没跑，要么手机还没把轨迹补上来
+            # （App 的同步不抓明细，2026-11-27 起才在补）。这个数要单独回给
+            # 页面——不然「我明明开了，图上没有我」只能靠猜。
+            silent += 1
             continue
         people.append({"user_id": u, "alias": m["alias"],
-                       "color": MAP_COLORS[i % len(MAP_COLORS)],
+                       "color": colors.get(u) or MAP_COLORS[0],
                        "cells": cells,
                        # 每格跑量（米），和 cells 一一对应；老客户端不发就是全 0
                        "meters": bym.get(u) or {},
+                       # 每格在窗口里被跑过的周数：客户端用它决定深浅
+                       "hits": byh.get(u) or {},
                        "is_me": u == uid})
     # 我自己的开关状态必须单独给：`people` 里只放「已经有格子的人」，
     # 默认开但本周还没上传格子时我不在里面，客户端就只能按「人不在列表里」
     # 推断成没开，于是永远显示「开启」按钮，点了也没变化（服务端本来就是 1）。
     _mine_m = next((m for m in mem if int(m["user_id"]) == uid), None)
     return {"ok": True, "from": wf.isoformat(), "to": wt.isoformat(),
+            "since": since.isoformat(), "weeks": weeks,
+            # 分母：窗口里实际有数据的周数（≥1），供客户端算深浅
+            "hit_weeks": max(1, hit_weeks),
             "people": people,
             "hidden": sum(1 for m in mem if not m["map_share"]),
+            "silent": silent,
             "cells": sum(len(p["cells"]) for p in people),
             "me": {
                 "map_share": bool(_mine_m["map_share"]) if _mine_m else False,
@@ -2132,8 +2217,7 @@ def api_feed(me, gid: int, query: dict) -> dict:
             for a in cmts:
                 cmts[a].reverse()
 
-    color = {int(m["user_id"]): MAP_COLORS[i % len(MAP_COLORS)]
-             for i, m in enumerate(mem)}
+    color = _member_colors(mem)
     alias = {int(m["user_id"]): m["alias"] for m in mem}
     out = []
     for r in acts:
@@ -2366,7 +2450,11 @@ def api_season(me, gid: int, query: dict) -> dict:
     """
     uid = int(me["user_id"])
     today = _today((query.get("today") or [None])[0])
-    wf, wt = _week(today)
+    # `?week=YYYY-MM-DD` 回看某一周（传那周的任意一天）：让分赛与预言的加分
+    # 只在周关闭后才有，而周一到周日之间看「本周」永远是进行中的——不提供
+    # 回看，结算后的分就永远没人看得见。不带这个参数就是本周。
+    _wk_arg = (query.get("week") or [None])[0]
+    wf, wt = _week(_today(_wk_arg) if _wk_arg else today)
     pf, pt = wf - dt.timedelta(days=7), wf - dt.timedelta(days=1)
 
     with db() as c:
@@ -2434,8 +2522,12 @@ def api_season(me, gid: int, query: dict) -> dict:
     # 这是服务端唯一的态度：只信上报。
     actual = {u: round(sum(float(x["distance_m"] or 0) for x in lst) / 1000.0, 1)
               for u, lst in this_w.items()}
+    # 周内不加这两项的分：加分一旦发出去，周中翻转就会「分数往回掉」，
+    # 比不发更糟。里程分是实时的（跑多少算多少），加分只在周关闭后给。
+    _closed = ranking.week_closed(today, wt)
     pres = ranking.prediction_result(
-        {int(r["user_id"]): int(r["target_uid"]) for r in preds}, actual, goals)
+        {int(r["user_id"]): int(r["target_uid"]) for r in preds}, actual, goals,
+        closed=_closed)
 
     out = ranking.build(this_w, prev_w,
                         {u: len(weeks[u]) for u in keep}, aliases,
@@ -2453,6 +2545,8 @@ def api_season(me, gid: int, query: dict) -> dict:
     out["predict"] = {"mine": next((int(r["target_uid"]) for r in preds
                                     if int(r["user_id"]) == uid), None),
                       "bonus": pres["bonus"]}
+    # 让分赛与预言有没有结算：页面拿它决定写「猜中 +2」还是「周结束后结算」。
+    out["closed"] = _closed
     return out
 
 
@@ -3053,7 +3147,10 @@ RETENTION_DAYS = {
     "route": 180,      # 路线：半年（主动分享的，也不该永久存档）
     "audit": 90,       # 审计：三个月，够追责
 }
-KEEP_WEEKS = 4         # 足迹格子：只留最近 4 周，再往前没人看
+# 足迹格子：留一年。2026-11 之前是 4 周——那时地图只看「本周」，旧格子没有
+# 用处；现在足迹是累积的（用户要的是「我这一年都跑过哪片」），4 周等于每周清零。
+# 一年之后也够了：500 m 格子的历史再长，图上已经糊成一团，没有信息量。
+KEEP_WEEKS = 52
 
 
 def cleanup(dry_run: bool = True) -> dict:
@@ -3091,8 +3188,8 @@ def cleanup(dry_run: bool = True) -> dict:
                 c.execute(q, (arg,))
             out[name] = n
 
-        # 格子按周清：保留最近 KEEP_WEEKS 个 week_start。用「第 4 新的周」
-        # 当下界，而不是算 4×7 天——周起点是周一，算天数会切在一周中间。
+        # 格子按周清：保留最近 KEEP_WEEKS 个 week_start。用「第 N 新的周」
+        # 当下界，而不是算 N×7 天——周起点是周一，算天数会切在一周中间。
         weeks = [r["week_start"] for r in c.execute(
             "SELECT DISTINCT week_start FROM group_cell"
             " ORDER BY week_start DESC LIMIT ?", (KEEP_WEEKS,)).fetchall()]

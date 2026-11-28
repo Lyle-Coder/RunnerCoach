@@ -727,6 +727,14 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
     }
     if web:
         pl["base"] = _web_url(pl["base"])
+        # 同 actcard：底图名不变而内容会变，必须靠 URL 版本号才能真正回源，
+        # 否则浏览器一直用缓存里那张（可能是坏的）图。
+        try:
+            _ver = int(bm["png"].stat().st_mtime) if bm else 0
+        except OSError:
+            _ver = 0
+        if _ver and pl["base"]:
+            pl["base"] += ("&" if "?" in pl["base"] else "?") + f"v={_ver}"
         for p in pl["photos"]:
             for sh in p.get("shots") or []:
                 sh["src"] = _web_url(sh["src"])
@@ -798,12 +806,263 @@ def _xy_at(rt: dict, pts: list[tuple[float, float]], sec: float) -> tuple[float,
 
 
 # ------------------------------------------------------------------ HTML
-def build_html(payload: dict) -> str:
-    return (_HTML
+def build_html(payload: dict, web: bool = False) -> str:
+    html = (_HTML
             .replace("__DATA__", json.dumps(payload, ensure_ascii=False,
                                             separators=(",", ":")))
             .replace("__W__", str(W)).replace("__H__", str(H))
             .replace("__ACCENT__", payload.get("accent") or ACCENT))
+    # 网页版要一层外壳：视口自适应 + 底部按钮 + 浏览器端编码。
+    # **只能网页版加**：App 里这页由原生全屏 WebView 承载，多出来的按钮会
+    # 压住画面，而且 App 走的是 `/__frame` 那条路（原生 MediaCodec 编码），
+    # 两套导出同时存在会各写一份文件。
+    return web_player(html) if web else html
+
+
+# 网页版外壳：canvas 是 1080×1920 的固定像素，这里只缩放显示，
+# 编码拿的仍是 canvas 自身分辨率（CSS 尺寸不影响 `new VideoFrame(cv)`）。
+_WEB_CSS = """
+html,body{width:100%!important;height:100%!important;overflow:hidden;background:#07090D}
+/* 底部给那排按钮留出真位置：canvas 是 flex 居中的，不留 padding 的话
+   画布下半截会被 #rcbar 压住（以前整页缩小 0.34 倍，看不出来）。 */
+body{display:flex;align-items:center;justify-content:center;
+  padding-bottom:calc(76px + env(safe-area-inset-bottom));box-sizing:border-box}
+#c{max-width:100vw;max-height:calc(100vh - 76px);max-height:calc(100dvh - 76px);
+  width:auto;height:auto;display:block}
+#rcbar{position:fixed;left:0;right:0;bottom:0;z-index:9;display:flex;align-items:center;
+  justify-content:space-between;gap:10px;padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
+#rcbar a,#rcbar button{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;
+  border-radius:999px;background:rgba(10,16,26,.86);border:1px solid rgba(255,255,255,.18);
+  color:#E9F0F8;font:13px/1 -apple-system,"PingFang SC",system-ui,sans-serif;
+  text-decoration:none;cursor:pointer;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#rcbar .r{display:flex;align-items:center;gap:8px}
+#rcbar button{background:rgba(78,161,255,.9);border-color:rgba(78,161,255,.9);
+  color:#06121F;font-weight:600}
+#rcbar button[disabled]{opacity:.6;cursor:default}
+#rcfail{position:fixed;inset:0;z-index:20;display:flex;align-items:center;
+  justify-content:center;text-align:center;padding:0 28px;background:rgba(7,9,13,.96);
+  color:#E9F0F8;font:14px/1.8 -apple-system,"PingFang SC",system-ui,sans-serif}
+#rcfail b{display:block;margin-bottom:8px;font-size:15px}
+#rcmsg{position:fixed;left:12px;right:12px;z-index:9;display:none;
+  bottom:calc(80px + env(safe-area-inset-bottom));
+  padding:10px 12px;border-radius:12px;background:rgba(10,16,26,.94);
+  border:1px solid rgba(96,165,250,.34);color:#E9F0F8;
+  font:12px/1.5 -apple-system,system-ui,sans-serif}
+"""
+
+_WEB_BAR = r"""<div id="rcmsg"></div>
+<div id="rcbar"><a id="rcback" href="__BACK__">&lsaquo; 返回</a>
+<span class="r">__CLIPS__<button id="rcvideo" type="button">存视频</button></span></div>
+<script>
+/* 网页版导出：**编码在用户浏览器里做**，服务器一个字节都不算。
+   和 App 那条路的差别只有「谁在编码」——App 交给原生 MediaCodec
+   （页面逐帧 POST 到 /__frame），这里交给浏览器自带的 VideoEncoder。
+   渲染仍然是同一份 drawFrame，所以成片的每一帧和屏幕上看的一模一样。
+
+   canvas 固定 1080×1920 物理像素，CSS 的缩放不影响出片分辨率。 */
+(function () {
+  var btn = document.getElementById('rcvideo');
+  var msg = document.getElementById('rcmsg');
+  var busy = false;
+  function say(t) { msg.textContent = t; msg.style.display = 'block'; }
+
+  btn.addEventListener('click', function () {
+    if (busy) return;
+    busy = true; btn.disabled = true;
+    msg.style.display = 'none';
+    encode().catch(function (e) {
+      say('导出失败：' + ((e && e.message) || e));
+    }).then(function () {
+      busy = false; btn.disabled = false; btn.textContent = '存视频';
+    });
+  });
+
+  async function encode() {
+    var M = window.__motion;
+    if (!M || !M.ready) {
+      say('底图还没取到：先去「我的 → 高德 Key」配一个，再回来导出');
+      return;
+    }
+    if (typeof VideoEncoder === 'undefined') {
+      say('这个浏览器不支持视频编码，换最新版 Chrome / Safari，或在 App 里导出');
+      return;
+    }
+    // muxer 是按需加载的（69KB）：只有真要出片时才下载，平时打开这页不受影响。
+    var mod;
+    try { mod = await import('/app/static/mp4-muxer.mjs'); }
+    catch (e) { say('编码组件没加载成功，检查网络后重试'); return; }
+
+    // 一帧 1080×1920 约 8MB 未压缩，码率按 1080p30 的 .07 比特/像素给。
+    // 再高对轨迹/文字没有可见收益，只会让文件大到微信传不动。
+    var fps = 30, bps = 4500000;
+    var codec = null, cands = ['avc1.640028', 'avc1.4D0028', 'avc1.42E01E'];
+    for (var i = 0; i < cands.length && !codec; i++) {
+      try {
+        var r = await VideoEncoder.isConfigSupported(
+          { codec: cands[i], width: W, height: H, bitrate: bps, framerate: fps });
+        if (r && r.supported) codec = cands[i];
+      } catch (e) { /* 这个档不支持，试下一个 */ }
+    }
+    if (!codec) { say('这个设备没有可用的 H.264 编码器'); return; }
+
+    var total = Math.max(1, Math.round(M.duration * fps));
+    pause();
+    exportMode = true;                       // 关过渡、按帧算透明度
+    try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}
+
+    var target = new mod.ArrayBufferTarget();
+    var muxer = new mod.Muxer({
+      target: target, fastStart: 'in-memory',
+      video: { codec: 'avc', width: W, height: H, frameRate: fps }
+    });
+    var bad = null;
+    var enc = new VideoEncoder({
+      output: function (c, meta) {
+        try { muxer.addVideoChunk(c, meta); } catch (e) { bad = bad || e; }
+      },
+      error: function (e) { bad = bad || e; }
+    });
+    enc.configure({ codec: codec, width: W, height: H, bitrate: bps, framerate: fps });
+
+    var step = 1 / fps;
+    for (var k = 0; k < total && !bad; k++) {
+      await seekTo(k * step);
+      var fr = new VideoFrame(cv, {
+        timestamp: Math.round(k * 1e6 / fps),
+        duration: Math.round(1e6 / fps)
+      });
+      // 每 2 秒一个关键帧：微信里拖进度条不用等，文件也不会因此变大多少
+      enc.encode(fr, { keyFrame: k % (fps * 2) === 0 });
+      fr.close();                            // 不 close 就是漏 GPU 内存
+      var t0 = 0;
+      while (enc.encodeQueueSize > 6 && !bad) {
+        if (!t0) t0 = Date.now();
+        if (Date.now() - t0 > 8000) { bad = new Error('编码器卡住了'); break; }
+        await new Promise(function (r) { setTimeout(r, 10); });
+      }
+      if ((k & 7) === 0) btn.textContent = '编码中 ' + Math.round((k + 1) * 100 / total) + '%';
+    }
+    try { await enc.flush(); } catch (e) { bad = bad || e; }
+    try { enc.close(); } catch (e) {}
+    if (bad) { say('编码失败：' + ((bad && bad.message) || bad)); return; }
+
+    muxer.finalize();
+    var blob = new Blob([target.buffer], { type: 'video/mp4' });
+    var name = String(D.title || 'runnercoach')
+      .replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 40) || 'runnercoach';
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = name + '.mp4';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+    say('已生成 ' + (blob.size / 1048576).toFixed(1) + ' MB，在浏览器下载里');
+  }
+})();
+/* 真机自检：素材/底图不出来时，服务端日志里往往什么都没有——浏览器压根没发
+   请求，或者请求挂在了中间层。页面自己知道的多得多（画布有没有尺寸、图有没有
+   到位、JS 有没有报错），回传一次比来回猜快得多。只在网页版外壳里跑，
+   App 那条收帧路径不受影响。 */
+(function () {
+  function snap() {
+    var c = document.getElementById('c');
+    var r = c ? c.getBoundingClientRect() : null;
+    var M = window.__motion || {};
+    var bm = (M.diag && M.diag.baseSize) || [0, 0];
+    return {
+      kind: 'replay',
+      ua: (navigator.userAgent || '').slice(0, 190),
+      vw: innerWidth, vh: innerHeight, dpr: window.devicePixelRatio || 1,
+      cw: r ? Math.round(r.width) : -1,
+      ch: r ? Math.round(r.height) : -1,
+      painted: !!window.__paintedFlag,
+      ready: !!M.ready,
+      baseSize: bm,
+      // 底下这几项是给「底图到底卡在哪一步」用的（2026-11-28 第六次）：
+      // cibm = 有没有 createImageBitmap；ld = load() 的取图账本
+      // （哪种方式成功/失败、最后一次的 status 与字节数）。
+      cibm: (typeof createImageBitmap === 'function'),
+      ld: window.__ldstat || null,
+      vis: M.diag && M.diag.vis,
+      missing: M.diag && M.diag.missing,
+      missingOne: (M.diag && M.diag.missingOne) || [],
+      errs: (window.__errs || []).slice(0, 3)
+    };
+  }
+  setTimeout(function () {
+    try {
+      fetch('/app/diag', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(snap()) });
+    } catch (e) { /* 上报失败不影响播放 */ }
+  }, 4200);
+
+  // 6 秒还没画出第一帧，说明画布压根没建起来（内存不够时 getContext('2d')
+  // 会返回 null，整个播放器脚本在第一步就断了）。这时页面只剩一层底色，
+  // 用户看到的就是「纯黑，什么都没了」——必须给一句话，别让人以为数据丢了。
+  // 6 秒还没有第一帧：说一句实话，别让用户对着空屏猜。
+  // 措辞不猜原因（以前写「内存不足」，其实多数是资源慢或内核问题）。
+  var _failTimer = setInterval(function () {
+    if (window.__paintedFlag) {
+      var d = document.getElementById('rcfail');
+      if (d) d.remove();       // 后来画出来了就撤掉，别一直挡着
+      clearInterval(_failTimer);
+      return;
+    }
+    if (document.getElementById('rcfail')) return;
+    var el = document.createElement('div');
+    el.id = 'rcfail';
+    el.innerHTML = '<div><b>画面还在准备</b>'
+      + '底图/素材加载比较慢。<br>稍等，或换 Chrome / Safari、'
+      + '在 App 里看回放。</div>';
+    document.body.appendChild(el);
+  }, 6000);
+})();
+</script>"""
+
+
+def web_player(html: str, back: str = "/app",
+               data_prefix: str = "/app/data/", clips: str = "") -> str:
+    """裸播放器 → 网页版可用的整页（自适应 + 返回 + 存视频）。
+
+    `back` 是左下角「返回」的目标，由调用方按来路给（活动图页 → 回活动图）。
+    `data_prefix` 换掉素材地址：`web=True` 生成的 `payload` 里是 App 本机服务
+    的 `/data/...`，网页版这一组文件在 `/app/data/` 下（同一个目录，同一份
+    白名单）。底图也在这里面（`/data/basemaps/...`，和组页的 `/basemap/`
+    不是一条路径，别混）。
+    `clips` 是「＋ 素材」的地址（`/app/clips?next=…`），空串就不出这个按钮
+    ——分享页、只读场景没有上传入口，少一个按不动的按钮。
+
+    **不改 `_HTML` 里的任何一行**：外壳是独立 `<style>` / `<script>`，
+    这样 App 那条收帧路径的行为不会被网页版改动牵连。
+    """
+    if data_prefix and data_prefix != "/data/":
+        html = (html.replace('"/data/', '"' + data_prefix)
+                .replace("'/data/", "'" + data_prefix))
+    # 底图**不内联**：内联成 292 KB 的 data URI 在这个内核上同样不解码，
+    # 页面还白白胀 4 倍。改成 `load()` 走 fetch+createImageBitmap（见那段注释）。
+    # 错误钩子必须挂在播放器脚本**之前**：它记的是"页面自己没说出口的失败"，
+    # 挂晚了就漏掉 boot 阶段的异常。
+    hook = ("<script>window.__errs=[];"
+            "window.addEventListener('error',function(e){"
+            "window.__errs.push((e.message||'err')+'@'+(e.lineno||0));});"
+            "window.addEventListener('unhandledrejection',function(e){"
+            "window.__errs.push('rej:'+((e.reason&&e.reason.message)||e.reason));});"
+            "</script>")
+    # **必须补 viewport meta**（2026-11-28）。页面模板是给 App 的 WebView 写的，
+    # 里面没有 `<meta name="viewport">`：手机上默认按 980 CSS px 的布局视口排版，
+    # 再把整页缩到屏幕宽（980 → 332，缩 0.34 倍）。canvas 是位图，缩了照样清楚；
+    # 可 `#rcbar` 那排按钮是 DOM，跟着缩到 1/3 —— 用户看到的就是「按钮特别小」。
+    # 活动图页（`_ACT_WRAPPER`）一直有这个 meta，所以两页摆在一起差得明显。
+    # 只在网页版外壳里补：App 那条路没有 DOM 覆盖层，改了反而可能动 canvas 尺寸。
+    head = ('<meta name="viewport" content="width=device-width,initial-scale=1,'
+            'viewport-fit=cover">' + hook + "<style>" + _WEB_CSS + "</style>")
+    html = html.replace("</head>", head + "</head>", 1)
+    bar = _WEB_BAR.replace("__BACK__", back).replace(
+        "__CLIPS__",
+        (f'<a id="rcclips" href="{clips}">＋ 素材</a>' if clips else ""))
+    if "</body>" in html:
+        return html.replace("</body>", bar + "</body>", 1)
+    return html + bar
 
 
 _HTML = r"""<!doctype html>
@@ -827,8 +1086,21 @@ const ACCENT = D.accent || '__ACCENT__';
 const F = '"Microsoft YaHei UI","PingFang SC","Segoe UI",system-ui,sans-serif';
 
 const QS = new URLSearchParams(location.search);
-const HTTP = location.protocol === 'http:';
+// 2026-11-28（第八次）：这里以前叫 `HTTP`，值是 `protocol === 'http:'` ——
+// 那是给 App 本机服务写的。可网页版是 **https**，于是 `?r=` 破缓存和
+// 「fetch 取图」这两条路在网页版上从未生效，一直走 `<img>`（正是被省流代理
+// 掐掉的那条）。改成「页面是不是从服务端来的」，两个都算。
+const ONLINE = /^https?:$/.test(location.protocol);
 const IMG = new Map();
+// 取图账本：**一开始就建**。`ld:null` 只该表示「这页的代码里没有它」，
+// 不该表示「没调用过」——2026-11-28 就是靠这个分清「fetch 那条路压根没跑」
+// （https 被当成 file:// 的老 bug）。自检回传里带上它。
+window.__ldstat = { ok: 0, f: 0, st: 0, n: 0, m: '', e: '' };
+
+// 图片像素尺寸：`<img>` 用 naturalWidth，ImageBitmap 用 width。
+// `load()` 现在可能返回两种东西（见 loadBlob），每处都写两遍迟早漏。
+function iwOf(im) { return im ? (im.width || im.naturalWidth || 0) : 0; }
+function ihOf(im) { return im ? (im.height || im.naturalHeight || 0) : 0; }
 
 // 页面由本地 HTTP 服务提供时走相对路径；本地双击打开走 file://
 // （payload 里存的是绝对文件路径，不是 URI——URI 会让导出时画布被污染）
@@ -841,27 +1113,117 @@ function toURL(p) {
   // 双斜杠是协议相对 URL，浏览器会去找名为 data 的主机，请求压根到不了
   // 本机服务，底图永远加载不出来。
   if (n.startsWith('/')) return n;
-  if (!HTTP) return 'file:///' + n;
+  if (!ONLINE) return 'file:///' + n;   // 本地双击打开（file://）才拼 file 路径
   const root = (D.root || '').replace(/\\/g, '/');
   return '/' + (n.toLowerCase().startsWith(root.toLowerCase()) ? n.slice(root.length + 1) : n);
 }
-async function load(src, tries = 3) {
+// onload 只说明「字节收齐了」，**不代表能解码**：缓存里存着一份截断的图时，
+// onload 照样触发，真正失败要到 drawImage 才知道（而且是静默跳过）。
+// `decode()` 明确 reject = 图坏了 → 必须重试；一直不返回 = 只是慢，图能用。
+async function decodeOk(im, ms = 3000) {
+  if (!im.decode) return true;
+  let timer;
+  const guard = new Promise(res => { timer = setTimeout(() => res(true), ms); });
+  try {
+    return await Promise.race([im.decode().then(() => true).catch(() => false), guard]);
+  } finally { clearTimeout(timer); }
+}
+
+// 2026-11-28 第六次：底图在夸克（X5）里「请求到了、200、字节也对，但永远
+// 不解码」——`<img>` 既不来 onload 也不来 onerror；把同一张图画成 292 KB 的
+// data URI 内联进页面，一样不解码（188 KB 的足迹底图内联是好的，所以这不是
+// 「data URI 不支持」，而是**太大的图/太长的 URL 被那条链路掐掉**）。
+// 于是两头都换掉：
+//   ① `fetch()` 取字节——省流代理只截图片子资源，普通 XHR 一直是通的
+//      （同一台手机上 `/app/sync/status`、`/app/diag` 从来没失败过）；
+//   ② `createImageBitmap()` 解码——完全不经过 `<img>` 解码器。
+// 两个都不行才退回原来的 `<img>` 重试（老内核 / file:// 预览走那条）。
+async function loadBlob(src, ms = 8000) {
+  // 取图账本：自检回传里带上它，一次就能看出是「没取到字节」还是
+  // 「取到了解不出来」（两种病，改法完全不同）。
+  const st = window.__ldstat || (window.__ldstat =
+    { ok: 0, f: 0, st: 0, n: 0, m: '', e: '' });
+  let timer = null;
+  try {
+    const opt = { cache: 'no-store' };
+    if (typeof AbortController === 'function') {
+      const ac = new AbortController();
+      opt.signal = ac.signal;
+      timer = setTimeout(() => { try { ac.abort(); } catch (e) {} }, ms);
+    }
+    const r = await fetch(toURL(src), opt);
+    if (timer) { clearTimeout(timer); timer = null; }
+    st.st = r ? r.status : -1;
+    if (!r || !r.ok) { st.f++; st.e = 'http' + (r ? r.status : '-'); return null; }
+    const b = await r.blob();
+    st.n = b ? b.size : 0;
+    if (!b || !b.size) { st.f++; st.e = 'empty'; return null; }
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bm = await createImageBitmap(b);
+        if (bm && bm.width) { bm.__bytes = b.size; st.m = 'bitmap'; st.ok++; return bm; }
+      } catch (e) {
+        st.e = 'cibm:' + ((e && e.name) || 'err');   // 换 <img> 再试一次
+      }
+    }
+    const url = URL.createObjectURL(b);
+    const im = new Image();
+    const hit = await new Promise(res => {
+      let done = false;
+      const fin = v => { if (!done) { done = true; res(v); } };
+      im.onload = () => fin(true);
+      im.onerror = () => fin(false);
+      setTimeout(() => fin(false), 6000);
+      im.src = url;
+    });
+    if (!hit || !(await decodeOk(im))) {
+      try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
+      st.f++; st.e = st.e || 'blobimg';
+      return null;
+    }
+    im.__bytes = b.size;
+    st.m = 'blobimg'; st.ok++;
+    return im;
+  } catch (e) {
+    if (timer) clearTimeout(timer);
+    st.f++; st.e = 'fetch:' + ((e && e.name) || 'err');
+    return null;
+  }
+}
+
+async function load(src, tries = 3, ms = 6000) {
   if (!src) return null;
+  // 先走 fetch+Blob；只有 http(s) 页面才有 fetch，file:// 双击预览直接跳过
+  if (ONLINE && typeof fetch === 'function') {
+    const im = await loadBlob(src, ms);
+    if (im) return im;
+  }
   // 六路并发向本地服务要同一批大图时，偶尔会有一次请求直接失败（不是慢，是断）。
   // 不重试的后果很隐蔽：这一路的所有帧都少了底图，但帧数齐全，导出不会报错。
+  let last = null;
   for (let t = 0; t < tries; t++) {
     const im = new Image();
-    im.src = toURL(src) + (HTTP && t ? '?r=' + t : '');   // file:// 加 query 会找不到文件
-    try {
-      await new Promise((res, rej) => { im.onload = res; im.onerror = rej; });
-      // 只等 onload 不够：大图可能还没解码完，逐帧导出时 drawImage 会静默跳过
-      if (im.decode) await im.decode().catch(() => {});
-      return im;
-    } catch (e) {
-      await new Promise(r => setTimeout(r, 120));
+    // **每个请求都带超时**：中间层把连接挂住时（响应头到了、body 不结束），
+    // 既不来 onload 也不来 onerror，只 await 就永远不返回 → boot 卡死 →
+    // 整页只剩一层底色，用户看到的就是「黑屏」。宁可判失败重试，不能干等。
+    const hit = await new Promise(res => {
+      let done = false;
+      const fin = v => { if (!done) { done = true; res(v); } };
+      // 先绑事件再赋 src：命中缓存的图会同步触发 onload，反过来写会漏掉
+      im.onload = () => fin(true);
+      im.onerror = () => fin(false);
+      setTimeout(() => fin(false), ms);
+      // `?r=` 也是**破缓存**的关键：坏图常常是缓存里那份，同一个 URL 再要一次
+      // 还是它，只有换 query 才会真的回源。
+      im.src = toURL(src) + (ONLINE && t ? '?r=' + t : '');   // file:// 加 query 会找不到文件
+    });
+    if (hit) {
+      if (await decodeOk(im)) return im;
+      last = im;                 // 记着：万一后面几轮都坏，拿它兜底
     }
+    await new Promise(r => setTimeout(r, 120));
   }
-  return null;
+  return last;
 }
 
 function rr(x, y, w, h, r) {
@@ -1125,7 +1487,7 @@ function bakeBase() {
   // 9 参 drawImage：源是全图，目标按 view 变换；Python 侧的轨迹点已用
   // 同一组 (k,dx,dy) 变换过，两者必须严格同源，否则路网和轨迹会错开。
   g.filter = 'brightness(.60) saturate(.72) contrast(1.04)';
-  const nw = im.naturalWidth || W, nh = im.naturalHeight || H;
+  const nw = iwOf(im) || W, nh = ihOf(im) || H;
   g.drawImage(im, 0, 0, nw, nh, V.dx, V.dy, W * V.k, H * V.k);
   g.filter = 'none';
   g.fillStyle = 'rgba(9,13,19,.30)';
@@ -1266,7 +1628,7 @@ function drawTrack(rt, hd) {
       ctx.fillStyle = 'rgba(255,255,255,.94)'; ctx.fill();
       ctx.save();
       rr(x, y, w, h, 10); ctx.clip();
-      const iw = im.naturalWidth || w, ih = im.naturalHeight || h;
+      const iw = iwOf(im) || w, ih = ihOf(im) || h;
       const sc0 = Math.max(w / iw, h / ih);
       ctx.drawImage(im, x + (w - iw * sc0) / 2, y + (h - ih * sc0) / 2,
                     iw * sc0, ih * sc0);
@@ -1723,7 +2085,7 @@ function cellOf(s, im, w, h, crop) {
   cv2 = document.createElement('canvas');
   cv2.width = w; cv2.height = h;
   const c2 = cv2.getContext('2d');
-  const nw = im.naturalWidth || s.w, nh = im.naturalHeight || s.h;
+  const nw = iwOf(im) || s.w, nh = ihOf(im) || s.h;
   if (crop) {
     const k = Math.max(w / nw, h / nh), sw = w / k, sh = h / k;
     c2.drawImage(im, (nw - sw) / 2, (nh - sh) / 2, sw, sh, 0, 0, w, h);
@@ -2215,6 +2577,15 @@ window.__motion = {
   frames: N, ready: false,
 };
 
+// 第一帧只画一次：boot 正常走完会调，看门狗兜底也会调。
+let __painted = false;
+function firstPaint() {
+  if (__painted) return;
+  __painted = true;
+  window.__paintedFlag = true;
+  drawFrame(0);
+}
+
 (async function boot() {
   // 先铺一层底色：底图要等加载+解码，这期间画布是透明的，截图/录屏会闪一下黑
   ctx.fillStyle = '#0E131A'; ctx.fillRect(0, 0, W, H);
@@ -2229,6 +2600,22 @@ window.__motion = {
       else clips.push(p.clip);
     }
   }
+
+  // **先把第一帧立起来，不等任何资源**。
+  // 以前是「资源全到齐才画第一帧」：底图一慢（7 秒超时 ×3 轮）页面就是纯黑，
+  // 用户以为活动数据丢了，反复刷新也没用（2026-11-28 报了三次）。
+  // 轨迹和卡片本身就有信息量，底图只是好看——顺序反过来才对。
+  bakeBase();
+  firstPaint();
+
+  // **立刻开播，不等任何资源**。
+  // 2026-11-28（第六次）：用户报「视频卡在第一帧不动」。根因不在播放器——
+  // 底图在夸克这类浏览器里被省流代理拦成破图，`load()` 三轮各 6 秒，
+  // 整个 boot 就卡在下面那个循环上，末尾的 play() 永远轮不到，画面停在
+  // 已经画好的第 0 帧。底图和素材只是「好看」，不该拿它当开播的前提；
+  // 底图后到就后到，`bakeBase()` 补上之后下一帧自然带上。
+  const interactive = !exportMode && QS.get('export') !== '1' && !QS.has('t');
+  if (interactive) { try { play(); } catch (e) {} }
 
   for (let round = 0; round < 3; round++) {
     const todo = need.filter(u => !IMG.has(u));
@@ -2275,12 +2662,15 @@ window.__motion = {
     // 真机上「底图缩放错」时靠这两个数定位：view 是本次的视口变换，
     // baseSize 是 WebView 实际解码出来的底图像素尺寸。
     view: D.view || null,
-    baseSize: bim ? [bim.naturalWidth, bim.naturalHeight] : [0, 0],
+    baseSize: [iwOf(bim), ihOf(bim)],
     names: clips.filter(c => {
       const v = VIDS.get(c.src); return !v || v.readyState < 2;
     }).map(c => c.name).slice(0, 3),
   };
-  drawFrame(0);
+  // 资源到了，把底图补上并重画当前帧。播放中也补一帧：底图后到时
+  // 「轨迹已经在动、地图还没来」是很正常的过渡，补上这一帧就不必等下一帧
+  // （暂停着的时候更是只能靠这里重画）。
+  if (baseBaked) { try { drawFrame(playT); } catch (e) {} }
 
   if (QS.get('export') === '1') {
     // 先把诊断回传：出了问题时原生能说清是底图、照片还是视频，
@@ -2293,8 +2683,19 @@ window.__motion = {
     runExport(); return;
   }
   if (QS.has('t')) { await seekTo(parseFloat(QS.get('t')) || 0); return; }
-  play();
+  // 交互播放上面已经起过了（`interactive`）；走到这里的只剩「资源加载期间
+  // 被用户手动停过」这种情况，那就别抢用户的操作。
+  if (!playing) play();
 })();
+
+// 看门狗：9 秒还没画出第一帧，就强制画一帧。
+// 触发它说明资源卡了（上面的超时已经尽量兜住），但**绝不能因为一张图让整页黑着**——
+// 底图缺了还有轨迹，轨迹缺了还有卡片，总比纯黑没线索好。
+setTimeout(function () {
+  if (__painted) return;
+  try { bakeBase(); } catch (e) { /* 底图没到就算了 */ }
+  try { firstPaint(); } catch (e) { /* 画不出来也不能抛 */ }
+}, 9000);
 
 // 浏览器默认禁止带声音的自动播放：点一下画面即可开原声
 let audioOn = false;

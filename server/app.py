@@ -2062,8 +2062,25 @@ class ApkHandler(BaseHTTPRequestHandler):
         self.close_connection = True
 
 
+class _Server(ThreadingHTTPServer):
+    """监听队列 128，不是 `socketserver` 默认的 5。
+
+    默认值 5 是**单机玩具的默认**：accept 循环和所有工作线程抢同一把 GIL，
+    工作线程一忙，accept 就排不上，队列瞬间填满 → 内核直接丢掉新到的 SYN，
+    客户端看到的是「连接被重置 / SSLEOFError」。2026-11-28 实测：8 并发还
+    正常，16 个同时打开页面就丢 2 条——而这正是「一个群里跑完比赛同时点开」
+    的形状。CPU 和内存都还很闲，卡的只是这 5 个坑位。
+
+    必须是类属性：`TCPServer.__init__` 里 `server_bind()` 就调
+    `socket.listen(request_queue_size)` 了，构造完再赋值已经晚了一步。
+    """
+
+    daemon_threads = True
+    request_queue_size = 128
+
+
 def _start_apk_server() -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("0.0.0.0", APK_PORT), ApkHandler)
+    srv = _Server(("0.0.0.0", APK_PORT), ApkHandler)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
@@ -2113,7 +2130,7 @@ def main() -> int:
         webapp.start_worker()
     except Exception as e:      # noqa: BLE001 - 网页版坏了不能让整个网关起不来
         print(f"  ！网页版模块未启用：{type(e).__name__}: {e}")
-    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    srv = _Server((HOST, PORT), Handler)
     srv.daemon_threads = True
     if TLS_CERT:
         # 关键：**accept 阶段不握手**。

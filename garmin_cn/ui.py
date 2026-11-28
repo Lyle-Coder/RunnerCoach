@@ -300,7 +300,12 @@ form.filters{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
 form.filters label{display:inline-flex;gap:5px;align-items:center;font-size:12px;color:var(--muted)}
 input,select{font-family:inherit;font-size:12px;color:var(--ink);
   background:var(--surface-2);border:1px solid var(--line);border-radius:10px;
-  padding:7px 9px;max-width:100%}
+  padding:7px 9px;max-width:100%;min-height:40px}
+/* 触控目标：表单控件也是要点的东西，32px 高的输入框在手机上要瞄准。
+   checkbox/radio/range 例外——它们的命中区是外面那个 label，撑到 40 只会
+   把整行布局顶歪（`label.row.pick` 才是被量的那个）。 */
+input[type=checkbox],input[type=radio],input[type=range],
+input[type=hidden],input[type=file]{min-height:0}
 input:focus,select:focus{outline:none;border-color:var(--brand);
   box-shadow:0 0 0 3px var(--brand-soft)}
 .pager{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
@@ -2232,6 +2237,12 @@ def _plan_state(row: dict) -> tuple[str, str]:
     if row.get("done"):
         return "已完成", "ok"
     if its and acts:
+        # 「已练」= 这门课开始了但没练够。**类型必须对得上**：课表是 6 km 跑步、
+        # 当天只骑了 4.2 km 通勤，那门课根本没开始，说「已练」会让人以为做了
+        # 一半（线上就是这么标的）。过去的日子算「未完成」，今天/将来算「待完成」。
+        # `partial=None`（记录里没类型）时沿用旧口径，宁可宽不要误判成没练。
+        if row.get("partial") is False:
+            return ("未完成", "bad") if row.get("missed") else ("待完成", "mute")
         return "已练", "warn"
     if its:
         return "待完成", "mute"
@@ -2252,6 +2263,15 @@ def _plan_progress(row: dict) -> str:
     acts = row.get("acts") or []
     pk = sum(_f(x.get("km")) for x in its)
     pm = sum(_f(x.get("minutes")) for x in its)
+    # 「实际」只算**同类型**的活动：课表是跑步时把骑行里程算进来，会显示
+    # 「实际 4.20 km」，看着像完成了一半。别类活动在卡片末尾「另练了」单列。
+    from .sports import family, item_family
+
+    fams = {item_family(x) for x in its}
+    fams.discard("")
+    if fams:
+        acts = [a for a in acts
+                if family(a.get("sport_key") or a.get("type")) in fams]
     # 活动记录有两种口径：日历那套给 km / minutes，本地库给 distance_m /
     # duration_s。只认一种，另一种就永远显示不出「实际」。
     ak = sum(_f(a.get("distance_m")) or _f(a.get("km")) * 1000
@@ -2266,7 +2286,7 @@ def _plan_progress(row: dict) -> str:
     return ""
 
 
-def _today_plan_card(pl: dict) -> str:
+def _today_plan_card(pl: dict, when: str = "今天") -> str:
     """今日课表卡片：**课表**只说计划，实际练了什么单列一行。
 
     这里有一条容易搞错的分界：日历里的 `activity` 是「已经做完的记录」，
@@ -2276,6 +2296,9 @@ def _today_plan_card(pl: dict) -> str:
 
     现在：没排课 → 标题就是「休息」；确实练过 → 底下加一行「今天练过：…」，
     数据仍可读，但不会被误当成课表。
+
+    `when` 是「这一卡说的是哪天」：正常是「今天」，课表快照过期时由调用方传
+    具体日期（「05/30」）——否则整页写着「今天休息」，而今天其实是半年后。
     """
     t = pl.get("today") or {}
     items = t.get("items") or []
@@ -2341,7 +2364,7 @@ def _today_plan_card(pl: dict) -> str:
     done_html = ""
     if acts:
         a = acts[0]
-        done_html = (f'<div class="n">今天练过：{esc(a.get("name") or "训练")}'
+        done_html = (f'<div class="n">{esc(when)}练过：{esc(a.get("name") or "训练")}'
                      f' · {esc(_plan_meta(a))}</div>')
         done_html += "".join(
             f'<div class="n">另：{esc(x.get("name"))} · {esc(_plan_meta(x))}</div>'
@@ -2349,9 +2372,9 @@ def _today_plan_card(pl: dict) -> str:
     elif trained:
         # 本地库有活动但日历没有记录（高驰的活动不进佳明日历）。
         # 这句说的是「练过了」，不是「完成了课表」。
-        done_html = '<div class="n">今天的活动已同步，可在历史页查看。</div>'
+        done_html = f'<div class="n">{esc(when)}的活动已同步，可在历史页查看。</div>'
 
-    return (f'<div class="plan-hero"><div class="ph"><div class="t">今天休息</div>'
+    return (f'<div class="plan-hero"><div class="ph"><div class="t">{esc(when)}休息</div>'
             f'{_st_html}</div><div class="d">{tip}</div>{_prog_html}{done_html}'
             f'{local_tag}</div>')
 
@@ -2482,6 +2505,8 @@ def plan_page(qs: dict | None = None, web: bool = False) -> str:
                  + f'</span>{wb}{tag}</div>')
 
     src_label = "佳明日历" if r.get("source") == "calendar" else (r.get("name") or "教练计划")
+    # 下面这几个数都是**快照那一周**的（完成/休息/计划外），过期时不能叫「本周」
+    _wl = "那周" if m.get("stale") else "本周"
     info = ('<div class="card">'
             f'<div class="kvline"><span>来源</span><b>{esc(src_label)}</b></div>'
             + (f'<div class="kvline"><span>覆盖</span><b>{esc(r.get("start") or "—")}'
@@ -2491,9 +2516,9 @@ def plan_page(qs: dict | None = None, web: bool = False) -> str:
                if r.get("note") else "")
             + (f'<div class="kvline"><span>当前阶段</span><b>{esc(ph.get("label"))}</b></div>'
                if ph.get("label") else "")
-            + f'<div class="kvline"><span>本周完成</span>'
+            + f'<div class="kvline"><span>{_wl}完成</span>'
               f'<b>{r.get("week_done") or 0} / {r.get("week_planned") or 0} 次</b></div>'
-            + f'<div class="kvline"><span>本周休息</span>'
+            + f'<div class="kvline"><span>{_wl}休息</span>'
               f'<b>{r.get("rest_days_in_week") or 0} 天</b></div>'
             + (f'<div class="kvline"><span>计划外训练</span>'
                f'<b>{r["week_extra"]} 天</b></div>' if r.get("week_extra") else "")
@@ -2523,20 +2548,37 @@ def plan_page(qs: dict | None = None, web: bool = False) -> str:
     # App 里刷新走 data-act="planRefresh"；网页版没有原生桥，改成表单提交到
     # /app/plan/refresh（服务端跑 A.plan(True) 再跳回来）。
     stale_note = ""
+    _when = "今天"
+    _today_hd, _week_hd = "今日", "本周"
     if m.get("stale"):
         _a = str(m.get("anchor") or "")[5:].replace("-", "/")
         _t = str(m.get("today_iso") or "")[5:].replace("-", "/")
+        _when = _a or "当天"
+        # 标题必须跟着说清「这是哪一天 / 哪一周」。以前只在上面的横幅里说一次，
+        # 下面照样写「今日」「本周」——用户看到「今天休息」会当成今天，而
+        # 那份课表可能停在半年前（实测停在 05/30，当天已是 11/27）。
+        _today_hd = f"{_a} 那天" if _a else "那一天"
+        try:
+            _ad = dt.date.fromisoformat(str(m.get("anchor"))[:10])
+            _mon = _ad - dt.timedelta(days=_ad.weekday())
+            _sun = _mon + dt.timedelta(days=6)
+            _week_hd = (f"{_mon.month}/{_mon.day} – {_sun.month}/{_sun.day} 那周")
+        except (ValueError, TypeError):
+            _week_hd = "那一周"
         _btn = ('<form method="post" action="/app/plan/refresh" style="display:inline">'
                 '<button class="btn primary" type="submit">刷新计划</button></form>'
                 if web else
                 '<div class="btn primary" data-act="planRefresh">刷新计划</div>')
-        stale_note = ('<div class="webbanner warn">课表快照是 '
-                      f'<b>{_a}</b> 那天的，不是本周（今天是 {_t}）。'
-                      '计划从佳明日历读，要在有登录态的机器上刷新一次。</div>'
+        # 文案要能照着做：以前写「要在有登录态的机器上刷新一次」，可网页端自己
+        # 就有这个按钮，说了等于没说。
+        stale_note = ('<div class="webbanner warn">课表停在 '
+                      f'<b>{_a}</b>，今天已经是 <b>{_t}</b>。'
+                      '点下面的「刷新计划」重新读一次佳明日历；'
+                      '如果提示未登录，先在「我的」里连上佳明。</div>'
                       '<div class="pager">' + _btn + '</div>')
     body = (stale_note +
-            sec("今日", _today_plan_card(r)) + steps_section + import_link +
-            sec("本周", f'<div class="wk">{rows}</div>', more=("编辑课表", "/plan/edit")) +
+            sec(_today_hd, _today_plan_card(r, _when)) + steps_section + import_link +
+            sec(_week_hd, f'<div class="wk">{rows}</div>', more=("编辑课表", "/plan/edit")) +
             next_sec +
             sec("计划信息", info) +
             '<div class="pager"><a class="btn primary" href="/plan/edit">编辑本周课表</a>'

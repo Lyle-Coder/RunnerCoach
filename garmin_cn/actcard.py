@@ -470,8 +470,31 @@ def _track_on_map(track: list, w: int, h: int, bm: dict, theme: dict | None = No
     th = theme or theme_for(None)
     _xy, g = B.frame(track, bm["meta"], w, h)
     pts = g["pts"]
-    tf = g["transform"]
     iw, ih = g["w"], g["h"]
+    # 底图**不再是 SVG `<image>`，改成 CSS 背景层**。
+    # 原因：一批手机浏览器内核根本不加载 SVG 里的 `<image>`——不发请求、
+    # 不报错，服务端日志里干干净净（2026-11-27 网页足迹页踩过，现在活动图
+    # 又踩了一次）。CSS 背景图走普通的图片加载路径，这些内核都认。
+    # 定位公式就是原来那条 p' = p*s + t：背景尺寸 = 图片尺寸 × s，
+    # 背景位置 = (tx, ty)（CSS 的 background-position 从左上角起算，负值即偏出）。
+    # 底图文件名是「活动 + bounds」的 hash：图重生成后名字不变，而浏览器
+    # 缓存里可能正躺着一张坏图（当时生成失败 / 传输截断），同一个 URL 再也
+    # 不回源——表现就是「底图永远空白」（2026-11-28 用户报的正是这个）。
+    # 把版本号缀在 URL 上：图一变 URL 就变，一定重新下载。
+    # 版本号由上层给（`appapi` 取文件 mtime 塞进 `bm["ver"]`）；拿不到就退回
+    # 直接 stat 路径（App 内联图片那条路传的是真实路径）。
+    _ver = bm.get("ver")
+    if _ver is None:
+        try:
+            _ver = int(Path(str(bm.get("png") or "")).stat().st_mtime)
+        except (OSError, ValueError):
+            _ver = 0
+    _bh = (href if href else str(bm["png"]))
+    if _ver:
+        _bh += ("&" if "?" in _bh else "?") + f"v={int(_ver)}"
+    _ih = esc(_bh)
+    gs, gtx, gty = g["s"], g["tx"], g["ty"]
+    bw, bh = iw * gs, ih * gs
     d = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
 
     # 有带起终点的标注时不再画默认的绿点/红方块：同一个位置两套标记会打架
@@ -479,7 +502,15 @@ def _track_on_map(track: list, w: int, h: int, bm: dict, theme: dict | None = No
     marks = _poi_pins(pins, _xy, w, h) if has_se else _pins(pts)
     poi = "" if (has_se or not pins) else _poi_pins(pins, _xy, w, h)
     return f"""
-<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" xmlns="http://www.w3.org/2000/svg">
+<div style="position:relative;display:inline-block;width:{w}px;height:{h}px;
+     border-radius:10px;overflow:hidden;background:#0E131A;vertical-align:top">
+<div aria-hidden="true" style="position:absolute;inset:0;background-color:#0E131A;
+     background-image:url('{_ih}');background-repeat:no-repeat;
+     background-size:{bw:.1f}px {bh:.1f}px;
+     background-position:{gtx:.1f}px {gty:.1f}px;
+     filter:brightness({MAP_BRIGHT}) contrast({MAP_CONTRAST}) saturate({MAP_SAT})"></div>
+<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" style="position:relative;display:block"
+     xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
   <defs>
     <clipPath id="trkclip"><rect x="0" y="0" width="{w}" height="{h}" rx="10"/></clipPath>
     <linearGradient id="mapVeil" x1="0" y1="0" x2="0" y2="1">
@@ -496,10 +527,6 @@ def _track_on_map(track: list, w: int, h: int, bm: dict, theme: dict | None = No
     {_map_filter()}
   </defs>
   <g clip-path="url(#trkclip)">
-    <g transform="{tf}">
-      <image href="{esc(href if href else bm['png'])}" x="0" y="0" width="{iw}" height="{ih}"
-             preserveAspectRatio="none" filter="url(#mapdim)"/>
-    </g>
     <rect x="0" y="0" width="{w}" height="{h}" fill="url(#mapVeil)"/>
     <path d="{d}" fill="none" stroke="url(#mtrk)" stroke-width="9" stroke-linecap="round"
           stroke-linejoin="round" opacity="0.45" filter="url(#mglow)"/>
@@ -510,7 +537,7 @@ def _track_on_map(track: list, w: int, h: int, bm: dict, theme: dict | None = No
   </g>
   <rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="10"
         fill="none" stroke="#2A3542" stroke-width="1"/>
-</svg>"""
+</svg></div>"""
 
 
 def track_svg(track: list, w: int, h: int, photo: str | None = None,
@@ -539,11 +566,14 @@ def track_svg(track: list, w: int, h: int, photo: str | None = None,
     d = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
     bg = ""
     if photo:
-        bg = (f'<image href="{esc(photo)}" x="0" y="0" width="{w}" height="{h}" '
+        _ph = esc(photo)
+        bg = (f'<image href="{_ph}" xlink:href="{_ph}" x="0" y="0" '
+              f'width="{w}" height="{h}" '
               f'preserveAspectRatio="xMidYMid slice" opacity="0.55"/>'
               f'<rect x="0" y="0" width="{w}" height="{h}" fill="url(#photoVeil)"/>')
     return f"""
-<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" xmlns="http://www.w3.org/2000/svg">
+<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}"
+     xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
   <defs>
     <linearGradient id="trk" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="{th['acc']}"/><stop offset="100%" stop-color="{th['acc2']}"/>

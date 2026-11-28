@@ -25,7 +25,7 @@
     python tools/gate.py --all          # 全量（发版前 / 改公共模块后）
     python tools/gate.py --paths a.py   # 指定文件（给 pre-commit / 手工用）
     python tools/gate.py --net          # selftest 允许联网（默认离线）
-    python tools/gate.py --ui           # 额外跑 headless 版式体检（慢，约 40s）
+    python tools/gate.py --ui           # 额外跑版式体检（两端三档，约 2 分钟）
     python tools/gate.py --list         # 只打印映射表
 
 退出码：0 全过；1 有检查挂了；2 没有改动（什么也没跑）。
@@ -85,6 +85,11 @@ _check("page_parity", _py("tools/page_parity.py", "--check"),
             "garmin_cn/privacytext.py",
             "server/web_render.py", "server/webapp.py"),
        "App 与网页版的**差异**不许变（只改一边会红）")
+_check("route_matrix", _py("tools/route_matrix.py", "--check"),
+       _any("garmin_cn/serve.py", "server/webapp.py", "server/web.py",
+            "server/webgroup.py", "server/api/", "garmin_cn/eventact.py",
+            "tools/route_matrix.py"),
+       "两端路由差集必须登记（新增路由不登记会红）")
 _check("text_audit", _py("tools/text_audit.py"),
        _any("garmin_cn/", "docs/"),
        "文案规范，基线 54 处")
@@ -101,6 +106,9 @@ _check("test_web", _py("server/test_web.py"),
 _check("test_manage", _py("server/test_manage.py"),
        _any("server/manage.py", "server/webapp.py", "server/app.py"),
        "后台管理页与权限")
+_check("test_mediaclean", _py("server/test_mediaclean.py"),
+       _any("server/mediaclean.py", "server/tick.py", "server/api_worker.py"),
+       "网页素材保留期（8 小时）：只删该删的，App 导入的不能动")
 _check("test_eventact", _py("tools/test_eventact.py"),
        _any("garmin_cn/eventact.py", "garmin_cn/eventui.py", "garmin_cn/event.py",
             "garmin_cn/ingest.py", "garmin_cn/serve.py"),
@@ -114,13 +122,16 @@ _check("test_groups", _py("server/test_groups.py"),
 _check("test_native", _py("tools/test_native.py"),
        _any("garmin_cn/native.py", "garmin_cn/appapi.py"),
        "App 本机接口契约（218 项）")
+_check("test_plan_renew", _py("tools/test_plan_renew.py"),
+       _any("garmin_cn/appapi.py", "garmin_cn/auth.py", "garmin_cn/plan.py"),
+       "票死了先免密码续签再重试（刷新计划/活动明细），续不上才提示登录")
 _check("test_bgsync", _py("tools/test_bgsync.py"),
        _any("garmin_cn/bg.py", "garmin_cn/sync.py", "garmin_cn/notify.py",
             "android/"),
        "后台补传 6h 周期与通知去重")
 # 慢且依赖浏览器：只在明确要求时跑
-_check("audit_ui", _py("tools/audit_ui.py", "--width", "360", "390", "430"),
-       _never, "版式体检（字号/触控/溢出），--ui 才跑")
+_check("audit_ui", _py("tools/audit_ui.py", "--both"),
+       _never, "版式体检（字号/触控/溢出），两端三档，--ui 才跑")
 
 
 def changed_files() -> list[str]:

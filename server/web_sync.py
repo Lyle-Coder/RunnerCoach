@@ -9,11 +9,30 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import sqlite3
 import sys
 import time
+from pathlib import Path
+
+
+def _plan_stale() -> bool:
+    """`plan.json` 停的那天是不是今天。没有 / 读不出来都算过期。
+
+    只看这一个字段就够：`today.date` 是拉取当时写在快照里的「今天」，它不是
+    今天就说明这份课表是旧的。
+    """
+    home = os.environ.get("GARMIN_HOME") or ""
+    if not home:
+        return False
+    try:
+        d = json.loads((Path(home) / "data" / "plan.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    got = str((d.get("today") or {}).get("date") or "")[:10]
+    return got != dt.date.today().isoformat()
 
 
 def main() -> int:
@@ -83,6 +102,25 @@ def main() -> int:
             "reason": str(r.get("reason") or ""),
             "fetched": int(r.get("fetched") or 0),
         })
+
+    # 计划快照要和活动一起刷。
+    #
+    # App 的 `SyncService.run()` 每次同步都会 `sync_plan()`，但**官方 API 那条
+    # 通道没有日历代办**（`garmin_api.supports_plan = False`，Training/Calendar
+    # 只给企业版），于是配了 API key 的用户（网页版很常见）活动天天更新、
+    # `plan.json` 却停在**上一次手动点「刷新计划」**的那天。用户看到的就是
+    # 「同步过了，计划还停在半年前」——这一条以前只在 App 侧有兜底，网页端没有。
+    #
+    # 补救用会话通道（`A.plan(True)` 走 `_client()`，和手动刷新同一条路），
+    # 并且**只在快照过期时做**：拉一次要 7 个日历请求，每次同步都做既慢又容易
+    # 被限频。拉完 `today.date` 就是今天，当天不会再来一次。
+    if out["ok"] and action != "backfill" and source != "coros" and _plan_stale():
+        try:
+            _p2 = A.plan(True)
+            out["plan"] = ("ok" if _p2.get("ok") and not _p2.get("note")
+                           else str(_p2.get("note") or _p2.get("error") or "")[:80])
+        except Exception as e:      # noqa: BLE001 - 计划是附带品，不能拖垮同步
+            out["plan"] = f"skip: {type(e).__name__}"
 
     # 顺手把最近几条活动的明细抓下来。为什么在这里做：活动图要用
     # `activity_detail`（轨迹 + 分段），而它只在打开图纸时才按需抓。登录态

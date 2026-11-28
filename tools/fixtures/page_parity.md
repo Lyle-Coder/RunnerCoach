@@ -7,7 +7,7 @@
 | 页面 | App 节点 | 网页节点 | 差异行 |
 |---|---|---|---|
 | home | 186 | 186 | 0 |
-| plan | 105 | 106 | 15 |
+| plan | 105 | 106 | 27 |
 | history | 81 | 81 | 0 |
 | me | 150 | 104 | 92 |
 | privacy | 57 | 55 | 34 |
@@ -25,6 +25,18 @@
 +span.wb
 +em
 +span.bad.pill
++div.wrow
++span.wd
++i
++span.wb
++em
++span.bad.pill
+-div.wrow
+-span.wd
+-i
+-span.wb
+-em
+-span.pill.run
 -div.wrow
 -span.wd
 -i
