@@ -112,6 +112,37 @@ def item_family(item) -> str:
     return family(item.get("sport_key") or item.get("type") or item.get("sport"))
 
 
+def trained_family(items: list, activities: list) -> bool | None:
+    """当天的记录里有没有**和课表同类型**的那一条。
+
+    返回：
+      - `True`  有同类型的记录（这门课开始了，只是没练够）；
+      - `False` 记录的类型都认识、但没有一条对得上（练的是别的项目）；
+      - `None`  判断不了——记录里根本没有类型信息。
+
+    为什么需要它：`completion()` 判的是「这门课做完没有」（类型 + 90% 的量），
+    只有 True/False。界面还需要第三种状态——**练了，但练的是别的项目**。
+    线上实例：课表 6 km 跑步，当天只骑了 4.2 km 通勤，界面标「已练」，
+    用户以为这门课算做了一半。
+
+    `None` 这一档是必须的：佳明日历里的 activity 项只有名字（`sport_key`
+    是 null），拿它去比类型会把「真的跑了」也判成「没练」。所以调用方要传
+    **本地库的活动行**（有 type），日历项只在没有本地记录时兜底。
+    """
+    keys = {item_family(x) for x in (items or []) if not x.get("rest")}
+    keys.discard("")
+    if not keys:
+        return None
+    unknown = False
+    for a in activities or []:
+        if not a.get("sport_key") and not a.get("type") and not a.get("sport"):
+            unknown = True
+            continue
+        if item_family(a) in keys:
+            return True
+    return None if unknown else False
+
+
 def completion(items: list, activities: list) -> bool:
     """Every scheduled sport must have matching evidence; time cannot replace distance.
 

@@ -37,6 +37,26 @@ def main() -> int:
     elif kind == "plan":
         # web=True：快照过期时把「刷新计划」渲染成表单（网页没有原生桥）
         html = ui.plan_page(qs, web=True)
+    elif kind == "account":
+        # 账号：和 App 同一份（groupui.account_page）。web=True 时不渲染发码
+        # 表单——网页有统一登录页 `/app/login`，这里再摆一套就是两个入口；
+        # 账号现状由 acct_state 传（App 读本机 account.json，网页读 users 表）。
+        from garmin_cn import groupui
+
+        html = groupui.account_page("", web=True,
+                                    acct=qs.get("acct_state") or {},
+                                    from_=str((qs.get("from") or [""])[0]))
+    elif kind == "training":
+        # 导入训练到高驰：和 App 同一份（trainingui.render），web=True 只把
+        # 「授权」换成「生成链接 + 粘贴回调」——高驰回调钉在 127.0.0.1:53682，
+        # 服务器上点开等于永远收不到 code。
+        from garmin_cn import trainingui
+
+        html = trainingui.render(qs, web=True)
+    elif kind == "privacy":
+        # 隐私说明：和 App 同一份渲染（`ui.privacy_page`），正文换网页那一组
+        # ——App 的承诺是「不收集、无账号体系」，网页版有账号也有服务器。
+        html = ui.privacy_page(web=True)
     elif kind == "posture":
         # 力量（体态评估）：和 App 同一份（postureui.render）。
         from garmin_cn import postureui
@@ -46,7 +66,7 @@ def main() -> int:
         # 「我的」页：和 App 同一份 `ui.me_page(web=True)`。网页做不了的那些
         # 本机动作（导出长图、导入文件、日历、账号卡片）不出现，能落地的改成
         # /app 的 href；网页独有的（立即同步、跑完提醒、退出）也在这一份里。
-        html = ui.me_page(web=True, web_state=qs.get("web_state") or {})
+        html = ui.me_page(web=True)
     elif kind == "ai-page":
         # 教练页：**和 App 同一份**（`aiui.render`），页面自己用 fetch 打
         # `/api/v1/ai*` 与 `/ai/<action>`；那两套路径在网页版都由
@@ -63,9 +83,17 @@ def main() -> int:
         html = (ui.plan_draft_page("", msg) if kind == "plan-draft"
                 else ui.plan_edit_page("", msg))
     elif kind == "event":
+        # web=True：附件上传/改名、GPX、规程截图 OCR 都不渲染（走 raw 通道，
+        # 网页端还没有），改成一句「请在手机上添加」。
         from garmin_cn import eventui
 
-        html = eventui.render_page(qs)
+        html = eventui.render_page(qs, web=True)
+    elif kind == "event-doc":
+        # 附件预览：图片直接显示、文本原样排版、PDF 给「在新窗口打开」。
+        # `web=True` 只换附件地址与那个按钮（网页没有 `openUrl:` 原生桥）。
+        from garmin_cn import eventui
+
+        html = eventui.render_doc_page(qs, web=True)
     elif kind == "sports":
         # 运动设置：心率区间 / FTP。表单提交到 /app/sports，由 webapp 转成
         # sports.save_settings()，不经过 App 的 /__sports（那条只认本机）。
@@ -76,6 +104,43 @@ def main() -> int:
         from garmin_cn import garminapiui
 
         html = garminapiui.render(qs, web=True)
+    elif kind == "replay":
+        # 轨迹回放：和 App **同一份播放器**（`motion.build_html`），差别只在
+        # 编码器放哪——App 交给原生 MediaCodec（页面逐帧 POST 到 `/__frame`），
+        # 网页版交给浏览器自带的 WebCodecs（见 `motion.web_player` 的内联脚本）。
+        # 服务端只生成这一页 HTML，**一帧都不渲染、一秒视频都不编码**。
+        from pathlib import Path
+
+        from garmin_cn import appapi, motion
+
+        # 先清一遍过期素材（网页上传的只留 8 小时，见 `mediaclean.py`）。
+        # 素材库列表也清，但「传完直接开回放、根本不进列表」的人不会经过那里，
+        # 不清就会出现「列表里已经没了、回放里还在」。失败不影响渲染。
+        try:
+            import mediaclean as MC
+
+            MC.purge(appapi.HOME)
+        except Exception:        # noqa: BLE001
+            pass
+
+        aid = str((qs.get("aid") or [""])[0] or "").strip()
+        if not aid:
+            raise SystemExit("replay: 缺少 aid")
+        try:
+            fps = int((qs.get("fps") or ["30"])[0] or 30)
+            dur = int((qs.get("dur") or ["30"])[0] or 30)
+        except (TypeError, ValueError):
+            fps, dur = 30, 30
+        res = appapi.motion_html(aid, fps=fps, duration=dur)
+        if not res.get("ok"):
+            raise SystemExit("replay: " + str(res.get("error") or "未知错误"))
+        html = Path(str(res["html"])).read_text(encoding="utf-8")
+        html = motion.web_player(
+            html,
+            back=str((qs.get("back") or ["/app"])[0] or "/app"),
+            # 「＋ 素材」的落点：加完照片/视频回到这一页（页面服务端渲染，
+            # 回来时自然带上新素材，不用前端自己重排时间轴）。
+            clips=str((qs.get("clips") or [""])[0] or ""))
     elif kind == "act":
         # 单次活动图：act_card_html 会把成品写进 output/，这里把内容读出来。
         # 网页版没有原生桥，`data-aid` 的点击由 webapp 注入的 JS 接住，

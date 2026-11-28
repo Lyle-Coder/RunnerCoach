@@ -391,7 +391,8 @@ class _Handler(SimpleHTTPRequestHandler):
             if len(seg) == 2 and seg[0].isdigit() and seg[1] == "bingo":
                 return self._html(groupui.bingo_page(tok, int(seg[0]), msg))
             if len(seg) == 2 and seg[0].isdigit() and seg[1] == "map":
-                return self._html(groupui.map_page(tok, int(seg[0]), msg))
+                return self._html(groupui.map_page(
+                    tok, int(seg[0]), msg, (q.get("w") or [None])[0]))
             if len(seg) == 2 and seg[0].isdigit() and seg[1] == "shirts":
                 return self._html(groupui.shirts_page(tok, int(seg[0]), msg))
             if len(seg) == 2 and seg[0].isdigit() and seg[1] == "settings":
@@ -697,137 +698,32 @@ class _Handler(SimpleHTTPRequestHandler):
             pass
 
     def _event_race(self, u) -> None:
-        """赛中打点：开始 / 到达 / 撤销 / 重置。
-
-        比赛当天最怕点错，所以「撤销」必须顺手；重置要二次确认（前端用 JS 拦一道）。
-        """
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 2048:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-
-        def one(k: str) -> str | None:
-            v = (qs.get(k) or [""])[0].strip()
-            return v or None
-
-        from . import event as E
-        err, okmsg = "", ""
-        act = one("act") or ""
-        try:
-            slug0 = one("slug")
-            st = E.set_race(slug0, act, idx=one("idx"))
-            if act == "pass":
-                t = (st.get("passed") or {}).get(str(int(one("idx") or 0)))
-                okmsg = ("已记录 %s 到达" % (t[11:16] if t else "")) if t else "已记录"
-            elif act == "unpass":
-                okmsg = "已撤销该点"
-            elif act == "start":
-                okmsg = "已开始，每到一个 CP 把那一行向左滑"
-            elif act == "reset":
-                okmsg = "赛况已清空"
-            elif act == "finish":
-                okmsg = "已记录完赛"
-        except ValueError as e:
-            err = str(e)
-        except Exception as e:
-            err = "保存失败：%s" % e
-        self._back(one("slug"), err=err, ok=okmsg, anchor="race")
+        """赛中打点：开始 / 到达 / 撤销 / 重置（业务在 eventact）。"""
+        return self._event_do("race", cap=4096)
 
     def _event_edit(self, u) -> None:
-        """赛事页的编辑表单：目标 / CP 表 / 补给参数。
-
-        统一走「表单 POST + 303 回 /event」，校验失败也用 303 带 err 参数回去——
-        手机上弹 JSON 报错等于没提示，回到页面上用一条黄色横条说清楚更好。
-        """
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 8192:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-
-        def one(k: str) -> str | None:
-            v = (qs.get(k) or [""])[0].strip()
-            return v or None
-
-        from . import event as E
-        slug = one("slug")
-        err = ""
-        try:
-            if u.path == "/__event/target":
-                # 表单已改成时/分/秒三个框；goal_h 留给旧页面与 CLI
-                _gh = one("goal_h")
-                if not _gh and (one("goal_hh") or one("goal_mm") or one("goal_ss")):
-                    try:
-                        _gh = str(float(one("goal_hh") or 0)
-                                  + float(one("goal_mm") or 0) / 60
-                                  + float(one("goal_ss") or 0) / 3600)
-                    except ValueError:
-                        raise ValueError("目标完赛要填数字") from None
-                E.set_target(slug, goal_h=_gh, status=one("status"),
-                             start_time=one("start_time"))
-            elif u.path == "/__event/fuel":
-                E.set_fuel(slug, carb_g_h=one("carb_g_h"), fluid_ml_h=one("fluid_ml_h"),
-                           sodium_mg_h=one("sodium_mg_h"), carry_ratio=one("carry_ratio"),
-                           carry_ml=one("carry_ml"), stop_min=one("stop_min"),
-                           dropbag_stop_min=one("dropbag_stop_min"))
-            else:
-                changes = {}
-                for key, val in qs.items():
-                    m = re.fullmatch(r"km_(\d+)", key)
-                    if m:
-                        changes.setdefault(m.group(1), {})["km"] = val[0]
-                    m = re.fullmatch(r"cut_(\d+)", key)
-                    if m:
-                        changes.setdefault(m.group(1), {})["cutoff"] = val[0]
-                E.set_cps(slug, changes)
-        except ValueError as e:
-            err = str(e)
-        except Exception as e:                       # 写盘失败也回到页面说清楚
-            err = "保存失败：%s" % e
-
-        # 保存成功要把人放回原来那一块（不然从页面底部提交，回到顶部像是没保存），
-        # 并且给一条绿条确认。错误仍然回同一块，红条就出现在出错的地方。
-        anchor = {"/__event/fuel": "fuel", "/__event/target": "adjust",
-                  "/__event/course": "adjust"}.get(u.path, "")
-        okmsg = ("已保存补给设置，并更新各段的建议用量" if u.path == "/__event/fuel"
-                 else "已保存检查点表，并更新预计到达时间和关门时间对比" if u.path == "/__event/course"
-                 else "已保存目标，并更新预计到达时间和补给安排")
-        self._back(slug, err=err, ok=okmsg, anchor=anchor)
+        """目标 / CP 表 / 补给参数：同一个入口，按路径分动作。"""
+        kind = {"/__event/fuel": "fuel", "/__event/target": "target"}.get(
+            u.path, "course")
+        return self._event_do(kind)
 
     def _event_file(self, path: str) -> None:
         """赛事目录里的附件（规程 PDF、海报、参赛号截图）。
 
-        单独一条路由而不是放开 `/data/`：`data/` 下有 session.json 与数据库，
-        白名单只放 `events/<slug>/` 这一层，扩展名再卡一遍。
+        单独一条路由而不是放开 `/data/`：`data/` 下有 session.json 与数据库。
+        **路径校验只有一份**（`eventact.attachment_path`），网页版调同一个，
+        否则两边白名单迟早在扩展名上漂。
         """
         from urllib.parse import unquote
-        from . import event as E
+        from . import appapi as _A
+        from . import eventact
 
         rel = unquote(path[len("/event-file/"):])
         if "/" not in rel:
             return self._json({"ok": False, "error": "路径不合法"}, 404)
         slug, fn = rel.split("/", 1)
-        if not re.fullmatch(r"[A-Za-z0-9._-]{1,60}", slug):
-            return self._json({"ok": False, "error": "路径不合法"}, 404)
-        if not re.fullmatch(r"[^/\\<>:*?\"|]{1,120}\.(pdf|png|jpe?g|txt|md|csv|gpx|ics|xlsx|docx)",
-                            fn, re.I):
-            return self._json({"ok": False, "error": "不允许读取"}, 404)
-        base = E._dir(slug).resolve()
-        try:
-            p = (base / fn).resolve()
-            p.relative_to(base)
-        except (ValueError, OSError):
-            return self._json({"ok": False, "error": "不存在"}, 404)
-        if not p.is_file():
+        p = eventact.attachment_path(_A.HOME, slug, fn)
+        if p is None:
             return self._json({"ok": False, "error": "不存在"}, 404)
         ext = p.suffix.lower()
         ctype = {".pdf": "application/pdf", ".png": "image/png",
@@ -844,13 +740,12 @@ class _Handler(SimpleHTTPRequestHandler):
     def _event_attach(self, u) -> None:
         """把手机里选中的文件（规程 PDF、参赛号截图）存进赛事目录。
 
-        文件名只保留 basename 并按白名单卡扩展名：这个目录会通过
-        `/event-file/` 对外提供下载，放进来什么就得保证能被安全地读走。
+        业务在 `eventact.act("attach", ..., blob)`（网页版调同一个）：
+        文件名清洗只有 `event.save_attachment` 一份，这里不重复造。
         """
         if not self._is_loopback():
             return self._json({"ok": False, "error": "只允许本机上传"}, 403)
         from urllib.parse import unquote
-        from . import event as E
 
         qs = parse_qs(u.query)
         name = unquote((qs.get("name") or [""])[0]).strip()
@@ -862,23 +757,10 @@ class _Handler(SimpleHTTPRequestHandler):
         # 请求体先读掉再校验：提前 return 而不读 body，会让 keep-alive 连接里
         # 残留一段未消费的数据，客户端读响应时会拿到 IncompleteRead（实测踩过）
         data = self.rfile.read(n) if 0 < n <= 20 * 1024 * 1024 else b""
-        if not name or not data:
-            return self._json({"ok": False, "error": "文件为空或超过 20 MB"}, 400)
-        if not slug:
-            # 不能回落到「下一场」：用户在看 105K 时「下一场」可能是 43K，
-            # 静默写错档案比报错难查得多
-            return self._json({"ok": False, "error": "缺少赛事参数"}, 400)
+        from . import eventact
 
-        ev = E.load_event(slug)
-        try:
-            # 文件名清洗只有一份：`event.save_attachment`。这里不再自己写一遍
-            # （两份清洗逻辑，迟早有一份忘了挡 `..`）
-            got = E.save_attachment(ev["slug"], name, data)
-        except ValueError as e:
-            return self._json({"ok": False, "error": str(e)}, 400)
-        return self._back(ev["slug"], anchor="docs",
-                          ok="已添加附件 %s（%s）"
-                             % (got["name"], got["size_text"]))
+        return self._event_reply(
+            eventact.act("attach", {"slug": slug, "name": name}, blob=data))
 
     def _posture_assess(self, u) -> None:
         """一张照片 + 一个动作 → 判读 + 方案。返回 JSON，由页面自己插进 DOM。
@@ -969,45 +851,8 @@ class _Handler(SimpleHTTPRequestHandler):
         return self._json({"ok": True, "html": postureui.summary_html(clean)})
 
     def _event_doc(self, u) -> None:
-        """资料条目：加一条 / 删一条。"""
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 16 * 1024:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-
-        def one(k: str) -> str | None:
-            v = (qs.get(k) or [""])[0].strip()
-            return v or None
-
-        from . import event as E
-
-        slug = one("slug")
-        err, okmsg = "", ""
-        try:
-            if (one("act") or "add") == "edit":
-                idx = int(one("idx") or -1)
-                E.update_doc(slug, idx, title=one("title") or "",
-                             body=one("body") or "", url=one("url") or "")
-                okmsg = "已保存"
-            elif (one("act") or "add") == "del":
-                idx = int(one("idx") or -1)
-                if not E.del_doc(slug, idx):
-                    raise ValueError("这条资料已经不存在了")
-                okmsg = "已删除"
-            else:
-                kind = one("kind") or "misc"
-                E.add_doc(slug, kind, one("title") or "", one("body"), one("url"))
-                okmsg = "已加进资料"
-        except ValueError as e:
-            err = str(e)
-        except Exception as e:
-            err = "保存失败：%s" % e
-        self._back(slug, err=err, ok=okmsg, anchor="docs")
+        """资料条目：加一条 / 改一条 / 删一条（业务在 eventact）。"""
+        return self._event_do("doc", cap=16 * 1024)
 
     def _event_file_op(self, u) -> None:
         """附件的写操作（改名 / 删除）。
@@ -1017,134 +862,55 @@ class _Handler(SimpleHTTPRequestHandler):
         """
         if not self._is_loopback():
             return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 8 * 1024:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+        form = self._event_form(8 * 1024)
+        if form is None:
+            return None
+        from . import eventact
 
-        def one(k: str) -> str:
-            return ((qs.get(k) or [""])[0] or "").strip()
-
-        from . import event as E
-
-        slug = one("slug")
-        act = one("act")
-        err, okmsg = "", ""
-        try:
-            if act == "rename":
-                E.rename_file(slug, one("name"), one("new_name"))
-                okmsg = "已改名"
-            elif act == "del":
-                E.remove_file(slug, one("name"))
-                okmsg = "已删除附件"
-            else:
-                raise ValueError("不认识的操作")
-        except ValueError as e:
-            err = str(e)
-        except Exception as e:
-            err = ("改名失败：%s" % e) if act == "rename" else ("删除失败：%s" % e)
-        self._back(slug, err=err, ok=okmsg, anchor="docs")
+        return self._event_reply(eventact.act("file_op", form))
 
     def _event_trip(self, u) -> None:
-        """行程与住宿：增 / 删 / 补地址 / 改提前量 / 按类型关开提醒。
-
-        地址解析走高德 Web 服务，没 Key 或没认出来也照常存文字——
-        不能因为定位失败就把用户订好的酒店信息丢掉。
-        「已订」按 kind 提交：待办锚点是比赛日，不绑某条行程。
-        """
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 16 * 1024:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-
-        def one(k: str) -> str | None:
-            v = (qs.get(k) or [""])[0].strip()
-            return v or None
-
-        from . import event as E
-
-        slug = one("slug")
-        act = one("act") or "add"
-        err, okmsg = "", ""
-        try:
-            if act == "del":
-                if not E.trip_del(slug, int(one("idx") or -1)):
-                    raise ValueError("这条行程已经不存在了")
-                okmsg = "已删除这条行程"
-            elif act == "geo":
-                item = E.trip_geo(slug, int(one("idx") or -1), one("place") or "")
-                if not item:
-                    raise ValueError("这条行程已经不存在了")
-                okmsg = ("已定位，赛道图上会标出来" if item.get("lat") else
-                         "地址没定位到（写具体一点，或确认已配高德 Key）")
-            elif act == "rules":
-                E.set_booking_rules(slug, {k: one(k) for k in
-                                           ("flight", "train", "stay")})
-                okmsg = "已更新预订提醒时间"
-            elif act in ("book", "unbook"):
-                kind = one("kind") or ""
-                if not kind and one("idx"):
-                    # 旧页面缓存还会带 idx：按那条行程的类型还原
-                    try:
-                        _its = E.trip_manual(slug)
-                        _i = int(one("idx") or -1)
-                        if 0 <= _i < len(_its):
-                            kind = str(_its[_i].get("kind") or "")
-                    except (ValueError, TypeError):
-                        pass
-                if kind not in E.BOOKING_KINDS:
-                    raise ValueError("不知道是哪一类预订，刷新页面再试一次")
-                E.set_booking_done(slug, kind, done=(act == "book"))
-                okmsg = ("这一类已标为已订，不再提醒" if act == "book"
-                         else "这一类已恢复提醒")
-            else:
-                item = E.trip_add(slug, one("kind") or "other",
-                                  one("at") or "", one("label") or "",
-                                  one("place") or "", lead=one("lead"))
-                okmsg = "已加进行程"
-                if item.get("kind") in E.BOOKING_KINDS:
-                    okmsg += "，对应类型的预订提醒已自动关闭"
-                if one("place") and not item.get("lat"):
-                    okmsg += "；地址没定位到（写具体点，或确认已配高德 Key）"
-        except ValueError as e:
-            err = str(e)
-        except Exception as e:
-            err = "保存失败：%s" % e
-        self._back(slug, err=err, ok=okmsg, anchor="trip")
+        """行程与住宿：增 / 删 / 补地址 / 改提前量 / 按类型关开提醒。"""
+        return self._event_do("trip", cap=16 * 1024)
 
     def _event_remind(self, u) -> None:
-        """首页「临近」里的提醒开关。开关是首页的，所以回到 / 而不是 /event。"""
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        """首页「临近」里的提醒开关（回到 / 而不是 /event，由 eventact 说明）。"""
+        return self._event_do("remind", cap=4 * 1024)
+
+    def _event_form(self, cap: int) -> dict | None:
+        """读表单体并转成**单值** dict；为空/超限时自己回 400 并返回 None。"""
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
-        if n <= 0 or n > 4 * 1024:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
+        if n <= 0 or n > cap:
+            self._json({"ok": False, "error": "参数不合法"}, 400)
+            return None
         qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+        return {k: (v[0] if v else "") for k, v in qs.items()}
 
-        def one(k: str) -> str:
-            return ((qs.get(k) or [""])[0] or "").strip()
-
-        from . import event as E
-
-        try:
-            E.set_remind(one("slug"), one("at"), one("label"), one("on") == "1")
-        except Exception:
-            pass
+    def _redirect(self, loc: str) -> None:
         self.send_response(303)
-        self.send_header("Location", "/")
+        self.send_header("Location", loc)
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def _event_reply(self, r: dict) -> None:
+        """把 `eventact` 的回包翻成一个 303。两个端只有这一步不同。"""
+        if r.get("path") == "/":
+            return self._redirect("/")
+        return self._back(r.get("slug") or None, err=r.get("err") or "",
+                          ok=r.get("msg") or "", anchor=r.get("anchor") or "")
+
+    def _event_do(self, kind: str, cap: int = 8192) -> None:
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        form = self._event_form(cap)
+        if form is None:
+            return None
+        from . import eventact
+
+        return self._event_reply(eventact.act(kind, form))
 
     def _back(self, slug: str | None, err: str = "", ok: str = "",
               anchor: str = "") -> None:
@@ -1167,96 +933,14 @@ class _Handler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def _event_delete(self, u) -> None:
-        """删除整场赛事（目录连同附件一起）。
-
-        不可逆，页面那侧有两步确认；这里只做服务端校验——确认是 UI 的礼貌，
-        真正的安全边界在这：非本机、slug 不合法、目录不在 EVENTS 下一层、
-        没有 event.json，全部拒绝。
-        """
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 4096:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-        slug = (qs.get("slug") or [""])[0].strip()
-        from . import event as E
-
-        try:
-            gone = E.delete_event(slug)
-        except ValueError as e:
-            return self._back(slug or None, err=str(e))
-        rest = E.list_events()
-        # 删完跳到剩下的最近一场；一场不剩就回 /event，那边会渲染「建第一场」
-        return self._back(rest[0]["slug"] if rest else None,
-                          ok="已删除「%s」" % gone["short"])
+        """删除整场赛事（目录连同附件）；不可逆，确认是 UI 的事。"""
+        return self._event_do("delete", cap=4096)
 
     def _event_ingest(self, u) -> None:
-        """新建赛事 / 粘贴规程导入 CP 表 / 沿用上一届。
-
-        三者都不弹 JSON：成功回到那一场并提示，失败回到导入区并说明原因——
-        手机上看到一个 JSON 等于没提示。
-        """
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 64 * 1024:          # 规程整段粘贴，比表单大得多
-            return self._json({"ok": False, "error": "内容为空或过大（上限 64 KB）"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-
-        def one(k: str) -> str | None:
-            v = (qs.get(k) or [""])[0].strip()
-            return v or None
-
-        from . import event as E
-        from . import ingest as I
-
-        slug = one("slug")
-        try:
-            if u.path == "/__event/new":
-                ev = E.new_event(one("name") or "", one("date") or "",
-                                 float(one("distance_km") or 0),
-                                 ascent_m=int(float(one("ascent_m") or 0)),
-                                 start_time=one("start_time") or "08:00",
-                                 priority=one("priority") or "C",
-                                 kind=one("kind") or "trail")
-                return self._back(ev["slug"], anchor="import",
-                                  ok="已建好「%s」，接着可以粘贴 CP 表" % ev["name"])
-            if u.path == "/__event/prev":
-                src = one("from")
-                if not src:
-                    raise ValueError("先选一场要沿用的赛事")
-                ev = E.load_event(slug)
-                draft = I.from_prev(src, ev)
-                r = I.apply(ev, draft, by="user")
-                if not r["ok"]:
-                    raise ValueError(r["error"])
-                return self._back(ev["slug"], anchor="import",
-                                  ok="已沿用 %d 段。核对改线后在「调整 → CP 表」改"
-                                     % r["n_segments"])
-            # /__event/import：粘贴规程文字
-            ev = E.load_event(slug)
-            draft = I.from_text(one("text") or "", ev)
-            if not draft["segments"]:
-                raise ValueError("没认出 CP 表：需要「CPn 地名 里程 关门」这样的行，"
-                                 "整段粘贴规程里的表格最稳")
-            r = I.apply(ev, draft, by="user")
-            if not r["ok"]:
-                bad = "；".join(i["msg"] for i in I.errors(r["issues"])[:2])
-                raise ValueError("数据没通过校验，未写入：" + bad)
-            return self._back(ev["slug"], anchor="import",
-                              ok="已导入 %d 个 CP。往下核对「赛况与余量」"
-                                 % r["n_segments"])
-        except ValueError as e:
-            return self._back(slug, err=str(e), anchor="import")
-        except Exception as e:
-            return self._back(slug, err="导入失败：%s" % e, anchor="import")
+        """新建 / 沿用上一届 / 粘贴规程导入 CP 表。"""
+        kind = {"/__event/new": "new", "/__event/prev": "prev"}.get(
+            u.path, "import")
+        return self._event_do(kind, cap=64 * 1024)
 
     def _event_cp_ocr(self, u) -> None:
         """CP 表截图 → 结构化 CP 行（走大模型视觉，校验不过不写盘）。
@@ -1324,32 +1008,8 @@ class _Handler(SimpleHTTPRequestHandler):
                            "km": r["segments"][-1]["km"]})
 
     def _event_gear(self, u) -> None:
-        """勾选一条强制装备（页面上的 checkbox 直接 POST 到这里）。
-
-        用表单 POST + 303 回跳，不写 JS：WebView 里少一层异步，
-        断网、脚本被拦也能用。body 只有 idx / done 两个字段。
-        """
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 4096:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-        try:
-            idx = int((qs.get("idx") or ["-1"])[0])
-        except ValueError:
-            idx = -1
-        done = (qs.get("done") or ["1"])[0] in ("1", "on", "true")
-        from . import event as E
-        ev = E.load_event((qs.get("slug") or [None])[0])
-        if idx < 0 or not E.set_gear(ev["slug"], idx, done):
-            return self._json({"ok": False, "error": "没有这一条"}, 404)
-        # 回到赛事页（PRG：Post/Redirect/Get，避免刷新重复提交）
-        g = E.gear_progress(ev["slug"])
-        self._back(ev["slug"], ok="装备 %d/%d" % (g["done"], g["total"]), anchor="gear")
+        """勾选一条强制装备（checkbox 直接 POST，不写 JS）。"""
+        return self._event_do("gear", cap=4096)
 
     def _event_gpx(self, u) -> None:
         """接收 App 从系统文件选择器 / 分享进来的 GPX，落到赛事目录并解析。
@@ -1497,7 +1157,7 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._event_trip(u)
         if u.path == "/__event/attach":
             return self._event_attach(u)
-        if u.path == "/__event/file":
+        if u.path in ("/__event/file", "/__event/file_op"):
             return self._event_file_op(u)
         if u.path == "/__event/remind":
             return self._event_remind(u)

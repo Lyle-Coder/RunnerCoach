@@ -1217,10 +1217,14 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 val st = apiCall("status")
                 val hasKey = st.optBoolean("api_key")
                 val expired = st.optBoolean("api_expired")
+                // 佳明不再存密码（登录走应用内浏览器），所以「配没配」要看
+                // 登录态：只有 session、没有账号密码的机器同样能同步。
+                val loggedIn = st.optBoolean("logged_in")
                 ui {
                     setStatus(st)
                     when {
                         hasKey && !expired -> doSync()
+                        loggedIn -> doSync()
                         // 配过但过期：这一步该换一张 key，不是去登录
                         hasKey && expired ->
                             toast("佳明 API 密钥过期了，去「我的 → 佳明」换一张")
@@ -1257,7 +1261,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             var keepDead = false
             var err = ""
 
-            val hasG = !gEmail.isNullOrBlank() && !gPwd.isNullOrBlank()
+            // 佳明不再存密码：有账号（老版本留下的）或有登录态都能同步，
+            // 后者是现在唯一的登录方式（应用内浏览器 → 只收 Cookie）。
+            val hasG = !gEmail.isNullOrBlank() || garminLoggedIn()
             // 没有账密但有可用 key：传 null 让 Python 走官方 API 通道。
             // 这条分支以前不存在，于是「只配了 key」的机器连同步都发不出去。
             if (hasG || garminApiOk) {
@@ -1332,8 +1338,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     setStatus(apiCall("status"))
                     when {
                         garminMfa -> {
-                            toast("佳明会话续期需要邮箱验证码")
-                            askMfa()
+                            // 会话续期要验证码，而现在登录只有浏览器这条路：
+                            // 与其弹一个死掉的验证码框，不如直接让人重登一次。
+                            toast("佳明会话过期了，重新登录一次")
+                            askGarminLogin()
                         }
                         garminKeyDead -> {
                             // 只换 key 就能解决；不要弹登录框、也不要弹验证码
@@ -1583,47 +1591,26 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         return d
     }
 
-    private fun askGarminLogin(email: String? = null, pwd: String? = null,
-                               err: String? = null) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(56, 24, 56, 0)
-        }
-        val eEmail = EditText(this).apply {
-            hint = "Garmin 国区邮箱"
-            inputType = InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-            setText(email ?: secrets.email() ?: "")
-        }
-        val ePwd = EditText(this).apply {
-            hint = "密码"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(pwd ?: "")
-        }
-        box.addView(eEmail)
-        box.addView(ePwd)
-        addShowPassword(box, ePwd)
+    /**
+     * 佳明登录：**只有浏览器登录一条路**。
+     *
+     * 佳明登录页强制 reCAPTCHA 复选框，程序化的密码登录（`apiCall("login")`）
+     * 永远过不去：用户填完邮箱密码、点「登录」，只会卡在那个复选框上，再被
+     * 弹回来重填一遍。所以这里不再给输入框，直接进 `GarminLoginActivity`，
+     * 登录完成由 `finishGarminWebLogin` 把 Cookie 交回来做校验。
+     */
+    private fun askGarminLogin(err: String? = null) {
+        if (!err.isNullOrBlank()) toast("上次登录没成功：$err")
+        openGarminWebLogin()
+    }
 
-        // 失败重开时把上一次的错误写在最上面：用户在同一个框里改，不用回忆刚才报了什么
-        val tip = if (err.isNullOrBlank()) "账号只加密存在本机，不会上传到任何服务器。"
-        else "上次登录失败：$err\n\n账号只加密存在本机。改了再试一次即可。"
-        AlertDialog.Builder(this)
-            .setTitle(if (err.isNullOrBlank()) "登录佳明国区" else "重新登录佳明国区")
-            .setMessage(tip)
-            .setView(box)
-            .setPositiveButton("登录") { _, _ ->
-                val e = eEmail.text.toString().trim()
-                val p = ePwd.text.toString()
-                if (e.isBlank() || p.isBlank()) {
-                    toast("邮箱和密码都要填")
-                } else {
-                    doLogin(e, p)
-                }
-            }
-            .setNegativeButton("取消", null)
-            // 佳明登录页有人机验证（reCAPTCHA 复选框），密码登录只能由人在
-            // 真页面里点一次。这条入口把登录交给 WebView，我们只收 Cookie。
-            .setNeutralButton("用浏览器登录") { _, _ -> openGarminWebLogin() }
-            .show()
+    /** 佳明是否已登录。登录态在 Python 侧的文件里，Kotlin 只能问一次。 */
+    private fun garminLoggedIn(): Boolean {
+        return try {
+            apiCall("status").optBoolean("logged_in")
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun openGarminWebLogin() {
@@ -1644,60 +1631,6 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 } else {
                     askGarminLogin(err = r.optString("error")
                         .ifBlank { "登录态没通过校验" })
-                }
-            }
-        }
-    }
-
-    private fun doLogin(email: String, pwd: String) {
-        val card = showLoginCard("正在登录佳明", email)
-        thread {
-            val r = apiCall("login", email, pwd)
-            ui {
-                card.dismiss()
-                when {
-                    r.optBoolean("ok") && r.optBoolean("need_mfa") -> {
-                        secrets.save(email, pwd)     // 验证码这一步可能还要重试，先存上
-                        askMfa()
-                    }
-                    r.optBoolean("ok") -> {
-                        secrets.save(email, pwd)
-                        toast("登录成功")
-                        doSync()
-                    }
-                    else -> askGarminLogin(email, pwd,
-                                           r.optString("error").ifBlank { "未知错误" })
-                }
-            }
-        }
-    }
-
-    private fun askMfa() {
-        val input = EditText(this).apply {
-            hint = "邮箱验证码"
-            inputType = InputType.TYPE_CLASS_NUMBER
-        }
-        AlertDialog.Builder(this)
-            .setTitle("需要验证码")
-            .setMessage("Garmin 已把验证码发到注册邮箱（也翻一下垃圾箱）")
-            .setView(input)
-            .setPositiveButton("确定") { _, _ -> doMfa(input.text.toString().trim()) }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun doMfa(code: String) {
-        if (code.isBlank()) return
-        busy(true)
-        thread {
-            val r = apiCall("submit_mfa", code)
-            ui {
-                busy(false)
-                if (r.optBoolean("ok")) {
-                    toast("登录成功")
-                    doSync()
-                } else {
-                    toast("验证失败：${r.optString("error")}")
                 }
             }
         }

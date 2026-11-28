@@ -141,6 +141,10 @@ _BASE = """
   border-top:1px solid var(--line,rgba(255,255,255,.065));
   font-size:11px;color:var(--muted,#7C8FA8)}
 .rc-nutline span{white-space:nowrap}
+/* 「HRV 今天还没同步到 · 去体检 / 补最近 7 天」这一行整条都是入口，只有
+   18px 高的文字链接等于没法点。铺满整行、抬到 40 高的触控目标（和按钮同级）。 */
+.rc-nutline a{display:flex;align-items:center;flex:1 1 100%;min-height:40px;
+  margin:2px 0 -6px;text-decoration:none}
 .rc-nutline i{font-style:normal;color:var(--faint,#7689A2)}
 /* 身体数据 2×2：--surface-2 底、**无边框**。
    原来是「半透明底 + 1px 蓝边」套在大卡里，正是设计语言 §4.3 禁止的

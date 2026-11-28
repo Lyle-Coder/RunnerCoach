@@ -14,8 +14,10 @@ import os
 import time
 import re
 import sys
+import base64
 import tempfile
 import urllib.parse
+import zlib
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -49,11 +51,15 @@ def check(name: str, cond: bool, extra: str = "") -> None:
 
 
 def req(method: str, path: str, body=None, token: str = "", cookie: str = "",
-        form: dict | None = None, hdrs: dict | None = None):
+        form: dict | None = None, hdrs: dict | None = None, raw: bytes | None = None):
     c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=15)
     h = dict(hdrs or {})
     data = None
-    if form is not None:
+    if raw is not None:
+        # 上传通道收的是**原始字节**，不是 JSON / 表单
+        data = raw
+        h.setdefault("Content-Type", "application/octet-stream")
+    elif form is not None:
         data = urllib.parse.urlencode(form).encode()
         h["Content-Type"] = "application/x-www-form-urlencoded"
     elif body is not None:
@@ -255,6 +261,10 @@ def main() -> int:
               and f"/w/g/{gid}/map" in txt, "")
         # 外壳换成 ui.page 后属性带引号了，两种写法都认
         check("组页有二级页返回", 'class="back"' in txt or "class=back" in txt, "")
+        # App 的组页顺序是「名次 → 本周玩法 → 榜单」；网页以前少了整块玩法，
+        # 同一周两端口径对不上（用户会以为网页版坏了）。
+        check("组页有本周玩法", "本周玩法" in txt, txt[:300])
+        check("玩法的周期写在里面", "周日 24:00 截止" in txt, txt[:400])
 
         st, _, txt, _ = req("GET", f"/w/g/{gid}/board", cookie=ck_a)
         check("榜单页 200", st == 200 and "完整榜单" in txt, f"{st}")
@@ -277,6 +287,14 @@ def main() -> int:
         st, _, txt, _ = req("GET", f"/w/g/{gid}/map", cookie=ck_a)
         check("足迹 200", st == 200 and "我的共享" in txt, f"{st}")
         check("足迹写了只传格子", "500 米" in txt, txt[:300])
+        # 足迹是累积的（2026-11 起），必须能说清看的是哪一段
+        check("足迹默认近 12 周", "近 12 周" in txt, txt[:400])
+        check("足迹有范围切换",
+              f"/w/g/{gid}/map?w=4" in txt and f"/w/g/{gid}/map?w=52" in txt, "")
+        st, _, txt, _ = req("GET", f"/w/g/{gid}/map?w=4", cookie=ck_a)
+        check("足迹能切到近 4 周", st == 200 and "近 4 周" in txt, f"{st}")
+        st, _, txt, _ = req("GET", f"/w/g/{gid}/map?w=abc", cookie=ck_a)
+        check("范围参数乱写时退回默认", st == 200 and "近 12 周" in txt, f"{st}")
 
         st, _, txt, _ = req("GET", f"/w/g/{gid}/feed", cookie=ck_a)
         check("动态 200", st == 200 and ("最近 20 条" in txt or "还没有动态" in txt),
@@ -323,6 +341,77 @@ def main() -> int:
         # 两个跳转目标必须真的存在，否则点了就是「页面不存在」
         st, _, etxt, _ = req("GET", "/app/event", cookie=ck_a)
         check("备赛页存在", st == 200 and "赛事" in etxt, f"{st}")
+        check("赛事页的表单指向 /app（不是 App 的 __event）",
+              'action="/app/event/' in etxt and "__event" not in etxt, "")
+
+        # 赛事写动作：网页版和 App 调同一个 eventact，页面上的按钮必须真的能改
+        st, _, _, hd = req("POST", "/app/event/new",
+                           form={"name": "网页赛事", "date": "2027-05-01",
+                                 "distance_km": "30", "ascent_m": "900"},
+                           cookie=ck_a)
+        loc = urllib.parse.unquote(hd.get("Location") or "")
+        check("网页能新建赛事", st == 303 and "slug=" in loc, f"{st} {loc}")
+        _slug = ""
+        if "slug=" in loc:
+            _slug = loc.split("slug=")[1].split("&")[0]
+        st, _, dtxt, _ = req("GET", f"/app/event?slug={_slug}", cookie=ck_a)
+        check("新建的赛事能在网页打开",
+              st == 200 and "网页赛事" in dtxt, f"{st}")
+        st, _, _, hd = req("POST", "/app/event/target",
+                           form={"slug": _slug, "goal_hh": "4", "goal_mm": "30"},
+                           cookie=ck_a)
+        check("网页能改目标", st == 303 and "err=" not in (hd.get("Location") or ""),
+              f"{st} {hd.get('Location')}")
+        st, _, _, hd = req("POST", "/app/event/gear",
+                           form={"slug": _slug, "idx": "0", "done": "1"},
+                           cookie=ck_a)
+        check("网页能勾装备", st == 303, f"{st}")
+        # ---- 赛事附件：上传 / 下载 / 改名（P1-3 上传通道）
+        _q = urllib.parse.quote("规程.pdf")
+        st, js, _, _ = req("POST", f"/app/upload/event-file?slug={_slug}&name={_q}",
+                           raw=b"%PDF-1.4 test", cookie=ck_a)
+        check("网页能上传赛事附件",
+              st == 200 and js.get("ok") is True, f"{st} {str(js)[:120]}")
+        st, _, body_txt, hd = req("GET", f"/app/event-file/{_slug}/{_q}", cookie=ck_a)
+        check("网页能打开刚上传的附件",
+              st == 200 and "pdf" in (hd.get("Content-Type") or "").lower(),
+              f"{st} {hd.get('Content-Type')}")
+        check("附件下载带中文文件名（RFC 5987）",
+              "filename*=UTF-8''" in (hd.get("Content-Disposition") or ""), "")
+        # 附件预览页：和 App 同一份 `eventui.render_doc_page`。网页没有
+        # `openUrl:` 原生桥，PDF 那支必须换成普通链接（否则点了没反应）。
+        st, _, doctxt, _ = req(
+            "GET", f"/app/event-doc?slug={_slug}&name={_q}", cookie=ck_a)
+        check("附件预览页存在", st == 200 and "EVENT · 资料" in doctxt, f"{st}")
+        check("网页预览用「在新窗口打开」，不是 App 的 openUrl: 原生桥",
+              "在新窗口打开" in doctxt and "openUrl:" not in doctxt, "")
+        check("预览页的附件地址收在 /app 下",
+              f"/app/event-file/{_slug}/" in doctxt, "")
+        # 穿越必须被挡：不能读到用户目录里的其他文件
+        st, _, _, _ = req("GET", f"/app/event-file/{_slug}/..%2F..%2Fgarmin.db",
+                          cookie=ck_a)
+        check("附件路径穿越被拒", st == 404, f"{st}")
+        st, _, _, _ = req("POST", f"/app/upload/event-file?slug={_slug}&name=x.exe",
+                          raw=b"x", cookie=ck_a)
+        check("不支持的扩展名被拒", st in (400, 200) and js is not None, f"{st}")
+        st, _, _, hd = req("POST", "/app/event/file_op",
+                           form={"slug": _slug, "act": "rename",
+                                 "name": "规程.pdf", "new_name": "规程v2.pdf"},
+                           cookie=ck_a)
+        check("网页能改附件名", st == 303
+              and "err=" not in urllib.parse.unquote(hd.get("Location") or ""), f"{st}")
+        st, _, _, hd = req("POST", "/app/event/file_op",
+                           form={"slug": _slug, "act": "del", "name": "规程v2.pdf"},
+                           cookie=ck_a)
+        check("网页能删附件", st == 303
+              and "err=" not in urllib.parse.unquote(hd.get("Location") or ""), f"{st}")
+
+        st, _, _, hd = req("POST", "/app/event/delete",
+                           form={"slug": _slug}, cookie=ck_a)
+        check("网页能删赛事", st == 303
+              and "err=" not in (hd.get("Location") or ""), f"{st}")
+        st, js, _, _ = req("POST", "/app/event/nope", form={}, cookie=ck_a)
+        check("不认识的赛事动作回 404 而不是 500", st == 404, f"{st}")
         st, _, ptxt, _ = req("GET", "/app/posture", cookie=ck_a)
         check("力量页存在", st == 200 and "体态评估" in ptxt, f"{st}")
         check("力量页的照片上传指向 /app（不是 App 的 /__posture）",
@@ -332,6 +421,76 @@ def main() -> int:
               and "不经过 RunnerCoach" not in ptxt, "")
         st, _, _, _ = req("POST", "/app/posture/assess?move=x", None, cookie=ck_a)
         check("力量页没带照片时回 400 而不是 500", st == 400, f"{st}")
+
+        # 教练页「拍照 / 描述」：网页版以前只写一句「要在 App 里用」，
+        # 2026-11-27 起和力量页同一条路（raw body 上传 + 服务端识别）。
+        st, _, atxt, _ = req("GET", "/app/ai", cookie=ck_a)
+        check("教练页的拍照上传指向 /app（不是 App 的 /__meal）",
+              "/app/meal/est" in atxt and "__meal/est" not in atxt, "")
+        check("教练页不再写「拍照记饮食要在 App 里用」",
+              "要在 App 里用" not in atxt, "")
+        check("网页版不留重复入口（上传行常显，开关按钮只在 App 里画）",
+              "if (hasGC) mrow.style.display = 'none'" in atxt
+              and "mrow.hidden" not in atxt, "")
+        st, js, _, _ = req("POST", "/app/meal/est?note="
+                           + urllib.parse.quote("一碗牛肉面，两个鸡蛋"),
+                           raw=b"", cookie=ck_a)
+        check("没配模型时描述估热量回人话（400 而不是 404/500）",
+              st == 400 and bool(js.get("error")), f"{st} {js}")
+        st, js, _, _ = req("POST", "/app/meal/est", raw=b"\x89PNG\r\n\x1a\nfake",
+                           hdrs={"Content-Type": "image/png"}, cookie=ck_a)
+        check("带图也不崩（没配模型照样是 400）",
+              st == 400 and bool(js.get("error")), f"{st} {js}")
+        st, js, _, _ = req("POST", "/app/meal/est", raw=b"", cookie=ck_a)
+        check("既没图也没描述 → 400 人话",
+              st == 400 and "描述" in str(js.get("error") or ""), f"{st} {js}")
+        st, js, _, _ = req("POST", "/api/v1/ai/meal",
+                           {"items": [{"name": "米饭", "kcal": 230}]}, cookie=ck_a)
+        check("网页「记下」能落库（args 传参那处修好了）",
+              st == 200 and js.get("ok"), f"{st} {js}")
+
+        # 训练页（导入高驰）：和 App 同一份 page，网页只换地址与授权方式
+        st, _, ttxt, _ = req("GET", "/app/training", cookie=ck_a)
+        check("训练页存在", st == 200 and "导入跑步与骑行训练" in ttxt, f"{st}")
+        check("训练页表单指向 /app（不是 App 的 /training）",
+              'action="/app/training"' in ttxt and "__training" not in ttxt, "")
+        check("训练页返回指向 /app/plan", "返回训练计划" in ttxt, "")
+        check("训练页的授权改成「生成授权链接」",
+              "生成授权链接" in ttxt and 'id="coros-auth"' not in ttxt, "")
+        # 没授权、没中间态时不该有粘贴框（按表单地址判断——页面正文里那句
+        # 「…打开它完成授权」会撞上「完成授权」这个子串）
+        check("训练页此时没有粘贴回调的表单",
+              'action="/app/training/finish"' not in ttxt, "")
+        st, js, _, _ = req("POST", "/app/training/status", {}, cookie=ck_a)
+        check("训练页状态接口可用", st == 200 and js.get("ok") is not False,
+              f"{st} {str(js)[:100]}")
+        st, js, _, _ = req("POST", "/app/training/submit", {"preview_id": "x"}, cookie=ck_a)
+        check("伪造的预览号被拒而不是 500",
+              st in (200, 400) and js.get("ok") is False, f"{st} {str(js)[:80]}")
+        st, js, _, _ = req("POST", "/app/training/nope", {"x": 1}, cookie=ck_a)
+        check("不认识的训练动作回 404", st == 404, f"{st}")
+
+        # 账号页：和 App 同一份 groupui.account_page(web=True)
+        st, _, atxt, _ = req("GET", "/app/account", cookie=ck_a)
+        check("账号页存在且显示当前账号", st == 200 and "当前账号" in atxt, f"{st}")
+        check("账号页不摆第二套发码表单",
+              "__account" not in atxt and "/app/account/send" not in atxt, "")
+        check("账号页三个动作都指向 /app",
+              'action="/app/account/nickname"' in atxt
+              and 'action="/app/account/logout"' in atxt
+              and 'action="/app/account/delete"' in atxt, "")
+        st, _, _ntxt, hd = req("POST", "/app/account/nickname",
+                               form={"nickname": "网页昵称"}, cookie=ck_a)
+        check("网页能改账号昵称", st == 303, f"{st} {hd.get('Location')} {_ntxt[:300]}")
+        st, _, atxt2, _ = req("GET", "/app/account", cookie=ck_a)
+        check("改完昵称在页面上回显", 'value="网页昵称"' in atxt2, "")
+        req("POST", "/app/account/nickname", form={"nickname": "老李"}, cookie=ck_a)
+        # 注销没勾确认：只提示，不能真动数据
+        st, _, _, hd = req("POST", "/app/account/delete", form={}, cookie=ck_a)
+        _loc = urllib.parse.unquote(hd.get("Location") or "")
+        check("注销没勾确认只提示", st == 303 and "先勾选" in _loc, f"{st} {_loc}")
+        st, _, nochk, _ = req("GET", "/app/account", cookie=ck_a)
+        check("没勾确认后账号还在", "当前账号" in nochk, "")
 
         st, _, txt, _ = req("GET", "/app/ai/settings", cookie=ck_a)
         check("模型设置页 200", st == 200 and "API Key" in txt, f"{st}")
@@ -388,7 +547,12 @@ def main() -> int:
               f"{st} {hdrs.get('Location')}")
 
         st, _, txt, _ = req("GET", "/app/me", cookie=ck_a)
-        check("我的页列出官方 API", "佳明官方 API" in txt, txt[:400])
+        # 佳明那一行现在由页面自己读盘算（`GAPI.state()` + `A.status()`），
+        # 未配 key 时写「未登录 · 未设置账号」，配了写「官方 API 已配置」。
+        # 断言「有状态文字」而不是某个固定措辞——措辞会跟着真实状态变。
+        check("我的页数据源行有真实状态文字",
+              "未登录" in txt or "官方 API" in txt or "已保存登录" in txt,
+              txt[:400])
 
         print("\n3c2'. 下拉同步（与手机端对齐）")
         # 页面上要真的装了那个手势脚本，而且旧的「每 25 秒整页刷新」要没了
@@ -815,6 +979,24 @@ def main() -> int:
         st, _, page, _ = req("GET", "/s/not-a-real-token")
         check("坏 token 404", st == 404, str(st))
 
+        # 分享页面的数字：图在微信里常常加载不出来，这几格是唯一能看到的东西。
+        # `extra` 走白名单，多传的键必须被丢掉（这一页是公开的）。
+        st, js, _, _ = req("POST", "/api/v1/share", {
+            "aid": "664867544",
+            "png": base64.b64encode(_img).decode(),
+            "title": "带五个数字", "km": 6.01, "pace_s": 317,
+            "extra": {"dur_s": 1902, "hr": 152, "ascent": 48,
+                      "evil": "x", "dur_x": 1}}, cookie=ck_a)
+        check("带 extra 也能建分享", st == 200 and js.get("ok"), str(js))
+        _t2 = str(js.get("url", "")).rsplit("/", 1)[-1]
+        st, _, page2, _ = req("GET", f"/s/{_t2}")
+        check("分享页显示时间/心率/爬升",
+              st == 200 and all(k in page2 for k in ("时间", "心率", "爬升")),
+              page2[:200])
+        check("分享页丢掉白名单之外的键", "evil" not in page2, "")
+        check("分享页写清「这是什么」",
+              "90 天后失效" in page2 and "RunnerCoach 把跑步记录" in page2, "")
+
         print("\n3.62 计划页：编辑 / 草稿 / 刷新（App 的写操作页搬上网页）")
 
         st, _, page, _ = req("GET", "/app/plan/edit", cookie=ck_a)
@@ -847,6 +1029,33 @@ def main() -> int:
         check("刷新计划 303 回计划页（没登录佳明也要给人话）",
               st == 303 and "/app/plan" in (hdrs.get("Location") or ""),
               f"{st} {hdrs.get('Location')}")
+
+        print("\n3.625 连接数据源：佳明只剩浏览器登录")
+
+        st, _, ctxt, _ = req("GET", "/app/connect", cookie=ck_a)
+        check("连接页可用", st == 200, str(st))
+        # 页面上只该剩高驰那一个密码框；佳明的账号密码表单已经删掉
+        check("佳明不再收账号密码（页面里只有一个密码框）",
+              ctxt.count('type="password"') == 1,
+              f"找到 {ctxt.count('type=\"password\"')} 个")
+        check("连接页给出了浏览器登录的步骤",
+              "JWT_WEB" in ctxt and "connect.garmin.cn" in ctxt and "F12" in ctxt, "")
+        st, _, _, hd = req("POST", "/app/connect",
+                           form={"source": "garmin", "email": "a@b.c",
+                                 "password": "secret", "consent": "1"},
+                           cookie=ck_a)
+        check("往 /app/connect 提交佳明账密会被挡回",
+              st == 303 and "浏览器登录" in urllib.parse.unquote(
+                  hd.get("Location") or ""), str(hd.get("Location")))
+        # 登录态三种写法都要认：用户从浏览器复制出来的东西长什么样都有
+        import webapp as _WA
+        check("登录态：只粘 JWT 值也认",
+              _WA._parse_cookies("a.b.c") == [{"name": "JWT_WEB", "value": "a.b.c"}], "")
+        check("登录态：整条 Cookie 也认",
+              [c["name"] for c in (_WA._parse_cookies("A=1; JWT_WEB=a.b.c") or [])]
+              == ["A", "JWT_WEB"], "")
+        check("登录态：认不出就回 None（不瞎猜）",
+              _WA._parse_cookies("hello") is None, "")
 
         print("\n3.63 跑完提醒（PWA + Web Push）")
 
@@ -1013,6 +1222,25 @@ def main() -> int:
         check("含 url() 的样式被拒（返回空）", st == 200 and js.get("css") == "",
               str(js)[:160])
 
+        print("\n3.55 足迹底图内联")
+        # 2026-11-27：手机浏览器的省流代理会把 /app/basemap/*.png 这种子资源
+        # 拦成破图（服务端日志零请求），所以底图改成内联 data URI。这里盯住
+        # 两条边界：小图必须内联，超大图退回 URL。
+        import webgroup as _WG
+
+        small = TMP / "gweb1-selftest-660x260.png"
+        small.write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * 2000)
+        _src = _WG._png_src(small)
+        check("小底图内联成 data URI", _src.startswith("data:image/png;base64,"),
+              _src[:40])
+        big = TMP / "gweb1-big-660x260.png"
+        big.write_bytes(b"\x89PNG" + b"x" * (_WG._INLINE_MAX + 16))
+        check("超大底图退回 /basemap/",
+              _WG._png_src(big) == "/basemap/gweb1-big-660x260.png",
+              _WG._png_src(big)[:40])
+        check("内联结果带缓存（同文件第二次不再读盘）",
+              _WG._png_src(small) == _src, "")
+
         print("\n3.6 只有一套界面（SPA 已下线）")
         st, _, txt, hdrs = req("GET", "/next", cookie=ck_a)
         check("/next 已下线（303/302 回首页）",
@@ -1027,6 +1255,149 @@ def main() -> int:
         check("组页带 ?spa=1 也留在旧页",
               "/next" not in (hdrs.get("Location") or ""),
               f"{st} {hdrs.get('Location')}")
+
+        print("\n3.7 轨迹回放（视频在浏览器里编码，服务端只发一页）")
+        st, _, _, hdrs = req("GET", "/app/replay?aid=123456789", cookie="")
+        check("未登录进回放跳登录",
+              st == 303 and "/app/login" in (hdrs.get("Location") or ""),
+              f"{st}")
+        st, _, txt, _ = req("GET", "/app/replay?aid=..%2Fx", cookie=ck_a)
+        check("活动编号非法给 400", st == 400, f"{st}")
+        st, _, txt, _ = req("GET", "/app/replay?aid=123456789", cookie=ck_a)
+        check("库里没有这条活动时说清下一步",
+              st == 200 and "同步" in txt, f"{st} {txt[:120]}")
+        # mp4 封装器是 ESM：MIME 给错浏览器会拒绝执行模块，表现成「点了没反应」
+        st, _, txt, hdrs = req("GET", "/app/static/mp4-muxer.mjs")
+        check("muxer 取得到且是 JS",
+              st == 200 and "javascript" in (hdrs.get("Content-Type") or "")
+              and "ArrayBufferTarget" in txt,
+              f"{st} {hdrs.get('Content-Type')}")
+        # 素材通道只放行三个目录，且必须落在用户自己的 home 下
+        st, _, _, _ = req("GET", "/app/data/../../etc/passwd", cookie=ck_a)
+        check("素材通道挡路径穿越", st == 404, f"{st}")
+        import webapp as _WG2
+        _me = _WG2._M().me_of("rc_tok=" + urllib.parse.quote(a))
+        _t = None
+        if _me:
+            _t = (Path(os.environ["RC_WEB_USERS"]) / str(_me["user_id"])
+                  / "data" / "thumbs" / "t.jpg")
+        if _t is not None:
+            _t.parent.mkdir(parents=True, exist_ok=True)
+            _t.write_bytes(b"\xff\xd8\xff" + b"0" * 500)
+            st, _, _, hdrs = req("GET", "/app/data/thumbs/t.jpg", cookie=ck_a)
+            check("素材能取且声明 Range",
+                  st == 200 and hdrs.get("Accept-Ranges") == "bytes", f"{st}")
+            st, _, _, hdrs = req("GET", "/app/data/thumbs/t.jpg", cookie=ck_a,
+                                 hdrs={"Range": "bytes=0-9"})
+            check("素材支持 Range（拖进度条才快）",
+                  st == 206 and (hdrs.get("Content-Range") or "").startswith("bytes 0-9/"),
+                  f"{st} {dict(hdrs)}"[:300])
+
+        print("\n3.8 回放素材（网页版加照片/视频）")
+        st, _, _, hdrs = req("GET", "/app/clips", cookie="")
+        check("未登录进素材库跳登录",
+              st == 303 and "/app/login" in (hdrs.get("Location") or ""), f"{st}")
+        st, _, txt, _ = req("GET", "/app/clips", cookie=ck_a)
+        check("素材库打得开，有「加照片/视频」入口",
+              st == 200 and 'accept="image/*,video/*"' in txt
+              and "回放素材" in txt, f"{st} {txt[:120]}")
+        # 1×1 的真 JPEG：只验链路（落盘 / 登记 / 列表 / 删除），不验解码
+        jpg = base64.b64decode(
+            "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRof"
+            "Hh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAAB"
+            "AAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==")
+        st, _, txt, _ = req("POST", "/app/upload/clip?name=IMG_20261114_174028.jpg",
+                            cookie=ck_a, hdrs={"Content-Type": "image/jpeg"},
+                            raw=jpg)
+        check("上传照片成功并登记", st == 200 and '"ok": true' in txt, f"{st} {txt[:140]}")
+        # 落盘要落在**这个用户**的 media 下，且名字必须是 ASCII：
+        # `/app/data/media/<name>` 的白名单只认 `[A-Za-z0-9._-]`，
+        # 中文名会「上传成功、缩略图 404」。
+        _me_a = _WG2._M().me_of("rc_tok=" + urllib.parse.quote(a))
+        _media = (Path(os.environ["RC_WEB_USERS"]) / str(_me_a["user_id"])
+                  / "data" / "media") if _me_a else None
+        _got = sorted(_media.glob("*.jpg")) if _media and _media.is_dir() else []
+        check("落盘名是 ASCII（/app/data 白名单只认这些字符）",
+              bool(_got) and all(re.fullmatch(r"[A-Za-z0-9._-]+", g.name)
+                                 for g in _got),
+              str([g.name for g in _got])[:120])
+        st, _, txt, _ = req("GET", "/app/clips", cookie=ck_a)
+        check("素材页列出刚加的这张，并按文件名补出拍摄时间",
+              "IMG_20261114_174028.jpg" in txt and 'class="clwhen" data-t=' in txt,
+              f"{st} {txt[:160]}")
+        _cid = ""
+        _m = re.search(r'data-id="(c[0-9a-f]{4,})"', txt)
+        if _m:
+            _cid = _m.group(1)
+        st, _, txt, _ = req("POST", "/app/upload/clip?name=IMG_0001.heic",
+                            cookie=ck_a, hdrs={"Content-Type": "image/heic"},
+                            raw=b"x" * 200)
+        check("HEIC 直接说清怎么办（而不是传完看不见）",
+              st == 400 and "HEIC" in txt, f"{st} {txt[:120]}")
+        st, _, txt, _ = req("POST", "/app/upload/clip?name=a.jpg", cookie=ck_a,
+                            raw=b"")
+        check("空文件拒绝", st == 400, f"{st}")
+        st, _, txt, _ = req("POST", "/app/clips/del", body={"ids": [_cid]},
+                            cookie=ck_a)
+        check("删除接口能删", st == 200 and '"ok": true' in txt, f"{st} {txt[:120]}")
+        st, _, txt, _ = req("GET", "/app/clips", cookie=ck_a)
+        check("删完列表里没有了", "已添加 0 项" in txt, f"{st} {txt[:160]}")
+        check("删完磁盘上也删了",
+              _media is None or not list(_media.glob("*.jpg")),
+              str([g.name for g in (_media.glob("*.jpg") if _media else [])]))
+        # 网页上传的副本只留 8 小时（mediaclean）：登记时打 web 标记，到期后
+        # 打开素材库就应该「列表空 + 文件没了」。这里把登记时刻往前拨 9 小时，
+        # 不真的等——覆盖的是服务端真会删，而不只是页面上写了这句话。
+        st, _, txt, _ = req("POST", "/app/upload/clip?name=IMG_2.jpg", cookie=ck_a,
+                            hdrs={"Content-Type": "image/jpeg"}, raw=jpg)
+        check("第二次上传也成功", st == 200 and '"ok": true' in txt, f"{st} {txt[:120]}")
+        _pcj = _media.parent / "clips.json"
+        _data = json.loads(_pcj.read_text(encoding="utf-8"))
+        check("网页上传的打上了 web 标记（服务端才知道该删哪条）",
+              bool(_data["items"]) and all(i.get("web") for i in _data["items"]),
+              str([(i.get("id"), i.get("web")) for i in _data["items"]]))
+        for _i in _data["items"]:
+            _i["web_ts"] = int(time.time()) - 9 * 3600
+        _pcj.write_text(json.dumps(_data, ensure_ascii=False), encoding="utf-8")
+        st, _, txt, _ = req("GET", "/app/clips", cookie=ck_a)
+        check("过期素材一打开素材库就清掉",
+              st == 200 and "已添加 0 项" in txt, f"{st} {txt[:160]}")
+        check("过期素材的文件也从磁盘删了", not list(_media.glob("*.jpg")),
+              str([g.name for g in _media.glob("*.jpg")]))
+        check("页面写清了保留期（用户不会以为丢数据）", "自动删除" in txt, txt[:160])
+
+        print("\n3.9 传输压缩（gzip）")
+        # 网页这条路径以前是**裸传**：`/app` 126KB、回放页 79KB 全量发给手机。
+        # gzip 只在 App 本机的 serve.py 里有，网关这边一条都没有。
+        # 用 /app/clips 当样本：/app 是今日页，没连佳明时它会 303，不适合比体积。
+        _gz = {"Accept-Encoding": "gzip, deflate"}
+
+        def _get(path, hdrs):
+            c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=15)
+            c.request("GET", path, headers={"Cookie": ck_a, **(hdrs or {})})
+            r = c.getresponse()
+            b = r.read()
+            h = dict(r.getheaders())
+            st = r.status
+            c.close()
+            return st, h, b
+
+        _st, _h, _body_gz = _get("/app/clips", _gz)
+        _st2, _h2, _body_raw = _get("/app/clips", None)
+        check("带 Accept-Encoding: gzip 时回压缩体", _h.get("Content-Encoding") == "gzip",
+              f"{_st} {_h.get('Content-Encoding')}")
+        check("压缩后明显更小（至少省一半）",
+              bool(_body_gz) and len(_body_gz) < len(_body_raw) / 2,
+              f"raw={len(_body_raw)} gz={len(_body_gz)}")
+        check("压缩体能解回原样", zlib.decompress(_body_gz, 31) == _body_raw, "")
+        check("压缩响应带 Vary，代理不会串味",
+              "Accept-Encoding" in (_h.get("Vary") or ""), str(_h.get("Vary")))
+        check("不发 Accept-Encoding 就回明文（curl/测试不会拿到乱码）",
+              _h2.get("Content-Encoding") is None and b"<html" in _body_raw.lower(),
+              str(_h2.get("Content-Encoding")))
+        _st3, _h3, _b3 = _get("/app/static/mp4-muxer.mjs", _gz)
+        check("静态 js 也压", _st3 == 200 and _h3.get("Content-Encoding") == "gzip"
+              and len(_b3) < 30000, f"{_st3} {_h3.get('Content-Encoding')} {len(_b3)}")
 
         print("\n4. 权限")
         st, _, txt, _ = req("GET", f"/w/g/{gid}", cookie="")

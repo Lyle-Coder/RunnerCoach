@@ -872,7 +872,11 @@ def _hms(sec) -> str:
     return "%d:%02d:%02d" % (t // 3600, t % 3600 // 60, t % 60)
 
 
-def render_page(qs: dict | None = None) -> str:
+def render_page(qs: dict | None = None, web: bool = False) -> str:
+    """赛事页。`web=True` 是网页版：**附件上传 / 改名 / GPX / 规程截图 OCR 不渲染**
+    —— 这几样要走 multipart/raw 通道，网页端还没有；与其摆一个点不动的按钮，
+    不如说清楚「在手机上加」。
+    """
     qs = qs or {}
 
     def _q(k: str) -> str | None:
@@ -1241,7 +1245,7 @@ def render_page(qs: dict | None = None) -> str:
             stem = f["name"].rsplit(".", 1)[0]
             rename_form = (
                 '<details class="dmore"><summary>改名</summary>'
-                '<form class="frm" method="post" action="/__event/file">' + HID
+                '<form class="frm" method="post" action="/__event/file_op">' + HID
                 + '<input type="hidden" name="act" value="rename">'
                 f'<input type="hidden" name="name" value="{ui.esc(f["name"])}">'
                 '<div class="frow"><label>新名字<input class="fi" name="new_name" '
@@ -1249,19 +1253,34 @@ def render_page(qs: dict | None = None) -> str:
                 '<div class="fbtns"><button class="btn" type="submit">保存</button>'
                 '<span class="fhint">扩展名自动保留</span></div></form></details>')
             del_form = (
-                '<form class="dinline" method="post" action="/__event/file" '
+                '<form class="dinline" method="post" action="/__event/file_op" '
                 'onsubmit="return confirm(&quot;删掉这个附件？删了要重新上传&quot;)">'
                 + HID + '<input type="hidden" name="act" value="del">'
                 f'<input type="hidden" name="name" value="{ui.esc(f["name"])}">'
                 '<button class="dfb danger" type="submit" '
                 f'aria-label="删除附件 {ui.esc(f["name"])}">删除</button></form>')
-            rows_f.append(
-                f'<div class="df"><div class="dfl">'
-                f'<a class="dfn" href="{prev}">{ui.esc(f["name"])}</a>'
-                f'<span class="dfs">{size}</span></div>'
-                f'<div class="dfa"><a class="dfb" href="{prev}">预览</a>'
-                f'<button class="dfb" data-act="openUrl:{url}" type="button">用其他应用打开</button>'
-                + del_form + "</div>" + rename_form + "</div>")
+            if web:
+                # 网页版：链接走 `/app/event-file/<slug>/<name>`（服务端校验过
+                # 路径与扩展名），浏览器自己就能预览 PDF / 图片。
+                # 「用其他应用打开」是 App 的本机动作，网页上没有，不显示。
+                _link = "/app/event-file/%s/%s" % (slug, _up.quote(f["name"]))
+                rows_f.append(
+                    f'<div class="df"><div class="dfl">'
+                    f'<a class="dfn" href="{ui.esc(_link)}" target="_blank" '
+                    f'rel="noopener">{ui.esc(f["name"])}</a>'
+                    f'<span class="dfs">{size}</span></div>'
+                    f'<div class="dfa">'
+                    f'<a class="dfb" href="{ui.esc(_link)}" target="_blank" '
+                    f'rel="noopener">打开</a>'
+                    + del_form + "</div>" + rename_form + "</div>")
+            else:
+                rows_f.append(
+                    f'<div class="df"><div class="dfl">'
+                    f'<a class="dfn" href="{prev}">{ui.esc(f["name"])}</a>'
+                    f'<span class="dfs">{size}</span></div>'
+                    f'<div class="dfa"><a class="dfb" href="{prev}">预览</a>'
+                    f'<button class="dfb" data-act="openUrl:{url}" type="button">用其他应用打开</button>'
+                    + del_form + "</div>" + rename_form + "</div>")
         files_html = ('<div class="dg">附件 · 点名字在软件内预览；PDF / Office 走系统应用</div>'
                       + "".join(rows_f))
 
@@ -1285,13 +1304,37 @@ def render_page(qs: dict | None = None) -> str:
 
     docs_card = (
         '<p class="hint">赛前要翻的东西都放这里：规则、交通住宿、领物、报名凭证、成绩。'
-        + "规程 PDF、参赛号截图可以点右上「传附件」直接选文件。"
+        + ("规程 PDF、参赛号截图可以点下面的「选文件」直接上传。" if web
+           else "规程 PDF、参赛号截图可以点右上「传附件」直接选文件。")
         + '<b>订好的酒店 / 航班 / 高铁请到 <a href="#trip">行程与预订</a> 单条添加</b>：'
         + "那里能定位并在赛道图上标点，也会单独提醒。</p>"
-        + '<div class="pager" style="margin:10px 0 2px">'
-          f'<div class="btn primary" data-act="attach:{slug}">传附件</div>'
-          '<span class="fhint" style="margin-left:10px">PDF / 图片 / 文本，单个 ≤ 20 MB</span>'
-          "</div>"
+        + ('<div class="pager" style="margin:10px 0 2px">'
+           '<label class="btn primary" style="cursor:pointer">选文件'
+           '<input type="file" id="ev-attach" hidden '
+           'accept=".pdf,.png,.jpg,.jpeg,.txt,.md,.csv,.xlsx,.docx"></label>'
+           '<span class="fhint" style="margin-left:10px">PDF / 图片 / 文本，单个 ≤ 20 MB</span>'
+           '</div>'
+           '<p class="hint" id="ev-attach-msg"></p>'
+           # 网页版上传走 raw body（不是 multipart）：标准库没有解析器，
+           # 手写一份等于多一处会出错的二进制处理。fetch 直接把 File 当 body。
+           '<script>(function(){var el=document.getElementById("ev-attach");'
+           'if(!el)return;el.onchange=function(){var f=this.files&&this.files[0];'
+           'if(!f)return;var box=document.getElementById("ev-attach-msg");'
+           'if(box)box.textContent="正在上传 "+f.name+"…";'
+           'fetch("/app/upload/event-file?slug=' + slug + '&name="'
+           '+encodeURIComponent(f.name),{method:"POST",body:f})'
+           '.then(function(r){return r.json();})'
+           '.then(function(d){'
+           'if(d.ok){location.href="/app/event?slug=' + slug + '&ok="'
+           '+encodeURIComponent(d.msg||"已添加附件")+"#docs";}'
+           'else if(box){box.textContent=d.error||"上传失败";}'
+           '}).catch(function(){if(box)box.textContent="网络断了，稍后再试";});'
+           '};})();</script>'
+           if web else
+           '<div class="pager" style="margin:10px 0 2px">'
+           f'<div class="btn primary" data-act="attach:{slug}">传附件</div>'
+           '<span class="fhint" style="margin-left:10px">PDF / 图片 / 文本，单个 ≤ 20 MB</span>'
+           "</div>")
         + ("".join(docs_rows) if docs_rows else
            '<div class="sub2">还没有文字资料，下面加一条。</div>')
         + files_html + doc_form)
@@ -1726,36 +1769,43 @@ _PREVIEW_TEXT = (".txt", ".md", ".csv", ".ics", ".json")
 _PREVIEW_IMG = (".png", ".jpg", ".jpeg")
 
 
-def render_doc_page(qs: dict | None = None) -> str:
+def render_doc_page(qs: dict | None = None, web: bool = False) -> str:
     """附件在软件内预览：图片直接显示，文本原样排版，PDF / Office 明说去哪看。
 
     WebView 没有内置 PDF 渲染器，硬塞 iframe 只会得到一块空白；
     这类文件老实给「用系统应用打开」，比做一个假预览诚实。
+
+    `web=True` 两处不同，都是**能力**差异不是设计差异：
+    - 附件地址在 `/app/event-file/` 下（网页版统一收进 /app）；
+    - 浏览器自己能内联 PDF，所以那支给「在新窗口打开」的普通链接，
+      而不是 App 的 `data-act="openUrl:"`（网页没有原生桥，点了不会有反应）。
     """
     qs = qs or {}
+    _base = "/app" if web else ""
 
     def _q(k: str) -> str:
         return (qs.get(k) or [""])[0].strip()
 
     slug, name = _q("slug"), _q("name")
     if not slug or not name or "/" in name or "\\" in name or name.startswith("."):
-        return ui.page("EVENT · 资料", "打不开这个附件", "", 
+        return ui.page("EVENT · 资料", "打不开这个附件", "",
                        '<div class="dbig">文件名不合法。</div>'
-                       '<div class="pager"><a class="btn" href="/event">返回赛事</a></div>',
-                       back=("返回赛事", "/event"))
+                       f'<div class="pager"><a class="btn" href="{_base}/event">'
+                       '返回赛事</a></div>',
+                       back=("返回赛事", f"{_base}/event"))
     try:
         slug = E.active_slug(slug)
     except ValueError:
         return ui.page("EVENT · 资料", "找不到这场赛事", "",
                        '<div class="dbig">赛事可能已经被删除。</div>',
-                       back=("返回赛事", "/event"))
+                       back=("返回赛事", f"{_base}/event"))
     fp = E._dir(slug) / name
     if not fp.is_file():
         return ui.page("EVENT · 资料", "附件不见了", "",
                        f'<div class="dbig">赛事目录里没有 {ui.esc(name)}。</div>',
-                       back=("返回赛事", "/event"))
+                       back=("返回赛事", f"{_base}/event"))
     suf = fp.suffix.lower()
-    raw_url = "/event-file/%s/%s" % (slug, _up.quote(name))
+    raw_url = "%s/event-file/%s/%s" % (_base, slug, _up.quote(name))
     if suf in _PREVIEW_IMG:
         body = (f'<img class="dimg" id="pvImg" src="{raw_url}" '
                 f'alt="{ui.esc(name)}">'
@@ -1773,6 +1823,11 @@ def render_doc_page(qs: dict | None = None) -> str:
         except OSError as e:
             text = "读不出来：%s" % e
         body = f'<pre class="dpre">{ui.esc(text)}</pre>'
+    elif web:
+        body = ('<div class="dbig">浏览器能直接打开 PDF；Office 文档请下载后用本地应用看。</div>'
+                f'<div class="pager" style="justify-content:center">'
+                f'<a class="btn primary" href="{raw_url}" target="_blank" '
+                'rel="noopener">在新窗口打开</a></div>')
     else:
         body = ('<div class="dbig">手机里没有内置的 PDF / Office 渲染器，'
                 '点下面用系统应用打开。</div>'
@@ -1784,4 +1839,5 @@ def render_doc_page(qs: dict | None = None) -> str:
                    f"{slug} · {size}",
                    '<div class="card">' + _PV_CSS + body + "</div>",
                    chips=ui.chip(suf.lstrip(".").upper()),
-                   back=("返回赛事", "/event#docs"))
+                   back=("返回赛事", f"{_base}/event#docs"))
+

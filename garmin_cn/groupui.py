@@ -230,36 +230,54 @@ def _km(m: int | float | None) -> str:
 
 # ---------------------------------------------------------------- 账号
 def account_page(token: str, message: str = "", account: str = "",
-                 dev_code: str = "", from_: str = "") -> str:
+                 dev_code: str = "", from_: str = "", web: bool = False,
+                 acct: dict | None = None) -> str:
     """账号页。`from_="groups"` 时返回小组，其余返回「我的」。
 
     同一个页面两个入口（我的 tab / 小组未登录），页内返回必须跟来源一致，
     否则原生按 activeTab 回小组、页内按钮却回我的，两条返回链打架。
+
+    `web=True` 是网页版：
+    - **未登录不渲染发码表单**——网页版有统一登录页（`/app/login`），
+      在这里再放一套，就是两个登录入口（也是两套限流与两步流程）；
+    - 账号现状由 `acct` 传（网页的账号在服务器库 `users` 表，
+      `AC.state()` 读的是本机 `data/account.json`，在这里是空的）；
+    - 表单地址改成 `/app/account/*`，令牌走 Cookie，不再需要隐藏字段。
     """
     from . import account as AC
 
-    _back = (("返回小组", "/groups") if from_ == "groups"
-             else ("返回我的", "/me"))
-    st = AC.state()
+    w = bool(web)
+    base_acc = "/app/account" if w else "/__account"
+    _back = ((("返回小组", "/w") if w else ("返回小组", "/groups"))
+             if from_ == "groups" else ("返回我的", "/app/me" if w else "/me"))
+    tok = "" if w else _tok(token)
+    st = (acct or {"logged_in": False, "label": ""}) if w else AC.state()
     msg = _msg(message)
     if st["logged_in"]:
-        _me = AC.me()
-        _nick = str((_me or {}).get("nickname") or "") if _me.get("ok") else ""
+        if w:
+            # 网页版：昵称与账号都在 users 行上（webapp 算好传进来）
+            _nick = str((acct or {}).get("nickname") or "")
+        else:
+            _me = AC.me()
+            _nick = str((_me or {}).get("nickname") or "") if _me.get("ok") else ""
         body = (msg
                 + sec("当前账号", '<div class="card">'
                       f'<div class="kvline"><span>账号</span><b>{esc(st["label"] or "已登录")}</b></div>'
-                      '<p class="note">令牌只存在这台手机里。换手机重新登录即可'
-                      '找回组和榜单。</p></div>')
+                      + ('<p class="note">登录态在浏览器的 Cookie 里，退出即失效；'
+                         '换个浏览器重新登录就能找回组和榜单。</p></div>'
+                         if w else
+                         '<p class="note">令牌只存在这台手机里。换手机重新登录即可'
+                         '找回组和榜单。</p></div>'))
                 # 账号昵称是建组/入组时的默认名字，在这里改一次就够
                 + sec("昵称", '<div class="flat">'
-                      f'<form action="/__account/nickname" method="post">{_tok(token)}'
+                      f'<form action="{base_acc}/nickname" method="post">{tok}'
                       '<div class="setrow"><span>昵称</span>'
                       f'<input type="text" name="nickname" maxlength="16" value="{esc(_nick)}" '
                       'placeholder="榜上显示的名字" aria-label="账号昵称">'
                       '<button class="btn sm" type="submit">改</button></div></form>'
                       '<div class="tinyline">建组、入组时默认用它；组里还可以单独改。</div>'
                       '</div>')
-                + f'<form action="/__account/logout" method="post">{_tok(token)}'
+                + f'<form action="{base_acc}/logout" method="post">{tok}'
                   '<div class="pager"><button class="btn" type="submit">退出登录</button></div></form>'
                 # 注销：隐私说明里承诺「随时能删」，页面上就必须有入口。
                 # 折起来 + 勾选 + 二次确认，和「解散小组」同一套处理。
@@ -267,14 +285,27 @@ def account_page(token: str, message: str = "", account: str = "",
                   '<span class="fx">›</span></summary><div class="foldbody">'
                   '<p class="note">账号立即失效，你在各小组的里程、评论、目标全部删除，'
                   '邮箱/手机号清空，不能恢复。</p>'
-                  f'<form action="/__account/delete" method="post">{_tok(token)}'
+                  f'<form action="{base_acc}/delete" method="post">{tok}'
                   '<label class="ckline"><input type="checkbox" name="confirm" value="1">'
                   ' 我知道注销不能恢复</label>'
                   '<div class="pager"><button class="btn danger" type="submit" '
                   'onclick="return confirm(\'注销账号？这个动作不能撤销\')">注销</button>'
                   '</div></form></div></details>')
         return page("ACCOUNT", "账号", "已登录", body,
-                    foot="登录令牌只存在这台手机里，不会上传到别处。",
+                    foot=("登录令牌只存在浏览器的 Cookie 里，退出即失效。" if w
+                          else "登录令牌只存在这台手机里，不会上传到别处。"),
+                    back=_back)
+
+    if w:
+        # 网页版别再摆一套发码表单：`/app/login` 才是唯一登录入口
+        # （两步、限流、Cookie 都在那边）。这里只做「你是谁 → 去登录」。
+        return page("ACCOUNT", "账号", "登录后可以建组、加入朋友的组",
+                    msg + '<div class="card"><p class="note">账号用于小组、榜单和'
+                    '平台额度，不绑定跑步数据。网页版登录在登录页完成：'
+                    '先填邮箱，再填收到的验证码。</p>'
+                    '<div class="pager"><a class="btn primary" '
+                    'href="/app/login?next=/app/account">去登录</a></div></div>',
+                    foot="登录令牌只存在浏览器的 Cookie 里，退出即失效。",
                     back=_back)
 
     tip = ""
@@ -763,6 +794,9 @@ def bingo_page(token: str, gid: int, message: str = "") -> str:
 
 # ---------------------------------------------------------------- 组内路线
 MAP_W, MAP_H = 392, 300
+# 足迹回看多少周（默认）。和服务端 `groups.MAP_WEEKS` 同一口径：12 周能看清
+# 「常跑的几条线」，又不至于把一整年的通勤糊成一片。
+MAP_WEEKS_DEFAULT = 12
 # 分片时用矮一点的图幅：一片一张，三片就顶两屏，太高了反而看不到全貌。
 SHARD_H = 190
 # 「共同跑过」的格子上不是任何人的颜色，而是一个独立的信息层。
@@ -818,14 +852,32 @@ def _weight_label(p: dict) -> str:
     return f"{km:.1f}km" if km > 0.05 else f'{len(p.get("cells") or [])} 格'
 
 
-def _op_of(meters: float) -> float:
-    """该格总跑量 → 填充不透明度。跑得越多越实，一眼看出「这块是热区」。
+def _op_of(hits: float, total: int = 1) -> float:
+    """该格在窗口里被跑过几周 → 填充不透明度。
 
-    档位间距拉大（0.30 / 0.52 / 0.78）：0.42/0.60/0.80 在蓝色上几乎看不出
-    差别，而「深浅代表跑量」这件事只有对比够强才成立。
+    2026-11 起足迹是累积的，深浅不能再按「窗口内总里程」分档：同一个格子
+    每跑一次就加一次里程，常跑的通勤路口能到单次长距离的十倍以上，按里程
+    分档时几乎所有格子都顶到最实，深浅就失去意义了。**周数**是个有界的量
+    （1..total），天然能铺开，也更符合「这块我常跑」这个直觉。
+
+    `hits <= 0` 时退回老口径（按单周里程分档）：老服务端不发 hits。
     """
+    if hits <= 0:
+        return 0.30
+    r = hits / max(1, total)
+    if r >= 0.60:
+        return 0.80
+    if r >= 0.30:
+        return 0.62
+    if r >= 0.15:
+        return 0.46
+    return 0.30
+
+
+def _op_meters(meters: float) -> float:
+    """老口径：单周里程 → 不透明度（没有 hits 时用）。"""
     if meters <= 0:
-        return 0.52          # 老数据没有跑量，给个中间值
+        return 0.52
     if meters < 800:
         return 0.30
     if meters < 2000:
@@ -833,12 +885,16 @@ def _op_of(meters: float) -> float:
     return 0.78
 
 
-def map_page(token: str, gid: int, message: str = "") -> str:
-    """组内路线图：每人一种颜色，把本周跑过的 500 m 格子画在底图上。
+def map_page(token: str, gid: int, message: str = "",
+             weeks: int | str | None = None) -> str:
+    """组内足迹图：每人一种颜色，把窗口内跑过的 500 m 格子画在底图上。
 
     这里画的是**格子**不是轨迹。格号是 500 m 见方的一片区域，还原不出你走的
     是哪条人行道；轨迹点是精确到米的行踪，两者不是一个量级。组页的承诺因此
     只在「格子」这一层成立，页面底部要把这句话写清楚。
+
+    2026-11 之前这里只画本周、且服务端每周清零；现在攒着看，`weeks` 决定
+    回看多久（4/12/52，默认 12）。
     """
     import hashlib
 
@@ -847,7 +903,12 @@ def map_page(token: str, gid: int, message: str = "") -> str:
     from . import group as G
 
     today = dt.date.today().isoformat()
-    r = G.map_data(gid, today)
+    # `?w=` 来自地址栏，可能是任何字符串；解析失败退回默认，不抛 500
+    try:
+        _weeks = int(weeks or MAP_WEEKS_DEFAULT)
+    except (TypeError, ValueError):
+        _weeks = MAP_WEEKS_DEFAULT
+    r = G.map_data(gid, today, _weeks)
     if not r.get("ok"):
         body = (_msg(message)
                 + f'<div class="card"><p class="note">{esc(r.get("error") or "打不开地图")}</p>'
@@ -857,6 +918,9 @@ def map_page(token: str, gid: int, message: str = "") -> str:
     people = r.get("people") or []
     mine = next((p for p in people if p.get("is_me")), None)
     others = [p for p in people if not p.get("is_me")]
+    # 服务端可能把 weeks 夹回合法范围，以它回的为准
+    _weeks = int(r.get("weeks") or _weeks)
+    _hit_weeks = int(r.get("hit_weeks") or 1)
 
     all_cells: list[str] = []
     for p in people:
@@ -873,17 +937,18 @@ def map_page(token: str, gid: int, message: str = "") -> str:
             for c in all_cells:
                 pts.extend([[lat, lon] for lat, lon in EX.cell_corners(c)])
             ident = "gmap%d-%s-%s" % (
-                gid, str(r.get("from") or "")[:10],
+                gid, str(r.get("since") or r.get("from") or "")[:10],
                 hashlib.md5(",".join(sorted(all_cells)).encode()).hexdigest()[:10])
             bm = BM.ensure(pts, MAP_W, MAP_H, ident=ident)
-            svg = _map_svg(pts, people, bm, EX, BM)
+            svg = _map_svg(pts, people, bm, EX, BM, weeks=_hit_weeks)
         else:
             # 我那片排第一：跨省的组里，先看到的应该是自己所在的城市。
             # 稳定排序，同组内仍按格子数从多到少。
             if mine:
                 _myset = set(mine["cells"])
                 shards.sort(key=lambda sh: 0 if _myset & set(sh) else 1)
-            svg = _shards_html(gid, r, shards, people, EX, BM, hashlib)
+            svg = _shards_html(gid, r, shards, people, EX, BM, hashlib,
+                               weeks=_hit_weeks)
             sharded = True
 
     # 图例：颜色 + 名字 + 格数。人多了会换行，不挤成一条。
@@ -894,6 +959,20 @@ def map_page(token: str, gid: int, message: str = "") -> str:
     _shared_n = _shared_count(people)
     if _shared_n:
         legend += (f'<span class="lgi"><i class="sh"></i>共同<b>{_shared_n}</b></span>')
+    # 开着共享却没有格子的人。这个数必须单独说：不然「我明明开了，图上
+    # 没有我」只能靠猜——是没跑、是手机没补上轨迹，还是服务端没收到。
+    _silent_n = int(r.get("silent") or 0)
+    if _silent_n:
+        legend += (f'<span class="lgi"><i class="sh" style="opacity:.35"></i>'
+                   f'暂无轨迹<b>{_silent_n}</b></span>')
+
+    # 回看范围。足迹攒起来之后「多久」成了必须说清的一件事：4 周能看清
+    # 最近常跑的几条线，52 周是一整年的活动范围，两者看起来完全不同。
+    _rng = ""
+    for _w, _label in ((4, "近 4 周"), (12, "近 12 周"), (52, "近 1 年")):
+        _cls = "btn sm primary" if int(_weeks) == _w else "btn sm"
+        _rng += (f'<a class="{_cls}" href="/groups/{gid}/map?w={_w}">{_label}</a>')
+    _rng = f'<div class="pager" style="gap:8px">{_rng}</div>'
 
     # 我自己的开关。2026-11-23 起默认开，所以「已开启」这一侧必须写清
     # 共享的到底是什么：默认开意味着用户不会经过「点一下才知道」这一步，
@@ -910,7 +989,7 @@ def map_page(token: str, gid: int, message: str = "") -> str:
                '<input type="hidden" name="on" value="0">'
                '<div class="setrow"><span class="nowrap">路线共享</span>'
                '<span class="note" style="flex:1 1 auto;margin:0">'
-               f'已开启 · 本周 {_my_cells} 格 · 只传格子编号，不含轨迹'
+               f'已开启 · 累计 {_my_cells} 格 · 只传格子编号，不含轨迹'
                '</span>'
                '<button class="btn sm" type="submit">关掉</button></div></form>')
     else:
@@ -918,18 +997,19 @@ def map_page(token: str, gid: int, message: str = "") -> str:
                '<input type="hidden" name="on" value="1">'
                '<div class="setrow"><span class="nowrap">路线共享</span>'
                '<span class="note" style="flex:1 1 auto;margin:0">'
-               '开启后同组能看到你本周跑过哪些 500 米格子</span>'
+               '开启后同组能看到你跑过哪些 500 米格子（累计保留一年）</span>'
                '<button class="btn sm primary" type="submit">开启</button></div></form>')
 
     # 分片时 _shards_html 里每片自带卡片和图例，这里不能再套一层——
     # 套了会在最下面多出一条对不上任何一张图的图例。
     if not svg:
-        _map_block = ('<div class="card"><p class="note">这周还没有人共享路线。'
+        _map_block = ('<div class="card"><p class="note">这段时间还没有人共享足迹。'
                       '打开下面的开关，你的足迹会以 500 米格子的形式出现在这里。</p></div>')
     elif sharded:
         _map_block = svg
     else:
         _map_block = _map_card(svg, legend)
+    _map_block = _rng + _map_block
 
     # 路线分享挂在足迹页底部：它和格子是同一件事的两种精度——格子说
     # 「跑过哪片」，路线说「具体怎么跑」。分开放会让人以为这是两个功能。
@@ -944,12 +1024,16 @@ def map_page(token: str, gid: int, message: str = "") -> str:
             + _map_block
             + _route_sec
             + sec("我的设置", '<div class="flat">' + _sw + '</div>')
-            + '<p class="note">每格的颜色归**跑得最多**的那个人，颜色越深说明'
-              '这格被跑得越多；两个人跑量接近的格子显示为白色。'
+            + '<p class="note">每格的颜色归**跑过这格最多的**那个人，颜色越深说明'
+              '这段时间里跑过的周数越多；两个人跑量接近的格子显示为白色。'
               '地图上只有 500 米见方的格子和格内里程，没有轨迹线、没有配速、'
               '没有心率。关掉共享的那一刻，服务端会把这些格子删掉。</p>')
 
-    title = f"{len(people)} 人 · {int(r.get('cells') or 0)} 格" if people else "这周还没有路线"
+    _span = ("近 12 周" if int(_weeks) == 12 else
+             ("近 4 周" if int(_weeks) == 4 else
+              ("近 1 年" if int(_weeks) == 52 else f"近 {int(_weeks)} 周")))
+    title = (f"{len(people)} 人 · {int(r.get('cells') or 0)} 格 · {_span}"
+             if people else f"{_span}还没有路线")
     return page("GROUP", "组内路线", title, body,
                 foot="只上传 500 米网格，不上传轨迹、配速和位置点。",
                 back=("返回小组", f"/groups/{gid}"))
@@ -963,6 +1047,8 @@ def _route_svg(points, bm, color: str = "#4EA1FF",
     路网上「格子在这、线在那」，用户会以为数据错了。
     """
     from . import basemap as BM
+
+    import hashlib as _hl
 
     W, H = w, h
     meta = (bm or {}).get("meta") or {}
@@ -1000,17 +1086,36 @@ def _route_svg(points, bm, color: str = "#4EA1FF",
     _step = max(1, len(_px_all) // 200)
     _line = ";".join(f"{x / W * 100:.2f},{y / H * 100:.2f}"
                      for x, y in _px_all[::_step])
-    bg = (f'<image href="/basemap/{esc(bm["png"].name)}" x="0" y="0" '
-          f'width="{iw}" height="{ih}" preserveAspectRatio="none" '
-          f'style="filter:brightness(.58) saturate(.66) contrast(1.04)" '
-          f'transform="translate({tx:.2f},{ty:.2f}) scale({s:.4f})"/>' if bm else
-          '<rect x="0" y="0" width="100%" height="100%" fill="#0E1621"/>')
+    # 底图走 svg 元素自己的 CSS 多重背景，理由见 `_map_svg` 顶上那段：
+    # 有些浏览器内核根本不加载 SVG `<image>`（服务端日志里连请求都没有）。
+    if bm:
+        _n = esc(bm["png"].name)
+        _bw, _bh = iw * s, ih * s
+
+        def _pos(off: float, box: float, img: float) -> float:
+            dd = box - img
+            if dd >= -0.01:
+                return 0.0
+            return max(0.0, min(1.0, off / dd)) * 100.0
+
+        _bg_style = (
+            "background-image:"
+            "linear-gradient(#0A14249E,#0A14249E),"
+            f"url('/basemap/{_n}');"
+            f"background-size:100% 100%,{_bw / W * 100:.3f}% {_bh / H * 100:.3f}%;"
+            f"background-position:0 0,{_pos(tx, W, _bw):.3f}% "
+            f"{_pos(ty, H, _bh):.3f}%;"
+            "background-repeat:no-repeat;background-color:#0E1621;")
+    else:
+        _bg_style = "background-color:#0E1621;"
     return (f'<svg class="gmap" viewBox="0 0 {W} {H}" '
+            f'style="{_bg_style}" '
             f'data-line="{_line}" '
-            f'xmlns="http://www.w3.org/2000/svg" role="img" aria-label="这条路线的轨迹">'
-            '<defs><clipPath id="rtclip">'
+            f'xmlns="http://www.w3.org/2000/svg" '
+            f'role="img" aria-label="这条路线的轨迹">'
+            f'<defs><clipPath id="rtclip">'
             f'<rect x="0" y="0" width="{W}" height="{H}" rx="12"/></clipPath></defs>'
-            f'<g clip-path="url(#rtclip)">{bg}'
+            f'<g clip-path="url(#rtclip)">'
             f'<path d="{d}" fill="none" stroke="{esc(color)}" stroke-width="3.2" '
             'stroke-linejoin="round" stroke-linecap="round" '
             'style="filter:drop-shadow(0 0 4px rgba(78,161,255,.55))"/>'
@@ -1395,7 +1500,8 @@ def route_page(token: str, gid: int, rid: int, message: str = "") -> str:
     return _html.replace("</body>", _js + _gpx_js + "</body>")
 
 
-def _shards_html(gid: int, r: dict, shards, people, EX, BM, hashlib) -> str:
+def _shards_html(gid: int, r: dict, shards, people, EX, BM, hashlib,
+                 weeks: int = 1) -> str:
     """跨省时一片一张小地图。
 
     片是按 0.5° 网格聚出来的，标题取该片第一个格子的逆地理编码（「西安」），
@@ -1426,7 +1532,8 @@ def _shards_html(gid: int, r: dict, shards, people, EX, BM, hashlib) -> str:
         n = sum(len(p["cells"]) for p in sub)
         out += (f'<div class="shard-h"><span>{esc(name)}</span>'
                 f'<i>{n} 格</i></div>')
-        out += _map_card(_map_svg(pts, sub, bm, EX, BM, w=MAP_W, h=SHARD_H), legend)
+        out += _map_card(_map_svg(pts, sub, bm, EX, BM, w=MAP_W, h=SHARD_H,
+                                  weeks=weeks), legend)
     return out
 
 
@@ -1445,12 +1552,15 @@ def _map_card(svg: str, legend: str) -> str:
     return ('<div class="card gmapcard">' + svg + lg + '</div>')
 
 
-def _map_svg(pts, people, bm, EX, BM, w: int = MAP_W, h: int = MAP_H) -> str:
+def _map_svg(pts, people, bm, EX, BM, w: int = MAP_W, h: int = MAP_H,
+             weeks: int = 1) -> str:
     """底图 + 每人一条彩色格子带。
 
     变换和活动图用同一套 `p' = p*s + t`（见 actcard._track_on_map 的注释）：
     底图和格子共用一个变换，才不会出现「路网在左、脚印在右」。
     """
+    import hashlib as _hl
+
     W, H = w, h
     meta = (bm or {}).get("meta") or {}
     iw, ih = int(meta.get("w") or W), int(meta.get("h") or H)
@@ -1481,19 +1591,34 @@ def _map_svg(pts, people, bm, EX, BM, w: int = MAP_W, h: int = MAP_H) -> str:
                     (1 - (lat - la0) / dlat) * (H - 24) + 12)
 
     # 每格的归属由**跑量**决定：谁在这格里跑得最多、且占到 OWNER_SHARE 以上，
-    # 这块就归他的颜色；达不到就是「共同」（白色）。深浅再按该格总跑量走，
-    # 一眼看出哪片是热区。
+    # 这块就归他的颜色；达不到就是「共同」（白色）。深浅另按「跑过几周」走，
+    # 一眼看出哪片是常年跑的地方。
+    #
+    # 归属看跑量、深浅看周数，两个维度分开：归属是「这块主要是谁的」，
+    # 深浅是「这块多常用」，混成一个数会让「偶尔跑一次的长距离」压过
+    # 「每周都跑的通勤」。
     #
     # 为什么不能靠绘制顺序：那样后画的会把先画的盖掉，A 和 B 跑同一条路时
     # A 等于从图上消失了。
     owners = _cell_owners(people)
     color_of = {p.get("user_id"): p["color"] for p in people}
+    # 每格「窗口里被跑过几周」：取各人里最大的那个。深浅按它分档，见 _op_of。
+    hits_of: dict[str, int] = {}
+    for p in people:
+        for c, hv in (p.get("hits") or {}).items():
+            try:
+                hv = int(hv or 0)
+            except (TypeError, ValueError):
+                hv = 0
+            if hv > hits_of.get(c, 0):
+                hits_of[c] = hv
 
     # 按（颜色, 深浅档）分组，一组一条 path——否则每格一条 path，
     # 几百个格子就是几百个元素。
     buckets: dict[tuple, list[str]] = {}
     for c, (u, share, tot) in owners.items():
-        key = (u if share >= OWNER_SHARE else None, round(_op_of(tot), 2))
+        op = _op_of(hits_of[c], weeks) if c in hits_of else _op_meters(tot)
+        key = (u if share >= OWNER_SHARE else None, round(op, 2))
         buckets.setdefault(key, []).append(c)
 
     def _quad(cells) -> str:
@@ -1521,25 +1646,52 @@ def _map_svg(pts, people, bm, EX, BM, w: int = MAP_W, h: int = MAP_H) -> str:
                   f' stroke="{esc(col)}" stroke-opacity="0.95"'
                   f' stroke-width="0.45" stroke-linejoin="round"/>')
 
-    # 底图必须压暗：高德给的是浅色图，直接铺在暗色卡片上像一张纸糊在屏幕上，
-    # 而且格子的颜色会被底图抢掉。
-    # 亮度压到 .46 而不是 .58：.58 是按城市级（zoom 11 左右）的灰调底图调的，
-    # 分片之后每片 zoom 更高、是街道级配色，底子本身就是白的，.58 压不住。
-    bg = (f'<image href="/basemap/{esc(bm["png"].name)}" x="0" y="0" '
-          f'width="{iw}" height="{ih}" preserveAspectRatio="none" '
-          f'style="filter:brightness(.46) saturate(.6) contrast(1.04)" '
-          f'transform="translate({tx:.2f},{ty:.2f}) scale({s:.4f})"/>' if bm else
-          '<rect x="0" y="0" width="100%" height="100%" fill="#0E1621"/>')
-    # 再罩一层深蓝，把底图的色温拉回到 App 的冷色调
-    veil = ('<rect x="0" y="0" width="100%" height="100%" fill="#0A1424" '
-            'fill-opacity="0.34"/>')
+    # 底图两个坑，见本函数上面那段说明：
+    # 1) **不用 CSS filter**——SVG `<image>` 挂 CSS 滤镜在旧内核上整张图不渲染，
+    #    压暗改成叠深蓝（不依赖滤镜能力）；
+    # 2) **href 与 xlink:href 双写**——老内核只认 xlink，只写 href 时浏览器
+    #    连请求都不发，服务端日志里看不到 /basemap/，表现就是「底图全空」。
+    # 底图**不再放进 SVG 内容**（`<image>`），改成 svg 元素自己的 CSS 多重背景：
+    #   background-image: linear-gradient(压暗层), url(底图)
+    #
+    # 为什么放弃 <image>：2026-11-27 用户在手机上看到底图整块空白，服务端日志里
+    # 用户打开页面那一秒**一条 /basemap/ 请求都没有**——不是 404、不是鉴权，
+    # 是那个浏览器内核根本不加载 SVG <image>。补 `xlink:href` 也没用。
+    # CSS 背景图这条路连远古内核都支持，且压暗直接用一层渐变叠上去，不必再跟
+    # SVG 的半透明合成较劲（纯色 fill-opacity 叠 <image> 在部分合成路径里等于没画）。
+    #
+    # 定位用**百分比**：`background-position` 的百分比语义是「图片的 p% 对齐容器
+    # 的 p%」，即 offset = (容器 - 图片) × p，所以 p = 平移量 / (画幅 - 图片尺寸)。
+    # 好处是容器随 CSS 缩放时底图自己跟着动，不用重算像素。
+    if bm:
+        _n = esc(bm["png"].name)
+        _bw, _bh = iw * s, ih * s
+
+        def _pos(off: float, box: float, img: float) -> float:
+            d = box - img
+            if d >= -0.01:          # 图片比画幅还小：左上对齐即可
+                return 0.0
+            return max(0.0, min(1.0, off / d)) * 100.0
+
+        _bg_style = (
+            "background-image:"
+            "linear-gradient(#0A14249E,#0A14249E),"     # 62% 深蓝压暗层
+            f"url('/basemap/{_n}');"
+            f"background-size:100% 100%,{_bw / W * 100:.3f}% {_bh / H * 100:.3f}%;"
+            f"background-position:0 0,{_pos(tx, W, _bw):.3f}% "
+            f"{_pos(ty, H, _bh):.3f}%;"
+            "background-repeat:no-repeat;background-color:#0E1621;")
+    else:
+        _bg_style = "background-color:#0E1621;"
     credit = ('<text x="' + str(W - 8) + '" y="' + str(H - 7) +
               '" text-anchor="end" class="mapsrc">高德地图</text>')
     return (f'<svg class="gmap" viewBox="0 0 {W} {H}" '
-            f'xmlns="http://www.w3.org/2000/svg" role="img" aria-label="组内本周路线">'
+            f'style="{_bg_style}" '
+            f'xmlns="http://www.w3.org/2000/svg" '
+            f'role="img" aria-label="组内本周路线">'
             f'<defs><clipPath id="gmclip"><rect x="0" y="0" width="{W}" '
             f'height="{H}" rx="12"/></clipPath></defs>'
-            f'<g clip-path="url(#gmclip)">{bg}{veil}{paths}{credit}</g></svg>')
+            f'<g clip-path="url(#gmclip)">{paths}{credit}</g></svg>')
 
 
 # ---------------------------------------------------------------- 动态
@@ -2547,7 +2699,10 @@ def group_page(token: str, gid: int, message: str = "", feed_n: int = 0,
                       else _pair["small"])
             _me_side = _pair["small"] if _pair["small"]["user_id"] == _me_uid else _pair["big"]
             _res = {"double": "双人徽章", "upset": "逆袭", "big_only": "让分达成",
-                    "split": "一人达成", "none": "都还差一点"}.get(
+                    "split": "一人达成", "none": "都还差一点",
+                    # 周内不下结论（见服务器 `ranking.week_closed`）：
+                    # 写「逆袭」会让周二的一屏看着像定局，之后还可能翻。
+                    "pending": "周结束后结算"}.get(
                         _pair.get("result") or "", "")
             # 让出去多少 = 让分后的目标 - 自报目标。服务端有 handicap_km，
             # 但老服务端没有这个字段，所以这里也自己算一遍（别显示「多背 0」）。
@@ -2582,7 +2737,10 @@ def group_page(token: str, gid: int, message: str = "", feed_n: int = 0,
                           if r.get("user_id") == _me_uid), "")
             _ptail = {"hit": f'<b class="hit">猜中 +{float(_rule.get("predict_hit") or 2):g}</b>',
                       "wrong": f'<b>被打脸，他 +{float(_rule.get("predict_face") or 3):g}</b>',
-                      "unknown": '<s>还没法结算</s>'}.get(str(_pres or ""), "")
+                      "unknown": '<s>还没法结算</s>',
+                      # 周内只写「等周末」，不写「猜中」——分还没发，
+                      # 结论也可能翻（用户 2026-11-27 报的就是「没结算就显示猜中加分」）。
+                      "pending": '<s>周结束后结算</s>'}.get(str(_pres or ""), "")
             if _pa:
                 rows.append(("预言", f'猜 <b>{esc(_pa)}</b><s>这周完不成</s>' + _ptail))
 

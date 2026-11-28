@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import base64
+import datetime as dt
 import html as H
 import json
 import os
@@ -28,7 +29,10 @@ import threading
 import time
 import urllib.parse
 import uuid
+import zlib
 from pathlib import Path
+
+import mediaclean as MC
 
 APP_DIR = Path(__file__).resolve().parent
 WEB_DIR = APP_DIR / "web"
@@ -279,6 +283,21 @@ def _del_creds(uid: int, source: str | None = None) -> None:
         pass
 
 
+def _coros_email(uid: int) -> str:
+    """高驰 token 里记着的账号（`data/coros_auth.json`）。
+
+    高驰连上之后只留 token，`web_creds` 里不再有它的条目；页面要显示
+    「已连接 xxx@xx」就得从这份 token 读——和 `CorosCloud.load()` 同一个来源，
+    不另存一份。
+    """
+    p = _home(uid) / "data" / "coros_auth.json"
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(d.get("email") or "") if isinstance(d, dict) else ""
+
+
 def _has_key(uid: int) -> bool:
     """这个用户有没有配佳明官方 API 密钥（只读、长期、不用密码的那条通道）。
 
@@ -341,22 +360,64 @@ def _set_cookie(token: str) -> str:
     return "; ".join(bits)
 
 
-def _send_html(handler, body: str | bytes, code: int = 200,
+_GZIP_MIN = 1024          # 小于 1KB 压了反而更大（gzip 头 18 字节 + 表）
+_GZIP_LEVEL = 6           # 1~9 之间：6 的压缩率已经到 9 的 95%，速度快一倍多
+_GZIP_CACHE: dict[str, tuple[int, int, bytes]] = {}
+
+
+def _accepts_gzip(handler) -> bool:
+    return "gzip" in (handler.headers.get("Accept-Encoding") or "").lower()
+
+
+def _gzip(raw: bytes) -> bytes:
+    """gzip 压缩（zlib + wbits=31 就是带 gzip 头的 deflate）。"""
+    co = zlib.compressobj(_GZIP_LEVEL, zlib.DEFLATED, 31)
+    return co.compress(raw) + co.flush()
+
+
+def _send_text(handler, raw: bytes, ctype: str, code: int = 200,
+               cache: str = "no-store",
                headers: list[tuple[str, str]] | None = None) -> None:
-    raw = body.encode("utf-8") if isinstance(body, str) else body
+    """文本响应的统一出口：能压就压，`Content-Length` 给压缩后的长度。
+
+    为什么必须压：`/app` 126KB、回放页 79KB、`html2canvas.min.js` 200KB，
+    以前全是**裸传**（网关这条路径没有压缩，gzip 只在 App 本机的
+    `serve.py` 里）。手机上这相当于每开一个页面多跑 100KB 流量，首屏慢得
+    很直观。实测这些页面都能压到原来的 1/4 左右。
+
+    只在客户端明说支持时才压：解压是浏览器的活，但 `curl` / 测试客户端
+    不发 `Accept-Encoding`，拿到压缩体会当成乱码——不主动降级就是 bug。
+    """
+    body = raw
+    if len(raw) >= _GZIP_MIN and _accepts_gzip(handler):
+        body = _gzip(raw)
+        if len(body) >= len(raw):         # 压不动（已压过的二进制）就发原件
+            body = raw
     handler.send_response(code)
-    handler.send_header("Content-Type", "text/html; charset=utf-8")
-    handler.send_header("Content-Length", str(len(raw)))
-    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Content-Type", ctype)
+    handler.send_header("Content-Length", str(len(body)))
+    if body is not raw:
+        handler.send_header("Content-Encoding", "gzip")
+        # 有 `Vary` 才能让中间的代理/缓存按编码分开存，否则可能把压缩体
+        # 喂给不支持 gzip 的客户端。
+        handler.send_header("Vary", "Accept-Encoding")
+    handler.send_header("Cache-Control", cache)
     handler.send_header("Connection", "close")
     for k, v in (headers or []):
         handler.send_header(k, v)
     handler.end_headers()
     try:
-        handler.wfile.write(raw)
+        handler.wfile.write(body)
     except (BrokenPipeError, ConnectionResetError):
         pass
     handler.close_connection = True
+
+
+def _send_html(handler, body: str | bytes, code: int = 200,
+               headers: list[tuple[str, str]] | None = None) -> None:
+    raw = body.encode("utf-8") if isinstance(body, str) else body
+    _send_text(handler, raw, "text/html; charset=utf-8", code,
+               headers=headers)
 
 
 def _redirect(handler, location: str, code: int = 303,
@@ -466,6 +527,117 @@ body{padding-bottom:calc(64px + env(safe-area-inset-bottom))!important}
 """
 
 
+# 底图内联上限，和 `webgroup._INLINE_MAX` 同一个数：base64 还要胀 1/3，
+# 再大就得不偿失（一张 219 KB 的图内联成 292 KB，正好是压缩前的一倍）。
+_INLINE_MAX = 220_000
+_BM_CACHE: dict = {}
+
+
+def _basemap_src(uid: int | None, name: str) -> str:
+    """底图 → `data:` URI；找不到或太大就返回空串（调用方退回 URL）。
+
+    **为什么必须内联**：2026-11-28 第五次栽在同一个坑上。夸克 / QQ / UC 这类
+    浏览器的「省流 · 云加速」把页面里的子资源交给自己的代理：`/app/basemap/*.png`
+    要么请求压根不到源站，要么 200 了也画成破图——服务端日志干干净净，页面上
+    底图整块空白。组页 11-27 已经改成内联（`webgroup._png_src`），活动图和
+    回放页还留着 URL，于是「活动图底图没了、回放卡在第一帧」（回放更惨：
+    底图是 boot 的硬条件，拿不到就不开播）。
+    页面里不再有第二个请求，是唯一在所有内核上都成立的做法。
+    """
+    cands = []
+    if uid is not None:
+        # 不用 `_home()`：它有 mkdir 的副作用，只看图不该顺手建目录。
+        cands.append(USERS_DIR / str(int(uid)) / "data" / "basemaps" / name)
+    cands.append(APP_DIR / "data" / "basemaps" / name)
+    for p in cands:
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if not p.is_file():
+            continue
+        if st.st_size > _INLINE_MAX:
+            return ""
+        key = (str(p), int(st.st_mtime), int(st.st_size))
+        hit = _BM_CACHE.get(key)
+        if hit:
+            return hit
+        try:
+            val = ("data:image/png;base64,"
+                   + base64.b64encode(p.read_bytes()).decode("ascii"))
+        except OSError:
+            return ""
+        if len(_BM_CACHE) > 24:
+            _BM_CACHE.clear()
+        _BM_CACHE[key] = val
+        return val
+    return ""
+
+
+# `/basemap/x.png?v=1795819327`：版本号（query）也要一起吃掉，否则内联之后
+# 那串 `?v=` 会留在 data URI 后面，变成一张解不出来的图。
+_BM_ATTR_RE = re.compile(
+    r"""(src|href)=(["'])/basemap/([A-Za-z0-9._-]+\.png)(?:\?[^"']*)?\2""")
+_BM_CSS_RE = re.compile(
+    r"""url\((["']?)/basemap/([A-Za-z0-9._-]+\.png)(?:\?[^)'"]*)?\1\)""")
+
+
+def _inline_basemaps(html: str, uid: int | None) -> str:
+    """把页面里的 `/basemap/*.png` 全部换成 data URI（换不了的原样留着）。
+
+    `uid` 可以是 None：`_webify` 那条公共路径不知道是谁的页面，但服务端自己
+    生成的底图（`APP_DIR/data/basemaps`）还是能认出来，能内联的就内联。
+    页面里没有 `/basemap/` 时直接返回——这是每个页面都会走一遍的热路径。
+    """
+    if "/basemap/" not in html:
+        return html
+
+    def attr(m):
+        src = _basemap_src(uid, m.group(3))
+        return m.group(0) if not src else "%s=%s%s%s" % (
+            m.group(1), m.group(2), src, m.group(2))
+
+    def css(m):
+        src = _basemap_src(uid, m.group(2))
+        if not src:
+            return m.group(0)
+        q = m.group(1) or ""
+        return "url(%s%s%s)" % (q, src, q)
+
+    html = _BM_ATTR_RE.sub(attr, html)
+    return _BM_CSS_RE.sub(css, html)
+
+
+def _asset_urls(html: str, uid: int | None = None) -> str:
+    """把 App 本机服务的静态资源路径改到网页版的位置。
+
+    `/basemap/` → `/app/basemap/`、`/content/` → `/v1/content/`；
+    底图**优先内联成 data URI**（找不到文件才退回 URL，原因见 `_basemap_src`）。
+
+    **必须同时改 `src` 和 `href`**：actcard 的底图是
+    `<image href="/basemap/xxx.png">`（SVG 里没有 `src`），只改 `src` 的话
+    那张图 404，页面上表现成「轨迹卡一片黑、只剩一条发光折线」——看起来
+    像轨迹画错了，实际上是底图根本没加载。2026-11-27 就是这么踩的。
+    """
+    html = _inline_basemaps(html, uid)
+    html = re.sub(r'(src|href)="/(basemap|content)/',
+                  lambda m: '%s="/%s/%s/' % (
+                      m.group(1), "app" if m.group(2) == "basemap" else "v1",
+                      m.group(2)), html)
+    html = re.sub(r"(src|href)='/(basemap|content)/",
+                  lambda m: "%s='/%s/%s/" % (
+                      m.group(1), "app" if m.group(2) == "basemap" else "v1",
+                      m.group(2)), html)
+    # 第三处：`style="background-image:url(/basemap/x.png)"`。
+    # 2026-11-27 起组页的底图不再是 SVG `<image>`（有些内核根本不加载它），
+    # 改成 CSS 背景图，路径写在 style 里——不认这个形状就整页没底图。
+    html = re.sub(r"""url\((['"]?)/(basemap|content)/""",
+                  lambda m: "url(%s/%s/%s/" % (
+                      m.group(1), "app" if m.group(2) == "basemap" else "v1",
+                      m.group(2)), html)
+    return html
+
+
 def _webify(html: str) -> str:
     """把 App 里的「本机」文案换成网页版的真实口径。
 
@@ -487,6 +659,9 @@ def _webify(html: str) -> str:
     )
     for a, b in repl:
         html = html.replace(a, b)
+    # 静态资源路径先改：`/basemap/` 与 `/content/` 在网页版换了前缀，
+    # 而 SVG 里的底图是 href 不是 src，漏了就是一块黑。
+    html = _asset_urls(html)
     # App 的链接指向 /history、/view、/plan、/event；网页版要收进 /app 下。
     links = (
         # 链接**和表单**都要改：历史页的筛选表单是 method=get action="/history"，
@@ -498,6 +673,22 @@ def _webify(html: str) -> str:
         ('action="/view"', 'action="/app/view"'),
         ('href="/plan?', 'href="/app/plan?'),
         ('href="/plan"', 'href="/app/plan"'),
+        # 赛事写动作：网页版能做的这几个改成 /app/event/<kind>；
+        # 附件上传 / GPX / 规程截图 OCR 走不了表单，页面在网页模式下不渲染。
+        ('action="/__event/new"', 'action="/app/event/new"'),
+        ('action="/__event/import"', 'action="/app/event/import"'),
+        ('action="/__event/prev"', 'action="/app/event/prev"'),
+        ('action="/__event/target"', 'action="/app/event/target"'),
+        ('action="/__event/fuel"', 'action="/app/event/fuel"'),
+        ('action="/__event/course"', 'action="/app/event/course"'),
+        ('action="/__event/race"', 'action="/app/event/race"'),
+        ('action="/__event/trip"', 'action="/app/event/trip"'),
+        ('action="/__event/gear"', 'action="/app/event/gear"'),
+        ('action="/__event/remind"', 'action="/app/event/remind"'),
+        ('action="/__event/delete"', 'action="/app/event/delete"'),
+        ('action="/__event/doc"', 'action="/app/event/doc"'),
+        # 附件的改名/删除：`eventact` 里的 `file_op`，和 App 同一个函数
+        ('action="/__event/file_op"', 'action="/app/event/file_op"'),
         ('href="/event?', 'href="/app/event?'),
         ('href="/event"', 'href="/app/event"'),
         ('href="/me"', 'href="/app/me"'),
@@ -516,8 +707,9 @@ def _webify(html: str) -> str:
         ('action="/__plan/rules"', 'action="/app/plan/rules"'),
         ('href="/plan/edit"', 'href="/app/plan/edit"'),
         ('href="/plan/draft"', 'href="/app/plan/draft"'),
-        # 导训练到高驰（/training）还没接：先收回计划页，别让人点了掉到落地页
-        ('href="/training"', 'href="/app/plan"'),
+        # 导训练到高驰：`/app/training` 现在是真的页面了（P0-3）。
+        # 之前这里收回 /app/plan，是因为网页端没这一页。
+        ('href="/training"', 'href="/app/training"'),
         ('href="/sports"', 'href="/app/me"'),
         ('href="/files"', 'href="/app/me"'),
         ('href="/ai"', 'href="/app/me"'),
@@ -537,7 +729,15 @@ def _webify(html: str) -> str:
         ("location.href = '/posture'", "location.href = '/app/posture'"),
         ("fetch('/__posture/assess", "fetch('/app/posture/assess"),
         ("fetch('/__posture/clear'", "fetch('/app/posture/clear'"),
+        # 教练页「拍照 / 描述」：网页版没有原生桥，改上传到 /app/meal/est
+        ("fetch('/__meal/est", "fetch('/app/meal/est"),
         ("location.href = '/posture#mv-'", "location.href = '/app/posture#mv-'"),
+        # 远征页复用 App 那一份（`runsui.run_page`），它的写动作全是
+        # `/__run/*`（App 的本机令牌通道）。网页这边换成 /app/run/*，
+        # 由 Cookie 鉴权后直接调 `expedition.api_*`——不改写就会 404，
+        # 表现成「按钮点下去毫无反应」。
+        ('action="/__run/', 'action="/app/run/'),
+        ("post('/__run/", "post('/app/run/"),
         ('href="/"', 'href="/app"'),
     )
     for a, b in links:
@@ -1060,26 +1260,9 @@ def _me_page(handler, me, qs: dict) -> None:
     """
     uid = int(me["user_id"])
     msg = (qs.get("msg") or [""])[0]
-    # 网页版的数据源现状来自 web_creds / 会话 / API 密钥，`ui.me_page` 读不到
-    # （它读的是 App 本机文件）。这里算好三段描述传进去，页面只管排版。
-    creds = _creds_all(uid)
-    _parts = []
-    for _k in ("garmin", "coros"):
-        _r = creds.get(_k)
-        _parts.append(f"{_k}={'已连接 ' + str(_r['email']) if _r else '未连接'}")
-    if _has_key(uid):
-        _parts.append("佳明官方 API 已配置")
-    if (_home(uid) / "data" / "session.json").exists():
-        _parts.append("登录态已导入")
-    _src = " · ".join(_parts)
-    web_state = {
-        "garmin": _src if (_has_key(uid) or creds.get("garmin")) else "",
-        "coros": ("已连接 " + str(creds["coros"]["email"]) if creds.get("coros")
-                  else "未连接 · 点开可以登录"),
-        "weight": _weight_row(uid),
-    }
-    qs = dict(qs or {})
-    qs["web_state"] = web_state
+    # 数据源现状由页面自己读盘算（`A.status()` / `coros_status()` … 读的都是
+    # `HOME/data/`，渲染子进程的 GARMIN_HOME 就是这个人）。父进程不再算一份传进去
+    # ——同一件事两套判断，少传一项就显示错。
     html = _render(uid, "me-web", qs)
     html = html.replace('<div id="webpush-slot"></div>',
                         _push_card(uid), 1)
@@ -1240,6 +1423,166 @@ def _body_page(handler, me, qs: dict) -> None:
     _send_html(handler, _shell(html, "/app/me"))
 
 
+def _account_page(handler, me, qs: dict) -> None:
+    """账号页：和 App 同一份 `groupui.account_page(web=True)`。
+
+    网页版的账号在服务器库（`users` 表），`AC.state()` 读的是 App 本机的
+    `data/account.json`——直接用会永远显示「未登录」。所以把现状算好传进去。
+    """
+    import app as A                     # noqa: PLC0415 - 只为复用脱敏
+
+    # `_auth()` 返回的是 sqlite3.Row：支持下标，**没有 .get()**。
+    # 先转 dict 再用，省得每个字段都写 try。
+    row = dict(me)
+    uid = int(row["user_id"])
+    qs = dict(qs or {})
+    # 注意：这里传的是**账号信息**（服务器库里的），和「数据源状态」不是一回事
+    # ——后者由页面自己读 `HOME/data/` 算，父进程不再插手。
+    qs["acct_state"] = {
+        "logged_in": True,
+        "label": str(A._mask(str(row.get("phone") or "")) or ""),
+        "nickname": str(row.get("nickname") or ""),
+    }
+    html = _render(uid, "account", qs)
+    _send_html(handler, _shell(html, "/app/me"))
+
+
+def _account_post(handler, me, act: str, form: dict) -> None:
+    """账号页的写动作：改昵称 / 退出 / 注销。
+
+    逻辑直接复用服务端的 `app.api_set_nickname` / `api_delete_account`
+    ——网页也是这台服务器，没必要再走一遍 HTTP（那会多一份令牌处理和限流）。
+    """
+    import app as A                     # noqa: PLC0415
+
+    def f(k: str, d: str = "") -> str:
+        v = form.get(k)
+        if isinstance(v, list):
+            v = v[0] if v else ""
+        return str(v or d).strip()
+
+    if act == "nickname":
+        try:
+            r = A.api_set_nickname(me, {"nickname": f("nickname")})
+            msg = "昵称已改成 " + str(r.get("nickname") or "")
+        except A.Gate as e:
+            msg = str(e.message)
+        return _redirect(handler, "/app/account?msg=" + urllib.parse.quote(msg))
+
+    if act == "logout":
+        # 和 /app/logout 同一条：清令牌 + 清「等验证码」的 Cookie
+        return _redirect(handler, "/app/login",
+                         headers=[("Set-Cookie", f"{COOKIE}=; Path=/; HttpOnly; "
+                                   "SameSite=Lax; Max-Age=0"),
+                                  ("Set-Cookie", _clear_pend())])
+
+    if act == "delete":
+        if f("confirm") != "1":
+            return _redirect(handler, "/app/account?msg="
+                             + urllib.parse.quote("注销前要先勾选「我知道不能恢复」"))
+        try:
+            A.api_delete_account(me, {"confirm": "1"})
+        except A.Gate as e:
+            # 组长且组里还有人 → 409，这句话就是要给用户看的
+            return _redirect(handler, "/app/account?msg="
+                             + urllib.parse.quote(str(e.message)))
+        return _redirect(handler, "/app/login?msg=" + urllib.parse.quote("账号已注销"),
+                         headers=[("Set-Cookie", f"{COOKIE}=; Path=/; HttpOnly; "
+                                   "SameSite=Lax; Max-Age=0"),
+                                  ("Set-Cookie", _clear_pend())])
+
+    return _json(handler, {"ok": False, "error": f"不认识的动作：{act}"}, 404)
+
+
+def _training_json(handler, me, act: str) -> None:
+    """训练页里 fetch 发的四个动作：状态 / 导入 / 核对预览 / 复查记录。
+
+    页面脚本两边共用（`trainingui`），所以回包格式必须和 App 的
+    `/__training/*` 一致——这里只负责「读 JSON → 子进程 → 回 JSON」。
+    """
+    uid = int(me["user_id"])
+    # `_read_body()` 已经解析成 dict 了（body 不合法会抛 Gate），不要再 json.loads
+    try:
+        data = handler._read_body() or {}
+    except Exception:        # noqa: BLE001 - 体坏了就当没参数，前端会收到 error
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    payload = {"act": act}
+    for k in ("preview_id", "import_key", "token"):
+        if data.get(k):
+            payload[k] = str(data[k])
+    out = _api_call(uid, "training", payload, timeout=90)
+    return _json(handler, out, 200 if out.get("ok") else 400)
+
+
+def _training_form_post(handler, me, act: str, form: dict) -> None:
+    """训练页的两个**表单**动作：生成授权链接 / 用回调地址换 token。
+
+    网页版没法起本机浏览器：高驰把回调钉在 `http://127.0.0.1:53682/callback`，
+    在服务器上点开授权页，同意后浏览器会去连用户自己那台机器的 53682。
+    所以这里只生成链接（连同 PKCE 一起落盘），用户在自己设备上打开，
+    再把地址栏那条 127.0.0.1 的回调粘回来。
+    """
+    uid = int(me["user_id"])
+
+    def f(k: str, d: str = "") -> str:
+        v = form.get(k)
+        if isinstance(v, list):
+            v = v[0] if v else ""
+        return str(v or d).strip()
+
+    if act == "auth":
+        out = _api_call(uid, "training", {"act": "auth"}, timeout=60)
+        msg = ("授权链接已生成，在你自己设备的浏览器里打开它" if out.get("ok")
+               else str(out.get("error") or "生成授权链接失败"))
+    elif act == "finish":
+        cb = f("callback")
+        if not cb:
+            return _redirect(handler, "/app/training?msg="
+                             + urllib.parse.quote("先把回调地址粘进来"))
+        out = _api_call(uid, "training", {"act": "finish", "callback": cb}, timeout=60)
+        msg = ("高驰已连接，可以导入了" if out.get("ok")
+               else str(out.get("error") or "授权没完成"))
+    else:
+        return _json(handler, {"ok": False, "error": f"不认识的动作：{act}"}, 404)
+    return _redirect(handler, "/app/training?msg=" + urllib.parse.quote(msg))
+
+
+def _event_act_post(handler, me, act: str, form: dict) -> None:
+    """`POST /app/event/<act>`：赛事页的写动作（新建 / 目标 / 行程 / 装备…）。
+
+    和 App 的 `__event/*` 走同一个 `garmin_cn/eventact.py::act`——校验文案、
+    成功提示、落在哪一块，全都只有一份。这里只做「表单 → 子进程 → 303」。
+    """
+    uid = int(me["user_id"])
+    from garmin_cn import eventact          # 只为拿 KINDS（判断认不认识这个动作）
+
+    if act not in eventact.KINDS:
+        return _json(handler, {"ok": False,
+                               "error": f"网页版还不支持这个动作：{act}"}, 404)
+    # 表单值统一成单值字符串：eventact 只认 {key: str}
+    flat = {}
+    for k, v in (form or {}).items():
+        flat[k] = str(v[0]) if isinstance(v, list) and v else str(v or "")
+    out = _api_call(uid, "event", {"act": act, "form": flat}, timeout=60)
+    if out.get("path") == "/":
+        return _redirect(handler, "/app")
+    q = []
+    if out.get("slug"):
+        q.append("slug=" + urllib.parse.quote(str(out["slug"])))
+    if out.get("err"):
+        q.append("err=" + urllib.parse.quote(str(out["err"])))
+    elif out.get("msg"):
+        q.append("ok=" + urllib.parse.quote(str(out["msg"])))
+    if out.get("anchor"):
+        q.append("at=" + urllib.parse.quote(str(out["anchor"])))
+    loc = "/app/event" + (("?" + "&".join(q)) if q else "")
+    if out.get("anchor"):
+        loc += "#" + str(out["anchor"])
+    return _redirect(handler, loc)
+
+
 def _body_post(handler, me, act: str, form: dict) -> None:
     """体重数据的写动作：小米登录 / 同步 / 断开 / 换来源。"""
     uid = int(me["user_id"])
@@ -1314,22 +1657,6 @@ def _body_post(handler, me, act: str, form: dict) -> None:
 
 _BODY_LABELS = {"auto": "自动（秤优先）", "mi": "小米", "huawei": "华为",
                 "ble": "蓝牙秤", "csv": "文件导入", "garmin": "佳明"}
-
-
-def _weight_row(uid: int) -> str:
-    """「我的 → 体重数据」那一行：**说来源**（和 App 同一句），数值附在后面。"""
-    mi = _api_call(uid, "native", {"fn": "mi_status"})
-    hw = _api_call(uid, "native", {"fn": "hw_status"})
-    src = _api_call(uid, "native", {"fn": "body_sources"})
-    mi_ok = "已保存登录信息" if mi.get("logged_in") else "未连接"
-    hw_ok = "已保存登录信息" if hw.get("logged_in") else "未连接"
-    pref = str(src.get("preferred") or "auto")
-    label = (src.get("labels") or _BODY_LABELS).get(pref) or _BODY_LABELS.get(pref, pref)
-    latest = _weight_line(uid)
-    if latest.startswith("还没有"):
-        latest = ""
-    return " · ".join(x for x in (f"小米 {mi_ok}", f"华为 {hw_ok}",
-                                  f"当前来源 {label}", latest) if x)
 
 
 def _weight_line(uid: int) -> str:
@@ -1755,9 +2082,11 @@ def _act_page(handler, me, qs: dict) -> None:
         return _send_html(handler, html)
     if "<html" not in html[:200].lower():
         return _send_html(handler, html)      # 已经是错误页
-    # 底图在 App 里由本机服务 `/basemap/<png>` 提供；网页版换成 /app/basemap/
-    html = html.replace('src="/basemap/', 'src="/app/basemap/')
-    html = html.replace("src='/basemap/", "src='/app/basemap/")
+    # 底图在 App 里由本机服务 `/basemap/<png>` 提供；网页版换成 /app/basemap/。
+    # 走 `_asset_urls`：`<image href>` 也在这条路径上（只改 src 会漏掉轨迹底图）。
+    # 传 uid 是为了把底图**内联成 data URI**——手机浏览器的省流代理拿不到
+    # 这个子资源（2026-11-28 用户报「活动图底图又没了」，见 `_basemap_src`）。
+    html = _asset_urls(html, uid)
 
     if raw:
         # 卡片自身用 meta viewport width=1080 排版，父页用 transform 缩放。
@@ -1771,6 +2100,7 @@ def _act_page(handler, me, qs: dict) -> None:
                   "parent.postMessage({h:Math.ceil(h),w:w},'*');}"
                   "catch(e){}}window.addEventListener('load',P);setTimeout(P,200);"
                   "setTimeout(P,800);})();</script>")
+        report += _ACT_DIAG
         if "</body>" in html:
             html = html.replace("</body>", report + "</body>", 1)
         else:
@@ -1788,6 +2118,43 @@ def _act_page(handler, me, qs: dict) -> None:
     _send_html(handler, page)
 
 
+
+# 活动图的自检脚本：注入 iframe 里的 `raw=1` 页。
+# 关键是末尾那次 `probe`——用普通的 `new Image()` 去加载**同一个底图地址**。
+# 它和 SVG 里的 `<image>` 走的是两条完全不同的加载路径：
+#   probe=ok   → 网络、Cookie、鉴权都好，问题在「这个内核不加载 SVG <image>」
+#   probe=error→ 地址/权限不对（303 登录页、404、Content-Type 不是图）
+#   probe=timeout → 请求发出了但响应被挂住，和回放黑屏是同一个病
+# 三种结论对应三种修法，先分清再改，不要又猜一轮。
+_ACT_DIAG = """<script>(function(){
+window.__errs=window.__errs||[];
+window.addEventListener('error',function(e){window.__errs.push((e.message||'e')+'@'+(e.lineno||0));});
+function post(o){try{fetch('/app/diag',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)});}catch(e){}}
+function probe(u,done){
+  if(!u){done('no-url');return;}
+  var im=new Image(), st='pending';
+  var t=setTimeout(function(){if(st==='pending'){st='timeout';done(st);}},6000);
+  im.onload=function(){if(st==='pending'){st='ok';clearTimeout(t);done(st);}};
+  im.onerror=function(){if(st==='pending'){st='error';clearTimeout(t);done(st);}};
+  im.src=u;
+}
+window.addEventListener('load',function(){
+  setTimeout(function(){
+    var el=document.querySelector('svg image');
+    var h=el?(el.getAttribute('href')||el.getAttribute('xlink:href')||''):'';
+    var r=el?el.getBoundingClientRect():null;
+    var o={kind:'act',ua:(navigator.userAgent||'').slice(0,190),
+      vw:innerWidth,vh:innerHeight,dpr:window.devicePixelRatio||1,
+      imgs:document.querySelectorAll('svg image').length,
+      href:(h||'').slice(0,120),
+      box:r?[Math.round(r.width),Math.round(r.height)]:[0,0],
+      errs:(window.__errs||[]).slice(0,3)};
+    try{o.bbox=[Math.round(el.getBBox().width),Math.round(el.getBBox().height)];}catch(e){o.bbox=null;}
+    probe(h,function(st){o.probe=st;post(o);});
+  },1200);
+});
+})();</script>"""
+
 _ACT_WRAPPER = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0F1319">
@@ -1797,12 +2164,13 @@ html,body{margin:0;background:#0F1319}
 #box{position:relative;overflow:hidden;width:100%}
 #box iframe{position:absolute;left:0;top:0;width:1080px;height:2250px;border:0;
   transform-origin:top left}
-#back,#save,#share{position:fixed;bottom:14px;z-index:9;display:inline-flex;
+#back,#save,#share,#replay{position:fixed;bottom:14px;z-index:9;display:inline-flex;
   align-items:center;gap:6px;padding:9px 14px;border-radius:999px;
   background:rgba(10,16,26,.86);border:1px solid rgba(255,255,255,.18);
   color:#E9F0F8;font:13px/1 -apple-system,system-ui,sans-serif;
   text-decoration:none;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 #back{left:12px}
+#replay{left:12px;bottom:62px}
 #save{right:12px;background:rgba(78,161,255,.9);border-color:rgba(78,161,255,.9);
   color:#06121f;font-weight:600;cursor:pointer}
 #share{right:12px;bottom:62px;background:rgba(10,16,26,.86);cursor:pointer}
@@ -1818,6 +2186,7 @@ html,body{margin:0;background:#0F1319}
 </style></head><body>
 <div id="box"></div>
 <a id="back" href="__BACK__">‹ 返回</a>
+<a id="replay" href="/app/replay?aid=__AID__">回放视频</a>
 <div id="link"></div>
 <button id="share" type="button">分享链接</button>
 <button id="save" type="button">存成图片</button>
@@ -2102,9 +2471,485 @@ html,body{margin:0;background:#0F1319}
 </script></body></html>"""
 
 
+def _replay_page(handler, me, qs: dict) -> None:
+    """轨迹回放（网页版）。整页自己管布局，不套 `_shell`。
+
+    和 `/app/act` 一样是独立产物页：canvas 固定 1080×1920，套外壳会挤出横向
+    滚动条；「返回 / 存视频」两个按钮由 `motion.web_player` 注入。
+
+    **视频不在服务器生成**。页面里跑 WebCodecs 逐帧编码，成片直接从浏览器
+    下载，所以这条路由的耗时只有「取一次底图 + 拼一页 HTML」，和看一张图
+    差不多。`docs/服务端架构方案.md` 里那条「视频单并发串行队列、约 30 个/天」
+    不再需要——那是把编码放在服务器上的代价，挪回设备就消失了。
+    """
+    uid = int(me["user_id"])
+    aid = (qs.get("aid") or [""])[0].strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", aid or ""):
+        return _send_html(handler, _error_page("活动编号不对", 400), 400)
+    html = _render(uid, "replay", {
+        "aid": [aid],
+        "fps": qs.get("fps") or ["30"],
+        "dur": qs.get("dur") or ["30"],
+        "back": ["/app/act?aid=" + urllib.parse.quote(aid)],
+        # 「＋ 素材」→ 素材库；加完点返回回到**这一页**（带上 fps/dur，
+        # 不然用户调好的时长会丢），页面是服务端渲染的，回来就有新素材。
+        "clips": ["/app/clips?next=" + urllib.parse.quote(
+            "/app/replay?aid=" + aid, safe="")],
+    })
+    if "页面渲染失败" in html or "页面渲染超时" in html:
+        # 把子进程的原始报错换成用户能照着做的下一步。子进程只有一句
+        # `SystemExit`，原样抛出来就是「页面渲染失败：replay: 轨迹点太少」。
+        for bad, msg in (
+                ("室内跑", "这次活动没有 GPS 轨迹（室内跑），做不了回放"),
+                ("轨迹点太少", "这次活动的轨迹点太少，做不了回放"),
+                ("明细还没缓存", "这条活动的明细还没取到：先去「我的 → 立即同步」再回来"),
+                ("库里没有这条活动", "服务器上没有这条活动，先去「我的 → 立即同步」"),
+        ):
+            if bad in html:
+                return _send_html(handler, _error_page(msg))
+        return _send_html(handler, html)
+    # 素材地址的 `/data/` → `/app/data/` 由 `motion.web_player` 在拼外壳时换，
+    # 这里不再二次替换（两处改同一个字符串，迟早有一处漏掉）。
+    _send_html(handler, html)
+
+
+_CLIPS_CSS = """
+.clhint{margin:0 0 12px;font-size:12px;line-height:1.7;color:var(--ink-3)}
+.cladd{display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;
+  border-radius:14px;background:var(--brand);color:var(--ink-inv);font-size:14px;
+  font-weight:600;cursor:pointer;user-select:none}
+.cladd:active{opacity:.86}
+.clprog{margin-top:12px;font-size:12px;color:var(--ink-3)}
+.clprog .bar{height:6px;margin-top:6px;border-radius:999px;background:var(--surface-2);
+  overflow:hidden}
+.clprog .bar i{display:block;height:100%;width:0;background:var(--brand);
+  transition:width .15s ease}
+.clthumb{flex:0 0 auto;width:44px;height:44px;border-radius:10px;overflow:hidden;
+  background:var(--surface-2);display:flex;align-items:center;justify-content:center;
+  font-size:15px;color:var(--ink-3)}
+.clthumb img,.clthumb video{width:100%;height:100%;object-fit:cover;display:block}
+.row .t{flex:1 1 auto;min-width:0}
+.row .t b{display:block;font-size:13px;font-weight:600;color:var(--ink);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .t small{display:block;margin-top:2px;font-size:11px;color:var(--ink-3)}
+.row .t small.clwarn{color:var(--warn)}
+.cldel{flex:0 0 auto;background:none;border:0;color:var(--warn);font-size:12px;
+  padding:8px 0 8px 8px;cursor:pointer}
+.cldel[disabled]{opacity:.5}
+.clnone{padding:16px 4px;text-align:center;font-size:12px;line-height:1.9;
+  color:var(--ink-3)}
+"""
+
+_CLIPS_JS = r"""
+(function () {
+  // 拍摄时间在本机时区渲染：服务器可能是 UTC，写死在服务端会整体差 8 小时。
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  [].forEach.call(document.querySelectorAll('.clwhen[data-t]'), function (el) {
+    var t = +el.getAttribute('data-t');
+    if (!t) return;
+    var d = new Date(t);
+    el.textContent = (d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
+      pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' 拍';
+  });
+
+  var inp = document.getElementById('clf');
+  var box = document.getElementById('clprog');
+  var txt = box ? box.querySelector('span') : null;
+  var bar = box ? box.querySelector('i') : null;
+  var busy = false;
+
+  function put(file, onp) {
+    return new Promise(function (res, rej) {
+      var x = new XMLHttpRequest();
+      // raw body + query：服务端不用解析 multipart（标准库里没有解析器）。
+      // `taken` 是 File.lastModified，EXIF 被剥掉时这是最后一个大致正确的锚点。
+      x.open('POST', '/app/upload/clip?name=' + encodeURIComponent(file.name) +
+        '&taken=' + (file.lastModified || 0));
+      x.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+      x.upload.onprogress = function (e) {
+        if (e.lengthComputable && onp) onp(e.loaded / e.total);
+      };
+      x.onload = function () {
+        var j = null;
+        try { j = JSON.parse(x.responseText); } catch (e) {}
+        if (j) res(j); else rej(new Error('服务器回了 ' + x.status));
+      };
+      x.onerror = function () { rej(new Error('网络断了，换个网络再试')); };
+      x.send(file);
+    });
+  }
+
+  // ── 上传前压缩 ─────────────────────────────────────────────────
+  // 回放里视频最多画到 840×780（`motion.preSize` 的 k），4K 源等于把 9 倍的
+  // 像素搬上服务器：传得慢、占磁盘、解码还卡。这里在浏览器里先降到长边
+  // 1280 / 30fps，一段 4K 1 分钟约 300MB → 20MB 上下。
+  // 顺带把 iPhone 的 HEVC 转成 H.264，同一条片子换到 Chrome 也能放了。
+  var V_LONG = 1280, V_FPS = 30, V_BPS = 2800000;
+  var V_SKIP = 3 * 1024 * 1024;      // 本来就小于这个体积，压了也差不离
+
+  function even(n) { return Math.max(2, Math.round(n / 2) * 2); }
+
+  // ftyp/moov 里的编码标记：iPhone 的 moov 常写在文件末尾，所以头尾都扫。
+  async function probeCodec(file) {
+    var CH = 1 << 20;
+    var head = new Uint8Array(await file.slice(0, CH).arrayBuffer());
+    var tail = file.size > CH
+      ? new Uint8Array(await file.slice(file.size - CH).arrayBuffer())
+      : new Uint8Array(0);
+    function has(u8, s) {
+      for (var i = 0; i + s.length <= u8.length; i++) {
+        var k = 0;
+        while (k < s.length && u8[i + k] === s.charCodeAt(k)) k++;
+        if (k === s.length) return true;
+      }
+      return false;
+    }
+    var h = has(head, 'hvc1') || has(head, 'hev1');
+    if (!h) h = has(tail, 'hvc1') || has(tail, 'hev1');
+    return { hevc: h };
+  }
+
+  function loadMeta(file) {
+    var url = URL.createObjectURL(file);
+    var v = document.createElement('video');
+    v.src = url; v.muted = true; v.playsInline = true; v.preload = 'auto';
+    return new Promise(function (res, rej) {
+      var done = false;
+      var tm = setTimeout(function () { no('读元数据超时'); }, 10000);
+      function ok() { if (done) return; done = true; clearTimeout(tm); res({ v: v, url: url }); }
+      function no(m) {
+        if (done) return;
+        done = true; clearTimeout(tm); URL.revokeObjectURL(url);
+        rej(new Error(m || '这个浏览器解不了这段视频'));
+      }
+      v.onloadedmetadata = function () {
+        // iOS 上元数据到了尺寸也可能是 0，等到 loadeddata 更稳
+        if (v.videoWidth) ok(); else v.onloadeddata = ok;
+      };
+      v.onerror = function () { no('这个浏览器解不了这段视频'); };
+    });
+  }
+
+  async function shrink(file, onp, note) {
+    var info = await loadMeta(file);
+    var v = info.v;
+    var W0 = v.videoWidth, H0 = v.videoHeight;
+    if (!W0 || !H0) { URL.revokeObjectURL(info.url); throw new Error('读不到画面尺寸'); }
+    var k = Math.min(1, V_LONG / Math.max(W0, H0));
+    var w = even(W0 * k), h = even(H0 * k);
+
+    var mod;
+    try { mod = await import('/app/static/mp4-muxer.mjs'); }
+    catch (e) { URL.revokeObjectURL(info.url); throw new Error('压缩组件没加载成功'); }
+
+    var codec = null, cands = ['avc1.4D0028', 'avc1.640028', 'avc1.42E01E'];
+    for (var i = 0; i < cands.length && !codec; i++) {
+      try {
+        var r = await VideoEncoder.isConfigSupported(
+          { codec: cands[i], width: w, height: h, bitrate: V_BPS, framerate: V_FPS });
+        if (r && r.supported) codec = cands[i];
+      } catch (e) { /* 这个档不支持，试下一个 */ }
+    }
+    if (!codec) { URL.revokeObjectURL(info.url); throw new Error('这台设备没有 H.264 编码器'); }
+
+    var cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    var cx = cv.getContext('2d', { alpha: false });
+    var target = new mod.ArrayBufferTarget();
+    var muxer = new mod.Muxer({
+      target: target, fastStart: 'in-memory',
+      video: { codec: 'avc', width: w, height: h, frameRate: V_FPS }
+    });
+    var bad = null;
+    var enc = new VideoEncoder({
+      output: function (c, m) {
+        try { muxer.addVideoChunk(c, m); } catch (e) { bad = bad || e; }
+      },
+      error: function (e) { bad = bad || e; }
+    });
+    enc.configure({ codec: codec, width: w, height: h, bitrate: V_BPS, framerate: V_FPS });
+
+    var dur = (isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+    var lastUs = -1, baseUs = -1, n = 0, stopped = false, src = 'rVFC';
+
+    function onFrame(now, meta) {
+      if (stopped || bad) return;
+      try { v.requestVideoFrameCallback(onFrame); } catch (e) { stopped = true; }
+      var mt = (meta && typeof meta.mediaTime === 'number') ? meta.mediaTime : v.currentTime;
+      var tUs = Math.round(mt * 1e6);
+      if (baseUs < 0) baseUs = tUs;
+      // 按目标帧率抽：60fps 的源不必每帧都编码，30fps 已经比卡片大得多
+      if (lastUs >= 0 && tUs - lastUs < (1e6 / V_FPS) * 0.8) return;
+      // 编码器积压就丢掉这一帧：宁可少一帧，也别把内存顶爆
+      if (enc.encodeQueueSize > 8) return;
+      try { cx.drawImage(v, 0, 0, w, h); } catch (e) { return; }
+      var fr = new VideoFrame(cv, {
+        timestamp: Math.max(0, tUs - baseUs),
+        duration: Math.round(1e6 / V_FPS)
+      });
+      enc.encode(fr, { keyFrame: n % (V_FPS * 2) === 0 });
+      fr.close();                        // 不 close 就是漏 GPU 内存
+      lastUs = tUs; n++;
+      if (onp && dur) onp(Math.min(0.99, mt / dur), dur);
+      if (note && document.hidden) note('压缩时请留在本页');
+    }
+
+    // 播一遍抽帧，不做逐帧 seek：4K 随机 seek 每次都要从关键帧重解，
+    // 手机上一帧几十毫秒，一分钟的片子要等十几分钟。播一遍只花视频时长。
+    v.requestVideoFrameCallback(onFrame);
+    await new Promise(function (res) {
+      var guard = setTimeout(res, Math.max(30000, (dur || 120) * 1000 + 20000));
+      v.onended = function () { clearTimeout(guard); res(); };
+      var p = v.play();
+      if (p && p.catch) p.catch(function () {
+        clearTimeout(guard);
+        bad = bad || new Error('浏览器不允许自动播放');
+        res();
+      });
+    });
+    stopped = true;
+    try { v.pause(); } catch (e) {}
+
+    try { await enc.flush(); } catch (e) { bad = bad || e; }
+    try { enc.close(); } catch (e) {}
+    URL.revokeObjectURL(info.url);
+    if (bad) throw bad;
+    if (!n) throw new Error('没抽到画面');
+    muxer.finalize();
+    return new File([target.buffer],
+      (file.name || 'clip').replace(/\.[^.]+$/, '') + '.mp4',
+      { type: 'video/mp4', lastModified: file.lastModified || Date.now() });
+  }
+
+  // 返回 { f, msg }：f 是要上传的文件（可能已压缩），msg 是给用户的一句话。
+  async function prepare(f, onp, note) {
+    if (!/^video\//.test(f.type || '')) return { f: f, msg: '' };
+    if (f.size <= V_SKIP) return { f: f, msg: '' };
+    if (typeof VideoEncoder === 'undefined' ||
+        typeof HTMLVideoElement.prototype.requestVideoFrameCallback !== 'function') {
+      return { f: f, msg: '' };          // 微信/老浏览器：原样传
+    }
+    var c = null;
+    try { c = await probeCodec(f); } catch (e) { c = null; }
+    if (c && c.hevc) {
+      var pv = document.createElement('video');
+      var can = pv.canPlayType('video/mp4; codecs="hvc1"') ||
+                pv.canPlayType('video/mp4; codecs="hev1"');
+      // Chrome 根本解不了 HEVC，等它跑完只会白等：直接原样传，让服务器提示
+      if (!can) return { f: f, msg: '这段是 HEVC 编码，这个浏览器解不了，用 Safari 打开就能压缩' };
+    }
+    try {
+      var out = await shrink(f, onp, note);
+      if (out && out.size && out.size < f.size) return { f: out, msg: '' };
+      return { f: f, msg: '' };
+    } catch (e) {
+      return { f: f, msg: '没能压缩（' + (e.message || e) + '），传的是原文件' };
+    }
+  }
+
+  if (inp) {
+    inp.addEventListener('change', async function () {
+      if (busy) return;
+      var files = Array.prototype.slice.call(inp.files || []);
+      inp.value = '';            // 让「再选同一个文件」也能触发 change
+      if (!files.length) return;
+      busy = true;
+      if (box) box.hidden = false;
+      var bad = [];
+      for (var i = 0; i < files.length; i++) {
+        var f = files[i];
+        var head = '正在处理 ' + (i + 1) + '/' + files.length + '：';
+        if (txt) txt.textContent = head + f.name;
+        if (bar) bar.style.width = '0%';
+        try {
+          var p = await prepare(f, function (frac, dur) {
+            if (bar) bar.style.width = Math.round(frac * 100) + '%';
+            if (txt) txt.textContent = head + f.name + ' · 压缩中 ' +
+              Math.round(frac * 100) + '%（约 ' + Math.round((dur || 0) * frac) + '/' +
+              Math.round(dur || 0) + ' 秒）';
+          }, function (m) { if (txt) txt.textContent = m; });
+          if (p.f !== f) {
+            // 压缩结果落在内存里，不写临时文件；上传走同一个 XHR
+            if (txt) txt.textContent = head + f.name + ' · 已压到 ' +
+              (p.f.size / 1048576).toFixed(1) + ' MB，上传中';
+          }
+          f = p.f;
+          if (p.msg) bad.push(files[i].name + '：' + p.msg);
+          if (txt) txt.textContent = head + f.name;
+          if (bar) bar.style.width = '0%';
+          var r = await put(f, function (v) {
+            if (bar) bar.style.width = Math.round(v * 100) + '%';
+          });
+          if (!r.ok) bad.push(files[i].name + '：' + (r.error || '没成功'));
+          else if (r.warn) bad.push(files[i].name + '：' + r.warn);
+        } catch (e) {
+          bad.push(files[i].name + '：' + (e.message || '上传失败'));
+        }
+      }
+      busy = false;
+      if (bad.length) {
+        if (txt) txt.textContent = bad.length + ' 个没加上';
+        alert(bad.join('\n'));
+      }
+      location.reload();
+    });
+  }
+
+  [].forEach.call(document.querySelectorAll('.cldel'), function (b) {
+    b.addEventListener('click', async function () {
+      var id = b.getAttribute('data-id');
+      var name = b.getAttribute('data-name') || '这项素材';
+      if (!confirm('删掉「' + name + '」？回放里就不会再出现它。')) return;
+      b.disabled = true;
+      try {
+        var r = await fetch('/app/clips/del', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: [id] })
+        });
+        var j = null;
+        try { j = await r.json(); } catch (e) {}
+        if (j && j.ok) { location.reload(); return; }
+        alert((j && j.error) || '删除失败');
+      } catch (e) {
+        alert('删除失败：' + (e.message || '网络断了'));
+      }
+      b.disabled = false;
+    });
+  });
+})();
+"""
+
+
+def _clips_page(handler, me, qs: dict) -> None:
+    """回放素材库（网页版）：加照片/视频 → 自动挂到轨迹上 → 回放里插播。
+
+    和 App 的「回放素材」是同一份数据（`data/clips.json` + `data/media/`）、
+    同一套登记逻辑（`appapi.clips_upload` → `clips_add`），差别只有素材怎么
+    进来：App 走相册选择器 + 原生拷贝，网页走 `<input type=file>` + 上传。
+    **网页版不做视频裁剪**（要裁几秒在 App 里做），整段插入——所以文案里
+    不抄 App 的「能裁几秒」，那是这台设备上做不到的事。
+    """
+    uid = int(me["user_id"])
+    nxt = str((qs.get("next") or [""])[0] or "").strip()
+    if not (nxt == "/app" or nxt.startswith("/app/")):
+        nxt = "/app"
+    out = _api_call(uid, "clips", {"act": "list"}, timeout=60)
+    items = out.get("items") or []
+
+    rows = []
+    for it in items:
+        cid = str(it.get("id") or "")
+        fp = str(it.get("path") or "").replace("\\", "/")
+        fn = fp.rsplit("/", 1)[-1]
+        kind = str(it.get("kind") or "video")
+        name = str(it.get("name") or fn)
+        exists = bool(it.get("exists"))
+        t = int(it.get("t_utc") or 0)
+        dur = float(it.get("dur") or 0)
+        if not exists:
+            thumb = '<span>?</span>'
+        elif kind == "image":
+            thumb = f'<img src="/app/data/media/{H.escape(fn)}" alt="" loading="lazy">'
+        else:
+            # `#t=0.1` 让移动端（尤其 iOS）先解出第一帧当缩略图，
+            # 不然列表里是一整排黑框——用户会以为文件坏了。
+            thumb = (f'<video src="/app/data/media/{H.escape(fn)}#t=0.1" '
+                     f'preload="metadata" muted playsinline></video>')
+        if kind == "image":
+            meta = "照片"
+        else:
+            meta = f"视频 · {dur:.0f} 秒" if dur else "视频"
+        if t:
+            when = f'<small class="clwhen" data-t="{t}"></small>'
+        elif not exists:
+            when = '<small class="clwarn">文件已丢失，删掉重新添加</small>'
+        else:
+            when = '<small class="clwarn">没有拍摄时间，按数量均匀铺在活动里</small>'
+        if it.get("web", False) and exists:
+            # 网页上传的副本只留 8 小时（`mediaclean.HOURS`）。不说清楚的话，
+            # 第二天回来发现素材没了会以为是丢数据——这比省磁盘重要。
+            left = MC.HOURS - (time.time() - float(it.get("web_ts") or 0)) / 3600
+            left = max(0.0, min(MC.HOURS, left))
+            tip = (f"网页上传 · 约 {left:.0f} 小时后自动删除"
+                   if left >= 1 else "网页上传 · 即将自动删除")
+            when += f'<small class="clwarn">{tip}</small>'
+        rows.append(
+            f'<div class="row"><div class="clthumb">{thumb}</div>'
+            f'<div class="t"><b>{H.escape(name)}</b><small>{meta}</small>{when}</div>'
+            f'<button class="cldel" type="button" data-id="{H.escape(cid)}"'
+            f' data-name="{H.escape(name)}">删</button></div>')
+
+    body = f"""<main><div class="card"><h3>添加素材</h3>
+<p class="clhint">照片直接插到回放里对应的位置；视频整段插入（要裁几秒得在 App 里做）。
+大视频会先在本机压到 1280 宽再传，压缩大概要花一段视频的时长——这比传原片快得多。
+插入位置取文件里的拍摄时间；没有时间信息就按数量均匀铺在整段活动里。</p>
+<p class="clhint">网页上传的是<b>临时副本</b>：{MC.HOURS:g} 小时后自动删除，
+手机相册里的原件不受影响。要长期保留的素材，在 App 里从相册导入。</p>
+<label class="cladd">＋ 加照片 / 视频
+<input id="clf" type="file" accept="image/*,video/*" multiple hidden></label>
+<div id="clprog" class="clprog" hidden><span></span><div class="bar"><i></i></div></div>
+</div>
+<div class="card"><h3>已添加 {len(items)} 项</h3>
+{''.join(rows) if rows else '<div class="clnone">还没有素材。点上面那一行加照片或视频。</div>'}
+</div></main><script>{_CLIPS_JS}</script>"""
+    page = _U().page(
+        "回放", "回放素材", "照片和视频按拍摄时间插到轨迹的对应位置",
+        body, back=("返回", nxt), css=_CLIPS_CSS,
+        foot=f"网页上传的素材 {MC.HOURS:g} 小时后自动删除；"
+             "App 从相册导入的素材不会删，只有你自己能删。")
+    _send_html(handler, _shell(page, "/app/history"))
+
+
+def _diag_post(handler, me) -> None:
+    """收页面的体检报告，落进 journal（`print` 到 stderr）。
+
+    只写日志、不落盘、不进库：这是一次性的排查线索，不是业务数据。
+    体积夹在 2 KB——页面自己只报十几个字段，报大了就是被人乱打。
+    """
+    try:
+        body = handler._read_body() or {}
+    except Exception:                     # noqa: BLE001
+        body = {}
+    if not isinstance(body, dict):
+        body = {"raw": str(body)[:200]}
+    try:
+        line = json.dumps(body, ensure_ascii=False)[:2000]
+    except (TypeError, ValueError):
+        line = str(body)[:2000]
+    # `DIAG` 前缀便于 grep：journalctl -u runnercoach | grep DIAG
+    # `me` 是 `sqlite3.Row`，**没有 `.get()`**——之前写成 `me.get("user_id")`
+    # 直接 AttributeError → 500，页面照发、日志一条没有，等于通道是哑的
+    # （2026-11-28 排查「回放黑屏」时踩到，白丢了三轮真机数据）。
+    print("DIAG uid=%s %s" % (me["user_id"], line),
+          file=sys.stderr, flush=True)
+    _json(handler, {"ok": True})
+
+
+def _clips_del_post(handler, me) -> None:
+    """删素材。列表里的「删」只删一条，接口按批量收——和 App 同一套。"""
+    try:
+        body = handler._read_body() or {}
+    except Exception:                     # noqa: BLE001 - 体坏了按空处理
+        body = {}
+    ids = body.get("ids") or []
+    out = _api_call(int(me["user_id"]), "clips",
+                    {"act": "remove", "ids": ids}, timeout=60)
+    _json(handler, out, 200 if out.get("ok") else 400)
+
+
+
 _STATIC_TYPES = {".js": "application/javascript; charset=utf-8",
+                 # 回放页的 mp4 封装器是 ESM（`import(...)` 按需加载）。
+                 # 少了这条浏览器会以「MIME 不对」拒绝执行模块，
+                 # 表现成「点了存视频没反应」。
+                 ".mjs": "application/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8",
                  ".png": "image/png", ".svg": "image/svg+xml"}
+
+_MEDIA_TYPES = {".mp4": "video/mp4", ".m4v": "video/x-m4v",
+                ".mov": "video/quicktime", ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg", ".png": "image/png",
+                ".webp": "image/webp"}
 
 
 def _static(handler, name: str) -> None:
@@ -2120,16 +2965,30 @@ def _static(handler, name: str) -> None:
     ctype = _STATIC_TYPES.get(path.suffix.lower())
     if not path.is_file() or not ctype:
         return _send_html(handler, _error_page("没有这个文件", 404), 404)
+    st = path.stat()
     raw = path.read_bytes()
+    # 这几个文件一天才变一次，压缩结果按 (mtime, size) 缓存：
+    # `html2canvas.min.js` 200KB 每次现场压约 3ms，没必要反复付。
+    key = str(path)
+    hit = _GZIP_CACHE.get(key)
+    if hit and hit[0] == int(st.st_mtime) and hit[1] == st.st_size:
+        gz = hit[2]
+    else:
+        gz = _gzip(raw)
+        _GZIP_CACHE[key] = (int(st.st_mtime), st.st_size, gz)
+    body = gz if (len(gz) < len(raw) and _accepts_gzip(handler)) else raw
     handler.send_response(200)
     handler.send_header("Content-Type", ctype)
-    handler.send_header("Content-Length", str(len(raw)))
+    handler.send_header("Content-Length", str(len(body)))
+    if body is gz:
+        handler.send_header("Content-Encoding", "gzip")
+        handler.send_header("Vary", "Accept-Encoding")
     # 文件名带版本号才改，这里给一天：出图脚本不是热更新的东西。
     handler.send_header("Cache-Control", "public, max-age=86400")
     handler.send_header("Connection", "close")
     handler.end_headers()
     try:
-        handler.wfile.write(raw)
+        handler.wfile.write(body)
     except (BrokenPipeError, ConnectionResetError):
         pass
 
@@ -2147,25 +3006,116 @@ def _basemap(handler, me, name: str) -> None:
         path = APP_DIR / "data" / "basemaps" / name
     if not path.is_file():
         return _send_html(handler, _error_page("没有这张图", 404), 404)
-    raw = path.read_bytes()
-    handler.send_response(200)
-    handler.send_header("Content-Type", "image/png")
-    handler.send_header("Content-Length", str(len(raw)))
-    handler.send_header("Cache-Control", "private, max-age=86400")
+    # `no-cache` + ETag：底图会重生成而文件名不变（见 `_send_file` 注释）。
+    # 以前写死 `max-age=86400`，等于「一天内改了也不生效」。
+    _send_file(handler, path, "image/png", cache="no-cache")
+
+
+def _send_file(handler, path, ctype: str,
+               cache: str = "private, max-age=3600") -> None:
+    """发送静态文件，支持 `Range` 与 `ETag`。
+
+    回放里的素材视频必须能分段取：浏览器要拖进度条时只发 `bytes=0-`，
+    不支持 Range 就只能整段下完才给播，点一下等十几秒。
+
+    `cache` 交给调用方定：**底图必须回源校验**（`no-cache`）。底图文件名是
+    「活动 + bounds」的 hash，bounds 不变名字就不变，而图会随高德瓦片更新、
+    也会在第一次生成失败后重生成——给 `max-age` 的后果是浏览器一整天用着
+    旧图/坏图，服务端日志里却什么异常都没有（2026-11-28 活动图底图「拿不
+    回来」就是这么来的）。配上 ETag，命中时是 304，不比读本地贵。
+    """
+    try:
+        st = path.stat()
+    except OSError:
+        return _send_html(handler, _error_page("没有这个文件", 404), 404)
+    size = st.st_size
+    etag = 'W/"%d-%d"' % (size, int(st.st_mtime))
+    # `Range` 请求不参与 304：视频拖动时浏览器会带着上次的 ETag 再要片段，
+    # 回 304 等于「这段不用发了」，播放器会直接卡住。
+    if (handler.headers.get("If-None-Match") or "").strip() == etag \
+            and not (handler.headers.get("Range") or "").strip():
+        handler.send_response(304)
+        handler.send_header("ETag", etag)
+        handler.send_header("Cache-Control", cache)
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+        handler.close_connection = True
+        return
+    start, end, code = 0, size - 1, 200
+    rng = (handler.headers.get("Range") or "").strip()
+    if rng.startswith("bytes="):
+        m = re.match(r"(\d*)-(\d*)$", rng[6:])
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                if m.group(2):
+                    end = min(int(m.group(2)), size - 1)
+            else:                      # `bytes=-500`：最后 500 字节
+                start = max(0, size - int(m.group(2)))
+            if start > end or start >= size:
+                handler.send_response(416)
+                handler.send_header("Content-Range", "bytes */%d" % size)
+                handler.send_header("Content-Length", "0")
+                handler.send_header("Connection", "close")
+                handler.end_headers()
+                handler.close_connection = True
+                return
+            code = 206
+    n = end - start + 1
+    handler.send_response(code)
+    handler.send_header("Content-Type", ctype)
+    handler.send_header("Content-Length", str(n))
+    handler.send_header("Accept-Ranges", "bytes")
+    handler.send_header("ETag", etag)
+    handler.send_header("Cache-Control", cache)
+    if code == 206:
+        handler.send_header("Content-Range",
+                            "bytes %d-%d/%d" % (start, end, size))
     handler.send_header("Connection", "close")
     handler.end_headers()
     try:
-        handler.wfile.write(raw)
+        with path.open("rb") as f:
+            f.seek(start)
+            left = n
+            while left > 0:
+                chunk = f.read(min(65536, left))
+                if not chunk:
+                    break
+                handler.wfile.write(chunk)
+                left -= len(chunk)
     except (BrokenPipeError, ConnectionResetError):
         pass
+    handler.close_connection = True
+
+
+def _app_data(handler, me, rest: str) -> None:
+    """回放页要的本机素材：`/data/media/x.mp4`、`/data/thumbs/x.jpg`。
+
+    只放行三个子目录，整段路径必须匹配白名单——`..` 拼不进来。素材是用户
+    自己设备上的照片/实况，网页版只读不写（上传通道在 App 里）。
+    """
+    uid = int(me["user_id"])
+    rest = urllib.parse.unquote(rest or "")
+    if not re.fullmatch(r"(basemaps|media|motion_cache|thumbs)/[A-Za-z0-9._-]{1,80}"
+                        r"\.(mp4|m4v|mov|jpe?g|png|webp)", rest):
+        return _send_html(handler, _error_page("没有这个文件", 404), 404)
+    path = _home(uid) / "data" / rest
+    ctype = _MEDIA_TYPES.get(path.suffix.lower())
+    if not ctype or not path.is_file():
+        return _send_html(handler, _error_page("没有这个文件", 404), 404)
+    # 底图必须回源校验（会重生成、名字不变）；素材是用户自己的文件，缓存一小时
+    # 省流量是合理的。
+    _send_file(handler, path, ctype,
+               cache="no-cache" if rest.startswith("basemaps/")
+               else "private, max-age=3600")
 
 
 def _connect_page(handler, me, qs: dict) -> None:
     U = _U()
     uid = int(me["user_id"])
-    creds = _creds_all(uid)
-    g_creds = creds.get("garmin")
-    c_creds = creds.get("coros")
+    # 高驰连上之后只留 token（`data/coros_auth.json`），`web_creds` 里不再有它；
+    # 展示用账号从那份 token 里读（和 `CorosCloud.load()` 同一个来源）。
+    c_email = _coros_email(uid)
     msg = (qs.get("msg") or [""])[0]
     note = f'<div class="webbanner">{H.escape(msg)}</div>' if msg else ""
     if not _has_key(uid):
@@ -2174,75 +3124,72 @@ def _connect_page(handler, me, qs: dict) -> None:
         note += ('<div class="webbanner">不想在这里存密码：用佳明官方 API 密钥，'
                  '只读、长期有效、不用登录。'
                  '<a href="/app/garmin-api">去配置</a></div>')
-    # 删除入口放在这一页：以前在「我的」页，而那一页现在和 App 用的是同一份
-    # 页面（`ui.me_page(web=True)`），App 没有「删除服务器上的账密」这件事。
-    # 表单也不能嵌进 rows（<a> 里套 <form> 是非法结构），放这儿正合适。
+    # 佳明的状态改成看**登录态**：`web_creds` 里那行密码不再有入口去写，
+    # 老用户留下的那行也不该再显示成「已连接」——它同步不了。
+    _jwt = _jwt_exp(_home(uid) / "data" / "session.json")
     existing = ""
-    for _r, _label, _key in ((g_creds, "佳明", "garmin"),
-                             (c_creds, "高驰", "coros")):
-        if _r:
-            existing += ('<div class="webbanner">已连接 ' + _label + ' '
-                         + H.escape(str(_r["email"]))
-                         + '，重新填写会替换这一个源。'
-                         '<form method="post" action="/app/forget" '
-                         'style="display:inline;margin-left:8px">'
-                         f'<input type="hidden" name="source" value="{_key}">'
-                         '<button class="btn" type="submit">删除</button></form>'
-                         '</div>')
-    # 没进组的人没人能替他刷新（中转按「同组」配对）。这句话必须在这里说，
-    # 否则他填完密码会等一个永远不会被领走的任务。
-    if not has_group(uid) and not relay_available(uid):
-        note += ('<div class="webbanner">你还没加入小组。'
-                 '加入之后，队里开了「帮队友」的手机可以自动帮你刷新登录，'
-                 '不用再手动导。<a href="/groups">去加入小组</a></div>')
+    if _jwt:
+        try:
+            _exp_txt = time.strftime("%m-%d %H:%M", time.localtime(_jwt))
+        except (OverflowError, OSError, ValueError):
+            _exp_txt = ""
+        existing += ('<div class="webbanner">佳明登录态有效'
+                     + (f'至 {_exp_txt}' if _exp_txt else "")
+                     + '。<form method="post" action="/app/forget" '
+                       'style="display:inline;margin-left:8px">'
+                       '<input type="hidden" name="source" value="garmin">'
+                       '<button class="btn" type="submit">断开</button></form></div>')
+    if c_email:
+        existing += ('<div class="webbanner">已连接 高驰 ' + H.escape(c_email)
+                     + '。<form method="post" action="/app/forget" '
+                       'style="display:inline;margin-left:8px">'
+                       '<input type="hidden" name="source" value="coros">'
+                       '<button class="btn" type="submit">删除</button></form></div>')
+    # 以前这里还有一句「加入小组后队里开了『帮队友』的手机可以自动刷新登录」。
+    # 那个流程要服务器把**账号密码**发给队友的设备代登录，而佳明的密码登录
+    # 已经被强制人机验证挡死——承诺兑现不了，删掉。现在只有一条路：
+    # 在浏览器登录一次，把登录态粘进来。
     body = (
         note + existing
-        + '<div class="card"><h3 style="margin:0 0 6px">佳明：账号密码</h3>'
+        # 佳明**只留「浏览器登录」一条路**。以前这里还有邮箱 + 密码表单，
+        # 但佳明的登录页强制人机验证，服务器和程序化请求都过不去——
+        # 用户填完一遍、勾了同意、点了保存，得到的只是「已保存但同步失败」。
+        + '<div class="card"><h3 style="margin:0 0 6px">佳明：在浏览器登录</h3>'
         '<p style="margin:0 0 8px;color:var(--muted);font-size:13px;line-height:1.7">'
-        '填一次就好：之后数据会自动更新，不用每天来点同步，也不用一直开着 App。</p>'
-        '<form class="webform" method="post" action="/app/connect">'
-        '<input type="hidden" name="source" value="garmin">'
-        '<label>佳明账号（邮箱）</label>'
-        '<input type="email" name="email" autocomplete="username" '
-        f'value="{H.escape(str(g_creds["email"]) if g_creds else "")}" required>'
-        '<label>密码</label>'
-        '<input type="password" name="password" autocomplete="current-password" '
-        'placeholder="AES-GCM 加密后保存" required>'
-        '<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0 4px">'
-        '<input type="checkbox" name="consent" value="1" required '
-        'style="width:18px;height:18px;margin-top:2px">'
-        '<span>我同意服务器加密保存佳明账号密码，用于自动保持登录、定期更新数据。'
-        '如果你手机上没装 App，队里开了「帮队友」的设备可能会替你登录一次；'
-        '密码不会显示在任何页面或日志里，可随时删除。</span></label>'
-        '<div class="webrow"><button class="btn primary" type="submit">保存</button>'
-        '<a class="btn" href="/app">取消</a></div></form>'
-        '</div>'
-        + '<div class="card"><details class="webadv">'
-        '<summary>不存密码？用登录态导入</summary>'
-        '<p style="margin:0 0 8px;color:var(--muted);font-size:13px;line-height:1.7">'
-        '在电脑 Chrome 登录 connect.garmin.cn，从开发者工具复制 JWT_WEB 那条 '
-        'Cookie 粘进来。登录态几小时过期，过期后要再导一次。</p>'
+        '佳明登录页有人机验证，程序里登不进去，所以登录这一步交给浏览器：'
+        '在浏览器里登一次，把登录态复制过来。'
+        '登录态几小时过期，过期后再导一次；不想反复导就用'
+        '<a href="/app/garmin-api">官方 API 密钥</a>（只读、长期有效）。</p>'
+        '<details class="webadv" open><summary>怎么拿到登录态</summary>'
+        '<ol style="margin:6px 0 10px;padding-left:18px;color:var(--muted);'
+        'font-size:13px;line-height:1.8">'
+        '<li>电脑浏览器打开 <b>connect.garmin.cn</b> 并登录；</li>'
+        '<li>按 F12 打开开发者工具 → Application / 存储 → Cookies → '
+        '<b>https://connect.garmin.cn</b>；</li>'
+        '<li>找到名字是 <b>JWT_WEB</b> 的那一行，复制它的「值」；</li>'
+        '<li>粘到下面（只粘这一条就够，也可以粘整条 Cookie）。</li>'
+        '</ol>'
         '<form class="webform" method="post" action="/app/import">'
-        '<label>登录态（session.json 内容）</label>'
-        '<textarea name="session" rows="4" placeholder="[{\"name\":\"JWT_WEB\",...}]"></textarea>'
-        '<div class="webrow"><button class="btn" type="submit">导入登录态</button></div>'
-        '</form></details></div>'
+        '<label>登录态</label>'
+        '<textarea name="session" rows="4" '
+        'placeholder="粘贴 JWT_WEB 的值（形如 xxx.yyy.zzz）"></textarea>'
+        '<div class="webrow"><button class="btn primary" type="submit">登录并同步</button>'
+        '<a class="btn" href="/app">取消</a></div></form></details></div>'
         + '<div class="card"><h3 style="margin:0 0 6px">高驰：账号密码</h3>'
         '<form class="webform" method="post" action="/app/connect">'
         '<input type="hidden" name="source" value="coros">'
         '<label>账号（邮箱）</label>'
         '<input type="email" name="email" autocomplete="username" '
-        f'value="{H.escape(str(c_creds["email"]) if c_creds else "")}">'
+        f'value="{H.escape(c_email)}" required>'
         '<label>密码</label>'
         '<input type="password" name="password" autocomplete="current-password" '
-        'placeholder="AES-GCM 加密后保存">'
-        '<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0 4px">'
-        '<input type="checkbox" name="consent" value="1" style="width:18px;height:18px;margin-top:2px">'
-        '<span>我同意服务器保存加密后的账号密码，并每天替我在后台同步训练数据；'
-        '可随时在「管理数据源」删除。</span></label>'
-        '<div class="webrow"><button class="btn primary" type="submit">保存并同步</button>'
+        'placeholder="只在这次登录时用" required>'
+        '<div class="webrow"><button class="btn primary" type="submit">登录并同步</button>'
         '<a class="btn" href="/app">取消</a></div></form>'
-        '<div class="webk">只保存加密后的密码，不出现在日志、页面或接口返回里。</div></div>'
+        # 高驰是普通账密直连，登录成功后就只留 token —— 密码不落盘。
+        # 以前这里存的是「加密后的密码」，每次同步都塞给子进程，没有必要。
+        '<div class="webk">密码只用于这一次登录：服务器只保存高驰发的令牌'
+        '（可续期，24 小时一换），不保存密码。想断开就去「删除」。</div></div>'
     )
     # 二级页必须有返回：这页从「我的」进来，只靠底栏的话用户找不到路。
     html = U.page("APP · 连接数据源", "连接数据源", "服务器代你同步", body,
@@ -2250,6 +3197,116 @@ def _connect_page(handler, me, qs: dict) -> None:
                   back=("返回我的", "/app/me"),
                   foot="账密只用于同步，不用于其他用途；删除后立即失效。")
     _send_html(handler, _shell(html, "/app/me"))
+
+
+_EVENT_CTYPE = {
+    ".pdf": "application/pdf", ".png": "image/png",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8", ".gpx": "application/gpx+xml",
+    ".ics": "text/calendar",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
+
+
+def _event_file_get(handler, me, rel: str) -> None:
+    """赛事附件的下载/预览。路径校验用 `eventact.attachment_path`（和 App 一份）。
+
+    没有这条路由时，网页上的附件列表只能显示文件名——**看得见、打不开**，
+    比不显示更让人烦。扩展名白名单在共用校验里，这里只负责挑 Content-Type。
+    """
+    from garmin_cn import eventact
+
+    rel = urllib.parse.unquote(rel or "")
+    if "/" not in rel:
+        return _send_html(handler, _error_page("没有这个文件", 404), 404)
+    slug, fn = rel.split("/", 1)
+    p = eventact.attachment_path(_home(int(me["user_id"])), slug, fn)
+    if p is None:
+        return _send_html(handler, _error_page("没有这个文件", 404), 404)
+    raw = p.read_bytes()
+    handler.send_response(200)
+    handler.send_header("Content-Type",
+                        _EVENT_CTYPE.get(p.suffix.lower(),
+                                         "application/octet-stream"))
+    handler.send_header("Content-Length", str(len(raw)))
+    # 中文文件名要按 RFC 5987 编码：直接塞进头里会被浏览器按 latin-1 解成乱码
+    handler.send_header("Content-Disposition",
+                        "inline; filename*=UTF-8''" + urllib.parse.quote(fn))
+    handler.send_header("Cache-Control", "private, no-store")
+    handler.send_header("Connection", "close")
+    handler.end_headers()
+    try:
+        handler.wfile.write(raw)
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+
+
+# 回放素材（照片 / 视频）的上传上限。手机 4K 视频一段就几十 MB，
+# 20 MB 那条是给赛事附件（PDF/海报）定的，套在这里会「选完就说文件太大」。
+_CLIP_MAX_BYTES = 160 * 1024 * 1024
+
+
+def _upload_post(handler, me, kind: str, query: str) -> None:
+    """统一的上传入口：`POST /app/upload/<kind>?参数` 收原始字节。
+
+    为什么不用 multipart：标准库里没有解析器，手写一份等于多一处会出错的
+    二进制处理；raw body + query 参数已经够用（页面用 fetch/XHR 发 File 对象）。
+
+    两种 kind：
+    - `event-file`：赛事附件（PDF / 海报），20 MB，整体读进内存；
+    - `clip`：回放素材（照片 / 视频，见 `appapi.clips_upload`），160 MB，
+      **分块写盘**——一段 4K 视频几十 MB，一次 read 进内存会在并发时把
+      2 核的服务撑到 OOM。
+    """
+    uid = int(me["user_id"])
+    q = urllib.parse.parse_qs(query or "")
+
+    def one(k: str) -> str:
+        v = q.get(k)
+        return str((v[0] if v else "") or "").strip()
+
+    if kind not in ("event-file", "clip"):
+        return _json(handler, {"ok": False, "error": f"不认识的上传类型：{kind}"}, 404)
+    try:
+        n = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        n = 0
+    cap = _CLIP_MAX_BYTES if kind == "clip" else 20 * 1024 * 1024
+    if not 0 < n <= cap:
+        return _json(handler, {"ok": False,
+                               "error": f"文件为空或超过 {cap // 1024 // 1024} MB"}, 400)
+    tmpdir = _home(uid) / "tmp"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    fp = tmpdir / ("upload-%s.bin" % uuid.uuid4().hex)
+    try:
+        with fp.open("wb") as fh:
+            left = n
+            while left > 0:
+                chunk = handler.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                left -= len(chunk)
+        if kind == "clip":
+            # 子进程负责搬进 `data/media/` 并登记（`clips_upload`），
+            # 顺带把拍摄时间和编码探出来——和 App 加素材是同一条路。
+            out = _api_call(uid, "clips",
+                            {"act": "upload", "path": str(fp),
+                             "name": one("name"),
+                             "taken_ms": one("taken")}, timeout=180)
+        else:
+            out = _api_call(uid, "event",
+                            {"act": "attach",
+                             "form": {"slug": one("slug"), "name": one("name")},
+                             "path": str(fp)}, timeout=60)
+    finally:
+        try:
+            fp.unlink()          # 成功时已被 move 走，这里只会删掉失败残留
+        except OSError:
+            pass
+    return _json(handler, out, 200 if out.get("ok") else 400)
 
 
 def _posture_post(handler, me, act: str, query: str) -> None:
@@ -2293,6 +3350,47 @@ def _posture_post(handler, me, act: str, query: str) -> None:
         except OSError:
             pass
     return _json(handler, out, 200 if out.get("ok") else 502)
+
+
+def _meal_est_post(handler, me, query: str) -> None:
+    """教练页「拍照 / 描述」记一餐：收原始图片字节（可为空）+ 查询参数 `note`。
+
+    和力量页同一条路：照片只在临时文件里过一遍（子进程读完立刻删），
+    真正的识别交给 `appapi.meal_estimate`，和 App 是同一份代码——
+    网页版以前只留一句「拍照记饮食要在 App 里用」，等于把这个功能钉死在手机里。
+    """
+    uid = int(me["user_id"])
+    q = urllib.parse.parse_qs(query or "")
+    note = str((q.get("note") or [""])[0]).strip()[:400]
+    try:
+        n = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        n = 0
+    if n > 12 * 1024 * 1024:
+        return _json(handler, {"ok": False, "error": "照片超过 12 MB"}, 413)
+    raw = handler.rfile.read(n) if n > 0 else b""
+    mime = (handler.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+    if raw and not mime.startswith("image/"):
+        mime = "image/jpeg"
+    if not raw and not note:
+        return _json(handler, {"ok": False, "error": "没有图片，也没有描述"}, 400)
+    fp = None
+    try:
+        if raw:
+            tmpdir = _home(uid) / "tmp"
+            tmpdir.mkdir(parents=True, exist_ok=True)
+            fp = tmpdir / ("meal-%s.img" % uuid.uuid4().hex)
+            fp.write_bytes(raw)
+        out = _api_call(uid, "meal_estimate",
+                        {"path": str(fp) if fp else "", "mime": mime, "note": note},
+                        timeout=120)
+    finally:
+        if fp is not None:
+            try:
+                fp.unlink()
+            except OSError:
+                pass
+    return _json(handler, out, 200 if out.get("ok") else 400)
 
 
 def _api_call(uid: int, kind: str, payload: dict, timeout: int = 60) -> dict:
@@ -2357,6 +3455,57 @@ def _push_sub_post(handler, me, form: dict, act: str) -> None:
         _push_log("测试推送失败 uid=%s %s" % (uid, r.get("reason") or
                                             "全部订阅都失败"))
     return _json(handler, r)
+
+
+def _run_op_post(handler, me, act: str, form: dict) -> None:
+    """远征的写操作（网页版）。
+
+    和 App 的区别只在鉴权：App 走「本机 + 页面令牌」，这里是 Cookie 会话。
+    业务逻辑完全复用服务端那一份（`expedition.api_*`）——远征的数据本来就在
+    服务器的小组库里，不需要经过云端接口，也不该在网页这边重写一遍规则。
+    """
+
+    def _one(k: str) -> str:
+        v = form.get(k)
+        if isinstance(v, list):
+            return str(v[0]) if v else ""
+        return str(v or "")
+
+    try:
+        gid = int(_one("gid") or 0)
+    except ValueError:
+        gid = 0
+    back = f"/w/g/{gid}/exp" if gid else "/w"
+
+    def _fail(msg: str) -> None:
+        _redirect(handler, back + "?msg=" + urllib.parse.quote(msg))
+
+    try:
+        import expedition as X
+
+        import groups as G
+
+        if not gid:
+            return _fail("参数里没有组号")
+        if act.startswith("camp"):
+            G.api_camp_upgrade(me, gid)
+        elif act == "target":
+            X.api_target(me, gid, {"week_target_km": _one("km"),
+                                   "today": _one("today") or None})
+        elif act == "fork":
+            X.api_fork(me, gid, {"option": _one("option")})
+        elif act == "event":
+            X.api_event(me, gid, {"slot": _one("slot"), "option": _one("option")})
+        elif act == "trial":
+            X.api_trial(me, gid, {"trial_id": _one("trial_id"),
+                                  "done": _one("done") in ("1", "true", "True")})
+        elif act == "rescue":
+            X.api_rescue(me, gid, {"user_id": _one("user_id")})
+        else:
+            return _fail("不支持的操作")
+    except Exception as e:      # noqa: BLE001 - GroupError 之外也要能回页面
+        return _fail(str(getattr(e, "message", "") or e) or "操作失败")
+    _redirect(handler, back)
 
 
 def _plan_op_post(handler, me, act: str, form: dict) -> None:
@@ -2429,82 +3578,119 @@ def _sports_post(handler, form: dict, me) -> None:
     _redirect(handler, "/app/sports?msg=" + urllib.parse.quote("已保存"))
 
 
-def _import_post(handler, form: dict, me) -> None:
-    """导入佳明登录态（session.json 内容）。
+def _parse_cookies(raw: str) -> list | None:
+    """把用户粘进来的东西认成 Cookie 数组。
 
-    佳明登录页对机房 IP 有 Cloudflare 挑战，服务器登录不了；手机 App 能过，
-    所以登录态由 App 回传，桌面用户也可以在这里手动粘贴一份。
+    三种写法都收，因为「从浏览器复制」这件事用户做法各异：
+
+    1. `[{"name":"JWT_WEB","value":"..."}]` —— 老版本文案教的 session.json；
+    2. `name=value; name2=value2` —— DevTools 里整条 Cookie 头复制出来；
+    3. 只有一个 `JWT_WEB` 的值 —— 最省事的做法，也是现在文案推荐的。
+
+    认不出就回 None，让调用方报「看不懂这段内容」；不要瞎猜。
+    """
+    s = (raw or "").strip()
+    if not s:
+        return None
+    if s.startswith("["):
+        try:
+            arr = json.loads(s)
+        except json.JSONDecodeError:
+            return None
+        return arr if isinstance(arr, list) and arr else None
+    if s.startswith("{"):
+        try:
+            one = json.loads(s)
+        except json.JSONDecodeError:
+            return None
+        return [one] if isinstance(one, dict) and one.get("name") else None
+    if "=" in s:
+        out = []
+        for part in re.split(r"[;\n]", s):
+            if "=" not in part:
+                continue
+            k, v = part.split("=", 1)
+            k, v = k.strip(), v.strip()
+            # 左边像 Cookie 名（无点、不太长）才算，否则可能是 base64 里的 `=`
+            if k and v and "." not in k and len(k) <= 40:
+                out.append({"name": k, "value": v})
+        if out:
+            return out
+    # 只剩 JWT 本身：形如 xxx.yyy.zzz
+    if s.count(".") >= 2:
+        return [{"name": "JWT_WEB", "value": s}]
+    return None
+
+
+def _import_post(handler, form: dict, me) -> None:
+    """导入佳明登录态。
+
+    佳明登录页对机房 IP 有 Cloudflare 挑战、还强制人机验证，服务器自己登不进去；
+    所以登录这一步交给**浏览器**做，这里只收登录态。
+
+    校验交给 `appapi.garmin_adopt`（和 App 的应用内浏览器登录同一个函数）：
+    它会补 CSRF、落盘，再用数据接口真验一遍——验证不过就当场告诉用户，
+    而不是写进文件、等下一次同步静默失败。
     """
     uid = int(me["user_id"])
     raw = (form.get("session") or [""])[0].strip()
     if not raw:
         return _redirect(handler, "/app/connect?msg="
-                         + urllib.parse.quote("先粘贴登录态内容"))
-    try:
-        cookies = json.loads(raw)
-    except json.JSONDecodeError:
-        return _redirect(handler, "/app/connect?msg="
-                         + urllib.parse.quote("粘贴的内容不是合法 JSON"))
-    if not isinstance(cookies, list) or not cookies:
-        return _redirect(handler, "/app/connect?msg="
-                         + urllib.parse.quote("登录态格式不对（要数组）"))
+                         + urllib.parse.quote("先粘贴登录态"))
+    cookies = _parse_cookies(raw)
+    if not cookies:
+        return _redirect(handler, "/app/connect?msg=" + urllib.parse.quote(
+            "看不懂这段内容：粘 JWT_WEB 的值，或浏览器里复制的整条 Cookie"))
     names = {str(c.get("name") or "") for c in cookies if isinstance(c, dict)}
     if "JWT_WEB" not in names:
         return _redirect(handler, "/app/connect?msg="
                          + urllib.parse.quote("里面没有 JWT_WEB，不是佳明登录态"))
-    home = _home(uid)
-    (home / "data").mkdir(parents=True, exist_ok=True)
-    path = home / "data" / "session.json"
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cookies, ensure_ascii=False), encoding="utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    os.replace(tmp, path)
+    out = _api_call(uid, "native",
+                    {"fn": "garmin_adopt",
+                     "kwargs": {"cookies_json": json.dumps(cookies, ensure_ascii=False)}},
+                    timeout=90)
+    if not out.get("ok"):
+        return _redirect(handler, "/app/connect?msg=" + urllib.parse.quote(
+            "佳明不认这个登录态：" + str(out.get("error") or "")[:120]))
+    # 老版本存过佳明密码，现在这条路已经废了：留着只会让「有凭据」的判断出错
+    _del_creds(uid, "garmin")
     enqueue(uid)
     return _redirect(handler, "/app?msg="
                      + urllib.parse.quote("登录态已导入，正在同步"))
 
 
+
 def _connect_post(handler, form: dict, me) -> None:
+    """连接数据源。**现在只剩高驰**——佳明改成浏览器登录（`/app/import`）。
+
+    佳明登录页强制人机验证，程序化登录（哪怕只在服务器上「保存账号密码」
+    等中转机代登）都过不去；留着那个表单，用户填完只会得到「已保存但同步失败」。
+    """
     uid = int(me["user_id"])
-    source = (form.get("source") or ["garmin"])[0]
+    source = (form.get("source") or [""])[0]
+    if source != "coros":
+        return _redirect(handler, "/app/connect?msg=" + urllib.parse.quote(
+            "佳明改成浏览器登录了：把 JWT_WEB 粘在上面那一栏"))
     email = (form.get("email") or [""])[0].strip()
     password = (form.get("password") or [""])[0]
-    consent = (form.get("consent") or [""])[0] == "1"
-    if source not in ("garmin", "coros"):
-        source = "garmin"
-    if not consent:
-        return _redirect(handler, "/app/connect?msg=" + urllib.parse.quote("要先勾选同意"))
     if not email or "@" not in email or not password:
         return _redirect(handler, "/app/connect?msg=" + urllib.parse.quote("账号和密码都要填"))
-    try:
-        _save_creds(uid, source, email, password)
-    except Exception as e:      # noqa: BLE001
-        return _redirect(handler, "/app/connect?msg="
-                         + urllib.parse.quote(f"保存失败：{type(e).__name__}"))
-    # 换账号必须清掉旧会话，否则会拿旧 cookie 同步到新账号的数据里
-    try:
-        (_home(uid) / "data" / "session.json").unlink()
-    except OSError:
-        pass
-    if source == "garmin" and relay_enabled():
-        # 佳明：直接排中转任务。服务器自己登不进去，先跑一次同步只会白等
-        # 一次 401，再回过头去排任务。
-        if request_relay(uid):
-            return _redirect(handler, "/app/me?msg=" + urllib.parse.quote(
-                "已保存，数据会在几分钟内自动更新"))
-        # 排不上（没进组 / 组里没人开「帮队友」）：别再说「几分钟内自动更新」，
-        # 那句话兑现不了，用户会一直等。
-        if not has_group(uid):
-            return _redirect(handler, "/app/connect?msg=" + urllib.parse.quote(
-                "已保存。你还没加入小组，加入后队里开了「帮队友」的手机"
-                "可以自动帮你刷新"))
+    # 高驰是**普通账密直连**：连接时就登录一次，token 落到
+    # `data/coros_auth.json`（和 App 同一份），之后就只读 token 同步。
+    # 以前是把密码存进 `web_creds`，每次同步都把它塞给子进程——
+    # 密码在盘上躺着、还每次过一遍管道，没有必要。
+    out = _api_call(uid, "native",
+                    {"fn": "coros_login",
+                     "kwargs": {"email": email, "password": password}},
+                    timeout=90)
+    if not out.get("ok"):
         return _redirect(handler, "/app/connect?msg=" + urllib.parse.quote(
-            "已保存。队里暂时没人开「帮队友」，登录过期时重新连接一次就行"))
+            "高驰登录失败：" + str(out.get("error") or "账号或密码不对")[:120]))
+    _del_creds(uid, "coros")       # 老版本存过密码的，顺手清掉
     enqueue(uid)
-    _redirect(handler, "/app/me?msg=" + urllib.parse.quote("已保存，正在同步"))
+    _region = out.get("region_cn") or out.get("region") or ""
+    return _redirect(handler, "/app/me?msg=" + urllib.parse.quote(
+        f"高驰已连接{f'（{_region}）' if _region else ''}，正在同步"))
 
 
 # ---------------------------------------------------------------- 渲染
@@ -2590,7 +3776,9 @@ def _auto_sync(uid: int) -> None:
 def _today_page(handler, me, qs: dict) -> None:
     uid = int(me["user_id"])
     msg = (qs.get("msg") or [""])[0]
-    if (not _creds(uid) and not _has_key(uid)
+    # 只看「有没有能同步的东西」：官方 API 密钥 / 佳明登录态。`web_creds`
+    # 里留着的老密码不算——那条路已经走不通了（见 `_connect_post`）。
+    if (not _has_key(uid)
             and not (_home(uid) / "data" / "session.json").is_file()):
         return _redirect(handler, "/app/connect")
     _auto_sync(uid)
@@ -2613,17 +3801,17 @@ def _view_page(handler, me, qs: dict) -> None:
     _send_html(handler, _shell(html, "/app/history", _banner(uid)))
 
 
-def _privacy_page(handler) -> None:
-    U = _U()
-    body = ('<div class="card"><p class="note" style="line-height:1.9">'
-            '网页版会保存你的登录邮箱、加密后的运动账号密码，以及从佳明/高驰同步的'
-            '训练数据（每日汇总、活动、睡眠、体重等）。这些数据只用于给你本人展示和'
-            '生成训练建议，不出售、不投放广告、不提供给无关第三方。<br><br>'
-            '你可以在「我的」里删除数据源（删除加密账密与会话），或退出登录。'
-            '需要删除全部训练数据时，发邮件联系管理员，确认身份后处理。<br><br>'
-            '训练建议仅用于个人参考，不构成医疗建议。</p></div>')
-    html = U.page("APP · 隐私", "隐私说明", "网页版的数据怎么处理", body,
-                  U.chip("不售卖"), foot="最后更新：2026-11-23")
+def _privacy_page(handler, me) -> None:
+    """隐私说明：和 App 同一份页面（`ui.privacy_page(web=True)`）。
+
+    以前这里是**手写的第二份**：文案和 App 那页说的完全不是一回事（网页这段
+    承认有账号和服务器，App 那段说「不收集、不托管」）。现在渲染一份，
+    正文按部署形态挑（`privacytext` 里两组都在，改的人一定看得到对方）。
+    """
+    # 隐私说明**不依赖用户数据**，未登录也必须能看（登录页上就有链接）。
+    # 用 uid=0 走渲染子进程：不会建目录，`privacy_page` 也不读任何文件。
+    uid = int(me["user_id"]) if me else 0
+    html = _render(uid, "privacy", {})
     _send_html(handler, _shell(html, "/app/me"))
 
 
@@ -3303,6 +4491,44 @@ def _meta_of_user(uid: int, key: str) -> str:
         return ""
 
 
+def _user_daily_gap(uid: int, start: str, end: str, min_gap: int = 15) -> bool:
+    """用户库里 `daily` 有没有一段连续 ≥15 天完全没记录。
+
+    只读、只查日期，不 import garmin_cn。用途只有一个：让「补过但补漏了」的
+    账号能重新排一次补历史——2026-11-27 之前，API 通道一段 60 天只补最后
+    10 天，游标却跳 60 天，中间的空洞再也不会被碰到（`backfill_done_at`
+    已经写了，`_backfill_due` 永远返回 False）。
+    """
+    db = _home(uid) / "data" / "garmin.db"
+    if not db.is_file():
+        return False
+    try:
+        c = sqlite3.connect("file:%s?mode=ro" % db.as_posix(), uri=True, timeout=5)
+        try:
+            rows = c.execute("SELECT date FROM daily WHERE date BETWEEN ? AND ?",
+                             (str(start)[:10], str(end)[:10])).fetchall()
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return False
+    have = {str(r[0])[:10] for r in rows}
+    try:
+        d = dt.date.fromisoformat(str(start)[:10])
+        stop = dt.date.fromisoformat(str(end)[:10])
+    except ValueError:
+        return False
+    run = 0
+    while d <= stop:
+        if d.isoformat() in have:
+            run = 0
+        else:
+            run += 1
+            if run >= min_gap:
+                return True
+        d += dt.timedelta(days=1)
+    return False
+
+
 def _backfill_due(uid: int, now: float) -> bool:
     """这个用户现在该不该排一段历史补全。
 
@@ -3314,6 +4540,15 @@ def _backfill_due(uid: int, now: float) -> bool:
     if not (_home(uid) / "data" / "session.json").is_file():
         return False
     if _meta_of_user(uid, "backfill_done_at"):
+        # 「补完了」也可能是假象：2026-11-27 之前 API 通道一段只补最后 10 天，
+        # 游标照样往前跳，中间的空洞再也碰不到。这里再看一眼本地：补完标记
+        # 在、但 daily 里有一大段连续的空白，就放行一次（`appapi` 那边会重置
+        # 游标，并把 `backfill_healed_at` 落盘，只做一次）。
+        if _meta_of_user(uid, "backfill_healed_at"):
+            return False
+        _e = _meta_of_user(uid, "earliest_activity")
+        if _e and _user_daily_gap(uid, _e, dt.date.today().isoformat()):
+            return True
         return False
     try:
         with _A().db() as c:
@@ -3454,25 +4689,23 @@ def _run_job(job: dict) -> None:
         kind = str(job["kind"] or "sync")
     except (IndexError, KeyError):     # 老库补列之前排进来的行
         kind = "sync"
-    cr = _creds(uid)
-    # 佳明现在只认「登录态」：服务器登录会被佳明的人机校验挡住，登录态由手机
-    # App 回传或用户在连接页粘贴。没有账密但有登录态时，照样能同步。
+    # 佳明只认「登录态」和「官方 API 密钥」：服务器上不再保存密码，密码登录
+    # 会被佳明的人机验证挡住（见 `_connect_post`）。所以这里不再读 `web_creds`——
+    # 老库里的那行密码只会让人误以为「有凭据」，实际同步必然 401。
     has_session = (_home(uid) / "data" / "session.json").exists()
-    # 官方 API 密钥是第三条路，也是最省事的那条：只读、长期、不用密码。
+    # 官方 API 密钥是最省事的一条：只读、长期、不用密码。
     # 它自己的调用在子进程里按 GARMIN_HOME 读盘，父进程只要知道「有没有」。
     has_key = _has_key(uid)
-    if not cr and not has_session and not has_key:
+    # 高驰连上之后**只留 token**（`data/coros_auth.json`），`web_creds` 里
+    # 没有它的条目了。这里必须认这条路，否则「连接成功却同步不动」——
+    # 会被判成「还没有连接数据源」。
+    has_coros = (_home(uid) / "data" / "coros_auth.json").is_file()
+    if not has_session and not has_key and not has_coros:
         return _finish(int(job["id"]), False, "还没有连接数据源，需要先连接一次")
-    if cr:
-        try:
-            password = _dec(str(cr["nonce"]), str(cr["ct"]))
-        except Exception as e:      # noqa: BLE001
-            # 主密钥换了 / 数据被改坏：重试一万次也不会好，只能重新连一次
-            return _finish(int(job["id"]), False,
-                           "保存的账号读不出来了，需要重新连接")
-        source, email = str(cr["source"]), str(cr["email"])
-    else:
-        password, source, email = "", "garmin", ""
+    password, email = "", ""
+    # 按「盘上有谁的 token」选通道：佳明优先（一用户一主源），
+    # 佳明一条通道都没有时才走高驰。
+    source = "garmin" if (has_session or has_key) else "coros"
     st = _stats(uid)
     days = 30 if st["days"] == 0 else 3
     env = os.environ.copy()
@@ -3636,7 +4869,7 @@ def handle_get(handler) -> None:
             return _redirect(handler, _safe_next((qs.get("next") or [""])[0]) or "/app")
         return _login_page(handler, qs)
     if path == "/app/privacy":
-        return _privacy_page(handler)
+        return _privacy_page(handler, me)
     if path == "/app/logout":
         # 退出同时清「等验证码」的那个 Cookie，否则下次打开直接进第二步
         return _redirect(handler, "/app/login",
@@ -3668,6 +4901,15 @@ def handle_get(handler) -> None:
                                           "/app", _banner(int(me["user_id"]))))
     if path == "/app/body":
         return _body_page(handler, me, qs)
+    if path.startswith("/app/event-file/"):
+        return _event_file_get(handler, me, path[len("/app/event-file/"):])
+    if path == "/app/account":
+        return _account_page(handler, me, qs)
+    if path == "/app/training":
+        # 导入训练到高驰：和 App 同一份（trainingui.render(web=True)）。
+        # 预览完全离线，所以没授权也能先用；导入那一步才要求授权。
+        return _send_html(handler, _shell(_render(int(me["user_id"]), "training", qs),
+                                          "/app/plan"))
     if path == "/app/posture":
         # 力量（体态评估）：和 App 同一份页面（postureui.render）。
         return _send_html(handler, _shell(_render(int(me["user_id"]), "posture", qs),
@@ -3675,11 +4917,22 @@ def handle_get(handler) -> None:
     if path == "/app/event":
         return _send_html(handler, _shell(_render(int(me["user_id"]), "event", qs),
                                           "/app", _banner(int(me["user_id"]))))
+    if path == "/app/event-doc":
+        # 附件预览（图片/文本/PDF）。和 App 同一份 `eventui.render_doc_page`，
+        # web=True 只把附件地址与「用系统应用打开」换成浏览器能走的形式。
+        return _send_html(handler,
+                          _shell(_render(int(me["user_id"]), "event-doc", qs),
+                                 "/app/event"))
     if path == "/app/sports":
         return _send_html(handler, _shell(_render(int(me["user_id"]), "sports", qs),
                                           "/app/me", _banner(int(me["user_id"]))))
     if path == "/app/act":
         return _act_page(handler, me, qs)
+    if path == "/app/replay":
+        return _replay_page(handler, me, qs)
+    if path == "/app/clips":
+        # 回放素材库：网页版唯一能加照片/视频的地方（App 走原生相册选择器）。
+        return _clips_page(handler, me, qs)
     if path == "/app/ai":
         # 和 App 同一页（`aiui`）：今日建议 / 体重 / 对话 / 备赛 / 力量 五个 tab。
         # 页面里的 fetch 打 `/api/v1/ai*` 与 `/ai/<action>`，网页版都由
@@ -3694,6 +4947,8 @@ def handle_get(handler) -> None:
         return _garmin_api_page(handler, me, qs)
     if path.startswith("/app/basemap/"):
         return _basemap(handler, me, path[len("/app/basemap/"):])
+    if path.startswith("/app/data/"):
+        return _app_data(handler, me, path[len("/app/data/"):])
     if path == "/app/connect":
         return _connect_page(handler, me, qs)
     _send_html(handler, _error_page("这个页面不存在", 404), 404)
@@ -3723,11 +4978,39 @@ def handle_post(handler) -> None:
     path = u.path.rstrip("/") or "/app"
     # `/app/posture/*` 收的是**原始图片字节**（Content-Type: image/*），
     # 也必须赶在 `_read_form()` 之前分流——表单解析会把二进制体读坏。
+    # 上传通道：**原始文件字节**（Content-Type 由客户端给），必须赶在
+    # `_read_form()` 之前分流——表单解析会把二进制体读坏。
+    # 模式与 posture 一致：落临时文件、子进程读完即删，不留在用户目录里。
+    if path.startswith("/app/upload/"):
+        me = _me(handler)
+        if not me:
+            return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+        return _upload_post(handler, me, path.rsplit("/", 1)[-1], u.query)
+    if path == "/app/clips/del":
+        me = _me(handler)
+        if not me:
+            return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+        return _clips_del_post(handler, me)
+    if path == "/app/diag":
+        # 页面自己的体检报告（回放/活动图）。用户报「黑屏」时，服务端日志
+        # 往往一片空白——浏览器没发请求，或者请求挂在中间层。这条通道让
+        # 页面把「画布多大、图到没到、JS 报了什么错」直接写进 journal。
+        me = _me(handler)
+        if not me:
+            return _json(handler, {"ok": False}, 401)
+        return _diag_post(handler, me)
     if path.startswith("/app/posture/"):
         me = _me(handler)
         if not me:
             return _json(handler, {"ok": False, "error": "请先登录"}, 401)
         return _posture_post(handler, me, path.rsplit("/", 1)[-1], u.query)
+    if path == "/app/meal/est":
+        # 教练页「拍照 / 描述」记一餐。和 posture 一样收原始字节（可以是空体，
+        # 那就是纯文字描述）。必须赶在 `_read_form()` 之前分流。
+        me = _me(handler)
+        if not me:
+            return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+        return _meal_est_post(handler, me, u.query)
     # `/ai/<action>` 收的是 **JSON**，而且必须赶在 `_read_form()` 之前分流：
     # 表单解析会把请求体读空，之后 `_read_body()` 就永远等不到那两字节，
     # 整个请求挂在那里（网页版「今日建议」报的就是这个：连接卡死 /
@@ -3737,12 +5020,32 @@ def handle_post(handler) -> None:
         if not me:
             return _json(handler, {"ok": False, "error": "请先登录"}, 401)
         return _ai_action_post(handler, me, path.rsplit("/", 1)[-1])
+    # 训练页里 **fetch 发 JSON** 的那几个（status/submit/check/recheck）也得赶在
+    # `_read_form()` 之前——同一个坑：表单解析会把请求体读空，之后 `_read_body()`
+    # 永远等不到，连接就挂住了。auth/finish 是普通表单，放在下面。
+    if path.startswith("/app/training/"):
+        _tact = path.rsplit("/", 1)[-1]
+        if _tact in ("status", "submit", "check", "recheck"):
+            me = _me(handler)
+            if not me:
+                return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+            return _training_json(handler, me, _tact)
     form = _read_form(handler)
     if path == "/app/login":
         return _login_post(handler, form)
     me = _me(handler)
     if not me:
         return _redirect(handler, "/app/login")
+    if path.startswith("/app/account/"):
+        # 账号页的三个动作都是**普通表单**（改昵称/退出/注销）→ 放在
+        # `_read_form()` 之后。放前面会拿到未定义的 me/form（踩过一次）。
+        return _account_post(handler, me, path.rsplit("/", 1)[-1], form)
+    if path.startswith("/app/training/"):
+        return _training_form_post(handler, me, path.rsplit("/", 1)[-1], form)
+    if path.startswith("/app/event/"):
+        # 赛事写动作：和 App 的 `__event/*` 同一个 `eventact.act`，
+        # 结果按 PRG 回跳（和 App 一样带 ok/err/at 三个参数）。
+        return _event_act_post(handler, me, path.rsplit("/", 1)[-1], form)
     if path.startswith("/app/body/"):
         # 体重数据源的动作是**普通表单**（小米账号密码/验证码/来源），
         # 所以要放在 `_read_form()` 之后；放前面会连 me/form 都没定义。
@@ -3758,6 +5061,8 @@ def handle_post(handler) -> None:
         return _body_post(handler, me, act, form)
     if path == "/app/connect":
         return _connect_post(handler, form, me)
+    if path.startswith("/app/run/"):
+        return _run_op_post(handler, me, path[len("/app/run/"):], form)
     if path == "/app/plan/push":
         return _plan_push_post(handler, me)
     if path in ("/app/push/subscribe", "/app/push/unsubscribe", "/app/push/test"):

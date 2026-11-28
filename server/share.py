@@ -25,6 +25,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -69,7 +70,21 @@ def _db() -> sqlite3.Connection:
         );
         CREATE INDEX IF NOT EXISTS shares_uid ON shares(uid, at);
     """)
+    _migrate(c)
     return c
+
+
+def _migrate(c: sqlite3.Connection) -> None:
+    """给老库补 `extra` 列：分享页要显示的「时间 / 心率 / 爬升」放 JSON。
+
+    为什么是一列 JSON 而不是四列：分享页展示哪几个数字是会变的（以前只有
+    公里和配速），每加一个就 ALTER 一次，以后翻历史迁移记录很难看。这几个
+    值只在**渲染分享页**时读，从不参与查询，塞一列足够。
+    """
+    cols = {r["name"] for r in c.execute("PRAGMA table_info(shares)")}
+    if "extra" not in cols:
+        c.execute("ALTER TABLE shares ADD COLUMN extra TEXT NOT NULL DEFAULT ''")
+        c.commit()
 
 
 def png_path(token: str) -> Path:
@@ -77,7 +92,8 @@ def png_path(token: str) -> Path:
 
 
 def create(uid: int, aid: str, png: bytes, title: str = "",
-           km: float | None = None, pace_s: int | None = None) -> dict:
+            km: float | None = None, pace_s: int | None = None,
+            extra: dict | None = None) -> dict:
     """存一张图，返回 {ok, token, url}。校验不过抛 ValueError。"""
     if not png or len(png) < 64:
         raise ValueError("图片是空的")
@@ -102,11 +118,18 @@ def create(uid: int, aid: str, png: bytes, title: str = "",
         p = png_path(token)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(png)
-        c.execute("INSERT INTO shares(token,uid,aid,title,km,pace_s,at,views,bytes)"
-                  " VALUES(?,?,?,?,?,?,?,0,?)",
+        ex = ""
+        if extra:
+            try:
+                ex = json.dumps({k: v for k, v in extra.items() if v is not None},
+                                ensure_ascii=False)
+            except (TypeError, ValueError):
+                ex = ""
+        c.execute("INSERT INTO shares(token,uid,aid,title,km,pace_s,at,views,bytes,extra)"
+                  " VALUES(?,?,?,?,?,?,?,0,?,?)",
                   (token, int(uid), aid, str(title or "")[:80],
                    float(km) if km is not None else None,
-                   int(pace_s) if pace_s else None, now, len(png)))
+                   int(pace_s) if pace_s else None, now, len(png), ex))
         c.commit()
         return {"ok": True, "token": token, "url": f"/s/{token}"}
     finally:
@@ -122,6 +145,10 @@ def get(token: str, touch: bool = True) -> dict | None:
         if not row:
             return None
         d = dict(row)
+        try:
+            d["extra"] = json.loads(d.get("extra") or "{}")
+        except ValueError:
+            d["extra"] = {}
         if touch:
             c.execute("UPDATE shares SET views=views+1 WHERE token=?", (token,))
             c.commit()

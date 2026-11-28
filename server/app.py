@@ -330,25 +330,49 @@ def smtp_ready() -> bool:
     return bool(SMTP_HOST and SMTP_USER and SMTP_PASS)
 
 
-def send_email(to: str, code: str) -> None:
-    """SMTP 发验证码邮件（纯标准库 smtplib）。未配置 SMTP 时走开发模式回显。"""
-    if not smtp_ready():
-        print(f"  [email:dev] {to} 验证码 {code}", file=sys.stderr, flush=True)
-        return
-    import smtplib
+def verify_mail(to: str, code: str):
+    """组装验证码邮件。**送达率相关的头一个都不能省**：
+
+    - `Message-ID` / `Date`：smtplib 不会替你加，缺这两个是常见的垃圾特征
+      （QQ、163 尤其明显——这直接决定用户能不能在收件箱里看见它）；
+    - 纯文本 alternative：只有 HTML 的邮件垃圾分更高，纯文本客户端还会显示空白；
+    - `Reply-To`：noreply 是单向地址，但缺了它有些网关会判「不可回复」而加分。
+
+    这些不改内容，只让同一条邮件更容易进收件箱。
+    """
     from email.header import Header
+    from email.mime.multipart import MIMEMultipart
     from email.mime.text import MIMEText
-    from email.utils import formataddr
+    from email.utils import formataddr, formatdate, make_msgid
+
+    plain = (f"RunnerCoach\n\n你的登录验证码：{code}\n\n"
+             "5 分钟内有效。不是本人操作请忽略本邮件。\n")
     body = (
         f"<div style=\"font-family:-apple-system,sans-serif;max-width:420px;margin:0 auto\">"
         f"<h2 style=\"color:#1a7f5e\">RunnerCoach</h2>"
         f"<p>你的登录验证码：</p>"
         f"<p style=\"font-size:30px;font-weight:700;letter-spacing:6px;color:#111\">{code}</p>"
         f"<p style=\"color:#888\">5 分钟内有效。不是本人操作请忽略本邮件。</p></div>")
-    msg = MIMEText(body, "html", "utf-8")
+    msg = MIMEMultipart("alternative")
+    msg.attach(MIMEText(plain, "plain", "utf-8"))     # 纯文本在前：客户端优先挑它
+    msg.attach(MIMEText(body, "html", "utf-8"))
     msg["Subject"] = Header(f"RunnerCoach 验证码 {code}", "utf-8")
     msg["From"] = formataddr((str(Header("RunnerCoach", "utf-8")), SMTP_FROM))
     msg["To"] = to
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=SMTP_FROM.split("@")[-1] or None)
+    msg["Reply-To"] = SMTP_FROM
+    return msg
+
+
+def send_email(to: str, code: str) -> None:
+    """SMTP 发验证码邮件（纯标准库 smtplib）。未配置 SMTP 时走开发模式回显。"""
+    if not smtp_ready():
+        print(f"  [email:dev] {to} 验证码 {code}", file=sys.stderr, flush=True)
+        return
+    import smtplib
+
+    msg = verify_mail(to, code)
     try:
         if SMTP_PORT == 465:
             with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=15) as s:
@@ -2038,8 +2062,25 @@ class ApkHandler(BaseHTTPRequestHandler):
         self.close_connection = True
 
 
+class _Server(ThreadingHTTPServer):
+    """监听队列 128，不是 `socketserver` 默认的 5。
+
+    默认值 5 是**单机玩具的默认**：accept 循环和所有工作线程抢同一把 GIL，
+    工作线程一忙，accept 就排不上，队列瞬间填满 → 内核直接丢掉新到的 SYN，
+    客户端看到的是「连接被重置 / SSLEOFError」。2026-11-28 实测：8 并发还
+    正常，16 个同时打开页面就丢 2 条——而这正是「一个群里跑完比赛同时点开」
+    的形状。CPU 和内存都还很闲，卡的只是这 5 个坑位。
+
+    必须是类属性：`TCPServer.__init__` 里 `server_bind()` 就调
+    `socket.listen(request_queue_size)` 了，构造完再赋值已经晚了一步。
+    """
+
+    daemon_threads = True
+    request_queue_size = 128
+
+
 def _start_apk_server() -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("0.0.0.0", APK_PORT), ApkHandler)
+    srv = _Server(("0.0.0.0", APK_PORT), ApkHandler)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
@@ -2089,7 +2130,7 @@ def main() -> int:
         webapp.start_worker()
     except Exception as e:      # noqa: BLE001 - 网页版坏了不能让整个网关起不来
         print(f"  ！网页版模块未启用：{type(e).__name__}: {e}")
-    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    srv = _Server((HOST, PORT), Handler)
     srv.daemon_threads = True
     if TLS_CERT:
         # 关键：**accept 阶段不握手**。

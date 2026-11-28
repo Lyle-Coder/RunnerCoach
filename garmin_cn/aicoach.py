@@ -1013,13 +1013,56 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
         "\n强度建议不得高于「今日裁决」：裁决说轻松练，就不要建议加量、上强度或跑间歇；" + \
         "若觉得数据和裁决不一致，按裁决回答，并说明是哪个因素压低了强度。"
 
+    # 简报只有「今天」的聚合。用户问「爬楼比上周进步多少」「这周跑量多少」
+    # 时，简报里根本没有名字这一列、也没有周汇总——以前模型只能答「数据里
+    # 没有」，可库里明明有（那条活动就叫「W4 周四 12层×2」）。
+    # 所以给它一组只读查询：需要确切数字时先查，拿到结果再回答。
+    from . import coachdata as CD
+
+    system += (
+        "\n\n【你能查数据】\n"
+        "用户问到**具体数字**——哪一天、多少公里、几次、和上周/上月比、某次训练"
+        "的明细——而上面简报里没有时，**先查再答**，不要凭印象或常识补。\n"
+        "反过来：问状态、问建议、问「今天该不该练」这类不需要新数字的问题，"
+        "直接答，不要为了查而查（查一次要多等一两秒）。\n"
+        + CD.CATALOG + "\n\n" + CD.CHART_HELP)
+
+
+    base_msgs = [{"role": "system", "content": system}] + hist
+    answer = ""
+    meta: dict = {}
     try:
-        r = llm.chat([{"role": "system", "content": system}] + hist,
-                     max_tokens=1000, temperature=0.65)
+        msgs = list(base_msgs)
+        for _ in range(2):          # 最多查两次，防止模型绕着同一个问题打转
+            probe = llm.chat(msgs, max_tokens=500, temperature=0.2)
+            meta = probe
+            req = CD.parse(probe["text"])
+            if not req:
+                # 它选择直接回答（不需要查）——就用这次结果，不浪费一次请求
+                answer = probe["text"]
+                break
+            res = CD.run(req)
+            msgs = msgs + [
+                {"role": "assistant", "content": probe["text"]},
+                # 查询结果和「照这个回答」合成一条 user：夹两条连续 user 有些
+                # 上游会拒，也容易让模型以为换了话题。
+                {"role": "user", "content":
+                 "【查询结果】\n" + str(res.get("text") or "") +
+                 "\n\n现在按上面的数据回答我最初的问题；不够就再查一次，"
+                 "够了就直接回答，不要再输出查询 JSON。"},
+            ]
+        if not answer:
+            r = llm.chat(msgs, max_tokens=1000, temperature=0.65)
+            meta = r
+            answer = r["text"]
     except llm.LLMError as e:
         CS.drop_last_user()          # 没答上就撤掉，别在历史里留孤立的提问
         return e.as_dict()
-    CS.append("assistant", r["text"])
+
+    # 图表标记过一遍白名单：模型偶尔会给饼图、给 40 个点、给非数字——
+    # 这些在前端会画出坏图，宁可删掉只留文字。
+    answer = CD.clean_charts(answer)
+    CS.append("assistant", answer)
     # 超出窗口就把最老的一批压进摘要。失败不影响这次回答——
     # 摘要只是让下次接得上话，不是对话本身的一部分。
     archived = False
@@ -1028,8 +1071,8 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
             archived = bool(CS.archive(CS.model_gen))
     except Exception:
         archived = False
-    return {"ok": True, "reply": r["text"], "model": r["model"],
-            "elapsed": r["elapsed"], "archived": archived}
+    return {"ok": True, "reply": answer, "model": meta.get("model"),
+            "elapsed": meta.get("elapsed"), "archived": archived}
 
 
 # ---------------------------------------------------------------- 状态

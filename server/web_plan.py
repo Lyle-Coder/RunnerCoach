@@ -107,8 +107,19 @@ def run(act: str, values: dict) -> dict:
         # 与 App 的「刷新计划」同一个动作：重新拉一次佳明日历/教练计划
         r = A.plan(True)
         back = "/app/plan"
-        msg = ("训练计划已更新" if r.get("ok")
-               else (r.get("error") or "暂时读不到训练计划"))
+        if not r.get("ok"):
+            msg = r.get("error") or "暂时读不到训练计划"
+        elif str(r.get("note") or ""):
+            # `A.plan(True)` 在没登录/会话过期时**不报错**，而是退回本地课表
+            # （`_plan_local`，ok=True 且带一句 note）。以前这里只看 ok，于是
+            # 「佳明未登录」也会显示「训练计划已更新」——用户点了刷新、看到
+            # 成功提示、页面还是半年前的快照，再点一次还是这样。必须说实话。
+            # 判据用 note 而不是 source：兜底的 source 是 raceplan/coach，
+            # 和真·Garmin Coach 的 coach 撞了，分不出来。
+            msg = ("没读到佳明日历（%s），当前显示的是本地课表"
+                   % str(r.get("note"))[:60])
+        else:
+            msg = "训练计划已更新"
     elif act == "push":
         r = A.plan_push(False)
         back = "/app/plan"

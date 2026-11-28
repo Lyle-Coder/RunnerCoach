@@ -27,7 +27,8 @@ def main() -> int:
 
     if kind not in ("today", "sync_pull", "sync_push", "share_meta",
                     "plan_check", "sports_get", "sports_save", "native",
-                    "posture_assess", "posture_clear"):
+                    "posture_assess", "posture_clear", "event", "training",
+                    "meal_estimate", "clips"):
         print(f"unknown view: {kind}", file=sys.stderr)
         return 2
 
@@ -91,9 +92,28 @@ def main() -> int:
                     km = float(row.get("distance_m") or 0) / 1000.0
                 except (TypeError, ValueError):
                     km = None
+
+                def _num(key: str):
+                    try:
+                        v = float(row.get(key) or 0)
+                    except (TypeError, ValueError):
+                        return None
+                    return v or None
+
+                # 分享页除了「公里 / 配速」还要「时间 / 心率 / 爬升」——图没加载
+                # 出来时（微信里常见）这几行是别人唯一能看到的东西。
+                _ex = {}
+                if _num("duration_s"):
+                    _ex["dur_s"] = int(_num("duration_s"))
+                if _num("avg_hr"):
+                    _ex["hr"] = int(_num("avg_hr"))
+                if _num("ascent"):
+                    _ex["ascent"] = int(_num("ascent"))
+                if row.get("date"):
+                    _ex["date"] = str(row["date"])[:10]
                 out = {"ok": True, "title": str(row.get("name") or "")[:80],
                        "km": round(km, 2) if km else None,
-                       "pace_s": row.get("pace_s_km")}
+                       "pace_s": row.get("pace_s_km"), "extra": _ex}
         finally:
             try:
                 s2.conn.close()
@@ -147,6 +167,112 @@ def main() -> int:
         sys.stdout.write(json.dumps(out, ensure_ascii=False))
         return 0
 
+    if kind == "meal_estimate":
+        # 网页版「拍照 / 描述」记一餐。和 posture 完全同一套：父进程写临时
+        # 文件、这里读完立刻删，base64 只在内存里过一次。识别本体是
+        # `appapi.meal_estimate`——App 的 `meal_estimate` 也是它，口径只有一份。
+        import base64
+        from pathlib import Path as _P
+
+        raw = b""
+        _path = str(payload.get("path") or "")
+        if _path:
+            fp2 = _P(_path)
+            try:
+                raw = fp2.read_bytes() if fp2.is_file() else b""
+            finally:
+                try:
+                    fp2.unlink()
+                except OSError:
+                    pass
+        note = str(payload.get("note") or "").strip()[:400]
+        mime = str(payload.get("mime") or "image/jpeg")
+        if not raw and not note:
+            out = {"ok": False, "error": "没有图片，也没有描述"}
+        else:
+            out = A.meal_estimate(base64.b64encode(raw).decode() if raw else "",
+                                  mime, note)
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    if kind == "training":
+        # 训练导入的写动作。和 App 的 `/__training/*` 调同一组 appapi 函数，
+        # 差别只在「谁读 JSON 谁读 HTTP 体」。
+        from garmin_cn import appapi as AA
+
+        act = str(payload.get("act") or "")
+        if act == "auth":
+            out = AA.coros_mcp_login_url()
+        elif act == "finish":
+            out = AA.coros_mcp_finish(str(payload.get("callback") or ""))
+        elif act == "status":
+            out = {**AA.coros_mcp_status(), **AA.coros_mcp_pending_info()}
+        elif act == "submit":
+            out = AA.coros_workout_submit(str(payload.get("preview_id") or ""))
+        elif act == "check":
+            out = AA.coros_workout_submit(str(payload.get("preview_id") or ""),
+                                          check_only=True)
+        elif act == "recheck":
+            out = AA.coros_workout_check(str(payload.get("import_key") or ""))
+        else:
+            out = {"ok": False, "error": f"不认识的动作：{act}"}
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    if kind == "event":
+        # 赛事写动作：和 App 的 `__event/*` 调**同一个** `eventact.act`，
+        # 两边只有「结果怎么变成跳转」不同（App 是 303 Handler，这边回 JSON）。
+        from garmin_cn import eventact
+
+        # `attach` 要文件字节：父进程把 raw body 写进临时文件，这里读完就删
+        # （20 MB 的 PDF 走 argv 会超长度限制，只能走文件）。
+        blob = None
+        _tmp = str(payload.get("path") or "")
+        if _tmp:
+            from pathlib import Path as _P
+
+            try:
+                _p = _P(_tmp)
+                blob = _p.read_bytes() if _p.is_file() else None
+            finally:
+                try:
+                    _P(_tmp).unlink()
+                except OSError:
+                    pass
+        out = eventact.act(str(payload.get("act") or ""),
+                           payload.get("form") or {}, blob=blob)
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    if kind == "clips":
+        # 回放素材（照片 / 视频）。App 是相册选完原生拷进 data/media 再登记；
+        # 网页版把上传字节落到 tmp/ 之后走这里，落盘 + 登记 + 探测同一套。
+        from garmin_cn import appapi as AA
+
+        # 先清一遍过期副本：网页上传的素材只留 8 小时（`mediaclean.HOURS`）。
+        # 放在动作之前，打开素材库看到的就是清完的列表；清理失败绝不能
+        # 连累列表/上传本身——那等于「为了打扫卫生把灯关了」。
+        try:
+            import mediaclean as MC
+
+            MC.purge(AA.HOME)
+        except Exception:        # noqa: BLE001
+            pass
+
+        act = str(payload.get("act") or "")
+        if act == "upload":
+            out = AA.clips_upload(str(payload.get("path") or ""),
+                                  str(payload.get("name") or ""),
+                                  float(payload.get("taken_ms") or 0))
+        elif act == "list":
+            out = AA.clips_list()
+        elif act == "remove":
+            out = AA.clips_remove_many(payload.get("ids") or [])
+        else:
+            out = {"ok": False, "error": f"不认识的动作：{act}"}
+        sys.stdout.write(json.dumps(out, ensure_ascii=False))
+        return 0
+
     if kind == "native":
         # 通用转发：{fn, kwargs} → garmin_cn.native 里同名函数。
         # 这样「App 上的 /api/v1/ai*」可以 1:1 映射到网页版，不用每加一个
@@ -164,8 +290,15 @@ def main() -> int:
         if not callable(fn):
             out = {"ok": False, "error": f"没有这个接口：{_name}"}
         else:
+            _args = payload.get("args")
             try:
-                out = fn(**(payload.get("kwargs") or {}))
+                # 有些接口只收一个 payload dict（`ai_meal_add` / `ai_quick_edit`），
+                # 用 kwargs 传 body 会变成 `items=`、`action=` 这种「参数不对」。
+                # 所以允许 {fn, args:[payload]} 这种按位置传的形状。
+                if isinstance(_args, list):
+                    out = fn(*_args)
+                else:
+                    out = fn(**(payload.get("kwargs") or {}))
             except TypeError as e:
                 out = {"ok": False, "error": f"参数不对：{e}"}
             except Exception as e:      # noqa: BLE001 - 模型/网络都可能炸

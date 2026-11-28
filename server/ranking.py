@@ -337,12 +337,28 @@ def pairing(goals: dict[int, float]) -> list[dict]:
     return out
 
 
-def pair_results(pairs: list[dict], actual_km: dict[int, float]) -> list[dict]:
+def week_closed(today, week_end) -> bool:
+    """这一周是否可以结算了。
+
+    周日**当天仍算进行中**——周日的晚上还能补一次跑，`week_end` 就是周日。
+    只有跨过周日（`today > week_end`）才认为这周结束了。
+
+    为什么需要它：`pair_results` / `prediction_result` 都是拿「本周已上报的
+    里程」去比目标的。周内拿半周数据当结论，就会出现「我才跑了 8 km，系统
+    已经判我猜中 +2 分」——2026-11-27 用户报的就是这个。结论必须等周关闭。
+    """
+    return str(today or "")[:10] > str(week_end or "")[:10]
+
+
+def pair_results(pairs: list[dict], actual_km: dict[int, float],
+                 closed: bool = True) -> list[dict]:
     """每对本周打成什么样。
 
     `double` 两人都完成（双人徽章）、`upset` 小白完成而大神没完成（逆袭）、
     `big_only` 大神完成小白没完成（让分没让住，但也没翻车）、
     `none` 都没完成。`even` 对（本来就没让分）只判 double / split / none。
+
+    `closed=False`（周还没结束）时一律返回 `pending`：周内只报进度，不下结论。
     """
     out = []
     for p in pairs:
@@ -351,6 +367,10 @@ def pair_results(pairs: list[dict], actual_km: dict[int, float]) -> list[dict]:
             continue
         s = _f(actual_km.get(p["small_uid"]))
         b = _f(actual_km.get(p["big_uid"]))
+        if not closed:
+            out.append(dict(p, result="pending",
+                            small_actual=round(s, 1), big_actual=round(b, 1)))
+            continue
         s_done = s >= _f(p.get("small_target"))
         b_done = b >= _f(p.get("big_target"))
         if s_done and b_done:
@@ -375,16 +395,27 @@ PREDICT_UNDERESTIMATED = 3.0   # 被猜会失败、结果完成了（给被猜�
 
 def prediction_result(predicts: dict[int, int],
                       actual_km: dict[int, float],
-                      goals: dict[int, float]) -> dict:
+                      goals: dict[int, float],
+                      closed: bool = True) -> dict:
     """结算本周预言：谁猜中了、谁被打脸、加分多少。
 
     只认「目标存在且 ≥ PAIR_MIN_KM」的被猜对象——没报目标的人没有
     「完不成」这个说法，把他当靶子等于白送分。
 
     `actual_km` 里没有这个人按 0 算：服务端只信上报，没上报就是没跑。
+
+    `closed=False`（周还没结束）时**不结算**：每行给 `pending`、bonus 为空。
+    周内拿半周里程当结论会让「周一跑了 2 km 的人」被判「完不成」，猜他的人
+    当场 +2 分——周一一过结论还会翻，分也跟着掉，用户当然觉得是 bug。
     """
     rows: list[dict] = []
     bonus: dict[int, float] = {}
+    if not closed:
+        for voter, target in (predicts or {}).items():
+            tgt = _f(goals.get(int(target)))
+            rows.append({"user_id": int(voter), "target_uid": int(target),
+                         "result": "pending" if tgt >= PAIR_MIN_KM else "unknown"})
+        return {"rows": rows, "bonus": {}}
     for voter, target in (predicts or {}).items():
         voter, target = int(voter), int(target)
         tgt = _f(goals.get(target))
