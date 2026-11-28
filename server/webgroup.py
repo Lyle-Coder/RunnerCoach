@@ -48,8 +48,7 @@ MAP_W, MAP_H = 660, 420
 # 三处必须一致：服务端夹范围、两端页面默认值都读这个口径。
 MAP_WEEKS = 12
 SHARED_COLOR = "#F4F7FC"
-# （2026-11-28 起不再用它判归属：一格两人以上跑过就是「共同」。常量留着给
-#  老数据/调试看占比，别再拿它决定颜色。）
+OWNER_SHARE = 0.65
 
 CSS = """
 /* 组页正文仍在用这几套语义化 class（.rk / .seg / .glist / .g3 / .post），
@@ -699,11 +698,7 @@ def bingo(me, gid: int, msg: str = ""):
 
 # ---------------------------------------------------------------- 足迹
 def _cells_meters(people) -> dict:
-    """每格 → (代表者 uid 或 None=共同, 最大占比, 该格总里程)。
-
-    和客户端 `groupui._cell_owners` 同一套口径：**两人以上跑过就是共同**，
-    不再按跑量判给某一个人（2026-11-28 改，理由见那边的注释）。
-    """
+    """每格 → (代表者 uid, 占比, 该格总里程)。和客户端 _cell_owners 同一套口径。"""
     per: dict[str, dict[int, float]] = {}
     for p in people:
         u = p.get("user_id")
@@ -717,9 +712,9 @@ def _cells_meters(people) -> dict:
     out = {}
     for c, d in per.items():
         tot = sum(d.values())
-        _bu, best_m = max(d.items(), key=lambda x: x[1])
+        best_u, best_m = max(d.items(), key=lambda x: x[1])
         share = (best_m / tot) if tot > 0 else (1.0 / len(d))
-        out[c] = (None if len(d) > 1 else _bu, share, tot)
+        out[c] = (best_u, share, tot)
     return out
 
 
@@ -828,7 +823,7 @@ def _shard_cards(uid: int, shards, people, weeks: int) -> str:
             val = f"{km:.1f}km" if km > 0.05 else f'{len(p["cells"])} 格'
             legend += (f'<span class="lgi"><i style="background:{_e(p.get("color"))}"></i>'
                        f'{_e(p.get("alias"))}<b>{val}</b></span>')
-        _sh2 = sum(1 for u_, _sh_, _t_ in _cells_meters(sub).values() if u_ is None)
+        _sh2 = sum(1 for _, sh_, _ in _cells_meters(sub).values() if sh_ < OWNER_SHARE)
         if _sh2:
             legend += (f'<span class="lgi"><i style="background:{SHARED_COLOR}"></i>'
                        f'共同<b>{_sh2}</b></span>')
@@ -915,7 +910,7 @@ def _map_svg(people, bm=None, weeks: int = 1, h: int = MAP_H, geom=None) -> str:
         # 深浅按「跑过几周」（累积之后按里程分档会全部顶到最实），
         # 老服务端不发 hits 时退回单周里程口径。和客户端同一份判断。
         op = _op_of(hits_of[c], weeks) if c in hits_of else _op_meters(tot)
-        key = (u, round(op, 2))
+        key = (u if share >= OWNER_SHARE else None, round(op, 2))
         buckets.setdefault(key, []).append(c)
 
     order = sorted(buckets.items(),
@@ -1052,7 +1047,7 @@ def map_page(me, gid: int, msg: str = "", query: dict | None = None):
     people = mp.get("people") or []
     st = mp.get("me") or {}
     on = bool(st.get("map_share"))
-    shared = sum(1 for u_, _sh, _t in _cells_meters(people).values() if u_ is None)
+    shared = sum(1 for _, sh, _ in _cells_meters(people).values() if sh < OWNER_SHARE)
     weeks = int(mp.get("weeks") or weeks)
     hit_weeks = int(mp.get("hit_weeks") or 1)
     span = {4: "近 4 周", 12: "近 12 周", 52: "近 1 年"}.get(weeks, f"近 {weeks} 周")

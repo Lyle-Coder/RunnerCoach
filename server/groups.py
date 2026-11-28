@@ -1174,33 +1174,69 @@ def report_from_home(uid: int, home, days: int = 30) -> dict:
     if not gids:
         return {"ok": True, "groups": 0, "days": 0}
 
+    from garmin_cn import explore as _EX
     from garmin_cn import group as _GP
     from garmin_cn.store import Store
 
+    me = {"user_id": int(uid)}
+    payload: dict = {"days": []}
+    cell_bodies: list[dict] = []
     store = Store(str(dbp))
     try:
         payload = {"days": _GP.build_days(store, None, max(1, int(days)))}
+        # 足迹格子也是同一个病：只有 App 的 `push_my_cells()` 会推。网页用户
+        # 从来不推，地图上就只剩队友的颜色——2026-11-28 用户报「今天早上一起
+        # 跑的 45 km，格子只有我的颜色」，就是一起跑的人没上传格子。
+        # 按「本周 + 前 3 周」补齐，和 App 的 `CELL_BACKFILL_WEEKS` 对齐；
+        # 深浅/归属还走原来那套（跑量占比 ≥65% 才算某个人的），这里只负责
+        # 把「谁跑过」这件事传上去。
+        today = dt.date.today()
+        wf = today - dt.timedelta(days=today.weekday())
+        for k in range(4):
+            ws = wf - dt.timedelta(days=7 * k)
+            we = min(ws + dt.timedelta(days=6), today)
+            try:
+                mm = _EX.week_cell_meters(store, we.isoformat())
+            except Exception:      # noqa: BLE001 - 没明细/轨迹坏了就跳过这一周
+                continue
+            if not mm:
+                continue
+            cell_bodies.append({
+                "today": we.isoformat(),
+                "cells": list(mm),
+                "meters": {c: int(round(v)) for c, v in mm.items()}})
     finally:
         try:
             store.conn.close()
         except Exception:      # noqa: BLE001
             pass
-    if not payload["days"]:
-        return {"ok": True, "groups": 0, "days": 0}
 
-    me = {"user_id": int(uid)}
     saved = 0
+    cells = 0
     errs = []
     for gid in gids:
-        try:
-            r = api_report(me, gid, payload)
-            saved += int(r.get("saved") or 0)
-        except GroupError as e:
-            errs.append(f"g{gid}: {e}")
-        except Exception as e:     # noqa: BLE001 - 一个组坏了不拖累别的
-            errs.append(f"g{gid}: {type(e).__name__}: {e}")
+        if payload["days"]:
+            try:
+                r = api_report(me, gid, payload)
+                saved += int(r.get("saved") or 0)
+            except GroupError as e:
+                errs.append(f"g{gid}: {e}")
+            except Exception as e:     # noqa: BLE001 - 一个组坏了不拖累别的
+                errs.append(f"g{gid}: {type(e).__name__}: {e}")
+        for body in cell_bodies:
+            try:
+                r = api_cells(me, gid, body)
+                cells += int(r.get("saved") or 0)
+            except GroupError as e:
+                # 没开路线共享（409）是正常情况，不记成错误
+                if "409" not in str(e):
+                    errs.append(f"g{gid} 足迹: {e}")
+                break
+            except Exception as e:     # noqa: BLE001
+                errs.append(f"g{gid} 足迹: {type(e).__name__}: {e}")
+                break
     out = {"ok": True, "groups": len(gids), "days": len(payload["days"]),
-           "saved": saved}
+           "saved": saved, "cells": cells}
     if errs:
         out["errors"] = errs[:3]
     return out
