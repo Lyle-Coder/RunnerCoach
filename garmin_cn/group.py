@@ -390,6 +390,11 @@ def flush_one(store, gid: int, payload: dict) -> dict:
     box = Outbox(store)
     if ok and d.get("ok"):
         box.drop(gid)
+        # 顺手把服务端真实的路线共享开关记下来：客户端那份缓存只在进组页时
+        # 才刷新（还带 3 天有效期），所以在**网页上**打开共享的人，手机可能
+        # 一直以为关着，永远不推足迹。上报响应里带着这个值，当场对齐。
+        if isinstance(d.get("map"), bool):
+            note_map(store, gid, d["map"])
         with store.conn:
             store.conn.execute("INSERT INTO meta(key,value) VALUES(?,?)"
                                " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
