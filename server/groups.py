@@ -1151,6 +1151,61 @@ def api_report(me, gid: int, body: dict) -> dict:
     return out
 
 
+def report_from_home(uid: int, home, days: int = 30) -> dict:
+    """替网页版用户把最近 N 天的日汇总写进他所在的组。
+
+    为什么必须由服务端来做：`group_daily` **只有 App 的 `report_group()` 会写**，
+    网页版（iPhone / 微信里打开）根本没有这个推送。于是「先用 App、后来只在网页
+    版看」的人，榜单会停在他最后一次用 App 的那天——2026-11-28 CocoTang 就是
+    11-21 之后再也不动，而他的活动明明每天都有同步进来。
+
+    只写「已经加入且还在共享」的组（`share_level='off'` 由 `api_report` 挡掉）。
+    单组失败不影响其它组，也不影响同步本身——榜单少一行，不该让同步显示失败。
+    """
+    home = Path(home)
+    # 别叫 `db`：那个名字是模块级的连接函数，遮住它就是 `Path is not callable`
+    dbp = home / "data" / "garmin.db"
+    if not dbp.is_file():
+        return {"ok": True, "groups": 0, "days": 0}
+    with db() as c:
+        gids = [int(r["group_id"]) for r in c.execute(
+            "SELECT group_id FROM group_members WHERE user_id=? AND status='active'",
+            (int(uid),))]
+    if not gids:
+        return {"ok": True, "groups": 0, "days": 0}
+
+    from garmin_cn import group as _GP
+    from garmin_cn.store import Store
+
+    store = Store(str(dbp))
+    try:
+        payload = {"days": _GP.build_days(store, None, max(1, int(days)))}
+    finally:
+        try:
+            store.conn.close()
+        except Exception:      # noqa: BLE001
+            pass
+    if not payload["days"]:
+        return {"ok": True, "groups": 0, "days": 0}
+
+    me = {"user_id": int(uid)}
+    saved = 0
+    errs = []
+    for gid in gids:
+        try:
+            r = api_report(me, gid, payload)
+            saved += int(r.get("saved") or 0)
+        except GroupError as e:
+            errs.append(f"g{gid}: {e}")
+        except Exception as e:     # noqa: BLE001 - 一个组坏了不拖累别的
+            errs.append(f"g{gid}: {type(e).__name__}: {e}")
+    out = {"ok": True, "groups": len(gids), "days": len(payload["days"]),
+           "saved": saved}
+    if errs:
+        out["errors"] = errs[:3]
+    return out
+
+
 # ---------------------------------------------------------------- 周成绩
 # 周目标（让分赛 / 预言的基准）。上限 1000 km 是防手滑：把「45」打成「4500」
 # 会让整周对子全废，而且这人自己还不知道。
