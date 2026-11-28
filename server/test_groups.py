@@ -1610,6 +1610,24 @@ def main() -> int:
     check("没有库的账号安静返回",
           groups.report_from_home(_uid, _home / "nope").get("groups") == 0, "")
 
+    # 足迹格子：以前只有 App 的 push_my_cells() 会推，网页用户从来不推，
+    # 一起跑的路线在图上只剩一个人的颜色（2026-11-28 报的就是这个）。
+    # 现在 report_from_home 也要按「本周 + 前 3 周」把格子补上去。
+    _st3 = Store(str(_home / "data" / "garmin.db"))
+    _track = [[34.2000 + i * 0.0015, 108.9000 + i * 0.0015] for i in range(30)]
+    _st3.conn.execute(
+        "INSERT OR REPLACE INTO activity_detail(activity_id, payload)"
+        " VALUES(?,?)", ("webtest-1", json.dumps({"track": _track})))
+    _st3.conn.commit()
+    _st3.conn.close()
+    r2 = groups.report_from_home(_uid, _home)
+    check("report_from_home 也补足迹格子", r2.get("cells", 0) >= 1, str(r2)[:200])
+    _dbu = sqlite3.connect(os.environ["GROUPS_DB"])
+    _cnt = _dbu.execute("SELECT COUNT(*) FROM group_cell WHERE user_id=?",
+                        (_uid,)).fetchone()[0]
+    _dbu.close()
+    check("group_cell 里有格子了", _cnt >= 1, f"{_cnt} 格")
+
     # ---------------- 汇总
     print(f"\n通过 {ok} 项，失败 {fail} 项")
     srv.shutdown()
