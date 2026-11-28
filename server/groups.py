@@ -1208,7 +1208,9 @@ def report_from_home(uid: int, home, days: int = 30, cells: bool = True) -> dict
             cell_bodies.append({
                 "today": we.isoformat(),
                 "cells": list(mm),
-                "meters": {c: int(round(v)) for c, v in mm.items()}})
+                "meters": {c: int(round(v)) for c, v in mm.items()},
+                # 服务端替用户推，**只能补不能删**：见 `api_cells` 的 merge 注释
+                "merge": True})
     finally:
         try:
             store.conn.close()
@@ -2067,12 +2069,29 @@ def api_cells(me, gid: int, body: dict) -> dict:
         if CELL_RE.match(s) and s not in cells:
             cells.append(s)
 
+    # `merge=True`：只增不减。手机推的是真相（它手里有完整轨迹），
+    # 而**服务端按明细现算的那份可能更少**（`activity_detail` 只在点开活动卡时
+    # 才抓），整周覆盖会把手机推的格子删掉一半。所以网页同步/兜底这类
+    # 「服务端替用户推」的路径必须走 merge（2026-11-28）。
+    merge = bool(body.get("merge"))
+
     with db() as c:
         m = _require_member(c, gid, uid)
         if not m["map_share"]:
             raise GroupError(409, "还没打开路线共享")
         if (m["share_level"] or "summary") != "summary":
             raise GroupError(409, "数据共享已关闭，不接收路线")
+        if merge:
+            old: dict[str, int] = {}
+            for r in c.execute(
+                    "SELECT cell, meters FROM group_cell WHERE group_id=? AND"
+                    " week_start=? AND user_id=?",
+                    (gid, wf.isoformat(), uid)):
+                old[str(r["cell"])] = int(r["meters"] or 0)
+            for k, v in old.items():
+                # 同一格取较大值：合并不该把已经记下的里程改小
+                weights[k] = max(weights.get(k, 0), v)
+            cells = sorted(set(cells) | set(old))
         c.execute("DELETE FROM group_cell WHERE group_id=? AND week_start=? AND user_id=?",
                   (gid, wf.isoformat(), uid))
         c.executemany(
@@ -2278,6 +2297,24 @@ def _kind_name(k: str) -> str:
     return {"run": "跑步", "ride": "骑行", "walk": "徒步", "other": "运动"}.get(k, "运动")
 
 
+#: 「队友今天…」那一句里的动词。`kind` 是客户端上报的运动大类
+#: （`run` / `ride` / `walk` / `other`），骑行绝不能说成「跑」。
+_ACT_VERB = {"run": "跑了", "ride": "骑了", "walk": "徒步了"}
+
+
+def _act_text(alias: str, kind: str, distance_m: int) -> str:
+    """通知里那一句话。没有距离（器械、室内课）不写「0.0 km」。"""
+    km = int(distance_m or 0) / 1000.0
+    verb = _ACT_VERB.get(str(kind or ""))
+    if verb and km > 0.05:
+        return f"{alias} 今天{verb} {km:.1f} km"
+    if verb:
+        return f"{alias} 今天{_kind_name(kind)}了一次"
+    if km > 0.05:
+        return f"{alias} 今天运动了 {km:.1f} km"
+    return f"{alias} 今天完成了一次训练"
+
+
 def api_feed(me, gid: int, query: dict) -> dict:
     """组内动态瀑布流：最近的活动 + 每条上最靠前的两条评论。
 
@@ -2429,20 +2466,23 @@ def api_news(me, gid: int, query: dict) -> dict:
             " ORDER BY ch.created_at DESC LIMIT ?",
             (gid, since, uid, NEWS_LIMIT)).fetchall()
 
-        # 队友今天的跑步。按 (人, 日期) 归一条：同一个人一天跑两次只报一次。
+        # 队友今天的运动。按 **(人, 日期, 类型)** 归一条：同一个人一天跑两次只报
+        # 一次；但「早上跑步 + 下午骑行」是两件事，各报一条，动词也不会串
+        # ——以前只按 (人, 日期) 聚合，130 km 的骑行被写成「今天跑了 130 km」
+        # （2026-11-28 用户报的）。
         # 关了共享的人不报——他们本来就不在榜单和动态里。
         # 这条必须在 with 里：db() 退出就把连接关了。
         today = _today(None).isoformat()
         acts = c.execute(
-            "SELECT a.user_id, a.date, MAX(a.distance_m) AS d, MAX(a.created_at) AS t,"
-            "       COUNT(*) AS n,"
+            "SELECT a.user_id, a.date, a.kind, MAX(a.distance_m) AS d,"
+            "       MAX(a.created_at) AS t, COUNT(*) AS n,"
             "       COALESCE(NULLIF(m.alias, ''), '队友') AS alias"
             "  FROM group_act a"
             "  JOIN group_members m ON m.group_id = a.group_id AND m.user_id = a.user_id"
             " WHERE a.group_id=? AND a.created_at > ? AND a.user_id <> ?"
             "   AND a.date = ? AND m.status = 'active'"
             "   AND (m.share_level IS NULL OR m.share_level = 'summary')"
-            " GROUP BY a.user_id, a.date ORDER BY t DESC LIMIT ?",
+            " GROUP BY a.user_id, a.date, a.kind ORDER BY t DESC LIMIT ?",
             (gid, since, uid, today, NEWS_LIMIT)).fetchall()
 
     comments = [{
@@ -2462,8 +2502,15 @@ def api_news(me, gid: int, query: dict) -> dict:
             "challenges": challenges,
             "acts": [{
                 "user_id": int(r["user_id"]), "by": str(r["alias"]),
-                "date": str(r["date"]), "distance_m": int(r["d"] or 0),
+                "date": str(r["date"]),
+                "kind": str(r["kind"] or "run"),
+                "kind_name": _kind_name(str(r["kind"] or "run")),
+                "distance_m": int(r["d"] or 0),
                 "acts": int(r["n"] or 0), "at": int(r["t"] or 0),
+                # 通知文案也在这里拼好。客户端优先用它，其次才回退到自己拼
+                # ——措辞想改的时候不用等一个 APK 周期。
+                "text": _act_text(str(r["alias"]), str(r["kind"] or "run"),
+                                  int(r["d"] or 0)),
             } for r in acts]}
 
 

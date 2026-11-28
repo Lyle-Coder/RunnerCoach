@@ -2881,7 +2881,7 @@ def sports_page(token: str, message: str = "") -> str:
     return page("SPORTS · 运动设置", "运动设置", "可以分别设置跑步和骑行的参数", body, back=("返回我的", "/me"))
 
 
-def me_page(web: bool = False) -> str:
+def me_page(web: bool = False, group_row: str = "") -> str:
     """「我的」tab：数据源、低频动作、产物、关于。原本都在右上角 ⋮ 里。
 
     `web=True` 是网页版：**同一份页面**，只把「做不到的东西」换掉——
@@ -3159,6 +3159,12 @@ def me_page(web: bool = False) -> str:
         body = ('<div class="me">' +
                 sec("账号与数据", sources) +
                 _sync_row +
+                # 训练小组：底部 tab 只有一格，而**一个用户可能同时在几个组**，
+                # 单组时那一格还会直接被送进组页（2026-11-28 用户报「我的小组
+                # 进不去、没有对应路径」）。网页版在这里再给一条明确的路，
+                # 指向「我的小组」列表页，加入/创建也在那一页。
+                (sec("训练小组", '<div class="card">' + group_row + '</div>')
+                 if group_row else "") +
                 sec("常用", tool_tiles) +
                 sec("跑完提醒", '<div class="card"><div id="webpush-slot"></div></div>') +
                 sec("训练数据", stat_line) +

@@ -403,10 +403,15 @@ def _news_of(store, gid: int, gname: str) -> list[dict]:
                         "title": str(c.get("title") or "新赛事"),
                         "ckind": str(c.get("kind") or ""),
                         "at": int(c.get("at") or 0)})
-        # 队友今天跑了。服务端只给「活动日期 = 今天」的，补传历史不会触发。
+        # 队友今天的运动。服务端只给「活动日期 = 今天」的，补传历史不会触发。
+        # `sport`（run/ride/walk）决定动词：骑行不能说成「跑了」；`text` 是
+        # 服务端拼好的整句，客户端优先用它，改措辞不用发 APK。
         for c in (r.get("acts") or []):
             out.append({"gid": int(gid), "gname": gname, "kind": "act",
                         "by": str(c.get("by") or "队友"),
+                        "sport": str(c.get("kind") or ""),
+                        "sport_name": str(c.get("kind_name") or ""),
+                        "text": str(c.get("text") or ""),
                         "km": round(float(c.get("distance_m") or 0) / 1000.0, 1),
                         "at": int(c.get("at") or 0)})
 

@@ -1251,6 +1251,40 @@ def _banner(uid: int, msg: str = "") -> str:
     return ""
 
 
+def _group_entry(uid: int) -> str:
+    """「我的」页里的「训练小组」一行（网页版专有）。
+
+    为什么要有这一行：底部 tab 只有一个「小组」，而**一个人可以同时在几个组**，
+    单组时点那一格还会被 `/w` 直接送进组页（`?list=1` 才看列表）。于是
+    「想加一个新组」在网页上根本没有入口——2026-11-28 用户报的
+    「我的小组进不去、没有对应路径」就是这个。这一行指向列表页，
+    加入/创建小组的表单在那一页。
+
+    读不到组库时返回空串：小组挂了不能把「我的」整页拖下水。
+    """
+    try:
+        import groups as G
+
+        lst = (G.api_list({"user_id": int(uid)}) or {}).get("groups") or []
+    except Exception:      # noqa: BLE001
+        return ""
+    from garmin_cn import ui as U
+
+    if not lst:
+        return U.row("⌂", "训练小组", "还没有加入 · 用邀请码加入或自己建一个",
+                     href="/w?list=1", tone="a")
+    g0 = lst[0]
+    w = g0.get("week") or {}
+    rank = int(w.get("rank") or 0)
+    one = (f"本周第 {rank} 名" if rank else "本周还没有记录")
+    if len(lst) == 1:
+        desc = f"{str(g0.get('name') or '小组')} · {one}"
+    else:
+        desc = (f"{len(lst)} 个组 · {str(g0.get('name') or '小组')} {one}"
+                " · 点开切换")
+    return U.row("⌂", "训练小组", desc, href="/w?list=1", tone="a")
+
+
 def _me_page(handler, me, qs: dict) -> None:
     """「我的」：和 App 同一份页面（`ui.me_page(web=True)`）。
 
@@ -1263,6 +1297,8 @@ def _me_page(handler, me, qs: dict) -> None:
     # 数据源现状由页面自己读盘算（`A.status()` / `coros_status()` … 读的都是
     # `HOME/data/`，渲染子进程的 GARMIN_HOME 就是这个人）。父进程不再算一份传进去
     # ——同一件事两套判断，少传一项就显示错。
+    qs = dict(qs)
+    qs["grow"] = [_group_entry(uid)]
     html = _render(uid, "me-web", qs)
     html = html.replace('<div id="webpush-slot"></div>',
                         _push_card(uid), 1)

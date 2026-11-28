@@ -6804,9 +6804,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.19 → 191：网页版底图/回放修复
-    # ——省流代理掐子资源、https 被当成 file://、回放页补 viewport meta）。
-    assert 'versionCode = 191' in (
+    # 每次发版要同步改这里（本次 2.1.20 → 192：组内通知按运动类型说「骑了 /
+    # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
+    assert 'versionCode = 192' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -9902,6 +9902,68 @@ def run() -> int:
     assert not _clash2, (
         f"webgroup 的类名和 ui.CSS 撞了尺寸（会把版面压塌）：{_clash2}。"
         "改个带页面前缀的名字，别用两个字母的短类名")
+
+    # ---- 网页版「我的小组」：列表必须到得了，加入/创建必须点得动 -----------
+    # 2026-11-28 用户报「我的小组页面异常、无法进入、没有对应路径」。真因是
+    # `/w` 在只有 1 个组时 303 直达组页，而组页的返回链接又写着 `/w` ——
+    # 两者互指，列表页永远打不开，也就没有「加入别的组」的入口。
+    _w20 = (ROOT / "server/web.py").read_text(encoding="utf-8")
+    _wg20 = (ROOT / "server/webgroup.py").read_text(encoding="utf-8")
+    assert 'back=("我的小组", "/w")' not in _wg20, \
+        "组页返回链接又写成 /w 了：单组会被 303 弹回同一页，列表永远进不去"
+    assert 'back=("我的小组", "/w?list=1")' in _wg20, \
+        "组页「我的小组」必须指向 /w?list=1（绕过单组直达）"
+    assert "/w?list=1" in _wg20.split("def group(")[1][:9000], \
+        "组页底部没给「加入或创建别的组」的入口：单组用户没有别的路"
+    assert "def _join_card(" in _w20 and 'action="/w/join"' in _w20 \
+        and 'action="/w/create"' in _w20, \
+        "网页版没有加入/创建小组的表单（以前只写「去 App 里做」）"
+    assert "def _form_token(" in _w20 and "compare_digest" in _w20, \
+        "加入/创建小组没校验表单令牌：任何站点都能替你提交"
+    assert "G.api_join(" in _w20 and "G.api_create(" in _w20, \
+        "网页版的加入/创建没走 groups.api_*，另写了一套就迟早对不上"
+    assert "G.MAX_GROUPS_PER_USER" in _w20, \
+        "加入小组的上限要在页面里读 `groups.MAX_GROUPS_PER_USER`，别写死数字"
+    # 「我的」页要有一条明确的路（底部 tab 只有一格，而且单组会直达）
+    assert "group_row" in (ROOT / "server/web_render.py").read_text(encoding="utf-8"), \
+        "web_render 没把「训练小组」那一行交给 me_page"
+    assert "def _group_entry(" in (ROOT / "server/webapp.py").read_text(encoding="utf-8"), \
+        "「我的」页没有训练小组入口（单组用户只能在标签栏盲点）"
+
+    # ---- 组内通知：骑行不许说成「跑了」 -----------------------------------
+    # 2026-11-28 用户报「把骑行数据按跑步通知了」：130 km 骑行写成「今天跑了」。
+    _gp21 = (ROOT / "server/groups.py").read_text(encoding="utf-8")
+    assert "_ACT_VERB = {" in _gp21 and '"ride": "骑了"' in _gp21, \
+        "通知动词表没了：骑行会被写成「跑了」"
+    assert "GROUP BY a.user_id, a.date, a.kind" in _gp21, \
+        "news 的 act 又按 (人,日期) 聚合了：跑+骑同一天会合成一条、动词串台"
+    assert "def _act_text(" in _gp21 and '"text": _act_text(' in _gp21, \
+        "通知整句没在服务端拼：改措辞就得发一个 APK"
+    _nt21 = (ROOT / "android/app/src/main/java/mm/runnercoach/app/Notify.kt"
+             ).read_text(encoding="utf-8")
+    assert '"ride" -> "骑了"' in _nt21, \
+        "Notify.kt 没有按 sport 选动词：骑行还会被通知成「跑了」"
+    assert 'who + " 今天跑了 "' not in _nt21, \
+        "Notify.kt 里又写死了「今天跑了」：所有运动都会被说成跑步"
+    _bg21 = (ROOT / "garmin_cn/bg.py").read_text(encoding="utf-8")
+    assert '"sport": str(c.get("kind") or "")' in _bg21, \
+        "bg.py 没把 sport 传给通知层：手机上分不出跑还是骑"
+
+    # ---- 足迹图例：每片只写这一片的里程 -----------------------------------
+    # 用户 2026-11-28 报「每个城市都显示总里程」：分片后 `cells` 已按片过滤，
+    # 但 `meters` 还是全场，`sum(meters.values())` 让每片写同一个数。
+    _gu20 = (ROOT / "garmin_cn/groupui.py").read_text(encoding="utf-8")
+    _w20b = (ROOT / "server/webgroup.py").read_text(encoding="utf-8")
+    assert "for c in cells) / 1000.0" in _gu20, \
+        "groupui._weight_label 又按 meters 全量求和了：分片后每片都会写总里程"
+    assert "for c in p[\"cells\"]) / 1000.0" in _w20b, \
+        "webgroup._shard_cards 又按 meters 全量求和了：分片后每片都会写总里程"
+    # 服务端替用户推格子只能补不能删：整周覆盖会把手机推的格子删掉一半
+    _gp20 = (ROOT / "server/groups.py").read_text(encoding="utf-8")
+    assert 'merge = bool(body.get("merge"))' in _gp20, \
+        "api_cells 的 merge 语义没了：网页同步会把手机推的格子覆盖掉"
+    assert '"merge": True' in _gp20, \
+        "report_from_home 推格子没走 merge：服务端轨迹少时会删掉手机推的格子"
 
     # ---- 计划状态：类型对不上不能算「已练」 -------------------------------
     # （断言在页面段；这里只守实现没被简化回去）
