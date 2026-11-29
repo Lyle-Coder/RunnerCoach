@@ -851,6 +851,23 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       if (!playing) v.pause();
       paint(lastT);
     }
+    // **先花两个字节问一句「这个地址我到底拿得到吗」**。
+    // 拿不到（303 → 登录页）就别让 `<video>` 反复重试：那是几十次请求/分钟、
+    // 一帧都没有，用户只看到「视频加载中」，服务端日志里却"有请求"。
+    // 用 `redirect:'manual'` 才看得见 303（默认会自动跟到登录页，拿到一张 HTML）。
+    var authed = true;
+    if (window.fetch) {
+      fetch(CLIP.src, { method: 'GET', headers: { Range: 'bytes=0-1' },
+                        credentials: 'include', redirect: 'manual' })
+        .then(function (r) {
+          if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400)) {
+            authed = false;
+            say('视频地址跳去了登录页：刷新一下页面、重新登录再看', true);
+          } else if (r.status >= 400) {
+            say('视频地址返回 ' + r.status + '，这段素材可能已被清理', true);
+          }
+        }).catch(function () {});
+    }
     v.addEventListener('loadeddata', gotFrame);
     // 有的内核 `loadeddata` 会漏，但 `canplay` 一定会到（readyState 到 4）
     v.addEventListener('canplay', function () { if (v.readyState >= 2) gotFrame(); });
@@ -861,11 +878,16 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     // Range 语义，一次取完就全在内存里，绕开这整类问题；素材转完只有十几 MB。
     var blobTried = false, objUrl = '';
     function viaBlob() {
-      if (blobTried || ready) return;
+      if (blobTried || ready || !authed) return;
       blobTried = true;
       if (!window.fetch || !CLIP || !CLIP.src) return;
       say('直连取不到画面，改成整段下载…');
       fetch(CLIP.src, { credentials: 'same-origin' }).then(function (r) {
+        // 会话过期时这个地址会 303 去登录页：跟过去拿到一张 HTML，`r.ok` 仍是
+        // true，最后只会表现成"视频还是黑的"。这里直接认出来。
+        if (r.redirected && String(r.url || '').indexOf('/app/login') >= 0) {
+          throw new Error('登录已过期，刷新页面重登');
+        }
         if (!r.ok) throw new Error('HTTP ' + r.status);
         var total = +(r.headers.get('content-length') || 0), got = 0, chunks = [];
         if (!r.body || !r.body.getReader) return r.blob();
@@ -896,7 +918,7 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     // 播放一开始浏览器就必须取数据，出帧后 `gotFrame` 再把它停住。
     var kicks = 0;
     (function kick() {
-      if (ready) return;
+      if (ready || !authed) return;
       if (kicks >= 2) { viaBlob(); return; }   // 直连 5 秒还不出帧 → 换通道
       kicks++;
       var pr = v.play();
