@@ -641,18 +641,23 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     }
     ctx.restore();
 
-    // 整场线性尺：10 分钟片段只占 45 km 的 4%，光看轨迹就是一个小点
+    // 整场线性尺：10 分钟片段只占 45 km 的 4%，光看轨迹就是一个小点。
+    // 填色要**和轨迹一致**——已完成的那段（起点→播放头）填亮绿；本段覆盖的
+    // 区间用尺子下面一条细线标出来。原来整条尺只画本段，看着像"进度只有一小截"，
+    // 和上面那条已经跑绿了的轨迹自相矛盾。
     var ry = ty + CARD_H + 10, rw = CARD_W;
-    ctx.fillStyle = 'rgba(255,255,255,.18)';
-    roundRect(tx, ry, rw, 6, 3); ctx.fill();
     var p0 = Math.max(0, Math.min(1, a0 / D.dur));
     var p1 = Math.max(0, Math.min(1, (a0 + Math.max(CDUR, 1)) / D.dur));
+    var ph = Math.max(0, Math.min(1, tAct / D.dur));
+    ctx.fillStyle = 'rgba(255,255,255,.18)';
+    roundRect(tx, ry, rw, 6, 3); ctx.fill();
     ctx.save();
     ctx.shadowColor = 'rgba(52,211,153,.65)'; ctx.shadowBlur = 10;
     ctx.fillStyle = ACCENT;
-    roundRect(tx + rw * p0, ry, Math.max(4, rw * (p1 - p0)), 6, 3); ctx.fill();
+    roundRect(tx, ry, Math.max(3, rw * ph), 6, 3); ctx.fill();
     ctx.restore();
-    var ph = Math.max(0, Math.min(1, tAct / D.dur));
+    ctx.fillStyle = SEGD;
+    roundRect(tx + rw * p0, ry + 9, Math.max(3, rw * (p1 - p0)), 2, 1); ctx.fill();
     ctx.fillStyle = '#fff';
     ctx.fillRect(tx + rw * ph - 1.5, ry - 3, 3, 12);
 
@@ -798,6 +803,26 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     });
   }
   function say(t, bad) { msg.textContent = t; msg.className = bad ? 'err' : ''; }
+  // seek 之后不能立刻画：`seeked` 只表示「定位完成」，新一帧还没被呈现到
+  // 视频元素上，这时 `drawImage(v)` 画出来的仍是**上一帧**——每帧都慢半拍，
+  // 导出的成片就是幻灯片（2026-11-30 用户报「视频完全是卡顿的」）。
+  // 再等一次 rVFC（帧被呈现的回调）才动笔；没有 rVFC 就等两个 rAF。
+  async function seekFrame(t) {
+    await seekTo(t);
+    await new Promise(function (res) {
+      var done = false;
+      var fin = function () { if (!done) { done = true; res(); } };
+      if (v.requestVideoFrameCallback) {
+        v.requestVideoFrameCallback(fin);
+        // 上限给 120ms：真有帧回调时它 16–33ms 就来了；给 400ms 的话，
+        // 万一这个内核不给回调，750 帧会白等 5 分钟。
+        setTimeout(fin, 120);
+        return;
+      }
+      requestAnimationFrame(function () { requestAnimationFrame(fin); });
+      setTimeout(fin, 200);
+    });
+  }
   btnExp.addEventListener('click', async function () {
     if (btnExp.disabled) return;
     if (!CLIP || !CLIP.src) { say('这次活动还没有视频素材，先去「素材」加一段', true); return; }
@@ -895,7 +920,6 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
         if (ar && ar.supported) audioCodec = 'mp4a.40.2';
       } catch (e) {}
     }
-    var total = Math.max(1, Math.round(CDUR * fps));
     var target = new mod.ArrayBufferTarget();
     var muxOpts = {
       target: target, fastStart: 'in-memory',
@@ -949,102 +973,33 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       }
     }
 
-    var lastTs = -1, frames = 0, durUs = Math.round(1e6 / fps);
-    // 兜底通道：逐帧 seek。慢、可能有重复帧，但一定能出片——rVFC 走不通时用它。
-    async function seekCapture() {
-      for (var k = 0; k < total && !bad; k++) {
-        await seekTo(k / fps);
-        paint(k / fps);
-        var ts2 = Math.round(k * 1e6 / fps);
-        if (ts2 <= lastTs) ts2 = lastTs + 1;
-        var f2 = new VideoFrame(cv, { timestamp: ts2, duration: durUs });
-        frames++;
-        enc.encode(f2, { keyFrame: frames % Math.max(1, Math.round(fps * 2)) === 1 });
-        f2.close();
-        lastTs = ts2;
-        await feedAudio((k + 1) / fps);
-        var t0 = 0;
-        while (enc.encodeQueueSize > 6 && !bad) {
-          if (!t0) t0 = Date.now();
-          if (Date.now() - t0 > 8000) { bad = new Error('编码器卡住了'); break; }
-          await new Promise(function (r) { setTimeout(r, 10); });
-        }
-        if ((k & 7) === 0) say('编码中 ' + Math.round((k + 1) * 100 / total) + '%');
+    // ---- 逐帧 seek，**统一时间栅格** ----------------------------------
+    // 不要「边播边抓」：手机编码器跟不上时，rVFC 抓到的帧间隔会变成 80ms 甚至
+    // 160ms，而 mp4 的 stts 用的是我们给的 duration —— 播放器按 25fps 去播这些
+    // 稀疏帧，看起来就是「完全卡顿、丢帧」（2026-11-30 用户第二次报）。
+    // 现在第 k 帧就固定在 k/fps，时长 1/fps，帧数 = CDUR*fps，一个不多一个不少。
+    // seek 到「每帧区间的中点」而不是边界，避免落到前一帧的边界上造成重复。
+    var totalF = Math.max(1, Math.round(CDUR * fps));
+    var durUs = Math.round(1e6 / fps);
+    var lastTs = -1, frames = 0;
+    for (var k = 0; k < totalF && !bad; k++) {
+      await seekFrame((k + 0.5) / fps);
+      paint((k + 0.5) / fps);
+      var ts2 = Math.round(k * 1e6 / fps);
+      if (ts2 <= lastTs) ts2 = lastTs + 1;          // 时间戳必须严格递增
+      var f2 = new VideoFrame(cv, { timestamp: ts2, duration: durUs });
+      frames++;
+      enc.encode(f2, { keyFrame: frames % Math.max(1, Math.round(fps * 2)) === 1 });
+      f2.close();
+      lastTs = ts2;
+      await feedAudio((k + 1) / fps);
+      var t0 = 0;
+      while (enc.encodeQueueSize > 6 && !bad) {
+        if (!t0) t0 = Date.now();
+        if (Date.now() - t0 > 8000) { bad = new Error('编码器卡住了'); break; }
+        await new Promise(function (r) { setTimeout(r, 10); });
       }
-    }
-    var stalled = false;
-    if (useRVFC) {
-      // 音频另开一路按真实播放位置推进：rVFC 回调里不能 await（会丢帧）
-      var aBusy = false;
-      var aTimer = setInterval(function () {
-        if (aBusy || bad) return;
-        aBusy = true;
-        Promise.resolve(feedAudio(v.currentTime)).catch(function () {})
-          .then(function () { aBusy = false; });
-      }, 100);
-      var stop = false, lastCb = Date.now(), watch = 0;
-      await new Promise(function (resolve) {
-        // 看门狗：某些内核播放时不给 rVFC 回调（省电模式/后台标签）。
-        // 4 秒一帧都没来就当抓帧不可用，退到逐帧模式，别让用户拿到空文件。
-        watch = setInterval(function () {
-          if (stop) { clearInterval(watch); return; }
-          if (Date.now() - lastCb > 4000) {
-            clearInterval(watch); stalled = true; stop = true;
-            try { v.pause(); } catch (e) {}
-            resolve();
-          }
-        }, 800);
-        function step(now, meta) {
-          if (stop) return;
-          lastCb = Date.now();
-          if (bad) { stop = true; resolve(); return; }
-          var mt = (meta && typeof meta.mediaTime === 'number')
-            ? meta.mediaTime : v.currentTime;
-          if (mt >= CDUR - 0.002) { stop = true; resolve(); return; }
-          paint(mt);
-          var ts = Math.round(mt * 1e6);
-          if (ts <= lastTs) ts = lastTs + 1;        // 时间戳必须严格递增
-          var fr = new VideoFrame(cv, { timestamp: ts, duration: durUs });
-          frames++;
-          enc.encode(fr, { keyFrame: frames % Math.max(1, Math.round(fps * 2)) === 1 });
-          fr.close();
-          lastTs = ts;
-          if (frames % 8 === 0) {
-            say('编码中 ' + Math.min(99, Math.round(mt / CDUR * 100)) + '%');
-          }
-          // 编码器排队太长就先停播；暂停期间不会有新帧回调，所以这里**不要**
-          // 再注册，等队列排掉后 play() 再接着注册。
-          if (enc.encodeQueueSize > 20) {
-            try { v.pause(); } catch (e) {}
-            var w = setInterval(function () {
-              if (bad || stop) { clearInterval(w); return; }
-              if (enc.encodeQueueSize <= 8) {
-                clearInterval(w);
-                v.play().then(function () { v.requestVideoFrameCallback(step); })
-                        .catch(function () { stop = true; resolve(); });
-              }
-            }, 30);
-            return;
-          }
-          v.requestVideoFrameCallback(step);
-        }
-        v.addEventListener('ended', function () {
-          if (!stop) { stop = true; resolve(); }
-        }, { once: true });
-        v.play().then(function () { v.requestVideoFrameCallback(step); })
-                .catch(function (e) { bad = bad || e; stop = true; resolve(); });
-      });
-      clearInterval(watch); clearInterval(aTimer);
-      try { v.pause(); } catch (e) {}
-      if (!bad && stalled && frames < 3) {
-        say('播放抓帧没响应，改用逐帧模式…');
-        frames = 0; lastTs = -1;
-        await seekCapture();
-      } else if (!bad && stalled) {
-        bad = new Error('抓帧中断（已编 ' + frames + ' 帧）');
-      }
-    } else {
-      await seekCapture();
+      if ((k & 7) === 0) say('编码中 ' + Math.round((k + 1) * 100 / totalF) + '%');
     }
     await feedAudio(CDUR);
     try { await enc.flush(); } catch (e) { bad = bad || e; }
@@ -1063,7 +1018,8 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     a.href = url; a.download = nm + '-面板.mp4';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
-    say('已生成 ' + (blob.size / 1048576).toFixed(1) + ' MB'
+    say('已生成 ' + (blob.size / 1048576).toFixed(1) + ' MB · '
+        + Math.round(fps) + 'fps'
         + (aenc ? '（含原声）' : '（这段素材没有音轨）'));
     // 导完把播放器和画布退回开头，别停在片尾那一帧
     try { v.currentTime = 0; } catch (e) {}
