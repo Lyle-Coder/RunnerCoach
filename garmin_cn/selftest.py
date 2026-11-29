@@ -9930,6 +9930,47 @@ def run() -> int:
     assert "def _group_entry(" in (ROOT / "server/webapp.py").read_text(encoding="utf-8"), \
         "「我的」页没有训练小组入口（单组用户只能在标签栏盲点）"
 
+    # ---- 活动明细 vs 日汇总：两条补全路径，缺口要能算出来 -----------------
+    # 2026-11-29 用户报「说拉了 3 年数据，历史页只有不到一年」：日汇总按天拉、
+    # 活动靠翻列表，2026-11-27 那次事故只把日汇总自愈回来了。
+    _aa25 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def activities_gap(" in _aa25 and "def repair_activities(" in _aa25, \
+        "活动明细补全没了：日汇总补到 3 年、历史页只有 8 个月的情况没人发现"
+    assert "_maybe_repair_activities()" in _aa25, \
+        "补历史跑到头时没触发活动明细补全"
+    _hi25 = (ROOT / "garmin_cn/history.py").read_text(encoding="utf-8")
+    assert "活动明细从" in _hi25, \
+        "历史页没解释「日汇总覆盖比活动明细长」：用户只会看到数字对不上"
+    import json as _js25
+    import subprocess as _sp25
+    import tempfile as _tf25
+
+    _h25 = Path(_tf25.mkdtemp(prefix="rc-gap-"))
+    (_h25 / "data").mkdir(parents=True, exist_ok=True)
+    _code25 = (
+        "import json;"
+        "from garmin_cn.store import Store;"
+        "from garmin_cn import appapi as A;"
+        "s=Store(A.DB);"
+        "s.conn.execute(\"insert into daily(date) values('2024-04-01')\");"
+        "s.conn.execute(\"insert into daily(date) values('2026-03-11')\");"
+        "s.conn.execute(\"insert into activities(activity_id,date,type) "
+        "values('a1','2026-03-11','running')\");"
+        "s.conn.commit();s.conn.close();"
+        "print(json.dumps(A.activities_gap(), ensure_ascii=False));"
+        "print(json.dumps(A.repair_activities(), ensure_ascii=False))"
+    )
+    _r25 = _sp25.run([sys.executable, "-c", _code25], capture_output=True, text=True,
+                     env=dict(os.environ, GARMIN_HOME=str(_h25),
+                              PYTHONPATH=str(ROOT)), timeout=120)
+    _lines25 = (_r25.stdout or "").strip().splitlines()
+    assert len(_lines25) >= 2, f"缺口探测没跑起来：{(_r25.stderr or '')[-300:]}"
+    _gap25 = _js25.loads(_lines25[-2])
+    assert _gap25.get("missing_days") == 709, f"缺口天数算错：{_gap25}"
+    _rep25 = _js25.loads(_lines25[-1])
+    assert _rep25.get("ok") and _rep25.get("ran") is False, \
+        f"没会话时补明细不该报错，也不该假装跑过：{_rep25}"
+
     # ---- 页面里的 onclick 必须指向真的存在的函数 ---------------------------
     # 2026-11-29：教练页「分析最近一次训练」只写了 `onclick = () => analyzeLast(b, res)`，
     # 而 `analyzeLast` **从来没定义过** —— 点击抛 ReferenceError，界面上就是

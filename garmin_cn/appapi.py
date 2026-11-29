@@ -2929,12 +2929,119 @@ def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
     finally:
         store.conn.close()
 
+    # 补到头了，如果活动表还明显短于日汇总，补一次明细（每次升级只做一次）
+    if done:
+        _maybe_repair_activities()
+
     return {"ok": True, "done": done, "ran": True,
             "start": start.isoformat(), "end": end.isoformat(),
             "fetched": out.get("fetched", 0), "skipped": out.get("skipped", 0),
             "activities": out.get("activities", 0),
             "cursor": nxt.isoformat(), "floor": floor.isoformat(),
             "earliest": earliest or "", "reason": reason}
+
+
+#: 活动明细补全的一次性标记。日汇总补齐了、活动表却只到近几个月时用一次。
+ACTS_REPAIR_META = "activities_repaired_at"
+
+
+def activities_gap() -> dict:
+    """日汇总 vs 活动明细的覆盖差。只读库，不联网。
+
+    「拉了三年数据」说的是日汇总（步数/睡眠/静息心率），而历史页列的是
+    **活动明细**。这两张表各有各的补全路径：日汇总按天拉，活动靠翻列表。
+    2026-11-27 那次「一段只补 10 天」的事故里，日汇总被自愈补回来了，
+    活动明细没有——于是网页版写着 974 天数据、历史页只有 8 个月活动。
+    """
+    out = {"ok": True, "daily_first": "", "act_first": "", "act_total": 0,
+           "daily_days": 0, "missing_days": 0}
+    try:
+        store = Store(DB)
+        try:
+            r = store.conn.execute(
+                "SELECT MIN(date) a, COUNT(*) n FROM daily").fetchone()
+            out["daily_first"] = str(r["a"] or "")
+            out["daily_days"] = int(r["n"] or 0)
+            r = store.conn.execute(
+                "SELECT MIN(date) a, COUNT(*) n FROM activities").fetchone()
+            out["act_first"] = str(r["a"] or "")
+            out["act_total"] = int(r["n"] or 0)
+        finally:
+            store.conn.close()
+        if out["daily_first"] and out["act_first"]:
+            try:
+                d1 = dt.date.fromisoformat(out["daily_first"])
+                d2 = dt.date.fromisoformat(out["act_first"])
+                out["missing_days"] = max(0, (d2 - d1).days)
+            except ValueError:
+                pass
+    except Exception as e:      # noqa: BLE001 - 读不到就什么都不做
+        out = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    return out
+
+
+def repair_activities(max_pages: int = 24, stamp: bool = True) -> dict:
+    """把活动列表一路翻到最早那条，补进库里缺的。
+
+    为什么需要它：`SyncService.sync_activities` 是**每轮同步顺手翻几页**，
+    它只负责「最近的别漏」，不管「历史上缺的」。补历史那套游标只盯日汇总，
+    活动表短了没人发现。这里给一次性的补齐：翻到空页或到上限，
+    逐条 upsert（`ON CONFLICT` 幂等，重复跑不会翻倍）。
+
+    只在有会话时跑；没会话回 `ran=False`，让上层别把它当失败。
+    """
+    if not _garmin_session_ok():
+        return {"ok": True, "ran": False, "reason": "no_garmin", "saved": 0}
+    from .sync import SyncService
+
+    store = Store(DB)
+    try:
+        svc = SyncService(_client(), store)
+        n = svc.sync_activities(limit=60, max_pages=max(1, min(60, int(max_pages))),
+                                oldest=None)
+        out = {"ok": True, "ran": True, "saved": int(n or 0),
+               "earliest": svc.earliest_activity or "",
+               "exhausted": bool(svc.activities_exhausted),
+               "errors": svc.errors[:3]}
+        if stamp:
+            store.set_meta(ACTS_REPAIR_META,
+                           dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        return out
+    except Exception as e:      # noqa: BLE001 - 补明细失败不能拖垮补历史
+        return {"ok": False, "ran": True, "saved": 0,
+                "error": f"{type(e).__name__}: {e}"}
+    finally:
+        try:
+            store.conn.close()
+        except Exception:
+            pass
+
+
+def _maybe_repair_activities() -> None:
+    """补到头之后，若活动表明显短于日汇总，补一次明细（每次升级只做一次）。
+
+    判据用「活动表起点比日汇总起点晚 90 天以上」：正常补全的库两张表基本同一天
+    起步；只有出过「只补 10 天」那种事故才会差出几个月。
+    """
+    try:
+        store = Store(DB)
+        try:
+            if store.get_meta(ACTS_REPAIR_META):
+                return
+        finally:
+            store.conn.close()
+        gap = activities_gap()
+        if not gap.get("ok") or gap["missing_days"] < 90:
+            return
+        r = repair_activities()
+        from . import diag as _dg
+
+        if not r.get("ok"):
+            _dg.log_exc("appapi.repair_activities", RuntimeError(str(r.get("error"))))
+    except Exception as e:      # noqa: BLE001 - 自愈失败不影响任何正常流程
+        from . import diag as _dg
+
+        _dg.log_exc("appapi.repair_activities", e)
 
 
 def backfill_step(span_days: int = 60) -> dict:

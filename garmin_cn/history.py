@@ -577,6 +577,24 @@ def history_page(qs: dict) -> str:
                   '<details class="fold"><summary>按日期或类型筛选'
                   '<span class="fx">›</span></summary>' + form + '</details>')
 
-    body = ui.sec("概览", hero) + grouping + detail
+    # 日汇总与活动明细是**两张表、两条补全路径**：日汇总按天拉，活动靠翻列表。
+    # 出过「日汇总补到 3 年前、活动只到 8 个月前」的事故（2026-11-27 那个
+    # 「一段只补 10 天」），页面当时完全不解释，用户只看到「说 3 年却只有 8 个月」。
+    # 现在只要两张表的起点差出 3 个月以上，就把实情写在概览下面。
+    gap_note = ""
+    try:
+        import datetime as _dt
+
+        _d1 = _dt.date.fromisoformat(str(cov.get("first") or "")[:10])
+        _d2 = _dt.date.fromisoformat(str(cov.get("act_first") or "")[:10])
+        if (_d2 - _d1).days >= 90:
+            gap_note = ('<div class="note" style="margin-top:-2px">'
+                        f'日汇总覆盖 {cov.get("first")} 起（{cov.get("days")} 天），'
+                        f'活动明细从 {cov.get("act_first")} 起。'
+                        "明细由后台翻页补，刷新几次会继续往前挪。</div>")
+    except (TypeError, ValueError):
+        gap_note = ""
+
+    body = ui.sec("概览", hero + gap_note) + grouping + detail
     return ui.page("HISTORY · 历史", "历史数据",
                    "查看活动记录，以及每周、每月和每年的运动统计", body, chips)
