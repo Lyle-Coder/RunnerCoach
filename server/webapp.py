@@ -2200,14 +2200,15 @@ html,body{margin:0;background:#0F1319}
 #box{position:relative;overflow:hidden;width:100%}
 #box iframe{position:absolute;left:0;top:0;width:1080px;height:2250px;border:0;
   transform-origin:top left}
-#back,#save,#share,#replay{position:fixed;bottom:14px;z-index:9;display:inline-flex;
-  align-items:center;gap:6px;padding:9px 14px;border-radius:999px;
-  background:rgba(10,16,26,.86);border:1px solid rgba(255,255,255,.18);
+#back,#save,#share,#replay,#panel{position:fixed;bottom:14px;z-index:9;
+  display:inline-flex;align-items:center;gap:6px;padding:9px 14px;
+  border-radius:999px;background:rgba(10,16,26,.86);
+  border:1px solid rgba(255,255,255,.18);
   color:#E9F0F8;font:13px/1 -apple-system,system-ui,sans-serif;
   text-decoration:none;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 #back{left:12px}
 #replay{left:12px;bottom:62px}
-#panel{left:12px;bottom:112px;background:rgba(52,211,153,.16);
+#panel{left:12px;bottom:110px;background:rgba(52,211,153,.16);
   border-color:rgba(52,211,153,.45);color:#8EE7C4}
 #save{right:12px;background:rgba(78,161,255,.9);border-color:rgba(78,161,255,.9);
   color:#06121f;font-weight:600;cursor:pointer}

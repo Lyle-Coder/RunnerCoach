@@ -10017,6 +10017,21 @@ def run() -> int:
     _wa25 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
     assert '"/app/overlay"' in _wa25 and "def _overlay_page(" in _wa25, \
         "网页版没有 /app/overlay 路由"
+    # 2026-11-29 用户报「数据面板入口按钮位置很奇怪，在返回按钮后面」：
+    # `#panel` 只写了 left/bottom，却漏在 `position:fixed` 的公共选择器里 →
+    # 静态流排版，两个坐标全被忽略，那个链接就贴在页面左上角、挤着返回按钮。
+    # 通用守卫：活动图外壳里每个 <a>/<button> 的 id 都必须落进同一条 fixed 规则。
+    import re as _re25
+    _wrap25 = _wa25[_wa25.index("_ACT_WRAPPER = \"\"\""):]
+    _wrap25 = _wrap25[:_wrap25.index("\"\"\"", 40)]
+    _ids25 = _re25.findall(r'<(?:a|button)[^>]*\bid="([\w-]+)"',
+                           _wrap25.split("<script>")[0])   # 只查静态标签，JS 建的不算
+    _fix25 = _re25.findall(r"([^{}\n]*\{[^}]*position:fixed[^}]*)", _wrap25)
+    _sel25 = " ".join(_fix25)
+    _lost25 = [i for i in _ids25 if ("#" + i) not in _sel25]
+    assert _ids25 and not _lost25, (
+        "活动图外壳里这些控件的 id 没进 position:fixed 规则（会跑到页面左上角 "
+        "压住返回按钮）：%s" % _lost25)
     _wr25 = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
     assert 'kind == "overlay"' in _wr25, \
         "web_render 没有 overlay 分支：页面渲染不出来"
