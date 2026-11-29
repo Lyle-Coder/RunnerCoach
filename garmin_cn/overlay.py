@@ -602,11 +602,14 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     polyPath(D.track); ctx.stroke();
     // ② 本段覆盖（暗绿粗带）
     var a0 = SEGA, a1 = SEGA + Math.max(CDUR, 1);
+    // 拍摄之前跑过的那些公里**也是已完成的**：亮绿要从起点一直画到「本段已
+    // 播到的地方」。只画 `tt >= a0` 的话，前面那段留在灰色，看着像没跑完。
+    var doneT = Math.max(a0, Math.min(tAct, a1));
     var segPts = [], donePts = [], cur = null;
     for (var i = 0; i < T.length; i++) {
       var tt = T[i], p = D.track[i];
       if (tt >= a0 && tt <= a1) segPts.push(p);
-      if (tt >= a0 && tt <= Math.min(tAct, a1)) { donePts.push(p); cur = p; }
+      if (tt <= doneT) { donePts.push(p); if (tt <= tAct) cur = p; }
     }
     if (segPts.length > 1) {
       ctx.strokeStyle = SEGD; ctx.lineWidth = 13;
@@ -801,14 +804,60 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     if (typeof VideoEncoder === 'undefined') {
       say('这个浏览器不支持视频编码，换最新版 Chrome', true); return;
     }
-    if (CDUR > 300 && !confirm('这段视频 ' + mmss(CDUR) + '，编码会比较久（约 ' +
-        Math.round(CDUR / 4) + ' 分钟），继续？')) return;
+    if (CDUR > 300 && !confirm('这段视频 ' + mmss(CDUR) + '，导出要按原速播一遍'
+        + '（约 ' + Math.round(CDUR / 60) + ' 分钟），继续？')) return;
     var mod;
     try { mod = await import('/app/static/mp4-muxer.mjs'); }
     catch (e) { say('编码组件没加载成功，检查网络后重试', true); return; }
     setPlaying(false);
     btnExp.disabled = true;
-    var fps = 30, bps = 6000000;
+    // ---- 帧率：跟源视频走 ----------------------------------------------
+    // 以前固定 30fps + 「按 1/30 秒 seek 一次」，两处都错：
+    //   * 源是 24.9fps（手机常见值）时，30 次采样里有几次落在同一帧上 → 卡顿；
+    //   * `currentTime = t` 只能落到最近的解码位置，重复帧更多。
+    // 用户看到的就是「网页上很顺，导出来一顿一顿、像帧率不够」。
+    // 现在先量一次真实帧率，再按 `requestVideoFrameCallback` 逐帧抓，
+    // 时间戳直接用解码器给的 `mediaTime`。
+    var bps = 6000000;
+    var fps = 30;
+    var useRVFC = typeof v.requestVideoFrameCallback === 'function';
+    if (useRVFC) {
+      try {
+        v.muted = true;
+        await seekTo(0);
+        // 量帧率本身也可能卡住（省电模式/后台标签里不给帧回调），
+        // 所以给 3.5 秒上限：量不出来就当 rVFC 不可用，直接走逐帧模式。
+        fps = await Promise.race([
+          new Promise(function (res) {
+            var n = 0, t0 = null, stop = false;
+            function cb(now, meta) {
+              if (stop) return;
+              if (t0 === null) t0 = meta.mediaTime;
+              n++;
+              var dt = meta.mediaTime - t0;
+              if (dt >= 0.7) {
+                stop = true;
+                try { v.pause(); } catch (e) {}
+                var f = n / dt;
+                // 归到常见帧率：测量差 ±1 帧很正常，不归就会被写成 24.6 这种值
+                var C = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60], best = C[0];
+                for (var q = 1; q < C.length; q++) {
+                  if (Math.abs(C[q] - f) < Math.abs(best - f)) best = C[q];
+                }
+                res(Math.abs(best - f) <= 2.2 ? best : Math.max(10, Math.round(f)));
+                return;
+              }
+              v.requestVideoFrameCallback(cb);
+            }
+            v.play().then(function () { v.requestVideoFrameCallback(cb); })
+                    .catch(function () { res(null); });
+          }),
+          new Promise(function (res) { setTimeout(function () { res(null); }, 3500); })
+        ]);
+      } catch (e) { fps = null; }
+      if (fps == null) { fps = 30; useRVFC = false; }
+      try { v.pause(); await seekTo(0); } catch (e) {}
+    }
     var codec = null;
     var cands = ['avc1.640028', 'avc1.4D0028', 'avc1.42E01E'];
     for (var i = 0; i < cands.length && !codec; i++) {
@@ -900,22 +949,102 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       }
     }
 
-    for (var k = 0; k < total && !bad; k++) {
-      await seekTo(k / fps);
-      paint(k / fps);
-      var fr = new VideoFrame(cv, {
-        timestamp: Math.round(k * 1e6 / fps), duration: Math.round(1e6 / fps)
-      });
-      enc.encode(fr, { keyFrame: k % (fps * 2) === 0 });
-      fr.close();
-      await feedAudio((k + 1) / fps);
-      var t0 = 0;
-      while (enc.encodeQueueSize > 6 && !bad) {
-        if (!t0) t0 = Date.now();
-        if (Date.now() - t0 > 8000) { bad = new Error('编码器卡住了'); break; }
-        await new Promise(function (r) { setTimeout(r, 10); });
+    var lastTs = -1, frames = 0, durUs = Math.round(1e6 / fps);
+    // 兜底通道：逐帧 seek。慢、可能有重复帧，但一定能出片——rVFC 走不通时用它。
+    async function seekCapture() {
+      for (var k = 0; k < total && !bad; k++) {
+        await seekTo(k / fps);
+        paint(k / fps);
+        var ts2 = Math.round(k * 1e6 / fps);
+        if (ts2 <= lastTs) ts2 = lastTs + 1;
+        var f2 = new VideoFrame(cv, { timestamp: ts2, duration: durUs });
+        frames++;
+        enc.encode(f2, { keyFrame: frames % Math.max(1, Math.round(fps * 2)) === 1 });
+        f2.close();
+        lastTs = ts2;
+        await feedAudio((k + 1) / fps);
+        var t0 = 0;
+        while (enc.encodeQueueSize > 6 && !bad) {
+          if (!t0) t0 = Date.now();
+          if (Date.now() - t0 > 8000) { bad = new Error('编码器卡住了'); break; }
+          await new Promise(function (r) { setTimeout(r, 10); });
+        }
+        if ((k & 7) === 0) say('编码中 ' + Math.round((k + 1) * 100 / total) + '%');
       }
-      if ((k & 7) === 0) say('编码中 ' + Math.round((k + 1) * 100 / total) + '%');
+    }
+    var stalled = false;
+    if (useRVFC) {
+      // 音频另开一路按真实播放位置推进：rVFC 回调里不能 await（会丢帧）
+      var aBusy = false;
+      var aTimer = setInterval(function () {
+        if (aBusy || bad) return;
+        aBusy = true;
+        Promise.resolve(feedAudio(v.currentTime)).catch(function () {})
+          .then(function () { aBusy = false; });
+      }, 100);
+      var stop = false, lastCb = Date.now(), watch = 0;
+      await new Promise(function (resolve) {
+        // 看门狗：某些内核播放时不给 rVFC 回调（省电模式/后台标签）。
+        // 4 秒一帧都没来就当抓帧不可用，退到逐帧模式，别让用户拿到空文件。
+        watch = setInterval(function () {
+          if (stop) { clearInterval(watch); return; }
+          if (Date.now() - lastCb > 4000) {
+            clearInterval(watch); stalled = true; stop = true;
+            try { v.pause(); } catch (e) {}
+            resolve();
+          }
+        }, 800);
+        function step(now, meta) {
+          if (stop) return;
+          lastCb = Date.now();
+          if (bad) { stop = true; resolve(); return; }
+          var mt = (meta && typeof meta.mediaTime === 'number')
+            ? meta.mediaTime : v.currentTime;
+          if (mt >= CDUR - 0.002) { stop = true; resolve(); return; }
+          paint(mt);
+          var ts = Math.round(mt * 1e6);
+          if (ts <= lastTs) ts = lastTs + 1;        // 时间戳必须严格递增
+          var fr = new VideoFrame(cv, { timestamp: ts, duration: durUs });
+          frames++;
+          enc.encode(fr, { keyFrame: frames % Math.max(1, Math.round(fps * 2)) === 1 });
+          fr.close();
+          lastTs = ts;
+          if (frames % 8 === 0) {
+            say('编码中 ' + Math.min(99, Math.round(mt / CDUR * 100)) + '%');
+          }
+          // 编码器排队太长就先停播；暂停期间不会有新帧回调，所以这里**不要**
+          // 再注册，等队列排掉后 play() 再接着注册。
+          if (enc.encodeQueueSize > 20) {
+            try { v.pause(); } catch (e) {}
+            var w = setInterval(function () {
+              if (bad || stop) { clearInterval(w); return; }
+              if (enc.encodeQueueSize <= 8) {
+                clearInterval(w);
+                v.play().then(function () { v.requestVideoFrameCallback(step); })
+                        .catch(function () { stop = true; resolve(); });
+              }
+            }, 30);
+            return;
+          }
+          v.requestVideoFrameCallback(step);
+        }
+        v.addEventListener('ended', function () {
+          if (!stop) { stop = true; resolve(); }
+        }, { once: true });
+        v.play().then(function () { v.requestVideoFrameCallback(step); })
+                .catch(function (e) { bad = bad || e; stop = true; resolve(); });
+      });
+      clearInterval(watch); clearInterval(aTimer);
+      try { v.pause(); } catch (e) {}
+      if (!bad && stalled && frames < 3) {
+        say('播放抓帧没响应，改用逐帧模式…');
+        frames = 0; lastTs = -1;
+        await seekCapture();
+      } else if (!bad && stalled) {
+        bad = new Error('抓帧中断（已编 ' + frames + ' 帧）');
+      }
+    } else {
+      await seekCapture();
     }
     await feedAudio(CDUR);
     try { await enc.flush(); } catch (e) { bad = bad || e; }
@@ -936,7 +1065,10 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
     say('已生成 ' + (blob.size / 1048576).toFixed(1) + ' MB'
         + (aenc ? '（含原声）' : '（这段素材没有音轨）'));
-    paint(lastT);
+    // 导完把播放器和画布退回开头，别停在片尾那一帧
+    try { v.currentTime = 0; } catch (e) {}
+    lastT = 0;
+    paint(0);
   });
 
   // ---- 启动 -----------------------------------------------------------
