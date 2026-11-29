@@ -698,13 +698,34 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       + (CLIP && CLIP.tc ? ' tc=' + CLIP.tc : '');
   }
 
+  // 视频铺满：竖屏素材照旧 cover 裁满；**横屏素材不能再左右裁**——
+  // 1920x1080 塞进 1080x1920 的 cover 会砍掉两侧 70% 的画面（用户直接说
+  // 「横屏视频被左右裁」）。改成「模糊放大铺底 + 完整画面 contain 居中」，
+  // 上下留的边由铺底补上，看着像正常的竖版成片，而不是被裁过的。
+  function drawVideo() {
+    var vw = v.videoWidth || 1080, vh = v.videoHeight || 1920;
+    var cover = Math.max(W / vw, H / vh);
+    if (vw / vh > 1.05) {
+      ctx.save();
+      try { ctx.filter = 'blur(26px)'; } catch (e) {}
+      ctx.globalAlpha = .9;
+      ctx.drawImage(v, (W - vw * cover) / 2, (H - vh * cover) / 2,
+                    vw * cover, vh * cover);
+      ctx.restore();
+      ctx.fillStyle = 'rgba(6,12,20,.46)'; ctx.fillRect(0, 0, W, H);
+      var fit = Math.min(W / vw, H / vh);
+      ctx.drawImage(v, (W - vw * fit) / 2, (H - vh * fit) / 2, vw * fit, vh * fit);
+      return;
+    }
+    ctx.drawImage(v, (W - vw * cover) / 2, (H - vh * cover) / 2,
+                  vw * cover, vh * cover);
+  }
+
   function paint(tv) {
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = '#0A1424'; ctx.fillRect(0, 0, W, H);
     if (ready) {
-      var vw = v.videoWidth || 1080, vh = v.videoHeight || 1920;
-      var s = Math.max(W / vw, H / vh);
-      ctx.drawImage(v, (W - vw * s) / 2, (H - vh * s) / 2, vw * s, vh * s);
+      drawVideo();
     } else {
       // 还没解出第一帧：给个能看的底，别让人对着黑屏调校准
       ctx.fillStyle = '#0C1726'; ctx.fillRect(0, 0, W, H);
@@ -776,6 +797,7 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   function say(t, bad) { msg.textContent = t; msg.className = bad ? 'err' : ''; }
   btnExp.addEventListener('click', async function () {
     if (btnExp.disabled) return;
+    if (!CLIP || !CLIP.src) { say('这次活动还没有视频素材，先去「素材」加一段', true); return; }
     if (typeof VideoEncoder === 'undefined') {
       say('这个浏览器不支持视频编码，换最新版 Chrome', true); return;
     }
@@ -797,18 +819,87 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       } catch (e) {}
     }
     if (!codec) { say('这个设备没有可用的 H.264 编码器', true); btnExp.disabled = false; return; }
+    // ---- 原声 ---------------------------------------------------------
+    // 只导画面是不完整的：跑步视频里的呼吸/环境音本身就是内容。
+    // 路径：fetch 原文件 → decodeAudioData 解成 PCM → AudioEncoder(AAC) →
+    // 和画面一起交给 mp4-muxer。解不出音轨（不少手机竖拍没音轨）就静默跳过，
+    // 不能因为没声音让整个导出失败。
+    var aInfo = null, audioCodec = null;
+    try {
+      var ab = await (await fetch(CLIP.src, { credentials: 'same-origin' })).arrayBuffer();
+      var AC = window.AudioContext || window.webkitAudioContext;
+      var ac = new AC();
+      var abuf = await new Promise(function (res, rej) {
+        ac.decodeAudioData(ab, res, rej);
+      });
+      try { ac.close(); } catch (e) {}
+      if (abuf && abuf.numberOfChannels > 0 && abuf.length > 0) {
+        aInfo = { buf: abuf, sr: abuf.sampleRate,
+                  ch: Math.min(2, abuf.numberOfChannels) };
+      }
+    } catch (e) { aInfo = null; }
+    if (aInfo && typeof AudioEncoder !== 'undefined') {
+      try {
+        var ar = await AudioEncoder.isConfigSupported({
+          codec: 'mp4a.40.2', sampleRate: aInfo.sr,
+          numberOfChannels: aInfo.ch, bitrate: 128000 });
+        if (ar && ar.supported) audioCodec = 'mp4a.40.2';
+      } catch (e) {}
+    }
     var total = Math.max(1, Math.round(CDUR * fps));
     var target = new mod.ArrayBufferTarget();
-    var muxer = new mod.Muxer({
+    var muxOpts = {
       target: target, fastStart: 'in-memory',
       video: { codec: 'avc', width: W, height: H, frameRate: fps }
-    });
+    };
+    if (audioCodec) {
+      muxOpts.audio = { codec: 'aac', sampleRate: aInfo.sr,
+                        numberOfChannels: aInfo.ch };
+    }
+    var muxer = new mod.Muxer(muxOpts);
     var bad = null;
     var enc = new VideoEncoder({
       output: function (c, meta) { try { muxer.addVideoChunk(c, meta); } catch (e) { bad = bad || e; } },
       error: function (e) { bad = bad || e; }
     });
     enc.configure({ codec: codec, width: W, height: H, bitrate: bps, framerate: fps });
+
+    // 音频按「每片 1024 帧」往前推，跟着画面进度喂——交错着交给 muxer，
+    // 时间戳各自独立，最后再 flush。全量先编完也行，但交错更省内存、也
+    // 不会让某一轨在一段时间里完全没有样本。
+    var aenc = null, aPos = 0, aCh0 = null, aCh1 = null, aEnd = 0;
+    if (audioCodec) {
+      aenc = new AudioEncoder({
+        output: function (c, meta) { try { muxer.addAudioChunk(c, meta); } catch (e) { bad = bad || e; } },
+        error: function (e) { bad = bad || e; }
+      });
+      aenc.configure({ codec: audioCodec, sampleRate: aInfo.sr,
+                       numberOfChannels: aInfo.ch, bitrate: 128000 });
+      aCh0 = aInfo.buf.getChannelData(0);
+      aCh1 = aInfo.ch > 1 ? aInfo.buf.getChannelData(1) : null;
+      aEnd = Math.min(aInfo.buf.length, Math.ceil(CDUR * aInfo.sr));
+    }
+    async function feedAudio(untilSec) {
+      if (!aenc) return;
+      var until = Math.min(aEnd, Math.ceil(untilSec * aInfo.sr));
+      while (aPos < until && !bad) {
+        var nF = Math.min(1024, until - aPos);
+        var pcm = new Float32Array(nF * aInfo.ch);
+        pcm.set(aCh0.subarray(aPos, aPos + nF), 0);
+        if (aCh1) pcm.set(aCh1.subarray(aPos, aPos + nF), nF);
+        var ad = new AudioData({
+          format: 'f32-planar', sampleRate: aInfo.sr, numberOfFrames: nF,
+          numberOfChannels: aInfo.ch,
+          timestamp: Math.round(aPos * 1e6 / aInfo.sr), data: pcm });
+        aenc.encode(ad);
+        ad.close();
+        aPos += nF;
+        if (aenc.encodeQueueSize > 24) {
+          await new Promise(function (r) { setTimeout(r, 5); });
+        }
+      }
+    }
+
     for (var k = 0; k < total && !bad; k++) {
       await seekTo(k / fps);
       paint(k / fps);
@@ -817,6 +908,7 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       });
       enc.encode(fr, { keyFrame: k % (fps * 2) === 0 });
       fr.close();
+      await feedAudio((k + 1) / fps);
       var t0 = 0;
       while (enc.encodeQueueSize > 6 && !bad) {
         if (!t0) t0 = Date.now();
@@ -825,8 +917,13 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       }
       if ((k & 7) === 0) say('编码中 ' + Math.round((k + 1) * 100 / total) + '%');
     }
+    await feedAudio(CDUR);
     try { await enc.flush(); } catch (e) { bad = bad || e; }
     try { enc.close(); } catch (e) {}
+    if (aenc) {
+      try { await aenc.flush(); } catch (e) { bad = bad || e; }
+      try { aenc.close(); } catch (e) {}
+    }
     btnExp.disabled = false;
     if (bad) { say('编码失败：' + ((bad && bad.message) || bad), true); return; }
     muxer.finalize();
@@ -837,7 +934,8 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     a.href = url; a.download = nm + '-面板.mp4';
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
-    say('已生成 ' + (blob.size / 1048576).toFixed(1) + ' MB');
+    say('已生成 ' + (blob.size / 1048576).toFixed(1) + ' MB'
+        + (aenc ? '（含原声）' : '（这段素材没有音轨）'));
     paint(lastT);
   });
 
