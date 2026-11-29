@@ -262,6 +262,7 @@ def build(aid: str, clip_id: str = "", web: bool = True,
             # 转码状态 + 文件 mtime：转完是**原地替换**，同 URL 会被浏览器
             # 缓存一小时（`private, max-age=3600`），不带版本号就还是旧的 74MB 那份。
             "tc": str(clip.get("tc") or ""),
+            "tcErr": str(clip.get("tc_err") or ""),
             "ver": _mtime(clip.get("path")),
         } if clip else None),
         "clips": [{"id": c.get("id"), "name": c.get("name"),
@@ -810,6 +811,9 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     say('这次活动还没有视频素材：先去「素材」加一段', true);
   } else if (CLIP.tc === 'doing') {
     say('这段视频正在转成 1080p（4K 大视频约 1–3 分钟），转完刷新这一页就能看');
+  } else if (CLIP.tc === 'fail') {
+    say('转码没成功：' + (CLIP.tcErr || '解码失败')
+        + '。可以在相册里导成 H.264 再传一次', true);
   }
   if (CLIP && CLIP.src) {
     v.src = CLIP.src;
@@ -837,8 +841,17 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     });
     setTimeout(function () {
       if (ready) return;
-      say('还没解出画面：可能是 HEVC(H.265) 或文件过大。'
-          + '先在相册里导成 H.264 再上传，或者换用 Safari 打开', true);
+      // 20 秒还没出画面：先看转码状态——「还在转」和「转挂了」是两句不同的
+      // 话，别让用户去相册里瞎折腾（2026-11-29 那次就是转码根本没跑起来，
+      // 页面只说「可能是 HEVC」，用户只能反复重传）。
+      if (CLIP && CLIP.tc === 'doing') {
+        say('还在转 1080p：4K 大视频要 1–3 分钟，转完刷新这一页', false);
+      } else if (CLIP && CLIP.tc === 'fail') {
+        say('转码失败：' + (CLIP.tcErr || '解码失败'), true);
+      } else {
+        say('还没解出画面：可能是 HEVC(H.265) 或文件过大。'
+            + '先在相册里导成 H.264 再上传，或者换用 Safari 打开', true);
+      }
     }, 20000);
   }
   var pk = document.getElementById('pick');

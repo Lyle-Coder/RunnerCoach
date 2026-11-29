@@ -4077,9 +4077,17 @@ def _clips_read() -> list[dict]:
 
 
 def _clips_write(items: list[dict]) -> None:
+    """原子写：先写临时文件再 rename。
+
+    这份文件现在有**两个进程**会写（页面渲染/上传请求，和一个脱离会话的
+    转码进程），直接 `write_text` 会让读到的人碰上「写了一半的 JSON」——
+    解析失败就是「素材全没了」，比丢一次转码状态严重得多。
+    """
     CLIPS.parent.mkdir(parents=True, exist_ok=True)
-    CLIPS.write_text(json.dumps({"items": items}, ensure_ascii=False, indent=1) + "\n",
-                     encoding="utf-8")
+    body = json.dumps({"items": items}, ensure_ascii=False, indent=1) + "\n"
+    tmp = CLIPS.with_name(CLIPS.name + ".tmp")
+    tmp.write_text(body, encoding="utf-8")
+    os.replace(tmp, CLIPS)
 
 
 def _synth_route(detail: dict) -> dict:
@@ -4752,7 +4760,10 @@ def clips_upload(tmp: str, name: str = "", taken_ms: float = 0) -> dict:
         from . import transcode as TC
 
         if TC.available() and TC.needs(dst):
-            if TC.submit(dst):
+            # `detach=True` 是必须的：`clips_upload` 在网页版是跑在
+            # `api_worker.py` 短命子进程里的，线程活不过这个请求（见
+            # `transcode.submit` 的说明）。
+            if TC.submit(dst, detach=True):
                 tc = "doing"
                 warn = "正在转成 1080p H.264（4K 大视频要 1–3 分钟），转完刷新就能看"
         elif codec and codec != "avc1":

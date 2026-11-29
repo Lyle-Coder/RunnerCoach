@@ -10054,8 +10054,25 @@ def run() -> int:
     assert "movflags" in _tc26 and "+faststart" in _tc26, \
         "转码没加 faststart：moov 还在尾部，浏览器照样要下完整个文件"
     _aa26 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
-    assert "TC.submit(dst)" in _aa26, \
+    assert "TC.submit(dst, detach=True)" in _aa26, \
         "上传后没排转码：HEVC/4K 传上来还是看不了"
+    # 2026-11-29 用户报「看不到任何内容」（视频面板一片黑、60 MB 的 4K HEVC
+    # 一直没转）。根因：`clips_upload` 跑在 `api_worker.py` 这个**短命子进程**
+    # 里，`submit()` 起的守护线程在函数 return 后就跟着进程没了 ——
+    # clips.json 里连 `tc: doing` 都没写上。所以服务器这条路必须 detach。
+    assert "def worker_main(" in _tc26 and "start_new_session=True" in _tc26, \
+        "转码没起独立进程：短命子进程一退，守护线程就死了，转码永远不开始"
+    assert "def _can_detach(" in _tc26 and "getandroidapilevel" in _tc26, \
+        "要区分安卓（只能走线程）和服务器（detach），否则 Chaquopy 里会 exec 失败"
+    assert 'env["GARMIN_HOME"]' in _tc26, \
+        "detach 的子进程必须显式带 GARMIN_HOME：否则会写到服务器的默认目录"
+    assert "def sweep_all(" in _tc26 and "def sweep_stale(" in _tc26, \
+        "重启会杀掉在转的 ffmpeg，必须有「启动补排队」和「清半成品」"
+    assert "os.replace(tmp, CLIPS)" in _aa26, \
+        "clips.json 改成多进程写入后必须原子写，否则会读到写了一半的 JSON"
+    _wa26 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert "def _tc_sweep(" in _wa26 and "TC.sweep_all(USERS_DIR)" in _wa26, \
+        "网页服务启动时没补排没转完的视频"
 
     # ---- 组内通知：骑行不许说成「跑了」 -----------------------------------
     # 2026-11-28 用户报「把骑行数据按跑步通知了」：130 km 骑行写成「今天跑了」。

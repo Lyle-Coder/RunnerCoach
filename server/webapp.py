@@ -4902,6 +4902,25 @@ def _worker_loop() -> None:
                 pass
 
 
+def _tc_sweep() -> None:
+    """启动后把「没转完」的视频补上。
+
+    重启服务会把正在跑的 ffmpeg 一起杀掉（systemd 默认杀整个 cgroup），
+    素材就永远停在 `tc: doing`，页面一片黑（2026-11-29 用户报「看不到任何
+    内容」）。这里只负责**排队**：真正的转码是 detach 出去的独立进程，
+    父进程退不退都不影响；`fail` 不重排（真转不了，重试只是烧 CPU）。
+    """
+    time.sleep(8)                     # 让首页预热和首屏请求先走
+    try:
+        from garmin_cn import transcode as TC
+
+        n = TC.sweep_all(USERS_DIR)
+        if n:
+            print(f"√ 补排转码 {n} 个视频", flush=True)
+    except Exception:                 # noqa: BLE001 - 补漏失败不影响服务
+        pass
+
+
 def start_worker() -> None:
     global WORKER_STARTED
     with _WORKER_LOCK:
@@ -4909,6 +4928,7 @@ def start_worker() -> None:
             return
         WORKER_STARTED = True
         threading.Thread(target=_worker_loop, daemon=True, name="web-sync").start()
+        threading.Thread(target=_tc_sweep, daemon=True, name="web-tc").start()
 
 
 # ---------------------------------------------------------------- 路由入口
