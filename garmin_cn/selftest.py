@@ -10035,6 +10035,19 @@ def run() -> int:
     _wr25 = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
     assert 'kind == "overlay"' in _wr25, \
         "web_render 没有 overlay 分支：页面渲染不出来"
+    # 2026-11-29 用户第二次报「看不到任何内容」：文件已经转成 h264/faststart、
+    # 时长也读对了，就是一帧都没有、`buffered` 一直空。两个原因都得堵：
+    #   a) `display:none` 的视频在部分安卓内核里被判成「不可见」而不取帧；
+    #   b) 安卓蜂窝网络下 `preload="auto"` 被降级成 metadata，只拿 moov 不拿画面。
+    assert 'style="display:none"' not in _ov25, (
+        "视频源又用 display:none 藏起来了：安卓上会被判成不可见、不解帧，"
+        "页面只剩「视频加载中」")
+    assert 'id="v" playsinline muted preload="auto"' in _ov25, \
+        "视频源丢了 playsinline/muted/preload：移动端会全屏接管或不出帧"
+    assert "function kick(" in _ov25 or "function kick()" in _ov25, \
+        "缺「静音 play() 逼出第一帧」：安卓上 preload 被降级成 metadata，永远拿不到画面"
+    assert "function diag()" in _ov25, \
+        "出不了画面时必须在画面上印 readyState/networkState，否则只能让用户盲猜"
 
     # ---- 视频面板：时间轴与转码 -------------------------------------------
     # 2026-11-29 用户报「导入视频没在面板里看到 / 轴没按拍摄时间插」。两个独立原因：

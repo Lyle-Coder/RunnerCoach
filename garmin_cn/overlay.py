@@ -376,7 +376,12 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   </div>
   <div id="hint">停在「抬手看表」那一帧，拖滑块让心率与表上一致 · <span id="msg"></span></div>
 </div>
-<video id="v" playsinline muted preload="auto" style="display:none"></video>
+<!-- 视频源要**真的是有布局的**：`display:none` 在部分安卓内核（夸克 / X5）
+     会被判定成「不可见」而暂停取帧——元数据拿到了（时长、宽高都对），
+     但 `loadeddata` 永远不触发，页面只剩一句「视频加载中」。
+     缩到 2px、透明度压到 0.01 放在屏幕外，既看不见又照常解码。 -->
+<video id="v" playsinline muted preload="auto" style="position:fixed;left:-4px;top:-4px;
+  width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1"></video>
 <script>
 (function () {
   var D = __DATA__;
@@ -665,6 +670,23 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     ctx.fillText('地图数据 © 高德地图', W - PAD, 1894);
   }
 
+  // 出不了画面时，把播放器的**真实状态**印在画面上。
+  // 这一页已经两次「看不到任何内容」了，每次都是盲猜：这次把
+  // readyState / networkState / 已缓冲 / duration / 错误码直接写出来，
+  // 用户截一张图就等于给了一份诊断报告。
+  function diag() {
+    var NS = ['EMPTY', 'IDLE', 'LOADING', 'NO_SOURCE'];
+    var buf = '0';
+    try {
+      buf = v.buffered.length
+        ? v.buffered.end(v.buffered.length - 1).toFixed(1) : '0';
+    } catch (e) {}
+    return 'rs=' + v.readyState + ' ns=' + (NS[v.networkState] || v.networkState)
+      + ' buf=' + buf + 's dur=' + (v.duration || 0).toFixed(1)
+      + (v.error ? ' err=' + v.error.code : '')
+      + (CLIP && CLIP.tc ? ' tc=' + CLIP.tc : '');
+  }
+
   function paint(tv) {
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = '#0A1424'; ctx.fillRect(0, 0, W, H);
@@ -677,7 +699,9 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       ctx.fillStyle = '#0C1726'; ctx.fillRect(0, 0, W, H);
       ctx.textAlign = 'center'; ctx.font = '500 30px ' + FONT;
       ctx.fillStyle = '#5C6C7C';
-      ctx.fillText('视频加载中…', W / 2, H / 2);
+      ctx.fillText('视频加载中…', W / 2, H / 2 - 10);
+      ctx.font = '400 20px ' + FONT; ctx.fillStyle = '#3E4C5C';
+      ctx.fillText(diag(), W / 2, H / 2 + 34);
       ctx.textAlign = 'left';
     }
     shade();
@@ -817,14 +841,73 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   }
   if (CLIP && CLIP.src) {
     v.src = CLIP.src;
-    v.addEventListener('loadeddata', function () {
+    try { v.load(); } catch (e) {}
+    function gotFrame() {
+      if (ready) return;
       ready = true;
       if (!CDUR || CDUR < 0.2) CDUR = v.duration || 60;
       if (msg.className !== 'err') msg.textContent = '';
+      // 为了逼出第一帧让它静音播过一下：没在播就把画面停回来
+      if (!playing) v.pause();
       paint(lastT);
-    });
+    }
+    v.addEventListener('loadeddata', gotFrame);
+    // 有的内核 `loadeddata` 会漏，但 `canplay` 一定会到（readyState 到 4）
+    v.addEventListener('canplay', function () { if (v.readyState >= 2) gotFrame(); });
+    // **兜底通道：整段 fetch 成 blob 再播。**
+    // 已经是 h264 + faststart 了还是「元数据有、画面没有」，那就不是编码问题，
+    // 而是这个内核/中间代理不肯按 Range 取媒体数据（夸克这类浏览器的「省流」
+    // 会把媒体请求截走，日志里看不到失败、`buffered` 一直空）。blob 地址没有
+    // Range 语义，一次取完就全在内存里，绕开这整类问题；素材转完只有十几 MB。
+    var blobTried = false, objUrl = '';
+    function viaBlob() {
+      if (blobTried || ready) return;
+      blobTried = true;
+      if (!window.fetch || !CLIP || !CLIP.src) return;
+      say('直连取不到画面，改成整段下载…');
+      fetch(CLIP.src, { credentials: 'same-origin' }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        var total = +(r.headers.get('content-length') || 0), got = 0, chunks = [];
+        if (!r.body || !r.body.getReader) return r.blob();
+        var rd = r.body.getReader();
+        return (function pump() {
+          return rd.read().then(function (st) {
+            if (st.done) return new Blob(chunks, { type: 'video/mp4' });
+            chunks.push(st.value); got += st.value.length;
+            if (total) say('下载素材 ' + Math.round(got / total * 100) + '%');
+            return pump();
+          });
+        })();
+      }).then(function (b) {
+        if (ready) return;
+        objUrl = URL.createObjectURL(b);
+        v.src = objUrl;
+        try { v.load(); } catch (e) {}
+        var pr = v.play();
+        if (pr && pr.catch) pr.catch(function () {});
+      }).catch(function (e) {
+        say('素材下载失败：' + ((e && e.message) || e), true);
+      });
+    }
+    // **安卓上 `preload="auto"` 会被降级成 metadata**（蜂窝网络下 Chrome/夸克
+    // 只取 moov 不取画面），于是 `buffered` 一直是空、`loadeddata` 永不触发：
+    // 元数据（时长/宽高）都有，就是没有一帧。用户看到的就是这一页的黑屏 +
+    // 「视频加载中」。所以这里主动静音 `play()` 一下——muted 不需要手势，
+    // 播放一开始浏览器就必须取数据，出帧后 `gotFrame` 再把它停住。
+    var kicks = 0;
+    (function kick() {
+      if (ready) return;
+      if (kicks >= 2) { viaBlob(); return; }   // 直连 5 秒还不出帧 → 换通道
+      kicks++;
+      var pr = v.play();
+      if (pr && pr.catch) pr.catch(function () {});
+      setTimeout(kick, 2500);
+    })();
     v.addEventListener('error', function () {
-      say('视频读不出来（文件可能被清理或不在这个账号下）', true);
+      if (!ready && !blobTried) { viaBlob(); return; }   // 报错了先换 blob 再下结论
+      var e = v.error;
+      say('视频读不出来（' + (e ? 'code ' + e.code : '未知') + '）'
+          + '：文件可能被清理，或这个浏览器解不了这段编码', true);
     });
     // 大文件 + HEVC 是这一页最常见的两堵墙：moov 在末尾的视频要**下完**才出第一帧，
     // HEVC 还有浏览器解不了的问题。两者都表现为「一直转圈、像没导入」，
