@@ -1036,6 +1036,59 @@ function buildAdvice(home) {
   return card;
 }
 
+/* 训练解读：点一下就拿最近一次训练去问模型。
+   **2026-11-29 之前这个按钮是空的**：`buildReview` 里写了
+   `b.onclick = () => analyzeLast(b, res)`，但 `analyzeLast` 从来没定义过。
+   点击抛 ReferenceError，界面上就是「按了没反应」——而且错误在 onclick 里，
+   控制台不看根本发现不了。所以这里除了补实现，selftest 也加了「按钮引用的
+   函数必须存在」的断言。 */
+async function analyzeLast(btn, box) {
+  if (btn.disabled) return;
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '分析中…';
+  box.replaceChildren(el('div', 'sk', ''));
+  const j = await api('activity', {});
+  btn.disabled = false;
+  btn.textContent = label;
+  box.replaceChildren();
+  if (!j.ok) {
+    box.appendChild(errBox(j, () => analyzeLast(btn, box)));
+    return;
+  }
+  const c = j.ctx || {};
+  box.appendChild(el('span', 'dhead', esc(j.title || '训练解读')));
+  const bits = [c.date, c.name,
+                c.dist_km ? c.dist_km + ' km' : '',
+                c.duration_min ? c.duration_min + ' 分钟' : ''].filter(Boolean);
+  if (bits.length) box.appendChild(el('div', 'note', esc(bits.join(' · '))));
+  if (j.summary) box.appendChild(el('p', 'focus', esc(j.summary)));
+  const rows = [['good', '✓', 'ic yes'], ['improve', '×', 'ic no']];
+  rows.forEach(([key, mark, cls]) => {
+    const its = j[key] || [];
+    if (!its.length) return;
+    const ul = el('ul', 'list');
+    ul.style.marginTop = '9px';
+    its.forEach(t => {
+      const li = el('li');
+      li.appendChild(el('span', cls, mark));
+      li.appendChild(el('span', null, esc(t)));
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+  });
+  if (j.next) {
+    const w = el('div', 'c-warn');
+    w.appendChild(el('span', null, '→'));
+    w.appendChild(el('span', null, esc(j.next)));
+    box.appendChild(w);
+  }
+  if (j.model) {
+    box.appendChild(el('div', 'note',
+      esc((j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : ''))));
+  }
+}
+
 /* ③ 训练解读：按需，一行入口，不占一张卡的位置。 */
 function buildReview(home) {
   const card = el('div', 'card');

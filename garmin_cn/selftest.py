@@ -9930,6 +9930,29 @@ def run() -> int:
     assert "def _group_entry(" in (ROOT / "server/webapp.py").read_text(encoding="utf-8"), \
         "「我的」页没有训练小组入口（单组用户只能在标签栏盲点）"
 
+    # ---- 页面里的 onclick 必须指向真的存在的函数 ---------------------------
+    # 2026-11-29：教练页「分析最近一次训练」只写了 `onclick = () => analyzeLast(b, res)`，
+    # 而 `analyzeLast` **从来没定义过** —— 点击抛 ReferenceError，界面上就是
+    # 「按了没反应」。这类错不会白屏，只在点的那一下炸，最容易漏。
+    import re as _re24
+    _dead24 = []
+    for _f24 in (list((ROOT / "garmin_cn").glob("*.py"))
+                 + list((ROOT / "server").glob("*.py"))):
+        _s24 = _f24.read_text(encoding="utf-8", errors="ignore")
+        if "onclick" not in _s24:
+            continue
+        for _n24 in set(_re24.findall(
+                r"onclick\s*=\s*(?:function\s*)?\(?\s*\)?\s*=>?\s*"
+                r"([A-Za-z_$][\w$]*)\s*\(", _s24)):
+            if (f"function {_n24}(" not in _s24
+                    and f"const {_n24} =" not in _s24
+                    and f"let {_n24} =" not in _s24):
+                _dead24.append(f"{_f24.name}:{_n24}")
+    assert not _dead24, f"按钮指向了不存在的函数（点了没反应）：{_dead24}"
+    _ai24 = (ROOT / "garmin_cn/aiui.py").read_text(encoding="utf-8")
+    assert "async function analyzeLast(" in _ai24 and "api('activity'" in _ai24, \
+        "「分析最近一次训练」按钮的实现没了：点击会毫无反应"
+
     # ---- 组内通知：骑行不许说成「跑了」 -----------------------------------
     # 2026-11-28 用户报「把骑行数据按跑步通知了」：130 km 骑行写成「今天跑了」。
     _gp21 = (ROOT / "server/groups.py").read_text(encoding="utf-8")
