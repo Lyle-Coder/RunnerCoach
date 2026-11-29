@@ -83,18 +83,67 @@ ox = (BW - (maxx - minx) * s) / 2
 oy = (BH - (maxy - miny) * s) / 2
 proj = [((x - minx) * s + ox, (y - miny) * s + oy) for x, y in zip(rx, ry)]
 
+# 片段：真实场景里视频只覆盖整场的一小段（拍 4 分钟，活动 5:48）。
+# 三层信息必须都表达：整场轨迹（暗）、本段覆盖范围（绿带）、当前播放头（白点）。
+WIN = 600                             # 本段时长（10 分钟）
+
+
+def _hr_ratio(t0s: float, t1s: float) -> float:
+    """窗口内心率非空的比例。"""
+    idx = [i for i in range(n) if t0s <= T[i] <= t1s]
+    return (sum(1 for i in idx if HR[i]) / len(idx)) if idx else 0.0
+
+
+# 不要随手取「整场 40%」：这次活动 41 分钟左右心率带掉了一段，撞上去就是
+# 「心率 —、配速 —」，看着像数据坏了。自动挑心率最完整、且在跑的 10 分钟。
+_cands = [t for t in range(1200, max(1300, int(dur) - WIN - 60), 120)]
+_t0 = max(_cands, key=lambda s0: _hr_ratio(s0, s0 + WIN))
+SEG_A, SEG_B = _t0 / dur, (_t0 + WIN) / dur
+T_A, T_B = float(_t0), float(_t0 + WIN)
+
+
+def dist_at(tt):
+    i = next((k for k in range(n) if T[k] >= tt), n - 1)
+    j = max(0, i - 1)
+    sp = (T[i] - T[j]) or 1
+    f2 = max(0.0, min(1.0, (tt - T[j]) / sp))
+    return D[j] + (D[i] - D[j]) * f2
+
+
+seg_path = [[round(x, 1), round(y, 1)]
+            for (x, y), tt in zip(proj, T) if T_A <= tt <= T_B]
+
+# 三帧都要挑「在跑」的时刻：段内可能有补给/等红灯，随手取百分比会撞上
+# 心率 98、配速为空的那几秒（第一版就这样，看着像数据坏了）。
+# 把本段三等分，每段里挑一个跑动中的采样点；都没有就退回该段中点。
+def _pick_in(lo: float, hi: float) -> float:
+    best = None
+    for k in range(1, 41):
+        fseg = lo + (hi - lo) * k / 40
+        _dm, _hr, _pace, _cad = sample(T_A + (T_B - T_A) * fseg)
+        if _pace and 230 <= _pace <= 430 and (_hr or 0) > 105 and (_cad or 0) > 150:
+            best = fseg
+            if abs(fseg - (lo + hi) / 2) < (hi - lo) * 0.16:
+                break
+    return round(best if best is not None else (lo + hi) / 2, 3)
+
+
+picks = [_pick_in(0.04, 0.34), _pick_in(0.34, 0.66), _pick_in(0.66, 0.96)]
+
 frames = []
-for frac in (0.12, 0.47, 0.86):
-    t_rel = dur * frac
+for fseg in picks:
+    t_rel = T_A + (T_B - T_A) * fseg
     dm, hr, pace, cad = sample(t_rel)
-    # 已跑路径（按距离阈值截断）
-    cut = [p for p, dd in zip(proj, D) if dd <= dm] or proj[:1]
+    played = [[round(x, 1), round(y, 1)]
+              for (x, y), tt in zip(proj, T) if T_A <= tt <= t_rel] or seg_path[:1]
     frames.append({
-        "frac": frac, "t": round(t_rel), "dist_m": round(dm),
+        "frac": t_rel / dur,              # 整场进度（进度条右侧显示这个）
+        "frac_seg": fseg,                 # 本段内进度
+        "t": round(t_rel), "dist_m": round(dm),
         "hr": round(hr) if hr else None,
         "pace": round(pace) if pace else None,
         "cad": round(cad) if cad else None,
-        "path": [[round(x, 1), round(y, 1)] for x, y in cut],
+        "path": played,
     })
 
 full = [[round(x, 1), round(y, 1)] for x, y in proj]
@@ -107,11 +156,15 @@ out = {
                 "wind": w.get("wind_speed"), "hum": w.get("humidity"),
                 "station": w.get("station")},
     "full": full, "frames": frames,
+    "seg": {"a": round(SEG_A, 4), "b": round(SEG_B, 4),
+            "t_a": round(T_A), "t_b": round(T_B),
+            "dist_a": round(dist_at(T_A)), "dist_b": round(dist_at(T_B)),
+            "path": seg_path},
     "hr_avg": d["summary"].get("hr_run_avg"), "cad_avg": d["summary"].get("cad_avg"),
 }
 # 背景图
 img = Path(r"e:/Run/generated-images/Vertical_first_person_view_fro_2026-11-29T09-57-10.png")
 out["bg"] = "data:image/png;base64," + base64.b64encode(img.read_bytes()).decode()
-Path(__file__).resolve().parent / "data.json".write_text(json.dumps(out), encoding="utf-8")
+(Path(__file__).resolve().parent / "data.json").write_text(json.dumps(out), encoding="utf-8")
 print("frames:", [(f["frac"], f["dist_m"], f["hr"], f["pace"], f["cad"]) for f in frames])
 print("full pts:", len(full), "bg KB:", len(out["bg"]) // 1024)
