@@ -9994,6 +9994,33 @@ def run() -> int:
     assert "async function analyzeLast(" in _ai24 and "api('activity'" in _ai24, \
         "「分析最近一次训练」按钮的实现没了：点击会毫无反应"
 
+    # ---- 视频数据面板 /app/overlay ----------------------------------------
+    # 这一页踩过的坑都在下面：都是「界面全空 / 播放头消失 / 差 8 小时」这种
+    # 静默错，不写守卫下次还会重犯。
+    _ov25 = (ROOT / "garmin_cn/overlay.py").read_text(encoding="utf-8")
+    assert "var PAD = 62, CARD_W = 560" in _ov25, \
+        "面板 JS 缺版式常量 PAD/CARD_W：第一次 fillText 就 ReferenceError，视频出来了 HUD 全没有"
+    assert 'track = [[la, lo] for la, lo in zip(rt["lat"], rt["lon"])]' in _ov25, \
+        "面板用了 detail.track（抽稀过）：和 1Hz 序列不等长，播放头越界后凭空消失"
+    assert 'base = _f(rt.get("t0"), 0.0) / 1000.0' in _ov25, \
+        "面板起点必须用 route.t0（UTC 毫秒）"
+    assert "strptime(start_ts" not in _ov25, \
+        "面板又把 start_ts 当 UTC 解析了：它是本地时间，会差 8 小时跑到活动外"
+    assert "Math.max(W / vw, H / vh)" in _ov25, \
+        "视频没按 cover 裁切铺满（横屏视频塞竖屏会变形或留黑边）"
+    assert "mp4-muxer.mjs" in _ov25 and "VideoEncoder" in _ov25, \
+        "面板导出没走浏览器 WebCodecs：服务器不该编码视频"
+    assert 'id="off"' in _ov25 and "OFFSET" in _ov25, \
+        "面板缺校准滑块：手机与手表时钟差几十秒，整条 HUD 全错位且看不出来"
+    assert "SEGD" in _ov25 and "CARD_H + 10" in _ov25, \
+        "进度条丢了「本段覆盖」或整场线性尺：10 分钟片段只占 4%，光看轨迹就是一个点"
+    _wa25 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert '"/app/overlay"' in _wa25 and "def _overlay_page(" in _wa25, \
+        "网页版没有 /app/overlay 路由"
+    _wr25 = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
+    assert 'kind == "overlay"' in _wr25, \
+        "web_render 没有 overlay 分支：页面渲染不出来"
+
     # ---- 组内通知：骑行不许说成「跑了」 -----------------------------------
     # 2026-11-28 用户报「把骑行数据按跑步通知了」：130 km 骑行写成「今天跑了」。
     _gp21 = (ROOT / "server/groups.py").read_text(encoding="utf-8")

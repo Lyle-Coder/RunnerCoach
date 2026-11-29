@@ -2207,11 +2207,13 @@ html,body{margin:0;background:#0F1319}
   text-decoration:none;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 #back{left:12px}
 #replay{left:12px;bottom:62px}
+#panel{left:12px;bottom:112px;background:rgba(52,211,153,.16);
+  border-color:rgba(52,211,153,.45);color:#8EE7C4}
 #save{right:12px;background:rgba(78,161,255,.9);border-color:rgba(78,161,255,.9);
   color:#06121f;font-weight:600;cursor:pointer}
 #share{right:12px;bottom:62px;background:rgba(10,16,26,.86);cursor:pointer}
 #save[disabled],#share[disabled]{opacity:.6}
-#link{position:fixed;left:12px;right:12px;bottom:112px;z-index:9;display:none;
+#link{position:fixed;left:12px;right:12px;bottom:162px;z-index:9;display:none;
   padding:10px 12px;border-radius:12px;background:rgba(10,16,26,.94);
   border:1px solid rgba(96,165,250,.34);color:#E9F0F8;
   font:12px/1.5 -apple-system,system-ui,sans-serif;word-break:break-all}
@@ -2223,6 +2225,7 @@ html,body{margin:0;background:#0F1319}
 <div id="box"></div>
 <a id="back" href="__BACK__">‹ 返回</a>
 <a id="replay" href="/app/replay?aid=__AID__">回放视频</a>
+<a id="panel" href="/app/overlay?aid=__AID__">数据面板</a>
 <div id="link"></div>
 <button id="share" type="button">分享链接</button>
 <button id="save" type="button">存成图片</button>
@@ -2505,6 +2508,24 @@ html,body{margin:0;background:#0F1319}
   });
 })();
 </script></body></html>"""
+
+
+def _overlay_page(handler, me, qs: dict) -> None:
+    """视频数据面板（网页版）。和 `/app/replay` 一样是独立产物页。
+
+    编码同样在浏览器里做（WebCodecs），服务器只算一份 JSON 内联进去。
+    """
+    uid = int(me["user_id"])
+    aid = (qs.get("aid") or [""])[0].strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", aid or ""):
+        return _send_html(handler, _error_page("活动编号不对", 400), 400)
+    clip = (qs.get("clip") or [""])[0].strip()
+    html = _render(uid, "overlay", {
+        "aid": [aid],
+        "clip": [clip],
+        "back": ["/app/act?aid=" + urllib.parse.quote(aid)],
+    })
+    _send_html(handler, html)
 
 
 def _replay_page(handler, me, qs: dict) -> None:
@@ -4977,6 +4998,8 @@ def handle_get(handler) -> None:
         return _act_page(handler, me, qs)
     if path == "/app/replay":
         return _replay_page(handler, me, qs)
+    if path == "/app/overlay":
+        return _overlay_page(handler, me, qs)
     if path == "/app/clips":
         # 回放素材库：网页版唯一能加照片/视频的地方（App 走原生相册选择器）。
         return _clips_page(handler, me, qs)

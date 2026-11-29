@@ -824,6 +824,83 @@ def main() -> int:
         st, _, txt, _ = req("GET", "/app/act?aid=deadbeef", cookie=ck_a)
         check("活动图缺数据时给说明", st == 200 and "活动" in txt, f"{st}")
 
+        print("\n3e. 视频数据面板 /app/overlay")
+        # 造一次带轨迹的活动 + 一段素材，验证整页能渲染、数据内联正确。
+        # 重点是两处：轨迹必须和 1Hz 序列**等长**（否则播放头越界消失）、
+        # 视频区间要落在活动之内（起点用 route.t0，不是本地时间字符串）。
+        import json as _js2
+        import sqlite3 as _sq2
+
+        _stm, _rme, _, _ = req("GET", "/api/v1/me", cookie=ck_a)
+        # `/api/v1/me` 的结构是 {"ok":1,"user":{"id":N,…}}，不是顶层 user_id
+        _ovuid = int(((_rme or {}).get("user") or {}).get("id") or 0)
+        check("拿到面板用户", _ovuid > 0, f"{_stm} {str(_rme)[:120]}")
+        _odb = webapp._home(_ovuid) / "data"
+        _odb.mkdir(parents=True, exist_ok=True)
+        _aux = str((_odb / "_probe_clip.mp4"))
+        Path(_aux).write_bytes(b"\x00" * 64)
+        _base = 1795823973
+        _pt = {"t0": _base * 1000, "n": 6,
+               "t": [0, 60, 120, 180, 240, 300],
+               "lat": [34.01 + i * 0.001 for i in range(6)],
+               "lon": [109.16 + i * 0.001 for i in range(6)],
+               "d": [0, 300.0, 610.0, 900.0, 1220.0, 1500.0],
+               "hr": [120, 130, 140, 150, 145, 138],
+               "v": [5.0, 5.1, 5.2, 5.0, 5.1, 5.0],
+               "seg": [0, 0, 0, 0, 0, 0], "drift": 0.0}
+        _payload = {"route": _pt, "track": [], "weather":
+                    {"temp_c": -1.0, "text": "Clear", "humidity": 90,
+                     "wind_speed": 3, "feels_c": -4.0},
+                    "series": {"points": [
+                        {"t": _base + i * 60, "cad": 180 + i} for i in range(6)]},
+                    "summary": {}}
+        # 用 Store 建表/写行：库可能已经被前面的用例建过，手写 INSERT 的列数
+        # 对不上（`activities` 有十几个列），会直接抛「values 数量不对」。
+        sys.path.insert(0, str(webapp.APP_DIR.parent))
+        from garmin_cn.store import Store as _Store2
+
+        _st2 = _Store2(str(_odb / "garmin.db"))
+        _st2.upsert_activity({
+            "activity_id": "ovtest1", "date": "2026-11-28",
+            "start_ts": "2026-11-28 07:59:33", "type": "running",
+            "name": "测试跑步", "duration_s": 300.0, "distance_m": 1500.0,
+            "avg_hr": 138.0, "max_hr": None, "calories": None, "load": None,
+            "aerobic_te": None, "anaerobic_te": None, "pace_s_km": 200.0,
+            "ascent": 0.0, "source": "garmin", "raw": "{}",
+        })
+        _st2.conn.execute(
+            "INSERT OR REPLACE INTO activity_detail(activity_id,payload) VALUES(?,?)",
+            ("ovtest1", _js2.dumps(_payload)))
+        _st2.conn.commit()
+        _st2.conn.close()
+        _clips_path = _odb / "clips.json"
+        _old_clips = _clips_path.read_text(encoding="utf-8") \
+            if _clips_path.is_file() else None
+        _clips_path.write_text(_js2.dumps({"items": [
+            {"id": "ovclip1", "path": _aux, "name": "_probe_clip.mp4",
+             "kind": "video", "dur": 45.0, "t_utc": _base + 120}]}),
+            encoding="utf-8")
+
+        st, _, otxt, _ = req("GET", "/app/overlay?aid=ovtest1", cookie=ck_a)
+        check("面板页 200", st == 200, f"{st} {otxt[:150]}")
+        check("数据内联进页面", '"t":[0,60,120,180,240,300]' in otxt, otxt[:200])
+        check("轨迹与序列等长", otxt.count("[[") >= 1 and '"track":[[0' in otxt,
+              otxt[otxt.find('"track"') - 20:otxt.find('"track"') + 200])
+        check("视频区间落在活动内", '"segA":120.0' in otxt,
+              otxt[otxt.find('"segA"'):otxt.find('"segA"') + 30])
+        check("视频地址走同源", "/app/data/media/_probe_clip.mp4" in otxt, "")
+        check("版式常量在 JS 里", "var PAD = 62, CARD_W = 560" in otxt,
+              "JS 缺 PAD/CARD_W：HUD 会在第一次 fillText 处抛错、整块不画")
+        check("有校准滑块", 'id="off"' in otxt and "±" not in otxt, "")
+        check("没有轨迹的活动给说明",
+              req("GET", "/app/overlay?aid=nope123", cookie=ck_a)[0] == 200, "")
+        # 收尾：素材库和临时文件都还原，后面的用例还要用自己那份 clips.json
+        if _old_clips is None:
+            _clips_path.unlink(missing_ok=True)
+        else:
+            _clips_path.write_text(_old_clips, encoding="utf-8")
+        Path(_aux).unlink(missing_ok=True)
+
         print("\n3.5 新版接口（SPA 用的只读 JSON）")
 
         st, js, txt, _ = req("GET", "/api/v1/today")
