@@ -4745,19 +4745,26 @@ def clips_upload(tmp: str, name: str = "", taken_ms: float = 0) -> dict:
     info = _probe_material(dst, name_hint=real_name)
     codec = str(info.get("codec") or "").lower()
     warn = ""
-    if kind == "video" and codec and codec != "avc1":
-        # 服务器没装 ffmpeg 时 `clip.ensure_playable` 只会原样返回：
-        # Safari 能解 HEVC，Chrome 不能（表现是黑卡片）。先说清楚，
-        # 别让人对着一段「加了但看不见」的视频找 bug。
-        warn = (f"这段视频是 {codec} 编码，Chrome 里放不出来；"
-                "iPhone 上用 Safari 打开，或先在相册里导出成 H.264")
+    tc = ""
+    if kind == "video":
+        # 手机拍的多半是 4K HEVC + moov 在末尾：浏览器要下完整个文件才出第一帧，
+        # 部分安卓内核还解不了。转成 1080p H.264 + faststart 之后秒开、全网可播。
+        from . import transcode as TC
+
+        if TC.available() and TC.needs(dst):
+            if TC.submit(dst):
+                tc = "doing"
+                warn = "正在转成 1080p H.264（4K 大视频要 1–3 分钟），转完刷新就能看"
+        elif codec and codec != "avc1":
+            warn = (f"这段视频是 {codec} 编码，Chrome 里放不出来；"
+                    "iPhone 上用 Safari 打开，或先在相册里导出成 H.264")
     item = {}
     for it in out.get("items") or []:
         if str(it.get("id") or "") == str(out.get("id") or ""):
             item = it
             break
     return {"ok": True, "id": out.get("id"), "name": real_name, "kind": kind,
-            "bytes": size, "codec": codec, "warn": warn,
+            "bytes": size, "codec": codec, "warn": warn, "tc": tc,
             "t_utc": out.get("t_utc"), "t_source": out.get("t_source") or "",
             "dur": item.get("dur") or 0, "w": item.get("w") or 0,
             "h": item.get("h") or 0, "items": out.get("items") or []}

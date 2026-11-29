@@ -54,6 +54,16 @@ def _f(v, d=0.0) -> float:
         return d
 
 
+def _utc_sec(v) -> float:
+    """素材的 `t_utc` 是**毫秒**（`clips.json` 里 13 位），这里统一成秒。
+
+    2026-11-29 踩的：直接当秒减 `route.t0/1000`，差 1000 倍，永远落到
+    「不在本次活动内」，于是默默退回居中估算 —— 表现就是「轴没按拍摄时间插」。
+    """
+    x = _f(v)
+    return x / 1000.0 if x > 1e11 else x
+
+
 def _secs(hhmmss: str) -> int:
     try:
         h, m, s = (int(x) for x in hhmmss.split(":"))
@@ -135,6 +145,15 @@ def _cad_1hz(rt: dict, points: list, n: int) -> list:
     return out
 
 
+def _mtime(path) -> int:
+    try:
+        from pathlib import Path as _P
+
+        return int(_P(str(path)).stat().st_mtime)
+    except OSError:
+        return 0
+
+
 def _pick_clip(clips: list[dict], want: str = "") -> dict | None:
     """选一段视频。给了 id 就用它，否则挑「有拍摄时间、文件还在」的第一段。"""
     vids = [c for c in clips
@@ -201,14 +220,20 @@ def build(aid: str, clip_id: str = "", web: bool = True,
 
     # 视频在整场里的区间（秒）。没有拍摄时间就摆在正中，页面会标「位置为估算」。
     approx = False
+    seg_why = ""
+    seg_gap = 0.0
     # 起点必须用 `route.t0`（UTC 毫秒）。`start_ts` 存的是**本地时间**字符串，
     # 按 UTC 解析会差出 8 小时 —— 视频区间直接跑到活动外面去（2026-11-29 踩的）。
     base = _f(rt.get("t0"), 0.0) / 1000.0
     if clip and clip.get("t_utc") and base > 0:
-        t_a = _f(clip["t_utc"]) - base
+        t_a = _utc_sec(clip["t_utc"]) - base
         if t_a < -30 or t_a > dur + 30:
+            # 不在本次活动时段内：如实说差多少，别默默居中让人以为对上了
+            seg_gap = t_a - min(max(t_a, 0.0), dur)
+            seg_why = "before" if t_a < 0 else "after"
             t_a, approx = dur / 2 - 120, True
     else:
+        seg_why = "no_time"
         t_a, approx = dur / 2 - 120, True
     c_dur = _f(clip_dur) or _f((clip or {}).get("dur")) or 60.0
 
@@ -223,6 +248,7 @@ def build(aid: str, clip_id: str = "", web: bool = True,
         "t": rt["t"], "d": rt["d"], "hr": rt["hr"], "v": rt["v"], "cad": cad,
         "track": project(track, CARD_W, CARD_H),
         "segA": round(t_a, 1), "segDur": round(c_dur, 2), "approx": approx,
+        "segWhy": seg_why, "segGap": round(seg_gap, 0),
         "weather": {
             "temp": wx.get("temp_c"), "feels": wx.get("feels_c"),
             "text": _WX.get(str(wx.get("text") or ""), str(wx.get("text") or "")),
@@ -233,6 +259,10 @@ def build(aid: str, clip_id: str = "", web: bool = True,
             "src": str(clip.get("src_web") or ""),
             "t_utc": clip.get("t_utc"), "dur": _f(clip.get("dur")),
             "w": int(_f(clip.get("w"))), "h": int(_f(clip.get("h"))),
+            # 转码状态 + 文件 mtime：转完是**原地替换**，同 URL 会被浏览器
+            # 缓存一小时（`private, max-age=3600`），不带版本号就还是旧的 74MB 那份。
+            "tc": str(clip.get("tc") or ""),
+            "ver": _mtime(clip.get("path")),
         } if clip else None),
         "clips": [{"id": c.get("id"), "name": c.get("name"),
                    "dur": round(_f(c.get("dur")), 1),
@@ -312,7 +342,8 @@ def render(aid: str, clip_id: str = "", back: str = "/app", web: bool = True) ->
         # 素材是 App 里登记的本机路径，网页版换成同源地址（`/app/data/` 由
         # `webapp._app_data` 提供，带登录校验）。
         name = str(clip.get("name") or "")
-        clip["src"] = "/app/data/media/" + name
+        ver = int(clip.get("ver") or 0)
+        clip["src"] = "/app/data/media/" + name + (f"?v={ver}" if ver else "")
     js = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     rows = "".join(
         f'<option value="{c["id"]}"{" selected" if clip and c["id"] == clip.get("id") else ""}>'
@@ -424,6 +455,12 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     sec = Math.max(0, Math.round(sec));
     var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
     return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' + m : m) + ':' + (s < 10 ? '0' + s : s);
+  }
+  function gapTxt(sec) {
+    sec = Math.abs(sec || 0);
+    if (sec >= 86400) return Math.round(sec / 86400) + ' 天';
+    if (sec >= 3600) return Math.round(sec / 3600) + ' 小时';
+    return Math.round(sec / 60) + ' 分钟';
   }
   function mmss(sec) {
     sec = Math.max(0, Math.round(sec));
@@ -614,9 +651,15 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     // 卡片下方一行：本段区间
     ctx.textAlign = 'left'; ctx.font = '400 19px ' + FONT; ctx.fillStyle = '#64727F';
     var da = sample(a0).dist / 1000, db = sample(a0 + CDUR).dist / 1000;
+    var tip = '';
+    if (D.segWhy === 'before' || D.segWhy === 'after') {
+      tip = ' · 不在本次活动的时段内（相差 ' + gapTxt(D.segGap) + '），位置为估算';
+    } else if (D.segWhy === 'no_time') {
+      tip = ' · 文件里没有拍摄时间，位置为估算';
+    }
     ctx.fillText('本段视频 ' + da.toFixed(2) + '–' + db.toFixed(2) + ' km · ' + mmss(CDUR) +
-      '（全程 ' + Math.round(p0 * 100) + '%–' + Math.round(p1 * 100) + '%）' +
-      (D.approx ? ' · 位置为估算' : ''), PAD, 1894);
+      '（全程 ' + Math.round(p0 * 100) + '%–' + Math.round(p1 * 100) + '%）' + tip,
+      PAD, 1894);
     ctx.textAlign = 'right'; ctx.fillStyle = '#4E5A68'; ctx.font = '400 18px ' + FONT;
     ctx.fillText('地图数据 © 高德地图', W - PAD, 1894);
   }
@@ -765,16 +808,38 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   // ---- 启动 -----------------------------------------------------------
   if (!CLIP || !CLIP.src) {
     say('这次活动还没有视频素材：先去「素材」加一段', true);
-  } else {
+  } else if (CLIP.tc === 'doing') {
+    say('这段视频正在转成 1080p（4K 大视频约 1–3 分钟），转完刷新这一页就能看');
+  }
+  if (CLIP && CLIP.src) {
     v.src = CLIP.src;
     v.addEventListener('loadeddata', function () {
       ready = true;
       if (!CDUR || CDUR < 0.2) CDUR = v.duration || 60;
+      if (msg.className !== 'err') msg.textContent = '';
       paint(lastT);
     });
     v.addEventListener('error', function () {
       say('视频读不出来（文件可能被清理或不在这个账号下）', true);
     });
+    // 大文件 + HEVC 是这一页最常见的两堵墙：moov 在末尾的视频要**下完**才出第一帧，
+    // HEVC 还有浏览器解不了的问题。两者都表现为「一直转圈、像没导入」，
+    // 所以要给进度和一句能照做的话，而不是干等。
+    v.addEventListener('progress', function () {
+      if (ready) return;
+      try {
+        var b = v.buffered;
+        if (b.length && v.duration) {
+          var pc = Math.round(b.end(b.length - 1) / v.duration * 100);
+          say('视频加载中 ' + Math.min(99, pc) + '%（这个文件要先下完才能播）');
+        }
+      } catch (e) {}
+    });
+    setTimeout(function () {
+      if (ready) return;
+      say('还没解出画面：可能是 HEVC(H.265) 或文件过大。'
+          + '先在相册里导成 H.264 再上传，或者换用 Safari 打开', true);
+    }, 20000);
   }
   var pk = document.getElementById('pick');
   if (pk) pk.addEventListener('change', function () {

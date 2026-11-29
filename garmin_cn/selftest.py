@@ -10021,6 +10021,27 @@ def run() -> int:
     assert 'kind == "overlay"' in _wr25, \
         "web_render 没有 overlay 分支：页面渲染不出来"
 
+    # ---- 视频面板：时间轴与转码 -------------------------------------------
+    # 2026-11-29 用户报「导入视频没在面板里看到 / 轴没按拍摄时间插」。两个独立原因：
+    #   a) `clips.json` 的 `t_utc` 是**毫秒**，当秒用差 1000 倍 → 永远判成
+    #      「不在本次活动内」，默默退回居中；
+    #   b) 手机拍的是 4K HEVC + moov 在末尾 → 浏览器要下完才出帧，部分内核还解不了。
+    _ov26 = (ROOT / "garmin_cn/overlay.py").read_text(encoding="utf-8")
+    assert "def _utc_sec(" in _ov26 and "x / 1000.0 if x > 1e11" in _ov26, \
+        "素材 t_utc（毫秒）又被当秒用了：视频区间会永远落在活动外面"
+    assert "segWhy" in _ov26 and "不在本次活动的时段内" in _ov26, \
+        "位置是估算时必须说明原因，不能默默居中让人以为对上了"
+    assert '?v={ver}' in _ov26 or "?v=" in _ov26, \
+        "视频地址没带 ?v=：转码后同 URL 会命中浏览器缓存，看到的还是旧的 74MB 那份"
+    _tc26 = (ROOT / "garmin_cn/transcode.py").read_text(encoding="utf-8")
+    assert "os.replace(tmp, path)" in _tc26 and "threading.Semaphore(1)" in _tc26, \
+        "转码要后台 + 同时只跑一个 + 成功后原子替换（失败时原文件不能被碰）"
+    assert "movflags" in _tc26 and "+faststart" in _tc26, \
+        "转码没加 faststart：moov 还在尾部，浏览器照样要下完整个文件"
+    _aa26 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "TC.submit(dst)" in _aa26, \
+        "上传后没排转码：HEVC/4K 传上来还是看不了"
+
     # ---- 组内通知：骑行不许说成「跑了」 -----------------------------------
     # 2026-11-28 用户报「把骑行数据按跑步通知了」：130 km 骑行写成「今天跑了」。
     _gp21 = (ROOT / "server/groups.py").read_text(encoding="utf-8")
