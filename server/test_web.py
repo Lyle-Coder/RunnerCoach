@@ -877,7 +877,9 @@ def main() -> int:
         _old_clips = _clips_path.read_text(encoding="utf-8") \
             if _clips_path.is_file() else None
         _clips_path.write_text(_js2.dumps({"items": [
-            {"id": "ovclip1", "path": _aux, "name": "_probe_clip.mp4",
+            #  故意和盘上的文件名不一样：网页上传落盘会加摘要后缀
+            # （20973.mp4 → 20973-2eb38c5c80.mp4），拿 name 拼地址就是 404。
+            {"id": "ovclip1", "path": _aux, "name": "原始名.mp4",
              "kind": "video", "dur": 45.0, "t_utc": _base + 120}]}),
             encoding="utf-8")
 
@@ -889,6 +891,9 @@ def main() -> int:
         check("视频区间落在活动内", '"segA":120.0' in otxt,
               otxt[otxt.find('"segA"'):otxt.find('"segA"') + 30])
         check("视频地址走同源", "/app/data/media/_probe_clip.mp4" in otxt, "")
+        check("视频地址用盘上的文件名而不是 name",
+              "/app/data/media/" + Path(_aux).name in otxt
+              and "/app/data/media/原始名" not in otxt, "拼错就是稳定 404")
         check("版式常量在 JS 里", "var PAD = 62, CARD_W = 560" in otxt,
               "JS 缺 PAD/CARD_W：HUD 会在第一次 fillText 处抛错、整块不画")
         check("有校准滑块", 'id="off"' in otxt and "±" not in otxt, "")

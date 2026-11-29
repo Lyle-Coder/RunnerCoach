@@ -256,6 +256,9 @@ def build(aid: str, clip_id: str = "", web: bool = True,
         } if wx else None,
         "clip": ({
             "id": clip.get("id"), "name": clip.get("name"),
+            # 盘上的真实文件名：网页上传会加摘要后缀，`name` 只是原始名
+            "file": str(clip.get("path") or "").replace("\\", "/").rsplit("/", 1)[-1]
+                    or str(clip.get("name") or ""),
             "src": str(clip.get("src_web") or ""),
             "t_utc": clip.get("t_utc"), "dur": _f(clip.get("dur")),
             "w": int(_f(clip.get("w"))), "h": int(_f(clip.get("h"))),
@@ -319,8 +322,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;
   height:18px;border-radius:50%;background:#fff;margin-top:-7px;
   box-shadow:0 0 10px rgba(52,211,153,.8)}
 input[type=range]#off::-webkit-slider-thumb{background:#34D399}
-#hint{font-size:11px;color:#77889A;line-height:1.35;white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis}
+/* 提示行允许折行：报错信息（「素材下载失败：HTTP 404」这类）被省略号截掉，
+   用户截给我的图里就只剩「素材下载失败…」，等于还是猜。 */
+#hint{font-size:11px;color:#77889A;line-height:1.5;white-space:normal;
+  word-break:break-all}
 #msg{font-size:12px;color:#8EE7C4}
 #msg.err{color:#FF8B7A}
 #pick{background:rgba(255,255,255,.07);color:#EAF1F8;border-radius:10px;
@@ -342,9 +347,15 @@ def render(aid: str, clip_id: str = "", back: str = "/app", web: bool = True) ->
     if clip and web:
         # 素材是 App 里登记的本机路径，网页版换成同源地址（`/app/data/` 由
         # `webapp._app_data` 提供，带登录校验）。
-        name = str(clip.get("name") or "")
+        #
+        # **必须用盘上的文件名，不是 `name`。** 网页上传的素材在落盘时会加
+        # 摘要后缀（`20973.mp4` → `20973-2eb38c5c80.mp4`），`name` 保留的是
+        # 原始文件名；拿 `name` 拼地址就是稳定 404 —— 2026-11-29 用户三次报
+        # 「看不到任何内容」，服务端日志里全是 `404 /app/data/media/20973.mp4`。
+        fn = str(clip.get("file") or "") or str(clip.get("name") or "")
         ver = int(clip.get("ver") or 0)
-        clip["src"] = "/app/data/media/" + name + (f"?v={ver}" if ver else "")
+        clip["src"] = ("/app/data/media/" + fn
+                       + ("?v=" + str(ver) if ver else ""))
     js = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     rows = "".join(
         f'<option value="{c["id"]}"{" selected" if clip and c["id"] == clip.get("id") else ""}>'
