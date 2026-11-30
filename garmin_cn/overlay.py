@@ -163,71 +163,22 @@ def _pick_clip(clips: list[dict], want: str = "") -> dict | None:
 
 
 def _wx_ok(wx) -> bool:
-    """天气「有没有用」只看温度：空 DTO 会返回一整个全 None 的 dict。"""
-    return isinstance(wx, dict) and wx.get("temp_c") is not None
+    """天气「有没有用」只看温度（口径在 `weather.ok`，这里留个别名少改调用点）。"""
+    from .weather import ok as _ok
 
-
-def _wx_fetch(aid: str) -> dict | None:
-    """取一次这条活动的天气。票死了就续签重试一次（和同步同一套口径）。
-
-    **必须先 `_renew_client()` 兜一次**：手机上的 `JWT_WEB` 只有几小时有效，
-    票过期但 SSO 会话还在时，`_client()` 照样返回一个能发请求的 client，
-    只是每个请求都 401 —— 同步早就补了「续签再重试」，这里没补就会静默返回
-    None，表现正是「天气一直补不上」。
-    """
-    from . import appapi
-    from .activity import build_weather
-
-    for getter in (appapi._client, appapi._renew_client):
-        try:
-            client = getter()
-        except Exception:      # noqa: BLE001 - 没登录/没网：换下一条路
-            continue
-        if client is None:
-            continue
-        try:
-            return build_weather(client.get(
-                f"/activity-service/activity/{aid}/weather", timeout=6, retries=1))
-        except Exception:      # noqa: BLE001 - 401/超时都算这条没成
-            continue
-    return None
+    return _ok(wx)
 
 
 def _backfill_weather(store, aid: str, detail: dict) -> None:
-    """缓存里没有天气就**现补一次**并写回。
+    """缓存里没有天气就现补一次并写回（实现在 `weather.ensure`）。
 
-    两个来源会留空：
-    1. `activity.fetch_api()`（官方 API key 通道）根本不取天气——那个档位的
-       天气端点是 404，payload 里直接写的是 `"weather": None`；
-    2. SSO 通道取的那一次票过期/断网，`try/except` 把 None 吞了，于是**永久**
-       缓存成空。
-    天气只是**一次**很便宜的 GET，可缺了它 HUD 右上角整块消失——用户看到的是
-    「数据丢了」，根本不知道是被吞过一次。所以缺了就在出图前补：成功写回，
-    失败就算了（下次再试，不额外记状态）。
-
-    超时给得很短：这是「顺手刷一下」，不能让人对着校准框等 30 秒。
+    两种情况下缓存是空的：`activity.fetch_api()`（官方 API key 通道）根本不取
+    天气；SSO 通道取的那一次票过期/断网，`try/except` 把 None 吞了、永久缓存。
+    天气缺了 HUD 右上角就整块消失，所以出图前补一次：成功写回，失败下次再试。
     """
-    if _wx_ok(detail.get("weather")):
-        return
-    fresh = _wx_fetch(aid)
-    if not _wx_ok(fresh):
-        # 留一句证词：手机上没日志可看，用户能发的只有「诊断日志」那几行
-        try:
-            from . import diag
-            diag.log("hud/wx", f"{aid} 天气补不上（接口空或没登录）")
-        except Exception:      # noqa: BLE001
-            pass
-        return
-    detail["weather"] = fresh
-    try:
-        payload = store.get_detail(aid) or dict(detail)
-        payload["weather"] = fresh
-        store.save_detail(aid, payload)
-        from . import diag
-        diag.log("hud/wx", f"{aid} 补到天气 {fresh.get('temp_c')}℃ / "
-                           f"湿度 {fresh.get('humidity')}%")
-    except Exception:      # noqa: BLE001 - 写不进库也不该让这一页挂掉
-        pass
+    from . import weather as WX
+
+    WX.ensure(aid, detail, save=lambda: store.save_detail(aid, dict(detail)))
 
 
 def load(aid: str, repair: bool = True) -> tuple[dict, dict] | None:

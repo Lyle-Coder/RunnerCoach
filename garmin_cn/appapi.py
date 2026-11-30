@@ -3942,6 +3942,15 @@ def act_card_html(activity_id: str, title: str | None = None,
         if not detail:
             return {"ok": False, "error": "没拿到活动明细"}
 
+        # 天气不在明细里（另一个端点，而且只有登录态通道有；官方 API key 档位
+        # 是 404）。所以「用 key 抓的明细」天生没有天气 —— 用户看到的就是
+        # 「这张活动图以前有天气，现在没了」。渲染前补一次，补到就落库。
+        try:
+            from . import weather as WX
+            WX.ensure(aid, detail, save=lambda: store.save_detail(aid, dict(detail)))
+        except Exception:      # noqa: BLE001 - 补不到就少一行环境信息
+            pass
+
         from . import privacy as PV
         from .actcard import H, TRK_CH, TRK_CW, W, build_html
 

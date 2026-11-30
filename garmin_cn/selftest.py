@@ -10037,8 +10037,15 @@ def run() -> int:
     assert '"hrmax": _hrmax()' in _ov25, "build() 没带最大心率，HUD 判不了区间"
     # 天气：`fetch_api`（官方 key 通道）压根不取天气，SSO 那次票过期也会把
     # weather=None 永久写进缓存 —— 表现就是「HUD 右上角整块没了」。
-    assert "_backfill_weather(" in _ov25 and "timeout=6, retries=1" in _ov25, \
+    _wx25 = (ROOT / "garmin_cn/weather.py").read_text(encoding="utf-8")
+    assert "_backfill_weather(" in _ov25 and "WX.ensure(" in _ov25, \
         "天气缺了不再补：空天气会被永久缓存，出片右上角直接没有天气"
+    # 天气只有一个入口：活动图（actcard）和面板 HUD 共用它。散着写 try/except
+    # 就是「用 key 抓的明细永远没天气、活动图少一行、HUD 空一块」的老路。
+    assert "def ensure(" in _wx25 and "appapi._renew_client" in _wx25, \
+        "weather.ensure 没了续签重试：票过期时天气会一直补不上"
+    assert "WX.ensure(" in (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8"), \
+        "活动图没走天气补齐：官方 API key 抓的明细天生没有天气"
     assert 'plan.optInt("hrMax", 0)' in _hud_kt, "原生 HUD 没读 hrMax，区间色永远不出"
     assert 'track = [[la, lo] for la, lo in zip(rt["lat"], rt["lon"])]' in _ov25, \
         "面板用了 detail.track（抽稀过）：和 1Hz 序列不等长，播放头越界后凭空消失"

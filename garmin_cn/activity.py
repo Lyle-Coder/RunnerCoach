@@ -631,6 +631,14 @@ def ensure_api(store, activity_id: int | str, *, sport: str = "",
         payload = fetch_api(aid, sport=sport)
     except Exception:          # noqa: BLE001 - 没网/额度/接口变了都算没拿到
         return None
+    # fetch_api 只认官方 API key：那个档位的天气端点是 404，拿不到就**永远**
+    # 没有天气（活动图少一行、HUD 右上角空着）。这里趁还在线、SSO 也在，补一次
+    # 再落库；补不到就算了（渲染时还会再试）。
+    try:
+        from . import weather as WX
+        WX.ensure(aid, payload)
+    except Exception:          # noqa: BLE001
+        pass
     try:
         store.save_detail(aid, payload)
     except Exception:          # noqa: BLE001 - 落库失败也不影响这次出图
