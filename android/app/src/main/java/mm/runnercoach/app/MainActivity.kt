@@ -4494,6 +4494,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val ts = dblArr(ser, "t")
         val ds = dblArr(ser, "d")
         val hs = dblArr(ser, "hr")
+        val cs = dblArr(ser, "cad")
 
         var offset = 0.0
         var pos = 0.0
@@ -4517,9 +4518,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             return lo
         }
 
-        /** 1Hz 序列线性插值；返回 距离(米) / 心率 / 配速(秒每公里，可能为 null)。 */
-        fun sample(t: Double): Triple<Double, Int, Double?> {
-            if (ts.isEmpty()) return Triple(0.0, 0, null)
+        /** 1Hz 序列线性插值；返回 [距离(米), 心率, 配速(秒每公里，-1=无), 步频]。 */
+        fun sample(t: Double): DoubleArray {
+            if (ts.isEmpty()) return doubleArrayOf(0.0, 0.0, -1.0, 0.0)
             val i = idxAt(t)
             val j = if (i > 0) i - 1 else 0
             val span = (ts[i] - ts[j]).let { if (it == 0.0) 1.0 else it }
@@ -4537,12 +4538,19 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             val ib = idxAt((t + 15).coerceAtMost(ts.last()))
             val dd = ds.getOrElse(ib) { 0.0 } - ds.getOrElse(ia) { 0.0 }
             val dt = ts.getOrElse(ib) { 0.0 } - ts.getOrElse(ia) { 0.0 }
-            val pace = if (dd > 20 && dt > 0) dt / (dd / 1000.0) else null
-            return Triple(dist, hr, pace)
+            val pace = if (dd > 20 && dt > 0) dt / (dd / 1000.0) else -1.0
+            val ca = cs.getOrElse(j) { 0.0 }.toInt()
+            val cb = cs.getOrElse(i) { 0.0 }.toInt()
+            val cad = when {
+                ca > 0 && cb > 0 -> Math.round(ca + (cb - ca) * f).toInt()
+                cb > 0 -> cb
+                else -> ca
+            }
+            return doubleArrayOf(dist, hr.toDouble(), pace, cad.toDouble())
         }
 
-        fun paceTxt(p: Double?): String {
-            if (p == null || !p.isFinite() || p <= 0) return "—"
+        fun paceTxt(p: Double): String {
+            if (!p.isFinite() || p <= 0) return "—"
             val m = (p / 60).toInt()
             val sec = Math.round(p - m * 60).toInt()
             return String.format(Locale.US, "%d'%02d\"", m, sec)
@@ -4635,11 +4643,16 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             val sign = if (offset > 0) "+" else ""
             offLbl.text = "对齐 " + sign + offset.toInt() + " 秒（拖这里让下面的数字和表一致）"
             val actT = (segA + offset + pos).coerceAtLeast(0.0)
-            val (dist, hr, pace) = sample(actT)
-            val parts = ArrayList<String>(4)
+            val sv = sample(actT)
+            val dist = sv[0]
+            val hr = sv[1].toInt()
+            val pace = sv[2]
+            val cad = sv[3].toInt()
+            val parts = ArrayList<String>(5)
             parts.add("用时 " + hms(actT))
             parts.add("配速 " + paceTxt(pace))
             if (hr > 0) parts.add("心率 " + hr)
+            if (cad > 0) parts.add("步频 " + cad)
             parts.add(String.format(Locale.US, "%.2f km", dist / 1000.0))
             valTxt.text = parts.joinToString("  ·  ")
             detail.text = buildString {
@@ -4701,7 +4714,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         busy(true, 0)
         subtitle.text = "准备面板数据…"
         thread {
-            val r = apiCall("panel_html", "", clipId, 30, offset)
+            // 12fps 就够：HUD 数据是 1Hz，只有进度头逐帧动。原来传 30，
+            // 帧数直接乘 2.5 倍 —— 这是「12fps 不该这么慢」的主因之一。
+            val r = apiCall("panel_html", "", clipId, 12, offset)
             if (!r.optBoolean("ok")) {
                 ui { busy(false); toast(r.optString("error", "准备失败")) }
                 return@thread

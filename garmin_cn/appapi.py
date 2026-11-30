@@ -4230,6 +4230,8 @@ def panel_plan(clip_id: str = "") -> dict:
             "t": [round(float(x), 1) for x in (data.get("t") or [])],
             "d": [round(float(x), 1) for x in (data.get("d") or [])],
             "hr": [int(x or 0) for x in (data.get("hr") or [])],
+            # 步频：校准框里也要能看到（用户报「校准数据里没有步频」）
+            "cad": [int(x or 0) for x in (data.get("cad") or [])],
         }
         return {
             "ok": True,
@@ -4311,9 +4313,13 @@ def panel_html(activity_id: str, clip_id: str = "", fps: int = 30,
         if dur <= 0.2:
             return {"ok": False, "error": "这段素材读不出时长，先在素材页重新探测"}
         try:
-            fps = max(15, min(int(fps or 30), 30))
+            fps = max(10, min(int(fps or 12), 30))
         except (TypeError, ValueError):
-            fps = 30
+            fps = 12
+        # HUD 数据是 1Hz，12fps 已经够（只有进度头逐帧动）。长素材再往上加帧是
+        # 白烧时间：封顶 1800 帧（2.5 分钟 12fps），超了自动降帧。
+        if dur * fps > 1800:
+            fps = max(6, int(1800 / max(1.0, dur)))
         frames = max(1, int(round(dur * fps)))
         _sweep_motion_frames()
         run = "p" + secrets.token_hex(5)

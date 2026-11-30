@@ -6815,9 +6815,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.23 → 195：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.24 → 196：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 195' in (
+    assert 'versionCode = 196' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10009,7 +10009,7 @@ def run() -> int:
     # 这一页踩过的坑都在下面：都是「界面全空 / 播放头消失 / 差 8 小时」这种
     # 静默错，不写守卫下次还会重犯。
     _ov25 = (ROOT / "garmin_cn/overlay.py").read_text(encoding="utf-8")
-    assert "var PAD = 62, CARD_W = 560" in _ov25, \
+    assert "var PAD = 44, CARD_W = 280, CARD_H = 280" in _ov25, \
         "面板 JS 缺版式常量 PAD/CARD_W：第一次 fillText 就 ReferenceError，视频出来了 HUD 全没有"
     assert 'track = [[la, lo] for la, lo in zip(rt["lat"], rt["lon"])]' in _ov25, \
         "面板用了 detail.track（抽稀过）：和 1Hz 序列不等长，播放头越界后凭空消失"
@@ -10082,8 +10082,10 @@ def run() -> int:
         "网页版没有 /app/overlay/compose 路由"
     assert 'id="off"' in _ov25 and "OFFSET" in _ov25, \
         "面板缺校准滑块：手机与手表时钟差几十秒，整条 HUD 全错位且看不出来"
-    assert "SEGD" in _ov25 and "CARD_H + 10" in _ov25, \
-        "进度条丢了「本段覆盖」或整场线性尺：10 分钟片段只占 4%，光看轨迹就是一个点"
+    assert "SEGD" in _ov25 or "30,140,99" in _ov25, \
+        "进度条丢了「本段覆盖」（本段区间要比整场进度更深一档）"
+    assert "by + bh + 30" in _ov25, \
+        "进度尺没贴在迷你地图下面：整场线性尺是唯一能看出「本段占全程多少」的地方"
     _wa25 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
     assert '"/app/overlay"' in _wa25 and "def _overlay_page(" in _wa25, \
         "网页版没有 /app/overlay 路由"

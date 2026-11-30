@@ -36,7 +36,7 @@ from .store import Store
 
 W, H = 1080, 1920
 PAD = 62
-CARD_W, CARD_H = 560, 110          # 进度条卡片里的迷你轨迹框
+CARD_W, CARD_H = 280, 280          # 右下角方形迷你地图（正北朝上）
 ACCENT = "#34D399"
 SEG_DARK = "#1E8C63"               # 本段覆盖：暗绿，和「已播放」的亮绿分开
 
@@ -78,38 +78,25 @@ def _hhmmss(t: float) -> str:
 
 
 def project(track: list[list[float]], bw: float, bh: float) -> list[list[float]]:
-    """把经纬度投影到 bw×bh 的框里，**按主轴旋转**再等比铺满。
+    """经纬度 → bw×bh 的框：**正北朝上**、等比 contain、居中。
 
-    为什么必须旋转：往返跑/环线在几何上是一条细长线，直接等比塞进框里，尺寸
-    由**短边**决定 → 缩成一小撮，进度完全看不出来。转到主轴水平之后，
-    「进度」就变成「从左往右」，和进度条这个隐喻一致。
+    以前按主轴旋转（还会镜像一次，把终点推到右边），进度看起来确实更「横」，
+    但形状和真实地图对不上 —— 用户直接说「轨迹的方向和实际方向有差异」。
+    地图上的路线本来就该是罗盘方向，宁可线细一点，也不能歪。
     """
     if not track:
         return []
     lat0 = sum(p[0] for p in track) / len(track)
-    k = math.cos(math.radians(lat0))
+    k = math.cos(math.radians(lat0))          # 经度按纬度收缩，形状才不变形
     xs = [p[1] * k for p in track]
-    ys = [-p[0] for p in track]
-    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
-    dx = [x - mx for x in xs]
-    dy = [y - my for y in ys]
-    sxx = sum(a * a for a in dx)
-    syy = sum(b * b for b in dy)
-    sxy = sum(a * b for a, b in zip(dx, dy))
-    theta = 0.5 * math.atan2(2 * sxy, sxx - syy)
-    ct, st = math.cos(-theta), math.sin(-theta)
-    rx = [a * ct - b * st for a, b in zip(dx, dy)]
-    ry = [a * st + b * ct for a, b in zip(dx, dy)]
-    if (max(ry) - min(ry)) > (max(rx) - min(rx)):     # 主轴转到 x 上
-        rx, ry = ry, [-x for x in rx]
-    if rx[-1] < rx[0]:                                # 终点在左 → 整体镜像
-        rx = [-x for x in rx]
-    minx, maxx, miny, maxy = min(rx), max(rx), min(ry), max(ry)
+    ys = [-p[0] for p in track]               # 屏幕 y 向下，北在上
+    minx, maxx = min(xs), max(xs)
+    miny, maxy = min(ys), max(ys)
     s = min(bw / max(1e-9, maxx - minx), bh / max(1e-9, maxy - miny))
     ox = (bw - (maxx - minx) * s) / 2
     oy = (bh - (maxy - miny) * s) / 2
     return [[round((x - minx) * s + ox, 1), round((y - miny) * s + oy, 1)]
-            for x, y in zip(rx, ry)]
+            for x, y in zip(xs, ys)]
 
 
 def _cad_1hz(rt: dict, points: list, n: int) -> list:
@@ -442,7 +429,7 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   // 版式常量：必须和 Python 侧的 `PAD` / `CARD_W` / `CARD_H` 一致。
   // 曾经只写了 Python 那三个，JS 里第一次 fillText 就 ReferenceError——
   // 视频画出来了、HUD 一行都没有，看着像"面板没做"。
-  var PAD = 62, CARD_W = 560, CARD_H = 110;
+  var PAD = 44, CARD_W = 280, CARD_H = 280;
   var stageEl = document.getElementById('stage');
   var topEl = document.getElementById('top'), barEl = document.getElementById('bar');
   // 画布用 CSS 尺寸精确适配：9:16 的固有比例 + 顶栏/底栏各让一块，
@@ -534,113 +521,111 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r);
     ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
   }
+  // 版式原则：**视频是主角**，HUD 只贴在画面四边做信息层。
+  // 所以没有深色卡片、没有满屏压暗的渐变 —— 只留极淡的上下压边保证文字可读。
   function shade() {
-    var g = ctx.createLinearGradient(0, 0, 0, 420);
-    g.addColorStop(0, 'rgba(4,10,18,.72)'); g.addColorStop(.55, 'rgba(4,10,18,.26)');
-    g.addColorStop(1, 'rgba(4,10,18,0)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, 420);
-    var g2 = ctx.createLinearGradient(0, H * .48, 0, H);
-    g2.addColorStop(0, 'rgba(4,10,18,0)'); g2.addColorStop(.45, 'rgba(4,10,18,.62)');
-    g2.addColorStop(1, 'rgba(4,10,18,.93)');
-    ctx.fillStyle = g2; ctx.fillRect(0, H * .48, W, H * .52);
-    var g3 = ctx.createRadialGradient(W / 2, H * .42, W * .32, W / 2, H * .42, W * .92);
-    g3.addColorStop(0, 'rgba(0,0,0,0)'); g3.addColorStop(1, 'rgba(0,0,0,.46)');
-    ctx.fillStyle = g3; ctx.fillRect(0, 0, W, H);
+    var g = ctx.createLinearGradient(0, 0, 0, 300);
+    g.addColorStop(0, 'rgba(3,8,14,.52)'); g.addColorStop(.6, 'rgba(3,8,14,.16)');
+    g.addColorStop(1, 'rgba(3,8,14,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, 300);
+    var g2 = ctx.createLinearGradient(0, H * .70, 0, H);
+    g2.addColorStop(0, 'rgba(3,8,14,0)'); g2.addColorStop(.45, 'rgba(3,8,14,.40)');
+    g2.addColorStop(1, 'rgba(3,8,14,.76)');
+    ctx.fillStyle = g2; ctx.fillRect(0, H * .70, W, H * .30);
   }
+
   function drawTop(tAct) {
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    ctx.shadowColor = 'rgba(0,0,0,.62)'; ctx.shadowBlur = 20;
-    ctx.font = '700 58px ' + FONT; ctx.fillStyle = '#F4F8FC';
-    ctx.fillText(hhmmss(T0 + tAct), PAD, 132);
-    ctx.font = '400 25px ' + FONT; ctx.fillStyle = '#AFC0D0';
-    ctx.fillText(D.dateLabel, PAD, 176);
+    ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 14;
+    ctx.font = '700 46px ' + FONT; ctx.fillStyle = '#F2F7FB';
+    ctx.fillText(hhmmss(T0 + tAct), PAD, 104);
+    ctx.font = '400 21px ' + FONT; ctx.fillStyle = 'rgba(206,220,233,.86)';
+    ctx.fillText(D.dateLabel, PAD, 140);
     var wx = D.weather;
     if (wx && wx.temp != null) {
       ctx.textAlign = 'right';
-      ctx.font = '700 56px ' + FONT; ctx.fillStyle = '#F4F8FC';
+      ctx.font = '600 40px ' + FONT; ctx.fillStyle = '#F2F7FB';
       var tt = Math.round(wx.temp) + '℃';
-      ctx.fillText(tt, W - PAD, 132);
+      ctx.fillText(tt, W - PAD, 104);
       var tw = ctx.measureText(tt).width;
       if (wx.text) {
-        ctx.font = '600 27px ' + FONT; ctx.fillStyle = '#DAE6F1';
-        ctx.fillText(wx.text, W - PAD - tw - 12, 132);
+        ctx.font = '500 21px ' + FONT; ctx.fillStyle = 'rgba(226,236,246,.9)';
+        ctx.fillText(wx.text, W - PAD - tw - 10, 104);
       }
-      ctx.font = '400 24px ' + FONT; ctx.fillStyle = '#AFC0D0';
       var bits = [];
-      if (wx.wind != null) bits.push('风 ' + Math.round(wx.wind) + ' m/s');
-      if (wx.hum != null) bits.push('湿度 ' + Math.round(wx.hum) + '%');
-      if (bits.length) ctx.fillText(bits.join(' · '), W - PAD, 176);
+      if (wx.wind != null) bits.push(Math.round(wx.wind) + ' m/s');
+      if (wx.hum != null) bits.push(Math.round(wx.hum) + '%');
+      if (bits.length) {
+        ctx.font = '400 19px ' + FONT; ctx.fillStyle = 'rgba(190,204,218,.85)';
+        ctx.fillText(bits.join(' · '), W - PAD, 140);
+      }
     }
     ctx.shadowColor = 'transparent';
   }
+
   function drawBottom(tAct) {
     var s = sample(tAct);
-    var total = D.dist, durAll = D.dur;
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    // 距离
-    ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 26;
-    ctx.font = '700 132px ' + FONT; ctx.fillStyle = '#fff';
+    ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 18;
+    // 距离（原来是 132px，压在画面正中；压到 92 并贴左下）
+    ctx.font = '700 92px ' + FONT; ctx.fillStyle = '#fff';
     var kmTxt = (s.dist / 1000).toFixed(2);
-    ctx.fillText(kmTxt, PAD, 1564);
+    ctx.fillText(kmTxt, PAD, 1516);
     var kw = ctx.measureText(kmTxt).width;
-    ctx.font = '600 36px ' + FONT; ctx.fillStyle = '#AFC0D0';
-    ctx.fillText('km', PAD + kw + 11, 1564);
+    ctx.font = '600 26px ' + FONT; ctx.fillStyle = 'rgba(198,212,226,.9)';
+    ctx.fillText('km', PAD + kw + 8, 1516);
     // 用时 / 全程
-    ctx.textAlign = 'right'; ctx.font = '500 25px ' + FONT; ctx.fillStyle = '#9BABBB';
-    ctx.fillText('用时 ' + hhmmss(tAct) + ' · 全程 ' + hhmmss(durAll), W - PAD, 1558);
-    // 三格
+    ctx.font = '500 20px ' + FONT; ctx.fillStyle = 'rgba(206,220,233,.92)';
+    ctx.fillText('用时 ' + hhmmss(tAct) + ' / ' + hhmmss(D.dur), PAD, 1554);
+    // 三格（54 → 38，去掉竖分隔线，靠留白分栏）
     var cells = [
       ['配速', fmtPace(s.pace), '/km', '#E9EFF6'],
       ['心率', s.hr ? String(s.hr) : '—', 'bpm', '#FF7A6B'],
       ['步频', s.cad ? String(s.cad) : '—', 'spm', '#E9EFF6'],
     ];
-    ctx.textAlign = 'left';
-    var xs = [PAD, PAD + 236, PAD + 472];
+    var xs = [PAD, PAD + 182, PAD + 364];
     for (var i = 0; i < cells.length; i++) {
       var c = cells[i], x = xs[i];
-      if (i) {
-        ctx.fillStyle = 'rgba(255,255,255,.17)';
-        ctx.fillRect(x - 30, 1612, 1, 62);
-      }
-      ctx.font = '500 23px ' + FONT; ctx.fillStyle = '#8E9EAF';
-      ctx.fillText(c[0], x, 1628);
-      ctx.font = '700 54px ' + FONT; ctx.fillStyle = c[3];
-      ctx.fillText(c[1], x, 1680);
+      ctx.font = '500 20px ' + FONT; ctx.fillStyle = 'rgba(206,220,233,.92)';
+      ctx.fillText(c[0], x, 1608);
+      ctx.font = '700 40px ' + FONT; ctx.fillStyle = c[3];
+      ctx.fillText(c[1], x, 1650);
       var vw = ctx.measureText(c[1]).width;
       if (c[2]) {
-        ctx.font = '500 23px ' + FONT; ctx.fillStyle = '#93A1B0';
-        ctx.fillText(c[2], x + vw + 9, 1680);
+        ctx.font = '500 18px ' + FONT; ctx.fillStyle = 'rgba(186,200,214,.92)';
+        ctx.fillText(c[2], x + vw + 7, 1650);
       }
     }
+    // 全程进度（小字）
+    var pct = Math.round(Math.max(0, Math.min(1, tAct / D.dur)) * 100);
+    ctx.font = '500 19px ' + FONT; ctx.fillStyle = 'rgba(142,231,196,.95)';
+    ctx.fillText('全程 ' + pct + '%', PAD, 1700);
     ctx.shadowColor = 'transparent';
   }
+
   function polyPath(pts) {
     ctx.beginPath();
     for (var i = 0; i < pts.length; i++) {
       if (i) ctx.lineTo(pts[i][0], pts[i][1]); else ctx.moveTo(pts[i][0], pts[i][1]);
     }
   }
-  function drawCard(tAct) {
-    var x = PAD, y = 1700, w = W - PAD * 2, h = 156;
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 40; ctx.shadowOffsetY = 14;
-    roundRect(x, y, w, h, 24); ctx.fillStyle = 'rgba(8,16,28,.52)'; ctx.fill();
-    ctx.restore();
-    roundRect(x, y, w, h, 24);
-    ctx.strokeStyle = 'rgba(255,255,255,.11)'; ctx.lineWidth = 1.5; ctx.stroke();
 
-    var tx = x + 24, ty = y + 15;
+  // 底部：一条细轨迹 + 一条进度尺。**没有卡片底板**，直接叠在画面上，
+  // 靠白线本身的对比度读；形状是正北朝上（见 Python `project()`）。
+  function drawCard(tAct) {
+    // 右下角一块方形小地图：正北朝上、等比、无底板 —— 只靠白线/绿线的对比度，
+    // 形状不会因为"为了铺满"而被旋转或裁掉（用户报过方向对不上）。
+    var bx = W - PAD - CARD_W, by = 1490, bw = CARD_W, bh = CARD_H;
     ctx.save();
-    ctx.beginPath(); ctx.rect(tx, ty, CARD_W, CARD_H); ctx.clip();
-    ctx.translate(tx, ty);
+    ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.clip();
+    ctx.translate(bx, by);
     // ① 整场轨迹
-    ctx.strokeStyle = 'rgba(255,255,255,.34)'; ctx.lineWidth = 3.2;
+    ctx.strokeStyle = 'rgba(255,255,255,.34)'; ctx.lineWidth = 2.2;
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     polyPath(D.track); ctx.stroke();
-    // ② 本段覆盖（暗绿粗带）
+
     var a0 = SEGA, a1 = SEGA + Math.max(CDUR, 1);
-    // 拍摄之前跑过的那些公里**也是已完成的**：亮绿要从起点一直画到「本段已
-    // 播到的地方」。只画 `tt >= a0` 的话，前面那段留在灰色，看着像没跑完。
+    // 拍摄之前跑过的那些公里也是「已完成」，亮绿从起点一直画到播放头
     var doneT = Math.max(a0, Math.min(tAct, a1));
     var segPts = [], donePts = [], cur = null;
     for (var i = 0; i < T.length; i++) {
@@ -648,82 +633,58 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       if (tt >= a0 && tt <= a1) segPts.push(p);
       if (tt <= doneT) { donePts.push(p); if (tt <= tAct) cur = p; }
     }
-    if (segPts.length > 1) {
-      ctx.strokeStyle = SEGD; ctx.lineWidth = 13;
-      polyPath(segPts); ctx.stroke();
-    }
-    // ③ 已播放（亮绿 + glow）
+    // ② 已播放
     if (donePts.length > 1) {
       ctx.save();
-      ctx.shadowColor = 'rgba(52,211,153,.9)'; ctx.shadowBlur = 10;
-      ctx.strokeStyle = ACCENT; ctx.lineWidth = 4.4;
+      ctx.shadowColor = 'rgba(52,211,153,.6)'; ctx.shadowBlur = 8;
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 3.2;
       polyPath(donePts); ctx.stroke();
       ctx.restore();
     }
-    // ③.5 本段起止小方块
+    // ③ 本段起止小点
     if (segPts.length) {
-      ctx.fillStyle = '#0A1424'; ctx.strokeStyle = 'rgba(52,211,153,.9)';
-      ctx.lineWidth = 2.2;
+      ctx.fillStyle = 'rgba(6,12,20,.85)';
+      ctx.strokeStyle = 'rgba(52,211,153,.85)'; ctx.lineWidth = 1.6;
       [segPts[0], segPts[segPts.length - 1]].forEach(function (q) {
-        ctx.beginPath(); ctx.arc(q[0], q[1], 3.6, 0, 6.2832); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(q[0], q[1], 2.8, 0, 6.2832); ctx.fill(); ctx.stroke();
       });
     }
     // ④ 播放头
     if (cur) {
-      ctx.beginPath(); ctx.arc(cur[0], cur[1], 17, 0, 6.2832);
-      ctx.fillStyle = 'rgba(52,211,153,.24)'; ctx.fill();
-      ctx.beginPath(); ctx.arc(cur[0], cur[1], 8, 0, 6.2832);
+      ctx.shadowColor = 'rgba(52,211,153,.6)'; ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.arc(cur[0], cur[1], 5.5, 0, 6.2832);
       ctx.fillStyle = '#fff'; ctx.fill();
-      ctx.strokeStyle = ACCENT; ctx.lineWidth = 2.4; ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.8; ctx.stroke();
     }
     ctx.restore();
 
-    // 整场线性尺：10 分钟片段只占 45 km 的 4%，光看轨迹就是一个小点。
-    // 填色要**和轨迹一致**——已完成的那段（起点→播放头）填亮绿；本段覆盖的
-    // 区间用尺子下面一条细线标出来。原来整条尺只画本段，看着像"进度只有一小截"，
-    // 和上面那条已经跑绿了的轨迹自相矛盾。
-    var ry = ty + CARD_H + 10, rw = CARD_W;
+    // 地图下面：整场进度尺 + 本段区间（更细的一条深绿）
+    var ry = by + bh + 30, rw = W - PAD * 2;
+    var ph = Math.max(0, Math.min(1, tAct / D.dur));
+    ctx.fillStyle = 'rgba(255,255,255,.16)';
+    roundRect(PAD, ry, rw, 4, 2); ctx.fill();
+    ctx.fillStyle = ACCENT;
+    roundRect(PAD, ry, Math.max(3, rw * ph), 4, 2); ctx.fill();
     var p0 = Math.max(0, Math.min(1, a0 / D.dur));
     var p1 = Math.max(0, Math.min(1, (a0 + Math.max(CDUR, 1)) / D.dur));
-    var ph = Math.max(0, Math.min(1, tAct / D.dur));
-    ctx.fillStyle = 'rgba(255,255,255,.18)';
-    roundRect(tx, ry, rw, 6, 3); ctx.fill();
-    ctx.save();
-    ctx.shadowColor = 'rgba(52,211,153,.65)'; ctx.shadowBlur = 10;
-    ctx.fillStyle = ACCENT;
-    roundRect(tx, ry, Math.max(3, rw * ph), 6, 3); ctx.fill();
-    ctx.restore();
-    ctx.fillStyle = SEGD;
-    roundRect(tx + rw * p0, ry + 9, Math.max(3, rw * (p1 - p0)), 2, 1); ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(tx + rw * ph - 1.5, ry - 3, 3, 12);
+    ctx.fillStyle = 'rgba(30,140,99,.9)';
+    roundRect(PAD + rw * p0, ry + 7, Math.max(2, rw * (p1 - p0)), 2, 1); ctx.fill();
 
-    // 右侧：整场百分比
-    var pct = Math.round(Math.max(0, Math.min(1, tAct / D.dur)) * 100);
-    ctx.textAlign = 'right';
-    ctx.font = '700 66px ' + FONT; ctx.fillStyle = ACCENT;
-    ctx.fillText(String(pct), x + w - 24, y + 76);
-    var pw = ctx.measureText(String(pct)).width;
-    ctx.font = '600 28px ' + FONT; ctx.fillStyle = '#8EE7C4';
-    ctx.fillText('%', x + w - 24 + pw - ctx.measureText('%').width + 6, y + 76);
-    ctx.font = '500 24px ' + FONT; ctx.fillStyle = '#A5B4C4';
-    ctx.fillText((sample(tAct).dist / 1000).toFixed(2) + ' / ' + (D.dist / 1000).toFixed(2) + ' km',
-                 x + w - 24, y + 112);
-
-    // 卡片下方一行：本段区间
-    ctx.textAlign = 'left'; ctx.font = '400 19px ' + FONT; ctx.fillStyle = '#64727F';
-    var da = sample(a0).dist / 1000, db = sample(a0 + CDUR).dist / 1000;
-    var tip = '';
+    // 只有「位置是估的」才提示：正常片子一个字都不加，别为异常情况常驻一行字
+    var warn = '';
     if (D.segWhy === 'before' || D.segWhy === 'after') {
-      tip = ' · 不在本次活动的时段内（相差 ' + gapTxt(D.segGap) + '），位置为估算';
+      warn = '⚠ 拍摄时间不在本次活动的时段内（差 ' + gapTxt(D.segGap) + '）· 位置为估算';
     } else if (D.segWhy === 'no_time') {
-      tip = ' · 文件里没有拍摄时间，位置为估算';
+      warn = '⚠ 素材没有拍摄时间 · 位置为估算';
     }
-    ctx.fillText('本段视频 ' + da.toFixed(2) + '–' + db.toFixed(2) + ' km · ' + mmss(CDUR) +
-      '（全程 ' + Math.round(p0 * 100) + '%–' + Math.round(p1 * 100) + '%）' + tip,
-      PAD, 1894);
-    ctx.textAlign = 'right'; ctx.fillStyle = '#4E5A68'; ctx.font = '400 18px ' + FONT;
-    ctx.fillText('地图数据 © 高德地图', W - PAD, 1894);
+    if (warn) {
+      ctx.textAlign = 'left'; ctx.font = '500 17px ' + FONT;
+      ctx.fillStyle = 'rgba(255,196,120,.95)';
+      ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 8;
+      ctx.fillText(warn, PAD, 1730);
+      ctx.shadowColor = 'transparent';
+    }
   }
 
   // 出不了画面时，把播放器的**真实状态**印在画面上。
@@ -1010,7 +971,7 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     // `toDataURL` 是同步编码：离屏 WebView 里定时器会被节流、`toBlob` 的回调
     // 可能迟迟不来，整个导出就永久停在那一帧（回放出片踩过这个坑）。
     try {
-      var s = cv.toDataURL('image/jpeg', 0.85);
+      var s = cv.toDataURL('image/jpeg', 0.72);
       var m = /^data:image\/jpeg;base64,(.*)$/.exec(s);
       if (!m) return null;
       var bin = atob(m[1]), u8 = new Uint8Array(bin.length);
@@ -1040,20 +1001,36 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   async function runPanelExport() {
     if (!FRAMES || !TOTAL) { say('没有可用的素材帧', true); return; }
     ready = true;                      // 不走 <video>，画的是 CUR_IMG
-    var bad = 0;
+    var bad = 0, t0 = Date.now();
+    var tLoad = 0, tPaint = 0, tPost = 0;
+    // 预取下一帧：图片解码和上一帧的「画+编码+上传」重叠，省掉每次的等待。
+    var next = loadFrame(0);
     for (var k = 0; k < TOTAL; k++) {
-      var img = await loadFrame(k);
+      var a = Date.now();
+      var img = await next;
+      tLoad += Date.now() - a;
       if (!img) { say('第 ' + (k + 1) + ' 帧读不到', true); return; }
+      next = (k + 1 < TOTAL) ? loadFrame(k + 1) : Promise.resolve(null);
       CUR_IMG = img;
+      var b = Date.now();
       paint(k / EXFPS);
-      var ok = await postFrame(k, grabJpeg());
+      var blob = grabJpeg();
+      tPaint += Date.now() - b;
+      var c = Date.now();
+      var ok = await postFrame(k, blob);
+      tPost += Date.now() - c;
       if (!ok && ++bad >= 20) {
         say('连续 ' + bad + ' 帧没送到，导出中断', true); return;
       }
       if (ok) bad = 0;
       if ((k & 7) === 0) say('渲染 ' + Math.round((k + 1) * 100 / TOTAL) + '%');
     }
-    say('已渲染 ' + TOTAL + ' 帧');
+    var ms = Date.now() - t0;
+    // logcat 里能直接看到瓶颈在哪一段（chromium 标签）
+    console.log('panel timing frames=' + TOTAL + ' total=' + ms + 'ms'
+      + ' load=' + Math.round(tLoad) + ' paint+jpeg=' + Math.round(tPaint)
+      + ' post=' + Math.round(tPost) + ' (' + (ms / TOTAL).toFixed(1) + 'ms/帧)');
+    say('已渲染 ' + TOTAL + ' 帧（' + (ms / 1000).toFixed(1) + ' 秒）');
   }
 
   // ---- 启动 -----------------------------------------------------------
