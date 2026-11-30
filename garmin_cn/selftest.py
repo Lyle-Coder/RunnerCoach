@@ -10012,14 +10012,22 @@ def run() -> int:
     # `seeked` 之后 drawImage 可能还是上一帧，成片就"HUD 流畅、画面卡顿"；
     # 现在页面只画透明 HUD 帧，视频轨由服务器 ffmpeg 叠上去（`vcompose.py`），
     # 成片帧率 = 原片帧率。这条守卫防的是"又改回浏览器里合成"。
-    assert "VideoEncoder" not in _ov25 and "mp4-muxer" not in _ov25, \
-        "面板又在浏览器里编码视频了：取帧不可靠，必然做成「HUD 流畅、画面卡顿」"
-    assert "paint((k + 0.5) / fps, true)" in _ov25 or "paint(t, true)" in _ov25, \
+    # 面板只出两条 H.264 轨（颜色 + 遮罩），成片由服务端 alphamerge + overlay。
+    # 别退回「WebP 图片序列」：1080×1920 一帧要 190ms 编码，40 秒的片子光编码
+    # 就三分钟（2026-11-30 用户问"为什么面板绘制这么慢"，就是它）。
+    assert "image/webp" not in _ov25, \
+        "又用 WebP 图片序列传面板了：一帧 190ms，慢得没道理"
+    assert "paint((k + 0.5) / pfps, true)" in _ov25, \
         "导出没走「只画 HUD（透明底）」这条路"
-    assert "/app/overlay/compose" in _ov25, "页面没把面板帧交给服务端合成"
+    assert "brightness(0) invert(1)" in _ov25, \
+        "缺遮罩轨：颜色轨必须配一份灰度 alpha，否则服务端无法正确混合"
+    assert "PANEL_FPS" in _ov25, "面板帧率常量没了（数据是 1Hz，12fps 就够）"
+    assert "/app/overlay/compose" in _ov25, "页面没把面板交给服务端合成"
     _vc = (ROOT / "garmin_cn/vcompose.py").read_text(encoding="utf-8")
-    assert "def unpack(" in _vc and '"-shortest"' not in _vc, \
-        "服务端合成：帧容器要能拆，且不能加 -shortest（会把输出砍短）"
+    assert "def split_tracks(" in _vc and "alphamerge" in _vc, \
+        "服务端合成：要拆两条轨、并用 alphamerge 合并 alpha"
+    assert '"-shortest"' not in _vc, \
+        "不能加 -shortest：带音轨复制时会把输出砍短（实测 3 秒只剩 29 帧）"
     _wa25b = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
     assert "def _overlay_compose(" in _wa25b and '"/app/overlay/compose"' in _wa25b, \
         "网页版没有 /app/overlay/compose 路由"

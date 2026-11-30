@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""把「透明面板帧 + 原始视频」在服务端合成一条成片。
+"""把「透明面板 + 原始视频」在服务端合成一条成片。
 
 为什么不让浏览器直接出片
 ------------------------
@@ -10,18 +10,25 @@
 2. 视频元素只要不是"正常可见地在播"，部分内核干脆不上传视频纹理。
 
 结果是 HUD 一帧一个样、视频区域却隔几百毫秒才换一次 —— 面板帧率正常、
-画面卡顿。反过来，把**视频轨原封不动**交给 ffmpeg，把面板当成一层带 alpha
-的图片序列叠上去，画面就一定是原片的帧率。
+画面卡顿。反过来，把**视频轨原封不动**交给 ffmpeg，把面板当成一层叠上去，
+画面就一定是原片的帧率。
 
-协议（面板帧怎么传）
---------------------
-浏览器一帧一张 **WebP（带 alpha）**，按下面的小容器拼成一个请求体：
+面板怎么传（两条 H.264 轨，而不是图片序列）
+------------------------------------------
+H.264 没有 alpha；而带 alpha 的 WebP **编码太慢**：1080×1920 实测约
+190ms/帧，一段 40 秒的片子光编码就要三分钟（这正是"面板绘制很慢"的真凶，
+画一帧只要 1–2ms）。所以拆成两条普通视频：
 
-    [u32 LE 帧数][u32 LE 长度0][bytes0][u32 LE 长度1][bytes1] ...
+* `color.mp4`：面板画在**纯黑**上（等价于已经乘过 alpha 的颜色）；
+* `mask.mp4` ：同一张面板压成灰度当遮罩（透明处黑、不透明处白）。
 
-不用 multipart：标准库没有解析器；不用 zip：浏览器侧要额外实现压缩。
-WebP 本身带 alpha，比 PNG 小 3–8 倍（HUD 只有文字和线条，1080×1920 一帧
-约 15–30 KB）。
+服务端 `alphamerge` 拿 mask 的亮度当 alpha，`unpremultiply` 还原成直通
+alpha，再 `overlay` —— 逐像素等价于浏览器里的 alpha 混合，连半透明的压暗层
+都对。两条轨都由浏览器**硬件 H.264 编码器**出，40 秒的片子 2–4MB。
+
+协议
+----
+请求体是两段 mp4 直接拼：`[u32 lenColor][color][u32 lenMask][mask]`。
 """
 from __future__ import annotations
 
@@ -31,53 +38,47 @@ import struct
 import subprocess
 from pathlib import Path
 
-#: 一帧下限/上限、总帧数上限、请求体上限——都是防呆，不是性能配置。
-MIN_FRAME = 64
-MAX_FRAME = 4 * 1024 * 1024
-MAX_FRAMES = 6000            # 25fps 下 4 分钟
-MAX_TOTAL = 300 * 1024 * 1024
+#: 每段 60MB、总量 120MB。面板只有文字和线条，正常几百 KB 到几 MB。
+MAX_TRACK = 60 * 1024 * 1024
+MAX_TOTAL = 120 * 1024 * 1024
 
 
 def available() -> bool:
     return shutil.which("ffmpeg") is not None
 
 
-def unpack(blob: Path, out_dir: Path) -> int:
-    """把拼好的面板帧拆成 `00001.webp`、`00002.webp`…，返回帧数。
+def split_tracks(blob: Path, color_out: Path, mask_out: Path) -> tuple[int, int]:
+    """拆出两条面板轨，返回各自字节数。
 
-    任何一帧对不上就整包拒收（不写半套素材去喂 ffmpeg）：
-    半套素材的表现是「成片比原片短」，比报错更难查。
+    只认 `ftyp` 开头——不是防坏人，是防**半截上传**：把一条半成品喂给 ffmpeg，
+    出来的是「比原片短一截」的成片，比直接报错更难查。
     """
-    out_dir.mkdir(parents=True, exist_ok=True)
     data = Path(blob).read_bytes()
-    if len(data) < 8:
-        raise ValueError("面板数据太短")
     if len(data) > MAX_TOTAL:
         raise ValueError("面板数据过大")
-    n, = struct.unpack_from("<I", data, 0)
-    if not 1 <= n <= MAX_FRAMES:
-        raise ValueError(f"帧数不合理：{n}")
-    off = 4
-    for i in range(n):
+    outs = []
+    off = 0
+    for dst in (color_out, mask_out):
         if off + 4 > len(data):
-            raise ValueError(f"第 {i + 1} 帧长度缺失")
+            raise ValueError("面板数据缺少轨道长度")
         ln, = struct.unpack_from("<I", data, off)
         off += 4
-        if not MIN_FRAME <= ln <= MAX_FRAME:
-            raise ValueError(f"第 {i + 1} 帧长度不合理：{ln}")
+        if not 1024 <= ln <= MAX_TRACK:
+            raise ValueError(f"轨道长度不合理：{ln}")
         if off + ln > len(data):
-            raise ValueError(f"第 {i + 1} 帧被截断")
-        frame = data[off:off + ln]
+            raise ValueError("轨道数据被截断")
+        seg = data[off:off + ln]
         off += ln
-        if frame[:4] != b"RIFF" or frame[8:12] != b"WEBP":
-            raise ValueError(f"第 {i + 1} 帧不是 WebP")
-        (out_dir / f"{i + 1:05d}.webp").write_bytes(frame)
+        if seg[4:8] != b"ftyp":
+            raise ValueError("轨道不是 mp4")
+        Path(dst).write_bytes(seg)
+        outs.append(len(seg))
     if off != len(data):
         raise ValueError("面板数据尾部有多余字节")
-    return n
+    return outs[0], outs[1]
 
 
-def _filters(w: int, h: int, landscape: bool) -> str:
+def _base_chain(w: int, h: int, landscape: bool) -> str:
     """视频铺进 w×h 画布的方式，和页面上 `drawVideo()` 保持一致。
 
     竖屏：cover 裁满；横屏：模糊放大铺底 + 完整画面 contain 居中。
@@ -92,24 +93,25 @@ def _filters(w: int, h: int, landscape: bool) -> str:
             f"[bg2][fg2]overlay=(W-w)/2:(H-h)/2,format=yuv420p[base]")
 
 
-def build_cmd(ffmpeg: str, video: Path, frames_pat: str, fps: float,
-              out: Path, w: int = 1080, h: int = 1920,
-              landscape: bool = False) -> list[str]:
+def build_cmd(ffmpeg: str, video: Path, color: Path, mask: Path, out: Path,
+              w: int = 1080, h: int = 1920, landscape: bool = False) -> list[str]:
     """拼 ffmpeg 命令。
 
-    `-framerate` 给面板序列，输出帧率跟着**原始视频**走（overlay 以第一路
-    为准），所以成片的帧率和原片一模一样——这正是用户要的"不卡"。
+    输出帧率跟着**原始视频**走（overlay 以第一路为准），所以成片帧率和原片
+    一模一样——这正是用户要的"不卡"。
 
-    不能加 `-shortest`：带上音轨复制时它会把输出砍到「29 帧」（实测 3 秒的
-    片子只剩 1.16 秒），而 overlay 本来就会在面板帧用完后保持最后一帧
-    （`eof_action=repeat`），时长自然跟着视频走。
+    不能加 `-shortest`：带音轨复制时它会把输出砍短（实测 3 秒的片子只剩
+    29 帧），而 overlay 本来就会在面板用完后保持最后一帧（`eof_action=repeat`）。
     """
-    fc = (_filters(w, h, landscape)
-          + ";[base][1:v]overlay=0:0:format=auto,format=yuv420p[v]")
+    fc = (_base_chain(w, h, landscape)
+          + ";[2:v]format=gray[mask];"
+          + "[1:v][mask]alphamerge,unpremultiply=inplace=1[panel];"
+          + "[base][panel]overlay=0:0:format=auto,format=yuv420p[v]")
     return [
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
         "-i", str(video),
-        "-framerate", ("%g" % float(fps)), "-i", frames_pat,
+        "-i", str(color),
+        "-i", str(mask),
         "-filter_complex", fc,
         "-map", "[v]", "-map", "0:a?",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
@@ -120,15 +122,14 @@ def build_cmd(ffmpeg: str, video: Path, frames_pat: str, fps: float,
     ]
 
 
-def compose(video: Path, frames_dir: Path, fps: float, out: Path,
+def compose(video: Path, color: Path, mask: Path, out: Path,
             w: int = 1080, h: int = 1920, landscape: bool = False,
             timeout: int = 240) -> dict:
     """合成。返回 `{ok, bytes, error}`，不抛（调用方是 HTTP 处理器）。"""
     if not available():
         return {"ok": False, "error": "服务器没有 ffmpeg"}
     exe = shutil.which("ffmpeg") or "ffmpeg"
-    pat = str(Path(frames_dir) / "%05d.webp")
-    cmd = build_cmd(exe, video, pat, fps, out, w, h, landscape)
+    cmd = build_cmd(exe, video, color, mask, out, w, h, landscape)
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:

@@ -3329,14 +3329,14 @@ def _clip_file(uid: int, clip_id: str) -> Path | None:
 
 
 def _overlay_compose(handler, me, query: str) -> None:
-    """`POST /app/overlay/compose?aid=&clip=&fps=&w=&h=`：透明面板帧 → 成片。
+    """`POST /app/overlay/compose?clip=&w=&h=`：面板两条轨 → 成片。
 
     为什么在服务端合成：浏览器里「取第 t 秒的视频帧」只能 seek + drawImage，
     而 `seeked` 之后新帧不一定已经贴进 canvas —— 结果是 HUD 流畅、画面卡顿
     （2026-11-30 用户连报三次，见 `garmin_cn/vcompose.py` 开头）。
-    把视频轨交给 ffmpeg，页面只画 HUD，成片的帧率就一定是原片的帧率。
+    把视频轨交给 ffmpeg，页面只画 HUD，成片帧率就一定是原片的帧率。
 
-    请求体是拼好的帧容器（`[u32 n][u32 len][webp]…`），响应直接是 mp4。
+    请求体是两段 mp4（颜色 + 遮罩）拼起来的，响应直接是成片 mp4。
     """
     from garmin_cn import vcompose as VC      # 延迟 import：纯函数，很轻
 
@@ -3348,12 +3348,11 @@ def _overlay_compose(handler, me, query: str) -> None:
         return str((v[0] if v else "") or default).strip()
 
     clip_id = one("clip")
-    fps = float(one("fps", "25") or 25)
     w = int(float(one("w", "1080") or 1080))
     h = int(float(one("h", "1920") or 1920))
     if not clip_id:
         return _json(handler, {"ok": False, "error": "缺少素材 id"}, 400)
-    if not (1 <= fps <= 120) or not (150 <= w <= 4000) or not (150 <= h <= 4000):
+    if not (150 <= w <= 4000) or not (150 <= h <= 4000):
         return _json(handler, {"ok": False, "error": "参数不合理"}, 400)
     video = _clip_file(uid, clip_id)
     if not video:
@@ -3373,7 +3372,8 @@ def _overlay_compose(handler, me, query: str) -> None:
     tmpdir.mkdir(parents=True, exist_ok=True)
     tag = uuid.uuid4().hex
     blob = tmpdir / ("panel-%s.bin" % tag)
-    frames = tmpdir / ("panel-%s" % tag)
+    color = tmpdir / ("panel-%s-color.mp4" % tag)
+    mask = tmpdir / ("panel-%s-mask.mp4" % tag)
     out = tmpdir / ("panel-%s.mp4" % tag)
     try:
         with blob.open("wb") as fh:
@@ -3384,32 +3384,27 @@ def _overlay_compose(handler, me, query: str) -> None:
                     break
                 fh.write(chunk)
                 left -= len(chunk)
-        if not VC.available():
-            return _json(handler, {"ok": False, "error": "服务器没有 ffmpeg"}, 500)
         with _COMPOSE_SEM:
             try:
-                frames_n = VC.unpack(blob, frames)
+                c_bytes, m_bytes = VC.split_tracks(blob, color, mask)
             except ValueError as e:
                 return _json(handler, {"ok": False, "error": str(e)}, 400)
             vw, vh = VC.probe_size(video)
             landscape = bool(vw and vh and vw > vh)
-            r = VC.compose(video, frames, fps, out, w=w, h=h, landscape=landscape)
+            r = VC.compose(video, color, mask, out, w=w, h=h, landscape=landscape)
         if not r.get("ok"):
             return _json(handler, {"ok": False,
                                    "error": r.get("error") or "合成失败"}, 500)
-        print("· 合成 %s：%d 帧 → %.1f MB" % (video.name, frames_n,
-                                             r["bytes"] / 1048576), flush=True)
+        print("· 合成 %s：面板 %.1f+%.1f MB → 成片 %.1f MB"
+              % (video.name, c_bytes / 1048576, m_bytes / 1048576,
+                 r["bytes"] / 1048576), flush=True)
         _send_file(handler, out, "video/mp4", cache="no-store")
     finally:
-        for p in (blob, out):
+        for p in (blob, color, mask, out):
             try:
                 p.unlink()
             except OSError:
                 pass
-        try:
-            shutil.rmtree(frames, ignore_errors=True)
-        except OSError:
-            pass
 
 
 def _upload_post(handler, me, kind: str, query: str) -> None:

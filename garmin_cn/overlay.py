@@ -836,17 +836,15 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       });
     });
   }
-  // ---- 导出：面板帧 → 服务端合成 ---------------------------------------
-  // 不在浏览器里合成了。原因见 `garmin_cn/vcompose.py`：取「第 t 秒的视频帧」
-  // 只能 seek+drawImage，而 seeked 之后新帧不一定已经贴进 canvas —— HUD 流畅、
-  // 画面卡顿。现在页面只画**透明底的 HUD**，视频轨由服务器原封不动地叠上去。
-  function frameBlob() {
-    return new Promise(function (res, rej) {
-      cv.toBlob(function (b) {
-        if (b) res(b); else rej(new Error('画布导出失败'));
-      }, 'image/webp', 0.82);
-    });
-  }
+  // ---- 导出：两条面板轨 → 服务端合成 -----------------------------------
+  // 不在浏览器里合成了（取视频帧不可靠，见 `garmin_cn/vcompose.py`）。
+  // 这里只出两条 H.264：颜色（黑底）和遮罩（灰度 = alpha），服务端
+  // alphamerge + overlay 叠到原视频上，成片帧率就是原片的帧率。
+  // **不用 WebP 图片序列**：1080×1920 一帧要 190ms 编码，40 秒的片子光编码
+  // 就三分钟；H.264 走硬件编码器，同样的片子几秒钟、体积还小十倍。
+  // 面板数据是 1Hz（轨迹/心率/配速每秒一个点），只有进度条要连续，
+  // 所以 12fps 足够 —— 再高只是多画多传。
+  var PANEL_FPS = 12;
   btnExp.addEventListener('click', async function () {
     if (btnExp.disabled) return;
     if (!CLIP || !CLIP.id) {
@@ -855,34 +853,78 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     setPlaying(false);
     btnExp.disabled = true;
     try {
-      // 帧率跟源视频走：面板帧的 PTS 和视频对齐，叠加后不会一快一慢
-      var fps = 25;
-      try {
-        var got = await Promise.race([
-          measureFps(),
-          new Promise(function (r) { setTimeout(function () { r(null); }, 4000); })
-        ]);
-        if (got) fps = got;
-      } catch (e) {}
-      var n = Math.max(1, Math.round(CDUR * fps));
-      var parts = [];
-      var head = new Uint8Array(4);
-      new DataView(head.buffer).setUint32(0, n, true);
-      parts.push(head);
-      for (var k = 0; k < n; k++) {
-        paint((k + 0.5) / fps, true);            // true = 只画 HUD，透明底
-        var b = await frameBlob();
-        var ab = await b.arrayBuffer();
-        var ln = new Uint8Array(4);
-        new DataView(ln.buffer).setUint32(0, ab.byteLength, true);
-        parts.push(ln, new Uint8Array(ab));
+      if (typeof VideoEncoder === 'undefined') {
+        say('这个浏览器不支持视频编码，换最新版 Chrome', true); return;
+      }
+      var mod;
+      try { mod = await import('/app/static/mp4-muxer.mjs'); }
+      catch (e) { say('编码组件没加载成功，检查网络后重试', true); return; }
+      var pfps = PANEL_FPS;
+      var n = Math.max(1, Math.round(CDUR * pfps));
+      var durUs = Math.round(1e6 / pfps);
+      var codec = null;
+      var cands = ['avc1.640028', 'avc1.4D0028', 'avc1.42E01E'];
+      for (var i = 0; i < cands.length && !codec; i++) {
+        try {
+          var r0 = await VideoEncoder.isConfigSupported(
+            { codec: cands[i], width: W, height: H, bitrate: 4000000, framerate: pfps });
+          if (r0 && r0.supported) codec = cands[i];
+        } catch (e) {}
+      }
+      if (!codec) { say('这个设备没有可用的 H.264 编码器', true); return; }
+      var cCv = document.createElement('canvas'); cCv.width = W; cCv.height = H;
+      var mCv = document.createElement('canvas'); mCv.width = W; mCv.height = H;
+      var cctx = cCv.getContext('2d'), mctx = mCv.getContext('2d');
+      var tC = new mod.ArrayBufferTarget(), tM = new mod.ArrayBufferTarget();
+      var muxC = new mod.Muxer({ target: tC, fastStart: 'in-memory',
+        video: { codec: 'avc', width: W, height: H, frameRate: pfps } });
+      var muxM = new mod.Muxer({ target: tM, fastStart: 'in-memory',
+        video: { codec: 'avc', width: W, height: H, frameRate: pfps } });
+      var bad = null;
+      var encC = new VideoEncoder({
+        output: function (c, m) { try { muxC.addVideoChunk(c, m); } catch (e) { bad = bad || e; } },
+        error: function (e) { bad = bad || e; } });
+      var encM = new VideoEncoder({
+        output: function (c, m) { try { muxM.addVideoChunk(c, m); } catch (e) { bad = bad || e; } },
+        error: function (e) { bad = bad || e; } });
+      var cfg = { codec: codec, width: W, height: H, bitrate: 4000000, framerate: pfps };
+      encC.configure(cfg); encM.configure(cfg);
+      for (var k = 0; k < n && !bad; k++) {
+        paint((k + 0.5) / pfps, true);        // true = 只画 HUD（透明底）
+        // 颜色轨：黑底 + 面板，等价于「已经乘过 alpha 的颜色」
+        cctx.fillStyle = '#000'; cctx.fillRect(0, 0, W, H);
+        cctx.drawImage(cv, 0, 0);
+        // 遮罩轨：同一张画面压成灰度（透明处黑、不透明处白）当 alpha
+        mctx.fillStyle = '#000'; mctx.fillRect(0, 0, W, H);
+        mctx.save();
+        try { mctx.filter = 'brightness(0) invert(1)'; } catch (e) {}
+        mctx.drawImage(cv, 0, 0);
+        mctx.restore();
+        var ts = Math.round(k * 1e6 / pfps);
+        var f1 = new VideoFrame(cCv, { timestamp: ts, duration: durUs });
+        var f2 = new VideoFrame(mCv, { timestamp: ts, duration: durUs });
+        var key = k % (pfps * 2) === 0;
+        encC.encode(f1, { keyFrame: key });
+        encM.encode(f2, { keyFrame: key });
+        f1.close(); f2.close();
+        while ((encC.encodeQueueSize > 8 || encM.encodeQueueSize > 8) && !bad) {
+          await new Promise(function (r) { setTimeout(r, 8); });
+        }
         if ((k & 3) === 0) say('画面板 ' + Math.round((k + 1) * 100 / n) + '%');
       }
-      var body = new Blob(parts, { type: 'application/octet-stream' });
-      parts = null;
+      try { await encC.flush(); } catch (e) { bad = bad || e; }
+      try { await encM.flush(); } catch (e) { bad = bad || e; }
+      try { encC.close(); } catch (e) {}
+      try { encM.close(); } catch (e) {}
+      if (bad) { say('编码失败：' + ((bad && bad.message) || bad), true); return; }
+      muxC.finalize(); muxM.finalize();
+      var cB = new Uint8Array(tC.buffer), mB = new Uint8Array(tM.buffer);
+      var hC = new Uint8Array(4), hM = new Uint8Array(4);
+      new DataView(hC.buffer).setUint32(0, cB.byteLength, true);
+      new DataView(hM.buffer).setUint32(0, mB.byteLength, true);
+      var body = new Blob([hC, cB, hM, mB]);
       say('上传面板（' + (body.size / 1048576).toFixed(1) + ' MB）…');
-      var qs = '?clip=' + encodeURIComponent(CLIP.id) + '&fps=' + fps
-             + '&w=' + W + '&h=' + H;
+      var qs = '?clip=' + encodeURIComponent(CLIP.id) + '&w=' + W + '&h=' + H;
       var r = await fetch('/app/overlay/compose' + qs, {
         method: 'POST', body: body, credentials: 'same-origin'
       });
@@ -903,8 +945,7 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       a.href = url; a.download = nm + '-面板.mp4';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
-      say('已生成 ' + (out.size / 1048576).toFixed(1) + ' MB · '
-          + Math.round(fps) + 'fps');
+      say('已生成 ' + (out.size / 1048576).toFixed(1) + ' MB');
       paint(lastT);
     } catch (e) {
       say('导出失败：' + ((e && e.message) || e), true);
