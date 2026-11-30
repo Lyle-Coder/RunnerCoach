@@ -162,7 +162,50 @@ def _pick_clip(clips: list[dict], want: str = "") -> dict | None:
     return (with_t or pool or vids)[0]
 
 
-def load(aid: str) -> tuple[dict, dict] | None:
+def _wx_ok(wx) -> bool:
+    """天气「有没有用」只看温度：空 DTO 会返回一整个全 None 的 dict。"""
+    return isinstance(wx, dict) and wx.get("temp_c") is not None
+
+
+def _backfill_weather(store, aid: str, detail: dict) -> None:
+    """缓存里没有天气就**现补一次**并写回。
+
+    两个来源会留空：
+    1. `activity.fetch_api()`（官方 API key 通道）根本不取天气——那个档位的
+       天气端点是 404，payload 里直接写的是 `"weather": None`；
+    2. SSO 通道取的那一次票过期/断网，`try/except` 把 None 吞了，于是**永久**
+       缓存成空。
+    天气只是**一次**很便宜的 GET，可缺了它 HUD 右上角整块消失——用户看到的是
+    「数据丢了」，根本不知道是被吞过一次。所以缺了就在出图前补：成功写回，
+    失败就算了（下次再试，不额外记状态）。
+
+    超时给得很短：这是「顺手刷一下」，不能让人对着校准框等 30 秒。
+    """
+    if _wx_ok(detail.get("weather")):
+        return
+    try:
+        from . import appapi
+        client = appapi._client()
+    except Exception:      # noqa: BLE001 - 没登录/没网：保持原样，不打断出图
+        return
+    try:
+        from .activity import build_weather
+        fresh = build_weather(client.get(
+            f"/activity-service/activity/{aid}/weather", timeout=6, retries=1))
+    except Exception:      # noqa: BLE001
+        return
+    if not _wx_ok(fresh):
+        return
+    detail["weather"] = fresh
+    try:
+        payload = store.get_detail(aid) or dict(detail)
+        payload["weather"] = fresh
+        store.save_detail(aid, payload)
+    except Exception:      # noqa: BLE001 - 写不进库也不该让这一页挂掉
+        pass
+
+
+def load(aid: str, repair: bool = True) -> tuple[dict, dict] | None:
     """读一份活动 + 明细。没有轨迹（室内跑/无 GPS）返回 None——这一页没法定位。"""
     from .appapi import DB      # 延迟 import：appapi 也会用到本模块的常量
     store = Store(DB)
@@ -176,6 +219,8 @@ def load(aid: str) -> tuple[dict, dict] | None:
             "SELECT payload FROM activity_detail WHERE activity_id=?", (aid,)
         ).fetchone()
         detail = json.loads(d["payload"]) if d else {}
+        if repair and detail and not _wx_ok(detail.get("weather")):
+            _backfill_weather(store, aid, detail)
     finally:
         store.conn.close()
     if not (detail.get("route") or {}).get("n"):

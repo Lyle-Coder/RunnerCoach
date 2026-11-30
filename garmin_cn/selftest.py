@@ -10035,6 +10035,10 @@ def run() -> int:
     assert "function zone(" in _ov25 and "private fun zoneColor(" in _hud_kt, \
         "心率区间函数没了：105 bpm 会被写死标红，看不出强度"
     assert '"hrmax": _hrmax()' in _ov25, "build() 没带最大心率，HUD 判不了区间"
+    # 天气：`fetch_api`（官方 key 通道）压根不取天气，SSO 那次票过期也会把
+    # weather=None 永久写进缓存 —— 表现就是「HUD 右上角整块没了」。
+    assert "_backfill_weather(" in _ov25 and "timeout=6, retries=1" in _ov25, \
+        "天气缺了不再补：空天气会被永久缓存，出片右上角直接没有天气"
     assert 'plan.optInt("hrMax", 0)' in _hud_kt, "原生 HUD 没读 hrMax，区间色永远不出"
     assert 'track = [[la, lo] for la, lo in zip(rt["lat"], rt["lon"])]' in _ov25, \
         "面板用了 detail.track（抽稀过）：和 1Hz 序列不等长，播放头越界后凭空消失"
