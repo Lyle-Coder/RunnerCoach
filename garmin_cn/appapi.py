@@ -4186,6 +4186,21 @@ def _activity_for_clip(store, clip_item: dict) -> str:
     return best
 
 
+def _epoch_of(raw) -> int:
+    """出发时刻 → epoch 秒。支持 "YYYY-mm-dd HH:MM:SS" 字符串和数字两种形态。"""
+    import datetime as _dt
+    import time as _t
+    if isinstance(raw, (int, float)) and raw > 0:
+        return int(raw)
+    s = str(raw or "").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return int(_t.mktime(_dt.datetime.strptime(s, fmt).timetuple()))
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
 def panel_plan(clip_id: str = "") -> dict:
     """出片前的对齐信息：这段素材落在**哪次活动**、从第几秒开始。
 
@@ -4250,7 +4265,10 @@ def panel_plan(clip_id: str = "") -> dict:
             # （1080p 带 alpha 的 PNG 在手机上编码要几百毫秒，一帧一次没法用）。
             "w": int(data.get("w") or 1080),
             "h": int(data.get("h") or 1920),
-            "start": int(data.get("start") or 0),
+            # `data["start"]` 是 "2026-11-29 20:54:51" 这种**字符串**（数据库里的
+            # 出发时刻），不是时间戳。HUD 要 epoch 秒来算墙上时间，这里转换一次；
+            # 转不动就给 0，PanelHud 会显示 "--:--:--" 而不是整段出不了片。
+            "start": _epoch_of(data.get("start")),
             "dist": float(data.get("dist") or 0),
             "dur": float(data.get("dur") or 0),
             "segDur": float(data.get("segDur") or 0),

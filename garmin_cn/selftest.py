@@ -6816,9 +6816,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.26 → 198：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.27 → 199：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 198' in (
+    assert 'versionCode = 199' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10096,6 +10096,10 @@ def run() -> int:
     assert "SimpleDateFormat" in _hud_src, \
         "PanelHud 的墙上时间没按本地时区格式化（会差几小时）"
     assert "PanelHud(hudPlan)" in _main25b, "App 没把 plan 交给原生 HUD"
+    # `data["start"]` 是 "2026-11-29 20:54:51" 字符串，直接 int() 会抛
+    # ValueError: invalid literal for int() —— 出片前就崩，用户只看到红字。
+    assert "def _epoch_of(" in _aa25b and '"start": _epoch_of(' in _aa25b, \
+        "panel_plan 的出发时刻没做字符串→epoch 转换，int() 会直接抛 ValueError"
     # 朝向：竖拍素材的容器旋转必须搬进剪出来的文件，否则预览/出片全是横的
     _kt = ROOT / "android/app/src/main/java/mm/runnercoach/app"
     assert "setOrientationHint" in (_kt / "ClipTrimmer.kt").read_text(encoding="utf-8"), \
