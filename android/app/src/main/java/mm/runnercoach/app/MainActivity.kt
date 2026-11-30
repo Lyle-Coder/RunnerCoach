@@ -4722,32 +4722,39 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 return@thread
             }
             val dir = java.io.File(r.optString("dir"))
-            val frames = r.optInt("frames", 0)
-            val fps = r.optInt("fps", 30)
+            val hudCount = r.optInt("frames", 0)          // HUD 层数（12fps）
+            val hudFps = r.optInt("fps", 12)
             val run = r.optString("run", "")
             val html = r.optString("html", "")
             val cl = r.optJSONObject("clip") ?: JSONObject()
             val src = cl.optString("path", "")
-            if (frames < 2 || run.isBlank() || html.isBlank() || src.isBlank()) {
+            if (hudCount < 2 || run.isBlank() || html.isBlank() || src.isBlank()) {
                 ui { busy(false); toast("面板数据不完整，重试一次") }
                 return@thread
             }
-            // 整幅背景：长边按成片 1080 抽，别用卡片缩略图的 720
+            // 视频必须是**原片帧率**：之前按 HUD 的 12fps 抽帧，等于把视频也
+            // 降成 12fps（用户：「hud 的帧率降了，怎么视频也降了」）。
+            // 现在两者分开：视频按源 fps 抽、按源 fps 编，HUD 只做 12fps 的图层。
+            val dur = r.optDouble("duration", 0.0)
+            val vFps = MotionClips.fpsOf(src).coerceIn(10, 60)
+            val vFrames = minOf(6000, maxOf(2, Math.round(dur * vFps).toInt()))
             ui { subtitle.text = "准备素材画面…" }
             val t0 = System.currentTimeMillis()
-            val info = MotionClips.extract(src, java.io.File(dir, "v"), fps,
-                frames, 1080, cl.optInt("rotate", 0),
-                cl.optInt("w", 0), cl.optInt("h", 0))
-            Log.i(TAG, "panel clip frames ${info.n}/$frames @ ${info.w}x${info.h}, " +
-                "${(System.currentTimeMillis() - t0) / 1000}s, run=$run")
+            val info = MotionClips.extract(src, dir, vFps, vFrames, 1080,
+                cl.optInt("rotate", 0), cl.optInt("w", 0), cl.optInt("h", 0),
+                prefix = "f_")
+            Log.i(TAG, "panel clip frames ${info.n}/$vFrames @ ${info.w}x${info.h} " +
+                "${vFps}fps, ${(System.currentTimeMillis() - t0) / 1000}s, run=$run")
             if (info.n < 2) {
                 ui { busy(false); toast("素材抽帧失败，重新导入一次再试") }
                 return@thread
             }
             ui {
-                // 素材可能比记录短几十毫秒：以实际抽到的帧数为准
-                startMotionView(run, minOf(frames, info.n), fps, html,
-                    r.optString("name", "视频面板"), "面板视频")
+                // 素材可能比记录短几十毫秒：以实际抽到的帧数为准。
+                // 页面只画 HUD（hudCount 层），编码器按 info.n 帧、vFps 出片。
+                startMotionView(run, minOf(vFrames, info.n), vFps, html,
+                    r.optString("name", "视频面板"), "面板视频",
+                    hudFps = hudFps, hudCount = hudCount)
             }
         }
     }
@@ -4761,9 +4768,14 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
      */
     private fun startMotionView(run: String, frames: Int, fps: Int,
                                 htmlPath: String, title: String,
-                                kind: String = "回放") {
+                                kind: String = "回放",
+                                hudFps: Int = 0, hudCount: Int = 0) {
         val name = htmlPath.substringAfterLast('/')
-        val url = "http://127.0.0.1:$port/$name?export=1&total=$frames&fps=$fps&run=$run"
+        // 页面要循环的帧数是**HUD 层数**（面板）或整帧数（回放）
+        val pageTotal = if (hudFps > 0) hudCount else frames
+        val pageFps = if (hudFps > 0) hudFps else fps
+        val url = "http://127.0.0.1:$port/$name?export=1&total=$pageTotal" +
+            "&fps=$pageFps&run=$run"
         val view = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.textZoom = 100
@@ -4909,7 +4921,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     encodeDone.set(done)
                     if (done > 0) lastProgressAt.set(System.currentTimeMillis())
                     report()
-                }, { detach() })
+                }, { detach() }, hudFps = hudFps, hudCount = hudCount)
             encoded.set(true)
             if (ok) report(100)   // 只有成功才强制到 100%，超时后别显示满格
             detach()
@@ -4975,10 +4987,26 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         return null
     }
 
+    /**
+     * 等第 i 层 HUD（`hud_00000.png`）。页面比编码器快得多（12fps 画一层只要
+     * 几毫秒），正常情况下立刻就有；还没画出来时**最多等 8 秒**，之后返回 null，
+     * 编码器沿用上一层 HUD —— 绝不因为等图层把视频帧丢掉。
+     */
+    private fun awaitHud(dir: File, i: Int, cancel: AtomicBoolean): File? {
+        val f = File(dir, String.format(Locale.US, "hud_%05d.png", i))
+        val until = System.currentTimeMillis() + 8000
+        while (!cancel.get() && System.currentTimeMillis() < until) {
+            if (f.isFile && f.length() > 256) return f
+            Thread.sleep(10)
+        }
+        return if (f.isFile) f else null
+    }
+
     private fun encodeMotion(run: String, fps: Int, title: String, total: Int,
                              cancel: AtomicBoolean, startedAt: Long,
                              lastProgressAt: AtomicLong,
-                             report: (Int) -> Unit, detach: () -> Unit): Boolean {
+                             report: (Int) -> Unit, detach: () -> Unit,
+                             hudFps: Int = 0, hudCount: Int = 0): Boolean {
         val st = apiCall("motion_status", run)
         val dir = File(st.optString("dir"))
         // 页面是先 POST 时间轴、再推第 0 帧。等到时间轴和首帧都在，
@@ -5025,6 +5053,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             frameAt = MotionEncoder.FrameAt { i ->
                 awaitFrame(dir, i, cancel, lastProgressAt)
             },
+            hudFps = hudFps,
+            hudCount = hudCount,
+            hudAt = if (hudFps > 0) MotionEncoder.FrameAt { i ->
+                awaitHud(dir, i, cancel)
+            } else null,
             cancelled = { cancel.get() },
             onProgress = report)
         apiCall("motion_cleanup", run)

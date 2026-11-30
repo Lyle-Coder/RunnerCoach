@@ -1,8 +1,10 @@
 package mm.runnercoach.app
 
 import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -36,7 +38,7 @@ object MotionClips {
      */
     fun extract(src: String, outDir: File, targetFps: Int, maxFrames: Int,
                 longEdge: Int, rotate: Int = 0, expectW: Int = 0, expectH: Int = 0,
-                cancelled: () -> Boolean = { false }): Info {
+                prefix: String = "", cancelled: () -> Boolean = { false }): Info {
         if (src.isBlank()) return Info(0, 0.0, 0, 0)
         if (!File(src).isFile) return Info(0, 0.0, 0, 0)
         return try {
@@ -54,8 +56,10 @@ object MotionClips {
                     val us = (i * 1_000_000L / max(0.001, fps)).toLong()
                     val bmp = rd.frame(us, longEdge, rotate) ?: continue
                     if (outW == 0) { outW = bmp.width; outH = bmp.height }
+                    val dst = if (prefix.isEmpty()) File(outDir, "$i.jpg")
+                              else File(outDir, String.format(Locale.US, "%s%05d.jpg", prefix, i))
                     try {
-                        FileOutputStream(File(outDir, "$i.jpg")).use {
+                        FileOutputStream(dst).use {
                             bmp.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it)
                         }
                         done++
@@ -68,6 +72,29 @@ object MotionClips {
             }
         } catch (t: Throwable) {
             Info(0, 0.0, 0, 0)
+        }
+    }
+
+    /**
+     * 源视频的**真实帧率**。面板出片要按它抽帧、按它编码 ——
+     * 用 HUD 的帧率（12）去编视频，画面就会一顿一顿（2026-11-30 用户报的）。
+     *
+     * `METADATA_KEY_CAPTURE_FRAMERATE` 是相机写入的采集帧率，最准；
+     * 读不到就按 30 兜底（不猜 24/25，宁可多一帧也别少）。
+     */
+    fun fpsOf(src: String): Int {
+        if (src.isBlank() || !File(src).isFile) return 30
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(src)
+            val f = mmr.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)
+                ?.toDoubleOrNull() ?: 0.0
+            if (f >= 8.0 && f <= 120.0) Math.round(f).toInt() else 30
+        } catch (t: Throwable) {
+            30
+        } finally {
+            try { mmr.release() } catch (_: Throwable) {}
         }
     }
 }

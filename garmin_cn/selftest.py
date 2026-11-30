@@ -3459,7 +3459,7 @@ def run() -> int:
     assert "opts.inBitmap = it" in _me and "inMutable = true" in _me, \
         "每帧还在重新分配 8MB 解码缓冲，720 帧会有 5GB+ 的 GC 压力"
     assert "reusable?.recycle()" in _me, "复用的 Bitmap 最终没释放"
-    assert "GLUtils.texSubImage2D" in _me or "gl!!.draw(bmp, pts)" in _me, \
+    assert "GLUtils.texSubImage2D" in _me or "gl!!.draw(shot, pts)" in _me, \
         "GPU 路径没有逐帧提交画面"
     _gl = (_kt_dir / "MotionGL.kt").read_text("utf-8")
     assert "eglPresentationTimeANDROID(display, eglSurface, ptsUs * 1000L)" in _gl, \
@@ -6815,9 +6815,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.24 → 196：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.25 → 197：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 196' in (
+    assert 'versionCode = 197' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10042,7 +10042,12 @@ def run() -> int:
     # App 端出片：页面要能在 "只贴原生抽好的图" 的模式下跑起来
     assert "var EXP = __EXP__ === 1;" in _ov25 and "runPanelExport" in _ov25, \
         "面板页缺 App 出片模式（逐帧贴原生抽好的图 + POST /__frame）"
-    assert "/__frame?i=" in _ov25, "出片模式没把整幅 JPEG 交给原生编码"
+    # 2026-11-30 起：页面只出**透明 HUD 图层**（PNG），视频帧按原片帧率由原生抽、
+    # 由编码器叠上去。用 JPEG 整帧合成会把视频帧率一起拖到 HUD 的帧率。
+    assert "/__hud?i=" in _ov25 and "image/png" in _ov25, \
+        "出片模式没把透明 HUD 图层交给原生（视频帧率会被 HUD 拖下去）"
+    assert "/__frame?i=" not in _ov25, \
+        "面板又在浏览器里整帧合成了：视频帧率会跟着 HUD 一起降"
     _aa25b = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     assert "def panel_html(" in _aa25b and '"panel_html",' in _aa25b, \
         "appapi 没暴露 panel_html：App 端拿不到出片页和帧目录"
@@ -10068,6 +10073,23 @@ def run() -> int:
         "校准框没有画面预览（拖视频位置取帧 + 同刻 HUD 数字对照）"
     assert '"series": series' in _aa25b, \
         "panel_plan 没发 1Hz 轨迹序列，校准框只能干等后端"
+    # 视频帧率必须跟原片走：HUD 可以是 12fps，视频不能。
+    _clips25 = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MotionClips.kt") \
+        .read_text(encoding="utf-8")
+    assert "fun fpsOf(" in _clips25 and "METADATA_KEY_CAPTURE_FRAMERATE" in _clips25, \
+        "没有读源视频帧率：面板会按 HUD 的 12fps 抽视频帧，画面变卡"
+    assert "prefix" in _clips25, "抽帧没有文件名前缀参数，视频帧和 HUD 图层会混在一起"
+    _enc25 = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MotionEncoder.kt") \
+        .read_text(encoding="utf-8")
+    assert "hudFps" in _enc25 and "private class Panel" in _enc25, \
+        "编码器没有 HUD 图层叠加：视频帧率只能被 HUD 拖着走"
+    assert "panel!!.compose(i, bmp)" in _enc25, \
+        "编码循环没有把 HUD 叠到每个视频帧上"
+    _srv25 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert 'startswith("/__hud")' in _srv25 and 'hud_{i:05d}.png' in _srv25, \
+        "本机服务没有收 HUD 图层的接口"
+    assert "awaitHud(" in _main25b and "hudFps = hudFps" in _main25b, \
+        "App 没把 HUD 图层参数接到编码器上"
     # 朝向：竖拍素材的容器旋转必须搬进剪出来的文件，否则预览/出片全是横的
     _kt = ROOT / "android/app/src/main/java/mm/runnercoach/app"
     assert "setOrientationHint" in (_kt / "ClipTrimmer.kt").read_text(encoding="utf-8"), \

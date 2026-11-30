@@ -967,29 +967,31 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       im.src = FRAMES + k + '.jpg';
     });
   }
-  function grabJpeg() {
-    // `toDataURL` 是同步编码：离屏 WebView 里定时器会被节流、`toBlob` 的回调
-    // 可能迟迟不来，整个导出就永久停在那一帧（回放出片踩过这个坑）。
+  function grabPng() {
+    // 必须是 PNG：HUD 是**透明图层**，要交给原生编码器叠到原帧率的视频上。
+    // JPEG 没有 alpha，用它就只能整帧合成 —— 那样视频帧率会被 HUD 带下去。
+    // `toDataURL` 同步编码：离屏 WebView 里定时器会被节流、`toBlob` 可能
+    // 迟迟不回调，整个导出会永久停在那一帧（回放出片踩过这个坑）。
     try {
-      var s = cv.toDataURL('image/jpeg', 0.72);
-      var m = /^data:image\/jpeg;base64,(.*)$/.exec(s);
+      var s = cv.toDataURL('image/png');
+      var m = /^data:image\/png;base64,(.*)$/.exec(s);
       if (!m) return null;
       var bin = atob(m[1]), u8 = new Uint8Array(bin.length);
       for (var k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
-      return new Blob([u8], { type: 'image/jpeg' });
+      return new Blob([u8], { type: 'image/png' });
     } catch (e) { return null; }
   }
-  async function postFrame(i, blob) {
+  async function postHud(i, blob) {
     if (!blob) return false;
-    // `run` 由原生在 URL 上带进来：帧要落到 `_frames/<run>/f_*.jpg`，
-    // 编码线程盯着那个目录边收边编。
+    // `run` 由原生在 URL 上带进来：图层落到 `_frames/<run>/hud_*.png`，
+    // 编码线程按帧号取（缺了就等，和视频帧的等待方式一样）。
     var run = '';
     try { run = new URLSearchParams(location.search).get('run') || ''; } catch (e) {}
     for (var k = 0; k < 3; k++) {
       var ac = new AbortController();
       var to = setTimeout(function () { ac.abort(); }, 8000);
       try {
-        var r = await fetch('/__frame?i=' + i + (run ? '&run=' + run : ''),
+        var r = await fetch('/__hud?i=' + i + (run ? '&run=' + run : ''),
                             { method: 'POST', body: blob, signal: ac.signal });
         clearTimeout(to);
         if (r && r.ok) return true;
@@ -999,38 +1001,31 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     return false;
   }
   async function runPanelExport() {
-    if (!FRAMES || !TOTAL) { say('没有可用的素材帧', true); return; }
-    ready = true;                      // 不走 <video>，画的是 CUR_IMG
-    var bad = 0, t0 = Date.now();
-    var tLoad = 0, tPaint = 0, tPost = 0;
-    // 预取下一帧：图片解码和上一帧的「画+编码+上传」重叠，省掉每次的等待。
-    var next = loadFrame(0);
+    if (!TOTAL) { say('面板帧数为 0', true); return; }
+    // 只画 HUD（透明底）。视频帧由原生按**原片帧率**抽好、由编码器叠在下面，
+    // 所以这里既不加载 `_frames/v/*.jpg`，也不做任何整帧合成。
+    ready = false;
+    var bad = 0, t0 = Date.now(), tPaint = 0, tPost = 0;
     for (var k = 0; k < TOTAL; k++) {
       var a = Date.now();
-      var img = await next;
-      tLoad += Date.now() - a;
-      if (!img) { say('第 ' + (k + 1) + ' 帧读不到', true); return; }
-      next = (k + 1 < TOTAL) ? loadFrame(k + 1) : Promise.resolve(null);
-      CUR_IMG = img;
-      var b = Date.now();
-      paint(k / EXFPS);
-      var blob = grabJpeg();
-      tPaint += Date.now() - b;
+      paint(k / EXFPS, true);                 // true = 只画 HUD，透明底
+      var blob = grabPng();
+      tPaint += Date.now() - a;
       var c = Date.now();
-      var ok = await postFrame(k, blob);
+      var ok = await postHud(k, blob);
       tPost += Date.now() - c;
       if (!ok && ++bad >= 20) {
-        say('连续 ' + bad + ' 帧没送到，导出中断', true); return;
+        say('连续 ' + bad + ' 层 HUD 没送到，导出中断', true); return;
       }
       if (ok) bad = 0;
-      if ((k & 7) === 0) say('渲染 ' + Math.round((k + 1) * 100 / TOTAL) + '%');
+      if ((k & 15) === 0) say('画 HUD ' + Math.round((k + 1) * 100 / TOTAL) + '%');
     }
     var ms = Date.now() - t0;
-    // logcat 里能直接看到瓶颈在哪一段（chromium 标签）
-    console.log('panel timing frames=' + TOTAL + ' total=' + ms + 'ms'
-      + ' load=' + Math.round(tLoad) + ' paint+jpeg=' + Math.round(tPaint)
-      + ' post=' + Math.round(tPost) + ' (' + (ms / TOTAL).toFixed(1) + 'ms/帧)');
-    say('已渲染 ' + TOTAL + ' 帧（' + (ms / 1000).toFixed(1) + ' 秒）');
+    console.log('panel hud timing frames=' + TOTAL + ' total=' + ms + 'ms'
+      + ' paint+png=' + Math.round(tPaint) + ' post=' + Math.round(tPost));
+    say('已画 ' + TOTAL + ' 层 HUD（' + (ms / 1000).toFixed(1) + ' 秒）');
+    try { await fetch('/__done?run=' + (new URLSearchParams(location.search).get('run') || ''),
+                      { method: 'POST', body: '{}' }); } catch (e) {}
   }
 
   // ---- 启动 -----------------------------------------------------------
