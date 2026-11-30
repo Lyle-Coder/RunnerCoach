@@ -4340,6 +4340,8 @@ def panel_plan(clip_id: str = "") -> dict:
             "start": _epoch_of(data.get("start")),
             "dist": float(data.get("dist") or 0),
             "dur": float(data.get("dur") or 0),
+            # 心率区间（Z1–Z5）判定用；0 表示没配最大心率，HUD 不上区间色
+            "hrMax": int(data.get("hrmax") or 0),
             "segDur": float(data.get("segDur") or 0),
             "track": data.get("track") or [],
             "weather": data.get("weather"),

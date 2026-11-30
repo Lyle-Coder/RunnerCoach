@@ -6816,9 +6816,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.33 → 205：组内通知按运动类型说「骑了 /
-    # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 205' in (
+    # 每次发版要同步改这里（本次 2.1.34 → 206：HUD 改版——配速升为主数字、
+    # 指标前置线性 icon、心率按 Z1–Z5 染色、顶部天气带湿度/风图标）。
+    assert 'versionCode = 206' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10025,7 +10025,17 @@ def run() -> int:
         .read_text(encoding="utf-8")
     assert "private val land = w > h" in _hud_kt and "if (land) LY(" in _hud_kt, \
         "原生 HUD 没按画布方向选版式：横版成片的数据会挤在左上角"
-    assert "1012f, 96f, 22f" in _hud_kt, "原生 HUD 缺横版版式常量（要和 overlay.py 的 LY 一致）"
+    assert "1006f, 4f, 82f, 19f" in _hud_kt, "原生 HUD 缺横版版式常量（要和 overlay.py 的 LY 一致）"
+    # HUD v8（2.1.34）：配速升为主数字、每项指标前置线性 icon、心率按 Z1–Z5 染色、
+    # 顶部天气带湿度/风图标。两端必须同构 —— 否则网页预览和 App 出片是两套版式。
+    for _k in ("gauge", "pin", "clock", "heart", "pulse", "flag", "drop", "wind",
+               "sun", "cloud", "rain", "snow"):
+        assert f'{_k}:' in _ov25 or f'"{_k}"' in _ov25, f"HUD 网页端少了 icon {_k}"
+        assert f'"{_k}"' in _hud_kt, f"原生 HUD 少了 icon {_k}（两端要一起改）"
+    assert "function zone(" in _ov25 and "private fun zoneColor(" in _hud_kt, \
+        "心率区间函数没了：105 bpm 会被写死标红，看不出强度"
+    assert '"hrmax": _hrmax()' in _ov25, "build() 没带最大心率，HUD 判不了区间"
+    assert 'plan.optInt("hrMax", 0)' in _hud_kt, "原生 HUD 没读 hrMax，区间色永远不出"
     assert 'track = [[la, lo] for la, lo in zip(rt["lat"], rt["lon"])]' in _ov25, \
         "面板用了 detail.track（抽稀过）：和 1Hz 序列不等长，播放头越界后凭空消失"
     assert 'base = _f(rt.get("t0"), 0.0) / 1000.0' in _ov25, \
@@ -10202,9 +10212,9 @@ def run() -> int:
         "网页版没有 /app/overlay/compose 路由"
     assert 'id="off"' in _ov25 and "OFFSET" in _ov25, \
         "面板缺校准滑块：手机与手表时钟差几十秒，整条 HUD 全错位且看不出来"
-    assert "SEGD" in _ov25 or "30,140,99" in _ov25, \
-        "进度条丢了「本段覆盖」（本段区间要比整场进度更深一档）"
-    assert "var ry = LY.barY" in _ov25 and "barY: 1800" in _ov25 and "barY: 1012" in _ov25, \
+    assert "本段覆盖" in _ov25, \
+        "进度条丢了「本段覆盖」（本段区间要比整场进度浅绿一档）"
+    assert "ry = LY.barY" in _ov25 and "barY: 1834" in _ov25 and "barY: 1006" in _ov25, \
         "进度尺位置丢了：整场线性尺是唯一能看出「本段占全程多少」的地方"
     _wa25 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
     assert '"/app/overlay"' in _wa25 and "def _overlay_page(" in _wa25, \

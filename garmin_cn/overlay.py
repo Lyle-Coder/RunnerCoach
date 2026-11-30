@@ -254,6 +254,8 @@ def build(aid: str, clip_id: str = "", web: bool = True,
         "dateLabel": _date_label(str(row.get("date") or ""), t_start),
         "dur": round(dur, 1), "dist": round(total, 1),
         "t": rt["t"], "d": rt["d"], "hr": rt["hr"], "v": rt["v"], "cad": cad,
+        # 心率区间判定用（Z1–Z5）。为 0 时 HUD 不上区间色，不猜。
+        "hrmax": _hrmax(),
         "track": project(track, map_px, map_px),
         "segA": round(t_a, 1), "segDur": round(c_dur, 2), "approx": approx,
         "segWhy": seg_why, "segGap": round(seg_gap, 0),
@@ -282,6 +284,17 @@ def build(aid: str, clip_id: str = "", web: bool = True,
                   for c in clips if (c.get("kind") or "").lower() != "image"
                   and c.get("exists")],
     }
+
+
+def _hrmax() -> int:
+    """最大心率（用户配置的跑项生理参数）。拿不到返回 0 —— HUD 就不上区间色，
+    心率用中性色而不是写死一个「红」。"""
+    try:
+        from . import sports
+        v = _f((sports.profile("run") or {}).get("max_hr"))
+        return int(v) if v > 80 else 0
+    except Exception:      # noqa: BLE001 - 读配置失败不该让整页挂掉
+        return 0
 
 
 def _date_label(date: str, t_start: int) -> str:
@@ -445,7 +458,11 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   // width/height 会让横版的所有绘制坐标跑出画布，整页只剩左上角一块。
   var W = D.w, H = D.h;
   var FONT = '"Microsoft YaHei UI","PingFang SC","Segoe UI",system-ui,sans-serif';
-  var ACCENT = '#34D399', SEGD = '#1E8C63';
+  // 设计语言 token（`garmin_cn/design.py`）：HUD 里不写第二套绿、第二套红
+  var INK = '#E9F0F8', INK2 = '#A6B8CD', INK3 = '#7A8DA4';
+  var OK = '#3FD39A', BRAND = '#3B82F6', CYAN = '#22D3EE', VIOLET = '#A78BFA';
+  var WARN = '#F5A524', BAD = '#F2555A';
+  var ACCENT = OK;
   var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
   // 必须在拿到 cv 之后再设（写在上面对 W/H 那行是 ReferenceError，整页脚本会挂）
   cv.width = W; cv.height = H;
@@ -462,23 +479,25 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   // 集中在这里是为了不再出现"改了横版忘了竖版"——以前 JS 和 Python 各写一套
   // 坐标，第一次 fillText 就 ReferenceError 过一次。
   var LY = (W > H) ? {
-    pad: 64, map: 300, mapY: 676,
-    clockY: 116, clockS: 58, dateY: 158, dateS: 23, warnY: 196,
-    wxY: 116, wxS: 50, wxSubY: 160, wxSubS: 21,
-    distY: 812, distS: 104, kmS: 30,
-    elY: 866, elS: 24,
-    labY: 916, labS: 23, valY: 960, valS: 46, cellW: 236,
-    barY: 1012, barW: 96, pctS: 22,
-    shadeH: 260, shadeFrom: .62
+    pad: 72, map: 320, mapY: 630,
+    clockY: 112, clockS: 44, dateY: 150, dateS: 19, warnY: 184,
+    wxY: 108, wxS: 36, wxSubY: 146, wxSubS: 18,
+    paceLabY: 646, labS: 20, iconS: 19,
+    paceY: 730, paceS: 84, unitS: 22,
+    cellLabY: 800, cellValY: 848, valS: 40, cellW: 216,
+    distY: 936, distS: 38, distUnitS: 19,
+    barY: 1006, barH: 4, pctS: 19, barW: 82,
+    shadeH: 230, shadeFrom: .58
   } : {
-    pad: 44, map: 280, mapY: 1490,
-    clockY: 104, clockS: 46, dateY: 140, dateS: 21, warnY: 176,
-    wxY: 104, wxS: 40, wxSubY: 140, wxSubS: 19,
-    distY: 1516, distS: 92, kmS: 26,
-    elY: 1554, elS: 20,
-    labY: 1608, labS: 20, valY: 1650, valS: 40, cellW: 182,
-    barY: 1800, barW: 96, pctS: 19,
-    shadeH: 300, shadeFrom: .70
+    pad: 56, map: 300, mapY: 1444,
+    clockY: 118, clockS: 46, dateY: 158, dateS: 19, warnY: 194,
+    wxY: 116, wxS: 40, wxSubY: 156, wxSubS: 19,
+    paceLabY: 1466, labS: 21, iconS: 20,
+    paceY: 1556, paceS: 92, unitS: 22,
+    cellLabY: 1632, cellValY: 1684, valS: 44, cellW: 220,
+    distY: 1774, distS: 42, distUnitS: 20,
+    barY: 1834, barH: 4, pctS: 20, barW: 86,
+    shadeH: 320, shadeFrom: .70
   };
   var PAD = LY.pad, CARD_W = LY.map, CARD_H = LY.map;
   var stageEl = document.getElementById('stage');
@@ -597,31 +616,101 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     ctx.fillStyle = g2; ctx.fillRect(0, H * LY.shadeFrom, W, H * (1 - LY.shadeFrom));
   }
 
+  // ---- 图标：24×24 线性，stroke 2，圆头（`PanelHud.kt` 里同一组）--------
+  // 指标前面一枚小 icon，比「配速 / 心率」这种纯文字标签更快认出来 ——
+  // 途中看视频的人是扫一眼，不是读字。坐标只在 24 单位里写，靠 scale 缩。
+  var ICONS = {
+    gauge: ['M4 16.4a8 8 0 1 1 16 0', 'M12 16.2l3.8-5.4'],
+    pin: ['M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11z',
+          'M12 12.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2z'],
+    clock: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 7.4V12l3.2 2.1'],
+    heart: ['M12 20s-7-4.6-7-9a4 4 0 0 1 7-2.4A4 4 0 0 1 19 11c0 4.4-7 9-7 9z'],
+    pulse: ['M3 12h4l2.2-6 3.6 12 2.2-6H21'],
+    sun: ['M12 16.6a4.6 4.6 0 1 0 0-9.2 4.6 4.6 0 0 0 0 9.2z',
+          'M12 2.4v2.4M12 19.2v2.4M2.4 12h2.4M19.2 12h2.4',
+          'M5.1 5.1l1.7 1.7M17.2 17.2l1.7 1.7M18.9 5.1l-1.7 1.7M6.8 17.2l-1.7 1.7'],
+    cloud: ['M7.6 18.2a4.6 4.6 0 0 1 .2-9.2 6.2 6.2 0 0 1 11.8 1.7 3.6 3.6 0 0 1-.7 7.5z'],
+    rain: ['M7.6 15.4a4.4 4.4 0 0 1 .2-8.8A6 6 0 0 1 19 8.2a3.4 3.4 0 0 1-.7 7.2',
+           'M8.6 18.2l-1 2.4M13 18.2l-1 2.4M17.4 18.2l-1 2.4'],
+    snow: ['M7.6 15.4a4.4 4.4 0 0 1 .2-8.8A6 6 0 0 1 19 8.2a3.4 3.4 0 0 1-.7 7.2',
+           'M9 18.6v2.6M7.8 19.9h2.4M15 18.6v2.6M13.8 19.9h2.4'],
+    drop: ['M12 3.2s6 6.6 6 10.6a6 6 0 0 1-12 0c0-4 6-10.6 6-10.6z'],
+    wind: ['M3 8.4h10.4a2.9 2.9 0 1 0-2.9-2.9', 'M3 12h15.4',
+           'M3 15.6h8.6a2.9 2.9 0 1 1-2.9 2.9'],
+    flag: ['M6.6 21V3.6', 'M6.6 4.2h11l-3.6 4 3.6 4h-11']
+  };
+  function icon(name, x, y, size, color, lw) {
+    var d = ICONS[name];
+    if (!d) return;
+    var k = size / 24;
+    ctx.save();
+    ctx.translate(x, y - size / 2);
+    ctx.scale(k, k);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = (lw || 2) / k;   // 线宽按 CSS px 算，别被 scale 放大
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.shadowBlur = 0;
+    for (var i = 0; i < d.length; i++) ctx.stroke(new Path2D(d[i]));
+    ctx.restore();
+  }
+  // 心率区间：按最大心率百分比分档（`docs/HUD叠加层设计.md` §3）。
+  // 写死一个红色会让 105 bpm 的恢复跑标成「超限」，看不出强度。
+  function zone(hr, hrmax) {
+    if (!hr || !hrmax) return null;
+    var f = hr / hrmax;
+    if (f < .60) return { k: 'Z1', c: INK2 };
+    if (f < .70) return { k: 'Z2', c: OK };
+    if (f < .80) return { k: 'Z3', c: BRAND };
+    if (f < .90) return { k: 'Z4', c: WARN };
+    return { k: 'Z5', c: BAD };
+  }
+  function wxIcon(t) {
+    t = String(t || '');
+    if (t.indexOf('雨') >= 0) return 'rain';
+    if (t.indexOf('雪') >= 0) return 'snow';
+    if (t.indexOf('晴') >= 0) return 'sun';
+    return 'cloud';
+  }
+  function txt(s, x, y, size, weight, color, align) {
+    ctx.font = weight + ' ' + size + 'px ' + FONT;
+    ctx.fillStyle = color;
+    ctx.textAlign = align || 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(s, x, y);
+    return ctx.measureText(s).width;
+  }
+
   function drawTop(tAct) {
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 14;
-    ctx.font = '700 ' + LY.clockS + 'px ' + FONT; ctx.fillStyle = '#F2F7FB';
-    ctx.fillText(hhmmss(T0 + tAct), PAD, LY.clockY);
-    ctx.font = '400 ' + LY.dateS + 'px ' + FONT; ctx.fillStyle = 'rgba(206,220,233,.86)';
-    ctx.fillText(D.dateLabel, PAD, LY.dateY);
+    ctx.shadowColor = 'rgba(0,0,0,.62)'; ctx.shadowBlur = 16;
+    txt(hhmmss(T0 + tAct), PAD, LY.clockY, LY.clockS, '700', '#F4F8FC');
+    if (D.dateLabel) txt(D.dateLabel, PAD, LY.dateY, LY.dateS, '400', 'rgba(206,220,233,.9)');
     var wx = D.weather;
     if (wx && wx.temp != null) {
-      ctx.textAlign = 'right';
-      ctx.font = '600 ' + LY.wxS + 'px ' + FONT; ctx.fillStyle = '#F2F7FB';
-      var tt = Math.round(wx.temp) + '℃';
-      ctx.fillText(tt, W - PAD, LY.wxY);
-      var tw = ctx.measureText(tt).width;
+      // 右上角：温度 · 天气 · 湿度 · 风，每一项都带一枚 icon。
+      // 从右往左摆（右缘永远贴 PAD），天气文案长短不会把温度挤歪。
+      var x = W - PAD;
+      var wt = Math.round(wx.temp) + '℃';
+      txt(wt, x, LY.wxY, LY.wxS, '700', '#F4F8FC', 'right');
+      x -= ctx.measureText(wt).width + 10;
       if (wx.text) {
-        ctx.font = '500 ' + LY.wxSubS + 'px ' + FONT; ctx.fillStyle = 'rgba(226,236,246,.9)';
-        ctx.fillText(wx.text, W - PAD - tw - 10, LY.wxY);
+        txt(wx.text, x, LY.wxY, LY.wxSubS + 2, '500', 'rgba(214,226,238,.92)', 'right');
+        x -= ctx.measureText(wx.text).width + 9;
       }
-      var bits = [];
-      if (wx.wind != null) bits.push(Math.round(wx.wind) + ' m/s');
-      if (wx.hum != null) bits.push(Math.round(wx.hum) + '%');
-      if (bits.length) {
-        ctx.font = '400 ' + (LY.wxSubS - 2) + 'px ' + FONT;
-        ctx.fillStyle = 'rgba(190,204,218,.85)';
-        ctx.fillText(bits.join(' · '), W - PAD, LY.wxSubY);
+      icon(wxIcon(wx.text), x - 26, LY.wxY - LY.wxS * .32, 26, WARN, 2);
+      var y2 = LY.wxSubY, x2 = W - PAD;
+      if (wx.wind != null) {
+        var ws = Math.round(wx.wind) + ' m/s';
+        txt(ws, x2, y2, LY.wxSubS, '500', 'rgba(198,212,226,.9)', 'right');
+        x2 -= ctx.measureText(ws).width + 7;
+        icon('wind', x2 - 18, y2 - 6, 18, 'rgba(198,212,226,.9)', 2);
+        x2 -= 18 + 16;
+      }
+      if (wx.hum != null) {
+        var hs = Math.round(wx.hum) + '%';
+        txt(hs, x2, y2, LY.wxSubS, '500', 'rgba(198,212,226,.9)', 'right');
+        x2 -= ctx.measureText(hs).width + 7;
+        icon('drop', x2 - 18, y2 - 6, 18, CYAN, 2);
       }
     }
     ctx.shadowColor = 'transparent';
@@ -629,37 +718,54 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 
   function drawBottom(tAct) {
     var s = sample(tAct);
+    var z = zone(s.hr, D.hrmax);
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 18;
-    // 距离：贴左边缘，字号按方向给（竖 92 / 横 104）
-    ctx.font = '700 ' + LY.distS + 'px ' + FONT; ctx.fillStyle = '#fff';
-    var kmTxt = (s.dist / 1000).toFixed(2);
-    ctx.fillText(kmTxt, PAD, LY.distY);
-    var kw = ctx.measureText(kmTxt).width;
-    ctx.font = '600 ' + LY.kmS + 'px ' + FONT; ctx.fillStyle = 'rgba(198,212,226,.9)';
-    ctx.fillText('km', PAD + kw + 8, LY.distY);
-    // 用时 / 全程
-    ctx.font = '500 ' + LY.elS + 'px ' + FONT; ctx.fillStyle = 'rgba(206,220,233,.92)';
-    ctx.fillText('用时 ' + hhmmss(tAct) + ' / ' + hhmmss(D.dur), PAD, LY.elY);
-    // 三格：去掉竖分隔线，靠留白分栏
+    ctx.shadowColor = 'rgba(0,0,0,.62)'; ctx.shadowBlur = 18;
+
+    // 配速：一屏唯一的主数字（里程降为二级，见设计稿 §2）
+    icon('gauge', PAD, LY.paceLabY - 7, LY.iconS + 1, CYAN, 2);
+    txt('配速', PAD + LY.iconS + 12, LY.paceLabY, LY.labS, '500', CYAN);
+    var pace = fmtPace(s.pace);
+    txt(pace, PAD, LY.paceY, LY.paceS, '700', INK);
+    txt('/km', PAD + ctx.measureText(pace).width + 10, LY.paceY, LY.unitS, '500', INK3);
+
+    // 心率 / 步频：icon 与标签同一支色，数字只有心率随区间走
     var cells = [
-      ['配速', fmtPace(s.pace), '/km', '#E9EFF6'],
-      ['心率', s.hr ? String(s.hr) : '—', 'bpm', '#FF7A6B'],
-      ['步频', s.cad ? String(s.cad) : '—', 'spm', '#E9EFF6'],
+      { i: 'heart', t: '心率', v: s.hr ? String(s.hr) : '—', u: 'bpm',
+        lab: z ? z.c : INK2, num: z ? z.c : INK2, tag: z ? z.k : '' },
+      { i: 'pulse', t: '步频', v: s.cad ? String(s.cad) : '—', u: 'spm',
+        lab: VIOLET, num: INK, tag: '' }
     ];
     for (var i = 0; i < cells.length; i++) {
       var c = cells[i], x = PAD + LY.cellW * i;
-      ctx.font = '500 ' + LY.labS + 'px ' + FONT; ctx.fillStyle = 'rgba(206,220,233,.92)';
-      ctx.fillText(c[0], x, LY.labY);
-      ctx.font = '700 ' + LY.valS + 'px ' + FONT; ctx.fillStyle = c[3];
-      ctx.fillText(c[1], x, LY.valY);
-      var vw = ctx.measureText(c[1]).width;
-      if (c[2]) {
-        ctx.font = '500 ' + (LY.labS - 2) + 'px ' + FONT;
-        ctx.fillStyle = 'rgba(186,200,214,.92)';
-        ctx.fillText(c[2], x + vw + 7, LY.valY);
+      icon(c.i, x, LY.cellLabY - 7, LY.iconS, c.lab, 2);
+      var lw = txt(c.t, x + LY.iconS + 10, LY.cellLabY, LY.labS, '500', c.lab);
+      if (c.tag) {
+        // 区间小签：描边不填底，只做「低强度 / 阈值」这类一眼判断
+        var tx = x + LY.iconS + 10 + lw + 9, ty = LY.cellLabY - LY.labS + 1;
+        ctx.font = '600 ' + (LY.labS - 6) + 'px ' + FONT;
+        var tw = ctx.measureText(c.tag).width + 12;
+        ctx.strokeStyle = c.lab; ctx.lineWidth = 1; ctx.globalAlpha = .55;
+        roundRect(tx, ty, tw, LY.labS + 1, (LY.labS + 1) / 2); ctx.stroke();
+        ctx.globalAlpha = 1;
+        txt(c.tag, tx + 6, LY.cellLabY - 1, LY.labS - 6, '600', c.lab);
       }
+      txt(c.v, x, LY.cellValY, LY.valS, '700', c.num);
+      txt(c.u, x + ctx.measureText(c.v).width + 8, LY.cellValY, LY.labS - 3, '500', INK3);
     }
+
+    // 距离 + 用时：同一行，各自带一枚 icon
+    icon('pin', PAD, LY.distY - 13, LY.iconS + 1, BRAND, 2);
+    var dw = txt((s.dist / 1000).toFixed(2), PAD + LY.iconS + 13, LY.distY,
+                 LY.distS, '700', INK);
+    var dx = PAD + LY.iconS + 13 + dw + 7;
+    txt('km', dx, LY.distY, LY.distUnitS, '500', INK3);
+    var tx2 = dx + ctx.measureText('km').width + 34;
+    icon('clock', tx2, LY.distY - 12, LY.iconS, 'rgba(198,212,226,.9)', 2);
+    var elx = tx2 + LY.iconS + 10;
+    elx += txt('用时', elx, LY.distY, LY.labS - 3, '500', INK3) + 8;
+    txt(hhmmss(tAct) + ' / ' + hhmmss(D.dur), elx, LY.distY, LY.labS, '500',
+        'rgba(214,226,238,.92)');
     ctx.shadowColor = 'transparent';
   }
 
@@ -670,16 +776,25 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     }
   }
 
-  // 右下角一块方形小地图：正北朝上、等比、无底板 —— 只靠白线/绿线的对比度，
+  // 右下角一块方形小地图：正北朝上、等比 —— 只靠白线/绿线的对比度，
   // 形状不会因为"为了铺满"而被旋转或裁掉（用户报过方向对不上）。
+  // 外面只加一层 18% 的极浅托底 + 1px 发丝线：亮部路面（湿沥青反光）
+  // 上纯透明会让白轨迹消失，但也不能做成「盖住画面的大面板」。
   function drawCard(tAct) {
     var bx = W - PAD - CARD_W, by = LY.mapY, bw = CARD_W, bh = CARD_H;
     ctx.save();
-    ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.clip();
+    ctx.fillStyle = 'rgba(6,10,16,.18)';
+    roundRect(bx, by, bw, bh, 18); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.10)'; ctx.lineWidth = 1;
+    roundRect(bx, by, bw, bh, 18); ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    roundRect(bx, by, bw, bh, 18); ctx.clip();
     ctx.translate(bx, by);
     // ① 整场轨迹
-    // 未跑部分：34% 白在夜景里几乎看不见（用户说「像一条黑线」），提到 44%
-    ctx.strokeStyle = 'rgba(255,255,255,.44)'; ctx.lineWidth = 2.4;
+    // 未跑部分：34% 白在夜景里几乎看不见（用户说「像一条黑线」），提到 34%
+    ctx.strokeStyle = 'rgba(255,255,255,.34)'; ctx.lineWidth = 2.6;
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     polyPath(D.track); ctx.stroke();
 
@@ -695,42 +810,70 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     // ② 已播放
     if (donePts.length > 1) {
       ctx.save();
-      ctx.shadowColor = 'rgba(52,211,153,.75)'; ctx.shadowBlur = 12;
-      ctx.strokeStyle = ACCENT; ctx.lineWidth = 4.2;
+      ctx.shadowColor = 'rgba(63,211,154,.75)'; ctx.shadowBlur = 12;
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 4.4;
       polyPath(donePts); ctx.stroke();
       ctx.restore();
     }
-    // ③ 本段起止小点
+    // ③ 起止点
     // 起止点原来是**深色填充 + 绿描边**：在夜景的暗背景上就是两个黑点，
-    // 看着像「路过的位置被标黑了」。改成绿色实心，只做区间提示。
+    // 看着像「路过的位置被标黑了」。起点头改成空心圈，终点保持绿色实心。
     if (segPts.length) {
-      ctx.fillStyle = 'rgba(52,211,153,.92)';
-      [segPts[0], segPts[segPts.length - 1]].forEach(function (q) {
-        ctx.beginPath(); ctx.arc(q[0], q[1], 2.6, 0, 6.2832); ctx.fill();
-      });
+      var p0 = segPts[0], pN = segPts[segPts.length - 1];
+      ctx.strokeStyle = 'rgba(63,211,154,.8)'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(p0[0], p0[1], 4.6, 0, 6.2832); ctx.stroke();
+      ctx.fillStyle = 'rgba(63,211,154,.92)';
+      ctx.beginPath(); ctx.arc(pN[0], pN[1], 2.6, 0, 6.2832); ctx.fill();
     }
     // ④ 播放头
     if (cur) {
-      ctx.shadowColor = 'rgba(52,211,153,.6)'; ctx.shadowBlur = 10;
-      ctx.beginPath(); ctx.arc(cur[0], cur[1], 5.5, 0, 6.2832);
+      ctx.save();
+      ctx.shadowColor = 'rgba(63,211,154,.65)'; ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.arc(cur[0], cur[1], 5.4, 0, 6.2832);
       ctx.fillStyle = '#fff'; ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.8; ctx.stroke();
+      ctx.restore();
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(cur[0], cur[1], 5.4, 0, 6.2832); ctx.stroke();
     }
     ctx.restore();
 
-    // 地图下面：整场进度尺 + 本段区间（更细的一条深绿）。
+    // 整场进度尺：旗子 icon + 绿→青的填充 + 白色播放头。
     // 尺子右侧留 `LY.barW` 给「全程 N%」，文字挤在尺子下方会贴到画面边缘。
-    var ry = LY.barY, rw = W - PAD * 2 - LY.barW;
+    var rw = W - PAD * 2 - LY.barW - 26;
+    var x0 = PAD + 26, ry = LY.barY;
     var ph = Math.max(0, Math.min(1, tAct / D.dur));
-    ctx.fillStyle = 'rgba(255,255,255,.16)';
-    roundRect(PAD, ry, rw, 4, 2); ctx.fill();
-    ctx.fillStyle = ACCENT;
-    roundRect(PAD, ry, Math.max(3, rw * ph), 4, 2); ctx.fill();
-    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-    ctx.font = '600 ' + LY.pctS + 'px ' + FONT; ctx.fillStyle = 'rgba(142,231,196,.95)';
-    ctx.fillText(Math.round(ph * 100) + '%', W - PAD, ry + 2);
-    ctx.textBaseline = 'alphabetic';
+    ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 10;
+    icon('flag', PAD, ry + 2, 19, OK, 2);
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
+
+    ctx.fillStyle = 'rgba(255,255,255,.14)';
+    roundRect(x0, ry, rw, LY.barH, LY.barH / 2); ctx.fill();
+    // 本段覆盖：这段视频拍的是整场里的哪一截。只画进度不画它，观众会以为
+    // 「22%」是视频本身播到 22%（本段可能只占整场的 4%）。
+    var s0 = Math.max(0, Math.min(1, SEGA / D.dur));
+    var s1 = Math.max(0, Math.min(1, (SEGA + CDUR) / D.dur));
+    if (s1 > s0) {
+      ctx.fillStyle = 'rgba(63,211,154,.32)';
+      roundRect(x0 + rw * s0, ry - 1.5, Math.max(3, rw * (s1 - s0)), LY.barH + 3,
+                (LY.barH + 3) / 2); ctx.fill();
+    }
+    // 绿 → 青的渐变：全程进度是「一直往前」的，单一绿色看不出走了多远
+    var g = ctx.createLinearGradient(x0, 0, x0 + rw, 0);
+    g.addColorStop(0, OK); g.addColorStop(1, CYAN);
+    ctx.fillStyle = g;
+    roundRect(x0, ry, Math.max(4, rw * ph), LY.barH, LY.barH / 2); ctx.fill();
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(63,211,154,.9)'; ctx.shadowBlur = 10;
+    ctx.fillStyle = '#fff';
+    roundRect(x0 + rw * ph - 1.6, ry - 4, 3.2, LY.barH + 8, 1.6); ctx.fill();
+    ctx.restore();
+
+    ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 12;
+    ctx.font = '700 ' + LY.pctS + 'px ' + FONT; ctx.fillStyle = OK;
+    ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(Math.round(ph * 100) + '%', W - PAD, ry + LY.pctS * .38);
+    ctx.shadowColor = 'transparent'; ctx.textAlign = 'left';
 
     // 只有「位置是估的」才提示：正常片子一个字都不加，别为异常情况常驻一行字
     var warn = '';

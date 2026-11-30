@@ -25,8 +25,11 @@ import kotlin.math.min
  * 37 秒的片子光编码图层就要两分钟。原生用 Canvas 画一层只要几毫秒，
  * 而且完全没有「图片 → HTTP → 解码」这一圈。
  *
- * 版式常量必须和 `overlay.py` 里的 `PAD` / `CARD_W` / 字号保持一致，
- * 否则 App 出片和网页预览会长得不一样。
+ * 版式常量必须和 `overlay.py` 里的 `LY` 两套值保持一致，否则 App 出片和
+ * 网页预览会长得不一样（同一个用户两种成片，比不统一更糟）。
+ *
+ * 信息层级（`docs/HUD叠加层设计.md` §2）：配速是**唯一主数字**，里程降二级；
+ * 每个指标前面一枚线性 icon；右上角温度/湿度/风各带 icon；心率按 Z1–Z5 染色。
  */
 class PanelHud(private val plan: JSONObject) {
 
@@ -52,12 +55,13 @@ class PanelHud(private val plan: JSONObject) {
     private val segA = plan.optDouble("segA", 0.0)
     private val clipDur = plan.optDouble("clipDur", 0.0).coerceAtLeast(0.1)
     private val totalDur = plan.optDouble("dur", 0.0).coerceAtLeast(0.1)
-    private val totalKm = plan.optDouble("dist", 0.0)
     private val startTs = plan.optLong("start", 0L)
     private val dateLabel = plan.optString("dateLabel", "")
     private val segWhy = plan.optString("segWhy", "")
     private val segGap = plan.optDouble("segGap", 0.0)
     private val wx = plan.optJSONObject("weather")
+    /** 最大心率：没配就是 0，HUD 不上区间色（不猜、不写死红色）。 */
+    private val hrMax = plan.optInt("hrMax", 0)
 
     /** 校准偏移（秒），由调用方设置。 */
     var offset = 0.0
@@ -72,41 +76,53 @@ class PanelHud(private val plan: JSONObject) {
         val clockY: Float, val clockS: Float, val dateY: Float, val dateS: Float,
         val warnY: Float, val wxY: Float, val wxS: Float,
         val wxSubY: Float, val wxSubS: Float,
-        val distY: Float, val distS: Float, val kmS: Float,
-        val elY: Float, val elS: Float,
-        val labY: Float, val labS: Float, val valY: Float, val valS: Float,
-        val cellW: Float, val barY: Float, val barW: Float, val pctS: Float,
+        val paceLabY: Float, val labS: Float, val iconS: Float,
+        val paceY: Float, val paceS: Float, val unitS: Float,
+        val cellLabY: Float, val cellValY: Float, val valS: Float, val cellW: Float,
+        val distY: Float, val distS: Float, val distUnitS: Float,
+        val barY: Float, val barH: Float, val barW: Float, val pctS: Float,
         val shadeH: Float, val shadeFrom: Float,
     )
 
     private val land = w > h
     private val ly = if (land) LY(
-        64f, 300f, 676f,
-        116f, 58f, 158f, 23f,
-        196f, 116f, 50f, 160f, 21f,
-        812f, 104f, 30f,
-        866f, 24f,
-        916f, 23f, 960f, 46f,
-        236f, 1012f, 96f, 22f,
-        260f, .62f,
+        72f, 320f, 630f,
+        112f, 44f, 150f, 19f,
+        184f, 108f, 36f, 146f, 18f,
+        646f, 20f, 19f,
+        730f, 84f, 22f,
+        800f, 848f, 40f, 216f,
+        936f, 38f, 19f,
+        1006f, 4f, 82f, 19f,
+        230f, .58f,
     ) else LY(
-        44f, 280f, 1490f,
-        104f, 46f, 140f, 21f,
-        176f, 104f, 40f, 140f, 19f,
-        1516f, 92f, 26f,
-        1554f, 20f,
-        1608f, 20f, 1650f, 40f,
-        182f, 1800f, 96f, 19f,
-        300f, .70f,
+        56f, 300f, 1444f,
+        118f, 46f, 158f, 19f,
+        194f, 116f, 40f, 156f, 19f,
+        1466f, 21f, 20f,
+        1556f, 92f, 22f,
+        1632f, 1684f, 44f, 220f,
+        1774f, 42f, 20f,
+        1834f, 4f, 86f, 20f,
+        320f, .70f,
     )
     private val pad get() = ly.pad
     private val cardW get() = ly.map
     private val cardH get() = ly.map
-    private val accent = 0xFF34D399.toInt()
+
+    // 设计语言 token（garmin_cn/design.py），不另起一套绿 / 红
+    private val ink = 0xFFE9F0F8.toInt()
+    private val ink2 = 0xFFA6B8CD.toInt()
+    private val ink3 = 0xFF7A8DA4.toInt()
+    private val ok = 0xFF3FD39A.toInt()
+    private val brand = 0xFF3B82F6.toInt()
+    private val cyan = 0xFF22D3EE.toInt()
+    private val violet = 0xFFA78BFA.toInt()
+    private val warnC = 0xFFF5A524.toInt()
+    private val badC = 0xFFF2555A.toInt()
 
     private val bold = Typeface.create("sans-serif", Typeface.BOLD)
     private val medium = Typeface.create("sans-serif", Typeface.NORMAL)
-    private val regular = Typeface.create("sans-serif", Typeface.NORMAL)
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -115,6 +131,8 @@ class PanelHud(private val plan: JSONObject) {
         strokeCap = Paint.Cap.ROUND
     }
     private val rect = RectF()
+    private val arcRect = RectF()
+    private val iconCache = HashMap<String, Path>()
     /** 墙上时间（出发时刻 + 视频内秒数）要按**本地时区**显示，不能用 epoch 直接格式化。 */
     private val clock = SimpleDateFormat("HH:mm:ss", Locale.US)
 
@@ -163,6 +181,26 @@ class PanelHud(private val plan: JSONObject) {
         }
     }
 
+    // ---- 心率区间 -------------------------------------------------------
+    /** 区间色：<60% 恢复(中性)、60–70 有氧(绿)、70–80 节奏(蓝)、80–90 阈值(琥珀)、≥90 极限(红)。 */
+    private fun zoneColor(hr: Int): Int = when {
+        hr <= 0 || hrMax <= 0 -> 0
+        hr < hrMax * .60 -> ink2
+        hr < hrMax * .70 -> ok
+        hr < hrMax * .80 -> brand
+        hr < hrMax * .90 -> warnC
+        else -> badC
+    }
+
+    private fun zoneTag(hr: Int): String = when {
+        hr <= 0 || hrMax <= 0 -> ""
+        hr < hrMax * .60 -> "Z1"
+        hr < hrMax * .70 -> "Z2"
+        hr < hrMax * .80 -> "Z3"
+        hr < hrMax * .90 -> "Z4"
+        else -> "Z5"
+    }
+
     // ---- 绘制 -----------------------------------------------------------
     fun draw(c: Canvas, tVideo: Double) {
         val tAct = segA + offset + tVideo
@@ -174,12 +212,12 @@ class PanelHud(private val plan: JSONObject) {
 
     private fun shade(c: Canvas) {
         p.shader = LinearGradient(0f, 0f, 0f, ly.shadeH,
-            intArrayOf(0x8503080E.toInt(), 0x2903080E, 0x0003080E),
+            intArrayOf(0x8F03080E.toInt(), 0x2E03080E, 0x0003080E),
             floatArrayOf(0f, .6f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w.toFloat(), ly.shadeH, p)
         val y0 = h * ly.shadeFrom
         p.shader = LinearGradient(0f, y0, 0f, h.toFloat(),
-            intArrayOf(0x0003080E, 0x6603080E, 0xC203080E.toInt()),
+            intArrayOf(0x0003080E, 0x6B03080E, 0xCC03080E.toInt()),
             floatArrayOf(0f, .45f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, y0, w.toFloat(), h.toFloat(), p)
         p.shader = null
@@ -187,70 +225,134 @@ class PanelHud(private val plan: JSONObject) {
 
     private fun top(c: Canvas, tAct: Double) {
         text(c, wallClock(startTs + tAct.toLong()), pad, ly.clockY, ly.clockS, bold,
-            0xFFF2F7FB.toInt(), shadow = true)
+            0xFFF4F8FC.toInt(), shadow = true)
         if (dateLabel.isNotEmpty()) {
-            text(c, dateLabel, pad, ly.dateY, ly.dateS, regular, 0xD9CEDCE9.toInt(), shadow = true)
+            text(c, dateLabel, pad, ly.dateY, ly.dateS, medium, 0xD9CEDCE9.toInt(), shadow = true)
         }
         val wj = wx ?: return
         val temp = wj.opt("temp")
         if (temp == null || temp == JSONObject.NULL) return
+
+        // 第一行：icon + 状况 + 温度（从右往左摆，右缘永远贴 pad）
+        var x = w - pad
         val tt = Math.round(wj.optDouble("temp", 0.0)).toString() + "℃"
         val tw = width(tt, ly.wxS, bold)
-        text(c, tt, w - pad, ly.wxY, ly.wxS, bold, 0xFFF2F7FB.toInt(),
-            shadow = true, align = Paint.Align.RIGHT)
+        text(c, tt, x, ly.wxY, ly.wxS, bold, 0xFFF4F8FC.toInt(), shadow = true, align = Paint.Align.RIGHT)
+        x -= tw + 10f
         val wxText = wj.optString("text", "")
         if (wxText.isNotEmpty()) {
-            text(c, wxText, w - pad - tw - 10f, ly.wxY, ly.wxSubS, medium,
-                0xE6E2ECF6.toInt(), shadow = true, align = Paint.Align.RIGHT)
+            val cw = width(wxText, ly.wxSubS + 2f, medium)
+            text(c, wxText, x, ly.wxY, ly.wxSubS + 2f, medium, 0xEBE2EEF6.toInt(),
+                shadow = true, align = Paint.Align.RIGHT)
+            x -= cw + 9f
         }
-        val bits = ArrayList<String>(2)
+        icon(c, wxIcon(wxText), x - 26f, ly.wxY - ly.wxS * .32f, 26f, warnC, 2f)
+
+        // 第二行：湿度 + 风，各自带一枚 icon
+        var x2 = w - pad
+        val y2 = ly.wxSubY
         if (wj.has("wind") && wj.opt("wind") != JSONObject.NULL) {
-            bits.add(Math.round(wj.optDouble("wind", 0.0)).toString() + " m/s")
+            val ws = Math.round(wj.optDouble("wind", 0.0)).toString() + " m/s"
+            val ww = width(ws, ly.wxSubS, medium)
+            text(c, ws, x2, y2, ly.wxSubS, medium, 0xE6C6D4E2.toInt(),
+                shadow = true, align = Paint.Align.RIGHT)
+            x2 -= ww + 7f
+            icon(c, "wind", x2 - 18f, y2 - 6f, 18f, 0xE6C6D4E2.toInt(), 2f)
+            x2 -= 18f + 16f
         }
         if (wj.has("hum") && wj.opt("hum") != JSONObject.NULL) {
-            bits.add(Math.round(wj.optDouble("hum", 0.0)).toString() + "%")
-        }
-        if (bits.isNotEmpty()) {
-            text(c, bits.joinToString(" · "), w - pad, ly.wxSubY, ly.wxSubS - 2f, regular,
-                0xD9BECCDA.toInt(), shadow = true, align = Paint.Align.RIGHT)
+            val hs = Math.round(wj.optDouble("hum", 0.0)).toString() + "%"
+            val hw = width(hs, ly.wxSubS, medium)
+            text(c, hs, x2, y2, ly.wxSubS, medium, 0xE6C6D4E2.toInt(),
+                shadow = true, align = Paint.Align.RIGHT)
+            x2 -= hw + 7f
+            icon(c, "drop", x2 - 18f, y2 - 6f, 18f, cyan, 2f)
         }
     }
 
     private fun bottom(c: Canvas, tAct: Double) {
         val s = sample(tAct)
-        val km = String.format(Locale.US, "%.2f", s[0] / 1000.0)
-        text(c, km, pad, ly.distY, ly.distS, bold, Color.WHITE, shadow = true)
-        val kw = width(km, ly.distS, bold)
-        text(c, "km", pad + kw + 8f, ly.distY, ly.kmS, medium, 0xE6C6D4E2.toInt(), shadow = true)
-        text(c, "用时 " + hhmmss(tAct.toLong()) + " / " + hhmmss(totalDur.toLong()),
-            pad, ly.elY, ly.elS, regular, 0xEBCEDCE9.toInt(), shadow = true)
+        val hr = s[1].toInt()
+        val zc = zoneColor(hr)
+        val zt = zoneTag(hr)
 
-        val cells = arrayOf(
-            arrayOf("配速", paceTxt(s[2]), "/km"),
-            arrayOf("心率", if (s[1] > 0) s[1].toInt().toString() else "—", "bpm"),
-            arrayOf("步频", if (s[3] > 0) s[3].toInt().toString() else "—", "spm"),
-        )
-        val colors = intArrayOf(0xFFE9EFF6.toInt(), 0xFFFF7A6B.toInt(), 0xFFE9EFF6.toInt())
-        for (i in cells.indices) {
-            val x = pad + ly.cellW * i
-            text(c, cells[i][0], x, ly.labY, ly.labS, medium, 0xEBCEDCE9.toInt(), shadow = true)
-            text(c, cells[i][1], x, ly.valY, ly.valS, bold, colors[i], shadow = true)
-            val vw = width(cells[i][1], ly.valS, bold)
-            text(c, cells[i][2], x + vw + 7f, ly.valY, ly.labS - 2f, medium,
-                0xEBBAC8D6.toInt(), shadow = true)
+        // 配速：一屏唯一的主数字
+        icon(c, "gauge", pad, ly.paceLabY - 7f, ly.iconS + 1f, cyan, 2f)
+        text(c, "配速", pad + ly.iconS + 12f, ly.paceLabY, ly.labS, medium, cyan, shadow = true)
+        val pace = paceTxt(s[2])
+        text(c, pace, pad, ly.paceY, ly.paceS, bold, ink, shadow = true)
+        text(c, "/km", pad + width(pace, ly.paceS, bold) + 10f, ly.paceY, ly.unitS,
+            medium, ink3, shadow = true)
+
+        // 心率 / 步频：icon 与标签同一支色，数字只有心率随区间走
+        val xs = floatArrayOf(pad, pad + ly.cellW)
+        val labColors = intArrayOf(if (zc != 0) zc else ink2, violet)
+        val numColors = intArrayOf(if (zc != 0) zc else ink2, ink)
+        val names = arrayOf("心率", "步频")
+        val vals = arrayOf(if (hr > 0) hr.toString() else "—",
+                           if (s[3] > 0) s[3].toInt().toString() else "—")
+        val units = arrayOf("bpm", "spm")
+        val icons = arrayOf("heart", "pulse")
+        for (i in 0..1) {
+            val x = xs[i]
+            icon(c, icons[i], x, ly.cellLabY - 7f, ly.iconS, labColors[i], 2f)
+            val lw = text(c, names[i], x + ly.iconS + 10f, ly.cellLabY, ly.labS, medium,
+                labColors[i], shadow = true)
+            if (i == 0 && zt.isNotEmpty()) {
+                // 区间小签：描边不填底，只做「低强度 / 阈值」这类一眼判断
+                val tx = x + ly.iconS + 10f + lw + 9f
+                val ty = ly.cellLabY - ly.labS + 1f
+                val tagSize = ly.labS - 6f
+                val tw = width(zt, tagSize, bold) + 12f
+                line.color = labColors[i]
+                line.strokeWidth = 1f
+                line.alpha = 140
+                rect.set(tx, ty, tx + tw, ty + ly.labS + 1f)
+                c.drawRoundRect(rect, (ly.labS + 1f) / 2f, (ly.labS + 1f) / 2f, line)
+                line.alpha = 255
+                text(c, zt, tx + 6f, ly.cellLabY - 1f, tagSize, bold, labColors[i], shadow = true)
+            }
+            text(c, vals[i], x, ly.cellValY, ly.valS, bold, numColors[i], shadow = true)
+            text(c, units[i], x + width(vals[i], ly.valS, bold) + 8f, ly.cellValY,
+                ly.labS - 3f, medium, ink3, shadow = true)
         }
+
+        // 距离 + 用时：同一行，各自带一枚 icon
+        icon(c, "pin", pad, ly.distY - 13f, ly.iconS + 1f, brand, 2f)
+        val km = String.format(Locale.US, "%.2f", s[0] / 1000.0)
+        val dw = text(c, km, pad + ly.iconS + 13f, ly.distY, ly.distS, bold, ink, shadow = true)
+        var dx = pad + ly.iconS + 13f + dw + 7f
+        text(c, "km", dx, ly.distY, ly.distUnitS, medium, ink3, shadow = true)
+        dx += width("km", ly.distUnitS, medium) + 34f
+        icon(c, "clock", dx, ly.distY - 12f, ly.iconS, 0xE6C6D4E2.toInt(), 2f)
+        var elx = dx + ly.iconS + 10f
+        elx += text(c, "用时", elx, ly.distY, ly.labS - 3f, medium, ink3, shadow = true) + 8f
+        text(c, hhmmss(tAct.toLong()) + " / " + hhmmss(totalDur.toLong()),
+            elx, ly.distY, ly.labS, medium, 0xD9D6E2EE.toInt(), shadow = true)
     }
 
     private fun card(c: Canvas, tAct: Double) {
         val bx = w - pad - cardW
         val by = ly.mapY
+        // 极浅托底 + 1px 发丝线：亮部路面（湿沥青反光）上纯透明会让白轨迹消失
+        p.style = Paint.Style.FILL
+        p.shader = null
+        p.color = 0x2E060A10
+        rect.set(bx, by, bx + cardW, by + cardH)
+        c.drawRoundRect(rect, 18f, 18f, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 1f
+        p.color = 0x1AFFFFFF
+        c.drawRoundRect(rect, 18f, 18f, p)
+        p.style = Paint.Style.FILL
+
         c.save()
         c.clipRect(bx, by, bx + cardW, by + cardH)
         c.translate(bx, by)
 
-        // ① 整场轨迹：44% 白。34% 在夜景里几乎看不见（用户说「像一条黑线」）
-        line.strokeWidth = 2.4f
-        line.color = 0x70FFFFFF
+        // ① 整场轨迹：34% 白。更低在夜景里几乎看不见（用户说「像一条黑线」）
+        line.strokeWidth = 2.6f
+        line.color = 0x57FFFFFF
         c.drawPath(trackPath(0, track.size), line)
 
         // ② 已播放：起点→播放头
@@ -258,47 +360,61 @@ class PanelHud(private val plan: JSONObject) {
         var n = 0
         while (n < ts.size && ts[n] <= doneT) n++
         if (n > 1) {
-            line.strokeWidth = 4.2f
-            line.color = accent
+            line.strokeWidth = 4.4f
+            line.color = ok
             c.drawPath(trackPath(0, n), line)
         }
         // ③ 本段起止
         val a0 = idxAt(segA)
         val a1 = idxAt(segA + clipDur)
         // 起止点原来是**深色填充**：夜景里就是两个黑点，用户报「路过的位置是黑色」。
-        // 改成绿色实心，只做区间提示。
-        p.style = Paint.Style.FILL
-        p.color = 0xEB34D399.toInt()
-        for (k in intArrayOf(a0, a1)) {
-            val pt = track.getOrNull(k) ?: continue
-            c.drawCircle(pt[0], pt[1], 2.6f, p)
-        }
+        val p0 = track.getOrNull(a0)
+        val pN = track.getOrNull(a1)
+        if (p0 != null) c.drawCircle(p0[0], p0[1], 4.6f, line.apply {
+            strokeWidth = 1.8f; color = 0xCC3FD39A.toInt()
+        })
+        if (pN != null) c.drawCircle(pN[0], pN[1], 2.6f, p.apply { color = 0xEB3FD39A.toInt() })
         // ④ 播放头
         val cur = track.getOrNull((n - 1).coerceAtLeast(0))
         if (cur != null) {
             p.color = Color.WHITE
-            c.drawCircle(cur[0], cur[1], 5.5f, p)
+            c.drawCircle(cur[0], cur[1], 5.4f, p)
             line.strokeWidth = 1.8f
-            line.color = accent
-            c.drawCircle(cur[0], cur[1], 5.5f, line)
+            line.color = ok
+            c.drawCircle(cur[0], cur[1], 5.4f, line)
         }
         c.restore()
 
-        // 进度尺：右侧留 `ly.barW` 给百分比，否则文字会顶到画面边缘
+        // 整场进度尺：旗子 icon + 绿→青渐变 + 白色播放头
+        val rw = w - pad * 2 - ly.barW - 26f
+        val x0 = pad + 26f
         val ry = ly.barY
-        val rw = w - pad * 2 - ly.barW
         val ph = ((tAct / totalDur).coerceIn(0.0, 1.0)).toFloat()
+        icon(c, "flag", pad, ry + 2f, 19f, ok, 2f)
+
         p.style = Paint.Style.FILL
         p.shader = null
-        p.color = 0x29FFFFFF
-        rect.set(pad, ry, pad + rw, ry + 4f)
-        c.drawRoundRect(rect, 2f, 2f, p)
-        p.color = accent
-        rect.set(pad, ry, pad + max(3f, rw * ph), ry + 4f)
-        c.drawRoundRect(rect, 2f, 2f, p)
-        // 百分比：右端、和尺子垂直居中
-        text(c, Math.round(ph * 100).toString() + "%", w - pad, ry + 2f + ly.pctS * .36f,
-            ly.pctS, medium, 0xF58EE7C4.toInt(), shadow = true, align = Paint.Align.RIGHT)
+        p.color = 0x24FFFFFF
+        rect.set(x0, ry, x0 + rw, ry + ly.barH)
+        c.drawRoundRect(rect, ly.barH / 2f, ly.barH / 2f, p)
+        // 本段覆盖：这段视频拍的是整场里的哪一截（比整场进度浅一档，压在下面）
+        val s0 = (segA / totalDur).coerceIn(0.0, 1.0).toFloat()
+        val s1 = ((segA + clipDur) / totalDur).coerceIn(0.0, 1.0).toFloat()
+        if (s1 > s0) {
+            p.color = 0x523FD39A
+            rect.set(x0 + rw * s0, ry - 1.5f,
+                     x0 + rw * s0 + max(3f, rw * (s1 - s0)), ry + ly.barH + 1.5f)
+            c.drawRoundRect(rect, (ly.barH + 3f) / 2f, (ly.barH + 3f) / 2f, p)
+        }
+        p.shader = LinearGradient(x0, 0f, x0 + rw, 0f, ok, cyan, Shader.TileMode.CLAMP)
+        rect.set(x0, ry, x0 + max(4f, rw * ph), ry + ly.barH)
+        c.drawRoundRect(rect, ly.barH / 2f, ly.barH / 2f, p)
+        p.shader = null
+        p.color = Color.WHITE
+        rect.set(x0 + rw * ph - 1.6f, ry - 4f, x0 + rw * ph + 1.6f, ry + ly.barH + 4f)
+        c.drawRoundRect(rect, 1.6f, 1.6f, p)
+        text(c, Math.round(ph * 100).toString() + "%", w - pad, ry + ly.pctS * .38f,
+            ly.pctS, bold, ok, shadow = true, align = Paint.Align.RIGHT)
 
         // 只有「位置是估的」才提示：正常片子一个字都不加
         val warn = when (segWhy) {
@@ -324,10 +440,129 @@ class PanelHud(private val plan: JSONObject) {
         return path
     }
 
+    // ---- 图标（24×24 线性，stroke 2，圆头；和 overlay.py 的 ICONS 同一组）----
+    private fun icon(c: Canvas, name: String, x: Float, y: Float, size: Float,
+                     color: Int, lw: Float) {
+        val path = iconCache.getOrPut(name) { iconPath(name) }
+        if (path.isEmpty) return
+        c.save()
+        val k = size / 24f
+        c.translate(x, y - size / 2f)
+        c.scale(k, k)
+        line.style = Paint.Style.STROKE
+        line.shader = null
+        line.alpha = 255
+        line.color = color
+        line.strokeWidth = lw / k          // 线宽按 css px 算，别被 scale 放大
+        c.drawPath(path, line)
+        c.restore()
+    }
+
+    private fun iconPath(name: String): Path {
+        val q = Path()
+        when (name) {
+            "gauge" -> {
+                arcRect.set(4f, 8.4f, 20f, 24.4f)
+                q.addArc(arcRect, 180f, -180f)
+                q.moveTo(12f, 16.2f); q.lineTo(15.8f, 10.8f)
+            }
+            "pin" -> {
+                q.moveTo(12f, 21f)
+                q.cubicTo(7.6f, 16.4f, 5f, 13.6f, 5f, 10f)
+                q.cubicTo(5f, 6.1f, 8.1f, 3f, 12f, 3f)
+                q.cubicTo(15.9f, 3f, 19f, 6.1f, 19f, 10f)
+                q.cubicTo(19f, 13.6f, 16.4f, 16.4f, 12f, 21f)
+                q.close()
+                q.addCircle(12f, 10f, 2.6f, Path.Direction.CW)
+            }
+            "clock" -> {
+                q.addCircle(12f, 12f, 9f, Path.Direction.CW)
+                q.moveTo(12f, 7.4f); q.lineTo(12f, 12f); q.lineTo(15.2f, 14.1f)
+            }
+            "heart" -> {
+                q.moveTo(12f, 20f)
+                q.cubicTo(6.5f, 16.4f, 5f, 13.4f, 5f, 11f)
+                q.cubicTo(5f, 8.6f, 6.6f, 7f, 8.8f, 7f)
+                q.cubicTo(10.3f, 7f, 11.4f, 7.8f, 12f, 8.8f)
+                q.cubicTo(12.6f, 7.8f, 13.7f, 7f, 15.2f, 7f)
+                q.cubicTo(17.4f, 7f, 19f, 8.6f, 19f, 11f)
+                q.cubicTo(19f, 13.4f, 17.5f, 16.4f, 12f, 20f)
+                q.close()
+            }
+            "pulse" -> {
+                val xs = floatArrayOf(3f, 7f, 9.2f, 12.8f, 15f, 21f)
+                val ys = floatArrayOf(12f, 12f, 6f, 18f, 12f, 12f)
+                q.moveTo(xs[0], ys[0])
+                for (i in 1 until xs.size) q.lineTo(xs[i], ys[i])
+            }
+            "sun" -> {
+                q.addCircle(12f, 12f, 4.6f, Path.Direction.CW)
+                val cx = floatArrayOf(12f, 12f, 2.4f, 19.2f, 5.1f, 17.2f, 18.9f, 6.8f)
+                val cy = floatArrayOf(2.4f, 19.2f, 12f, 12f, 5.1f, 17.2f, 5.1f, 17.2f)
+                val ex = floatArrayOf(12f, 12f, 4.8f, 21.6f, 6.8f, 18.9f, 17.2f, 5.1f)
+                val ey = floatArrayOf(4.8f, 21.6f, 12f, 12f, 6.8f, 18.9f, 6.8f, 18.9f)
+                for (i in 0 until 8) { q.moveTo(cx[i], cy[i]); q.lineTo(ex[i], ey[i]) }
+            }
+            "cloud", "rain", "snow" -> {
+                q.moveTo(7.6f, 18.2f)
+                q.cubicTo(4.6f, 18.2f, 2.6f, 16.2f, 2.6f, 13.7f)
+                q.cubicTo(2.6f, 11.3f, 4.4f, 9.4f, 6.8f, 9.2f)
+                q.cubicTo(7.4f, 6f, 10f, 3.6f, 13.2f, 3.6f)
+                q.cubicTo(17f, 3.6f, 20f, 6.5f, 20f, 10.2f)
+                q.cubicTo(21.4f, 10.8f, 22f, 12f, 22f, 13.3f)
+                q.cubicTo(22f, 15.9f, 20f, 18.2f, 17.6f, 18.2f)
+                q.close()
+                if (name == "rain") {
+                    q.moveTo(8.6f, 18.2f); q.lineTo(7.6f, 20.6f)
+                    q.moveTo(13f, 18.2f); q.lineTo(12f, 20.6f)
+                    q.moveTo(17.4f, 18.2f); q.lineTo(16.4f, 20.6f)
+                } else if (name == "snow") {
+                    q.moveTo(9f, 18.6f); q.lineTo(9f, 21.2f)
+                    q.moveTo(7.8f, 19.9f); q.lineTo(10.2f, 19.9f)
+                    q.moveTo(15f, 18.6f); q.lineTo(15f, 21.2f)
+                    q.moveTo(13.8f, 19.9f); q.lineTo(16.2f, 19.9f)
+                }
+            }
+            "drop" -> {
+                q.moveTo(12f, 3.2f)
+                q.cubicTo(16f, 7.6f, 18f, 10.4f, 18f, 13.8f)
+                q.cubicTo(18f, 17.1f, 15.3f, 19.6f, 12f, 19.6f)
+                q.cubicTo(8.7f, 19.6f, 6f, 17.1f, 6f, 13.8f)
+                q.cubicTo(6f, 10.4f, 8f, 7.6f, 12f, 3.2f)
+                q.close()
+            }
+            "wind" -> {
+                q.moveTo(3f, 8.4f); q.lineTo(13.4f, 8.4f)
+                q.cubicTo(15.6f, 8.4f, 16.3f, 6.8f, 16.3f, 5.5f)
+                q.cubicTo(16.3f, 3.8f, 15f, 2.5f, 13.3f, 2.5f)
+                q.cubicTo(12f, 2.5f, 11f, 3.2f, 10.5f, 4.2f)
+                q.moveTo(3f, 12f); q.lineTo(18.4f, 12f)
+                q.moveTo(3f, 15.6f); q.lineTo(11.6f, 15.6f)
+                q.cubicTo(13.8f, 15.6f, 14.5f, 17.2f, 14.5f, 18.5f)
+                q.cubicTo(14.5f, 20.2f, 13.2f, 21.5f, 11.5f, 21.5f)
+                q.cubicTo(10.2f, 21.5f, 9.2f, 20.8f, 8.7f, 19.8f)
+            }
+            "flag" -> {
+                q.moveTo(6.6f, 21f); q.lineTo(6.6f, 3.6f)
+                q.moveTo(6.6f, 4.2f)
+                q.lineTo(17.6f, 4.2f); q.lineTo(14f, 8.2f); q.lineTo(17.6f, 12.2f)
+                q.lineTo(6.6f, 12.2f)
+            }
+        }
+        return q
+    }
+
+    private fun wxIcon(text: String): String = when {
+        text.contains("雨") -> "rain"
+        text.contains("雪") -> "snow"
+        text.contains("晴") -> "sun"
+        else -> "cloud"
+    }
+
     // ---- 小工具 ---------------------------------------------------------
     private fun text(c: Canvas, s: String, x: Float, baseline: Float, size: Float,
                      tf: Typeface, color: Int, shadow: Boolean = false,
-                     align: Paint.Align = Paint.Align.LEFT) {
+                     align: Paint.Align = Paint.Align.LEFT): Float {
         p.shader = null
         p.style = Paint.Style.FILL
         p.typeface = tf
@@ -341,6 +576,7 @@ class PanelHud(private val plan: JSONObject) {
         }
         c.drawText(s, x, baseline, p)
         if (shadow) p.clearShadowLayer()
+        return p.measureText(s)
     }
 
     private fun width(s: String, size: Float, tf: Typeface): Float {
@@ -348,8 +584,6 @@ class PanelHud(private val plan: JSONObject) {
         p.textSize = size
         return p.measureText(s)
     }
-
-    private fun px(v: Float) = v
 
     private fun wallClock(epochSec: Long): String =
         if (epochSec <= 0) "--:--:--" else clock.format(Date(epochSec * 1000))
