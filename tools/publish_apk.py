@@ -3,6 +3,8 @@
 
     python tools/publish_apk.py --host 39.106.174.153
     python tools/publish_apk.py --host 1.2.3.4 --notes "修了结算页的空行"
+    python tools/publish_apk.py --host 39.106.174.153 --prune      # 发完只留 1 个
+    python tools/publish_apk.py --host 39.106.174.153 --prune-only  # 只清不发
 
 它做三件事：
 1. 从 `android/app/build.gradle.kts` 读出 versionName / versionCode；
@@ -50,6 +52,42 @@ def _ssh(args: argparse.Namespace, cmd: str) -> subprocess.CompletedProcess:
         capture_output=True, text=True, errors="replace")
 
 
+def _prune(args: argparse.Namespace, keep_file: str, keep: int) -> int:
+    """只保留最近 keep 个 APK，**latest.json 指向的那个永远不删**。
+
+    远端目录属于服务账号，admin 用不了 rm —— 必须 sudo。按 mtime 排（刚发的
+    那个最新），`grep -vx` 先把当前版本摘出来再 tail，就不会出现「清理把线上
+    那个也删了、App 更新 404」。
+    """
+    keep = max(1, keep)
+    if not keep_file:
+        r = _ssh(args, f"sudo cat {REMOTE_DIR}/latest.json")
+        try:
+            keep_file = json.loads(r.stdout or "{}").get("file", "")
+        except ValueError:
+            keep_file = ""
+        if not keep_file:
+            print("× 读不到远端 latest.json，先发一次包再来清理")
+            return 1
+    print(f"→ 清理历史 APK（保留 {keep} 个，必留 {keep_file}）")
+    cmd = ("cd " + REMOTE_DIR + " && "
+           f"ls -1t *.apk 2>/dev/null | grep -vx '{keep_file}' | tail -n +{keep} "
+           "> /tmp/_prune_apk.txt; "
+           "n=$(wc -l < /tmp/_prune_apk.txt); "
+           'if [ "$n" -gt 0 ]; then sudo xargs -r -a /tmp/_prune_apk.txt rm -f; fi; '
+           "rm -f /tmp/_prune_apk.txt; "
+           "echo \"$n\"; ls -1 *.apk | wc -l; du -sh " + REMOTE_DIR)
+    r = _ssh(args, cmd)
+    if r.returncode != 0:
+        print("× 清理失败：", (r.stderr or r.stdout or "").strip()[:200])
+        return 1
+    lines = [x.strip() for x in (r.stdout or "").splitlines() if x.strip()]
+    gone = lines[0] if lines else "?"
+    print(f"  删掉 {gone} 个，剩 {lines[1] if len(lines) > 1 else '?'} 个，"
+          f"目录 {lines[2] if len(lines) > 2 else '?'}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="发布 APK 到自建服务器")
     ap.add_argument("--host", required=True, help="服务器 IP")
@@ -60,7 +98,14 @@ def main() -> int:
     ap.add_argument("--version", default="", help="覆盖版本号（默认读 gradle）")
     ap.add_argument("--public-base", default="https://runnercoach.cn",
                     help="对外地址（写进提示与手动下载链接；走 443，证书可信）")
+    ap.add_argument("--prune", nargs="?", type=int, const=1, default=0, metavar="N",
+                    help="发布后只保留最近 N 个 APK（默认 1：只留刚发的）；不加就不动历史包")
+    ap.add_argument("--prune-only", action="store_true",
+                    help="只清理历史 APK，不上传（配合 --prune N）")
     a = ap.parse_args()
+
+    if a.prune_only:
+        return _prune(a, "", a.prune or 1)
 
     apk = Path(a.apk)
     if not apk.is_file():
@@ -130,6 +175,17 @@ def main() -> int:
     else:
         print(f"  地址 http://{a.host}:8088/apk/{fname}")
     print("如果 App 里没弹更新，确认它连的服务端地址正确，且版本低于这个。")
+
+    # 发布脚本默认不删旧包（怕误伤线上那个）：显式 --prune 才清；
+    # 没加的话至少把「攒了多少」说出来，别让人一年后才发现目录 355MB。
+    if a.prune:
+        _prune(a, fname, a.prune)
+    else:
+        r = _ssh(a, f"ls -1 {REMOTE_DIR}/*.apk 2>/dev/null | wc -l")
+        n = int((r.stdout or "0").strip() or 0)
+        if n > 1:
+            print(f"\n提示：{REMOTE_DIR} 里还有 {n} 个 APK，"
+                  f"加 --prune 只保留最新的（--prune-only 可在不发版时清理）。")
     return 0
 
 
