@@ -10028,6 +10028,15 @@ def run() -> int:
         "服务端合成：要拆两条轨、并用 alphamerge 合并 alpha"
     assert '"-shortest"' not in _vc, \
         "不能加 -shortest：带音轨复制时会把输出砍短（实测 3 秒只剩 29 帧）"
+    # App 端出片：页面要能在 "只贴原生抽好的图" 的模式下跑起来
+    assert "var EXP = __EXP__ === 1;" in _ov25 and "runPanelExport" in _ov25, \
+        "面板页缺 App 出片模式（逐帧贴原生抽好的图 + POST /__frame）"
+    assert "/__frame?i=" in _ov25, "出片模式没把整幅 JPEG 交给原生编码"
+    _aa25b = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def panel_html(" in _aa25b and '"panel_html",' in _aa25b, \
+        "appapi 没暴露 panel_html：App 端拿不到出片页和帧目录"
+    assert 'frames_url=f"_frames/{run}/v/"' in _aa25b, \
+        "panel_html 的抽帧目录和页面对不上"
     _wa25b = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
     assert "def _overlay_compose(" in _wa25b and '"/app/overlay/compose"' in _wa25b, \
         "网页版没有 /app/overlay/compose 路由"

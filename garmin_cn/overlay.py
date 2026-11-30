@@ -334,8 +334,16 @@ input[type=range]#off::-webkit-slider-thumb{background:#34D399}
 """
 
 
-def render(aid: str, clip_id: str = "", back: str = "/app", web: bool = True) -> str:
-    """整页 HTML。数据在这里算完内联，页面不再请求任何接口。"""
+def render(aid: str, clip_id: str = "", back: str = "/app", web: bool = True,
+           export: bool = False, total: int = 0, fps: int = 30,
+           frames_url: str = "") -> str:
+    """整页 HTML。数据在这里算完内联，页面不再请求任何接口。
+
+    `export=True` 是**App 出片模式**：页面不播视频，而是逐帧读原生抽好的
+    `frames_url`（`.../00001.jpg` 序列）、叠上 HUD、把整幅 JPEG POST 给
+    `/__frame`，由原生编码器出片。视频帧由原生解码器抽，浏览器一个字节都
+    不经手 —— 这是绕开「seek 之后 drawImage 还是上一帧」的唯一可靠办法。
+    """
     data = build(aid, clip_id, web=web)
     if data is None:
         return ("<!doctype html><meta charset=utf-8><body style='background:#05090F;"
@@ -364,6 +372,11 @@ def render(aid: str, clip_id: str = "", back: str = "/app", web: bool = True) ->
             else "")
     return _HTML.replace("__DATA__", js).replace("__BACK__", back) \
                 .replace("__PICK__", pick) \
+                .replace("__EXP__", "1" if export else "0") \
+                .replace("__TOTAL__", str(max(0, int(total)))) \
+                .replace("__EXFPS__", str(max(1, int(fps)))) \
+                .replace("__FRAMES_JSON__",
+                         json.dumps(frames_url or "", ensure_ascii=False)) \
                 .replace("__TITLE__", str(data.get("title") or "视频面板"))
 
 
@@ -396,6 +409,15 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <script>
 (function () {
   var D = __DATA__;
+  // ---- App 出片模式 ---------------------------------------------------
+  // EXP=1 时页面不放视频：原生已经把这段素材抽成 <frames>/<i>.jpg 序列，
+  // 逐帧贴图 + 画 HUD，再把整幅 JPEG POST 给 /__frame 交给原生编码。
+  // 这是唯一"视频帧一定对得上"的路子（浏览器里 seek+drawImage 拿不到新帧）。
+  var EXP = __EXP__ === 1;
+  var TOTAL = __TOTAL__ || 0;
+  var EXFPS = __EXFPS__ || 30;
+  var FRAMES = __FRAMES_JSON__;
+  var CUR_IMG = null;
   var W = D.w, H = D.h;
   var FONT = '"Microsoft YaHei UI","PingFang SC","Segoe UI",system-ui,sans-serif';
   var ACCENT = '#34D399', SEGD = '#1E8C63';
@@ -711,21 +733,24 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   // 「横屏视频被左右裁」）。改成「模糊放大铺底 + 完整画面 contain 居中」，
   // 上下留的边由铺底补上，看着像正常的竖版成片，而不是被裁过的。
   function drawVideo() {
-    var vw = v.videoWidth || 1080, vh = v.videoHeight || 1920;
+    // 出片模式下画的是原生抽好的静态帧（CUR_IMG），不是 <video>
+    var el = CUR_IMG || v;
+    var vw = el.videoWidth || el.naturalWidth || 1080;
+    var vh = el.videoHeight || el.naturalHeight || 1920;
     var cover = Math.max(W / vw, H / vh);
     if (vw / vh > 1.05) {
       ctx.save();
       try { ctx.filter = 'blur(26px)'; } catch (e) {}
       ctx.globalAlpha = .9;
-      ctx.drawImage(v, (W - vw * cover) / 2, (H - vh * cover) / 2,
+      ctx.drawImage(el, (W - vw * cover) / 2, (H - vh * cover) / 2,
                     vw * cover, vh * cover);
       ctx.restore();
       ctx.fillStyle = 'rgba(6,12,20,.46)'; ctx.fillRect(0, 0, W, H);
       var fit = Math.min(W / vw, H / vh);
-      ctx.drawImage(v, (W - vw * fit) / 2, (H - vh * fit) / 2, vw * fit, vh * fit);
+      ctx.drawImage(el, (W - vw * fit) / 2, (H - vh * fit) / 2, vw * fit, vh * fit);
       return;
     }
-    ctx.drawImage(v, (W - vw * cover) / 2, (H - vh * cover) / 2,
+    ctx.drawImage(el, (W - vw * cover) / 2, (H - vh * cover) / 2,
                   vw * cover, vh * cover);
   }
 
@@ -954,7 +979,69 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     }
   });
 
+  // ---- App 出片：逐帧贴图 → 画 HUD → 整幅 JPEG 交给原生编码 -------------
+  // 视频帧由原生解码器抽好（`_frames/<run>/v/<k>.jpg`），浏览器只负责"把图
+  // 贴上去 + 画 HUD"。这样面板和视频的帧率天然一致，也不存在"seek 之后
+  // drawImage 还是上一帧"的问题。
+  function loadFrame(k) {
+    return new Promise(function (res) {
+      var im = new Image();
+      im.onload = function () { res(im); };
+      im.onerror = function () { res(null); };
+      im.src = FRAMES + k + '.jpg';
+    });
+  }
+  function grabJpeg() {
+    // `toDataURL` 是同步编码：离屏 WebView 里定时器会被节流、`toBlob` 的回调
+    // 可能迟迟不来，整个导出就永久停在那一帧（回放出片踩过这个坑）。
+    try {
+      var s = cv.toDataURL('image/jpeg', 0.85);
+      var m = /^data:image\/jpeg;base64,(.*)$/.exec(s);
+      if (!m) return null;
+      var bin = atob(m[1]), u8 = new Uint8Array(bin.length);
+      for (var k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+      return new Blob([u8], { type: 'image/jpeg' });
+    } catch (e) { return null; }
+  }
+  async function postFrame(i, blob) {
+    if (!blob) return false;
+    for (var k = 0; k < 3; k++) {
+      var ac = new AbortController();
+      var to = setTimeout(function () { ac.abort(); }, 8000);
+      try {
+        var r = await fetch('/__frame?i=' + i,
+                            { method: 'POST', body: blob, signal: ac.signal });
+        clearTimeout(to);
+        if (r && r.ok) return true;
+      } catch (e) { clearTimeout(to); }
+      await new Promise(function (r) { setTimeout(r, 120); });
+    }
+    return false;
+  }
+  async function runPanelExport() {
+    if (!FRAMES || !TOTAL) { say('没有可用的素材帧', true); return; }
+    ready = true;                      // 不走 <video>，画的是 CUR_IMG
+    var bad = 0;
+    for (var k = 0; k < TOTAL; k++) {
+      var img = await loadFrame(k);
+      if (!img) { say('第 ' + (k + 1) + ' 帧读不到', true); return; }
+      CUR_IMG = img;
+      paint(k / EXFPS);
+      var ok = await postFrame(k, grabJpeg());
+      if (!ok && ++bad >= 20) {
+        say('连续 ' + bad + ' 帧没送到，导出中断', true); return;
+      }
+      if (ok) bad = 0;
+      if ((k & 7) === 0) say('渲染 ' + Math.round((k + 1) * 100 / TOTAL) + '%');
+    }
+    say('已渲染 ' + TOTAL + ' 帧');
+  }
+
   // ---- 启动 -----------------------------------------------------------
+  if (EXP) {
+    runPanelExport();
+    return;                            // 出片模式不接视频元素
+  }
   if (!CLIP || !CLIP.src) {
     say('这次活动还没有视频素材：先去「素材」加一段', true);
   } else if (CLIP.tc === 'doing') {
@@ -1096,6 +1183,10 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 </script></body></html>"""
 
 
-def page(aid: str, clip_id: str = "", back: str = "/app", web: bool = True) -> str:
+def page(aid: str, clip_id: str = "", back: str = "/app", web: bool = True,
+         export: bool = False, total: int = 0, fps: int = 30,
+         frames_url: str = "") -> str:
     """render() 的壳：把 CSS 一起塞进去。"""
-    return render(aid, clip_id, back=back, web=web).replace("__CSS__", _CSS)
+    return render(aid, clip_id, back=back, web=web, export=export,
+                  total=total, fps=fps, frames_url=frames_url) \
+        .replace("__CSS__", _CSS)

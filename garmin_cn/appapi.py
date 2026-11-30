@@ -235,6 +235,7 @@ _API = {
     "set_amap_key", "start_server", "recent", "read_html",
     "db_export", "db_import", "diag_text", "diag_clear", "apk_fetch",
     "motion_html", "motion_status", "motion_cleanup", "motion_audio",
+    "panel_html",
     "clips_list", "clips_add", "clips_remove", "clips_reprobe",
     "clips_remove_many", "clips_update",
     "set_llm_config", "get_llm_config", "ai", "ai_toggle", "simple_toggle",
@@ -4145,6 +4146,77 @@ def _synth_route(detail: dict) -> dict:
             # 里程也用缩放后的值：卡片上显示的公里数要跟 Garmin 一致
             "d": [round(x * scale, 1) for x in dist],
             "hr": hrs, "v": vs, "seg": [0] * len(track), "drift": 0.0}
+
+
+def panel_html(activity_id: str, clip_id: str = "", fps: int = 30) -> dict:
+    """App 端出片：把「视频面板」这一页准备成离屏 WebView 能跑的形态。
+
+    和回放出片是同一套管线（原生抽帧 → 离屏 WebView 逐帧渲染 → MediaCodec
+    编码 → 混原声），区别只有一处：这里视频是**整幅背景**，帧要按成片分辨率
+    抽（`longEdge=1080`），不是卡片缩略图。
+
+    为什么不在 WebView 里直接画 `<video>`：`seek` 之后 `drawImage` 拿到的
+    常常还是上一帧，成片就是「HUD 流畅、画面卡顿」（2026-11-30 折腾了三次）。
+    视频帧交给原生解码器抽，浏览器只负责贴图和画 HUD，帧率天然对齐。
+
+    返回给原生的字段：`html`（页面路径）、`dir`（帧目录）、`frames`/`fps`
+    （抽多少帧、多少帧率）、`clip`（源文件、时长、旋转）。
+    """
+    from . import overlay as OV
+
+    try:
+        store = Store(DB)
+        row = store.get_activity(activity_id=str(activity_id))
+        if not row:
+            return {"ok": False, "error": "库里没有这条活动，先同步一次"}
+        aid = str(row["activity_id"])
+        data = OV.build(aid, clip_id, web=False)
+        if data is None:
+            return {"ok": False,
+                    "error": "这次活动没有轨迹数据（室内跑 / 未抓明细 / 无 GPS）"}
+        clip = data.get("clip") or {}
+        src = str(clip.get("file") or "")
+        # `build()` 里 file 是 `path` 的文件名；本机路径要从 clips.json 取
+        path = ""
+        for it in (clips_list() or {}).get("items") or []:
+            if str(it.get("id") or "") == str(clip.get("id") or ""):
+                path = str(it.get("path") or "")
+                break
+        if not path or not Path(path).is_file():
+            return {"ok": False,
+                    "error": "这段素材不在本机了（可能被清理过），重新导入一次"}
+        dur = float(clip.get("dur") or 0)
+        if dur <= 0.2:
+            return {"ok": False, "error": "这段素材读不出时长，先在素材页重新探测"}
+        try:
+            fps = max(15, min(int(fps or 30), 30))
+        except (TypeError, ValueError):
+            fps = 30
+        frames = max(1, int(round(dur * fps)))
+        _sweep_motion_frames()
+        run = "p" + secrets.token_hex(5)
+        root = OUT / "_frames" / run
+        (root / "v").mkdir(parents=True, exist_ok=True)
+        html = OUT / ("panel-%s.html" % run)
+        html.write_text(
+            OV.page(aid, str(clip.get("id") or ""), export=True, total=frames,
+                    fps=fps, frames_url=f"_frames/{run}/v/"),
+            encoding="utf-8")
+        return {
+            "ok": True, "html": str(html), "run": run,
+            "dir": str(root), "frames": frames, "fps": fps,
+            "width": int(data.get("w") or 1080), "height": int(data.get("h") or 1920),
+            "duration": round(dur, 2),
+            "name": str(row.get("name") or "跑步") + " · 视频面板",
+            "clip": {
+                "path": path, "file": src or Path(path).name,
+                "dur": round(dur, 3),
+                "rotate": int(clip.get("rotate") or 0) % 360,
+                "w": int(clip.get("w") or 0), "h": int(clip.get("h") or 0),
+            },
+        }
+    except Exception as e:      # noqa: BLE001 - 原生侧只认 ok/error
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
 def motion_html(activity_id: str, fps: int = 24, duration: int = 30,
