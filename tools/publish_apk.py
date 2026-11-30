@@ -52,6 +52,36 @@ def _ssh(args: argparse.Namespace, cmd: str) -> subprocess.CompletedProcess:
         capture_output=True, text=True, errors="replace")
 
 
+def _apk_py_version(apk: Path) -> str:
+    """读 APK 里实际打包的 `garmin_cn.__version__`。
+
+    `versionName` 只给系统和商店看；**App 里显示、代码包比对基线**用的是
+    `garmin_cn.__version__`。两个不一致 = 用户装完还显示旧版本，而且新代码包
+    会因「线上包适配 X、当前 Y」被客户端拒收 —— 2026-11-30 真踩过：gradle 写了
+    2.1.34，`src/main/python` 里那份没同步，包内还是 2.1.33。
+    """
+    try:
+        import io
+        import marshal
+        import zipfile
+
+        with zipfile.ZipFile(apk) as z:
+            blob = z.read("assets/chaquopy/app.imy")
+        with zipfile.ZipFile(io.BytesIO(blob)) as inner:
+            pyc = inner.read("garmin_cn/__init__.pyc")
+        try:
+            code = marshal.loads(pyc[16:])
+            for c in code.co_consts:
+                if isinstance(c, str) and re.fullmatch(r"\d+\.\d+\.\d+(-\d+)?", c):
+                    return c
+        except Exception:      # noqa: BLE001 - 解释器小版本不同就退到正则
+            pass
+        m = re.search(rb"(\d+\.\d+\.\d+(?:-\d+)?)", pyc)
+        return m.group(1).decode("ascii", "replace") if m else ""
+    except Exception:          # noqa: BLE001 - 读不到就不拦，提示一下
+        return ""
+
+
 def _prune(args: argparse.Namespace, keep_file: str, keep: int) -> int:
     """只保留最近 keep 个 APK，**latest.json 指向的那个永远不删**。
 
@@ -102,6 +132,8 @@ def main() -> int:
                     help="发布后只保留最近 N 个 APK（默认 1：只留刚发的）；不加就不动历史包")
     ap.add_argument("--prune-only", action="store_true",
                     help="只清理历史 APK，不上传（配合 --prune N）")
+    ap.add_argument("--allow-mismatch", action="store_true",
+                    help="包内 __version__ 与 versionName 不一致时仍然发布（不推荐）")
     a = ap.parse_args()
 
     if a.prune_only:
@@ -116,6 +148,19 @@ def main() -> int:
     version = a.version or version
     fname = f"RunnerCoach-v{version}-release.apk"
     data = apk.read_bytes()
+
+    # 包内版本号必须和 versionName 一致：不一致的包发出去，用户装完仍显示旧版本，
+    # 而且新代码包会被基线比对挡掉（两个 bug 都不报错，只「看起来没更新」）。
+    got = _apk_py_version(apk)
+    if not got:
+        print("⚠ 读不出 APK 内的 garmin_cn.__version__，跳过一致性校验")
+    elif got != version:
+        print(f"× APK 里打包的 garmin_cn.__version__ 是 {got}，gradle 写的是 {version}")
+        print("  多半是 android/app/src/main/python 没同步：")
+        print("    cd android && bash sync_python.sh   # 然后重新 assembleRelease")
+        if not a.allow_mismatch:
+            return 3
+        print("  （--allow-mismatch 已指定，继续发布）")
     meta = {"version": version, "version_code": code, "file": fname,
             "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
             "notes": a.notes, "published": time.strftime("%Y-%m-%d")}

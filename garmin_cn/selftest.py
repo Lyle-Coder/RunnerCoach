@@ -6816,9 +6816,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.34 → 206：HUD 改版——配速升为主数字、
-    # 指标前置线性 icon、心率按 Z1–Z5 染色、顶部天气带湿度/风图标）。
-    assert 'versionCode = 206' in (
+    # 每次发版要同步改这里（本次 2.1.35 → 207：重打包修「装完仍显示 2.1.33」
+    # ——src/main/python 没同步，包内 __version__ 比 versionName 旧一版）。
+    assert 'versionCode = 207' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
