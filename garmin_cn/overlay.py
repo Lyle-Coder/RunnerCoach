@@ -276,12 +276,16 @@ _CSS = """
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;background:#05090F;color:#E9F0F7;overflow:hidden;
   font-family:"Microsoft YaHei UI","PingFang SC","Segoe UI",system-ui,sans-serif}
+/* z-index 必须比 #v 高：position:fixed 会各自形成层叠上下文，
+   只在 canvas 上写 z-index 是盖不住视频的（HUD 会整层消失）。 */
 #stage{position:fixed;inset:0;display:flex;align-items:center;
-  justify-content:center;overflow:hidden}
+  justify-content:center;overflow:hidden;z-index:1}
 /* canvas 是替换元素，固有宽度 1080 会被 flex 的 `min-width:auto` 当成最小尺寸，
    于是不管 width 设多少都会被顶回 1080 → 右边整块被切（HUD 的 ℃ 和 % 都在外面）。 */
-#cv{display:block;background:#0A1424;min-width:0;min-height:0;
-  max-width:100%;max-height:100%;flex:0 0 auto}
+#cv{display:block;background:transparent;min-width:0;min-height:0;
+  max-width:100%;max-height:100%;flex:0 0 auto;pointer-events:none}
+#v{position:fixed;left:0;top:0;width:100%;height:100%;object-fit:cover;
+  background:#0A1424;z-index:0;pointer-events:none}
 #top{position:fixed;left:0;right:0;top:0;display:flex;align-items:center;gap:10px;
   padding:10px 14px;background:linear-gradient(180deg,rgba(5,9,15,.9),rgba(5,9,15,0));
   font-size:14px;z-index:3;pointer-events:none}
@@ -392,8 +396,10 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
      会被判定成「不可见」而暂停取帧——元数据拿到了（时长、宽高都对），
      但 `loadeddata` 永远不触发，页面只剩一句「视频加载中」。
      缩到 2px、透明度压到 0.01 放在屏幕外，既看不见又照常解码。 -->
-<video id="v" playsinline muted preload="auto" style="position:fixed;left:-4px;top:-4px;
-  width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1"></video>
+<!-- 预览用**真视频元素**：安卓 WebView 里 drawImage(<video>) 可能整帧全黑
+     （canvas 是重绘的，视频纹理没上传），而 <video> 自己由合成器绘制，一定有画面。
+     HUD 画在它上面那张透明 canvas 里，两层用同一个矩形对齐。 -->
+<video id="v" playsinline muted preload="auto"></video>
 <script>
 (function () {
   var D = __DATA__;
@@ -440,8 +446,20 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     var availW = window.innerWidth - 10;
     var availH = window.innerHeight - topH - barH - 14;
     var sc = Math.min(availW / W, availH / H);
-    cv.style.width = Math.floor(W * sc) + 'px';
-    cv.style.height = Math.floor(H * sc) + 'px';
+    var cw = Math.floor(W * sc), chh = Math.floor(H * sc);
+    var left = Math.floor((window.innerWidth - cw) / 2);
+    var top = topH + Math.floor((availH - chh) / 2) + 4;
+    // 视频层和 HUD 层必须**同一个矩形**，否则文字和画面会错位
+    [[cv, 2], [v, 0]].forEach(function (pair) {
+      var el = pair[0];
+      el.style.position = 'fixed';
+      el.style.left = left + 'px';
+      el.style.top = top + 'px';
+      el.style.width = cw + 'px';
+      el.style.height = chh + 'px';
+      el.style.zIndex = String(pair[1]);
+    });
+    cv.style.pointerEvents = 'none';
     stageEl.style.paddingTop = topH + 'px';
     stageEl.style.paddingBottom = barH + 'px';
   }
@@ -732,20 +750,18 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 
   function paint(tv, panelOnly) {
     ctx.clearRect(0, 0, W, H);
-    if (!panelOnly) {
-      ctx.fillStyle = '#0A1424'; ctx.fillRect(0, 0, W, H);
-      if (ready) {
-        drawVideo();
-      } else {
-        // 还没解出第一帧：给个能看的底，别让人对着黑屏调校准
-        ctx.fillStyle = '#0C1726'; ctx.fillRect(0, 0, W, H);
-        ctx.textAlign = 'center'; ctx.font = '500 30px ' + FONT;
-        ctx.fillStyle = '#5C6C7C';
-        ctx.fillText('视频加载中…', W / 2, H / 2 - 10);
-        ctx.font = '400 20px ' + FONT; ctx.fillStyle = '#3E4C5C';
-        ctx.fillText(diag(), W / 2, H / 2 + 34);
-        ctx.textAlign = 'left';
-      }
+    // 视频**不再画进 canvas**：安卓 WebView 里 drawImage(<video>) 可能整帧全黑
+    // （用户 12:02 的截图就是这情况）。现在 canvas 是透明层，只叠 HUD，
+    // 画面由下面的 <video> 元素自己显示 —— 合成器负责画，一定有画面。
+    if (!panelOnly && !ready) {
+      // 还没出画面时才铺一层底和提示，避免透明层压着黑底看不出状态
+      ctx.fillStyle = 'rgba(12,23,38,.92)'; ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = 'center'; ctx.font = '500 30px ' + FONT;
+      ctx.fillStyle = '#5C6C7C';
+      ctx.fillText('视频加载中…', W / 2, H / 2 - 10);
+      ctx.font = '400 20px ' + FONT; ctx.fillStyle = '#3E4C5C';
+      ctx.fillText(diag(), W / 2, H / 2 + 34);
+      ctx.textAlign = 'left';
     }
     shade();
     var tAct = tActOf(tv);
@@ -1047,6 +1063,11 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     function gotFrame() {
       if (ready) return;
       ready = true;
+      // 竖屏 cover 铺满；横屏 contain（不然左右被裁 70%）。和成片里的一致。
+      try {
+        var vw = v.videoWidth, vh = v.videoHeight;
+        v.style.objectFit = (vw && vh && vw / vh > 1.05) ? 'contain' : 'cover';
+      } catch (e) {}
       if (!CDUR || CDUR < 0.2) CDUR = v.duration || 60;
       if (msg.className !== 'err') msg.textContent = '';
       // 为了逼出第一帧让它静音播过一下：没在播就把画面停回来

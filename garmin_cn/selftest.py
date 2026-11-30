@@ -10047,6 +10047,16 @@ def run() -> int:
     # 由编码器叠上去。用 JPEG 整帧合成会把视频帧率一起拖到 HUD 的帧率。
     assert "/__hud?i=" in _ov25 and "image/png" in _ov25, \
         "出片模式没把透明 HUD 图层交给原生（视频帧率会被 HUD 拖下去）"
+    # 网页预览：视频必须由 <video> 元素自己显示。安卓 WebView 里
+    # drawImage(<video>) 可能整帧全黑（用户 12:02 的截图），canvas 只做透明 HUD 层。
+    assert "#v{position:fixed" in _ov25 and "object-fit:cover" in _ov25, \
+        "预览又用画布画视频了：安卓 WebView 会给出整帧黑"
+    assert re.search(r"#stage\{[^}]*z-index:1", _ov25), \
+        "HUD 层没有压过视频层：position:fixed 各成层叠上下文，canvas 会被视频盖住"
+    assert "视频**不再画进 canvas**" in _ov25, \
+        "paint() 里还在把视频画进 canvas"
+    assert "v.style.objectFit" in _ov25, \
+        "横屏素材没有切 contain，预览会被左右裁"
     assert "/__frame?i=" not in _ov25, \
         "面板又在浏览器里整帧合成了：视频帧率会跟着 HUD 一起降"
     _aa25b = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
