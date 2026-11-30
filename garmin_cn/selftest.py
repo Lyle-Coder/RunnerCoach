@@ -4408,7 +4408,8 @@ def run() -> int:
         "导出取帧没走同步 toDataURL 兜底"
     assert "if (exportMode) {" in _msrc2 and "await syncVideo(popAt(playT).w)" in _msrc2, \
         "导出期的 seekTo 还在用定时器竞速，会被页面节流拉长"
-    assert "view.resumeTimers()" in _main, \
+    # 面板出片已经没有 WebView 了（HUD 原生画）；回放那条路仍要踢定时器
+    assert "view?.resumeTimers()" in _main, \
         "离屏 WebView 没有定期恢复定时器，页面会被节流"
     # 同一时段的多张照片聚成一簇、在一个停留窗口里轮播
     assert "(imgs, 25.0)" in _msrc2, "图片素材没按地点聚簇，一张一个点会把时间轴撑长"
@@ -6815,9 +6816,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.25 → 197：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.26 → 198：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 197' in (
+    assert 'versionCode = 198' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10081,15 +10082,20 @@ def run() -> int:
     assert "prefix" in _clips25, "抽帧没有文件名前缀参数，视频帧和 HUD 图层会混在一起"
     _enc25 = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MotionEncoder.kt") \
         .read_text(encoding="utf-8")
-    assert "hudFps" in _enc25 and "private class Panel" in _enc25, \
-        "编码器没有 HUD 图层叠加：视频帧率只能被 HUD 拖着走"
+    # HUD 必须**原生**画在编码循环里：走「浏览器渲染成图 → HTTP → 解码」的话，
+    # 1080p 带 alpha 的 PNG 一层要几百毫秒，出片会被拖到几分钟。
+    assert "PanelHud" in _enc25 and "hud.draw(canvas" in _enc25, \
+        "编码器没有原生 HUD 叠加：视频帧率只能被 HUD 拖着走"
     assert "panel!!.compose(i, bmp)" in _enc25, \
         "编码循环没有把 HUD 叠到每个视频帧上"
-    _srv25 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
-    assert 'startswith("/__hud")' in _srv25 and 'hud_{i:05d}.png' in _srv25, \
-        "本机服务没有收 HUD 图层的接口"
-    assert "awaitHud(" in _main25b and "hudFps = hudFps" in _main25b, \
-        "App 没把 HUD 图层参数接到编码器上"
+    _hud25 = (ROOT / "android/app/src/main/java/mm/runnercoach/app/PanelHud.kt")
+    assert _hud25.is_file(), "没有 PanelHud：HUD 又回到浏览器渲染（慢）"
+    _hud_src = _hud25.read_text(encoding="utf-8")
+    assert "LinearGradient" in _hud_src and "drawRoundRect" in _hud_src, \
+        "PanelHud 没有画压边/进度尺，版式和网页版对不上"
+    assert "SimpleDateFormat" in _hud_src, \
+        "PanelHud 的墙上时间没按本地时区格式化（会差几小时）"
+    assert "PanelHud(hudPlan)" in _main25b, "App 没把 plan 交给原生 HUD"
     # 朝向：竖拍素材的容器旋转必须搬进剪出来的文件，否则预览/出片全是横的
     _kt = ROOT / "android/app/src/main/java/mm/runnercoach/app"
     assert "setOrientationHint" in (_kt / "ClipTrimmer.kt").read_text(encoding="utf-8"), \

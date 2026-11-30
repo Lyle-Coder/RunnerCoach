@@ -4246,6 +4246,16 @@ def panel_plan(clip_id: str = "") -> dict:
             "segWhy": str(data.get("segWhy") or ""),
             "segGap": float(data.get("segGap") or 0),
             "series": series,
+            # 下面这些是**原生 HUD 渲染**要用的：面板出片不再让浏览器画 HUD
+            # （1080p 带 alpha 的 PNG 在手机上编码要几百毫秒，一帧一次没法用）。
+            "w": int(data.get("w") or 1080),
+            "h": int(data.get("h") or 1920),
+            "start": int(data.get("start") or 0),
+            "dist": float(data.get("dist") or 0),
+            "dur": float(data.get("dur") or 0),
+            "segDur": float(data.get("segDur") or 0),
+            "track": data.get("track") or [],
+            "weather": data.get("weather"),
             "path": str(clip_item.get("path") or ""),
             "clip": {
                 "id": str(clip_item.get("id") or ""),

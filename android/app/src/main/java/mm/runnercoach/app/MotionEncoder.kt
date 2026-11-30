@@ -52,43 +52,23 @@ object MotionEncoder {
     }
 
     /**
-     * 把「原帧率视频帧 + 12fps HUD 图层」合成一帧。
+     * 把「原帧率视频帧 + HUD」合成一帧。
      *
-     * 为什么合成放这里：HUD 的数据是 1Hz、12fps 完全够，但视频必须是原片帧率
-     * （2026-11-30 用户：「hud 的帧率降了，怎么视频也降了」）。只要合成发生在
-     * 浏览器里，两者就只能共用一个帧率；放到编码器里就能各按各的来。
+     * HUD 由 [PanelHud] 用 Canvas 直接画（几毫秒），不再走「浏览器渲染成图片 →
+     * HTTP → 解码」那一条 — 1080p 带 alpha 的 PNG 在手机上编码要几百毫秒，
+     * 一帧一次就把出片拖到几分钟（2026-11-30 用户：「还不如之前 30 帧直接叠加」）。
      *
-     * 取帧规则：第 i 个视频帧用第 `i * hudFps / fps` 层 HUD（时间对齐，不是
-     * 帧号对齐）。某一层还没画出来就沿用上一层，绝不因为等 HUD 丢视频帧。
+     * 视频帧率跟源片走，HUD 是逐帧重画的，两者互不牵制。
      */
     private class Panel(private val w: Int, private val h: Int,
-                        private val fps: Int, private val hudFps: Int,
-                        private val hudCount: Int, private val hudAt: FrameAt) {
+                        private val fps: Int, private val hud: PanelHud) {
         private val dst = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         private val canvas = Canvas(dst)
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
         private val dstRect = Rect(0, 0, w, h)
         private var pad: Bitmap? = null
-        private var hud: Bitmap? = null
-        private var hudIdx = -1
 
         fun compose(i: Int, video: Bitmap): Bitmap {
-            val want = if (hudCount > 0) min(hudCount - 1, i * hudFps / max(1, fps))
-                       else i * hudFps / max(1, fps)
-            if (want != hudIdx) {
-                val f = hudAt.get(want)
-                if (f != null) {
-                    val b = try {
-                        BitmapFactory.decodeFile(f.absolutePath)
-                    } catch (_: Throwable) { null }
-                    if (b != null) {
-                        val old = hud
-                        hud = b
-                        hudIdx = want
-                        if (old !== b) try { old?.recycle() } catch (_: Throwable) {}
-                    }
-                }
-            }
             // 横屏素材：模糊铺底 + 完整画面居中（和页面 drawVideo 的一条逻辑对应）
             if (video.width > video.height * 1.05f) {
                 val pw = max(16, w / 12)
@@ -100,7 +80,7 @@ object MotionEncoder {
                 }
                 Canvas(pb).drawBitmap(video, cover(video, pw, ph), Rect(0, 0, pw, ph), paint)
                 canvas.drawBitmap(pb, null, dstRect, paint)     // 放大的小图 = 柔和的糊
-                canvas.drawColor(0x75060C14)                    // 0.46 压暗，HUD 才读得清
+                canvas.drawColor(0x75060C14)                    // 0.46 压暗
                 val fit = min(w.toFloat() / video.width, h.toFloat() / video.height)
                 val dw = (video.width * fit).toInt()
                 val dh = (video.height * fit).toInt()
@@ -110,7 +90,11 @@ object MotionEncoder {
             } else {
                 canvas.drawBitmap(video, cover(video, w, h), dstRect, paint)
             }
-            hud?.let { canvas.drawBitmap(it, null, dstRect, paint) }
+            // HUD 画挂了就退化成「只有视频」，绝不因为版式出错就整段出不了片
+            try {
+                hud.draw(canvas, i.toDouble() / max(1, fps))
+            } catch (_: Throwable) {
+            }
             return dst
         }
 
@@ -197,10 +181,8 @@ object MotionEncoder {
                segments: List<MotionAudio.Segment> = emptyList(),
                frameCount: Int = 0,
                frameAt: FrameAt? = null,
-               /** HUD 图层帧率；0 = 不做叠加（回放/老路径）。视频仍按 [fps] 编。 */
-               hudFps: Int = 0,
-               hudCount: Int = 0,
-               hudAt: FrameAt? = null,
+               /** 面板 HUD 渲染器；null = 不叠 HUD（回放/老路径）。 */
+               hud: PanelHud? = null,
                cancelled: () -> Boolean = { false },
                onProgress: ((Int) -> Unit)? = null): Result {
         val listed = if (frameAt == null) {
@@ -226,9 +208,7 @@ object MotionEncoder {
             for (useSurface in listOf(true, false)) {
                 val r = try {
                     encodeOnce(count, source, outFile, w, h, fps, audio,
-                        cancelled, onProgress, useSurface,
-                        if (hudFps > 0) hudFps else 0, hudCount,
-                        if (hudFps > 0) hudAt else null)
+                        cancelled, onProgress, useSurface, hud)
                 } catch (t: Throwable) {
                     outFile.delete()
                     Result(false, "${if (useSurface) "GPU" else "CPU"} " +
@@ -249,8 +229,7 @@ object MotionEncoder {
                            width: Int, height: Int, fps: Int,
                            audio: MotionAudio.Track?, cancelled: () -> Boolean,
                            onProgress: ((Int) -> Unit)?, useSurface: Boolean,
-                           hudFps: Int = 0, hudCount: Int = 0,
-                           hudAt: FrameAt? = null): Result {
+                           hud: PanelHud? = null): Result {
         val format = MediaFormat.createVideoFormat(
             MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
@@ -270,8 +249,7 @@ object MotionEncoder {
         var inputSurface: Surface? = null
         var reusable: Bitmap? = null
         val scratch = if (!useSurface) Scratch(width, height) else null
-        val panel = if (hudAt != null && hudFps > 0)
-            Panel(width, height, fps, hudFps, hudCount, hudAt) else null
+        val panel = if (hud != null) Panel(width, height, fps, hud) else null
         val via = if (useSurface) "GPU" else "CPU"
 
         try {

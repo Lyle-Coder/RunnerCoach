@@ -4688,7 +4688,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             .setTitle("校准视频与轨迹")
             .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setNegativeButton("取消", null)
-            .setPositiveButton("开始生成") { _, _ -> startPanelExport(clipId, offset) }
+            .setPositiveButton("开始生成") { _, _ ->
+                startPanelExport(clipId, offset, plan)
+            }
             .show()
     }
 
@@ -4709,7 +4711,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
      * 成片就是「HUD 流畅、画面卡顿」（网页端为此重做了三次）。视频帧交给原生
      * 解码器，帧率天然对齐。
      */
-    private fun startPanelExport(clipId: String, offset: Double = 0.0) {
+    private fun startPanelExport(clipId: String, offset: Double = 0.0,
+                                 plan: JSONObject? = null) {
         clipDialog?.dismiss()
         busy(true, 0)
         subtitle.text = "准备面板数据…"
@@ -4749,12 +4752,18 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 ui { busy(false); toast("素材抽帧失败，重新导入一次再试") }
                 return@thread
             }
+            val hudPlan = plan ?: apiCall("panel_plan", clipId)
+            val hud = if (hudPlan.optBoolean("ok", false)) {
+                PanelHud(hudPlan).also { it.offset = offset }
+            } else null
+            Log.i(TAG, "panel hud: native=${hud != null}, " +
+                "track=${(hudPlan.optJSONArray("track") ?: org.json.JSONArray()).length()}, " +
+                "hudFrames=$hudCount/$hudFps fps")
             ui {
-                // 素材可能比记录短几十毫秒：以实际抽到的帧数为准。
-                // 页面只画 HUD（hudCount 层），编码器按 info.n 帧、vFps 出片。
+                // 素材可能比记录短几十毫秒：以实际抽到的帧数为准
                 startMotionView(run, minOf(vFrames, info.n), vFps, html,
                     r.optString("name", "视频面板"), "面板视频",
-                    hudFps = hudFps, hudCount = hudCount)
+                    hud = hud, noPage = true)
             }
         }
     }
@@ -4769,21 +4778,24 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     private fun startMotionView(run: String, frames: Int, fps: Int,
                                 htmlPath: String, title: String,
                                 kind: String = "回放",
-                                hudFps: Int = 0, hudCount: Int = 0) {
+                                hud: PanelHud? = null,
+                                noPage: Boolean = false) {
         val name = htmlPath.substringAfterLast('/')
-        // 页面要循环的帧数是**HUD 层数**（面板）或整帧数（回放）
-        val pageTotal = if (hudFps > 0) hudCount else frames
-        val pageFps = if (hudFps > 0) hudFps else fps
-        val url = "http://127.0.0.1:$port/$name?export=1&total=$pageTotal" +
-            "&fps=$pageFps&run=$run"
-        val view = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.textZoom = 100
-            // 离屏也必须挂进窗口才会真正渲染；软件层避免取不到内容
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-            translationY = 8000f
+        val url = "http://127.0.0.1:$port/$name?export=1&total=$frames&fps=$fps&run=$run"
+        // 面板出片不需要 WebView：HUD 由 PanelHud 在编码器里直接画，
+        // 视频帧由原生抽好 —— 一张图都不用过浏览器。
+        val view: WebView? = if (noPage) {
+            null
+        } else {
+            WebView(this).apply {
+                settings.javaScriptEnabled = true
+                settings.textZoom = 100
+                // 离屏也必须挂进窗口才会真正渲染；软件层避免取不到内容
+                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                translationY = 8000f
+            }
         }
-        pull.addView(view, FrameLayout.LayoutParams(1080, 1920))
+        if (view != null) pull.addView(view, FrameLayout.LayoutParams(1080, 1920))
 
         val cancel = AtomicBoolean(false)
         val encoded = AtomicBoolean(false)
@@ -4827,19 +4839,19 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         fun detach() {
             if (!detached.compareAndSet(false, true)) return
             ui {
-                try {
+                if (view != null) try {
                     pull.removeView(view)
                 } catch (t: Throwable) {
                     Log.w(TAG, "remove motion view", t)
                 }
-                view.destroy()
+                view?.destroy()
             }
         }
         // 前台服务保活：不挂这个，切到后台/锁屏后进程会被冻结，
         // 逐帧渲染跟着停，用户看到的就是「必须停在进度条这一页」。
         MotionService.start(this@MainActivity, title)
         report()
-        view.loadUrl(url)
+        if (view != null) view.loadUrl(url)
 
         // 只管显示、诊断与兜底取消，不再决定什么时候开始编码
         thread {
@@ -4851,7 +4863,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 // 一分钟一次，逐帧导出就表现为「卡住不动、手指一搓才继续」。
                 // 每轮踢一下定时器，让页面侧的时间推进不被冻住。
                 try {
-                    if (!detached.get()) view.resumeTimers()
+                    if (!detached.get()) view?.resumeTimers()
                 } catch (t: Throwable) {
                     Log.w(TAG, "resumeTimers", t)
                 }
@@ -4921,7 +4933,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     encodeDone.set(done)
                     if (done > 0) lastProgressAt.set(System.currentTimeMillis())
                     report()
-                }, { detach() }, hudFps = hudFps, hudCount = hudCount)
+                }, { detach() }, hud = hud)
             encoded.set(true)
             if (ok) report(100)   // 只有成功才强制到 100%，超时后别显示满格
             detach()
@@ -4987,26 +4999,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         return null
     }
 
-    /**
-     * 等第 i 层 HUD（`hud_00000.png`）。页面比编码器快得多（12fps 画一层只要
-     * 几毫秒），正常情况下立刻就有；还没画出来时**最多等 8 秒**，之后返回 null，
-     * 编码器沿用上一层 HUD —— 绝不因为等图层把视频帧丢掉。
-     */
-    private fun awaitHud(dir: File, i: Int, cancel: AtomicBoolean): File? {
-        val f = File(dir, String.format(Locale.US, "hud_%05d.png", i))
-        val until = System.currentTimeMillis() + 8000
-        while (!cancel.get() && System.currentTimeMillis() < until) {
-            if (f.isFile && f.length() > 256) return f
-            Thread.sleep(10)
-        }
-        return if (f.isFile) f else null
-    }
-
     private fun encodeMotion(run: String, fps: Int, title: String, total: Int,
                              cancel: AtomicBoolean, startedAt: Long,
                              lastProgressAt: AtomicLong,
                              report: (Int) -> Unit, detach: () -> Unit,
-                             hudFps: Int = 0, hudCount: Int = 0): Boolean {
+                             hud: PanelHud? = null): Boolean {
         val st = apiCall("motion_status", run)
         val dir = File(st.optString("dir"))
         // 页面是先 POST 时间轴、再推第 0 帧。等到时间轴和首帧都在，
@@ -5053,11 +5050,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             frameAt = MotionEncoder.FrameAt { i ->
                 awaitFrame(dir, i, cancel, lastProgressAt)
             },
-            hudFps = hudFps,
-            hudCount = hudCount,
-            hudAt = if (hudFps > 0) MotionEncoder.FrameAt { i ->
-                awaitHud(dir, i, cancel)
-            } else null,
+            hud = hud,
             cancelled = { cancel.get() },
             onProgress = report)
         apiCall("motion_cleanup", run)
