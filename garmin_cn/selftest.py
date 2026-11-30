@@ -6816,9 +6816,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.31 → 203：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.32 → 204：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 203' in (
+    assert 'versionCode = 204' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10129,6 +10129,18 @@ def run() -> int:
     assert "rgba(6,12,20,.85)" not in _ov25, "网页版轨迹起止点还是深色填充"
     assert "0xE61E8C63" not in _hud_kt and "rgba(30,140,99" not in _ov25, \
         "进度尺下面那条深绿细线还在（用户说没用，要去掉）"
+    # ---- 发布走域名 ----
+    # 出厂地址必须是 https（域名或 IP 都行，但明文会被网络策略拦）
+    _bc = (ROOT / "garmin_cn/_buildcfg.py").read_text(encoding="utf-8")
+    assert "PLATFORM_BASE = 'https://" in _bc, \
+        "出厂地址不是 https：App 首次启动连不上（配置下发还没发生）"
+    _sapp = (ROOT / "server/app.py").read_text(encoding="utf-8")
+    assert '_pub.startswith("https://")' in _sapp, \
+        "APK 手动下载地址没优先用公开域名：退回 IP+8088 明文会被 targetSdk 34 拦掉"
+    # App 内置自签 CA 必须是**追加**信任，不能替换系统库，否则连不上域名证书
+    _tt = (ROOT / "garmin_cn/tlstrust.py").read_text(encoding="utf-8")
+    assert "ctx.load_verify_locations(cafile=str(ca))" in _tt, \
+        "内置 CA 不是追加信任：换成公共 CA（域名）后会握手失败"
 
     assert "private fun panelCalibrate(" in _main25b and "showCalibDialog(" in _main25b, \
         "素材页「生成面板视频」没先弹时间轴校准"

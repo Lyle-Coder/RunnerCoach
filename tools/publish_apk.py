@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import base64
 import json
 import re
 import subprocess
@@ -57,6 +58,8 @@ def main() -> int:
     ap.add_argument("--apk", default=str(DEFAULT_APK))
     ap.add_argument("--notes", default="", help="更新说明（弹窗里显示）")
     ap.add_argument("--version", default="", help="覆盖版本号（默认读 gradle）")
+    ap.add_argument("--public-base", default="https://runnercoach.cn",
+                    help="对外地址（写进提示与手动下载链接；走 443，证书可信）")
     a = ap.parse_args()
 
     apk = Path(a.apk)
@@ -90,10 +93,14 @@ def main() -> int:
 
     print("→ 落盘并写 latest.json")
     payload = json.dumps(meta, ensure_ascii=False)
+    # 走 base64：备注里有单引号（Let's Encrypt）、中文、换行时，
+    # `printf '%s' '{payload}'` 会被 shell 拆坏 —— 报错是
+    # `unexpected EOF while looking for matching "'"`。
+    b64 = base64.b64encode(payload.encode("utf-8")).decode("ascii")
     cmd = (f"sudo install -d -o runnercoach -g runnercoach {REMOTE_DIR} && "
            f"sudo mv -f {remote_tmp} {REMOTE_DIR}/{fname} && "
            f"sudo chmod 644 {REMOTE_DIR}/{fname} && "
-           f"printf '%s' '{payload}' | sudo tee {REMOTE_DIR}/latest.json >/dev/null")
+           f"echo {b64} | base64 -d | sudo tee {REMOTE_DIR}/latest.json >/dev/null")
     r = _ssh(a, cmd)
     if r.returncode != 0:
         print("× 远端写失败：", (r.stderr or r.stdout or "").strip()[:300])
@@ -115,10 +122,14 @@ def main() -> int:
         return 1
 
     print()
+    pub = (a.public_base or "").strip().rstrip("/")
     print("发布完成。客户端下次检查更新会读到：")
     print(f"  版本 {version} ({code})")
-    print(f"  地址 http://{a.host}:8088/apk/{fname}")
-    print("如果 App 里没弹更新，确认防火墙已放行 8088，且 App 里显示的版本低于这个。")
+    if pub:
+        print(f"  地址 {pub}/apk/{fname}")
+    else:
+        print(f"  地址 http://{a.host}:8088/apk/{fname}")
+    print("如果 App 里没弹更新，确认它连的服务端地址正确，且版本低于这个。")
     return 0
 
 

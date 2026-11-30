@@ -2011,7 +2011,16 @@ def api_app_latest() -> dict:
     fname = str(meta.get("file") or "")
     if not fname or not (APK_DIR / fname).is_file():
         return {"ok": False, "error": "安装包文件不存在"}
-    url = (f"http://{_apk_host()}:{APK_PORT}/apk/{fname}" if APK_PORT else "")
+    # 优先用公开域名：443 由 Caddy 反代到 8088，证书是 Let's Encrypt，
+    # 浏览器和系统下载管理器都认。只有没配 `RC_PUBLIC_BASE` 时才退回
+    # 「IP + 明文端口」——那条路在 targetSdk 34 上会被明文策略拦掉。
+    _pub = (CLIENT_PLATFORM_BASE or "").strip().rstrip("/")
+    if _pub.startswith("https://"):
+        url = f"{_pub}/apk/{fname}"
+    elif APK_PORT:
+        url = f"http://{_apk_host()}:{APK_PORT}/apk/{fname}"
+    else:
+        url = ""
     return {"ok": True,
             # 加密地址：App 内部更新走这条（系统下载管理器不认自签证书，
             # 明文又会被 networkSecurityConfig 拦，所以只能 Python + TLS）
