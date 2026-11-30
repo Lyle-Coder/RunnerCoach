@@ -6815,9 +6815,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.22 → 194：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.23 → 195：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 194' in (
+    assert 'versionCode = 195' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10062,6 +10062,12 @@ def run() -> int:
         "素材页「生成面板视频」没先弹时间轴校准"
     assert 'apiCall("panel_plan", id)' in _main25b, \
         "校准框没问后端「这段素材落在哪次活动、第几秒」"
+    # 光有数字没法判断对齐了没有：必须能看画面里的表 + 同一刻的 HUD 数字
+    assert "ClipMeta.frame(path, at, px, rot)" in _main25b and \
+        "视频第 " in _main25b and "配速 " in _main25b, \
+        "校准框没有画面预览（拖视频位置取帧 + 同刻 HUD 数字对照）"
+    assert '"series": series' in _aa25b, \
+        "panel_plan 没发 1Hz 轨迹序列，校准框只能干等后端"
     # 朝向：竖拍素材的容器旋转必须搬进剪出来的文件，否则预览/出片全是横的
     _kt = ROOT / "android/app/src/main/java/mm/runnercoach/app"
     assert "setOrientationHint" in (_kt / "ClipTrimmer.kt").read_text(encoding="utf-8"), \

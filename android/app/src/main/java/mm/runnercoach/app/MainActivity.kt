@@ -4468,70 +4468,199 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         }
     }
 
+    /**
+     * 校准框：**带画面预览**。
+     *
+     * 只有「视频从轨迹第 19:25 开始」这种数字是没法判断对错的 —— 得看到画面
+     * 里手表上的心率/里程，再让下面这行数字和它一致。所以：
+     *
+     *   上滑块「视频位置」→ 取那一帧贴出来（看表）
+     *   下滑块「对齐偏移」→ 换 HUD 的数字（心率/配速/用时/里程）
+     *
+     * 轨迹序列由 `panel_plan` 一次性发过来（1Hz），插值在本地做，拖动才不会卡。
+     */
     private fun showCalibDialog(clipId: String, plan: JSONObject) {
+        val path = plan.optString("path", "")
         val segA = plan.optDouble("segA", 0.0)
         val title = plan.optString("title", "跑步")
         val dateLabel = plan.optString("dateLabel", "")
         val shot = plan.optString("shotLabel", "")
         val totalDur = plan.optDouble("totalDur", 0.0)
-        val clipDur = plan.optDouble("clipDur", 0.0)
+        val clipDur = plan.optDouble("clipDur", 0.0).coerceAtLeast(1.0)
         val approx = plan.optBoolean("approx", false)
         val gap = plan.optDouble("segGap", 0.0)
+        val rot = plan.optJSONObject("clip")?.optInt("rotate", 0) ?: 0
+        val ser = plan.optJSONObject("series")
+        val ts = dblArr(ser, "t")
+        val ds = dblArr(ser, "d")
+        val hs = dblArr(ser, "hr")
+
         var offset = 0.0
+        var pos = 0.0
 
         fun hms(v: Double): String {
             val t = v.coerceAtLeast(0.0).toInt()
             return String.format(Locale.US, "%d:%02d", t / 60, t % 60)
         }
 
+        /** 第一个 ts[i] <= t 的下标（二分），没有就 0。 */
+        fun idxAt(t: Double): Int {
+            if (ts.isEmpty()) return 0
+            var lo = 0
+            var hi = ts.size - 1
+            if (t <= ts[0]) return 0
+            if (t >= ts[hi]) return hi
+            while (hi - lo > 1) {
+                val m = (lo + hi) / 2
+                if (ts[m] <= t) lo = m else hi = m
+            }
+            return lo
+        }
+
+        /** 1Hz 序列线性插值；返回 距离(米) / 心率 / 配速(秒每公里，可能为 null)。 */
+        fun sample(t: Double): Triple<Double, Int, Double?> {
+            if (ts.isEmpty()) return Triple(0.0, 0, null)
+            val i = idxAt(t)
+            val j = if (i > 0) i - 1 else 0
+            val span = (ts[i] - ts[j]).let { if (it == 0.0) 1.0 else it }
+            val f = ((t - ts[j]) / span).coerceIn(0.0, 1.0)
+            val dist = ds.getOrElse(j) { 0.0 } + (ds.getOrElse(i) { 0.0 } - ds.getOrElse(j) { 0.0 }) * f
+            val a = hs.getOrElse(j) { 0.0 }.toInt()
+            val b = hs.getOrElse(i) { 0.0 }.toInt()
+            val hr = when {
+                a > 0 && b > 0 -> Math.round(a + (b - a) * f).toInt()
+                b > 0 -> b
+                else -> a
+            }
+            // 配速：向两侧各 15 秒取平均（和页面 `sample()` 一致）
+            val ia = idxAt((t - 15).coerceAtLeast(0.0))
+            val ib = idxAt((t + 15).coerceAtMost(ts.last()))
+            val dd = ds.getOrElse(ib) { 0.0 } - ds.getOrElse(ia) { 0.0 }
+            val dt = ts.getOrElse(ib) { 0.0 } - ts.getOrElse(ia) { 0.0 }
+            val pace = if (dd > 20 && dt > 0) dt / (dd / 1000.0) else null
+            return Triple(dist, hr, pace)
+        }
+
+        fun paceTxt(p: Double?): String {
+            if (p == null || !p.isFinite() || p <= 0) return "—"
+            val m = (p / 60).toInt()
+            val sec = Math.round(p - m * 60).toInt()
+            return String.format(Locale.US, "%d'%02d\"", m, sec)
+        }
+
+        val pad = dp(20)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(6))
+            setPadding(pad, dp(10), pad, dp(4))
         }
         box.addView(TextView(this).apply {
             text = if (dateLabel.isBlank()) title else "$title · $dateLabel"
-            textSize = 14f
-            setTextColor(0xFFE8F0FB.toInt())
-        })
-        val detail = TextView(this).apply {
             textSize = 12.5f
             setTextColor(0xFF9FB0C4.toInt())
+        })
+
+        // 画面：上面那块是「表盘」，用来和下面的数字对照
+        val iv = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(0xFF12161B.toInt())
+            }
+            clipToOutline = true
+        }
+        box.addView(iv, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(190)).apply {
+            topMargin = dp(8)
+        })
+
+        val posLbl = TextView(this).apply {
+            textSize = 12f
+            setTextColor(0xFFE8F0FB.toInt())
+            setPadding(0, dp(8), 0, 0)
+        }
+        box.addView(posLbl)
+        val posSb = SeekBar(this).apply {
+            max = (clipDur * 2).toInt().coerceAtLeast(2)   // 0.5 秒一步
+            progress = 0
+        }
+        box.addView(posSb)
+
+        val offLbl = TextView(this).apply {
+            textSize = 12f
+            setTextColor(0xFFE8F0FB.toInt())
+            setPadding(0, dp(4), 0, 0)
+        }
+        box.addView(offLbl)
+        val offSb = SeekBar(this).apply {
+            max = 240                                      // -120..+120 秒
+            progress = 120
+        }
+        box.addView(offSb)
+
+        val valTxt = TextView(this).apply {
+            textSize = 16f
+            setTextColor(0xFF34D399.toInt())
+            setPadding(0, dp(10), 0, 0)
+        }
+        box.addView(valTxt)
+        val detail = TextView(this).apply {
+            textSize = 11.5f
+            setTextColor(0xFF7C8FA8.toInt())
             setPadding(0, dp(6), 0, 0)
         }
         box.addView(detail)
-        val valTxt = TextView(this).apply {
-            textSize = 15f
-            setTextColor(0xFF34D399.toInt())
-            setPadding(0, dp(12), 0, 0)
+
+        val px = (resources.displayMetrics.widthPixels * 0.8f).toInt().coerceAtLeast(360)
+        var token = 0
+        fun loadFrame() {
+            if (path.isBlank()) return
+            token++
+            val mine = token
+            val at = (pos * 1000).toLong()
+            thread {
+                val b = try {
+                    ClipMeta.frame(path, at, px, rot)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "calib frame", t); null
+                }
+                ui { if (mine == token && b != null) iv.setImageBitmap(b) }
+            }
         }
-        box.addView(valTxt)
-        val sb = SeekBar(this).apply {
-            max = 240                       // -120..+120 秒，1 秒一步
-            progress = 120
-        }
-        box.addView(sb)
-        box.addView(TextView(this).apply {
-            textSize = 11.5f
-            setTextColor(0xFF7C8FA8.toInt())
-            setPadding(0, dp(8), 0, 0)
-            text = "让 HUD 的心率和手表上的一致：滑块往右 = 视频里这一刻对应更晚的轨迹。"
-        })
 
         fun refresh() {
-            offset = (sb.progress - 120).toDouble()
-            val at = segA + offset
+            pos = posSb.progress / 2.0
+            offset = (offSb.progress - 120).toDouble()
+            posLbl.text = "视频第 " + String.format(Locale.US, "%.1f", pos) +
+                " 秒（拖这里找画面里的表）"
             val sign = if (offset > 0) "+" else ""
-            valTxt.text = "视频从轨迹第 " + hms(at) + " 开始（" + sign +
-                offset.toInt() + " 秒）"
+            offLbl.text = "对齐 " + sign + offset.toInt() + " 秒（拖这里让下面的数字和表一致）"
+            val actT = (segA + offset + pos).coerceAtLeast(0.0)
+            val (dist, hr, pace) = sample(actT)
+            val parts = ArrayList<String>(4)
+            parts.add("用时 " + hms(actT))
+            parts.add("配速 " + paceTxt(pace))
+            if (hr > 0) parts.add("心率 " + hr)
+            parts.add(String.format(Locale.US, "%.2f km", dist / 1000.0))
+            valTxt.text = parts.joinToString("  ·  ")
             detail.text = buildString {
                 append("视频 ").append(clipDur.toInt()).append(" 秒")
                 if (shot.isNotBlank()) append(" · 拍摄 ").append(shot)
-                append("\n轨迹总长 ").append(hms(totalDur))
-                if (approx) append("　⚠ 拍摄时间不在活动时段内，位置是估算的")
-                else if (gap > 0) append("　⚠ 与活动相差约 ").append(gap.toInt()).append(" 秒")
+                append("　轨迹总长 ").append(hms(totalDur))
+                if (approx) append("\n⚠ 拍摄时间不在活动时段内，位置是估算的")
+                else if (gap > 0) append("\n⚠ 与活动相差约 ").append(gap.toInt()).append(" 秒")
             }
         }
-        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+
+        posSb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                refresh()
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {
+                loadFrame()                       // 松手才取帧，拖动时不卡
+            }
+        })
+        offSb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                 refresh()
             }
@@ -4539,13 +4668,20 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             override fun onStopTrackingTouch(bar: SeekBar?) {}
         })
         refresh()
+        // 打开就先把第一帧贴出来，别让人对着空框拖
+        iv.postDelayed({ loadFrame() }, 120)
 
         AlertDialog.Builder(this)
-            .setTitle("时间轴校准")
-            .setView(box)
+            .setTitle("校准视频与轨迹")
+            .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setNegativeButton("取消", null)
             .setPositiveButton("开始生成") { _, _ -> startPanelExport(clipId, offset) }
             .show()
+    }
+
+    private fun dblArr(o: JSONObject?, key: String): DoubleArray {
+        val a = o?.optJSONArray(key) ?: return DoubleArray(0)
+        return DoubleArray(a.length()) { a.optDouble(it, 0.0) }
     }
 
     /**

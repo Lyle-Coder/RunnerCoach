@@ -4224,6 +4224,13 @@ def panel_plan(clip_id: str = "") -> dict:
         if t_utc > 0:
             import time as _t
             shot = _t.strftime("%m-%d %H:%M:%S", _t.localtime(t_utc))
+        # 校准要能「看画面 + 看数字」：把 1Hz 的轨迹序列一起发过去，原生拖动
+        # 滑块时自己插值（不要再一问一答，拖动会卡）。t 秒 / d 米 / hr bpm。
+        series = {
+            "t": [round(float(x), 1) for x in (data.get("t") or [])],
+            "d": [round(float(x), 1) for x in (data.get("d") or [])],
+            "hr": [int(x or 0) for x in (data.get("hr") or [])],
+        }
         return {
             "ok": True,
             "aid": str(data.get("aid") or ""),
@@ -4236,6 +4243,8 @@ def panel_plan(clip_id: str = "") -> dict:
             "approx": bool(data.get("approx")),
             "segWhy": str(data.get("segWhy") or ""),
             "segGap": float(data.get("segGap") or 0),
+            "series": series,
+            "path": str(clip_item.get("path") or ""),
             "clip": {
                 "id": str(clip_item.get("id") or ""),
                 "w": int(clip.get("w") or clip_item.get("w") or 0),
