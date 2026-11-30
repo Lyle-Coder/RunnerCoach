@@ -167,6 +167,32 @@ def _wx_ok(wx) -> bool:
     return isinstance(wx, dict) and wx.get("temp_c") is not None
 
 
+def _wx_fetch(aid: str) -> dict | None:
+    """取一次这条活动的天气。票死了就续签重试一次（和同步同一套口径）。
+
+    **必须先 `_renew_client()` 兜一次**：手机上的 `JWT_WEB` 只有几小时有效，
+    票过期但 SSO 会话还在时，`_client()` 照样返回一个能发请求的 client，
+    只是每个请求都 401 —— 同步早就补了「续签再重试」，这里没补就会静默返回
+    None，表现正是「天气一直补不上」。
+    """
+    from . import appapi
+    from .activity import build_weather
+
+    for getter in (appapi._client, appapi._renew_client):
+        try:
+            client = getter()
+        except Exception:      # noqa: BLE001 - 没登录/没网：换下一条路
+            continue
+        if client is None:
+            continue
+        try:
+            return build_weather(client.get(
+                f"/activity-service/activity/{aid}/weather", timeout=6, retries=1))
+        except Exception:      # noqa: BLE001 - 401/超时都算这条没成
+            continue
+    return None
+
+
 def _backfill_weather(store, aid: str, detail: dict) -> None:
     """缓存里没有天气就**现补一次**并写回。
 
@@ -183,24 +209,23 @@ def _backfill_weather(store, aid: str, detail: dict) -> None:
     """
     if _wx_ok(detail.get("weather")):
         return
-    try:
-        from . import appapi
-        client = appapi._client()
-    except Exception:      # noqa: BLE001 - 没登录/没网：保持原样，不打断出图
-        return
-    try:
-        from .activity import build_weather
-        fresh = build_weather(client.get(
-            f"/activity-service/activity/{aid}/weather", timeout=6, retries=1))
-    except Exception:      # noqa: BLE001
-        return
+    fresh = _wx_fetch(aid)
     if not _wx_ok(fresh):
+        # 留一句证词：手机上没日志可看，用户能发的只有「诊断日志」那几行
+        try:
+            from . import diag
+            diag.log("hud/wx", f"{aid} 天气补不上（接口空或没登录）")
+        except Exception:      # noqa: BLE001
+            pass
         return
     detail["weather"] = fresh
     try:
         payload = store.get_detail(aid) or dict(detail)
         payload["weather"] = fresh
         store.save_detail(aid, payload)
+        from . import diag
+        diag.log("hud/wx", f"{aid} 补到天气 {fresh.get('temp_c')}℃ / "
+                           f"湿度 {fresh.get('humidity')}%")
     except Exception:      # noqa: BLE001 - 写不进库也不该让这一页挂掉
         pass
 
