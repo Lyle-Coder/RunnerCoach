@@ -658,8 +658,13 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
                 # 尺寸以「真正送进浏览器的那个文件」为准：转码时 ffmpeg 已经把旋转
                 # 烘进像素、矩阵归一了，拿它的 tkhd 才是画面真实朝向。
                 real = clip_mod.probe(Path(src))
+                disp = False
                 if real.get("w") and real.get("h"):
                     vw, vh = real["w"], real["h"]
+                    # probe 的 w/h 已经是**显示尺寸**（tkhd 带 90°/270° 矩阵时它
+                    # 按矩阵对调过）。页面拿到这个标记就不要再按 rotate 转一次 ——
+                    # 转码后的文件矩阵已归一，浏览器解码出来本来就是正的。
+                    disp = True
                     k = min(1200 / max(vw, vh), 1.0)
                     vw, vh = max(int(vw * k), 1), max(int(vh * k), 1)
                 else:
@@ -671,6 +676,8 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
                     "local": str(Path(src).resolve()),
                     "kind": "video",
                     "w": vw, "h": vh,
+                    # w/h 是否「已经摆正」（显示尺寸）：true 时页面不能再转
+                    "disp": disp,
                     "dur": round(float(pick["dur"]), 2), "name": pick["name"],
                     "gap": pick["gap_m"], "approx": bool(pick.get("approx")),
                     "lead": CLIP_LEAD,
@@ -1858,8 +1865,32 @@ async function loadClipImages(run) {
   } catch (e) { /* 没有原生帧（PC 端 / 老服务）就走页面预抽兜底 */ }
 }
 
+// 这一段素材**真正的画面比例**：以解码出来的帧为准。
+//
+// 为什么要这样：`clip.w/h/rotate` 是**登记值**（导入时按容器元数据记的），转码、
+// 丢掉 orientation hint、或者登记那一刻判断错了，都会和实际帧对不上。拿登记值
+// 去定卡片的框，横屏素材就会被塞进竖格子 —— 成片里就是「人被拉长、字幕变瘦」。
+// 而 `<video>` 的 videoWidth/Height 是**已经应用过旋转矩阵**的显示尺寸，
+// 原生预抽帧（VPRE）也已经把旋转烘进像素，两者都直接可用、都不需要再转。
+//
+// 返回 [宽, 高, 是否已摆正]：第三项为 true 时，调用方**不能再转一次**。
+function clipFrame(c) {
+  // ① 后端已经用 probe 读过**真正送进浏览器的那个文件**：w/h 就是显示尺寸，
+  //    直接信它（不按 rotate 再转）——最稳，且不会随视频加载时机抖动。
+  if (c.disp && c.w && c.h) return [c.w, c.h, true];
+  // ② 老数据没有 disp 标记：退到运行时。`videoWidth/Height` 已应用旋转矩阵，
+  //    原生预抽帧（VPRE）也把旋转烘进像素了，两者都是「已摆正」。
+  const v = VIDS.get(c.src);
+  if (v && v.videoWidth && v.videoHeight) return [v.videoWidth, v.videoHeight, true];
+  if (VPRE.src === c.src && VPRE.w && VPRE.h) return [VPRE.w, VPRE.h, true];
+  const rot = (((c.rotate || 0) % 360) + 360) % 360;
+  const swp = (rot === 90 || rot === 270);
+  const cw = c.w || 1080, ch = c.h || 1920;
+  return [swp ? ch : cw, swp ? cw : ch, false];
+}
+
 function preSize(clip) {
-  const cw0 = clip.w || 1080, ch0 = clip.h || 1920;
+  const [cw0, ch0] = clipFrame(clip);
   const k = Math.min(840 / cw0, 780 / ch0, 1.5);
   const cw = Math.max(1, Math.round(cw0 * k)), ch = Math.max(1, Math.round(ch0 * k));
   const s = Math.min(1, PRE_LONG / Math.max(cw, ch));
@@ -2052,13 +2083,14 @@ function videoFrame(src, v, w, h, rot) {
 function popLayout(p, picked) {
   if (p.clip) {
     const c = p.clip;
-    // 旋转 90/270 时卡片要竖着放：w/h 是原画幅，外接框得交换，
-    // 否则竖拍素材会被压进横卡片里（真机上「竖屏被压成横屏」就是这个）。
-    const rot = (c.rotate || 0) % 360;
-    const rw = (rot === 90 || rot === 270) ? c.h : c.w;
-    const rh = (rot === 90 || rot === 270) ? c.w : c.h;
-    const k = Math.min(840 / rw, 780 / rh, 1.5);
-    return { cells: [[Math.round(rw * k), Math.round(rh * k)]], crop: false };
+    // 卡片框按**解码出来的画面比例**定（见 clipFrame）：登记值只作兜底。
+    // 以前用 c.w/h 再按 rotate 对调一次 —— 转码后的文件已经是显示尺寸了，
+    // 那一步等于把横屏又转回竖的，横屏素材就被压成竖卡片（用户报的那个）。
+    const f = clipFrame(c);
+    const iw = f[0], ih = f[1];
+    const k = Math.min(840 / iw, 780 / ih, 1.5);
+    return { cells: [[Math.round(iw * k), Math.round(ih * k)]], crop: false,
+             rot: f[2] ? 0 : ((((c.rotate || 0) % 360) + 360) % 360) };
   }
   const shots = ((picked || p.shots) || []).slice(0, 2);
   // 单张等比完整显示（裁掉内容最可惜）；两张统一成同样大小的格子 + 中心裁切，
@@ -2103,9 +2135,19 @@ function drawCell(im, s, x, y, w, h, crop) {
 
 // 按素材的显示旋转把一帧画进 (x,y,w,h)。w/h 已经是**旋转后**的外接框，
 // 所以 90/270 时要画一个 (h,w) 的矩形才能正好填满；不旋转时零开销。
+// 把一张位图按 cover 铺进 (x,y,w,h)：比例不一致就裁边，**绝不拉伸**。
+// 回放卡片里所有「把某个已有画面放进一个框」的地方都走它 —— 拉长一次，
+// 人脸上就是「这视频被压扁了」，而裁掉一点边几乎没人会注意。
+function coverInto(im, x, y, w, h) {
+  const iw = im.width || w, ih = im.height || h;
+  if (!iw || !ih) return;
+  const k = Math.max(w / iw, h / ih);
+  ctx.drawImage(im, x + (w - iw * k) / 2, y + (h - ih * k) / 2, iw * k, ih * k);
+}
+
 function drawRotated(im, clip, x, y, w, h) {
   const rot = (((clip && clip.rotate) || 0) % 360 + 360) % 360;
-  if (!rot) { ctx.drawImage(im, x, y, w, h); return; }
+  if (!rot) { coverInto(im, x, y, w, h); return; }
   ctx.save();
   ctx.translate(x + w / 2, y + h / 2);
   ctx.rotate(rot * Math.PI / 180);
@@ -2194,12 +2236,18 @@ function drawPop(p, e) {
       const v = VIDS.get(p.clip.src);
       // readyState < 2 也不直接画空框：videoFrame 还有首帧兜底，
       // 画出来总比空框好（空框在成片里就是一处黑屏）。
-      const rotV = ((p.clip.rotate || 0) % 360 + 360) % 360;
+      // 旋转只认 popLayout 算出来的 `lay.rot`：帧已经摆正时它是 0，
+      // 再按登记值转一次就会把画面转 90°（或者转完再拉进框里变形）。
+      const rotV = lay.rot || 0;
       const frame = v ? videoFrame(p.clip.src, v, w, h, rotV) : null;
       if (frame) {
         // 预抽帧已按显示旋转摆正，直接铺满；播放模式的 <video> 才需要转
-        if (usesPre(p.clip.src)) ctx.drawImage(frame, left + pad, top + pad, w, h);
-        else drawRotated(frame, p.clip, left + pad, top + pad, w, h);
+        if (usesPre(p.clip.src)) {
+          // cover 而不是拉伸：帧的尺寸和框对不上时宁可裁一点，也不能把人拉长
+          coverInto(frame, left + pad, top + pad, w, h);
+        } else {
+          drawRotated(frame, { rotate: rotV }, left + pad, top + pad, w, h);
+        }
       } else { ctx.fillStyle = '#141A22'; ctx.fillRect(left + pad, top + pad, w, h); }
     }
   } else {

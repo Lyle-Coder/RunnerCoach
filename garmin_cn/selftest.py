@@ -3642,8 +3642,14 @@ def run() -> int:
     # 预抽帧已把显示旋转烘进像素，不能再转一次，否则 90° 变 180°，
     # 成片里看着就是「旋转没生效」——这是用户实际反馈过的现象。
     assert "function usesPre(src)" in _msrc, "没区分「预抽帧已旋转」的路径"
-    assert re.search(r"usesPre\(p\.clip\.src\)\) ctx\.drawImage\(frame", _msrc), \
-        "预抽帧仍被二次旋转，旋转角度会翻倍"
+    assert "coverInto(frame, left + pad" in _msrc, \
+        "预抽帧仍被二次旋转 / 拉伸，画面会歪或变形"
+    # 卡片框必须按**解码出来的画面比例**定（`clipFrame`）：登记值 w/h 再按
+    # rotate 对调一次，转码后的横屏素材就会被压进竖卡片（用户报的那个）。
+    assert "function clipFrame(" in _msrc and '"disp": disp,' in _msrc, \
+        "卡片框又按登记值算了：横屏素材会被压成竖的"
+    assert "rot: f[2] ? 0 :" in _msrc, \
+        "popLayout 没把「帧已摆正」传给绘制：旋转会翻倍"
     # 图片素材也要按旋转摆正（以前直接画进旋转后的框，变形且看不出转）
     assert "drawRotated(cellOf(p.clip, im, fw, fh, true)" in _msrc, \
         "图片素材没应用显示旋转"
@@ -5328,10 +5334,12 @@ def run() -> int:
     assert "ClipMeta.of(src.absolutePath)" in _clip_dlg and \
         "if (fh > maxH) {" in _clip_dlg, \
         "裁剪预览没按素材宽高比摆放，竖屏会被裁成横条"
-    assert "function drawRotated(" in _msrc and "drawRotated(frame, p.clip" in _msrc, \
+    assert "function drawRotated(" in _msrc and "drawRotated(frame, { rotate: rotV }" in _msrc, \
         "回放绘制没处理 rotate，登记了角度也不生效"
-    assert "const rot = (c.rotate || 0) % 360;" in _msrc and \
-        "(rot === 90 || rot === 270) ? c.h : c.w" in _msrc, \
+    # 老数据（没有 disp 标记、运行时也取不到帧）仍要按登记角度交换宽高；
+    # 有 disp / 运行时尺寸时走上面那条，不再二次旋转。
+    assert "const swp = (rot === 90 || rot === 270);" in _msrc and \
+        "return [swp ? ch : cw, swp ? cw : ch, false];" in _msrc, \
         "卡片布局没按旋转交换宽高"
     assert '"rotate": int(pick.get("rotate") or 0) % 360,' in _msrc, \
         "payload 没带 rotate"
