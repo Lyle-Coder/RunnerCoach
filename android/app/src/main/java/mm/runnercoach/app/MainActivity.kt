@@ -366,13 +366,15 @@ class MainActivity : Activity() {
         // 顶栏下面一条 2dp 的进度线，不再用居中大圆圈盖住内容 ——
         // 出视频要跑几分钟，中间那圈转着，页面看得见却点不动，像卡死了。
         // 有真实进度就 determinate（busy(true, pct)），没有就跑马灯。
+        // 2dp 太细，出片要跑几分钟，用户根本没注意到它在动 —— 眼睛看到的是
+        // 「点了没反应」。加粗到 6dp 并给圆角，锁屏回来也能一眼看出进度。
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             isIndeterminate = true
-            progressTintList = android.content.res.ColorStateList.valueOf(0xFF3B82F6.toInt())
-            backgroundTintList = android.content.res.ColorStateList.valueOf(0x1A60A5FA)
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFF34D399.toInt())
+            backgroundTintList = android.content.res.ColorStateList.valueOf(0x334A5563)
         }
-        shell.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, dp(2)))
+        shell.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, dp(6)))
         bar.visibility = View.GONE
 
         shell.addView(pull, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
@@ -2414,6 +2416,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 renderClipList()
             })
         }
+        // 批量出面板：勾几段视频一次排队生成（串行跑，编码器同时只能吃一个）
+        if (clipSelecting) {
+            btnRow.addView(btn("生成面板", 0xFF34D399.toInt()) { startBatchPanel() })
+        }
         btnRow.addView(btn(if (clipSelecting) "删除选中" else "添加",
             0xFF4DA3FF.toInt()) {
             if (clipSelecting) {
@@ -2453,6 +2459,75 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         }
         clipDialog = dlg
         dlg.show()
+    }
+
+    // ---- 批量出面板 ---------------------------------------------------
+    // 勾选多段视频一次生成。必须**串行**：编码器（MediaCodec）同时只吃一个，
+    // 并行会互相抢资源，反而更慢、还容易 OOM（每段要几百 MB 的帧目录）。
+    private val panelQueue = ArrayList<String>()
+    private var panelRunning = false
+    private var panelTotal = 0
+
+    private fun startBatchPanel() {
+        if (panelQueue.isNotEmpty() || panelRunning) {
+            toast("上一批还在生成，等它跑完")
+            return
+        }
+        val ids = clipChecked.toSet()
+        if (ids.isEmpty()) {
+            toast("先勾选要生成面板的视频")
+            return
+        }
+        val vids = ArrayList<String>()
+        var skipped = 0
+        for (i in 0 until clipArray.length()) {
+            val o = clipArray.optJSONObject(i) ?: continue
+            val id = o.optString("id", "")
+            if (id.isEmpty() || id !in ids) continue
+            val isImg = o.optString("kind", "").equals("image", ignoreCase = true)
+            // 已经叠过面板的不再生成（否则 HUD 会叠两层）；文件没了的直接跳过
+            if (isImg || o.optBoolean("hud", false) || !o.optBoolean("exists", true)) {
+                skipped++
+                continue
+            }
+            vids.add(id)
+        }
+        if (vids.isEmpty()) {
+            toast(if (skipped > 0) "勾选的里没有可生成的视频（图片/已生成/文件丢失）"
+                  else "勾选的里没有视频素材")
+            return
+        }
+        clipSelecting = false
+        clipChecked.clear()
+        clipDialog?.dismiss()
+        panelQueue.clear()
+        panelQueue.addAll(vids)
+        panelTotal = vids.size
+        if (skipped > 0) toast("跳过 $skipped 个（图片 / 已生成 / 文件丢失）")
+        pumpPanelQueue()
+    }
+
+    private fun pumpPanelQueue() {
+        if (panelRunning) return
+        val id = panelQueue.removeFirstOrNull()
+        if (id == null) {
+            if (panelTotal > 0) {
+                toast("已生成 $panelTotal 段面板视频，可在素材列表里查看")
+                panelTotal = 0
+                subtitle.text = "批量生成完成"
+            }
+            return
+        }
+        panelRunning = true
+        val cur = panelTotal - panelQueue.size
+        subtitle.text = "批量生成面板 $cur/$panelTotal"
+        // 批量走默认对齐（同一场活动的多段视频，拍摄时间本身就对得上）；
+        // 单段想精细校准，退出批量单独点那段即可。
+        startPanelExport(id, 0.0, null) {
+            panelRunning = false
+            // 队列推进要回主线程：编码收尾的 ui{} 里调过来，保险再包一层
+            runOnUiThread { pumpPanelQueue() }
+        }
     }
 
     private fun deleteCheckedClips() {
@@ -2548,21 +2623,27 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), 0, 0, 0)
         }
+        val isHud = o.optBoolean("hud", false)
+        val replaced = o.optString("replaced_by", "").isNotEmpty()
         val title = TextView(this).apply {
-            text = name
+            text = if (isHud) "$name  · 面板" else name
             textSize = 14f
-            setTextColor(0xFFE8F0FB.toInt())
+            // 被面板版顶替的原片压暗：它还在，但已经不参与回放了
+            setTextColor(if (replaced) 0xFF8A97A6.toInt() else 0xFFE8F0FB.toInt())
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         }
-        val subTxt = clipSubtitle(o, kind, dur, exists)
+        val subTxt = clipSubtitle(o, kind, dur, exists) +
+            (if (replaced) " · 已被面板版顶替" else "")
         val noTime = o.optLong("t_utc", 0L) <= 0L
         val sub = TextView(this).apply {
             text = subTxt
             textSize = 12f
             setTextColor(when {
                 !exists -> 0xFFB3261E.toInt()
+                replaced -> 0xFF7C8FA8.toInt()
                 noTime -> 0xFFB26A00.toInt()      // 橙：不是坏了，但位置会不准
+                isHud -> 0xFF34D399.toInt()       // 绿：这条是叠好 HUD 的成片
                 else -> 0xFF7C8FA8.toInt()
             })
             setPadding(0, dp(3), 0, 0)
@@ -2627,7 +2708,13 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         acts.add("预览")
         // 视频素材直接在这里出片：不用先去活动页、也不用挑活动——`panel_html`
         // 会按拍摄时间自己找那次跑步，匹配不上才报错。
-        if (kind == "video" && o.optBoolean("exists", true)) acts.add("生成面板视频")
+        // 已经是面板成片就别再叠一层（会双重 HUD）；被顶替的原片可以放回回放
+        val isHud = o.optBoolean("hud", false)
+        val replaced = o.optString("replaced_by", "").isNotEmpty()
+        if (kind == "video" && o.optBoolean("exists", true) && !isHud) {
+            acts.add("生成面板视频")
+        }
+        if (replaced) acts.add("恢复回放")
         if (canReedit) acts.add("重新剪辑")
         if (kind == "video") acts.add("旋转 90°（当前 ${o.optInt("rotate", 0)}°）")
         acts.add("重新读取时间")
@@ -2640,6 +2727,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 when {
                     a == "预览" -> previewClip(o)
                     a == "生成面板视频" -> panelCalibrate(o)
+                    a == "恢复回放" -> restoreClip(o)
                     a == "重新剪辑" -> reeditClip(o)
                     a.startsWith("旋转") -> rotateClip(o)
                     a == "重新读取时间" -> reprobeClip(o)
@@ -2649,6 +2737,19 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             }
             .setNegativeButton("取消", null)
             .show()
+    }
+
+    /** 把「已被面板版顶替」的原片放回回放（面板版还留在列表里，可以单独删）。 */
+    private fun restoreClip(o: JSONObject) {
+        val id = o.optString("id", "")
+        thread {
+            val r = apiCall("clips_restore", id)
+            ui {
+                toast(if (r.optBoolean("ok")) "已恢复：这段原片重新参与回放"
+                else r.optString("error", "恢复失败"))
+                showClips()
+            }
+        }
     }
 
     private fun reprobeClip(o: JSONObject) {
@@ -4712,7 +4813,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
      * 解码器，帧率天然对齐。
      */
     private fun startPanelExport(clipId: String, offset: Double = 0.0,
-                                 plan: JSONObject? = null) {
+                                 plan: JSONObject? = null,
+                                 onFinish: (() -> Unit)? = null) {
         clipDialog?.dismiss()
         busy(true, 0)
         subtitle.text = "准备面板数据…"
@@ -4721,7 +4823,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             // 帧数直接乘 2.5 倍 —— 这是「12fps 不该这么慢」的主因之一。
             val r = apiCall("panel_html", "", clipId, 12, offset)
             if (!r.optBoolean("ok")) {
-                ui { busy(false); toast(r.optString("error", "准备失败")) }
+                ui {
+                    busy(false)
+                    toast(r.optString("error", "准备失败"))
+                    onFinish?.invoke()
+                }
                 return@thread
             }
             val dir = java.io.File(r.optString("dir"))
@@ -4732,7 +4838,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             val cl = r.optJSONObject("clip") ?: JSONObject()
             val src = cl.optString("path", "")
             if (hudCount < 2 || run.isBlank() || html.isBlank() || src.isBlank()) {
-                ui { busy(false); toast("面板数据不完整，重试一次") }
+                ui {
+                    busy(false)
+                    toast("面板数据不完整，重试一次")
+                    onFinish?.invoke()
+                }
                 return@thread
             }
             // 视频必须是**原片帧率**：之前按 HUD 的 12fps 抽帧，等于把视频也
@@ -4753,7 +4863,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             Log.i(TAG, "panel clip frames ${info.n}/$vFrames @ ${info.w}x${info.h} " +
                 "${vFps}fps, ${(System.currentTimeMillis() - t0) / 1000}s, run=$run")
             if (info.n < 2) {
-                ui { busy(false); toast("素材抽帧失败，重新导入一次再试") }
+                ui {
+                    busy(false)
+                    toast("素材抽帧失败，重新导入一次再试")
+                    onFinish?.invoke()
+                }
                 return@thread
             }
             val hudPlan = plan ?: apiCall("panel_plan", clipId)
@@ -4767,7 +4881,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 // 素材可能比记录短几十毫秒：以实际抽到的帧数为准
                 startMotionView(run, minOf(vFrames, info.n), vFps, html,
                     r.optString("name", "视频面板"), "面板视频",
-                    hud = hud, noPage = true, outW = outW, outH = outH)
+                    hud = hud, noPage = true, outW = outW, outH = outH,
+                    commitClip = clipId, onFinish = onFinish)
             }
         }
     }
@@ -4784,7 +4899,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                                 kind: String = "回放",
                                 hud: PanelHud? = null,
                                 noPage: Boolean = false,
-                                outW: Int = 1080, outH: Int = 1920) {
+                                outW: Int = 1080, outH: Int = 1920,
+                                commitClip: String = "",
+                                onFinish: (() -> Unit)? = null) {
         val name = htmlPath.substringAfterLast('/')
         val url = "http://127.0.0.1:$port/$name?export=1&total=$frames&fps=$fps&run=$run"
         // 面板出片不需要 WebView：HUD 由 PanelHud 在编码器里直接画，
@@ -4938,7 +5055,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     encodeDone.set(done)
                     if (done > 0) lastProgressAt.set(System.currentTimeMillis())
                     report()
-                }, { detach() }, hud = hud, outW = outW, outH = outH)
+                }, { detach() }, hud = hud, outW = outW, outH = outH,
+                commitClip = commitClip)
             encoded.set(true)
             if (ok) report(100)   // 只有成功才强制到 100%，超时后别显示满格
             detach()
@@ -4952,6 +5070,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 // 生成完成的提示由 encodeMotion 给（带耗时与编码方式）；
                 // 这里只负责一件事：人在产物页时把列表刷出来。
                 if (ok && web.url?.contains("/files") == true) reload()
+                onFinish?.invoke()
             }
         }
     }
@@ -5009,7 +5128,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                              lastProgressAt: AtomicLong,
                              report: (Int) -> Unit, detach: () -> Unit,
                              hud: PanelHud? = null,
-                             outW: Int = 1080, outH: Int = 1920): Boolean {
+                             outW: Int = 1080, outH: Int = 1920,
+                             commitClip: String = ""): Boolean {
         val st = apiCall("motion_status", run)
         val dir = File(st.optString("dir"))
         // 页面是先 POST 时间轴、再推第 0 帧。等到时间轴和首帧都在，
@@ -5061,6 +5181,18 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             onProgress = report)
         apiCall("motion_cleanup", run)
         if (cancel.get()) return false   // 监督线程已经弹过具体原因
+        // 面板成片登记成**素材**，并把原素材的拍摄时间继承过来（同时写回
+        // mvhd）。这样它带着原来的拍摄时刻进素材库，回放按时间对齐就能把
+        // 它插回原位；原片标成「已被顶替」，回放不再并排播两遍。
+        if (r.ok && commitClip.isNotEmpty()) {
+            val c = apiCall("panel_commit", out.absolutePath, commitClip)
+            if (c.optBoolean("ok")) {
+                Log.i(TAG, "panel commit: id=${c.optString("id")} " +
+                    "t=${c.optLong("t_utc")} src=${c.optString("t_source")}")
+            } else {
+                Log.w(TAG, "panel commit failed: ${c.optString("error")}")
+            }
+        }
         detach()
         val seconds = (System.currentTimeMillis() - startedAt) / 1000
         Log.i(TAG, "motion export done: ${seconds}s, ${r.via} ${r.width}x${r.height}, " +

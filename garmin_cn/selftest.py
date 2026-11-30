@@ -6816,9 +6816,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.28 → 200：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.29 → 201：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 200' in (
+    assert 'versionCode = 201' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10090,6 +10090,26 @@ def run() -> int:
         "出片页没接校准偏移：滑块调了也不会变"
     _main25b = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt") \
         .read_text(encoding="utf-8")
+    # ---- 面板成片进回放：继承拍摄时间 + 顶替原片 + 批量 + 进度条 ----
+    assert "def panel_commit(" in _aa25b and '"panel_commit",' in _aa25b, \
+        "appapi 没暴露 panel_commit：成片进不了素材库，也就插不回轨迹回放"
+    assert "t_utc_ms: float = 0" in _aa25b and "forced = _norm_taken_ms(t_utc_ms)" in _aa25b, \
+        "clips_add 不支持显式继承拍摄时间：成片会被当成「刚拍的」，回放里位置全错"
+    assert "it.pop(\"replaced_by\", None)" in _aa25b, \
+        "没有 clips_restore：原片被顶替后无法放回回放"
+    assert 'pool = [c for c in vids if not c.get("hud") and not c.get("replaced_by")]' in _ov25, \
+        "面板页默认选片没跳过面板成片/被顶替的原片：会叠出双重 HUD"
+    assert 'if it.get("replaced_by"):\n            continue' in _aa25b, \
+        "回放没跳过被顶替的原片：同一时刻会并排播两遍"
+    assert "private fun startBatchPanel(" in _main25b and "private fun pumpPanelQueue(" in _main25b, \
+        "素材页缺批量生成面板（勾选多段一次排队）"
+    assert "commitClip = clipId" in _main25b and 'apiCall("panel_commit"' in _main25b, \
+        "出片成功后没把成片登记成素材"
+    assert "LinearLayout.LayoutParams(MATCH_PARENT, dp(6))" in _main25b, \
+        "进度条还是 2dp：出片跑几分钟，用户看不见它在动"
+    assert '"恢复回放" -> restoreClip(o)' in _main25b, \
+        "素材菜单没有「恢复回放」"
+
     assert "private fun panelCalibrate(" in _main25b and "showCalibDialog(" in _main25b, \
         "素材页「生成面板视频」没先弹时间轴校准"
     assert 'apiCall("panel_plan", id)' in _main25b, \

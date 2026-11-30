@@ -235,7 +235,7 @@ _API = {
     "set_amap_key", "start_server", "recent", "read_html",
     "db_export", "db_import", "diag_text", "diag_clear", "apk_fetch",
     "motion_html", "motion_status", "motion_cleanup", "motion_audio",
-    "panel_html", "panel_plan",
+    "panel_html", "panel_plan", "panel_commit", "clips_restore",
     "clips_list", "clips_add", "clips_remove", "clips_reprobe",
     "clips_remove_many", "clips_update",
     "set_llm_config", "get_llm_config", "ai", "ai_toggle", "simple_toggle",
@@ -4201,6 +4201,70 @@ def _epoch_of(raw) -> int:
     return 0
 
 
+def clips_restore(clip_id: str = "") -> dict:
+    """把「已被面板版顶替」的原片恢复回回放（清掉 `replaced_by`）。
+
+    用户选了面板版进回放，但可能后来想换回原片，或者想两段都不要面板效果。
+    面板版本身不删 —— 它还在素材列表里，可以单独删。
+    """
+    cid = str(clip_id or "").strip()
+    if not cid:
+        return {"ok": False, "error": "缺少素材 id"}
+    items = _clips_read()
+    hit = None
+    for it in items:
+        if str(it.get("id") or "") == cid:
+            it.pop("replaced_by", None)
+            hit = it
+            break
+    if hit is None:
+        return {"ok": False, "error": "没有这段素材"}
+    _clips_write(items)
+    return {"ok": True, "items": items}
+
+
+def panel_commit(path: str, clip_id: str = "") -> dict:
+    """面板出片完成：把成片登记成**素材**，让它能进轨迹回放。
+
+    用户的原话是「让素材叠加完 hud 后拍摄时间不变，我希望能插入之前的轨迹
+    回放中」。叠加 HUD 没有改动画面时间轴，所以成片仍然是那一刻拍的 —— 这里
+    把原素材的 `t_utc` 继承过来（同时写回 mp4 的 mvhd，见 `clip.stamp_creation`），
+    回放按拍摄时间对齐就能把它放回原位。
+
+    原片会被标成 `replaced_by`：回放和默认选中都跳过它，否则同一时刻会并排
+    播两遍（原片 + 面板版）。原片**不删**，列表里还能看到、点「恢复」还能用。
+    """
+    p = Path(str(path or ""))
+    if not p.is_file():
+        return {"ok": False, "error": "成片文件不在（可能被清理了）"}
+    items = _clips_read()
+    src = None
+    for it in items:
+        if str(it.get("id") or "") == str(clip_id):
+            src = it
+            break
+    t = 0
+    if src is not None:
+        try:
+            t = int(float(src.get("t_utc") or 0))
+        except (TypeError, ValueError):
+            t = 0
+    base = str((src or {}).get("name") or p.stem)
+    name = (base + " · 面板版") if src is not None else "面板版"
+    r = clips_add(str(p), name=name, kind="video", t_utc_ms=t,
+                  derived=str(clip_id or ""), hud=True)
+    if not r.get("ok"):
+        return r
+    if src is not None:
+        its = r.get("items") or []
+        for it in its:
+            if str(it.get("id") or "") == str(clip_id):
+                it["replaced_by"] = r.get("id")
+        _clips_write(its)
+    return {"ok": True, "id": r.get("id"), "t_utc": r.get("t_utc"),
+            "t_source": r.get("t_source"), "replaced": str(clip_id or "")}
+
+
 def panel_plan(clip_id: str = "") -> dict:
     """出片前的对齐信息：这段素材落在**哪次活动**、从第几秒开始。
 
@@ -4518,6 +4582,9 @@ def _clips_for_motion(rt: dict | None = None,
     out = []
     seen_path = set()
     for it in _clips_read():
+        # 已被面板版顶替的原片不再进回放：同一时刻并排播两遍，看着像放重了
+        if it.get("replaced_by"):
+            continue
         p = Path(str(it.get("path") or ""))
         if not p.is_file():
             continue
@@ -5026,7 +5093,8 @@ def clips_add(path: str, name: str = "", dur: float = 0,
               w: int = 0, h: int = 0, kind: str = "",
               probe_from: str = "", taken_ms: float = 0,
               rotate: int = 0, keep_src: str = "",
-              web: bool = False) -> dict:
+              web: bool = False, t_utc_ms: float = 0,
+              derived: str = "", hud: bool = False) -> dict:
     """登记一段素材。视频的剪辑由原生侧用 MediaExtractor/Muxer 无损完成，
     图片直接拷进来即可；这里只记录结果（文件应落在 `data/media/` 下）。
 
@@ -5044,6 +5112,12 @@ def clips_add(path: str, name: str = "", dur: float = 0,
 
     `keep_src` 是**保留下来**的原始文件（不是临时 cache）：再次剪辑要回到
     未裁的原片，否则只能在已经裁过的成品上二次裁，首段永远找不回来。
+
+    `t_utc_ms` 是**显式指定**的拍摄时间（毫秒），优先级最高。面板成片用它
+    继承原素材的拍摄时刻：叠加 HUD 时画面时间轴没变，所以它仍然是那一刻拍的，
+    回放按 `t_utc` 对齐才能把它放回原位（见 `panel_commit`）。
+
+    `derived` / `hud` 标记「这条是由哪段素材派生出来的面板成片」。
 
     `web=True` 标记「网页上传的副本」，只在这种情况下才写 `web_ts`。
     服务端按它决定谁可以到期删（见 `server/mediaclean.py`，默认 8 小时）；
@@ -5067,8 +5141,12 @@ def clips_add(path: str, name: str = "", dur: float = 0,
     if k == "video":
         dur = float(fallback.get("dur") or meta.get("dur") or 0) or float(dur or 0)
     native = _norm_taken_ms(taken_ms)
-    t_utc = meta.get("t_utc") or fallback.get("t_utc") or native or None
-    if meta.get("t_utc"):
+    # 显式给的时间最可信（面板成片继承原素材的拍摄时刻）
+    forced = _norm_taken_ms(t_utc_ms)
+    t_utc = forced or meta.get("t_utc") or fallback.get("t_utc") or native or None
+    if forced:
+        t_src = "继承原素材"
+    elif meta.get("t_utc"):
         t_src = meta.get("t_source") or "剪辑前源文件"
     elif fallback.get("t_utc"):
         t_src = fallback.get("t_source") or "成品文件"
@@ -5108,6 +5186,9 @@ def clips_add(path: str, name: str = "", dur: float = 0,
         # 不写这两个字段的老记录、以及 App 相册导入的素材都不受影响。
         "web": bool(web),
         "web_ts": int(time.time()) if web else 0,
+        # 面板成片：记下它是从哪段素材派生的，以及「原片已被它顶替」
+        "derived": str(derived or ""),
+        "hud": bool(hud),
     })
     _clips_write(items)
     return {"ok": True, "id": cid, "t_utc": t_utc, "t_source": t_src,

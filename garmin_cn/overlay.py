@@ -142,7 +142,12 @@ def _mtime(path) -> int:
 
 
 def _pick_clip(clips: list[dict], want: str = "") -> dict | None:
-    """选一段视频。给了 id 就用它，否则挑「有拍摄时间、文件还在」的第一段。"""
+    """选一段视频。给了 id 就用它，否则挑「有拍摄时间、文件还在」的第一段。
+
+    自动挑时跳过两类：`hud`（面板成片，再叠一次就是双重 HUD）和
+    `replaced_by`（已经被面板版顶替的原片，回放里也跳过它）。
+    显式 `want` 不受限制 —— 用户就是想在面板页看那条记录。
+    """
     vids = [c for c in clips
             if (c.get("kind") or "").lower() != "image" and c.get("exists")]
     if not vids:
@@ -151,8 +156,10 @@ def _pick_clip(clips: list[dict], want: str = "") -> dict | None:
         for c in vids:
             if str(c.get("id") or "") == want:
                 return c
-    with_t = [c for c in vids if c.get("t_utc")]
-    return (with_t or vids)[0]
+        return None
+    pool = [c for c in vids if not c.get("hud") and not c.get("replaced_by")]
+    with_t = [c for c in pool if c.get("t_utc")]
+    return (with_t or pool or vids)[0]
 
 
 def load(aid: str) -> tuple[dict, dict] | None:
