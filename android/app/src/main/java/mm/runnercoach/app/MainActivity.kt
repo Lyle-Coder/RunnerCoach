@@ -47,6 +47,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import com.chaquo.python.PyObject
@@ -2598,7 +2599,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             showClipActions(o)
         }
 
-        if (exists) loadClipThumb(path, kind, dp(56), o.optInt("rotate", 0)) { bmp ->
+        if (exists) loadClipThumb(path, kind, dp(56), o.optInt("rotate", 0),
+            o.optInt("w", 0), o.optInt("h", 0)) { bmp ->
             if (bmp != null) {
                 thumb.setImageBitmap(bmp)
                 thumb.scaleType = ImageView.ScaleType.CENTER_CROP
@@ -2637,7 +2639,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 val a = acts[which]
                 when {
                     a == "预览" -> previewClip(o)
-                    a == "生成面板视频" -> startPanelExport(id)
+                    a == "生成面板视频" -> panelCalibrate(o)
                     a == "重新剪辑" -> reeditClip(o)
                     a.startsWith("旋转") -> rotateClip(o)
                     a == "重新读取时间" -> reprobeClip(o)
@@ -2755,9 +2757,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val rot = o.optInt("rotate", 0)
         val w = o.optInt("w", 0)
         val h = o.optInt("h", 0)
-        val swap = rot == 90 || rot == 270
-        val visW = if (swap) h else w
-        val visH = if (swap) w else h
+        // 视觉宽高以 ClipMeta 为准（它认得「容器旋转丢了」的老素材）；读不出来才退回登记值
+        val meta = if (kind == "video") ClipMeta.of(path, w, h) else null
+        val visW = meta?.w?.takeIf { it > 0 } ?: if (rot == 90 || rot == 270) h else w
+        val visH = meta?.h?.takeIf { it > 0 } ?: if (rot == 90 || rot == 270) w else h
 
         val dm = resources.displayMetrics
         val maxW = (dm.widthPixels * 0.92f).toInt()
@@ -2792,14 +2795,15 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             .create()
         dlg.show()
         dlg.window?.setLayout(fw + dp(32), WRAP_CONTENT)
-        loadClipThumb(path, kind, maxOf(fw, fh), rot) { bmp ->
+        loadClipThumb(path, kind, maxOf(fw, fh), rot, w, h) { bmp ->
             if (bmp != null) iv.setImageBitmap(bmp)
         }
     }
 
     /** 取缩略图：图片降采样解码，视频抓第一帧；按素材的显示旋转摆正。绝不在主线程做。 */
     private fun loadClipThumb(path: String, kind: String, maxPx: Int,
-                              rotate: Int = 0, done: (Bitmap?) -> Unit) {
+                              rotate: Int = 0, expectW: Int = 0, expectH: Int = 0,
+                              done: (Bitmap?) -> Unit) {
         thread {
             var bmp: Bitmap? = null
             try {
@@ -2814,23 +2818,17 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                             inSampleSize = s
                         })
                     } else {
-                        val mmr = android.media.MediaMetadataRetriever()
-                        try {
-                            mmr.setDataSource(path)
-                            mmr.getScaledFrameAtTime(
-                                0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                                maxPx * 2, maxPx * 2)
-                        } finally {
-                            try { mmr.release() } catch (_: Throwable) {}
-                        }
+                        // 朝向走 ClipMeta：容器旋转、设备差异、老素材丢了
+                        // orientation hint 这三种情况在那里统一处理完，回来就是摆正
+                        // 且叠好用户旋转的位图 —— 列表/预览/出片不会再各歪一个角度。
+                        ClipMeta.frame(path, 0, maxPx * 2, rotate, expectW, expectH)
                     }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "clip thumb", t)
             }
-            // 旋转只记在素材上、不转码，所以缩略图必须自己摆正 ——
-            // 否则点了「旋转 90°」列表里毫无变化，看着像按钮没生效。
-            val shown = bmp?.let { upright(it, rotate) }
+            // 图片没有容器旋转，用户旋转还得自己叠
+            val shown = if (kind == "image") bmp?.let { upright(it, rotate) } else bmp
             ui { done(shown) }
         }
     }
@@ -3245,7 +3243,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         thread {
             val outDir = File(filesDir, "data/media").apply { mkdirs() }
             val dst = File(outDir, "clip-" + System.currentTimeMillis() + ".mp4")
-            val r = ClipTrimmer.trim(src, dst, startMs, endMs)
+            // 容器旋转要一起搬过去：MediaMuxer 默认写成 0°，竖拍素材剪完就横了
+            // （2.1.21 以前漏了这一步，预览/出片全是歪的）。
+            val srcRot = readRotation(src)
+            val r = ClipTrimmer.trim(src, dst, startMs, endMs, srcRot)
             if (!r.ok) {
                 if (editId == null) src.delete()
                 ui {
@@ -3258,7 +3259,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             // 编码宽高是「横向」的：竖拍视频 tkhd 带 rotation=90，播放器会自己转，
             // 但回放卡片是按登记尺寸布局的 —— 不换过来就会被压成横屏。
             // MediaMuxer 偶尔会丢掉 rotation，那就退回读源片。
-            val rot = readRotation(dst).takeIf { it != 0 } ?: readRotation(src)
+            val rot = readRotation(dst).takeIf { it != 0 } ?: srcRot
+            ClipMeta.forget(dst.absolutePath)
             val dw = if (rot == 90 || rot == 270) r.height else r.width
             val dh = if (rot == 90 || rot == 270) r.width else r.height
 
@@ -4439,6 +4441,114 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     /**
+     * 出片前的「时间轴校准」。
+     *
+     * 素材的拍摄时间来自相册/文件系统，手机和手表的钟常差几十秒。差 10 秒
+     * 就够让整条 HUD（心率、配速、里程）对不上画面，用户会以为算法错了。
+     * 网页端一直有这条「对齐」滑块，App 端之前漏了，只能盲生成。
+     *
+     * 先问后端「这段素材落在哪次活动、从第几秒开始」，再给一个 ±120 秒的滑块。
+     */
+    private fun panelCalibrate(o: JSONObject) {
+        val id = o.optString("id", "")
+        if (id.isBlank()) return
+        busy(true)
+        subtitle.text = "对齐轨迹…"
+        thread {
+            val p = apiCall("panel_plan", id)
+            ui {
+                busy(false)
+                updateSubtitle()
+                if (p.optBoolean("ok")) {
+                    showCalibDialog(id, p)
+                } else {
+                    toast(p.optString("error", "这段素材对不上活动"))
+                }
+            }
+        }
+    }
+
+    private fun showCalibDialog(clipId: String, plan: JSONObject) {
+        val segA = plan.optDouble("segA", 0.0)
+        val title = plan.optString("title", "跑步")
+        val dateLabel = plan.optString("dateLabel", "")
+        val shot = plan.optString("shotLabel", "")
+        val totalDur = plan.optDouble("totalDur", 0.0)
+        val clipDur = plan.optDouble("clipDur", 0.0)
+        val approx = plan.optBoolean("approx", false)
+        val gap = plan.optDouble("segGap", 0.0)
+        var offset = 0.0
+
+        fun hms(v: Double): String {
+            val t = v.coerceAtLeast(0.0).toInt()
+            return String.format(Locale.US, "%d:%02d", t / 60, t % 60)
+        }
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(6))
+        }
+        box.addView(TextView(this).apply {
+            text = if (dateLabel.isBlank()) title else "$title · $dateLabel"
+            textSize = 14f
+            setTextColor(0xFFE8F0FB.toInt())
+        })
+        val detail = TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(0xFF9FB0C4.toInt())
+            setPadding(0, dp(6), 0, 0)
+        }
+        box.addView(detail)
+        val valTxt = TextView(this).apply {
+            textSize = 15f
+            setTextColor(0xFF34D399.toInt())
+            setPadding(0, dp(12), 0, 0)
+        }
+        box.addView(valTxt)
+        val sb = SeekBar(this).apply {
+            max = 240                       // -120..+120 秒，1 秒一步
+            progress = 120
+        }
+        box.addView(sb)
+        box.addView(TextView(this).apply {
+            textSize = 11.5f
+            setTextColor(0xFF7C8FA8.toInt())
+            setPadding(0, dp(8), 0, 0)
+            text = "让 HUD 的心率和手表上的一致：滑块往右 = 视频里这一刻对应更晚的轨迹。"
+        })
+
+        fun refresh() {
+            offset = (sb.progress - 120).toDouble()
+            val at = segA + offset
+            val sign = if (offset > 0) "+" else ""
+            valTxt.text = "视频从轨迹第 " + hms(at) + " 开始（" + sign +
+                offset.toInt() + " 秒）"
+            detail.text = buildString {
+                append("视频 ").append(clipDur.toInt()).append(" 秒")
+                if (shot.isNotBlank()) append(" · 拍摄 ").append(shot)
+                append("\n轨迹总长 ").append(hms(totalDur))
+                if (approx) append("　⚠ 拍摄时间不在活动时段内，位置是估算的")
+                else if (gap > 0) append("　⚠ 与活动相差约 ").append(gap.toInt()).append(" 秒")
+            }
+        }
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                refresh()
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {}
+        })
+        refresh()
+
+        AlertDialog.Builder(this)
+            .setTitle("时间轴校准")
+            .setView(box)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("开始生成") { _, _ -> startPanelExport(clipId, offset) }
+            .show()
+    }
+
+    /**
      * 素材页 → 「生成面板视频」：视频面板（HUD 叠加）出片。
      *
      * 和回放出片同一条管线，只换掉「视频帧从哪来」：
@@ -4450,12 +4560,12 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
      * 成片就是「HUD 流畅、画面卡顿」（网页端为此重做了三次）。视频帧交给原生
      * 解码器，帧率天然对齐。
      */
-    private fun startPanelExport(clipId: String) {
+    private fun startPanelExport(clipId: String, offset: Double = 0.0) {
         clipDialog?.dismiss()
         busy(true, 0)
         subtitle.text = "准备面板数据…"
         thread {
-            val r = apiCall("panel_html", "", clipId, 30)
+            val r = apiCall("panel_html", "", clipId, 30, offset)
             if (!r.optBoolean("ok")) {
                 ui { busy(false); toast(r.optString("error", "准备失败")) }
                 return@thread
@@ -4475,7 +4585,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             ui { subtitle.text = "准备素材画面…" }
             val t0 = System.currentTimeMillis()
             val info = MotionClips.extract(src, java.io.File(dir, "v"), fps,
-                frames, 1080, cl.optInt("rotate", 0))
+                frames, 1080, cl.optInt("rotate", 0),
+                cl.optInt("w", 0), cl.optInt("h", 0))
             Log.i(TAG, "panel clip frames ${info.n}/$frames @ ${info.w}x${info.h}, " +
                 "${(System.currentTimeMillis() - t0) / 1000}s, run=$run")
             if (info.n < 2) {

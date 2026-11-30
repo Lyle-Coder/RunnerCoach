@@ -235,7 +235,7 @@ _API = {
     "set_amap_key", "start_server", "recent", "read_html",
     "db_export", "db_import", "diag_text", "diag_clear", "apk_fetch",
     "motion_html", "motion_status", "motion_cleanup", "motion_audio",
-    "panel_html",
+    "panel_html", "panel_plan",
     "clips_list", "clips_add", "clips_remove", "clips_reprobe",
     "clips_remove_many", "clips_update",
     "set_llm_config", "get_llm_config", "ai", "ai_toggle", "simple_toggle",
@@ -4186,7 +4186,69 @@ def _activity_for_clip(store, clip_item: dict) -> str:
     return best
 
 
-def panel_html(activity_id: str, clip_id: str = "", fps: int = 30) -> dict:
+def panel_plan(clip_id: str = "") -> dict:
+    """出片前的对齐信息：这段素材落在**哪次活动**、从第几秒开始。
+
+    App 点「生成面板视频」先弹一个校准框，显示：
+    「视频拍摄 21:14:09 · 轨迹 21:14:06 出发，从第 3 秒开始」
+
+    之所以要让人看一眼：素材的 `t_utc` 来自相册/文件系统，手机和手表的钟
+    常差几十秒，差一点整条 HUD（心率、配速、里程）就一起错位。给一个
+    ±120 秒的滑块比让人重拍一段现实得多。
+    """
+    from . import overlay as OV
+
+    try:
+        store = Store(DB)
+        items = (clips_list() or {}).get("items") or []
+        clip_item = None
+        for it in items:
+            if str(it.get("id") or "") == str(clip_id):
+                clip_item = it
+                break
+        if clip_item is None:
+            return {"ok": False, "error": "找不到这段素材（可能已被删除）"}
+        aid = _activity_for_clip(store, clip_item) or ""
+        row = store.get_activity(activity_id=aid)
+        if not row:
+            return {"ok": False,
+                    "error": "这段素材对不上任何活动（拍摄时间不在活动时段内）"}
+        data = OV.build(str(row["activity_id"]), str(clip_id), web=False)
+        if data is None:
+            return {"ok": False,
+                    "error": "这次活动没有轨迹数据（室内跑 / 未抓明细 / 无 GPS）"}
+        clip = data.get("clip") or {}
+        dur = float(clip.get("dur") or clip_item.get("dur") or 0)
+        t_utc = float(clip_item.get("t_utc") or 0) / 1000.0
+        shot = ""
+        if t_utc > 0:
+            import time as _t
+            shot = _t.strftime("%m-%d %H:%M:%S", _t.localtime(t_utc))
+        return {
+            "ok": True,
+            "aid": str(data.get("aid") or ""),
+            "title": str(row.get("name") or "跑步"),
+            "dateLabel": str(data.get("dateLabel") or ""),
+            "totalDur": float(data.get("dur") or 0),
+            "clipDur": round(dur, 1),
+            "shotLabel": shot,
+            "segA": float(data.get("segA") or 0),
+            "approx": bool(data.get("approx")),
+            "segWhy": str(data.get("segWhy") or ""),
+            "segGap": float(data.get("segGap") or 0),
+            "clip": {
+                "id": str(clip_item.get("id") or ""),
+                "w": int(clip.get("w") or clip_item.get("w") or 0),
+                "h": int(clip.get("h") or clip_item.get("h") or 0),
+                "rotate": int(clip.get("rotate") or clip_item.get("rotate") or 0) % 360,
+            },
+        }
+    except Exception as e:      # noqa: BLE001 - 原生侧只认 ok/error
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def panel_html(activity_id: str, clip_id: str = "", fps: int = 30,
+               offset: float = 0.0) -> dict:
     """App 端出片：把「视频面板」这一页准备成离屏 WebView 能跑的形态。
 
     和回放出片是同一套管线（原生抽帧 → 离屏 WebView 逐帧渲染 → MediaCodec
@@ -4199,6 +4261,10 @@ def panel_html(activity_id: str, clip_id: str = "", fps: int = 30) -> dict:
 
     返回给原生的字段：`html`（页面路径）、`dir`（帧目录）、`frames`/`fps`
     （抽多少帧、多少帧率）、`clip`（源文件、时长、旋转）。
+
+    `offset` 是**时间轴校准**（秒）：手机和手表的钟常差几十秒，素材的拍摄时刻
+    和轨迹对不上时，整条 HUD 会一起错位。正数表示「视频再往后挪」，等于把
+    画面时间映射到更晚的轨迹位置。
     """
     from . import overlay as OV
 
@@ -4254,15 +4320,19 @@ def panel_html(activity_id: str, clip_id: str = "", fps: int = 30) -> dict:
         except OSError:
             pass
         html = OUT / ("panel-%s.html" % run)
+        try:
+            off = max(-600.0, min(600.0, float(offset or 0.0)))
+        except (TypeError, ValueError):
+            off = 0.0
         html.write_text(
             OV.page(aid, str(clip.get("id") or ""), export=True, total=frames,
-                    fps=fps, frames_url=f"_frames/{run}/v/"),
+                    fps=fps, frames_url=f"_frames/{run}/v/", offset=off),
             encoding="utf-8")
         return {
             "ok": True, "html": str(html), "run": run,
             "dir": str(root), "frames": frames, "fps": fps,
             "width": int(data.get("w") or 1080), "height": int(data.get("h") or 1920),
-            "duration": round(dur, 2),
+            "duration": round(dur, 2), "offset": round(off, 1),
             "name": str(row.get("name") or "跑步") + " · 视频面板",
             "clip": {
                 "path": path, "file": src or Path(path).name,

@@ -336,7 +336,7 @@ input[type=range]#off::-webkit-slider-thumb{background:#34D399}
 
 def render(aid: str, clip_id: str = "", back: str = "/app", web: bool = True,
            export: bool = False, total: int = 0, fps: int = 30,
-           frames_url: str = "") -> str:
+           frames_url: str = "", offset: float = 0.0) -> str:
     """整页 HTML。数据在这里算完内联，页面不再请求任何接口。
 
     `export=True` 是**App 出片模式**：页面不播视频，而是逐帧读原生抽好的
@@ -377,6 +377,7 @@ def render(aid: str, clip_id: str = "", back: str = "/app", web: bool = True,
                 .replace("__EXFPS__", str(max(1, int(fps)))) \
                 .replace("__FRAMES_JSON__",
                          json.dumps(frames_url or "", ensure_ascii=False)) \
+                .replace("__OFFSET__", "%.1f" % float(offset or 0.0)) \
                 .replace("__TITLE__", str(data.get("title") or "视频面板"))
 
 
@@ -462,7 +463,13 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   fit();
   setTimeout(fit, 60);
 
-  var OFFSET = 0;                 // 校准偏移（秒）
+  // 校准偏移（秒）：网页上是「对齐」滑块，App 出片时由「时间轴校准」框传进来
+  // （`__OFFSET__`）。手机和手表的钟常差几十秒，差一点整条 HUD 就全错位。
+  var OFFSET = __OFFSET__;
+  try {
+    offEl.value = String(OFFSET);
+    offv.textContent = (OFFSET > 0 ? '+' : '') + OFFSET.toFixed(1) + 's';
+  } catch (e) {}
   var CLIP = D.clip || null;
   var CDUR = Math.max(0.2, (CLIP && CLIP.dur) || D.segDur || 60);
   var SEGA = D.segA;              // 本段在整场里的起点（秒）
@@ -1197,8 +1204,8 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 
 def page(aid: str, clip_id: str = "", back: str = "/app", web: bool = True,
          export: bool = False, total: int = 0, fps: int = 30,
-         frames_url: str = "") -> str:
+         frames_url: str = "", offset: float = 0.0) -> str:
     """render() 的壳：把 CSS 一起塞进去。"""
     return render(aid, clip_id, back=back, web=web, export=export,
-                  total=total, fps=fps, frames_url=frames_url) \
+                  total=total, fps=fps, frames_url=frames_url, offset=offset) \
         .replace("__CSS__", _CSS)

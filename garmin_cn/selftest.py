@@ -3239,7 +3239,10 @@ def run() -> int:
     assert "if (pts >= baseUs)" in _trim_src, "没丢弃原点之前的样本"
     # 裁剪界面：起点吸附关键帧、终点自由 —— 两端语义不同，不能一视同仁
     assert "SAMPLE_FLAG_SYNC" in _dlg_src, "关键帧扫描没了"
-    assert "getScaledFrameAtTime" in _dlg_src, "胶片条缩略图没了"
+    # 缩略图现在统一走 ClipMeta.Reader（它负责朝向），别再要求直接在对话框里
+    # 调 getScaledFrameAtTime —— 那样就得自己判断内核有没有应用 tkhd。
+    assert "ClipMeta.Reader" in _dlg_src, "胶片条缩略图没了"
+    assert "ClipMeta.of(" in _dlg_src, "剪辑弹窗的预览没走统一朝向判定"
     # 吸附的判据不能被改成永假（那样等于没吸附，起点会落到 GOP 中间 → 开头花屏）
     assert "if (!snapEnabled || keys.isEmpty()) return t" in _dlg_src, \
         "起点没吸附关键帧（snap 的短路条件被改了）"
@@ -3795,13 +3798,17 @@ def run() -> int:
         "没有原生抽帧实现，WebView 里抽一段 6 秒素材仍要 5 分钟"
     _ck = _clips_kt.read_text(encoding="utf-8")
     assert "object MotionClips {" in _ck, "原生抽帧入口被改名/删掉"
-    assert _ck.count("getScaledFrameAtTime") >= 2, \
+    # 取帧细节搬进了 ClipMeta（它还要判断朝向），两条 fallback 得留在那里
+    _cm_kt = (_kt_dir / "ClipMeta.kt").read_text(encoding="utf-8")
+    assert _cm_kt.count("getScaledFrameAtTime") >= 2 and \
+        "OPTION_CLOSEST_SYNC" in _cm_kt, \
         "原生抽帧没用缩略帧 API（精确帧 + 关键帧两条都要）"
-    assert "OPTION_CLOSEST" in _ck and "OPTION_CLOSEST_SYNC" in _ck, \
+    assert "ClipMeta.Reader" in _ck, "原生抽帧没走 ClipMeta：朝向会各歪一个角度"
+    assert _cm_kt.count("OPTION_CLOSEST") >= 2, \
         "精确帧失败没有退回关键帧，个别编码器上会整段抽不到"
-    assert _ck.count("bmp.recycle()") >= 2 and "FileOutputStream" in _ck, \
+    assert "bmp.recycle()" in _ck and "FileOutputStream" in _ck, \
         "抽帧没有逐帧回收 Bitmap / 落盘 JPEG，几十张原图就 OOM"
-    assert "METADATA_KEY_VIDEO_ROTATION" in _ck, \
+    assert "METADATA_KEY_VIDEO_ROTATION" in _cm_kt, \
         "竖拍视频没按 rotation 交换宽高，卡片里会横过来"
     assert "prepareClipFrames(r)" in _main, \
         "App 没有在起 WebView 前预抽素材帧"
@@ -5316,8 +5323,9 @@ def run() -> int:
         "素材没有旋转入口"
     assert "curRotate" in _clip_dlg and "onPick(startMs, endMs, curRotate)" in _clip_dlg, \
         "裁剪界面没有旋转状态或没回传角度"
-    # 0.6.1 起 readSize() 拆成 readMeta()（原始画幅 + 容器旋转分开）
-    assert "private fun readMeta()" in _clip_dlg and "if (fh > maxH) {" in _clip_dlg, \
+    # 画幅/朝向统一由 ClipMeta 判（readMeta 已并入它）；框仍按视觉宽高摆
+    assert "ClipMeta.of(src.absolutePath)" in _clip_dlg and \
+        "if (fh > maxH) {" in _clip_dlg, \
         "裁剪预览没按素材宽高比摆放，竖屏会被裁成横条"
     assert "function drawRotated(" in _msrc and "drawRotated(frame, p.clip" in _msrc, \
         "回放绘制没处理 rotate，登记了角度也不生效"
@@ -6456,7 +6464,10 @@ def run() -> int:
 
     # ---- 预览与成片一致：剪辑预览 + 素材预览都要按「旋转后的外接框」摆 ----
     _trim_src2 = (KT / "ClipTrimDialog.kt").read_text(encoding="utf-8")
-    assert "private fun readMeta(): Triple<Int, Int, Int>" in _trim_src2, \
+    # 画幅/朝向统一由 ClipMeta 判（它还要处理「解码器已应用 tkhd」与
+    # 「老素材丢了 orientation hint」两种情况），对话框不再自己读元数据。
+    assert "ClipMeta.of(src.absolutePath)" in _trim_src2 and \
+        "val videoRot = meta.cRot" in _trim_src2, \
         "剪辑预览没有把「原始画幅 / 容器旋转」分开读"
     assert "fun applyFrame()" in _trim_src2, "剪辑预览没有按旋转重排布局"
     # 关键：旋转必须走 applyFrame（换框），不能只改 view.rotation ——
@@ -6465,11 +6476,11 @@ def run() -> int:
         "旋转按钮没有重排预览框"
     assert "tex.rotation = ((videoRot + rot) % 360).toFloat()" in _trim_src2, \
         "TextureView 没有叠容器旋转，竖拍素材预览还是横的"
-    assert "still.rotation = rot.toFloat()" in _trim_src2, \
-        "静帧层旋转量不对（MMR 已经应用过 tkhd，不能再叠一次）"
+    assert "still.rotation = 0f" in _trim_src2 and "ClipMeta.frame(" in _trim_src2, \
+        "静帧层旋转量不对：位图已经摆正并叠了用户旋转，视图不能再转"
     # 素材预览：按 rotate 算外接框，与卡片同比例
-    assert re.search(r"val swap = rot == 90 \|\| rot == 270\s*\n\s*val visW", _main), \
-        "素材预览没有按显示旋转算外接框，和成片卡片对不上"
+    assert "ClipMeta.of(path, w, h)" in _main and "val visW = meta?.w" in _main, \
+        "素材预览没有按视觉宽高算外接框，和成片卡片对不上"
 
     # rotate 必须穿过 photo.match。它会重建 item dict，不在 keep 白名单里的
     # 字段一律丢 —— 漏掉 rotate 时，回放拿到的永远是 0，
@@ -6804,9 +6815,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.21 → 193：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.22 → 194：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 193' in (
+    assert 'versionCode = 194' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10037,6 +10048,29 @@ def run() -> int:
         "appapi 没暴露 panel_html：App 端拿不到出片页和帧目录"
     assert 'frames_url=f"_frames/{run}/v/"' in _aa25b, \
         "panel_html 的抽帧目录和页面对不上"
+    # 时间轴校准：App 端出片必须能挪视频与轨迹的对齐，否则手机/手表差几十秒
+    # 整条 HUD 就一起错位，用户只会觉得「算法算错了」。
+    assert "def panel_plan(" in _aa25b and '"panel_plan",' in _aa25b, \
+        "appapi 没暴露 panel_plan：App 出片前拿不到「这段素材对应第几秒」"
+    assert "offset: float = 0.0" in _aa25b and "offset=off" in _aa25b, \
+        "panel_html 没把校准偏移传给出片页"
+    assert "__OFFSET__" in _ov25 and "var OFFSET = __OFFSET__;" in _ov25, \
+        "出片页没接校准偏移：滑块调了也不会变"
+    _main25b = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt") \
+        .read_text(encoding="utf-8")
+    assert "private fun panelCalibrate(" in _main25b and "showCalibDialog(" in _main25b, \
+        "素材页「生成面板视频」没先弹时间轴校准"
+    assert 'apiCall("panel_plan", id)' in _main25b, \
+        "校准框没问后端「这段素材落在哪次活动、第几秒」"
+    # 朝向：竖拍素材的容器旋转必须搬进剪出来的文件，否则预览/出片全是横的
+    _kt = ROOT / "android/app/src/main/java/mm/runnercoach/app"
+    assert "setOrientationHint" in (_kt / "ClipTrimmer.kt").read_text(encoding="utf-8"), \
+        "剪辑没写 orientation hint：MediaMuxer 会把竖拍视频写成横的"
+    _mc = (_kt / "MotionClips.kt").read_text(encoding="utf-8")
+    assert "ClipMeta.Reader" in _mc, \
+        "抽帧没走 ClipMeta：容器旋转/设备差异会各歪一个角度"
+    assert "expectW" in (_kt / "ClipMeta.kt").read_text(encoding="utf-8"), \
+        "ClipMeta 没有「登记宽高」输入，认不出丢了 orientation hint 的老素材"
     _wa25b = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
     assert "def _overlay_compose(" in _wa25b and '"/app/overlay/compose"' in _wa25b, \
         "网页版没有 /app/overlay/compose 路由"
