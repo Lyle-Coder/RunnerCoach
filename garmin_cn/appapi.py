@@ -3904,7 +3904,12 @@ def act_card_html(activity_id: str, title: str | None = None,
             except Exception as e:
                 return {"ok": False, "source": "coros",
                         "error": f"抓高驰明细失败（需要联网）：{type(e).__name__}: {e}"}
-        elif not detail or (sport_family(row.get("type")) == "bike" and detail.get("adapter_version", 0) < 2):
+        elif (not detail
+              or (sport_family(row.get("type")) == "bike"
+                  and detail.get("adapter_version", 0) < 3)
+              # v3 起 lap 用时改用 movingDuration（佳明口径）：有分圈的老明细
+              # 重抓一次，否则「分圈配速和佳明不一样」修了也看不到效果。
+              or (detail.get("laps") and detail.get("adapter_version", 0) < 3)):
             from . import activity as act
             from . import garmin_api as GA
 

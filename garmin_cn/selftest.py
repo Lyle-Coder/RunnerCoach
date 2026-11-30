@@ -6816,9 +6816,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.32 → 204：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.33 → 205：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 204' in (
+    assert 'versionCode = 205' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10141,6 +10141,16 @@ def run() -> int:
     _tt = (ROOT / "garmin_cn/tlstrust.py").read_text(encoding="utf-8")
     assert "ctx.load_verify_locations(cafile=str(ca))" in _tt, \
         "内置 CA 不是追加信任：换成公共 CA（域名）后会握手失败"
+    # ---- 分圈配速口径 ----
+    _act25 = (ROOT / "garmin_cn/activity.py").read_text(encoding="utf-8")
+    assert "movingDuration" in _act25, \
+        "lap 用时没优先用移动时间：有停顿的那一段配速会比佳明 App 慢（差过 77 秒）"
+    assert '"adapter_version": 3' in _act25, \
+        "明细版本没 bump 到 3：老活动不会重抓 laps，修了也看不到"
+    _ac25 = (ROOT / "garmin_cn/actcard.py").read_text(encoding="utf-8")
+    assert "max_rows: int = 11" in _ac25, \
+        "分段行数上限不是 11：10 公里跑者（11 圈）会被合并成「每 2 圈」，和佳明对不上"
+    assert ".lrow.tight" in _ac25, "11 行没压行距，会顶到页脚（画布高度固定 2250）"
 
     assert "private fun panelCalibrate(" in _main25b and "showCalibDialog(" in _main25b, \
         "素材页「生成面板视频」没先弹时间轴校准"

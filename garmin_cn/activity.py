@@ -234,6 +234,13 @@ def build_laps(splits: dict, points: list[dict], sport: str = "") -> list[dict]:
     for l in (splits.get("lapDTOs") or []):
         t0 = _parse_gmt(l.get("startTimeGMT"))
         dur = num(l.get("duration")) or 0
+        # `lapDTOs.duration` 是**经过时间**：这一段里等红灯/拍照都算进去，配速就
+        # 偏慢。佳明 App 的分段表显示的是计时时间（自动暂停不算），所以有停顿的
+        # 那一段会和 App 对不上 —— 用户这次 7-8 段差 77 秒就是一次停顿。
+        # `movingDuration` 是佳明自己的移动时间口径，优先用它。
+        mv = num(l.get("movingDuration") or l.get("movingDurationInSecs")) or 0
+        if 0 < mv < dur:
+            dur = mv
         cad, stride, hr = [], [], []
         if t0:
             t_end = t0 + dur
@@ -485,7 +492,7 @@ def fetch(client, activity_id: int | str, *, with_track: bool = True, sport: str
         "summary": summary,
         "laps": build_laps(splits, points, sport=sport),
         "sport": sport,
-        "adapter_version": 2,
+        "adapter_version": 3,
         **({"cycling": analyze(points, profile("bike").get("ftp_w"))} if family(sport) == "bike" else {}),
         "series": {"points": _thin(points, SERIES_POINTS)},
         "track": build_track(details) if with_track else [],
@@ -594,7 +601,7 @@ def fetch_api(activity_id: int | str, *, sport: str = "",
         "summary": summary,
         "laps": _laps_by_km(points, sport=sport),
         "sport": sport,
-        "adapter_version": 2,
+        "adapter_version": 3,
         **({"cycling": analyze(points, profile("bike").get("ftp_w"))}
            if family(sport) == "bike" else {}),
         "series": {"points": _thin(points, SERIES_POINTS)},

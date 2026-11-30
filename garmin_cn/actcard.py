@@ -1169,7 +1169,7 @@ def spark_svg(points: list, w: int, h: int, theme: dict | None = None,
 
 
 # ------------------------------------------------------------------ 分圈
-def group_laps(laps: list[dict], max_rows: int = 10) -> list[dict]:
+def group_laps(laps: list[dict], max_rows: int = 11) -> list[dict]:
     """圈数过多时按整数圈合并，避免 42km 的 42 行把版面撑爆。"""
     real = [l for l in laps if (l.get("pace_s") or 0) > 0]
     if len(real) <= max_rows:
@@ -1229,6 +1229,8 @@ def lap_rows(laps: list[dict], theme: dict | None = None,
         main = (f"{kmh(l['pace_s']):.1f}" if th["kind"] == "speed"
                 else pace_txt(l["pace_s"]))
         row_cls = "lrow"
+        if len(real) > 10:
+            row_cls += " tight"
         if l.get("is_partial"):
             row_cls += " partial"
         # 只加行底色和圈号颜色，**不动任何列宽**：改宽度会让整张表错位
@@ -1604,8 +1606,10 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
         else:
             lap_sub = f'{sets_total} 组快慢交替 · 速度差 {iv["ratio"]:.2f}×'
     else:
-        if n_real > 10:
-            lap_title, lap_sub = "分段", f"每 {math.ceil(n_real / 10)} 圈合并"
+        # 12 而不是 10：10 公里跑者正好 11 圈，卡在阈值上会被合成「每 2 圈」，
+        # 和佳明 App 的每公里对不上（用户报「分圈配速和佳明不一样」，先从这里来）。
+        if n_real > 11:
+            lap_title, lap_sub = "分段", f"每 {math.ceil(n_real / 11)} 圈合并"
         elif n_real <= 1:
             # 单圈活动（骑行代步、短距离）按「每公里」标题会显得莫名其妙
             lap_title, lap_sub = "全程", "未分段"
@@ -2105,6 +2109,8 @@ body{width:var(--page-w);overflow:hidden;background:#0F1319;
 /* 最快/最慢段：行底色 + 圈号提色。底部那行文字仍给精确值，
    这里只是让 12 行扫下来能一眼定位到哪一行。 */
 .lrow{padding:5px 0;border-radius:5px}
+/* 11 行（10 公里跑者）时压一点行距：画布高度固定，多一行会顶到页脚 */
+.lrow.tight{padding:2px 0}
 .lrow.fast{background:linear-gradient(90deg,rgba(79,214,166,.07),transparent 52%)}
 .lrow.slow{background:linear-gradient(90deg,rgba(232,132,58,.07),transparent 52%)}
 .lrow.fast .lid{color:#4FD6A6;font-weight:700}
