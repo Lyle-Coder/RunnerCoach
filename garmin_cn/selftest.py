@@ -3471,7 +3471,7 @@ def run() -> int:
         "GL/EGL 出错没有检查，会静默出花屏"
     # App：全程统一百分比、不显示帧数，且渲染与编码并行
     _main = (_kt_dir / "MainActivity.kt").read_text("utf-8")
-    assert 'subtitle.text = "生成回放 $show%"' in _main, "顶部没改成百分比"
+    assert 'subtitle.text = "生成$kind $show%"' in _main, "顶部没改成百分比"
     assert '生成回放 $n/$frames 帧' not in _main, "顶部还在显示帧数"
     assert '生成回放 $v%' not in _main, "还留着旧的百分比变量"
     assert '"编码中…"' not in _main and '"混入原声并编码中…"' not in _main, \
@@ -6804,9 +6804,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.20 → 192：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.21 → 193：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 192' in (
+    assert 'versionCode = 193' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次

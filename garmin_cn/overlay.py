@@ -414,8 +414,16 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   // 逐帧贴图 + 画 HUD，再把整幅 JPEG POST 给 /__frame 交给原生编码。
   // 这是唯一"视频帧一定对得上"的路子（浏览器里 seek+drawImage 拿不到新帧）。
   var EXP = __EXP__ === 1;
-  var TOTAL = __TOTAL__ || 0;
-  var EXFPS = __EXFPS__ || 30;
+  // 帧数/帧率以**原生传进来的 query** 为准：素材实际抽到的帧数可能和页面
+  // 渲染时写死的差几帧（片尾那一点），两边对不上就会一直等不到齐。
+  var Q = null;
+  try { Q = new URLSearchParams(location.search); } catch (e) {}
+  function qint(k, d) {
+    var v = Q ? parseInt(Q.get(k) || '', 10) : NaN;
+    return isNaN(v) ? d : v;
+  }
+  var TOTAL = qint('total', __TOTAL__ || 0);
+  var EXFPS = qint('fps', __EXFPS__ || 30);
   var FRAMES = __FRAMES_JSON__;
   var CUR_IMG = null;
   var W = D.w, H = D.h;
@@ -1005,11 +1013,15 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   }
   async function postFrame(i, blob) {
     if (!blob) return false;
+    // `run` 由原生在 URL 上带进来：帧要落到 `_frames/<run>/f_*.jpg`，
+    // 编码线程盯着那个目录边收边编。
+    var run = '';
+    try { run = new URLSearchParams(location.search).get('run') || ''; } catch (e) {}
     for (var k = 0; k < 3; k++) {
       var ac = new AbortController();
       var to = setTimeout(function () { ac.abort(); }, 8000);
       try {
-        var r = await fetch('/__frame?i=' + i,
+        var r = await fetch('/__frame?i=' + i + (run ? '&run=' + run : ''),
                             { method: 'POST', body: blob, signal: ac.signal });
         clearTimeout(to);
         if (r && r.ok) return true;

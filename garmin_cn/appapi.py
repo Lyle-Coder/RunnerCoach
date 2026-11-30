@@ -4148,6 +4148,44 @@ def _synth_route(detail: dict) -> dict:
             "hr": hrs, "v": vs, "seg": [0] * len(track), "drift": 0.0}
 
 
+def _activity_for_clip(store, clip_item: dict) -> str:
+    """按素材的拍摄时间找活动：落在谁的时间窗里就是谁。
+
+    素材是从相册导的，用户不会（也不该）记得它属于哪次跑步。这里用
+    `t_utc`（毫秒）去比对活动的 `start_ts + duration_s`，前后各留 5 分钟
+    容差（手机与手表时钟常有几十秒差）。找不到完全包含的就取**最近的**
+    那条——差的距离由页面上的「不在本次活动时段内」提示说明。
+    """
+    try:
+        t = float(clip_item.get("t_utc") or 0) / 1000.0
+    except (TypeError, ValueError):
+        t = 0.0
+    if t <= 0:
+        return ""
+    import datetime as _dt
+
+    try:
+        d0 = _dt.date.fromtimestamp(t - 86400).isoformat()
+        d1 = _dt.date.fromtimestamp(t + 86400).isoformat()
+        rows = store.activities(d0, d1)
+    except Exception:      # noqa: BLE001 - 匹配不上就回空，让调用方报错
+        return ""
+    best, best_gap = "", 1e18
+    for a in rows:
+        try:
+            sec = _dt.datetime.strptime(
+                str(a.get("start_ts") or ""), "%Y-%m-%d %H:%M:%S").timestamp()
+        except (TypeError, ValueError):
+            continue
+        dur = float(a.get("duration_s") or 0)
+        if sec - 300 <= t <= sec + dur + 300:
+            return str(a.get("activity_id") or "")
+        gap = min(abs(t - sec), abs(t - (sec + dur)))
+        if gap < best_gap:
+            best, best_gap = str(a.get("activity_id") or ""), gap
+    return best
+
+
 def panel_html(activity_id: str, clip_id: str = "", fps: int = 30) -> dict:
     """App 端出片：把「视频面板」这一页准备成离屏 WebView 能跑的形态。
 
@@ -4166,25 +4204,34 @@ def panel_html(activity_id: str, clip_id: str = "", fps: int = 30) -> dict:
 
     try:
         store = Store(DB)
-        row = store.get_activity(activity_id=str(activity_id))
+        items = (clips_list() or {}).get("items") or []
+        clip_item = None
+        for it in items:
+            if str(it.get("id") or "") == str(clip_id):
+                clip_item = it
+                break
+        if clip_item is None:
+            return {"ok": False, "error": "找不到这段素材（可能已被删除）"}
+        path = str(clip_item.get("path") or "")
+        if not path or not Path(path).is_file():
+            return {"ok": False,
+                    "error": "这段素材不在本机了（可能被清理过），重新导入一次"}
+        # 没给活动就**按拍摄时间匹配**：素材时间落在哪次活动的时间窗里就用哪次。
+        # 这是 App 端"选素材直接生成"的关键——用户在素材页不该再挑活动。
+        if not str(activity_id or "").strip():
+            activity_id = _activity_for_clip(store, clip_item) or ""
+        row = store.get_activity(activity_id=str(activity_id or ""))
         if not row:
-            return {"ok": False, "error": "库里没有这条活动，先同步一次"}
+            return {"ok": False,
+                    "error": "这段素材对不上任何活动（拍摄时间不在活动时段内），"
+                             "先从活动页出一次图再试"}
         aid = str(row["activity_id"])
-        data = OV.build(aid, clip_id, web=False)
+        data = OV.build(aid, str(clip_item.get("id") or ""), web=False)
         if data is None:
             return {"ok": False,
                     "error": "这次活动没有轨迹数据（室内跑 / 未抓明细 / 无 GPS）"}
         clip = data.get("clip") or {}
         src = str(clip.get("file") or "")
-        # `build()` 里 file 是 `path` 的文件名；本机路径要从 clips.json 取
-        path = ""
-        for it in (clips_list() or {}).get("items") or []:
-            if str(it.get("id") or "") == str(clip.get("id") or ""):
-                path = str(it.get("path") or "")
-                break
-        if not path or not Path(path).is_file():
-            return {"ok": False,
-                    "error": "这段素材不在本机了（可能被清理过），重新导入一次"}
         dur = float(clip.get("dur") or 0)
         if dur <= 0.2:
             return {"ok": False, "error": "这段素材读不出时长，先在素材页重新探测"}
@@ -4197,6 +4244,15 @@ def panel_html(activity_id: str, clip_id: str = "", fps: int = 30) -> dict:
         run = "p" + secrets.token_hex(5)
         root = OUT / "_frames" / run
         (root / "v").mkdir(parents=True, exist_ok=True)
+        # 原声：整段素材原样搬到成片开头。原生 `MotionEncoder` 通过
+        # `motion_audio(run)` 读这份清单去解码混音（页面不参与）。
+        try:
+            (root / "_timeline.json").write_text(
+                json.dumps([{"file": str(Path(path)), "a": 0.0,
+                             "dur": round(dur, 3)}], ensure_ascii=False),
+                encoding="utf-8")
+        except OSError:
+            pass
         html = OUT / ("panel-%s.html" % run)
         html.write_text(
             OV.page(aid, str(clip.get("id") or ""), export=True, total=frames,

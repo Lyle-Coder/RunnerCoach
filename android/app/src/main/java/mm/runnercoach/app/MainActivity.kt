@@ -2623,6 +2623,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val noTime = o.optLong("t_utc", 0L) <= 0L
         val acts = mutableListOf<String>()
         acts.add("预览")
+        // 视频素材直接在这里出片：不用先去活动页、也不用挑活动——`panel_html`
+        // 会按拍摄时间自己找那次跑步，匹配不上才报错。
+        if (kind == "video" && o.optBoolean("exists", true)) acts.add("生成面板视频")
         if (canReedit) acts.add("重新剪辑")
         if (kind == "video") acts.add("旋转 90°（当前 ${o.optInt("rotate", 0)}°）")
         acts.add("重新读取时间")
@@ -2634,6 +2637,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 val a = acts[which]
                 when {
                     a == "预览" -> previewClip(o)
+                    a == "生成面板视频" -> startPanelExport(id)
                     a == "重新剪辑" -> reeditClip(o)
                     a.startsWith("旋转") -> rotateClip(o)
                     a == "重新读取时间" -> reprobeClip(o)
@@ -4435,6 +4439,58 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     /**
+     * 素材页 → 「生成面板视频」：视频面板（HUD 叠加）出片。
+     *
+     * 和回放出片同一条管线，只换掉「视频帧从哪来」：
+     *   `panel_html` 按拍摄时间匹配到活动 → 原生把这段素材**全幅**抽成
+     *   `_frames/<run>/v/<k>.jpg` → 离屏 WebView 逐帧贴图 + 画 HUD →
+     *   整幅 JPEG POST 回 `/__frame` → MediaCodec 编码 + 混原声。
+     *
+     * 为什么不让页面直接放 `<video>`：`seek` 之后 `drawImage` 常常还是上一帧，
+     * 成片就是「HUD 流畅、画面卡顿」（网页端为此重做了三次）。视频帧交给原生
+     * 解码器，帧率天然对齐。
+     */
+    private fun startPanelExport(clipId: String) {
+        clipDialog?.dismiss()
+        busy(true, 0)
+        subtitle.text = "准备面板数据…"
+        thread {
+            val r = apiCall("panel_html", "", clipId, 30)
+            if (!r.optBoolean("ok")) {
+                ui { busy(false); toast(r.optString("error", "准备失败")) }
+                return@thread
+            }
+            val dir = java.io.File(r.optString("dir"))
+            val frames = r.optInt("frames", 0)
+            val fps = r.optInt("fps", 30)
+            val run = r.optString("run", "")
+            val html = r.optString("html", "")
+            val cl = r.optJSONObject("clip") ?: JSONObject()
+            val src = cl.optString("path", "")
+            if (frames < 2 || run.isBlank() || html.isBlank() || src.isBlank()) {
+                ui { busy(false); toast("面板数据不完整，重试一次") }
+                return@thread
+            }
+            // 整幅背景：长边按成片 1080 抽，别用卡片缩略图的 720
+            ui { subtitle.text = "准备素材画面…" }
+            val t0 = System.currentTimeMillis()
+            val info = MotionClips.extract(src, java.io.File(dir, "v"), fps,
+                frames, 1080, cl.optInt("rotate", 0))
+            Log.i(TAG, "panel clip frames ${info.n}/$frames @ ${info.w}x${info.h}, " +
+                "${(System.currentTimeMillis() - t0) / 1000}s, run=$run")
+            if (info.n < 2) {
+                ui { busy(false); toast("素材抽帧失败，重新导入一次再试") }
+                return@thread
+            }
+            ui {
+                // 素材可能比记录短几十毫秒：以实际抽到的帧数为准
+                startMotionView(run, minOf(frames, info.n), fps, html,
+                    r.optString("name", "视频面板"), "面板视频")
+            }
+        }
+    }
+
+    /**
      * 离屏 WebView 加载动画页：页面自己逐帧 JPEG POST 到 /__frame。
      *
      * v42 之前是「等 720 帧全部写盘 → 才开始编码」两段串行，30 秒的片子要等
@@ -4442,7 +4498,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
      * WebView 释放内存（编码只读盘上的 JPEG，不再依赖它）。
      */
     private fun startMotionView(run: String, frames: Int, fps: Int,
-                                htmlPath: String, title: String) {
+                                htmlPath: String, title: String,
+                                kind: String = "回放") {
         val name = htmlPath.substringAfterLast('/')
         val url = "http://127.0.0.1:$port/$name?export=1&total=$frames&fps=$fps&run=$run"
         val view = WebView(this).apply {
@@ -4482,12 +4539,12 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             }
             if (show >= 0) {
                 ui {
-                    subtitle.text = "生成回放 $show%"
+                    subtitle.text = "生成$kind $show%"
                     busy(true, show)   // 顶部细线跟着真实进度走
                 }
                 // 同时落一份到磁盘：「我的 → 产物文件」靠它显示进度条，
                 // 用户切走、锁屏回来也还能看到「还在生成」。
-                writeJob(run, title, show, "生成回放")
+                writeJob(run, title, show, "生成$kind")
                 // 前台服务的通知也跟着走：用户切到别的 App 时，只有通知栏
                 // 还能看到进度 —— 这同时也是进程不被冻结的凭据。
                 MotionService.update(this@MainActivity, show)
