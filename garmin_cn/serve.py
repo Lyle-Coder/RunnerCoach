@@ -601,6 +601,20 @@ class _Handler(SimpleHTTPRequestHandler):
                 tmp = root / f".f_{i:05d}.tmp"
                 tmp.write_bytes(body)
                 os.replace(tmp, target)
+            elif u.path.startswith("/__hud"):
+                # HUD 图层（透明 PNG）：页面只画 12fps 的 HUD，视频帧由原生按
+                # **原片帧率**抽好、由编码器叠上去 —— 这样视频不会被 HUD 的
+                # 帧率带下去（2026-11-30 用户报「视频帧率不该降」）。
+                try:
+                    i = int((q.get("i") or ["0"])[0])
+                except ValueError:
+                    i = -1
+                if not 0 <= i <= 20000:
+                    return self._json({"ok": False, "error": "帧号越界"}, 400)
+                target = root / f"hud_{i:05d}.png"
+                tmp = root / f".hud_{i:05d}.tmp"
+                tmp.write_bytes(body)
+                os.replace(tmp, target)
             elif u.path.startswith("/__timeline"):
                 (root / "_timeline.json").write_bytes(body or b"[]")
             elif u.path.startswith("/__diag"):
@@ -1135,7 +1149,7 @@ class _Handler(SimpleHTTPRequestHandler):
         if u.path.startswith("/__run/"):
             return self._run_post(u)
         # 回放视频：动画页 `?export=1` 会自己逐帧 POST 上来，这里只负责收。
-        if u.path.startswith(("/__frame", "/__done", "/__timeline", "/__diag")):
+        if u.path.startswith(("/__frame", "/__hud", "/__done", "/__timeline", "/__diag")):
             return self._frame_post(u)
         if u.path == "/__event/gpx":
             return self._event_gpx(u)

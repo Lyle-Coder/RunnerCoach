@@ -25,7 +25,14 @@ object ClipTrimmer {
                       /** 实际落刀点（毫秒）。吸附到关键帧时可能早于请求的起点。 */
                       val startMs: Long = 0)
 
-    fun trim(src: File, dst: File, startMs: Long, endMs: Long): Result {
+    /**
+     * @param orientDeg 源文件的显示旋转（tkhd）。**必须传**：MediaMuxer 不会
+     *   替我们保留它，2.1.21 以前漏了这一步，竖拍素材剪完就变成「横容器 +
+     *   躺着的内容」，预览和导出全是歪的（2026-11-30 用户报「竖版视频内容是
+     *   相反的」）。`setOrientationHint` 只是改矩阵、不重新编码，无损。
+     */
+    fun trim(src: File, dst: File, startMs: Long, endMs: Long,
+             orientDeg: Int = 0): Result {
         if (!src.isFile) return Result(false, "源文件不存在")
         if (endMs <= startMs) return Result(false, "结束时间要大于开始时间")
         val ex = MediaExtractor()
@@ -55,6 +62,14 @@ object ClipTrimmer {
                 list.add(Tr(i, mux.addTrack(f), isVideo))
             }
             if (list.none { it.video }) return Result(false, "文件中没有可裁剪的视频画面")
+
+            // 容器旋转必须跟着走：MediaMuxer 默认写成 0°，竖拍素材剪完就横了。
+            // 要在 start() 之前设置。
+            try {
+                mux.setOrientationHint(((orientDeg % 360) + 360) % 360)
+            } catch (_: Throwable) {
+                // 个别机型不支持就退化成 0°，由 ClipMeta 按登记宽高反推
+            }
 
             // 时间原点取视频轨里 startMs 之前最近的关键帧。所有轨都按它对齐，
             // 音画才不会各走各的。

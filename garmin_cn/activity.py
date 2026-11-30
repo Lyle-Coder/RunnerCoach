@@ -234,6 +234,13 @@ def build_laps(splits: dict, points: list[dict], sport: str = "") -> list[dict]:
     for l in (splits.get("lapDTOs") or []):
         t0 = _parse_gmt(l.get("startTimeGMT"))
         dur = num(l.get("duration")) or 0
+        # `lapDTOs.duration` 是**经过时间**：这一段里等红灯/拍照都算进去，配速就
+        # 偏慢。佳明 App 的分段表显示的是计时时间（自动暂停不算），所以有停顿的
+        # 那一段会和 App 对不上 —— 用户这次 7-8 段差 77 秒就是一次停顿。
+        # `movingDuration` 是佳明自己的移动时间口径，优先用它。
+        mv = num(l.get("movingDuration") or l.get("movingDurationInSecs")) or 0
+        if 0 < mv < dur:
+            dur = mv
         cad, stride, hr = [], [], []
         if t0:
             t_end = t0 + dur
@@ -485,7 +492,7 @@ def fetch(client, activity_id: int | str, *, with_track: bool = True, sport: str
         "summary": summary,
         "laps": build_laps(splits, points, sport=sport),
         "sport": sport,
-        "adapter_version": 2,
+        "adapter_version": 3,
         **({"cycling": analyze(points, profile("bike").get("ftp_w"))} if family(sport) == "bike" else {}),
         "series": {"points": _thin(points, SERIES_POINTS)},
         "track": build_track(details) if with_track else [],
@@ -594,7 +601,7 @@ def fetch_api(activity_id: int | str, *, sport: str = "",
         "summary": summary,
         "laps": _laps_by_km(points, sport=sport),
         "sport": sport,
-        "adapter_version": 2,
+        "adapter_version": 3,
         **({"cycling": analyze(points, profile("bike").get("ftp_w"))}
            if family(sport) == "bike" else {}),
         "series": {"points": _thin(points, SERIES_POINTS)},
@@ -624,6 +631,14 @@ def ensure_api(store, activity_id: int | str, *, sport: str = "",
         payload = fetch_api(aid, sport=sport)
     except Exception:          # noqa: BLE001 - 没网/额度/接口变了都算没拿到
         return None
+    # fetch_api 只认官方 API key：那个档位的天气端点是 404，拿不到就**永远**
+    # 没有天气（活动图少一行、HUD 右上角空着）。这里趁还在线、SSO 也在，补一次
+    # 再落库；补不到就算了（渲染时还会再试）。
+    try:
+        from . import weather as WX
+        WX.ensure(aid, payload)
+    except Exception:          # noqa: BLE001
+        pass
     try:
         store.save_detail(aid, payload)
     except Exception:          # noqa: BLE001 - 落库失败也不影响这次出图

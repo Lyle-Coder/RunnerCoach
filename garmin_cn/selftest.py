@@ -3239,7 +3239,10 @@ def run() -> int:
     assert "if (pts >= baseUs)" in _trim_src, "没丢弃原点之前的样本"
     # 裁剪界面：起点吸附关键帧、终点自由 —— 两端语义不同，不能一视同仁
     assert "SAMPLE_FLAG_SYNC" in _dlg_src, "关键帧扫描没了"
-    assert "getScaledFrameAtTime" in _dlg_src, "胶片条缩略图没了"
+    # 缩略图现在统一走 ClipMeta.Reader（它负责朝向），别再要求直接在对话框里
+    # 调 getScaledFrameAtTime —— 那样就得自己判断内核有没有应用 tkhd。
+    assert "ClipMeta.Reader" in _dlg_src, "胶片条缩略图没了"
+    assert "ClipMeta.of(" in _dlg_src, "剪辑弹窗的预览没走统一朝向判定"
     # 吸附的判据不能被改成永假（那样等于没吸附，起点会落到 GOP 中间 → 开头花屏）
     assert "if (!snapEnabled || keys.isEmpty()) return t" in _dlg_src, \
         "起点没吸附关键帧（snap 的短路条件被改了）"
@@ -3456,7 +3459,7 @@ def run() -> int:
     assert "opts.inBitmap = it" in _me and "inMutable = true" in _me, \
         "每帧还在重新分配 8MB 解码缓冲，720 帧会有 5GB+ 的 GC 压力"
     assert "reusable?.recycle()" in _me, "复用的 Bitmap 最终没释放"
-    assert "GLUtils.texSubImage2D" in _me or "gl!!.draw(bmp, pts)" in _me, \
+    assert "GLUtils.texSubImage2D" in _me or "gl!!.draw(shot, pts)" in _me, \
         "GPU 路径没有逐帧提交画面"
     _gl = (_kt_dir / "MotionGL.kt").read_text("utf-8")
     assert "eglPresentationTimeANDROID(display, eglSurface, ptsUs * 1000L)" in _gl, \
@@ -3471,7 +3474,7 @@ def run() -> int:
         "GL/EGL 出错没有检查，会静默出花屏"
     # App：全程统一百分比、不显示帧数，且渲染与编码并行
     _main = (_kt_dir / "MainActivity.kt").read_text("utf-8")
-    assert 'subtitle.text = "生成回放 $show%"' in _main, "顶部没改成百分比"
+    assert 'subtitle.text = "生成$kind $show%"' in _main, "顶部没改成百分比"
     assert '生成回放 $n/$frames 帧' not in _main, "顶部还在显示帧数"
     assert '生成回放 $v%' not in _main, "还留着旧的百分比变量"
     assert '"编码中…"' not in _main and '"混入原声并编码中…"' not in _main, \
@@ -3795,13 +3798,17 @@ def run() -> int:
         "没有原生抽帧实现，WebView 里抽一段 6 秒素材仍要 5 分钟"
     _ck = _clips_kt.read_text(encoding="utf-8")
     assert "object MotionClips {" in _ck, "原生抽帧入口被改名/删掉"
-    assert _ck.count("getScaledFrameAtTime") >= 2, \
+    # 取帧细节搬进了 ClipMeta（它还要判断朝向），两条 fallback 得留在那里
+    _cm_kt = (_kt_dir / "ClipMeta.kt").read_text(encoding="utf-8")
+    assert _cm_kt.count("getScaledFrameAtTime") >= 2 and \
+        "OPTION_CLOSEST_SYNC" in _cm_kt, \
         "原生抽帧没用缩略帧 API（精确帧 + 关键帧两条都要）"
-    assert "OPTION_CLOSEST" in _ck and "OPTION_CLOSEST_SYNC" in _ck, \
+    assert "ClipMeta.Reader" in _ck, "原生抽帧没走 ClipMeta：朝向会各歪一个角度"
+    assert _cm_kt.count("OPTION_CLOSEST") >= 2, \
         "精确帧失败没有退回关键帧，个别编码器上会整段抽不到"
-    assert _ck.count("bmp.recycle()") >= 2 and "FileOutputStream" in _ck, \
+    assert "bmp.recycle()" in _ck and "FileOutputStream" in _ck, \
         "抽帧没有逐帧回收 Bitmap / 落盘 JPEG，几十张原图就 OOM"
-    assert "METADATA_KEY_VIDEO_ROTATION" in _ck, \
+    assert "METADATA_KEY_VIDEO_ROTATION" in _cm_kt, \
         "竖拍视频没按 rotation 交换宽高，卡片里会横过来"
     assert "prepareClipFrames(r)" in _main, \
         "App 没有在起 WebView 前预抽素材帧"
@@ -4401,7 +4408,8 @@ def run() -> int:
         "导出取帧没走同步 toDataURL 兜底"
     assert "if (exportMode) {" in _msrc2 and "await syncVideo(popAt(playT).w)" in _msrc2, \
         "导出期的 seekTo 还在用定时器竞速，会被页面节流拉长"
-    assert "view.resumeTimers()" in _main, \
+    # 面板出片已经没有 WebView 了（HUD 原生画）；回放那条路仍要踢定时器
+    assert "view?.resumeTimers()" in _main, \
         "离屏 WebView 没有定期恢复定时器，页面会被节流"
     # 同一时段的多张照片聚成一簇、在一个停留窗口里轮播
     assert "(imgs, 25.0)" in _msrc2, "图片素材没按地点聚簇，一张一个点会把时间轴撑长"
@@ -5316,8 +5324,9 @@ def run() -> int:
         "素材没有旋转入口"
     assert "curRotate" in _clip_dlg and "onPick(startMs, endMs, curRotate)" in _clip_dlg, \
         "裁剪界面没有旋转状态或没回传角度"
-    # 0.6.1 起 readSize() 拆成 readMeta()（原始画幅 + 容器旋转分开）
-    assert "private fun readMeta()" in _clip_dlg and "if (fh > maxH) {" in _clip_dlg, \
+    # 画幅/朝向统一由 ClipMeta 判（readMeta 已并入它）；框仍按视觉宽高摆
+    assert "ClipMeta.of(src.absolutePath)" in _clip_dlg and \
+        "if (fh > maxH) {" in _clip_dlg, \
         "裁剪预览没按素材宽高比摆放，竖屏会被裁成横条"
     assert "function drawRotated(" in _msrc and "drawRotated(frame, p.clip" in _msrc, \
         "回放绘制没处理 rotate，登记了角度也不生效"
@@ -6456,7 +6465,10 @@ def run() -> int:
 
     # ---- 预览与成片一致：剪辑预览 + 素材预览都要按「旋转后的外接框」摆 ----
     _trim_src2 = (KT / "ClipTrimDialog.kt").read_text(encoding="utf-8")
-    assert "private fun readMeta(): Triple<Int, Int, Int>" in _trim_src2, \
+    # 画幅/朝向统一由 ClipMeta 判（它还要处理「解码器已应用 tkhd」与
+    # 「老素材丢了 orientation hint」两种情况），对话框不再自己读元数据。
+    assert "ClipMeta.of(src.absolutePath)" in _trim_src2 and \
+        "val videoRot = meta.cRot" in _trim_src2, \
         "剪辑预览没有把「原始画幅 / 容器旋转」分开读"
     assert "fun applyFrame()" in _trim_src2, "剪辑预览没有按旋转重排布局"
     # 关键：旋转必须走 applyFrame（换框），不能只改 view.rotation ——
@@ -6465,11 +6477,11 @@ def run() -> int:
         "旋转按钮没有重排预览框"
     assert "tex.rotation = ((videoRot + rot) % 360).toFloat()" in _trim_src2, \
         "TextureView 没有叠容器旋转，竖拍素材预览还是横的"
-    assert "still.rotation = rot.toFloat()" in _trim_src2, \
-        "静帧层旋转量不对（MMR 已经应用过 tkhd，不能再叠一次）"
+    assert "still.rotation = 0f" in _trim_src2 and "ClipMeta.frame(" in _trim_src2, \
+        "静帧层旋转量不对：位图已经摆正并叠了用户旋转，视图不能再转"
     # 素材预览：按 rotate 算外接框，与卡片同比例
-    assert re.search(r"val swap = rot == 90 \|\| rot == 270\s*\n\s*val visW", _main), \
-        "素材预览没有按显示旋转算外接框，和成片卡片对不上"
+    assert "ClipMeta.of(path, w, h)" in _main and "val visW = meta?.w" in _main, \
+        "素材预览没有按视觉宽高算外接框，和成片卡片对不上"
 
     # rotate 必须穿过 photo.match。它会重建 item dict，不在 keep 白名单里的
     # 字段一律丢 —— 漏掉 rotate 时，回放拿到的永远是 0，
@@ -6804,9 +6816,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.20 → 192：组内通知按运动类型说「骑了 /
-    # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 192' in (
+    # 每次发版要同步改这里（本次 2.1.35 → 207：重打包修「装完仍显示 2.1.33」
+    # ——src/main/python 没同步，包内 __version__ 比 versionName 旧一版）。
+    assert 'versionCode = 207' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -9929,6 +9941,364 @@ def run() -> int:
         "web_render 没把「训练小组」那一行交给 me_page"
     assert "def _group_entry(" in (ROOT / "server/webapp.py").read_text(encoding="utf-8"), \
         "「我的」页没有训练小组入口（单组用户只能在标签栏盲点）"
+
+    # ---- 活动明细 vs 日汇总：两条补全路径，缺口要能算出来 -----------------
+    # 2026-11-29 用户报「说拉了 3 年数据，历史页只有不到一年」：日汇总按天拉、
+    # 活动靠翻列表，2026-11-27 那次事故只把日汇总自愈回来了。
+    _aa25 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def activities_gap(" in _aa25 and "def repair_activities(" in _aa25, \
+        "活动明细补全没了：日汇总补到 3 年、历史页只有 8 个月的情况没人发现"
+    assert "_maybe_repair_activities()" in _aa25, \
+        "补历史跑到头时没触发活动明细补全"
+    _hi25 = (ROOT / "garmin_cn/history.py").read_text(encoding="utf-8")
+    assert "活动明细从" in _hi25, \
+        "历史页没解释「日汇总覆盖比活动明细长」：用户只会看到数字对不上"
+    import json as _js25
+    import subprocess as _sp25
+    import tempfile as _tf25
+
+    _h25 = Path(_tf25.mkdtemp(prefix="rc-gap-"))
+    (_h25 / "data").mkdir(parents=True, exist_ok=True)
+    _code25 = (
+        "import json;"
+        "from garmin_cn.store import Store;"
+        "from garmin_cn import appapi as A;"
+        "s=Store(A.DB);"
+        "s.conn.execute(\"insert into daily(date) values('2024-04-01')\");"
+        "s.conn.execute(\"insert into daily(date) values('2026-03-11')\");"
+        "s.conn.execute(\"insert into activities(activity_id,date,type) "
+        "values('a1','2026-03-11','running')\");"
+        "s.conn.commit();s.conn.close();"
+        "print(json.dumps(A.activities_gap(), ensure_ascii=False));"
+        "print(json.dumps(A.repair_activities(), ensure_ascii=False))"
+    )
+    _r25 = _sp25.run([sys.executable, "-c", _code25], capture_output=True, text=True,
+                     env=dict(os.environ, GARMIN_HOME=str(_h25),
+                              PYTHONPATH=str(ROOT)), timeout=120)
+    _lines25 = (_r25.stdout or "").strip().splitlines()
+    assert len(_lines25) >= 2, f"缺口探测没跑起来：{(_r25.stderr or '')[-300:]}"
+    _gap25 = _js25.loads(_lines25[-2])
+    assert _gap25.get("missing_days") == 709, f"缺口天数算错：{_gap25}"
+    _rep25 = _js25.loads(_lines25[-1])
+    assert _rep25.get("ok") and _rep25.get("ran") is False, \
+        f"没会话时补明细不该报错，也不该假装跑过：{_rep25}"
+
+    # ---- 页面里的 onclick 必须指向真的存在的函数 ---------------------------
+    # 2026-11-29：教练页「分析最近一次训练」只写了 `onclick = () => analyzeLast(b, res)`，
+    # 而 `analyzeLast` **从来没定义过** —— 点击抛 ReferenceError，界面上就是
+    # 「按了没反应」。这类错不会白屏，只在点的那一下炸，最容易漏。
+    import re as _re24
+    _dead24 = []
+    for _f24 in (list((ROOT / "garmin_cn").glob("*.py"))
+                 + list((ROOT / "server").glob("*.py"))):
+        _s24 = _f24.read_text(encoding="utf-8", errors="ignore")
+        if "onclick" not in _s24:
+            continue
+        for _n24 in set(_re24.findall(
+                r"onclick\s*=\s*(?:function\s*)?\(?\s*\)?\s*=>?\s*"
+                r"([A-Za-z_$][\w$]*)\s*\(", _s24)):
+            if (f"function {_n24}(" not in _s24
+                    and f"const {_n24} =" not in _s24
+                    and f"let {_n24} =" not in _s24):
+                _dead24.append(f"{_f24.name}:{_n24}")
+    assert not _dead24, f"按钮指向了不存在的函数（点了没反应）：{_dead24}"
+    _ai24 = (ROOT / "garmin_cn/aiui.py").read_text(encoding="utf-8")
+    assert "async function analyzeLast(" in _ai24 and "api('activity'" in _ai24, \
+        "「分析最近一次训练」按钮的实现没了：点击会毫无反应"
+
+    # ---- 视频数据面板 /app/overlay ----------------------------------------
+    # 这一页踩过的坑都在下面：都是「界面全空 / 播放头消失 / 差 8 小时」这种
+    # 静默错，不写守卫下次还会重犯。
+    _ov25 = (ROOT / "garmin_cn/overlay.py").read_text(encoding="utf-8")
+    # 版式改成「一套绘制代码 + 两组常量」（竖 1080 / 横 1920）。
+    assert "var LY = (W > H) ?" in _ov25 and "var PAD = LY.pad" in _ov25, \
+        "面板 JS 缺版式常量 LY：第一次 fillText 就 ReferenceError，视频出来了 HUD 全没有"
+    # canvas 的固有像素尺寸必须跟画布方向走；写死 1080x1920 时横版绘制会整体跑出画布
+    assert "cv.width = W" in _ov25 and 'width="1080"' not in _ov25, \
+        "canvas 固有尺寸写死了：横版成片里 HUD 会挤在左上角一小块"
+    # 横版：画布方向跟素材走，HUD 两套版式（网页 + 原生各一份，常量必须对齐）
+    assert 'canvas_w, canvas_h = (1920, 1080) if land else (1080, 1920)' in _ov25, \
+        "build() 没按素材方向定画布：横拍素材还会被塞进竖版，只剩中间一条"
+    assert '"land": land, "map": map_px' in _ov25, \
+        "build() 没把方向/地图尺寸传给页面"
+    _hud_kt = (ROOT / "android/app/src/main/java/mm/runnercoach/app/PanelHud.kt") \
+        .read_text(encoding="utf-8")
+    assert "private val land = w > h" in _hud_kt and "if (land) LY(" in _hud_kt, \
+        "原生 HUD 没按画布方向选版式：横版成片的数据会挤在左上角"
+    assert "1006f, 4f, 82f, 19f" in _hud_kt, "原生 HUD 缺横版版式常量（要和 overlay.py 的 LY 一致）"
+    # HUD v8（2.1.34）：配速升为主数字、每项指标前置线性 icon、心率按 Z1–Z5 染色、
+    # 顶部天气带湿度/风图标。两端必须同构 —— 否则网页预览和 App 出片是两套版式。
+    for _k in ("gauge", "pin", "clock", "heart", "pulse", "flag", "drop", "wind",
+               "sun", "cloud", "rain", "snow"):
+        assert f'{_k}:' in _ov25 or f'"{_k}"' in _ov25, f"HUD 网页端少了 icon {_k}"
+        assert f'"{_k}"' in _hud_kt, f"原生 HUD 少了 icon {_k}（两端要一起改）"
+    assert "function zone(" in _ov25 and "private fun zoneColor(" in _hud_kt, \
+        "心率区间函数没了：105 bpm 会被写死标红，看不出强度"
+    assert '"hrmax": _hrmax()' in _ov25, "build() 没带最大心率，HUD 判不了区间"
+    # 天气：`fetch_api`（官方 key 通道）压根不取天气，SSO 那次票过期也会把
+    # weather=None 永久写进缓存 —— 表现就是「HUD 右上角整块没了」。
+    _wx25 = (ROOT / "garmin_cn/weather.py").read_text(encoding="utf-8")
+    assert "_backfill_weather(" in _ov25 and "WX.ensure(" in _ov25, \
+        "天气缺了不再补：空天气会被永久缓存，出片右上角直接没有天气"
+    # 天气只有一个入口：活动图（actcard）和面板 HUD 共用它。散着写 try/except
+    # 就是「用 key 抓的明细永远没天气、活动图少一行、HUD 空一块」的老路。
+    assert "def ensure(" in _wx25 and "appapi._renew_client" in _wx25, \
+        "weather.ensure 没了续签重试：票过期时天气会一直补不上"
+    assert "WX.ensure(" in (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8"), \
+        "活动图没走天气补齐：官方 API key 抓的明细天生没有天气"
+    assert 'plan.optInt("hrMax", 0)' in _hud_kt, "原生 HUD 没读 hrMax，区间色永远不出"
+    assert 'track = [[la, lo] for la, lo in zip(rt["lat"], rt["lon"])]' in _ov25, \
+        "面板用了 detail.track（抽稀过）：和 1Hz 序列不等长，播放头越界后凭空消失"
+    assert 'base = _f(rt.get("t0"), 0.0) / 1000.0' in _ov25, \
+        "面板起点必须用 route.t0（UTC 毫秒）"
+    assert "strptime(start_ts" not in _ov25, \
+        "面板又把 start_ts 当 UTC 解析了：它是本地时间，会差 8 小时跑到活动外"
+    # 铺满由 `<video>` 的 object-fit 负责（安卓 WebView 里 drawImage(<video>) 会全黑）。
+    # 画布方向跟着素材走，所以同向素材是 cover；比例差得多才 contain。
+    assert "needBox(" in _ov25 and "? 'contain' : 'cover'" in _ov25, \
+        "视频没按 needBox 判铺满/留边：同向素材会被裁或者留黑边"
+    # 2026-11-30 改架构：**浏览器不再抽视频帧、也不编码视频**。
+    # `seeked` 之后 drawImage 可能还是上一帧，成片就"HUD 流畅、画面卡顿"；
+    # 现在页面只画透明 HUD 帧，视频轨由服务器 ffmpeg 叠上去（`vcompose.py`），
+    # 成片帧率 = 原片帧率。这条守卫防的是"又改回浏览器里合成"。
+    # 面板只出两条 H.264 轨（颜色 + 遮罩），成片由服务端 alphamerge + overlay。
+    # 别退回「WebP 图片序列」：1080×1920 一帧要 190ms 编码，40 秒的片子光编码
+    # 就三分钟（2026-11-30 用户问"为什么面板绘制这么慢"，就是它）。
+    assert "image/webp" not in _ov25, \
+        "又用 WebP 图片序列传面板了：一帧 190ms，慢得没道理"
+    assert "paint((k + 0.5) / pfps, true)" in _ov25, \
+        "导出没走「只画 HUD（透明底）」这条路"
+    assert "brightness(0) invert(1)" in _ov25, \
+        "缺遮罩轨：颜色轨必须配一份灰度 alpha，否则服务端无法正确混合"
+    assert "PANEL_FPS" in _ov25, "面板帧率常量没了（数据是 1Hz，12fps 就够）"
+    assert "/app/overlay/compose" in _ov25, "页面没把面板交给服务端合成"
+    _vc = (ROOT / "garmin_cn/vcompose.py").read_text(encoding="utf-8")
+    assert "def split_tracks(" in _vc and "alphamerge" in _vc, \
+        "服务端合成：要拆两条轨、并用 alphamerge 合并 alpha"
+    assert '"-shortest"' not in _vc, \
+        "不能加 -shortest：带音轨复制时会把输出砍短（实测 3 秒只剩 29 帧）"
+    # App 端出片：页面要能在 "只贴原生抽好的图" 的模式下跑起来
+    assert "var EXP = __EXP__ === 1;" in _ov25 and "runPanelExport" in _ov25, \
+        "面板页缺 App 出片模式（逐帧贴原生抽好的图 + POST /__frame）"
+    # 2026-11-30 起：页面只出**透明 HUD 图层**（PNG），视频帧按原片帧率由原生抽、
+    # 由编码器叠上去。用 JPEG 整帧合成会把视频帧率一起拖到 HUD 的帧率。
+    assert "/__hud?i=" in _ov25 and "image/png" in _ov25, \
+        "出片模式没把透明 HUD 图层交给原生（视频帧率会被 HUD 拖下去）"
+    # 网页预览：视频必须由 <video> 元素自己显示。安卓 WebView 里
+    # drawImage(<video>) 可能整帧全黑（用户 12:02 的截图），canvas 只做透明 HUD 层。
+    assert "#v{position:fixed" in _ov25 and "object-fit:cover" in _ov25, \
+        "预览又用画布画视频了：安卓 WebView 会给出整帧黑"
+    assert re.search(r"#stage\{[^}]*z-index:1", _ov25), \
+        "HUD 层没有压过视频层：position:fixed 各成层叠上下文，canvas 会被视频盖住"
+    assert "视频**不再画进 canvas**" in _ov25, \
+        "paint() 里还在把视频画进 canvas"
+    assert "v.style.objectFit" in _ov25, \
+        "横屏素材没有切 contain，预览会被左右裁"
+    assert "/__frame?i=" not in _ov25, \
+        "面板又在浏览器里整帧合成了：视频帧率会跟着 HUD 一起降"
+    _aa25b = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def panel_html(" in _aa25b and '"panel_html",' in _aa25b, \
+        "appapi 没暴露 panel_html：App 端拿不到出片页和帧目录"
+    assert 'frames_url=f"_frames/{run}/v/"' in _aa25b, \
+        "panel_html 的抽帧目录和页面对不上"
+    # 时间轴校准：App 端出片必须能挪视频与轨迹的对齐，否则手机/手表差几十秒
+    # 整条 HUD 就一起错位，用户只会觉得「算法算错了」。
+    assert "def panel_plan(" in _aa25b and '"panel_plan",' in _aa25b, \
+        "appapi 没暴露 panel_plan：App 出片前拿不到「这段素材对应第几秒」"
+    assert "offset: float = 0.0" in _aa25b and "offset=off" in _aa25b, \
+        "panel_html 没把校准偏移传给出片页"
+    assert "__OFFSET__" in _ov25 and "var OFFSET = __OFFSET__;" in _ov25, \
+        "出片页没接校准偏移：滑块调了也不会变"
+    _main25b = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt") \
+        .read_text(encoding="utf-8")
+    # ---- 面板成片进回放：继承拍摄时间 + 顶替原片 + 批量 + 进度条 ----
+    assert "def panel_commit(" in _aa25b and '"panel_commit",' in _aa25b, \
+        "appapi 没暴露 panel_commit：成片进不了素材库，也就插不回轨迹回放"
+    assert "t_utc_ms: float = 0" in _aa25b and "forced = _norm_taken_ms(t_utc_ms)" in _aa25b, \
+        "clips_add 不支持显式继承拍摄时间：成片会被当成「刚拍的」，回放里位置全错"
+    assert "it.pop(\"replaced_by\", None)" in _aa25b, \
+        "没有 clips_restore：原片被顶替后无法放回回放"
+    assert 'pool = [c for c in vids if not c.get("hud") and not c.get("replaced_by")]' in _ov25, \
+        "面板页默认选片没跳过面板成片/被顶替的原片：会叠出双重 HUD"
+    assert 'if it.get("replaced_by"):\n            continue' in _aa25b, \
+        "回放没跳过被顶替的原片：同一时刻会并排播两遍"
+    assert "private fun startBatchPanel(" in _main25b and "private fun pumpPanelQueue(" in _main25b, \
+        "素材页缺批量生成面板（勾选多段一次排队）"
+    assert "commitClip = clipId" in _main25b and 'apiCall("panel_commit"' in _main25b, \
+        "出片成功后没把成片登记成素材"
+    assert "LinearLayout.LayoutParams(MATCH_PARENT, dp(6))" in _main25b, \
+        "进度条还是 2dp：出片跑几分钟，用户看不见它在动"
+    assert '"恢复回放" -> restoreClip(o)' in _main25b, \
+        "素材菜单没有「恢复回放」"
+    # 进度必须真的动：抽帧要报进度；面板模式没有 WebView，不能取 min(render, encode)
+    _clips25b = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MotionClips.kt") \
+        .read_text(encoding="utf-8")
+    assert "onProgress: ((Int, Int) -> Unit)? = null" in _clips25b and \
+        "onProgress(i + 1, n)" in _clips25b, \
+        "抽帧没有进度回调：界面会一直停在「准备素材画面」，用户以为卡死"
+    assert "val hudMode = hud != null" in _main25b and \
+        "if (hudMode) encodeDone.get()" in _main25b, \
+        "面板出片没有 WebView，renderDone 恒 0 —— 取 min() 会让进度条永远停在 0%"
+    assert "PANEL_PREPARE_PCT" in _main25b, "抽帧那段没占进度份额，进度会从 0 跳到编码"
+    _svc = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MotionService.kt") \
+        .read_text(encoding="utf-8")
+    assert "正在生成回放" not in _svc, \
+        "通知文案写死了「正在生成回放」：面板出片时用户会以为点错了功能"
+    # 轨迹配色：起止点曾经是深色填充，夜景里就是两个黑点（用户报「路过的位置是黑色」）
+    assert "0xD9060C14" not in _hud_kt, \
+        "轨迹起止点又是深色填充：夜景里看着像两个黑点"
+    assert "rgba(6,12,20,.85)" not in _ov25, "网页版轨迹起止点还是深色填充"
+    assert "0xE61E8C63" not in _hud_kt and "rgba(30,140,99" not in _ov25, \
+        "进度尺下面那条深绿细线还在（用户说没用，要去掉）"
+    # ---- 发布走域名 ----
+    # 出厂地址必须是 https（域名或 IP 都行，但明文会被网络策略拦）
+    _bc = (ROOT / "garmin_cn/_buildcfg.py").read_text(encoding="utf-8")
+    assert "PLATFORM_BASE = 'https://" in _bc, \
+        "出厂地址不是 https：App 首次启动连不上（配置下发还没发生）"
+    _sapp = (ROOT / "server/app.py").read_text(encoding="utf-8")
+    assert '_pub.startswith("https://")' in _sapp, \
+        "APK 手动下载地址没优先用公开域名：退回 IP+8088 明文会被 targetSdk 34 拦掉"
+    # App 内置自签 CA 必须是**追加**信任，不能替换系统库，否则连不上域名证书
+    _tt = (ROOT / "garmin_cn/tlstrust.py").read_text(encoding="utf-8")
+    assert "ctx.load_verify_locations(cafile=str(ca))" in _tt, \
+        "内置 CA 不是追加信任：换成公共 CA（域名）后会握手失败"
+    # ---- 分圈配速口径 ----
+    _act25 = (ROOT / "garmin_cn/activity.py").read_text(encoding="utf-8")
+    assert "movingDuration" in _act25, \
+        "lap 用时没优先用移动时间：有停顿的那一段配速会比佳明 App 慢（差过 77 秒）"
+    assert '"adapter_version": 3' in _act25, \
+        "明细版本没 bump 到 3：老活动不会重抓 laps，修了也看不到"
+    _ac25 = (ROOT / "garmin_cn/actcard.py").read_text(encoding="utf-8")
+    assert "max_rows: int = 11" in _ac25, \
+        "分段行数上限不是 11：10 公里跑者（11 圈）会被合并成「每 2 圈」，和佳明对不上"
+    assert ".lrow.tight" in _ac25, "11 行没压行距，会顶到页脚（画布高度固定 2250）"
+
+    assert "private fun panelCalibrate(" in _main25b and "showCalibDialog(" in _main25b, \
+        "素材页「生成面板视频」没先弹时间轴校准"
+    assert 'apiCall("panel_plan", id)' in _main25b, \
+        "校准框没问后端「这段素材落在哪次活动、第几秒」"
+    # 光有数字没法判断对齐了没有：必须能看画面里的表 + 同一刻的 HUD 数字
+    assert "ClipMeta.frame(path, at, px, rot)" in _main25b and \
+        "视频第 " in _main25b and "配速 " in _main25b, \
+        "校准框没有画面预览（拖视频位置取帧 + 同刻 HUD 数字对照）"
+    assert '"series": series' in _aa25b, \
+        "panel_plan 没发 1Hz 轨迹序列，校准框只能干等后端"
+    # 视频帧率必须跟原片走：HUD 可以是 12fps，视频不能。
+    _clips25 = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MotionClips.kt") \
+        .read_text(encoding="utf-8")
+    assert "fun fpsOf(" in _clips25 and "METADATA_KEY_CAPTURE_FRAMERATE" in _clips25, \
+        "没有读源视频帧率：面板会按 HUD 的 12fps 抽视频帧，画面变卡"
+    assert "prefix" in _clips25, "抽帧没有文件名前缀参数，视频帧和 HUD 图层会混在一起"
+    _enc25 = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MotionEncoder.kt") \
+        .read_text(encoding="utf-8")
+    # HUD 必须**原生**画在编码循环里：走「浏览器渲染成图 → HTTP → 解码」的话，
+    # 1080p 带 alpha 的 PNG 一层要几百毫秒，出片会被拖到几分钟。
+    assert "PanelHud" in _enc25 and "hud.draw(canvas" in _enc25, \
+        "编码器没有原生 HUD 叠加：视频帧率只能被 HUD 拖着走"
+    assert "panel!!.compose(i, bmp)" in _enc25, \
+        "编码循环没有把 HUD 叠到每个视频帧上"
+    _hud25 = (ROOT / "android/app/src/main/java/mm/runnercoach/app/PanelHud.kt")
+    assert _hud25.is_file(), "没有 PanelHud：HUD 又回到浏览器渲染（慢）"
+    _hud_src = _hud25.read_text(encoding="utf-8")
+    assert "LinearGradient" in _hud_src and "drawRoundRect" in _hud_src, \
+        "PanelHud 没有画压边/进度尺，版式和网页版对不上"
+    assert "SimpleDateFormat" in _hud_src, \
+        "PanelHud 的墙上时间没按本地时区格式化（会差几小时）"
+    assert "PanelHud(hudPlan)" in _main25b, "App 没把 plan 交给原生 HUD"
+    # `data["start"]` 是 "2026-11-29 20:54:51" 字符串，直接 int() 会抛
+    # ValueError: invalid literal for int() —— 出片前就崩，用户只看到红字。
+    assert "def _epoch_of(" in _aa25b and '"start": _epoch_of(' in _aa25b, \
+        "panel_plan 的出发时刻没做字符串→epoch 转换，int() 会直接抛 ValueError"
+    # 朝向：竖拍素材的容器旋转必须搬进剪出来的文件，否则预览/出片全是横的
+    _kt = ROOT / "android/app/src/main/java/mm/runnercoach/app"
+    assert "setOrientationHint" in (_kt / "ClipTrimmer.kt").read_text(encoding="utf-8"), \
+        "剪辑没写 orientation hint：MediaMuxer 会把竖拍视频写成横的"
+    _mc = (_kt / "MotionClips.kt").read_text(encoding="utf-8")
+    assert "ClipMeta.Reader" in _mc, \
+        "抽帧没走 ClipMeta：容器旋转/设备差异会各歪一个角度"
+    assert "expectW" in (_kt / "ClipMeta.kt").read_text(encoding="utf-8"), \
+        "ClipMeta 没有「登记宽高」输入，认不出丢了 orientation hint 的老素材"
+    _wa25b = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert "def _overlay_compose(" in _wa25b and '"/app/overlay/compose"' in _wa25b, \
+        "网页版没有 /app/overlay/compose 路由"
+    assert 'id="off"' in _ov25 and "OFFSET" in _ov25, \
+        "面板缺校准滑块：手机与手表时钟差几十秒，整条 HUD 全错位且看不出来"
+    assert "本段覆盖" in _ov25, \
+        "进度条丢了「本段覆盖」（本段区间要比整场进度浅绿一档）"
+    assert "ry = LY.barY" in _ov25 and "barY: 1834" in _ov25 and "barY: 1006" in _ov25, \
+        "进度尺位置丢了：整场线性尺是唯一能看出「本段占全程多少」的地方"
+    _wa25 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert '"/app/overlay"' in _wa25 and "def _overlay_page(" in _wa25, \
+        "网页版没有 /app/overlay 路由"
+    # 2026-11-29 用户报「数据面板入口按钮位置很奇怪，在返回按钮后面」：
+    # `#panel` 只写了 left/bottom，却漏在 `position:fixed` 的公共选择器里 →
+    # 静态流排版，两个坐标全被忽略，那个链接就贴在页面左上角、挤着返回按钮。
+    # 通用守卫：活动图外壳里每个 <a>/<button> 的 id 都必须落进同一条 fixed 规则。
+    import re as _re25
+    _wrap25 = _wa25[_wa25.index("_ACT_WRAPPER = \"\"\""):]
+    _wrap25 = _wrap25[:_wrap25.index("\"\"\"", 40)]
+    _ids25 = _re25.findall(r'<(?:a|button)[^>]*\bid="([\w-]+)"',
+                           _wrap25.split("<script>")[0])   # 只查静态标签，JS 建的不算
+    _fix25 = _re25.findall(r"([^{}\n]*\{[^}]*position:fixed[^}]*)", _wrap25)
+    _sel25 = " ".join(_fix25)
+    _lost25 = [i for i in _ids25 if ("#" + i) not in _sel25]
+    assert _ids25 and not _lost25, (
+        "活动图外壳里这些控件的 id 没进 position:fixed 规则（会跑到页面左上角 "
+        "压住返回按钮）：%s" % _lost25)
+    _wr25 = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
+    assert 'kind == "overlay"' in _wr25, \
+        "web_render 没有 overlay 分支：页面渲染不出来"
+    # 2026-11-29 用户第二次报「看不到任何内容」：文件已经转成 h264/faststart、
+    # 时长也读对了，就是一帧都没有、`buffered` 一直空。两个原因都得堵：
+    #   a) `display:none` 的视频在部分安卓内核里被判成「不可见」而不取帧；
+    #   b) 安卓蜂窝网络下 `preload="auto"` 被降级成 metadata，只拿 moov 不拿画面。
+    assert 'style="display:none"' not in _ov25, (
+        "视频源又用 display:none 藏起来了：安卓上会被判成不可见、不解帧，"
+        "页面只剩「视频加载中」")
+    assert 'id="v" playsinline muted preload="auto"' in _ov25, \
+        "视频源丢了 playsinline/muted/preload：移动端会全屏接管或不出帧"
+    assert "function kick(" in _ov25 or "function kick()" in _ov25, \
+        "缺「静音 play() 逼出第一帧」：安卓上 preload 被降级成 metadata，永远拿不到画面"
+    assert "function diag()" in _ov25, \
+        "出不了画面时必须在画面上印 readyState/networkState，否则只能让用户盲猜"
+
+    # ---- 视频面板：时间轴与转码 -------------------------------------------
+    # 2026-11-29 用户报「导入视频没在面板里看到 / 轴没按拍摄时间插」。两个独立原因：
+    #   a) `clips.json` 的 `t_utc` 是**毫秒**，当秒用差 1000 倍 → 永远判成
+    #      「不在本次活动内」，默默退回居中；
+    #   b) 手机拍的是 4K HEVC + moov 在末尾 → 浏览器要下完才出帧，部分内核还解不了。
+    _ov26 = (ROOT / "garmin_cn/overlay.py").read_text(encoding="utf-8")
+    assert "def _utc_sec(" in _ov26 and "x / 1000.0 if x > 1e11" in _ov26, \
+        "素材 t_utc（毫秒）又被当秒用了：视频区间会永远落在活动外面"
+    assert "segWhy" in _ov26 and "不在本次活动的时段内" in _ov26, \
+        "位置是估算时必须说明原因，不能默默居中让人以为对上了"
+    assert '?v={ver}' in _ov26 or "?v=" in _ov26, \
+        "视频地址没带 ?v=：转码后同 URL 会命中浏览器缓存，看到的还是旧的 74MB 那份"
+    _tc26 = (ROOT / "garmin_cn/transcode.py").read_text(encoding="utf-8")
+    assert "os.replace(tmp, path)" in _tc26 and "threading.Semaphore(1)" in _tc26, \
+        "转码要后台 + 同时只跑一个 + 成功后原子替换（失败时原文件不能被碰）"
+    assert "movflags" in _tc26 and "+faststart" in _tc26, \
+        "转码没加 faststart：moov 还在尾部，浏览器照样要下完整个文件"
+    _aa26 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "TC.submit(dst, detach=True)" in _aa26, \
+        "上传后没排转码：HEVC/4K 传上来还是看不了"
+    # 2026-11-29 用户报「看不到任何内容」（视频面板一片黑、60 MB 的 4K HEVC
+    # 一直没转）。根因：`clips_upload` 跑在 `api_worker.py` 这个**短命子进程**
+    # 里，`submit()` 起的守护线程在函数 return 后就跟着进程没了 ——
+    # clips.json 里连 `tc: doing` 都没写上。所以服务器这条路必须 detach。
+    assert "def worker_main(" in _tc26 and "start_new_session=True" in _tc26, \
+        "转码没起独立进程：短命子进程一退，守护线程就死了，转码永远不开始"
+    assert "def _can_detach(" in _tc26 and "getandroidapilevel" in _tc26, \
+        "要区分安卓（只能走线程）和服务器（detach），否则 Chaquopy 里会 exec 失败"
+    assert 'env["GARMIN_HOME"]' in _tc26, \
+        "detach 的子进程必须显式带 GARMIN_HOME：否则会写到服务器的默认目录"
+    assert "def sweep_all(" in _tc26 and "def sweep_stale(" in _tc26, \
+        "重启会杀掉在转的 ffmpeg，必须有「启动补排队」和「清半成品」"
+    assert "os.replace(tmp, CLIPS)" in _aa26, \
+        "clips.json 改成多进程写入后必须原子写，否则会读到写了一半的 JSON"
+    _wa26 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert "def _tc_sweep(" in _wa26 and "TC.sweep_all(USERS_DIR)" in _wa26, \
+        "网页服务启动时没补排没转完的视频"
 
     # ---- 组内通知：骑行不许说成「跑了」 -----------------------------------
     # 2026-11-28 用户报「把骑行数据按跑步通知了」：130 km 骑行写成「今天跑了」。

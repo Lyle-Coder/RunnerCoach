@@ -22,6 +22,7 @@ import html as H
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -2200,18 +2201,21 @@ html,body{margin:0;background:#0F1319}
 #box{position:relative;overflow:hidden;width:100%}
 #box iframe{position:absolute;left:0;top:0;width:1080px;height:2250px;border:0;
   transform-origin:top left}
-#back,#save,#share,#replay{position:fixed;bottom:14px;z-index:9;display:inline-flex;
-  align-items:center;gap:6px;padding:9px 14px;border-radius:999px;
-  background:rgba(10,16,26,.86);border:1px solid rgba(255,255,255,.18);
+#back,#save,#share,#replay,#panel{position:fixed;bottom:14px;z-index:9;
+  display:inline-flex;align-items:center;gap:6px;padding:9px 14px;
+  border-radius:999px;background:rgba(10,16,26,.86);
+  border:1px solid rgba(255,255,255,.18);
   color:#E9F0F8;font:13px/1 -apple-system,system-ui,sans-serif;
   text-decoration:none;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 #back{left:12px}
 #replay{left:12px;bottom:62px}
+#panel{left:12px;bottom:110px;background:rgba(52,211,153,.16);
+  border-color:rgba(52,211,153,.45);color:#8EE7C4}
 #save{right:12px;background:rgba(78,161,255,.9);border-color:rgba(78,161,255,.9);
   color:#06121f;font-weight:600;cursor:pointer}
 #share{right:12px;bottom:62px;background:rgba(10,16,26,.86);cursor:pointer}
 #save[disabled],#share[disabled]{opacity:.6}
-#link{position:fixed;left:12px;right:12px;bottom:112px;z-index:9;display:none;
+#link{position:fixed;left:12px;right:12px;bottom:162px;z-index:9;display:none;
   padding:10px 12px;border-radius:12px;background:rgba(10,16,26,.94);
   border:1px solid rgba(96,165,250,.34);color:#E9F0F8;
   font:12px/1.5 -apple-system,system-ui,sans-serif;word-break:break-all}
@@ -2223,6 +2227,7 @@ html,body{margin:0;background:#0F1319}
 <div id="box"></div>
 <a id="back" href="__BACK__">‹ 返回</a>
 <a id="replay" href="/app/replay?aid=__AID__">回放视频</a>
+<a id="panel" href="/app/overlay?aid=__AID__">数据面板</a>
 <div id="link"></div>
 <button id="share" type="button">分享链接</button>
 <button id="save" type="button">存成图片</button>
@@ -2505,6 +2510,24 @@ html,body{margin:0;background:#0F1319}
   });
 })();
 </script></body></html>"""
+
+
+def _overlay_page(handler, me, qs: dict) -> None:
+    """视频数据面板（网页版）。和 `/app/replay` 一样是独立产物页。
+
+    编码同样在浏览器里做（WebCodecs），服务器只算一份 JSON 内联进去。
+    """
+    uid = int(me["user_id"])
+    aid = (qs.get("aid") or [""])[0].strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", aid or ""):
+        return _send_html(handler, _error_page("活动编号不对", 400), 400)
+    clip = (qs.get("clip") or [""])[0].strip()
+    html = _render(uid, "overlay", {
+        "aid": [aid],
+        "clip": [clip],
+        "back": ["/app/act?aid=" + urllib.parse.quote(aid)],
+    })
+    _send_html(handler, html)
 
 
 def _replay_page(handler, me, qs: dict) -> None:
@@ -3282,6 +3305,109 @@ def _event_file_get(handler, me, rel: str) -> None:
 # 回放素材（照片 / 视频）的上传上限。手机 4K 视频一段就几十 MB，
 # 20 MB 那条是给赛事附件（PDF/海报）定的，套在这里会「选完就说文件太大」。
 _CLIP_MAX_BYTES = 160 * 1024 * 1024
+
+
+# 面板帧上传上限：25fps × 4 分钟 × 30KB ≈ 180MB，给 220MB 余量。
+# 这是「透明 HUD 帧」，1080×1920 一帧 15–30KB，比整段视频还轻。
+_PANEL_MAX_BYTES = 220 * 1024 * 1024
+# 2 核机器，同时只合成一个——两个 ffmpeg 抢 CPU 会让两边都超时。
+_COMPOSE_SEM = threading.Semaphore(1)
+
+
+def _clip_file(uid: int, clip_id: str) -> Path | None:
+    """按 id 找素材文件。只认 clips.json 里登记过、且盘上真的有的路径。"""
+    try:
+        raw = json.loads((_home(uid) / "data" / "clips.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    items = raw.get("items") if isinstance(raw, dict) else raw
+    for it in items or []:
+        if str(it.get("id") or "") == clip_id:
+            p = Path(str(it.get("path") or ""))
+            return p if p.is_file() else None
+    return None
+
+
+def _overlay_compose(handler, me, query: str) -> None:
+    """`POST /app/overlay/compose?clip=&w=&h=`：面板两条轨 → 成片。
+
+    为什么在服务端合成：浏览器里「取第 t 秒的视频帧」只能 seek + drawImage，
+    而 `seeked` 之后新帧不一定已经贴进 canvas —— 结果是 HUD 流畅、画面卡顿
+    （2026-11-30 用户连报三次，见 `garmin_cn/vcompose.py` 开头）。
+    把视频轨交给 ffmpeg，页面只画 HUD，成片帧率就一定是原片的帧率。
+
+    请求体是两段 mp4（颜色 + 遮罩）拼起来的，响应直接是成片 mp4。
+    """
+    from garmin_cn import vcompose as VC      # 延迟 import：纯函数，很轻
+
+    uid = int(me["user_id"])
+    q = urllib.parse.parse_qs(query or "")
+
+    def one(k: str, default: str = "") -> str:
+        v = q.get(k)
+        return str((v[0] if v else "") or default).strip()
+
+    clip_id = one("clip")
+    w = int(float(one("w", "1080") or 1080))
+    h = int(float(one("h", "1920") or 1920))
+    if not clip_id:
+        return _json(handler, {"ok": False, "error": "缺少素材 id"}, 400)
+    if not (150 <= w <= 4000) or not (150 <= h <= 4000):
+        return _json(handler, {"ok": False, "error": "参数不合理"}, 400)
+    video = _clip_file(uid, clip_id)
+    if not video:
+        return _json(handler, {"ok": False,
+                               "error": "这段素材已经不在了（可能已被清理）"}, 404)
+    if not VC.available():
+        return _json(handler, {"ok": False, "error": "服务器没有 ffmpeg"}, 500)
+    try:
+        n = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        n = 0
+    if not 0 < n <= _PANEL_MAX_BYTES:
+        return _json(handler, {"ok": False,
+                               "error": "面板数据为空或过大"}, 400)
+
+    tmpdir = _home(uid) / "tmp"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    tag = uuid.uuid4().hex
+    blob = tmpdir / ("panel-%s.bin" % tag)
+    color = tmpdir / ("panel-%s-color.mp4" % tag)
+    mask = tmpdir / ("panel-%s-mask.mp4" % tag)
+    out = tmpdir / ("panel-%s.mp4" % tag)
+    try:
+        with blob.open("wb") as fh:
+            left = n
+            while left > 0:
+                chunk = handler.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                left -= len(chunk)
+        with _COMPOSE_SEM:
+            try:
+                c_bytes, m_bytes = VC.split_tracks(blob, color, mask)
+            except ValueError as e:
+                return _json(handler, {"ok": False, "error": str(e)}, 400)
+            vw, vh = VC.probe_size(video)
+            # 画布方向由页面按素材定（横拍 1920x1080），所以同向素材直接铺满；
+            # 只有素材比例和画布差得多才留边（4:3、2.35:1 这类）。
+            va = (vw / vh) if (vw and vh) else (w / h)
+            letterbox = abs(va - w / h) / (w / h) > 0.12
+            r = VC.compose(video, color, mask, out, w=w, h=h, letterbox=letterbox)
+        if not r.get("ok"):
+            return _json(handler, {"ok": False,
+                                   "error": r.get("error") or "合成失败"}, 500)
+        print("· 合成 %s：面板 %.1f+%.1f MB → 成片 %.1f MB"
+              % (video.name, c_bytes / 1048576, m_bytes / 1048576,
+                 r["bytes"] / 1048576), flush=True)
+        _send_file(handler, out, "video/mp4", cache="no-store")
+    finally:
+        for p in (blob, color, mask, out):
+            try:
+                p.unlink()
+            except OSError:
+                pass
 
 
 def _upload_post(handler, me, kind: str, query: str) -> None:
@@ -4880,6 +5006,25 @@ def _worker_loop() -> None:
                 pass
 
 
+def _tc_sweep() -> None:
+    """启动后把「没转完」的视频补上。
+
+    重启服务会把正在跑的 ffmpeg 一起杀掉（systemd 默认杀整个 cgroup），
+    素材就永远停在 `tc: doing`，页面一片黑（2026-11-29 用户报「看不到任何
+    内容」）。这里只负责**排队**：真正的转码是 detach 出去的独立进程，
+    父进程退不退都不影响；`fail` 不重排（真转不了，重试只是烧 CPU）。
+    """
+    time.sleep(8)                     # 让首页预热和首屏请求先走
+    try:
+        from garmin_cn import transcode as TC
+
+        n = TC.sweep_all(USERS_DIR)
+        if n:
+            print(f"√ 补排转码 {n} 个视频", flush=True)
+    except Exception:                 # noqa: BLE001 - 补漏失败不影响服务
+        pass
+
+
 def start_worker() -> None:
     global WORKER_STARTED
     with _WORKER_LOCK:
@@ -4887,6 +5032,7 @@ def start_worker() -> None:
             return
         WORKER_STARTED = True
         threading.Thread(target=_worker_loop, daemon=True, name="web-sync").start()
+        threading.Thread(target=_tc_sweep, daemon=True, name="web-tc").start()
 
 
 # ---------------------------------------------------------------- 路由入口
@@ -4977,6 +5123,8 @@ def handle_get(handler) -> None:
         return _act_page(handler, me, qs)
     if path == "/app/replay":
         return _replay_page(handler, me, qs)
+    if path == "/app/overlay":
+        return _overlay_page(handler, me, qs)
     if path == "/app/clips":
         # 回放素材库：网页版唯一能加照片/视频的地方（App 走原生相册选择器）。
         return _clips_page(handler, me, qs)
@@ -5033,6 +5181,12 @@ def handle_post(handler) -> None:
         if not me:
             return _json(handler, {"ok": False, "error": "请先登录"}, 401)
         return _upload_post(handler, me, path.rsplit("/", 1)[-1], u.query)
+    if path == "/app/overlay/compose":
+        # 透明面板帧 + 原视频 → 成片。**原始字节**，必须赶在表单解析之前分流。
+        me = _me(handler)
+        if not me:
+            return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+        return _overlay_compose(handler, me, u.query)
     if path == "/app/clips/del":
         me = _me(handler)
         if not me:

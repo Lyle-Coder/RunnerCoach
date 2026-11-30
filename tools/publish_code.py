@@ -42,6 +42,41 @@ def _ssh(a, cmd: str) -> subprocess.CompletedProcess:
         capture_output=True, text=True, errors="replace")
 
 
+def _prune(a) -> int:
+    """只保留 latest.json 与 by-base/*.json 引用到的包。
+
+    代码包是**按 APK 版本各留一份**的：`by-base/2.1.33.json` 指着一个具体
+    文件名，删掉它就是让那批还没升级的用户下载 404。所以这里不按数量、
+    也不按时间，只按「有没有被索引引用」判——没被引用的包等于没人能取到。
+    """
+    print("→ 清理历史代码包（只留 latest.json / by-base 引用到的）")
+    cmd = ("cd " + REMOTE_DIR + " && "
+           "keep=$( { sudo cat latest.json 2>/dev/null; "
+           "sudo cat by-base/*.json 2>/dev/null; } | "
+           "grep -o '\"file\"[[:space:]]*:[[:space:]]*\"[^\"]*\"' | cut -d'\"' -f4 | sort -u); "
+           # 取不到索引就**一个都别删**：keep 为空时下面的循环会把 66 个包全判成
+           # 「没被引用」，线上那批还没升级的设备就全下载 404 了。
+           "if [ -z \"$keep\" ]; then echo ABORT; exit 3; fi; "
+           "for z in code-*.zip; do [ -e \"$z\" ] || continue; "
+           "echo \"$keep\" | grep -qx \"$z\" || echo \"$z\"; done > /tmp/_prune_pack.txt; "
+           "n=$(wc -l < /tmp/_prune_pack.txt); "
+           'if [ "$n" -gt 0 ]; then sudo xargs -r -a /tmp/_prune_pack.txt rm -f; fi; '
+           "rm -f /tmp/_prune_pack.txt; "
+           "echo \"$n\"; ls -1 code-*.zip 2>/dev/null | wc -l; du -sh " + REMOTE_DIR)
+    r = _ssh(a, cmd)
+    if r.returncode == 3 or "ABORT" in (r.stdout or ""):
+        print("× 没读到 latest.json / by-base/*.json，为安全起见没有删任何包")
+        return 1
+    if r.returncode != 0:
+        print("× 清理失败：", (r.stderr or r.stdout or "").strip()[:200])
+        return 1
+    lines = [x.strip() for x in (r.stdout or "").splitlines() if x.strip()]
+    gone = lines[0] if lines else "?"
+    print(f"  删掉 {gone} 个，剩 {lines[1] if len(lines) > 1 else '?'} 个，"
+          f"目录 {lines[2] if len(lines) > 2 else '?'}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", required=True)
@@ -50,10 +85,17 @@ def main(argv=None) -> int:
     ap.add_argument("--version", default="", help="包版本，如 1.5.0-1；默认取 gradle 版本 + 时间戳")
     ap.add_argument("--notes", default="")
     ap.add_argument("--only", default="", help="逗号分隔的模块名（不含 .py），只发这些")
+    ap.add_argument("--prune", action="store_true",
+                    help="发布后清掉没被 latest.json / by-base 引用的历史包")
+    ap.add_argument("--prune-only", action="store_true",
+                    help="只清理历史包，不上传")
     ap.add_argument("--probe", action="store_true",
                     help="额外塞一个 _packprobe.py：只有代码包真的接管导入才 import 得到，"
                          "用来验证机制（正式发版别开）")
     a = ap.parse_args(argv)
+
+    if a.prune_only:
+        return _prune(a)
 
     ver = a.version or f"{_gradle_version()}-{int(time.time()) % 100000}"
     only = {x.strip() for x in a.only.split(",") if x.strip()}
@@ -136,6 +178,17 @@ def main(argv=None) -> int:
     print(f"  {ver} / {len(data) / 1024:.0f} KB")
     print(f"  适用 APK {base_ver}（其它版本按 by-base/ 各自的索引取，互不影响）")
     print("  已下载的包**下次启动**生效，运行中不热替换。")
+
+    # 旧包不会自己消失（一个约 1.3MB，攒一年也就几十 MB，但 find/备份都会变慢）。
+    # 默认不清：`by-base/*.json` 里引用着的包一个都不能少，先让人看见数量。
+    if a.prune:
+        _prune(a)
+    else:
+        r = _ssh(a, f"ls -1 {REMOTE_DIR}/code-*.zip 2>/dev/null | wc -l")
+        n = int((r.stdout or "0").strip() or 0)
+        if n > 1:
+            print(f"\n提示：{REMOTE_DIR} 里还有 {n} 个历史包，"
+                  f"加 --prune 清掉没被索引引用的那份。")
     return 0
 
 

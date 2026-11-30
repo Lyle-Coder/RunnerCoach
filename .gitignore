@@ -88,3 +88,7 @@ server/web/spa/
 
 # 内嵌进 APK 的前端产物（sync_python.* 从 server/web/spa 拷过来）
 garmin_cn/spaweb/
+
+# 视频数据面板示例的中间产物（data.json 里是 base64 底图，2.4MB）
+docs/hud-sample/data.json
+docs/hud-sample/*.html

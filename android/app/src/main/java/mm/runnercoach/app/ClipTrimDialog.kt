@@ -13,7 +13,6 @@ import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
 import android.media.MediaExtractor
 import android.media.MediaFormat
-import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
@@ -332,37 +331,6 @@ class ClipTrimDialog(
 
     private fun dp(v: Int) = (v * density).roundToInt()
 
-    /**
-     * 原始画幅 + 容器旋转（tkhd）。三者必须分开，预览才对得上成片：
-     *
-     *  - `MediaPlayer` 输出到 Surface 时**不会**替我们应用 tkhd，竖拍视频
-     *    （w>h + rotation=90）直接铺满横框就是一截被拉宽的横条；
-     *  - `MediaMetadataRetriever.getFrameAtTime` **会**应用 tkhd，拿到的静帧
-     *    已经是视觉方向。
-     *
-     * 所以两层的旋转量不一样：静帧只叠用户旋转，TextureView 要叠
-     * 「容器旋转 + 用户旋转」。以前两者都只叠用户旋转，于是竖拍素材
-     * 预览永远是横的，旋了也看不出变化。
-     */
-    private fun readMeta(): Triple<Int, Int, Int> {
-        val mmr = MediaMetadataRetriever()
-        return try {
-            mmr.setDataSource(src.absolutePath)
-            val w = mmr.extractMetadata(
-                MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-            val h = mmr.extractMetadata(
-                MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            val r = mmr.extractMetadata(
-                MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-            if (w > 0 && h > 0) Triple(w, h, ((r % 360) + 360) % 360)
-            else Triple(1080, 1920, 0)
-        } catch (t: Throwable) {
-            Triple(1080, 1920, 0)
-        } finally {
-            try { mmr.release() } catch (_: Throwable) {}
-        }
-    }
-
     private var keys: List<Long> = emptyList()
     private var thumbs: List<Bitmap> = emptyList()
     private var thumbTimes: List<Long> = emptyList()
@@ -403,10 +371,16 @@ class ClipTrimDialog(
         // ---- 预览区
         // 按素材真实宽高比摆：竖屏给竖向的框，横屏给横向的。旧版固定 200dp 高
         // + MATCH_PARENT 宽 + CENTER_CROP，竖拍视频会被裁成一截横条。
-        val (w0, h0, videoRot) = readMeta()
-        val tkhdSwap = videoRot == 90 || videoRot == 270
-        val baseW = if (tkhdSwap) h0 else w0        // 视觉宽（不含用户旋转）
-        val baseH = if (tkhdSwap) w0 else h0
+        // 朝向全部交给 ClipMeta：它抽一帧探针判断这台机器的解码器有没有替我们
+        // 应用 tkhd，还兜住「老版本剪辑丢了 orientation hint」的素材。
+        // 以前这里自己读 w/h + rotation 再交换，遇到元数据已交换的机型就会
+        // 多转 90°——竖版素材的预览看起来就是「反的」。
+        val meta = ClipMeta.of(src.absolutePath)
+        val baseW = if (meta.w > 0) meta.w else 1080   // 视觉宽（不含用户旋转）
+        val baseH = if (meta.h > 0) meta.h else 1920
+        val w0 = if (meta.fW > 0) meta.fW else baseW   // 解码器原始帧宽（tex 用）
+        val h0 = if (meta.fH > 0) meta.fH else baseH
+        val videoRot = meta.cRot
         val maxW = (act.resources.displayMetrics.widthPixels - dp(32)).toFloat()
 
         val frame = FrameLayout(act).apply {
@@ -449,7 +423,8 @@ class ClipTrimDialog(
             // 静帧已经是视觉方向，只叠用户旋转，尺寸就是最终框
             still.layoutParams = FrameLayout.LayoutParams(
                 fw.roundToInt(), fh.roundToInt(), Gravity.CENTER)
-            still.rotation = rot.toFloat()
+            // 静帧由 ClipMeta 直接给出「已摆正且已叠用户旋转」的位图，不用再转视图
+            still.rotation = 0f
             // TextureView 还是原始方向，要叠「容器 + 用户」旋转；
             // 按同一缩放系数给出原始方向的尺寸，转过去正好铺满 frame
             val k = fw / visW
@@ -485,6 +460,7 @@ class ClipTrimDialog(
                 curRotate = (curRotate + 90) % 360
                 applyFrame()
                 text = if (curRotate == 0) "⟳ 旋转" else "⟳ ${curRotate}°"
+                if (still.visibility == View.VISIBLE) showStill(startMs)
             }
         }
         frame.addView(rotBtn, FrameLayout.LayoutParams(
@@ -623,23 +599,22 @@ class ClipTrimDialog(
     }
 
     private fun grabThumbs(times: LongArray): Pair<List<Bitmap>, List<Long>> {
-        val mr = MediaMetadataRetriever()
         val bs = ArrayList<Bitmap>()
         val ts = ArrayList<Long>()
         try {
-            mr.setDataSource(src.absolutePath)
-            for (t in times) {
-                val b = try {
-                    mr.getScaledFrameAtTime(t * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 256, 256)
-                } catch (e: Throwable) {
-                    Log.w(TAG, "thumb $t", e); null
+            // 一次 setDataSource 连续取，别在循环里开 MMR
+            ClipMeta.Reader(src.absolutePath).use { rd ->
+                for (t in times) {
+                    val b = try {
+                        rd.frame(t * 1000, 256, 0)
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "thumb $t", e); null
+                    }
+                    if (b != null) { bs.add(b); ts.add(t) }
                 }
-                if (b != null) { bs.add(b); ts.add(t) }
             }
         } catch (t: Throwable) {
             Log.w(TAG, "grab thumbs", t)
-        } finally {
-            try { mr.release() } catch (_: Throwable) {}
         }
         return bs to ts
     }
@@ -704,15 +679,36 @@ class ClipTrimDialog(
 
     /** 播放器彻底用不了时才退回静帧预览（HEVC 之类）。 */
     private fun showStill(ms: Long) {
-        if (thumbs.isEmpty()) return
-        var bi = 0
-        var bd = Long.MAX_VALUE
-        for (i in thumbTimes.indices) {
-            val d = abs(thumbTimes[i] - ms)
-            if (d < bd) { bd = d; bi = i }
+        if (curRotate == 0) {
+            if (thumbs.isEmpty()) return
+            var bi = 0
+            var bd = Long.MAX_VALUE
+            for (i in thumbTimes.indices) {
+                val d = abs(thumbTimes[i] - ms)
+                if (d < bd) { bd = d; bi = i }
+            }
+            still.setImageBitmap(thumbs[bi])
+            still.visibility = View.VISIBLE
+            return
         }
-        still.setImageBitmap(thumbs[bi])
-        still.visibility = View.VISIBLE
+        // 用户点过旋转：胶片条是原方向的，不能直接拿来当静帧，重取一张
+        val px = max(240, if (still.width > 0) still.width else dp(360))
+        val rot = curRotate
+        thread(name = "clip-trim-still") {
+            val b = try {
+                ClipMeta.frame(src.absolutePath, ms * 1000, px, rot)
+            } catch (t: Throwable) {
+                Log.w(TAG, "still", t); null
+            }
+            main.post {
+                if (b != null && curRotate == rot) {
+                    still.setImageBitmap(b)
+                    still.visibility = View.VISIBLE
+                } else {
+                    try { b?.recycle() } catch (_: Throwable) {}
+                }
+            }
+        }
     }
 
     private fun hideStill() {

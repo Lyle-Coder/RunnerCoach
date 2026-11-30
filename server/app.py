@@ -1869,10 +1869,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_response(self, code, message=None):  # noqa: A003
         self._rc_headers_sent = True
+        self._rc_code = int(code)
         super().send_response(code, message)
 
     def log_message(self, fmt, *args) -> None:
-        sys.stderr.write("  %s %s\n" % (self.address_string(), self.path.split("?")[0]))
+        p = self.path.split("?")[0]
+        # 媒体请求最容易「日志里有请求、页面却没内容」：状态码和**真实**客户端
+        # 都要记。Caddy 在前面反代，`address_string()` 恒为 127.0.0.1，
+        # 真正的来源只在 X-Forwarded-For 里（2026-11-29 视频放不出来，
+        # 就是靠这一段才看清手机到底拿到了 206 还是 303）。
+        if p.startswith("/app/data/"):
+            xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            sys.stderr.write("  %s %s %s %s\n" % (
+                self.address_string(), getattr(self, "_rc_code", "-"), p, xff))
+            return
+        sys.stderr.write("  %s %s\n" % (self.address_string(), p))
 
 
 # ---------------------------------------------------------------- APK 分发
@@ -2000,7 +2011,16 @@ def api_app_latest() -> dict:
     fname = str(meta.get("file") or "")
     if not fname or not (APK_DIR / fname).is_file():
         return {"ok": False, "error": "安装包文件不存在"}
-    url = (f"http://{_apk_host()}:{APK_PORT}/apk/{fname}" if APK_PORT else "")
+    # 优先用公开域名：443 由 Caddy 反代到 8088，证书是 Let's Encrypt，
+    # 浏览器和系统下载管理器都认。只有没配 `RC_PUBLIC_BASE` 时才退回
+    # 「IP + 明文端口」——那条路在 targetSdk 34 上会被明文策略拦掉。
+    _pub = (CLIENT_PLATFORM_BASE or "").strip().rstrip("/")
+    if _pub.startswith("https://"):
+        url = f"{_pub}/apk/{fname}"
+    elif APK_PORT:
+        url = f"http://{_apk_host()}:{APK_PORT}/apk/{fname}"
+    else:
+        url = ""
     return {"ok": True,
             # 加密地址：App 内部更新走这条（系统下载管理器不认自签证书，
             # 明文又会被 networkSecurityConfig 拦，所以只能 Python + TLS）

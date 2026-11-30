@@ -64,7 +64,10 @@ REPORT = ROOT / "tools" / "fixtures" / "page_parity.md"
 # 别为了凑页数往夹具里塞二进制。
 PAGES = [
     ("home",     "/",                  "today"),
-    ("plan",     "/plan?d=2026-11-26", "plan"),
+    # `d=` 两端都要钉同一天：App 路径带 2026-11-26，网页这边以前不传，
+    # 于是它按「今天」渲染——周一和周日跑出来的 `待完成/未完成` 就不一样，
+    # 基线每个周界红一次（2026-11-29 就红了）。日期必须两边一起钉。
+    ("plan",     "/plan?d=2026-11-26", "plan", {"d": ["2026-11-26"]}),
     ("history",  "/history",           "history"),
     ("me",       "/me",                "me-web"),
     ("privacy",  "/privacy",           "privacy"),
@@ -105,7 +108,7 @@ def app_html(port: int, path: str) -> str:
     return body
 
 
-def web_html(kind: str) -> str:
+def web_html(kind: str, qs: dict | None = None) -> str:
     """跑一次渲染子进程。
 
     **不走 `_webify`**：壳层会把 `href="/plan"` 改写成 `/app/plan`，那是地址
@@ -115,7 +118,7 @@ def web_html(kind: str) -> str:
     env["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(ROOT / "server")])
     env["PYTHONUNBUFFERED"] = "1"
     p = subprocess.run([sys.executable, str(ROOT / "server" / "web_render.py"),
-                        kind, "{}"],
+                        kind, json.dumps(qs or {}, ensure_ascii=False)],
                        env=env, cwd=str(ROOT / "server"),
                        capture_output=True, text=True, timeout=120)
     if p.returncode != 0 or not p.stdout.strip():
@@ -135,9 +138,11 @@ def collect() -> dict[str, dict]:
 
     got: dict[str, dict] = {}
     try:
-        for name, apath, kind in PAGES:
+        for page_def in PAGES:
+            name, apath, kind = page_def[0], page_def[1], page_def[2]
+            qs = page_def[3] if len(page_def) > 3 else None
             a = skeleton(app_html(port, apath))
-            w = skeleton(web_html(kind))
+            w = skeleton(web_html(kind, qs))
             got[name] = {"app": len(a), "web": len(w),
                          "diff": emit_diff(a, w)}
     finally:
@@ -152,11 +157,13 @@ def render_report(data: dict[str, dict]) -> str:
              "`diff = 0` 表示两端结构完全一致；不为 0 的是网页版**有意**的差异",
              "（去掉本机动作、换成 /app 链接），改动时要求两边同步更新。", "",
              "| 页面 | App 节点 | 网页节点 | 差异行 |", "|---|---|---|---|"]
-    for name, _p, _k in PAGES:
+    for _row in PAGES:
+        name = _row[0]
         v = data[name]
         lines.append(f"| {name} | {v['app']} | {v['web']} | {len(v['diff'])} |")
     lines.append("")
-    for name, _p, _k in PAGES:
+    for _row in PAGES:
+        name = _row[0]
         v = data[name]
         if not v["diff"]:
             continue
@@ -187,7 +194,8 @@ def main() -> int:
         REPORT.write_text(render_report(got), encoding="utf-8", newline="\n")
         print(f"√ 已存基线：{BASELINE.relative_to(ROOT)}")
         print(f"√ 差异清单：{REPORT.relative_to(ROOT)}")
-        for name, _p, _k in PAGES:
+        for _row in PAGES:
+            name = _row[0]
             v = got[name]
             mark = "一致" if not v["diff"] else f"差 {len(v['diff'])} 行"
             print(f"  {name:<10} app {v['app']:>4} / web {v['web']:>4} 个节点  {mark}")
@@ -200,7 +208,8 @@ def main() -> int:
         return 2
 
     bad = 0
-    for name, _p, _k in PAGES:
+    for _row in PAGES:
+        name = _row[0]
         if name not in old:
             print(f"× {name} 不在基线里（新页面要先 --save）")
             bad += 1

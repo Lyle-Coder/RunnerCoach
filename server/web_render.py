@@ -143,6 +143,17 @@ def main() -> int:
             # 「＋ 素材」的落点：加完照片/视频回到这一页（页面服务端渲染，
             # 回来时自然带上新素材，不用前端自己重排时间轴）。
             clips=str((qs.get("clips") or [""])[0] or ""))
+    elif kind == "overlay":
+        # 视频数据面板：整页自己算（不经过 appapi），因为要同时读
+        # activities / activity_detail / clips.json 三份，走子进程各读一遍更省事。
+        from garmin_cn import overlay as OV
+
+        aid = str((qs.get("aid") or [""])[0] or "").strip()
+        if not aid:
+            raise SystemExit("overlay: 缺少 aid")
+        html = OV.page(aid, clip_id=str((qs.get("clip") or [""])[0] or ""),
+                       back=str((qs.get("back") or ["/app"])[0] or "/app"),
+                       web=True)
     elif kind == "act":
         # 单次活动图：act_card_html 会把成品写进 output/，这里把内容读出来。
         # 网页版没有原生桥，`data-aid` 的点击由 webapp 注入的 JS 接住，

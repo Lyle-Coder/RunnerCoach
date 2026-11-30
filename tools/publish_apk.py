@@ -3,6 +3,8 @@
 
     python tools/publish_apk.py --host 39.106.174.153
     python tools/publish_apk.py --host 1.2.3.4 --notes "修了结算页的空行"
+    python tools/publish_apk.py --host 39.106.174.153 --prune      # 发完只留 1 个
+    python tools/publish_apk.py --host 39.106.174.153 --prune-only  # 只清不发
 
 它做三件事：
 1. 从 `android/app/build.gradle.kts` 读出 versionName / versionCode；
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import base64
 import json
 import re
 import subprocess
@@ -49,6 +52,72 @@ def _ssh(args: argparse.Namespace, cmd: str) -> subprocess.CompletedProcess:
         capture_output=True, text=True, errors="replace")
 
 
+def _apk_py_version(apk: Path) -> str:
+    """读 APK 里实际打包的 `garmin_cn.__version__`。
+
+    `versionName` 只给系统和商店看；**App 里显示、代码包比对基线**用的是
+    `garmin_cn.__version__`。两个不一致 = 用户装完还显示旧版本，而且新代码包
+    会因「线上包适配 X、当前 Y」被客户端拒收 —— 2026-11-30 真踩过：gradle 写了
+    2.1.34，`src/main/python` 里那份没同步，包内还是 2.1.33。
+    """
+    try:
+        import io
+        import marshal
+        import zipfile
+
+        with zipfile.ZipFile(apk) as z:
+            blob = z.read("assets/chaquopy/app.imy")
+        with zipfile.ZipFile(io.BytesIO(blob)) as inner:
+            pyc = inner.read("garmin_cn/__init__.pyc")
+        try:
+            code = marshal.loads(pyc[16:])
+            for c in code.co_consts:
+                if isinstance(c, str) and re.fullmatch(r"\d+\.\d+\.\d+(-\d+)?", c):
+                    return c
+        except Exception:      # noqa: BLE001 - 解释器小版本不同就退到正则
+            pass
+        m = re.search(rb"(\d+\.\d+\.\d+(?:-\d+)?)", pyc)
+        return m.group(1).decode("ascii", "replace") if m else ""
+    except Exception:          # noqa: BLE001 - 读不到就不拦，提示一下
+        return ""
+
+
+def _prune(args: argparse.Namespace, keep_file: str, keep: int) -> int:
+    """只保留最近 keep 个 APK，**latest.json 指向的那个永远不删**。
+
+    远端目录属于服务账号，admin 用不了 rm —— 必须 sudo。按 mtime 排（刚发的
+    那个最新），`grep -vx` 先把当前版本摘出来再 tail，就不会出现「清理把线上
+    那个也删了、App 更新 404」。
+    """
+    keep = max(1, keep)
+    if not keep_file:
+        r = _ssh(args, f"sudo cat {REMOTE_DIR}/latest.json")
+        try:
+            keep_file = json.loads(r.stdout or "{}").get("file", "")
+        except ValueError:
+            keep_file = ""
+        if not keep_file:
+            print("× 读不到远端 latest.json，先发一次包再来清理")
+            return 1
+    print(f"→ 清理历史 APK（保留 {keep} 个，必留 {keep_file}）")
+    cmd = ("cd " + REMOTE_DIR + " && "
+           f"ls -1t *.apk 2>/dev/null | grep -vx '{keep_file}' | tail -n +{keep} "
+           "> /tmp/_prune_apk.txt; "
+           "n=$(wc -l < /tmp/_prune_apk.txt); "
+           'if [ "$n" -gt 0 ]; then sudo xargs -r -a /tmp/_prune_apk.txt rm -f; fi; '
+           "rm -f /tmp/_prune_apk.txt; "
+           "echo \"$n\"; ls -1 *.apk | wc -l; du -sh " + REMOTE_DIR)
+    r = _ssh(args, cmd)
+    if r.returncode != 0:
+        print("× 清理失败：", (r.stderr or r.stdout or "").strip()[:200])
+        return 1
+    lines = [x.strip() for x in (r.stdout or "").splitlines() if x.strip()]
+    gone = lines[0] if lines else "?"
+    print(f"  删掉 {gone} 个，剩 {lines[1] if len(lines) > 1 else '?'} 个，"
+          f"目录 {lines[2] if len(lines) > 2 else '?'}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="发布 APK 到自建服务器")
     ap.add_argument("--host", required=True, help="服务器 IP")
@@ -57,7 +126,18 @@ def main() -> int:
     ap.add_argument("--apk", default=str(DEFAULT_APK))
     ap.add_argument("--notes", default="", help="更新说明（弹窗里显示）")
     ap.add_argument("--version", default="", help="覆盖版本号（默认读 gradle）")
+    ap.add_argument("--public-base", default="https://runnercoach.cn",
+                    help="对外地址（写进提示与手动下载链接；走 443，证书可信）")
+    ap.add_argument("--prune", nargs="?", type=int, const=1, default=0, metavar="N",
+                    help="发布后只保留最近 N 个 APK（默认 1：只留刚发的）；不加就不动历史包")
+    ap.add_argument("--prune-only", action="store_true",
+                    help="只清理历史 APK，不上传（配合 --prune N）")
+    ap.add_argument("--allow-mismatch", action="store_true",
+                    help="包内 __version__ 与 versionName 不一致时仍然发布（不推荐）")
     a = ap.parse_args()
+
+    if a.prune_only:
+        return _prune(a, "", a.prune or 1)
 
     apk = Path(a.apk)
     if not apk.is_file():
@@ -68,6 +148,19 @@ def main() -> int:
     version = a.version or version
     fname = f"RunnerCoach-v{version}-release.apk"
     data = apk.read_bytes()
+
+    # 包内版本号必须和 versionName 一致：不一致的包发出去，用户装完仍显示旧版本，
+    # 而且新代码包会被基线比对挡掉（两个 bug 都不报错，只「看起来没更新」）。
+    got = _apk_py_version(apk)
+    if not got:
+        print("⚠ 读不出 APK 内的 garmin_cn.__version__，跳过一致性校验")
+    elif got != version:
+        print(f"× APK 里打包的 garmin_cn.__version__ 是 {got}，gradle 写的是 {version}")
+        print("  多半是 android/app/src/main/python 没同步：")
+        print("    cd android && bash sync_python.sh   # 然后重新 assembleRelease")
+        if not a.allow_mismatch:
+            return 3
+        print("  （--allow-mismatch 已指定，继续发布）")
     meta = {"version": version, "version_code": code, "file": fname,
             "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
             "notes": a.notes, "published": time.strftime("%Y-%m-%d")}
@@ -90,10 +183,14 @@ def main() -> int:
 
     print("→ 落盘并写 latest.json")
     payload = json.dumps(meta, ensure_ascii=False)
+    # 走 base64：备注里有单引号（Let's Encrypt）、中文、换行时，
+    # `printf '%s' '{payload}'` 会被 shell 拆坏 —— 报错是
+    # `unexpected EOF while looking for matching "'"`。
+    b64 = base64.b64encode(payload.encode("utf-8")).decode("ascii")
     cmd = (f"sudo install -d -o runnercoach -g runnercoach {REMOTE_DIR} && "
            f"sudo mv -f {remote_tmp} {REMOTE_DIR}/{fname} && "
            f"sudo chmod 644 {REMOTE_DIR}/{fname} && "
-           f"printf '%s' '{payload}' | sudo tee {REMOTE_DIR}/latest.json >/dev/null")
+           f"echo {b64} | base64 -d | sudo tee {REMOTE_DIR}/latest.json >/dev/null")
     r = _ssh(a, cmd)
     if r.returncode != 0:
         print("× 远端写失败：", (r.stderr or r.stdout or "").strip()[:300])
@@ -115,10 +212,25 @@ def main() -> int:
         return 1
 
     print()
+    pub = (a.public_base or "").strip().rstrip("/")
     print("发布完成。客户端下次检查更新会读到：")
     print(f"  版本 {version} ({code})")
-    print(f"  地址 http://{a.host}:8088/apk/{fname}")
-    print("如果 App 里没弹更新，确认防火墙已放行 8088，且 App 里显示的版本低于这个。")
+    if pub:
+        print(f"  地址 {pub}/apk/{fname}")
+    else:
+        print(f"  地址 http://{a.host}:8088/apk/{fname}")
+    print("如果 App 里没弹更新，确认它连的服务端地址正确，且版本低于这个。")
+
+    # 发布脚本默认不删旧包（怕误伤线上那个）：显式 --prune 才清；
+    # 没加的话至少把「攒了多少」说出来，别让人一年后才发现目录 355MB。
+    if a.prune:
+        _prune(a, fname, a.prune)
+    else:
+        r = _ssh(a, f"ls -1 {REMOTE_DIR}/*.apk 2>/dev/null | wc -l")
+        n = int((r.stdout or "0").strip() or 0)
+        if n > 1:
+            print(f"\n提示：{REMOTE_DIR} 里还有 {n} 个 APK，"
+                  f"加 --prune 只保留最新的（--prune-only 可在不发版时清理）。")
     return 0
 
 

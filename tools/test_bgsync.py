@@ -315,29 +315,55 @@ class RunNotifyTest(unittest.TestCase):
         from garmin_cn.store import Store
 
         self.store = Store(Path(self.dir) / "g.db")
+        # **登录态必须自己 stub**：`catch_up` 没账号时会回 `skip: no_account`，
+        # 而这台机器上有没有账号令牌是另一回事。以前没 stub，结果开发机
+        # `data/account.json` 一过期，这组用例就整片变红（2026-11-29 遇到）。
+        # 需要「没登录」的用例自己在里面再 patch 一次。
+        from garmin_cn import account as _acc
+        from garmin_cn import group as _G
+
+        self._old_logged_in = _acc.logged_in
+        _acc.logged_in = lambda: True
+        # 组列表也要 stub：`account.groups()` 在没账号令牌时回
+        # `{"ok": false, "error": "还没登录"}`，_run 会据此直接返回错误，
+        # 跑完提醒就带不出来了。这里给一个空组列表，等价于「登录了但没进组」。
+        self._old_groups = _G.groups
+        _G.groups = lambda: {"ok": True, "groups": []}
 
     def tearDown(self):
         import shutil
 
+        from garmin_cn import account as _acc
+        from garmin_cn import group as _G
+
+        _acc.logged_in = self._old_logged_in
+        _G.groups = self._old_groups
         try:
             self.store.conn.close()
         finally:
             shutil.rmtree(self.dir, ignore_errors=True)
 
     def _add_run(self, aid: str, minutes_ago: int = 20):
+        import datetime as _dt
         import time
 
         end = time.time() - minutes_ago * 60
+        # 日期**必须跟当天走**：`_pending_run` 有「(今天 - 活动日期) > 1 天就不提醒」
+        # 这道卡，写死 2026-11-27 的用例在 11-29 之后会整片变红（2026-11-29 遇到）。
         self.store.conn.execute(
             "INSERT OR REPLACE INTO activities(activity_id,date,type,name,"
             "distance_m,duration_s,start_ts) VALUES(?,?,?,?,?,?,?)",
-            (aid, "2026-11-27", "running", "晨跑", 8000.0, 2400.0, end - 2400))
+            (aid, _dt.date.today().isoformat(), "running", "晨跑", 8000.0, 2400.0,
+             end - 2400))
         self.store.conn.commit()
 
     def _catch(self, force: bool):
+        import datetime as _dt
+
         from garmin_cn import bg as B
 
-        return B.catch_up(store=self.store, today="2026-11-27", force=force)
+        return B.catch_up(store=self.store, today=_dt.date.today().isoformat(),
+                          force=force)
 
     def test_survives_page_sync(self):
         # 首页刚同步过：后台这一轮会被 10 分钟闸挡掉，没有网络请求

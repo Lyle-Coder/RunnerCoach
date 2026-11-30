@@ -235,6 +235,7 @@ _API = {
     "set_amap_key", "start_server", "recent", "read_html",
     "db_export", "db_import", "diag_text", "diag_clear", "apk_fetch",
     "motion_html", "motion_status", "motion_cleanup", "motion_audio",
+    "panel_html", "panel_plan", "panel_commit", "clips_restore",
     "clips_list", "clips_add", "clips_remove", "clips_reprobe",
     "clips_remove_many", "clips_update",
     "set_llm_config", "get_llm_config", "ai", "ai_toggle", "simple_toggle",
@@ -2929,12 +2930,119 @@ def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
     finally:
         store.conn.close()
 
+    # 补到头了，如果活动表还明显短于日汇总，补一次明细（每次升级只做一次）
+    if done:
+        _maybe_repair_activities()
+
     return {"ok": True, "done": done, "ran": True,
             "start": start.isoformat(), "end": end.isoformat(),
             "fetched": out.get("fetched", 0), "skipped": out.get("skipped", 0),
             "activities": out.get("activities", 0),
             "cursor": nxt.isoformat(), "floor": floor.isoformat(),
             "earliest": earliest or "", "reason": reason}
+
+
+#: 活动明细补全的一次性标记。日汇总补齐了、活动表却只到近几个月时用一次。
+ACTS_REPAIR_META = "activities_repaired_at"
+
+
+def activities_gap() -> dict:
+    """日汇总 vs 活动明细的覆盖差。只读库，不联网。
+
+    「拉了三年数据」说的是日汇总（步数/睡眠/静息心率），而历史页列的是
+    **活动明细**。这两张表各有各的补全路径：日汇总按天拉，活动靠翻列表。
+    2026-11-27 那次「一段只补 10 天」的事故里，日汇总被自愈补回来了，
+    活动明细没有——于是网页版写着 974 天数据、历史页只有 8 个月活动。
+    """
+    out = {"ok": True, "daily_first": "", "act_first": "", "act_total": 0,
+           "daily_days": 0, "missing_days": 0}
+    try:
+        store = Store(DB)
+        try:
+            r = store.conn.execute(
+                "SELECT MIN(date) a, COUNT(*) n FROM daily").fetchone()
+            out["daily_first"] = str(r["a"] or "")
+            out["daily_days"] = int(r["n"] or 0)
+            r = store.conn.execute(
+                "SELECT MIN(date) a, COUNT(*) n FROM activities").fetchone()
+            out["act_first"] = str(r["a"] or "")
+            out["act_total"] = int(r["n"] or 0)
+        finally:
+            store.conn.close()
+        if out["daily_first"] and out["act_first"]:
+            try:
+                d1 = dt.date.fromisoformat(out["daily_first"])
+                d2 = dt.date.fromisoformat(out["act_first"])
+                out["missing_days"] = max(0, (d2 - d1).days)
+            except ValueError:
+                pass
+    except Exception as e:      # noqa: BLE001 - 读不到就什么都不做
+        out = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    return out
+
+
+def repair_activities(max_pages: int = 24, stamp: bool = True) -> dict:
+    """把活动列表一路翻到最早那条，补进库里缺的。
+
+    为什么需要它：`SyncService.sync_activities` 是**每轮同步顺手翻几页**，
+    它只负责「最近的别漏」，不管「历史上缺的」。补历史那套游标只盯日汇总，
+    活动表短了没人发现。这里给一次性的补齐：翻到空页或到上限，
+    逐条 upsert（`ON CONFLICT` 幂等，重复跑不会翻倍）。
+
+    只在有会话时跑；没会话回 `ran=False`，让上层别把它当失败。
+    """
+    if not _garmin_session_ok():
+        return {"ok": True, "ran": False, "reason": "no_garmin", "saved": 0}
+    from .sync import SyncService
+
+    store = Store(DB)
+    try:
+        svc = SyncService(_client(), store)
+        n = svc.sync_activities(limit=60, max_pages=max(1, min(60, int(max_pages))),
+                                oldest=None)
+        out = {"ok": True, "ran": True, "saved": int(n or 0),
+               "earliest": svc.earliest_activity or "",
+               "exhausted": bool(svc.activities_exhausted),
+               "errors": svc.errors[:3]}
+        if stamp:
+            store.set_meta(ACTS_REPAIR_META,
+                           dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        return out
+    except Exception as e:      # noqa: BLE001 - 补明细失败不能拖垮补历史
+        return {"ok": False, "ran": True, "saved": 0,
+                "error": f"{type(e).__name__}: {e}"}
+    finally:
+        try:
+            store.conn.close()
+        except Exception:
+            pass
+
+
+def _maybe_repair_activities() -> None:
+    """补到头之后，若活动表明显短于日汇总，补一次明细（每次升级只做一次）。
+
+    判据用「活动表起点比日汇总起点晚 90 天以上」：正常补全的库两张表基本同一天
+    起步；只有出过「只补 10 天」那种事故才会差出几个月。
+    """
+    try:
+        store = Store(DB)
+        try:
+            if store.get_meta(ACTS_REPAIR_META):
+                return
+        finally:
+            store.conn.close()
+        gap = activities_gap()
+        if not gap.get("ok") or gap["missing_days"] < 90:
+            return
+        r = repair_activities()
+        from . import diag as _dg
+
+        if not r.get("ok"):
+            _dg.log_exc("appapi.repair_activities", RuntimeError(str(r.get("error"))))
+    except Exception as e:      # noqa: BLE001 - 自愈失败不影响任何正常流程
+        from . import diag as _dg
+
+        _dg.log_exc("appapi.repair_activities", e)
 
 
 def backfill_step(span_days: int = 60) -> dict:
@@ -3796,7 +3904,12 @@ def act_card_html(activity_id: str, title: str | None = None,
             except Exception as e:
                 return {"ok": False, "source": "coros",
                         "error": f"抓高驰明细失败（需要联网）：{type(e).__name__}: {e}"}
-        elif not detail or (sport_family(row.get("type")) == "bike" and detail.get("adapter_version", 0) < 2):
+        elif (not detail
+              or (sport_family(row.get("type")) == "bike"
+                  and detail.get("adapter_version", 0) < 3)
+              # v3 起 lap 用时改用 movingDuration（佳明口径）：有分圈的老明细
+              # 重抓一次，否则「分圈配速和佳明不一样」修了也看不到效果。
+              or (detail.get("laps") and detail.get("adapter_version", 0) < 3)):
             from . import activity as act
             from . import garmin_api as GA
 
@@ -3828,6 +3941,15 @@ def act_card_html(activity_id: str, title: str | None = None,
                                 "error": f"获取佳明活动明细失败：{e}"}
         if not detail:
             return {"ok": False, "error": "没拿到活动明细"}
+
+        # 天气不在明细里（另一个端点，而且只有登录态通道有；官方 API key 档位
+        # 是 404）。所以「用 key 抓的明细」天生没有天气 —— 用户看到的就是
+        # 「这张活动图以前有天气，现在没了」。渲染前补一次，补到就落库。
+        try:
+            from . import weather as WX
+            WX.ensure(aid, detail, save=lambda: store.save_detail(aid, dict(detail)))
+        except Exception:      # noqa: BLE001 - 补不到就少一行环境信息
+            pass
 
         from . import privacy as PV
         from .actcard import H, TRK_CH, TRK_CW, W, build_html
@@ -3970,9 +4092,17 @@ def _clips_read() -> list[dict]:
 
 
 def _clips_write(items: list[dict]) -> None:
+    """原子写：先写临时文件再 rename。
+
+    这份文件现在有**两个进程**会写（页面渲染/上传请求，和一个脱离会话的
+    转码进程），直接 `write_text` 会让读到的人碰上「写了一半的 JSON」——
+    解析失败就是「素材全没了」，比丢一次转码状态严重得多。
+    """
     CLIPS.parent.mkdir(parents=True, exist_ok=True)
-    CLIPS.write_text(json.dumps({"items": items}, ensure_ascii=False, indent=1) + "\n",
-                     encoding="utf-8")
+    body = json.dumps({"items": items}, ensure_ascii=False, indent=1) + "\n"
+    tmp = CLIPS.with_name(CLIPS.name + ".tmp")
+    tmp.write_text(body, encoding="utf-8")
+    os.replace(tmp, CLIPS)
 
 
 def _synth_route(detail: dict) -> dict:
@@ -4030,6 +4160,312 @@ def _synth_route(detail: dict) -> dict:
             # 里程也用缩放后的值：卡片上显示的公里数要跟 Garmin 一致
             "d": [round(x * scale, 1) for x in dist],
             "hr": hrs, "v": vs, "seg": [0] * len(track), "drift": 0.0}
+
+
+def _activity_for_clip(store, clip_item: dict) -> str:
+    """按素材的拍摄时间找活动：落在谁的时间窗里就是谁。
+
+    素材是从相册导的，用户不会（也不该）记得它属于哪次跑步。这里用
+    `t_utc`（毫秒）去比对活动的 `start_ts + duration_s`，前后各留 5 分钟
+    容差（手机与手表时钟常有几十秒差）。找不到完全包含的就取**最近的**
+    那条——差的距离由页面上的「不在本次活动时段内」提示说明。
+    """
+    try:
+        t = float(clip_item.get("t_utc") or 0) / 1000.0
+    except (TypeError, ValueError):
+        t = 0.0
+    if t <= 0:
+        return ""
+    import datetime as _dt
+
+    try:
+        d0 = _dt.date.fromtimestamp(t - 86400).isoformat()
+        d1 = _dt.date.fromtimestamp(t + 86400).isoformat()
+        rows = store.activities(d0, d1)
+    except Exception:      # noqa: BLE001 - 匹配不上就回空，让调用方报错
+        return ""
+    best, best_gap = "", 1e18
+    for a in rows:
+        try:
+            sec = _dt.datetime.strptime(
+                str(a.get("start_ts") or ""), "%Y-%m-%d %H:%M:%S").timestamp()
+        except (TypeError, ValueError):
+            continue
+        dur = float(a.get("duration_s") or 0)
+        if sec - 300 <= t <= sec + dur + 300:
+            return str(a.get("activity_id") or "")
+        gap = min(abs(t - sec), abs(t - (sec + dur)))
+        if gap < best_gap:
+            best, best_gap = str(a.get("activity_id") or ""), gap
+    return best
+
+
+def _epoch_of(raw) -> int:
+    """出发时刻 → epoch 秒。支持 "YYYY-mm-dd HH:MM:SS" 字符串和数字两种形态。"""
+    import datetime as _dt
+    import time as _t
+    if isinstance(raw, (int, float)) and raw > 0:
+        return int(raw)
+    s = str(raw or "").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return int(_t.mktime(_dt.datetime.strptime(s, fmt).timetuple()))
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
+def clips_restore(clip_id: str = "") -> dict:
+    """把「已被面板版顶替」的原片恢复回回放（清掉 `replaced_by`）。
+
+    用户选了面板版进回放，但可能后来想换回原片，或者想两段都不要面板效果。
+    面板版本身不删 —— 它还在素材列表里，可以单独删。
+    """
+    cid = str(clip_id or "").strip()
+    if not cid:
+        return {"ok": False, "error": "缺少素材 id"}
+    items = _clips_read()
+    hit = None
+    for it in items:
+        if str(it.get("id") or "") == cid:
+            it.pop("replaced_by", None)
+            hit = it
+            break
+    if hit is None:
+        return {"ok": False, "error": "没有这段素材"}
+    _clips_write(items)
+    return {"ok": True, "items": items}
+
+
+def panel_commit(path: str, clip_id: str = "") -> dict:
+    """面板出片完成：把成片登记成**素材**，让它能进轨迹回放。
+
+    用户的原话是「让素材叠加完 hud 后拍摄时间不变，我希望能插入之前的轨迹
+    回放中」。叠加 HUD 没有改动画面时间轴，所以成片仍然是那一刻拍的 —— 这里
+    把原素材的 `t_utc` 继承过来（同时写回 mp4 的 mvhd，见 `clip.stamp_creation`），
+    回放按拍摄时间对齐就能把它放回原位。
+
+    原片会被标成 `replaced_by`：回放和默认选中都跳过它，否则同一时刻会并排
+    播两遍（原片 + 面板版）。原片**不删**，列表里还能看到、点「恢复」还能用。
+    """
+    p = Path(str(path or ""))
+    if not p.is_file():
+        return {"ok": False, "error": "成片文件不在（可能被清理了）"}
+    items = _clips_read()
+    src = None
+    for it in items:
+        if str(it.get("id") or "") == str(clip_id):
+            src = it
+            break
+    t = 0
+    if src is not None:
+        try:
+            t = int(float(src.get("t_utc") or 0))
+        except (TypeError, ValueError):
+            t = 0
+    base = str((src or {}).get("name") or p.stem)
+    name = (base + " · 面板版") if src is not None else "面板版"
+    r = clips_add(str(p), name=name, kind="video", t_utc_ms=t,
+                  derived=str(clip_id or ""), hud=True)
+    if not r.get("ok"):
+        return r
+    if src is not None:
+        its = r.get("items") or []
+        for it in its:
+            if str(it.get("id") or "") == str(clip_id):
+                it["replaced_by"] = r.get("id")
+        _clips_write(its)
+    return {"ok": True, "id": r.get("id"), "t_utc": r.get("t_utc"),
+            "t_source": r.get("t_source"), "replaced": str(clip_id or "")}
+
+
+def panel_plan(clip_id: str = "") -> dict:
+    """出片前的对齐信息：这段素材落在**哪次活动**、从第几秒开始。
+
+    App 点「生成面板视频」先弹一个校准框，显示：
+    「视频拍摄 21:14:09 · 轨迹 21:14:06 出发，从第 3 秒开始」
+
+    之所以要让人看一眼：素材的 `t_utc` 来自相册/文件系统，手机和手表的钟
+    常差几十秒，差一点整条 HUD（心率、配速、里程）就一起错位。给一个
+    ±120 秒的滑块比让人重拍一段现实得多。
+    """
+    from . import overlay as OV
+
+    try:
+        store = Store(DB)
+        items = (clips_list() or {}).get("items") or []
+        clip_item = None
+        for it in items:
+            if str(it.get("id") or "") == str(clip_id):
+                clip_item = it
+                break
+        if clip_item is None:
+            return {"ok": False, "error": "找不到这段素材（可能已被删除）"}
+        aid = _activity_for_clip(store, clip_item) or ""
+        row = store.get_activity(activity_id=aid)
+        if not row:
+            return {"ok": False,
+                    "error": "这段素材对不上任何活动（拍摄时间不在活动时段内）"}
+        data = OV.build(str(row["activity_id"]), str(clip_id), web=False)
+        if data is None:
+            return {"ok": False,
+                    "error": "这次活动没有轨迹数据（室内跑 / 未抓明细 / 无 GPS）"}
+        clip = data.get("clip") or {}
+        dur = float(clip.get("dur") or clip_item.get("dur") or 0)
+        t_utc = float(clip_item.get("t_utc") or 0) / 1000.0
+        shot = ""
+        if t_utc > 0:
+            import time as _t
+            shot = _t.strftime("%m-%d %H:%M:%S", _t.localtime(t_utc))
+        # 校准要能「看画面 + 看数字」：把 1Hz 的轨迹序列一起发过去，原生拖动
+        # 滑块时自己插值（不要再一问一答，拖动会卡）。t 秒 / d 米 / hr bpm。
+        series = {
+            "t": [round(float(x), 1) for x in (data.get("t") or [])],
+            "d": [round(float(x), 1) for x in (data.get("d") or [])],
+            "hr": [int(x or 0) for x in (data.get("hr") or [])],
+            # 步频：校准框里也要能看到（用户报「校准数据里没有步频」）
+            "cad": [int(x or 0) for x in (data.get("cad") or [])],
+        }
+        return {
+            "ok": True,
+            "aid": str(data.get("aid") or ""),
+            "title": str(row.get("name") or "跑步"),
+            "dateLabel": str(data.get("dateLabel") or ""),
+            "totalDur": float(data.get("dur") or 0),
+            "clipDur": round(dur, 1),
+            "shotLabel": shot,
+            "segA": float(data.get("segA") or 0),
+            "approx": bool(data.get("approx")),
+            "segWhy": str(data.get("segWhy") or ""),
+            "segGap": float(data.get("segGap") or 0),
+            "series": series,
+            # 下面这些是**原生 HUD 渲染**要用的：面板出片不再让浏览器画 HUD
+            # （1080p 带 alpha 的 PNG 在手机上编码要几百毫秒，一帧一次没法用）。
+            "w": int(data.get("w") or 1080),
+            "h": int(data.get("h") or 1920),
+            # `data["start"]` 是 "2026-11-29 20:54:51" 这种**字符串**（数据库里的
+            # 出发时刻），不是时间戳。HUD 要 epoch 秒来算墙上时间，这里转换一次；
+            # 转不动就给 0，PanelHud 会显示 "--:--:--" 而不是整段出不了片。
+            "start": _epoch_of(data.get("start")),
+            "dist": float(data.get("dist") or 0),
+            "dur": float(data.get("dur") or 0),
+            # 心率区间（Z1–Z5）判定用；0 表示没配最大心率，HUD 不上区间色
+            "hrMax": int(data.get("hrmax") or 0),
+            "segDur": float(data.get("segDur") or 0),
+            "track": data.get("track") or [],
+            "weather": data.get("weather"),
+            "path": str(clip_item.get("path") or ""),
+            "clip": {
+                "id": str(clip_item.get("id") or ""),
+                "w": int(clip.get("w") or clip_item.get("w") or 0),
+                "h": int(clip.get("h") or clip_item.get("h") or 0),
+                "rotate": int(clip.get("rotate") or clip_item.get("rotate") or 0) % 360,
+            },
+        }
+    except Exception as e:      # noqa: BLE001 - 原生侧只认 ok/error
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def panel_html(activity_id: str, clip_id: str = "", fps: int = 30,
+               offset: float = 0.0) -> dict:
+    """App 端出片：把「视频面板」这一页准备成离屏 WebView 能跑的形态。
+
+    和回放出片是同一套管线（原生抽帧 → 离屏 WebView 逐帧渲染 → MediaCodec
+    编码 → 混原声），区别只有一处：这里视频是**整幅背景**，帧要按成片分辨率
+    抽（`longEdge=1080`），不是卡片缩略图。
+
+    为什么不在 WebView 里直接画 `<video>`：`seek` 之后 `drawImage` 拿到的
+    常常还是上一帧，成片就是「HUD 流畅、画面卡顿」（2026-11-30 折腾了三次）。
+    视频帧交给原生解码器抽，浏览器只负责贴图和画 HUD，帧率天然对齐。
+
+    返回给原生的字段：`html`（页面路径）、`dir`（帧目录）、`frames`/`fps`
+    （抽多少帧、多少帧率）、`clip`（源文件、时长、旋转）。
+
+    `offset` 是**时间轴校准**（秒）：手机和手表的钟常差几十秒，素材的拍摄时刻
+    和轨迹对不上时，整条 HUD 会一起错位。正数表示「视频再往后挪」，等于把
+    画面时间映射到更晚的轨迹位置。
+    """
+    from . import overlay as OV
+
+    try:
+        store = Store(DB)
+        items = (clips_list() or {}).get("items") or []
+        clip_item = None
+        for it in items:
+            if str(it.get("id") or "") == str(clip_id):
+                clip_item = it
+                break
+        if clip_item is None:
+            return {"ok": False, "error": "找不到这段素材（可能已被删除）"}
+        path = str(clip_item.get("path") or "")
+        if not path or not Path(path).is_file():
+            return {"ok": False,
+                    "error": "这段素材不在本机了（可能被清理过），重新导入一次"}
+        # 没给活动就**按拍摄时间匹配**：素材时间落在哪次活动的时间窗里就用哪次。
+        # 这是 App 端"选素材直接生成"的关键——用户在素材页不该再挑活动。
+        if not str(activity_id or "").strip():
+            activity_id = _activity_for_clip(store, clip_item) or ""
+        row = store.get_activity(activity_id=str(activity_id or ""))
+        if not row:
+            return {"ok": False,
+                    "error": "这段素材对不上任何活动（拍摄时间不在活动时段内），"
+                             "先从活动页出一次图再试"}
+        aid = str(row["activity_id"])
+        data = OV.build(aid, str(clip_item.get("id") or ""), web=False)
+        if data is None:
+            return {"ok": False,
+                    "error": "这次活动没有轨迹数据（室内跑 / 未抓明细 / 无 GPS）"}
+        clip = data.get("clip") or {}
+        src = str(clip.get("file") or "")
+        dur = float(clip.get("dur") or 0)
+        if dur <= 0.2:
+            return {"ok": False, "error": "这段素材读不出时长，先在素材页重新探测"}
+        try:
+            fps = max(10, min(int(fps or 12), 30))
+        except (TypeError, ValueError):
+            fps = 12
+        # HUD 数据是 1Hz，12fps 已经够（只有进度头逐帧动）。长素材再往上加帧是
+        # 白烧时间：封顶 1800 帧（2.5 分钟 12fps），超了自动降帧。
+        if dur * fps > 1800:
+            fps = max(6, int(1800 / max(1.0, dur)))
+        frames = max(1, int(round(dur * fps)))
+        _sweep_motion_frames()
+        run = "p" + secrets.token_hex(5)
+        root = OUT / "_frames" / run
+        (root / "v").mkdir(parents=True, exist_ok=True)
+        # 原声：整段素材原样搬到成片开头。原生 `MotionEncoder` 通过
+        # `motion_audio(run)` 读这份清单去解码混音（页面不参与）。
+        try:
+            (root / "_timeline.json").write_text(
+                json.dumps([{"file": str(Path(path)), "a": 0.0,
+                             "dur": round(dur, 3)}], ensure_ascii=False),
+                encoding="utf-8")
+        except OSError:
+            pass
+        html = OUT / ("panel-%s.html" % run)
+        try:
+            off = max(-600.0, min(600.0, float(offset or 0.0)))
+        except (TypeError, ValueError):
+            off = 0.0
+        html.write_text(
+            OV.page(aid, str(clip.get("id") or ""), export=True, total=frames,
+                    fps=fps, frames_url=f"_frames/{run}/v/", offset=off),
+            encoding="utf-8")
+        return {
+            "ok": True, "html": str(html), "run": run,
+            "dir": str(root), "frames": frames, "fps": fps,
+            "width": int(data.get("w") or 1080), "height": int(data.get("h") or 1920),
+            "duration": round(dur, 2), "offset": round(off, 1),
+            "name": str(row.get("name") or "跑步") + " · 视频面板",
+            "clip": {
+                "path": path, "file": src or Path(path).name,
+                "dur": round(dur, 3),
+                "rotate": int(clip.get("rotate") or 0) % 360,
+                "w": int(clip.get("w") or 0), "h": int(clip.get("h") or 0),
+            },
+        }
+    except Exception as e:      # noqa: BLE001 - 原生侧只认 ok/error
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
 def motion_html(activity_id: str, fps: int = 24, duration: int = 30,
@@ -4162,6 +4598,9 @@ def _clips_for_motion(rt: dict | None = None,
     out = []
     seen_path = set()
     for it in _clips_read():
+        # 已被面板版顶替的原片不再进回放：同一时刻并排播两遍，看着像放重了
+        if it.get("replaced_by"):
+            continue
         p = Path(str(it.get("path") or ""))
         if not p.is_file():
             continue
@@ -4638,19 +5077,29 @@ def clips_upload(tmp: str, name: str = "", taken_ms: float = 0) -> dict:
     info = _probe_material(dst, name_hint=real_name)
     codec = str(info.get("codec") or "").lower()
     warn = ""
-    if kind == "video" and codec and codec != "avc1":
-        # 服务器没装 ffmpeg 时 `clip.ensure_playable` 只会原样返回：
-        # Safari 能解 HEVC，Chrome 不能（表现是黑卡片）。先说清楚，
-        # 别让人对着一段「加了但看不见」的视频找 bug。
-        warn = (f"这段视频是 {codec} 编码，Chrome 里放不出来；"
-                "iPhone 上用 Safari 打开，或先在相册里导出成 H.264")
+    tc = ""
+    if kind == "video":
+        # 手机拍的多半是 4K HEVC + moov 在末尾：浏览器要下完整个文件才出第一帧，
+        # 部分安卓内核还解不了。转成 1080p H.264 + faststart 之后秒开、全网可播。
+        from . import transcode as TC
+
+        if TC.available() and TC.needs(dst):
+            # `detach=True` 是必须的：`clips_upload` 在网页版是跑在
+            # `api_worker.py` 短命子进程里的，线程活不过这个请求（见
+            # `transcode.submit` 的说明）。
+            if TC.submit(dst, detach=True):
+                tc = "doing"
+                warn = "正在转成 1080p H.264（4K 大视频要 1–3 分钟），转完刷新就能看"
+        elif codec and codec != "avc1":
+            warn = (f"这段视频是 {codec} 编码，Chrome 里放不出来；"
+                    "iPhone 上用 Safari 打开，或先在相册里导出成 H.264")
     item = {}
     for it in out.get("items") or []:
         if str(it.get("id") or "") == str(out.get("id") or ""):
             item = it
             break
     return {"ok": True, "id": out.get("id"), "name": real_name, "kind": kind,
-            "bytes": size, "codec": codec, "warn": warn,
+            "bytes": size, "codec": codec, "warn": warn, "tc": tc,
             "t_utc": out.get("t_utc"), "t_source": out.get("t_source") or "",
             "dur": item.get("dur") or 0, "w": item.get("w") or 0,
             "h": item.get("h") or 0, "items": out.get("items") or []}
@@ -4660,7 +5109,8 @@ def clips_add(path: str, name: str = "", dur: float = 0,
               w: int = 0, h: int = 0, kind: str = "",
               probe_from: str = "", taken_ms: float = 0,
               rotate: int = 0, keep_src: str = "",
-              web: bool = False) -> dict:
+              web: bool = False, t_utc_ms: float = 0,
+              derived: str = "", hud: bool = False) -> dict:
     """登记一段素材。视频的剪辑由原生侧用 MediaExtractor/Muxer 无损完成，
     图片直接拷进来即可；这里只记录结果（文件应落在 `data/media/` 下）。
 
@@ -4678,6 +5128,12 @@ def clips_add(path: str, name: str = "", dur: float = 0,
 
     `keep_src` 是**保留下来**的原始文件（不是临时 cache）：再次剪辑要回到
     未裁的原片，否则只能在已经裁过的成品上二次裁，首段永远找不回来。
+
+    `t_utc_ms` 是**显式指定**的拍摄时间（毫秒），优先级最高。面板成片用它
+    继承原素材的拍摄时刻：叠加 HUD 时画面时间轴没变，所以它仍然是那一刻拍的，
+    回放按 `t_utc` 对齐才能把它放回原位（见 `panel_commit`）。
+
+    `derived` / `hud` 标记「这条是由哪段素材派生出来的面板成片」。
 
     `web=True` 标记「网页上传的副本」，只在这种情况下才写 `web_ts`。
     服务端按它决定谁可以到期删（见 `server/mediaclean.py`，默认 8 小时）；
@@ -4701,8 +5157,12 @@ def clips_add(path: str, name: str = "", dur: float = 0,
     if k == "video":
         dur = float(fallback.get("dur") or meta.get("dur") or 0) or float(dur or 0)
     native = _norm_taken_ms(taken_ms)
-    t_utc = meta.get("t_utc") or fallback.get("t_utc") or native or None
-    if meta.get("t_utc"):
+    # 显式给的时间最可信（面板成片继承原素材的拍摄时刻）
+    forced = _norm_taken_ms(t_utc_ms)
+    t_utc = forced or meta.get("t_utc") or fallback.get("t_utc") or native or None
+    if forced:
+        t_src = "继承原素材"
+    elif meta.get("t_utc"):
         t_src = meta.get("t_source") or "剪辑前源文件"
     elif fallback.get("t_utc"):
         t_src = fallback.get("t_source") or "成品文件"
@@ -4742,6 +5202,9 @@ def clips_add(path: str, name: str = "", dur: float = 0,
         # 不写这两个字段的老记录、以及 App 相册导入的素材都不受影响。
         "web": bool(web),
         "web_ts": int(time.time()) if web else 0,
+        # 面板成片：记下它是从哪段素材派生的，以及「原片已被它顶替」
+        "derived": str(derived or ""),
+        "hud": bool(hud),
     })
     _clips_write(items)
     return {"ok": True, "id": cid, "t_utc": t_utc, "t_source": t_src,

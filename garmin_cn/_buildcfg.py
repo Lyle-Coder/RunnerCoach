@@ -14,7 +14,7 @@
 朋友第一步就是面对一个空白输入框，比连不上更劝退。
 """
 
-PLATFORM_BASE = 'https://39.106.174.153:8443'
+PLATFORM_BASE = 'https://runnercoach.cn'
 PLATFORM_SHARE_CODE = ''
 
 # 平台额度（充值/赠送）是否对外开放。资质办好之前是 False：
