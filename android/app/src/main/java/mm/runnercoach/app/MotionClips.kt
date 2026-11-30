@@ -36,9 +36,15 @@ object MotionClips {
      * @param expectW/expectH clips.json 里登记的**显示**宽高，用来识别
      *   「容器旋转被丢掉」的老素材（`ClipMeta.Info.lost`）。
      */
+    /**
+     * @param onProgress 抽帧进度 (已抽, 总数)。**必须**有：逐帧 seek 抽 1000 帧
+     *   要一两分钟，没有回调的话界面一直停在「准备素材画面」，用户看到的就是
+     *   「进度条不动、像卡死了」（2026-11-30 用户报的）。
+     */
     fun extract(src: String, outDir: File, targetFps: Int, maxFrames: Int,
                 longEdge: Int, rotate: Int = 0, expectW: Int = 0, expectH: Int = 0,
-                prefix: String = "", cancelled: () -> Boolean = { false }): Info {
+                prefix: String = "", cancelled: () -> Boolean = { false },
+                onProgress: ((Int, Int) -> Unit)? = null): Info {
         if (src.isBlank()) return Info(0, 0.0, 0, 0)
         if (!File(src).isFile) return Info(0, 0.0, 0, 0)
         return try {
@@ -65,6 +71,10 @@ object MotionClips {
                         done++
                     } finally {
                         bmp.recycle()
+                    }
+                    // 每 8 帧报一次：够平滑，又不会把 UI 线程刷爆
+                    if (onProgress != null && (i % 8 == 0 || i == n - 1)) {
+                        onProgress(i + 1, n)
                     }
                 }
                 if (done == 0) Info(0, 0.0, 0, 0)

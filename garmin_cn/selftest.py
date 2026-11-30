@@ -6816,9 +6816,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.29 → 201：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.30 → 202：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 201' in (
+    assert 'versionCode = 202' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10109,6 +10109,20 @@ def run() -> int:
         "进度条还是 2dp：出片跑几分钟，用户看不见它在动"
     assert '"恢复回放" -> restoreClip(o)' in _main25b, \
         "素材菜单没有「恢复回放」"
+    # 进度必须真的动：抽帧要报进度；面板模式没有 WebView，不能取 min(render, encode)
+    _clips25b = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MotionClips.kt") \
+        .read_text(encoding="utf-8")
+    assert "onProgress: ((Int, Int) -> Unit)? = null" in _clips25b and \
+        "onProgress(i + 1, n)" in _clips25b, \
+        "抽帧没有进度回调：界面会一直停在「准备素材画面」，用户以为卡死"
+    assert "val hudMode = hud != null" in _main25b and \
+        "if (hudMode) encodeDone.get()" in _main25b, \
+        "面板出片没有 WebView，renderDone 恒 0 —— 取 min() 会让进度条永远停在 0%"
+    assert "PANEL_PREPARE_PCT" in _main25b, "抽帧那段没占进度份额，进度会从 0 跳到编码"
+    _svc = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MotionService.kt") \
+        .read_text(encoding="utf-8")
+    assert "正在生成回放" not in _svc, \
+        "通知文案写死了「正在生成回放」：面板出片时用户会以为点错了功能"
 
     assert "private fun panelCalibrate(" in _main25b and "showCalibDialog(" in _main25b, \
         "素材页「生成面板视频」没先弹时间轴校准"

@@ -10,7 +10,7 @@ import android.os.Build
 import android.os.IBinder
 
 /**
- * 回放生成期间的前台服务。
+ * 出片（回放 / 面板视频）期间的前台服务。
  *
  * 生成 = 一个离屏 WebView 逐帧渲染 + MediaCodec 编码，全部跑在本进程的线程里。
  * 用户切到别的 App 或锁屏后，进程掉进 cached 状态会被系统冻结，渲染线程跟着
@@ -28,9 +28,14 @@ class MotionService : Service() {
         private const val ID = 0x4D4F              // 'MO'
         @Volatile private var alive = false
 
+        /** 通知里的任务名（「生成面板视频」/「生成回放」）。以前写死「生成回放」，
+         *  面板出片时用户看到的是「生成回放」，会以为点错了功能。 */
+        @Volatile private var label = "正在生成"
+
         fun start(ctx: Context, title: String) {
             if (alive) return
-            val i = Intent(ctx, MotionService::class.java).putExtra("title", title)
+            label = title.ifBlank { "正在生成" }
+            val i = Intent(ctx, MotionService::class.java).putExtra("title", label)
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     ctx.startForegroundService(i)
@@ -45,11 +50,12 @@ class MotionService : Service() {
             }
         }
 
-        fun update(ctx: Context, pct: Int) {
+        fun update(ctx: Context, pct: Int, text: String = label) {
             if (!alive) return
             try {
+                val t = text.ifBlank { label }
                 ctx.getSystemService(NotificationManager::class.java)
-                    .notify(ID, build(ctx, "正在生成回放 ${pct.coerceIn(0, 100)}%", pct))
+                    .notify(ID, build(ctx, "$t ${pct.coerceIn(0, 100)}%", pct))
             } catch (t: Throwable) {
                 // 通知失败不该影响生成
             }
@@ -91,14 +97,15 @@ class MotionService : Service() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(CH, "回放生成", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CH, "视频生成", NotificationManager.IMPORTANCE_LOW)
             )
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // 必须在 5 秒内 startForeground，否则系统会直接杀进程
-        startForeground(ID, build(this, "正在生成回放…", 0))
+        val t = intent?.getStringExtra("title")?.takeIf { it.isNotBlank() } ?: label
+        startForeground(ID, build(this, "$t…", 0))
         return START_NOT_STICKY
     }
 

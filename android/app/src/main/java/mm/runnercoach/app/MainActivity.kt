@@ -4859,7 +4859,14 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             val outH = r.optInt("height", 1920).coerceAtLeast(2)
             val info = MotionClips.extract(src, dir, vFps, vFrames, maxOf(outW, outH),
                 cl.optInt("rotate", 0), cl.optInt("w", 0), cl.optInt("h", 0),
-                prefix = "f_")
+                prefix = "f_") { d, n ->
+                // 逐帧 seek 抽 1000 帧要一两分钟，这段必须报进度，否则界面
+                // 一直停在「准备素材画面」、进度条不动，用户以为卡死了。
+                ui {
+                    subtitle.text = "抽帧 $d/$n"
+                    busy(true, d * PANEL_PREPARE_PCT / max(1, n))
+                }
+            }
             Log.i(TAG, "panel clip frames ${info.n}/$vFrames @ ${info.w}x${info.h} " +
                 "${vFps}fps, ${(System.currentTimeMillis() - t0) / 1000}s, run=$run")
             if (info.n < 2) {
@@ -4936,9 +4943,17 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         // 进度条瞬间假跳到 70%，之后渲染侧所有上报都被单调保护吞掉，
         // 只剩每 24~29 帧才涨 1% 的编码刻度。这里改成两条线程各报帧数，
         // 统一按 min(r, e) 换算，绝不虚高。
+        // 面板出片没有 WebView（HUD 是原生画的），`renderDone` 永远是 0 ——
+        // 取 min(render, encode) 会让进度条**一直停在 0%**，编码其实在跑。
+        // 所以面板模式只看编码帧数，并且从抽帧让出的那段之后起算。
+        val hudMode = hud != null
         fun report(force: Int? = null) {
-            val v = force ?: (minOf(renderDone.get(), encodeDone.get()) * 100L /
-                max(1, frames)).toInt().coerceIn(0, 100)
+            val done = if (hudMode) encodeDone.get()
+                       else minOf(renderDone.get(), encodeDone.get())
+            val raw = (done * 100L / max(1, frames)).toInt().coerceIn(0, 100)
+            val v = force ?: if (hudMode) {
+                PANEL_PREPARE_PCT + raw * (100 - PANEL_PREPARE_PCT) / 100
+            } else raw
             val show = synchronized(pctLock) {
                 if (v <= lastPct) -1 else {
                     lastPct = v
@@ -4955,7 +4970,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 writeJob(run, title, show, "生成$kind")
                 // 前台服务的通知也跟着走：用户切到别的 App 时，只有通知栏
                 // 还能看到进度 —— 这同时也是进程不被冻结的凭据。
-                MotionService.update(this@MainActivity, show)
+                MotionService.update(this@MainActivity, show, "生成$kind")
             }
         }
         fun detach() {
@@ -4971,7 +4986,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         }
         // 前台服务保活：不挂这个，切到后台/锁屏后进程会被冻结，
         // 逐帧渲染跟着停，用户看到的就是「必须停在进度条这一页」。
-        MotionService.start(this@MainActivity, title)
+        MotionService.start(this@MainActivity, "生成$kind")
         report()
         if (view != null) view.loadUrl(url)
 
@@ -6352,6 +6367,15 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
          * 首帧前单独放宽，因为 WebView 要加载底图、照片和视频。
          */
         const val MOTION_STALL_MS = 5 * 60 * 1000L
+
+        /**
+         * 面板出片里「抽帧」占的进度份额。
+         *
+         * 抽帧是逐帧 seek，1000 帧要一两分钟，比编码还慢；编码只占后面一截。
+         * 不给它一段进度，用户看到的就是「准备素材画面」+ 进度条 0% 干等，
+         * 然后突然跳到编码（2026-11-30 报的）。
+         */
+        const val PANEL_PREPARE_PCT = 25
         const val MOTION_FIRST_FRAME_MS = 3 * 60 * 1000L
 
         /** 与 garmin_cn/privacy.py 的 MODES 一一对应，顺序不能改。 */
