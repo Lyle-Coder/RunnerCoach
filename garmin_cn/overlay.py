@@ -678,7 +678,8 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.clip();
     ctx.translate(bx, by);
     // ① 整场轨迹
-    ctx.strokeStyle = 'rgba(255,255,255,.34)'; ctx.lineWidth = 2.2;
+    // 未跑部分：34% 白在夜景里几乎看不见（用户说「像一条黑线」），提到 44%
+    ctx.strokeStyle = 'rgba(255,255,255,.44)'; ctx.lineWidth = 2.4;
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     polyPath(D.track); ctx.stroke();
 
@@ -694,17 +695,18 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     // ② 已播放
     if (donePts.length > 1) {
       ctx.save();
-      ctx.shadowColor = 'rgba(52,211,153,.6)'; ctx.shadowBlur = 8;
-      ctx.strokeStyle = ACCENT; ctx.lineWidth = 3.2;
+      ctx.shadowColor = 'rgba(52,211,153,.75)'; ctx.shadowBlur = 12;
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 4.2;
       polyPath(donePts); ctx.stroke();
       ctx.restore();
     }
     // ③ 本段起止小点
+    // 起止点原来是**深色填充 + 绿描边**：在夜景的暗背景上就是两个黑点，
+    // 看着像「路过的位置被标黑了」。改成绿色实心，只做区间提示。
     if (segPts.length) {
-      ctx.fillStyle = 'rgba(6,12,20,.85)';
-      ctx.strokeStyle = 'rgba(52,211,153,.85)'; ctx.lineWidth = 1.6;
+      ctx.fillStyle = 'rgba(52,211,153,.92)';
       [segPts[0], segPts[segPts.length - 1]].forEach(function (q) {
-        ctx.beginPath(); ctx.arc(q[0], q[1], 2.8, 0, 6.2832); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(q[0], q[1], 2.6, 0, 6.2832); ctx.fill();
       });
     }
     // ④ 播放头
@@ -725,11 +727,6 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     roundRect(PAD, ry, rw, 4, 2); ctx.fill();
     ctx.fillStyle = ACCENT;
     roundRect(PAD, ry, Math.max(3, rw * ph), 4, 2); ctx.fill();
-    var p0 = Math.max(0, Math.min(1, a0 / D.dur));
-    var p1 = Math.max(0, Math.min(1, (a0 + Math.max(CDUR, 1)) / D.dur));
-    ctx.fillStyle = 'rgba(30,140,99,.9)';
-    roundRect(PAD + rw * p0, ry + 7, Math.max(2, rw * (p1 - p0)), 2, 1); ctx.fill();
-
     ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     ctx.font = '600 ' + LY.pctS + 'px ' + FONT; ctx.fillStyle = 'rgba(142,231,196,.95)';
     ctx.fillText(Math.round(ph * 100) + '%', W - PAD, ry + 2);

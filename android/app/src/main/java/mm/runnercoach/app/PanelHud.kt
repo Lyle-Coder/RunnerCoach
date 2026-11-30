@@ -103,7 +103,6 @@ class PanelHud(private val plan: JSONObject) {
     private val cardW get() = ly.map
     private val cardH get() = ly.map
     private val accent = 0xFF34D399.toInt()
-    private val segDark = 0xFF1E8C63.toInt()
 
     private val bold = Typeface.create("sans-serif", Typeface.BOLD)
     private val medium = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -249,9 +248,9 @@ class PanelHud(private val plan: JSONObject) {
         c.clipRect(bx, by, bx + cardW, by + cardH)
         c.translate(bx, by)
 
-        // ① 整场轨迹
+        // ① 整场轨迹：44% 白。34% 在夜景里几乎看不见（用户说「像一条黑线」）
         line.strokeWidth = 2.4f
-        line.color = 0x57FFFFFF
+        line.color = 0x70FFFFFF
         c.drawPath(trackPath(0, track.size), line)
 
         // ② 已播放：起点→播放头
@@ -259,18 +258,20 @@ class PanelHud(private val plan: JSONObject) {
         var n = 0
         while (n < ts.size && ts[n] <= doneT) n++
         if (n > 1) {
-            line.strokeWidth = 3.2f
+            line.strokeWidth = 4.2f
             line.color = accent
             c.drawPath(trackPath(0, n), line)
         }
         // ③ 本段起止
         val a0 = idxAt(segA)
         val a1 = idxAt(segA + clipDur)
+        // 起止点原来是**深色填充**：夜景里就是两个黑点，用户报「路过的位置是黑色」。
+        // 改成绿色实心，只做区间提示。
         p.style = Paint.Style.FILL
-        p.color = 0xD9060C14.toInt()
+        p.color = 0xEB34D399.toInt()
         for (k in intArrayOf(a0, a1)) {
             val pt = track.getOrNull(k) ?: continue
-            c.drawCircle(pt[0], pt[1], 3.2f, p)
+            c.drawCircle(pt[0], pt[1], 2.6f, p)
         }
         // ④ 播放头
         val cur = track.getOrNull((n - 1).coerceAtLeast(0))
@@ -295,12 +296,6 @@ class PanelHud(private val plan: JSONObject) {
         p.color = accent
         rect.set(pad, ry, pad + max(3f, rw * ph), ry + 4f)
         c.drawRoundRect(rect, 2f, 2f, p)
-        val p0 = ((segA / totalDur).coerceIn(0.0, 1.0)).toFloat()
-        val p1 = (((segA + clipDur) / totalDur).coerceIn(0.0, 1.0)).toFloat()
-        p.color = 0xE61E8C63.toInt()
-        rect.set(pad + rw * p0, ry + 7f, pad + rw * p0 + max(2f, rw * (p1 - p0)), ry + 9f)
-        c.drawRoundRect(rect, 1f, 1f, p)
-
         // 百分比：右端、和尺子垂直居中
         text(c, Math.round(ph * 100).toString() + "%", w - pad, ry + 2f + ly.pctS * .36f,
             ly.pctS, medium, 0xF58EE7C4.toInt(), shadow = true, align = Paint.Align.RIGHT)

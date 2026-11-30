@@ -6816,9 +6816,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.30 → 202：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.31 → 203：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 202' in (
+    assert 'versionCode = 203' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10123,6 +10123,12 @@ def run() -> int:
         .read_text(encoding="utf-8")
     assert "正在生成回放" not in _svc, \
         "通知文案写死了「正在生成回放」：面板出片时用户会以为点错了功能"
+    # 轨迹配色：起止点曾经是深色填充，夜景里就是两个黑点（用户报「路过的位置是黑色」）
+    assert "0xD9060C14" not in _hud_kt, \
+        "轨迹起止点又是深色填充：夜景里看着像两个黑点"
+    assert "rgba(6,12,20,.85)" not in _ov25, "网页版轨迹起止点还是深色填充"
+    assert "0xE61E8C63" not in _hud_kt and "rgba(30,140,99" not in _ov25, \
+        "进度尺下面那条深绿细线还在（用户说没用，要去掉）"
 
     assert "private fun panelCalibrate(" in _main25b and "showCalibDialog(" in _main25b, \
         "素材页「生成面板视频」没先弹时间轴校准"
