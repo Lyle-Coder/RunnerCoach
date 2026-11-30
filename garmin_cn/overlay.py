@@ -729,20 +729,22 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
                   vw * cover, vh * cover);
   }
 
-  function paint(tv) {
+  function paint(tv, panelOnly) {
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#0A1424'; ctx.fillRect(0, 0, W, H);
-    if (ready) {
-      drawVideo();
-    } else {
-      // 还没解出第一帧：给个能看的底，别让人对着黑屏调校准
-      ctx.fillStyle = '#0C1726'; ctx.fillRect(0, 0, W, H);
-      ctx.textAlign = 'center'; ctx.font = '500 30px ' + FONT;
-      ctx.fillStyle = '#5C6C7C';
-      ctx.fillText('视频加载中…', W / 2, H / 2 - 10);
-      ctx.font = '400 20px ' + FONT; ctx.fillStyle = '#3E4C5C';
-      ctx.fillText(diag(), W / 2, H / 2 + 34);
-      ctx.textAlign = 'left';
+    if (!panelOnly) {
+      ctx.fillStyle = '#0A1424'; ctx.fillRect(0, 0, W, H);
+      if (ready) {
+        drawVideo();
+      } else {
+        // 还没解出第一帧：给个能看的底，别让人对着黑屏调校准
+        ctx.fillStyle = '#0C1726'; ctx.fillRect(0, 0, W, H);
+        ctx.textAlign = 'center'; ctx.font = '500 30px ' + FONT;
+        ctx.fillStyle = '#5C6C7C';
+        ctx.fillText('视频加载中…', W / 2, H / 2 - 10);
+        ctx.font = '400 20px ' + FONT; ctx.fillStyle = '#3E4C5C';
+        ctx.fillText(diag(), W / 2, H / 2 + 34);
+        ctx.textAlign = 'left';
+      }
     }
     shade();
     var tAct = tActOf(tv);
@@ -803,228 +805,112 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     });
   }
   function say(t, bad) { msg.textContent = t; msg.className = bad ? 'err' : ''; }
-  // seek 之后不能立刻画：`seeked` 只表示「定位完成」，新一帧还没被呈现到
-  // 视频元素上，这时 `drawImage(v)` 画出来的仍是**上一帧**——每帧都慢半拍，
-  // 导出的成片就是幻灯片（2026-11-30 用户报「视频完全是卡顿的」）。
-  // 再等一次 rVFC（帧被呈现的回调）才动笔；没有 rVFC 就等两个 rAF。
-  async function seekFrame(t) {
-    await seekTo(t);
-    await new Promise(function (res) {
-      var done = false;
-      var fin = function () { if (!done) { done = true; res(); } };
-      if (v.requestVideoFrameCallback) {
-        v.requestVideoFrameCallback(fin);
-        // 上限给 120ms：真有帧回调时它 16–33ms 就来了；给 400ms 的话，
-        // 万一这个内核不给回调，750 帧会白等 5 分钟。
-        setTimeout(fin, 120);
-        return;
-      }
-      requestAnimationFrame(function () { requestAnimationFrame(fin); });
-      setTimeout(fin, 200);
+  // 量源视频的真实帧率（面板帧按它生成，叠加时 PTS 才对得齐）。
+  // 静音播 0.7 秒数帧，再归到常见帧率；拿不到就返回 null（调用方用 25）。
+  function measureFps() {
+    return new Promise(function (res) {
+      if (!v.requestVideoFrameCallback || !CLIP || !CLIP.src) { res(null); return; }
+      var n = 0, t0 = null, stop = false;
+      v.muted = true;
+      seekTo(0).then(function () {
+        function cb(now, meta) {
+          if (stop) return;
+          if (t0 === null) t0 = meta.mediaTime;
+          n++;
+          var dt = meta.mediaTime - t0;
+          if (dt >= 0.7) {
+            stop = true;
+            try { v.pause(); } catch (e) {}
+            var f = n / dt;
+            var C = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60], best = C[0];
+            for (var q = 1; q < C.length; q++) {
+              if (Math.abs(C[q] - f) < Math.abs(best - f)) best = C[q];
+            }
+            res(Math.abs(best - f) <= 2.2 ? best : Math.max(10, Math.round(f)));
+            return;
+          }
+          v.requestVideoFrameCallback(cb);
+        }
+        v.play().then(function () { v.requestVideoFrameCallback(cb); })
+                .catch(function () { res(null); });
+      });
+    });
+  }
+  // ---- 导出：面板帧 → 服务端合成 ---------------------------------------
+  // 不在浏览器里合成了。原因见 `garmin_cn/vcompose.py`：取「第 t 秒的视频帧」
+  // 只能 seek+drawImage，而 seeked 之后新帧不一定已经贴进 canvas —— HUD 流畅、
+  // 画面卡顿。现在页面只画**透明底的 HUD**，视频轨由服务器原封不动地叠上去。
+  function frameBlob() {
+    return new Promise(function (res, rej) {
+      cv.toBlob(function (b) {
+        if (b) res(b); else rej(new Error('画布导出失败'));
+      }, 'image/webp', 0.82);
     });
   }
   btnExp.addEventListener('click', async function () {
     if (btnExp.disabled) return;
-    if (!CLIP || !CLIP.src) { say('这次活动还没有视频素材，先去「素材」加一段', true); return; }
-    if (typeof VideoEncoder === 'undefined') {
-      say('这个浏览器不支持视频编码，换最新版 Chrome', true); return;
+    if (!CLIP || !CLIP.id) {
+      say('这次活动还没有视频素材，先去「素材」加一段', true); return;
     }
-    if (CDUR > 300 && !confirm('这段视频 ' + mmss(CDUR) + '，导出要按原速播一遍'
-        + '（约 ' + Math.round(CDUR / 60) + ' 分钟），继续？')) return;
-    var mod;
-    try { mod = await import('/app/static/mp4-muxer.mjs'); }
-    catch (e) { say('编码组件没加载成功，检查网络后重试', true); return; }
     setPlaying(false);
     btnExp.disabled = true;
-    // ---- 帧率：跟源视频走 ----------------------------------------------
-    // 以前固定 30fps + 「按 1/30 秒 seek 一次」，两处都错：
-    //   * 源是 24.9fps（手机常见值）时，30 次采样里有几次落在同一帧上 → 卡顿；
-    //   * `currentTime = t` 只能落到最近的解码位置，重复帧更多。
-    // 用户看到的就是「网页上很顺，导出来一顿一顿、像帧率不够」。
-    // 现在先量一次真实帧率，再按 `requestVideoFrameCallback` 逐帧抓，
-    // 时间戳直接用解码器给的 `mediaTime`。
-    var bps = 6000000;
-    var fps = 30;
-    var useRVFC = typeof v.requestVideoFrameCallback === 'function';
-    if (useRVFC) {
-      try {
-        v.muted = true;
-        await seekTo(0);
-        // 量帧率本身也可能卡住（省电模式/后台标签里不给帧回调），
-        // 所以给 3.5 秒上限：量不出来就当 rVFC 不可用，直接走逐帧模式。
-        fps = await Promise.race([
-          new Promise(function (res) {
-            var n = 0, t0 = null, stop = false;
-            function cb(now, meta) {
-              if (stop) return;
-              if (t0 === null) t0 = meta.mediaTime;
-              n++;
-              var dt = meta.mediaTime - t0;
-              if (dt >= 0.7) {
-                stop = true;
-                try { v.pause(); } catch (e) {}
-                var f = n / dt;
-                // 归到常见帧率：测量差 ±1 帧很正常，不归就会被写成 24.6 这种值
-                var C = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60], best = C[0];
-                for (var q = 1; q < C.length; q++) {
-                  if (Math.abs(C[q] - f) < Math.abs(best - f)) best = C[q];
-                }
-                res(Math.abs(best - f) <= 2.2 ? best : Math.max(10, Math.round(f)));
-                return;
-              }
-              v.requestVideoFrameCallback(cb);
-            }
-            v.play().then(function () { v.requestVideoFrameCallback(cb); })
-                    .catch(function () { res(null); });
-          }),
-          new Promise(function (res) { setTimeout(function () { res(null); }, 3500); })
-        ]);
-      } catch (e) { fps = null; }
-      if (fps == null) { fps = 30; useRVFC = false; }
-      try { v.pause(); await seekTo(0); } catch (e) {}
-    }
-    var codec = null;
-    var cands = ['avc1.640028', 'avc1.4D0028', 'avc1.42E01E'];
-    for (var i = 0; i < cands.length && !codec; i++) {
-      try {
-        var r = await VideoEncoder.isConfigSupported(
-          { codec: cands[i], width: W, height: H, bitrate: bps, framerate: fps });
-        if (r && r.supported) codec = cands[i];
-      } catch (e) {}
-    }
-    if (!codec) { say('这个设备没有可用的 H.264 编码器', true); btnExp.disabled = false; return; }
-    // ---- 原声 ---------------------------------------------------------
-    // 只导画面是不完整的：跑步视频里的呼吸/环境音本身就是内容。
-    // 路径：fetch 原文件 → decodeAudioData 解成 PCM → AudioEncoder(AAC) →
-    // 和画面一起交给 mp4-muxer。解不出音轨（不少手机竖拍没音轨）就静默跳过，
-    // 不能因为没声音让整个导出失败。
-    var aInfo = null, audioCodec = null;
     try {
-      var ab = await (await fetch(CLIP.src, { credentials: 'same-origin' })).arrayBuffer();
-      var AC = window.AudioContext || window.webkitAudioContext;
-      var ac = new AC();
-      var abuf = await new Promise(function (res, rej) {
-        ac.decodeAudioData(ab, res, rej);
-      });
-      try { ac.close(); } catch (e) {}
-      if (abuf && abuf.numberOfChannels > 0 && abuf.length > 0) {
-        aInfo = { buf: abuf, sr: abuf.sampleRate,
-                  ch: Math.min(2, abuf.numberOfChannels) };
-      }
-    } catch (e) { aInfo = null; }
-    if (aInfo && typeof AudioEncoder !== 'undefined') {
+      // 帧率跟源视频走：面板帧的 PTS 和视频对齐，叠加后不会一快一慢
+      var fps = 25;
       try {
-        var ar = await AudioEncoder.isConfigSupported({
-          codec: 'mp4a.40.2', sampleRate: aInfo.sr,
-          numberOfChannels: aInfo.ch, bitrate: 128000 });
-        if (ar && ar.supported) audioCodec = 'mp4a.40.2';
+        var got = await Promise.race([
+          measureFps(),
+          new Promise(function (r) { setTimeout(function () { r(null); }, 4000); })
+        ]);
+        if (got) fps = got;
       } catch (e) {}
-    }
-    var target = new mod.ArrayBufferTarget();
-    var muxOpts = {
-      target: target, fastStart: 'in-memory',
-      video: { codec: 'avc', width: W, height: H, frameRate: fps }
-    };
-    if (audioCodec) {
-      muxOpts.audio = { codec: 'aac', sampleRate: aInfo.sr,
-                        numberOfChannels: aInfo.ch };
-    }
-    var muxer = new mod.Muxer(muxOpts);
-    var bad = null;
-    var enc = new VideoEncoder({
-      output: function (c, meta) { try { muxer.addVideoChunk(c, meta); } catch (e) { bad = bad || e; } },
-      error: function (e) { bad = bad || e; }
-    });
-    enc.configure({ codec: codec, width: W, height: H, bitrate: bps, framerate: fps });
-
-    // 音频按「每片 1024 帧」往前推，跟着画面进度喂——交错着交给 muxer，
-    // 时间戳各自独立，最后再 flush。全量先编完也行，但交错更省内存、也
-    // 不会让某一轨在一段时间里完全没有样本。
-    var aenc = null, aPos = 0, aCh0 = null, aCh1 = null, aEnd = 0;
-    if (audioCodec) {
-      aenc = new AudioEncoder({
-        output: function (c, meta) { try { muxer.addAudioChunk(c, meta); } catch (e) { bad = bad || e; } },
-        error: function (e) { bad = bad || e; }
+      var n = Math.max(1, Math.round(CDUR * fps));
+      var parts = [];
+      var head = new Uint8Array(4);
+      new DataView(head.buffer).setUint32(0, n, true);
+      parts.push(head);
+      for (var k = 0; k < n; k++) {
+        paint((k + 0.5) / fps, true);            // true = 只画 HUD，透明底
+        var b = await frameBlob();
+        var ab = await b.arrayBuffer();
+        var ln = new Uint8Array(4);
+        new DataView(ln.buffer).setUint32(0, ab.byteLength, true);
+        parts.push(ln, new Uint8Array(ab));
+        if ((k & 3) === 0) say('画面板 ' + Math.round((k + 1) * 100 / n) + '%');
+      }
+      var body = new Blob(parts, { type: 'application/octet-stream' });
+      parts = null;
+      say('上传面板（' + (body.size / 1048576).toFixed(1) + ' MB）…');
+      var qs = '?clip=' + encodeURIComponent(CLIP.id) + '&fps=' + fps
+             + '&w=' + W + '&h=' + H;
+      var r = await fetch('/app/overlay/compose' + qs, {
+        method: 'POST', body: body, credentials: 'same-origin'
       });
-      aenc.configure({ codec: audioCodec, sampleRate: aInfo.sr,
-                       numberOfChannels: aInfo.ch, bitrate: 128000 });
-      aCh0 = aInfo.buf.getChannelData(0);
-      aCh1 = aInfo.ch > 1 ? aInfo.buf.getChannelData(1) : null;
-      aEnd = Math.min(aInfo.buf.length, Math.ceil(CDUR * aInfo.sr));
-    }
-    async function feedAudio(untilSec) {
-      if (!aenc) return;
-      var until = Math.min(aEnd, Math.ceil(untilSec * aInfo.sr));
-      while (aPos < until && !bad) {
-        var nF = Math.min(1024, until - aPos);
-        var pcm = new Float32Array(nF * aInfo.ch);
-        pcm.set(aCh0.subarray(aPos, aPos + nF), 0);
-        if (aCh1) pcm.set(aCh1.subarray(aPos, aPos + nF), nF);
-        var ad = new AudioData({
-          format: 'f32-planar', sampleRate: aInfo.sr, numberOfFrames: nF,
-          numberOfChannels: aInfo.ch,
-          timestamp: Math.round(aPos * 1e6 / aInfo.sr), data: pcm });
-        aenc.encode(ad);
-        ad.close();
-        aPos += nF;
-        if (aenc.encodeQueueSize > 24) {
-          await new Promise(function (r) { setTimeout(r, 5); });
-        }
+      if (!r.ok) {
+        var txt = '';
+        try { txt = await r.text(); } catch (e) {}
+        var why = 'HTTP ' + r.status;
+        try { why = (JSON.parse(txt) || {}).error || why; } catch (e) {}
+        say('服务端合成失败：' + why, true);
+        return;
       }
+      say('服务器合成中…（30 秒的片子约 20–40 秒）');
+      var out = await r.blob();
+      var nm = String(D.title || 'runnercoach')
+        .replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 40);
+      var url = URL.createObjectURL(out);
+      var a = document.createElement('a');
+      a.href = url; a.download = nm + '-面板.mp4';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+      say('已生成 ' + (out.size / 1048576).toFixed(1) + ' MB · '
+          + Math.round(fps) + 'fps');
+      paint(lastT);
+    } catch (e) {
+      say('导出失败：' + ((e && e.message) || e), true);
+    } finally {
+      btnExp.disabled = false;
     }
-
-    // ---- 逐帧 seek，**统一时间栅格** ----------------------------------
-    // 不要「边播边抓」：手机编码器跟不上时，rVFC 抓到的帧间隔会变成 80ms 甚至
-    // 160ms，而 mp4 的 stts 用的是我们给的 duration —— 播放器按 25fps 去播这些
-    // 稀疏帧，看起来就是「完全卡顿、丢帧」（2026-11-30 用户第二次报）。
-    // 现在第 k 帧就固定在 k/fps，时长 1/fps，帧数 = CDUR*fps，一个不多一个不少。
-    // seek 到「每帧区间的中点」而不是边界，避免落到前一帧的边界上造成重复。
-    var totalF = Math.max(1, Math.round(CDUR * fps));
-    var durUs = Math.round(1e6 / fps);
-    var lastTs = -1, frames = 0;
-    for (var k = 0; k < totalF && !bad; k++) {
-      await seekFrame((k + 0.5) / fps);
-      paint((k + 0.5) / fps);
-      var ts2 = Math.round(k * 1e6 / fps);
-      if (ts2 <= lastTs) ts2 = lastTs + 1;          // 时间戳必须严格递增
-      var f2 = new VideoFrame(cv, { timestamp: ts2, duration: durUs });
-      frames++;
-      enc.encode(f2, { keyFrame: frames % Math.max(1, Math.round(fps * 2)) === 1 });
-      f2.close();
-      lastTs = ts2;
-      await feedAudio((k + 1) / fps);
-      var t0 = 0;
-      while (enc.encodeQueueSize > 6 && !bad) {
-        if (!t0) t0 = Date.now();
-        if (Date.now() - t0 > 8000) { bad = new Error('编码器卡住了'); break; }
-        await new Promise(function (r) { setTimeout(r, 10); });
-      }
-      if ((k & 7) === 0) say('编码中 ' + Math.round((k + 1) * 100 / totalF) + '%');
-    }
-    await feedAudio(CDUR);
-    try { await enc.flush(); } catch (e) { bad = bad || e; }
-    try { enc.close(); } catch (e) {}
-    if (aenc) {
-      try { await aenc.flush(); } catch (e) { bad = bad || e; }
-      try { aenc.close(); } catch (e) {}
-    }
-    btnExp.disabled = false;
-    if (bad) { say('编码失败：' + ((bad && bad.message) || bad), true); return; }
-    muxer.finalize();
-    var blob = new Blob([target.buffer], { type: 'video/mp4' });
-    var nm = String(D.title || 'runnercoach').replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 40);
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url; a.download = nm + '-面板.mp4';
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
-    say('已生成 ' + (blob.size / 1048576).toFixed(1) + ' MB · '
-        + Math.round(fps) + 'fps'
-        + (aenc ? '（含原声）' : '（这段素材没有音轨）'));
-    // 导完把播放器和画布退回开头，别停在片尾那一帧
-    try { v.currentTime = 0; } catch (e) {}
-    lastT = 0;
-    paint(0);
   });
 
   // ---- 启动 -----------------------------------------------------------

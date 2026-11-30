@@ -10008,8 +10008,21 @@ def run() -> int:
         "面板又把 start_ts 当 UTC 解析了：它是本地时间，会差 8 小时跑到活动外"
     assert "Math.max(W / vw, H / vh)" in _ov25, \
         "视频没按 cover 裁切铺满（横屏视频塞竖屏会变形或留黑边）"
-    assert "mp4-muxer.mjs" in _ov25 and "VideoEncoder" in _ov25, \
-        "面板导出没走浏览器 WebCodecs：服务器不该编码视频"
+    # 2026-11-30 改架构：**浏览器不再抽视频帧、也不编码视频**。
+    # `seeked` 之后 drawImage 可能还是上一帧，成片就"HUD 流畅、画面卡顿"；
+    # 现在页面只画透明 HUD 帧，视频轨由服务器 ffmpeg 叠上去（`vcompose.py`），
+    # 成片帧率 = 原片帧率。这条守卫防的是"又改回浏览器里合成"。
+    assert "VideoEncoder" not in _ov25 and "mp4-muxer" not in _ov25, \
+        "面板又在浏览器里编码视频了：取帧不可靠，必然做成「HUD 流畅、画面卡顿」"
+    assert "paint((k + 0.5) / fps, true)" in _ov25 or "paint(t, true)" in _ov25, \
+        "导出没走「只画 HUD（透明底）」这条路"
+    assert "/app/overlay/compose" in _ov25, "页面没把面板帧交给服务端合成"
+    _vc = (ROOT / "garmin_cn/vcompose.py").read_text(encoding="utf-8")
+    assert "def unpack(" in _vc and '"-shortest"' not in _vc, \
+        "服务端合成：帧容器要能拆，且不能加 -shortest（会把输出砍短）"
+    _wa25b = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert "def _overlay_compose(" in _wa25b and '"/app/overlay/compose"' in _wa25b, \
+        "网页版没有 /app/overlay/compose 路由"
     assert 'id="off"' in _ov25 and "OFFSET" in _ov25, \
         "面板缺校准滑块：手机与手表时钟差几十秒，整条 HUD 全错位且看不出来"
     assert "SEGD" in _ov25 and "CARD_H + 10" in _ov25, \

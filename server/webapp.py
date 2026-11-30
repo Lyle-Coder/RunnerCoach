@@ -22,6 +22,7 @@ import html as H
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -3306,6 +3307,111 @@ def _event_file_get(handler, me, rel: str) -> None:
 _CLIP_MAX_BYTES = 160 * 1024 * 1024
 
 
+# 面板帧上传上限：25fps × 4 分钟 × 30KB ≈ 180MB，给 220MB 余量。
+# 这是「透明 HUD 帧」，1080×1920 一帧 15–30KB，比整段视频还轻。
+_PANEL_MAX_BYTES = 220 * 1024 * 1024
+# 2 核机器，同时只合成一个——两个 ffmpeg 抢 CPU 会让两边都超时。
+_COMPOSE_SEM = threading.Semaphore(1)
+
+
+def _clip_file(uid: int, clip_id: str) -> Path | None:
+    """按 id 找素材文件。只认 clips.json 里登记过、且盘上真的有的路径。"""
+    try:
+        raw = json.loads((_home(uid) / "data" / "clips.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    items = raw.get("items") if isinstance(raw, dict) else raw
+    for it in items or []:
+        if str(it.get("id") or "") == clip_id:
+            p = Path(str(it.get("path") or ""))
+            return p if p.is_file() else None
+    return None
+
+
+def _overlay_compose(handler, me, query: str) -> None:
+    """`POST /app/overlay/compose?aid=&clip=&fps=&w=&h=`：透明面板帧 → 成片。
+
+    为什么在服务端合成：浏览器里「取第 t 秒的视频帧」只能 seek + drawImage，
+    而 `seeked` 之后新帧不一定已经贴进 canvas —— 结果是 HUD 流畅、画面卡顿
+    （2026-11-30 用户连报三次，见 `garmin_cn/vcompose.py` 开头）。
+    把视频轨交给 ffmpeg，页面只画 HUD，成片的帧率就一定是原片的帧率。
+
+    请求体是拼好的帧容器（`[u32 n][u32 len][webp]…`），响应直接是 mp4。
+    """
+    from garmin_cn import vcompose as VC      # 延迟 import：纯函数，很轻
+
+    uid = int(me["user_id"])
+    q = urllib.parse.parse_qs(query or "")
+
+    def one(k: str, default: str = "") -> str:
+        v = q.get(k)
+        return str((v[0] if v else "") or default).strip()
+
+    clip_id = one("clip")
+    fps = float(one("fps", "25") or 25)
+    w = int(float(one("w", "1080") or 1080))
+    h = int(float(one("h", "1920") or 1920))
+    if not clip_id:
+        return _json(handler, {"ok": False, "error": "缺少素材 id"}, 400)
+    if not (1 <= fps <= 120) or not (150 <= w <= 4000) or not (150 <= h <= 4000):
+        return _json(handler, {"ok": False, "error": "参数不合理"}, 400)
+    video = _clip_file(uid, clip_id)
+    if not video:
+        return _json(handler, {"ok": False,
+                               "error": "这段素材已经不在了（可能已被清理）"}, 404)
+    if not VC.available():
+        return _json(handler, {"ok": False, "error": "服务器没有 ffmpeg"}, 500)
+    try:
+        n = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        n = 0
+    if not 0 < n <= _PANEL_MAX_BYTES:
+        return _json(handler, {"ok": False,
+                               "error": "面板数据为空或过大"}, 400)
+
+    tmpdir = _home(uid) / "tmp"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    tag = uuid.uuid4().hex
+    blob = tmpdir / ("panel-%s.bin" % tag)
+    frames = tmpdir / ("panel-%s" % tag)
+    out = tmpdir / ("panel-%s.mp4" % tag)
+    try:
+        with blob.open("wb") as fh:
+            left = n
+            while left > 0:
+                chunk = handler.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                left -= len(chunk)
+        if not VC.available():
+            return _json(handler, {"ok": False, "error": "服务器没有 ffmpeg"}, 500)
+        with _COMPOSE_SEM:
+            try:
+                frames_n = VC.unpack(blob, frames)
+            except ValueError as e:
+                return _json(handler, {"ok": False, "error": str(e)}, 400)
+            vw, vh = VC.probe_size(video)
+            landscape = bool(vw and vh and vw > vh)
+            r = VC.compose(video, frames, fps, out, w=w, h=h, landscape=landscape)
+        if not r.get("ok"):
+            return _json(handler, {"ok": False,
+                                   "error": r.get("error") or "合成失败"}, 500)
+        print("· 合成 %s：%d 帧 → %.1f MB" % (video.name, frames_n,
+                                             r["bytes"] / 1048576), flush=True)
+        _send_file(handler, out, "video/mp4", cache="no-store")
+    finally:
+        for p in (blob, out):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        try:
+            shutil.rmtree(frames, ignore_errors=True)
+        except OSError:
+            pass
+
+
 def _upload_post(handler, me, kind: str, query: str) -> None:
     """统一的上传入口：`POST /app/upload/<kind>?参数` 收原始字节。
 
@@ -5077,6 +5183,12 @@ def handle_post(handler) -> None:
         if not me:
             return _json(handler, {"ok": False, "error": "请先登录"}, 401)
         return _upload_post(handler, me, path.rsplit("/", 1)[-1], u.query)
+    if path == "/app/overlay/compose":
+        # 透明面板帧 + 原视频 → 成片。**原始字节**，必须赶在表单解析之前分流。
+        me = _me(handler)
+        if not me:
+            return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+        return _overlay_compose(handler, me, u.query)
     if path == "/app/clips/del":
         me = _me(handler)
         if not me:
