@@ -13,6 +13,7 @@ import android.media.MediaMuxer
 import android.view.Surface
 import java.io.File
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -69,8 +70,12 @@ object MotionEncoder {
         private var pad: Bitmap? = null
 
         fun compose(i: Int, video: Bitmap): Bitmap {
-            // 横屏素材：模糊铺底 + 完整画面居中（和页面 drawVideo 的一条逻辑对应）
-            if (video.width > video.height * 1.05f) {
+            // 画布方向已经跟着素材走（横拍→1920x1080），同向素材直接铺满即可。
+            // 只有素材比例和画布差得多（4:3、2.35:1）才留边 —— 那种情况下 cover
+            // 会裁掉一大块，不如「虚化铺底 + 完整画面居中」。
+            val va = video.width.toFloat() / max(1, video.height)
+            val ca = w.toFloat() / max(1, h)
+            if (abs(va - ca) / ca > 0.12f) {
                 val pw = max(16, w / 12)
                 val ph = max(16, h / 12)
                 var pb = pad

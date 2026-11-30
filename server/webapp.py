@@ -3390,8 +3390,11 @@ def _overlay_compose(handler, me, query: str) -> None:
             except ValueError as e:
                 return _json(handler, {"ok": False, "error": str(e)}, 400)
             vw, vh = VC.probe_size(video)
-            landscape = bool(vw and vh and vw > vh)
-            r = VC.compose(video, color, mask, out, w=w, h=h, landscape=landscape)
+            # 画布方向由页面按素材定（横拍 1920x1080），所以同向素材直接铺满；
+            # 只有素材比例和画布差得多才留边（4:3、2.35:1 这类）。
+            va = (vw / vh) if (vw and vh) else (w / h)
+            letterbox = abs(va - w / h) / (w / h) > 0.12
+            r = VC.compose(video, color, mask, out, w=w, h=h, letterbox=letterbox)
         if not r.get("ok"):
             return _json(handler, {"ok": False,
                                    "error": r.get("error") or "合成失败"}, 500)

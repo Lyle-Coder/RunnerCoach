@@ -78,14 +78,16 @@ def split_tracks(blob: Path, color_out: Path, mask_out: Path) -> tuple[int, int]
     return outs[0], outs[1]
 
 
-def _base_chain(w: int, h: int, landscape: bool) -> str:
-    """视频铺进 w×h 画布的方式，和页面上 `drawVideo()` 保持一致。
+def _base_chain(w: int, h: int, letterbox: bool) -> str:
+    """视频铺进 w×h 画布的方式，和页面 / 原生编码器是同一条判断。
 
-    竖屏：cover 裁满；横屏：模糊放大铺底 + 完整画面 contain 居中。
+    画布方向已经跟着素材走（横拍→1920x1080，竖拍→1080x1920），**同向就 cover
+    铺满**；只有素材比例和画布差得多（4:3、2.35:1 这类）才留边——那点差别下
+    cover 会裁掉一大块，不如「虚化铺底 + 完整画面居中」。
     """
     cover = (f"scale={w}:{h}:force_original_aspect_ratio=increase,"
              f"crop={w}:{h},setsar=1")
-    if not landscape:
+    if not letterbox:
         return f"[0:v]{cover}[base]"
     return (f"[0:v]split=2[bg][fg];"
             f"[bg]{cover},gblur=sigma=26,eq=brightness=-0.10[bg2];"
@@ -94,7 +96,7 @@ def _base_chain(w: int, h: int, landscape: bool) -> str:
 
 
 def build_cmd(ffmpeg: str, video: Path, color: Path, mask: Path, out: Path,
-              w: int = 1080, h: int = 1920, landscape: bool = False) -> list[str]:
+              w: int = 1080, h: int = 1920, letterbox: bool = False) -> list[str]:
     """拼 ffmpeg 命令。
 
     输出帧率跟着**原始视频**走（overlay 以第一路为准），所以成片帧率和原片
@@ -103,7 +105,7 @@ def build_cmd(ffmpeg: str, video: Path, color: Path, mask: Path, out: Path,
     不能加 `-shortest`：带音轨复制时它会把输出砍短（实测 3 秒的片子只剩
     29 帧），而 overlay 本来就会在面板用完后保持最后一帧（`eof_action=repeat`）。
     """
-    fc = (_base_chain(w, h, landscape)
+    fc = (_base_chain(w, h, letterbox)
           + ";[2:v]format=gray[mask];"
           + "[1:v][mask]alphamerge,unpremultiply=inplace=1[panel];"
           + "[base][panel]overlay=0:0:format=auto,format=yuv420p[v]")
@@ -123,13 +125,13 @@ def build_cmd(ffmpeg: str, video: Path, color: Path, mask: Path, out: Path,
 
 
 def compose(video: Path, color: Path, mask: Path, out: Path,
-            w: int = 1080, h: int = 1920, landscape: bool = False,
+            w: int = 1080, h: int = 1920, letterbox: bool = False,
             timeout: int = 240) -> dict:
     """合成。返回 `{ok, bytes, error}`，不抛（调用方是 HTTP 处理器）。"""
     if not available():
         return {"ok": False, "error": "服务器没有 ffmpeg"}
     exe = shutil.which("ffmpeg") or "ffmpeg"
-    cmd = build_cmd(exe, video, color, mask, out, w, h, landscape)
+    cmd = build_cmd(exe, video, color, mask, out, w, h, letterbox)
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:

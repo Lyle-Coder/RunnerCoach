@@ -4743,7 +4743,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             val vFrames = minOf(6000, maxOf(2, Math.round(dur * vFps).toInt()))
             ui { subtitle.text = "准备素材画面…" }
             val t0 = System.currentTimeMillis()
-            val info = MotionClips.extract(src, dir, vFps, vFrames, 1080,
+            // 长边跟成片一致：横版成片是 1920x1080，按 1080 抽会先缩一半再放大回去
+            // （画面糊一层）。竖版本来就是 1080 宽，两者都取 max 即可。
+            val outW = r.optInt("width", 1080).coerceAtLeast(2)
+            val outH = r.optInt("height", 1920).coerceAtLeast(2)
+            val info = MotionClips.extract(src, dir, vFps, vFrames, maxOf(outW, outH),
                 cl.optInt("rotate", 0), cl.optInt("w", 0), cl.optInt("h", 0),
                 prefix = "f_")
             Log.i(TAG, "panel clip frames ${info.n}/$vFrames @ ${info.w}x${info.h} " +
@@ -4756,14 +4760,14 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             val hud = if (hudPlan.optBoolean("ok", false)) {
                 PanelHud(hudPlan).also { it.offset = offset }
             } else null
-            Log.i(TAG, "panel hud: native=${hud != null}, " +
+            Log.i(TAG, "panel out ${outW}x${outH} hud=${hud != null}, " +
                 "track=${(hudPlan.optJSONArray("track") ?: org.json.JSONArray()).length()}, " +
                 "hudFrames=$hudCount/$hudFps fps")
             ui {
                 // 素材可能比记录短几十毫秒：以实际抽到的帧数为准
                 startMotionView(run, minOf(vFrames, info.n), vFps, html,
                     r.optString("name", "视频面板"), "面板视频",
-                    hud = hud, noPage = true)
+                    hud = hud, noPage = true, outW = outW, outH = outH)
             }
         }
     }
@@ -4779,7 +4783,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                                 htmlPath: String, title: String,
                                 kind: String = "回放",
                                 hud: PanelHud? = null,
-                                noPage: Boolean = false) {
+                                noPage: Boolean = false,
+                                outW: Int = 1080, outH: Int = 1920) {
         val name = htmlPath.substringAfterLast('/')
         val url = "http://127.0.0.1:$port/$name?export=1&total=$frames&fps=$fps&run=$run"
         // 面板出片不需要 WebView：HUD 由 PanelHud 在编码器里直接画，
@@ -4795,7 +4800,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 translationY = 8000f
             }
         }
-        if (view != null) pull.addView(view, FrameLayout.LayoutParams(1080, 1920))
+        if (view != null) pull.addView(view, FrameLayout.LayoutParams(outW, outH))
 
         val cancel = AtomicBoolean(false)
         val encoded = AtomicBoolean(false)
@@ -4933,7 +4938,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     encodeDone.set(done)
                     if (done > 0) lastProgressAt.set(System.currentTimeMillis())
                     report()
-                }, { detach() }, hud = hud)
+                }, { detach() }, hud = hud, outW = outW, outH = outH)
             encoded.set(true)
             if (ok) report(100)   // 只有成功才强制到 100%，超时后别显示满格
             detach()
@@ -5003,7 +5008,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                              cancel: AtomicBoolean, startedAt: Long,
                              lastProgressAt: AtomicLong,
                              report: (Int) -> Unit, detach: () -> Unit,
-                             hud: PanelHud? = null): Boolean {
+                             hud: PanelHud? = null,
+                             outW: Int = 1080, outH: Int = 1920): Boolean {
         val st = apiCall("motion_status", run)
         val dir = File(st.optString("dir"))
         // 页面是先 POST 时间轴、再推第 0 帧。等到时间轴和首帧都在，
@@ -5045,7 +5051,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             }
         }
         val r = MotionEncoder.encode(
-            dir, out, 1080, 1920, fps, segments,
+            dir, out, outW, outH, fps, segments,
             frameCount = total,
             frameAt = MotionEncoder.FrameAt { i ->
                 awaitFrame(dir, i, cancel, lastProgressAt)

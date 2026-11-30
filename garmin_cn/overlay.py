@@ -224,16 +224,30 @@ def build(aid: str, clip_id: str = "", web: bool = True,
         t_a, approx = dur / 2 - 120, True
     c_dur = _f(clip_dur) or _f((clip or {}).get("dur")) or 60.0
 
+    # ---- 画布方向跟着**素材**走 ------------------------------------------
+    # 横拍（1920×1080）出 1920×1080 横版成片，竖拍出 1080×1920：画面铺满、
+    # 不留糊边，HUD 按横/竖两套版式重排。以前一律塞进 1080×1920，横屏素材
+    # 只能缩成中间一条（约 31% 面积），上下全是放大虚化的自己。
+    # 旋转 90/270 的素材，容器记的宽高是反的，得先换回来再判方向。
+    _cw, _chh = int(_f((clip or {}).get("w"))), int(_f((clip or {}).get("h")))
+    _rot = int(_f((clip or {}).get("rotate"))) % 360
+    if _rot in (90, 270):
+        _cw, _chh = _chh, _cw
+    land = bool(_cw and _chh and _cw > _chh)
+    canvas_w, canvas_h = (1920, 1080) if land else (1080, 1920)
+    map_px = 300 if land else 280
+
     wx = detail.get("weather") or {}
     return {
-        "aid": aid, "w": W, "h": H,
+        "aid": aid, "w": canvas_w, "h": canvas_h,
+        "land": land, "map": map_px,
         "title": row.get("name") or "跑步",
         "date": str(row.get("date") or ""),
         "start": start_ts,
         "dateLabel": _date_label(str(row.get("date") or ""), t_start),
         "dur": round(dur, 1), "dist": round(total, 1),
         "t": rt["t"], "d": rt["d"], "hr": rt["hr"], "v": rt["v"], "cad": cad,
-        "track": project(track, CARD_W, CARD_H),
+        "track": project(track, map_px, map_px),
         "segA": round(t_a, 1), "segDur": round(c_dur, 2), "approx": approx,
         "segWhy": seg_why, "segGap": round(seg_gap, 0),
         "weather": {
@@ -376,7 +390,7 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>__TITLE__ · 视频面板</title><style>__CSS__</style></head><body>
 <div id="top"><a href="__BACK__">‹ 返回</a><b>__TITLE__</b></div>
-<div id="stage"><canvas id="cv" width="1080" height="1920"></canvas></div>
+<div id="stage"><canvas id="cv"></canvas></div>
 <div id="bar">
   <div class="row">
     <button class="btn pri" id="play" type="button">播放</button>
@@ -420,10 +434,14 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   var EXFPS = qint('fps', __EXFPS__ || 30);
   var FRAMES = __FRAMES_JSON__;
   var CUR_IMG = null;
+  // 画布固有像素尺寸跟方向走（横 1920x1080 / 竖 1080x1920）。模板里写死
+  // width/height 会让横版的所有绘制坐标跑出画布，整页只剩左上角一块。
   var W = D.w, H = D.h;
   var FONT = '"Microsoft YaHei UI","PingFang SC","Segoe UI",system-ui,sans-serif';
   var ACCENT = '#34D399', SEGD = '#1E8C63';
   var cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  // 必须在拿到 cv 之后再设（写在上面对 W/H 那行是 ReferenceError，整页脚本会挂）
+  cv.width = W; cv.height = H;
   var v = document.getElementById('v');
   var btnPlay = document.getElementById('play');
   var scrub = document.getElementById('scrub');
@@ -432,10 +450,30 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   var btnExp = document.getElementById('export');
   var clockEl = document.getElementById('clock');
 
-  // 版式常量：必须和 Python 侧的 `PAD` / `CARD_W` / `CARD_H` 一致。
-  // 曾经只写了 Python 那三个，JS 里第一次 fillText 就 ReferenceError——
-  // 视频画出来了、HUD 一行都没有，看着像"面板没做"。
-  var PAD = 44, CARD_W = 280, CARD_H = 280;
+  // 版式：**一套绘制代码 + 两组常量**。画布方向跟素材走（见 Python `build()`
+  // 的 canvas_w/canvas_h），横版按 1920 宽设计、竖版按 1080 宽设计。
+  // 集中在这里是为了不再出现"改了横版忘了竖版"——以前 JS 和 Python 各写一套
+  // 坐标，第一次 fillText 就 ReferenceError 过一次。
+  var LY = (W > H) ? {
+    pad: 64, map: 300, mapY: 676,
+    clockY: 116, clockS: 58, dateY: 158, dateS: 23, warnY: 196,
+    wxY: 116, wxS: 50, wxSubY: 160, wxSubS: 21,
+    distY: 812, distS: 104, kmS: 30,
+    elY: 866, elS: 24,
+    labY: 916, labS: 23, valY: 960, valS: 46, cellW: 236,
+    barY: 1012, barW: 96, pctS: 22,
+    shadeH: 260, shadeFrom: .62
+  } : {
+    pad: 44, map: 280, mapY: 1490,
+    clockY: 104, clockS: 46, dateY: 140, dateS: 21, warnY: 176,
+    wxY: 104, wxS: 40, wxSubY: 140, wxSubS: 19,
+    distY: 1516, distS: 92, kmS: 26,
+    elY: 1554, elS: 20,
+    labY: 1608, labS: 20, valY: 1650, valS: 40, cellW: 182,
+    barY: 1800, barW: 96, pctS: 19,
+    shadeH: 300, shadeFrom: .70
+  };
+  var PAD = LY.pad, CARD_W = LY.map, CARD_H = LY.map;
   var stageEl = document.getElementById('stage');
   var topEl = document.getElementById('top'), barEl = document.getElementById('bar');
   // 画布用 CSS 尺寸精确适配：9:16 的固有比例 + 顶栏/底栏各让一块，
@@ -542,40 +580,41 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
   // 版式原则：**视频是主角**，HUD 只贴在画面四边做信息层。
   // 所以没有深色卡片、没有满屏压暗的渐变 —— 只留极淡的上下压边保证文字可读。
   function shade() {
-    var g = ctx.createLinearGradient(0, 0, 0, 300);
+    var g = ctx.createLinearGradient(0, 0, 0, LY.shadeH);
     g.addColorStop(0, 'rgba(3,8,14,.52)'); g.addColorStop(.6, 'rgba(3,8,14,.16)');
     g.addColorStop(1, 'rgba(3,8,14,0)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, 300);
-    var g2 = ctx.createLinearGradient(0, H * .70, 0, H);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, LY.shadeH);
+    var g2 = ctx.createLinearGradient(0, H * LY.shadeFrom, 0, H);
     g2.addColorStop(0, 'rgba(3,8,14,0)'); g2.addColorStop(.45, 'rgba(3,8,14,.40)');
     g2.addColorStop(1, 'rgba(3,8,14,.76)');
-    ctx.fillStyle = g2; ctx.fillRect(0, H * .70, W, H * .30);
+    ctx.fillStyle = g2; ctx.fillRect(0, H * LY.shadeFrom, W, H * (1 - LY.shadeFrom));
   }
 
   function drawTop(tAct) {
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 14;
-    ctx.font = '700 46px ' + FONT; ctx.fillStyle = '#F2F7FB';
-    ctx.fillText(hhmmss(T0 + tAct), PAD, 104);
-    ctx.font = '400 21px ' + FONT; ctx.fillStyle = 'rgba(206,220,233,.86)';
-    ctx.fillText(D.dateLabel, PAD, 140);
+    ctx.font = '700 ' + LY.clockS + 'px ' + FONT; ctx.fillStyle = '#F2F7FB';
+    ctx.fillText(hhmmss(T0 + tAct), PAD, LY.clockY);
+    ctx.font = '400 ' + LY.dateS + 'px ' + FONT; ctx.fillStyle = 'rgba(206,220,233,.86)';
+    ctx.fillText(D.dateLabel, PAD, LY.dateY);
     var wx = D.weather;
     if (wx && wx.temp != null) {
       ctx.textAlign = 'right';
-      ctx.font = '600 40px ' + FONT; ctx.fillStyle = '#F2F7FB';
+      ctx.font = '600 ' + LY.wxS + 'px ' + FONT; ctx.fillStyle = '#F2F7FB';
       var tt = Math.round(wx.temp) + '℃';
-      ctx.fillText(tt, W - PAD, 104);
+      ctx.fillText(tt, W - PAD, LY.wxY);
       var tw = ctx.measureText(tt).width;
       if (wx.text) {
-        ctx.font = '500 21px ' + FONT; ctx.fillStyle = 'rgba(226,236,246,.9)';
-        ctx.fillText(wx.text, W - PAD - tw - 10, 104);
+        ctx.font = '500 ' + LY.wxSubS + 'px ' + FONT; ctx.fillStyle = 'rgba(226,236,246,.9)';
+        ctx.fillText(wx.text, W - PAD - tw - 10, LY.wxY);
       }
       var bits = [];
       if (wx.wind != null) bits.push(Math.round(wx.wind) + ' m/s');
       if (wx.hum != null) bits.push(Math.round(wx.hum) + '%');
       if (bits.length) {
-        ctx.font = '400 19px ' + FONT; ctx.fillStyle = 'rgba(190,204,218,.85)';
-        ctx.fillText(bits.join(' · '), W - PAD, 140);
+        ctx.font = '400 ' + (LY.wxSubS - 2) + 'px ' + FONT;
+        ctx.fillStyle = 'rgba(190,204,218,.85)';
+        ctx.fillText(bits.join(' · '), W - PAD, LY.wxSubY);
       }
     }
     ctx.shadowColor = 'transparent';
@@ -585,39 +624,35 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     var s = sample(tAct);
     ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
     ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 18;
-    // 距离（原来是 132px，压在画面正中；压到 92 并贴左下）
-    ctx.font = '700 92px ' + FONT; ctx.fillStyle = '#fff';
+    // 距离：贴左边缘，字号按方向给（竖 92 / 横 104）
+    ctx.font = '700 ' + LY.distS + 'px ' + FONT; ctx.fillStyle = '#fff';
     var kmTxt = (s.dist / 1000).toFixed(2);
-    ctx.fillText(kmTxt, PAD, 1516);
+    ctx.fillText(kmTxt, PAD, LY.distY);
     var kw = ctx.measureText(kmTxt).width;
-    ctx.font = '600 26px ' + FONT; ctx.fillStyle = 'rgba(198,212,226,.9)';
-    ctx.fillText('km', PAD + kw + 8, 1516);
+    ctx.font = '600 ' + LY.kmS + 'px ' + FONT; ctx.fillStyle = 'rgba(198,212,226,.9)';
+    ctx.fillText('km', PAD + kw + 8, LY.distY);
     // 用时 / 全程
-    ctx.font = '500 20px ' + FONT; ctx.fillStyle = 'rgba(206,220,233,.92)';
-    ctx.fillText('用时 ' + hhmmss(tAct) + ' / ' + hhmmss(D.dur), PAD, 1554);
-    // 三格（54 → 38，去掉竖分隔线，靠留白分栏）
+    ctx.font = '500 ' + LY.elS + 'px ' + FONT; ctx.fillStyle = 'rgba(206,220,233,.92)';
+    ctx.fillText('用时 ' + hhmmss(tAct) + ' / ' + hhmmss(D.dur), PAD, LY.elY);
+    // 三格：去掉竖分隔线，靠留白分栏
     var cells = [
       ['配速', fmtPace(s.pace), '/km', '#E9EFF6'],
       ['心率', s.hr ? String(s.hr) : '—', 'bpm', '#FF7A6B'],
       ['步频', s.cad ? String(s.cad) : '—', 'spm', '#E9EFF6'],
     ];
-    var xs = [PAD, PAD + 182, PAD + 364];
     for (var i = 0; i < cells.length; i++) {
-      var c = cells[i], x = xs[i];
-      ctx.font = '500 20px ' + FONT; ctx.fillStyle = 'rgba(206,220,233,.92)';
-      ctx.fillText(c[0], x, 1608);
-      ctx.font = '700 40px ' + FONT; ctx.fillStyle = c[3];
-      ctx.fillText(c[1], x, 1650);
+      var c = cells[i], x = PAD + LY.cellW * i;
+      ctx.font = '500 ' + LY.labS + 'px ' + FONT; ctx.fillStyle = 'rgba(206,220,233,.92)';
+      ctx.fillText(c[0], x, LY.labY);
+      ctx.font = '700 ' + LY.valS + 'px ' + FONT; ctx.fillStyle = c[3];
+      ctx.fillText(c[1], x, LY.valY);
       var vw = ctx.measureText(c[1]).width;
       if (c[2]) {
-        ctx.font = '500 18px ' + FONT; ctx.fillStyle = 'rgba(186,200,214,.92)';
-        ctx.fillText(c[2], x + vw + 7, 1650);
+        ctx.font = '500 ' + (LY.labS - 2) + 'px ' + FONT;
+        ctx.fillStyle = 'rgba(186,200,214,.92)';
+        ctx.fillText(c[2], x + vw + 7, LY.valY);
       }
     }
-    // 全程进度（小字）
-    var pct = Math.round(Math.max(0, Math.min(1, tAct / D.dur)) * 100);
-    ctx.font = '500 19px ' + FONT; ctx.fillStyle = 'rgba(142,231,196,.95)';
-    ctx.fillText('全程 ' + pct + '%', PAD, 1700);
     ctx.shadowColor = 'transparent';
   }
 
@@ -628,12 +663,10 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     }
   }
 
-  // 底部：一条细轨迹 + 一条进度尺。**没有卡片底板**，直接叠在画面上，
-  // 靠白线本身的对比度读；形状是正北朝上（见 Python `project()`）。
+  // 右下角一块方形小地图：正北朝上、等比、无底板 —— 只靠白线/绿线的对比度，
+  // 形状不会因为"为了铺满"而被旋转或裁掉（用户报过方向对不上）。
   function drawCard(tAct) {
-    // 右下角一块方形小地图：正北朝上、等比、无底板 —— 只靠白线/绿线的对比度，
-    // 形状不会因为"为了铺满"而被旋转或裁掉（用户报过方向对不上）。
-    var bx = W - PAD - CARD_W, by = 1490, bw = CARD_W, bh = CARD_H;
+    var bx = W - PAD - CARD_W, by = LY.mapY, bw = CARD_W, bh = CARD_H;
     ctx.save();
     ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.clip();
     ctx.translate(bx, by);
@@ -677,8 +710,9 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     }
     ctx.restore();
 
-    // 地图下面：整场进度尺 + 本段区间（更细的一条深绿）
-    var ry = by + bh + 30, rw = W - PAD * 2;
+    // 地图下面：整场进度尺 + 本段区间（更细的一条深绿）。
+    // 尺子右侧留 `LY.barW` 给「全程 N%」，文字挤在尺子下方会贴到画面边缘。
+    var ry = LY.barY, rw = W - PAD * 2 - LY.barW;
     var ph = Math.max(0, Math.min(1, tAct / D.dur));
     ctx.fillStyle = 'rgba(255,255,255,.16)';
     roundRect(PAD, ry, rw, 4, 2); ctx.fill();
@@ -689,6 +723,11 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     ctx.fillStyle = 'rgba(30,140,99,.9)';
     roundRect(PAD + rw * p0, ry + 7, Math.max(2, rw * (p1 - p0)), 2, 1); ctx.fill();
 
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.font = '600 ' + LY.pctS + 'px ' + FONT; ctx.fillStyle = 'rgba(142,231,196,.95)';
+    ctx.fillText(Math.round(ph * 100) + '%', W - PAD, ry + 2);
+    ctx.textBaseline = 'alphabetic';
+
     // 只有「位置是估的」才提示：正常片子一个字都不加，别为异常情况常驻一行字
     var warn = '';
     if (D.segWhy === 'before' || D.segWhy === 'after') {
@@ -697,10 +736,11 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       warn = '⚠ 素材没有拍摄时间 · 位置为估算';
     }
     if (warn) {
-      ctx.textAlign = 'left'; ctx.font = '500 17px ' + FONT;
+      // 顶部日期下一行：底部每个像素都被数据占着，压上去必然打架
+      ctx.textAlign = 'left'; ctx.font = '500 ' + (LY.dateS - 4) + 'px ' + FONT;
       ctx.fillStyle = 'rgba(255,196,120,.95)';
       ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 8;
-      ctx.fillText(warn, PAD, 1730);
+      ctx.fillText(warn, PAD, LY.warnY);
       ctx.shadowColor = 'transparent';
     }
   }
@@ -722,30 +762,13 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       + (CLIP && CLIP.tc ? ' tc=' + CLIP.tc : '');
   }
 
-  // 视频铺满：竖屏素材照旧 cover 裁满；**横屏素材不能再左右裁**——
-  // 1920x1080 塞进 1080x1920 的 cover 会砍掉两侧 70% 的画面（用户直接说
-  // 「横屏视频被左右裁」）。改成「模糊放大铺底 + 完整画面 contain 居中」，
-  // 上下留的边由铺底补上，看着像正常的竖版成片，而不是被裁过的。
-  function drawVideo() {
-    // 出片模式下画的是原生抽好的静态帧（CUR_IMG），不是 <video>
-    var el = CUR_IMG || v;
-    var vw = el.videoWidth || el.naturalWidth || 1080;
-    var vh = el.videoHeight || el.naturalHeight || 1920;
-    var cover = Math.max(W / vw, H / vh);
-    if (vw / vh > 1.05) {
-      ctx.save();
-      try { ctx.filter = 'blur(26px)'; } catch (e) {}
-      ctx.globalAlpha = .9;
-      ctx.drawImage(el, (W - vw * cover) / 2, (H - vh * cover) / 2,
-                    vw * cover, vh * cover);
-      ctx.restore();
-      ctx.fillStyle = 'rgba(6,12,20,.46)'; ctx.fillRect(0, 0, W, H);
-      var fit = Math.min(W / vw, H / vh);
-      ctx.drawImage(el, (W - vw * fit) / 2, (H - vh * fit) / 2, vw * fit, vh * fit);
-      return;
-    }
-    ctx.drawImage(el, (W - vw * cover) / 2, (H - vh * cover) / 2,
-                  vw * cover, vh * cover);
+  // 「要不要留边」：画布方向已经跟着素材走了（横拍→1920x1080，竖拍→1080x1920），
+  // 同向素材直接铺满就行，不必再搞「模糊铺底 + contain」那套。只有素材比例和
+  // 画布差得多（4:3、2.35:1 这类）才留边，否则会被裁掉一大块。
+  function needBox(vw, vh) {
+    if (!vw || !vh) return false;
+    var va = vw / vh, ca = W / H;
+    return Math.abs(va - ca) / ca > 0.12;
   }
 
   function paint(tv, panelOnly) {
@@ -1063,10 +1086,10 @@ _HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     function gotFrame() {
       if (ready) return;
       ready = true;
-      // 竖屏 cover 铺满；横屏 contain（不然左右被裁 70%）。和成片里的一致。
+      // 画布已经跟素材同向，直接 cover；只有比例差得多（4:3 等）才留边，
+      // 否则会被裁掉一大块。和成片、和 service 端合成是同一条判断。
       try {
-        var vw = v.videoWidth, vh = v.videoHeight;
-        v.style.objectFit = (vw && vh && vw / vh > 1.05) ? 'contain' : 'cover';
+        v.style.objectFit = needBox(v.videoWidth, v.videoHeight) ? 'contain' : 'cover';
       } catch (e) {}
       if (!CDUR || CDUR < 0.2) CDUR = v.duration || 60;
       if (msg.className !== 'err') msg.textContent = '';

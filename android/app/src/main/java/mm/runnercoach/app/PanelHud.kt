@@ -62,9 +62,46 @@ class PanelHud(private val plan: JSONObject) {
     /** 校准偏移（秒），由调用方设置。 */
     var offset = 0.0
 
-    private val pad = 44f
-    private val cardW = 280f
-    private val cardH = 280f
+    /**
+     * 版式常量：和 `overlay.py` 里 `LY` 的两组值一一对应（横 1920 / 竖 1080）。
+     * 画布方向已经跟着素材走，所以这里必须按 `w > h` 选组 —— 否则横版成片里
+     * 数据会挤在左上角一小块（网页端就踩过：canvas 写死 1080x1920）。
+     */
+    private class LY(
+        val pad: Float, val map: Float, val mapY: Float,
+        val clockY: Float, val clockS: Float, val dateY: Float, val dateS: Float,
+        val warnY: Float, val wxY: Float, val wxS: Float,
+        val wxSubY: Float, val wxSubS: Float,
+        val distY: Float, val distS: Float, val kmS: Float,
+        val elY: Float, val elS: Float,
+        val labY: Float, val labS: Float, val valY: Float, val valS: Float,
+        val cellW: Float, val barY: Float, val barW: Float, val pctS: Float,
+        val shadeH: Float, val shadeFrom: Float,
+    )
+
+    private val land = w > h
+    private val ly = if (land) LY(
+        64f, 300f, 676f,
+        116f, 58f, 158f, 23f,
+        196f, 116f, 50f, 160f, 21f,
+        812f, 104f, 30f,
+        866f, 24f,
+        916f, 23f, 960f, 46f,
+        236f, 1012f, 96f, 22f,
+        260f, .62f,
+    ) else LY(
+        44f, 280f, 1490f,
+        104f, 46f, 140f, 21f,
+        176f, 104f, 40f, 140f, 19f,
+        1516f, 92f, 26f,
+        1554f, 20f,
+        1608f, 20f, 1650f, 40f,
+        182f, 1800f, 96f, 19f,
+        300f, .70f,
+    )
+    private val pad get() = ly.pad
+    private val cardW get() = ly.map
+    private val cardH get() = ly.map
     private val accent = 0xFF34D399.toInt()
     private val segDark = 0xFF1E8C63.toInt()
 
@@ -137,33 +174,34 @@ class PanelHud(private val plan: JSONObject) {
     }
 
     private fun shade(c: Canvas) {
-        p.shader = LinearGradient(0f, 0f, 0f, 300f,
+        p.shader = LinearGradient(0f, 0f, 0f, ly.shadeH,
             intArrayOf(0x8503080E.toInt(), 0x2903080E, 0x0003080E),
             floatArrayOf(0f, .6f, 1f), Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, w.toFloat(), 300f, p)
-        p.shader = LinearGradient(0f, h * .70f, 0f, h.toFloat(),
+        c.drawRect(0f, 0f, w.toFloat(), ly.shadeH, p)
+        val y0 = h * ly.shadeFrom
+        p.shader = LinearGradient(0f, y0, 0f, h.toFloat(),
             intArrayOf(0x0003080E, 0x6603080E, 0xC203080E.toInt()),
             floatArrayOf(0f, .45f, 1f), Shader.TileMode.CLAMP)
-        c.drawRect(0f, h * .70f, w.toFloat(), h.toFloat(), p)
+        c.drawRect(0f, y0, w.toFloat(), h.toFloat(), p)
         p.shader = null
     }
 
     private fun top(c: Canvas, tAct: Double) {
-        text(c, wallClock(startTs + tAct.toLong()), pad, 104f, 46f, bold,
+        text(c, wallClock(startTs + tAct.toLong()), pad, ly.clockY, ly.clockS, bold,
             0xFFF2F7FB.toInt(), shadow = true)
         if (dateLabel.isNotEmpty()) {
-            text(c, dateLabel, pad, 140f, 21f, regular, 0xD9CEDCE9.toInt(), shadow = true)
+            text(c, dateLabel, pad, ly.dateY, ly.dateS, regular, 0xD9CEDCE9.toInt(), shadow = true)
         }
         val wj = wx ?: return
         val temp = wj.opt("temp")
         if (temp == null || temp == JSONObject.NULL) return
         val tt = Math.round(wj.optDouble("temp", 0.0)).toString() + "℃"
-        val tw = width(tt, 40f, bold)
-        text(c, tt, w - pad, 104f, 40f, bold, 0xFFF2F7FB.toInt(),
+        val tw = width(tt, ly.wxS, bold)
+        text(c, tt, w - pad, ly.wxY, ly.wxS, bold, 0xFFF2F7FB.toInt(),
             shadow = true, align = Paint.Align.RIGHT)
         val wxText = wj.optString("text", "")
         if (wxText.isNotEmpty()) {
-            text(c, wxText, w - pad - tw - 10f, 104f, 21f, medium,
+            text(c, wxText, w - pad - tw - 10f, ly.wxY, ly.wxSubS, medium,
                 0xE6E2ECF6.toInt(), shadow = true, align = Paint.Align.RIGHT)
         }
         val bits = ArrayList<String>(2)
@@ -174,7 +212,7 @@ class PanelHud(private val plan: JSONObject) {
             bits.add(Math.round(wj.optDouble("hum", 0.0)).toString() + "%")
         }
         if (bits.isNotEmpty()) {
-            text(c, bits.joinToString(" · "), w - pad, 140f, 19f, regular,
+            text(c, bits.joinToString(" · "), w - pad, ly.wxSubY, ly.wxSubS - 2f, regular,
                 0xD9BECCDA.toInt(), shadow = true, align = Paint.Align.RIGHT)
         }
     }
@@ -182,11 +220,11 @@ class PanelHud(private val plan: JSONObject) {
     private fun bottom(c: Canvas, tAct: Double) {
         val s = sample(tAct)
         val km = String.format(Locale.US, "%.2f", s[0] / 1000.0)
-        text(c, km, pad, 1516f, 92f, bold, Color.WHITE, shadow = true)
-        val kw = width(km, 92f, bold)
-        text(c, "km", pad + kw + 8f, 1516f, 26f, medium, 0xE6C6D4E2.toInt(), shadow = true)
+        text(c, km, pad, ly.distY, ly.distS, bold, Color.WHITE, shadow = true)
+        val kw = width(km, ly.distS, bold)
+        text(c, "km", pad + kw + 8f, ly.distY, ly.kmS, medium, 0xE6C6D4E2.toInt(), shadow = true)
         text(c, "用时 " + hhmmss(tAct.toLong()) + " / " + hhmmss(totalDur.toLong()),
-            pad, 1554f, 20f, regular, 0xEBCEDCE9.toInt(), shadow = true)
+            pad, ly.elY, ly.elS, regular, 0xEBCEDCE9.toInt(), shadow = true)
 
         val cells = arrayOf(
             arrayOf("配速", paceTxt(s[2]), "/km"),
@@ -195,20 +233,18 @@ class PanelHud(private val plan: JSONObject) {
         )
         val colors = intArrayOf(0xFFE9EFF6.toInt(), 0xFFFF7A6B.toInt(), 0xFFE9EFF6.toInt())
         for (i in cells.indices) {
-            val x = pad + 182f * i
-            text(c, cells[i][0], x, 1608f, 20f, medium, 0xEBCEDCE9.toInt(), shadow = true)
-            text(c, cells[i][1], x, 1650f, 40f, bold, colors[i], shadow = true)
-            val vw = width(cells[i][1], 40f, bold)
-            text(c, cells[i][2], x + vw + 7f, 1650f, 18f, medium,
+            val x = pad + ly.cellW * i
+            text(c, cells[i][0], x, ly.labY, ly.labS, medium, 0xEBCEDCE9.toInt(), shadow = true)
+            text(c, cells[i][1], x, ly.valY, ly.valS, bold, colors[i], shadow = true)
+            val vw = width(cells[i][1], ly.valS, bold)
+            text(c, cells[i][2], x + vw + 7f, ly.valY, ly.labS - 2f, medium,
                 0xEBBAC8D6.toInt(), shadow = true)
         }
-        val pct = Math.round((tAct / totalDur).coerceIn(0.0, 1.0) * 100)
-        text(c, "全程 $pct%", pad, 1700f, 19f, medium, 0xF58EE7C4.toInt(), shadow = true)
     }
 
     private fun card(c: Canvas, tAct: Double) {
         val bx = w - pad - cardW
-        val by = 1490f
+        val by = ly.mapY
         c.save()
         c.clipRect(bx, by, bx + cardW, by + cardH)
         c.translate(bx, by)
@@ -247,10 +283,12 @@ class PanelHud(private val plan: JSONObject) {
         }
         c.restore()
 
-        // 进度尺
-        val ry = by + cardH + 30f
-        val rw = w - pad * 2
+        // 进度尺：右侧留 `ly.barW` 给百分比，否则文字会顶到画面边缘
+        val ry = ly.barY
+        val rw = w - pad * 2 - ly.barW
         val ph = ((tAct / totalDur).coerceIn(0.0, 1.0)).toFloat()
+        p.style = Paint.Style.FILL
+        p.shader = null
         p.color = 0x29FFFFFF
         rect.set(pad, ry, pad + rw, ry + 4f)
         c.drawRoundRect(rect, 2f, 2f, p)
@@ -263,7 +301,11 @@ class PanelHud(private val plan: JSONObject) {
         rect.set(pad + rw * p0, ry + 7f, pad + rw * p0 + max(2f, rw * (p1 - p0)), ry + 9f)
         c.drawRoundRect(rect, 1f, 1f, p)
 
-        // 只有「位置是估的」才提示
+        // 百分比：右端、和尺子垂直居中
+        text(c, Math.round(ph * 100).toString() + "%", w - pad, ry + 2f + ly.pctS * .36f,
+            ly.pctS, medium, 0xF58EE7C4.toInt(), shadow = true, align = Paint.Align.RIGHT)
+
+        // 只有「位置是估的」才提示：正常片子一个字都不加
         val warn = when (segWhy) {
             "before", "after" ->
                 "⚠ 拍摄时间不在本次活动的时段内（差 " + gapTxt(segGap) + "）· 位置为估算"
@@ -271,7 +313,8 @@ class PanelHud(private val plan: JSONObject) {
             else -> ""
         }
         if (warn.isNotEmpty()) {
-            text(c, warn, pad, 1730f, 17f, medium, 0xF2FFC478.toInt(), shadow = true)
+            // 顶部日期下一行：底部每个像素都被数据占着，压上去必然打架
+            text(c, warn, pad, ly.warnY, ly.dateS - 4f, medium, 0xF2FFC478.toInt(), shadow = true)
         }
     }
 

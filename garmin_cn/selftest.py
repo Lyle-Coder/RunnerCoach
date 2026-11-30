@@ -6816,9 +6816,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.27 → 199：组内通知按运动类型说「骑了 /
+    # 每次发版要同步改这里（本次 2.1.28 → 200：组内通知按运动类型说「骑了 /
     # 跑了 / 徒步了」（整句改由服务端拼）+ 足迹分片每片只写本片里程）。
-    assert 'versionCode = 199' in (
+    assert 'versionCode = 200' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
@@ -10010,16 +10010,32 @@ def run() -> int:
     # 这一页踩过的坑都在下面：都是「界面全空 / 播放头消失 / 差 8 小时」这种
     # 静默错，不写守卫下次还会重犯。
     _ov25 = (ROOT / "garmin_cn/overlay.py").read_text(encoding="utf-8")
-    assert "var PAD = 44, CARD_W = 280, CARD_H = 280" in _ov25, \
-        "面板 JS 缺版式常量 PAD/CARD_W：第一次 fillText 就 ReferenceError，视频出来了 HUD 全没有"
+    # 版式改成「一套绘制代码 + 两组常量」（竖 1080 / 横 1920）。
+    assert "var LY = (W > H) ?" in _ov25 and "var PAD = LY.pad" in _ov25, \
+        "面板 JS 缺版式常量 LY：第一次 fillText 就 ReferenceError，视频出来了 HUD 全没有"
+    # canvas 的固有像素尺寸必须跟画布方向走；写死 1080x1920 时横版绘制会整体跑出画布
+    assert "cv.width = W" in _ov25 and 'width="1080"' not in _ov25, \
+        "canvas 固有尺寸写死了：横版成片里 HUD 会挤在左上角一小块"
+    # 横版：画布方向跟素材走，HUD 两套版式（网页 + 原生各一份，常量必须对齐）
+    assert 'canvas_w, canvas_h = (1920, 1080) if land else (1080, 1920)' in _ov25, \
+        "build() 没按素材方向定画布：横拍素材还会被塞进竖版，只剩中间一条"
+    assert '"land": land, "map": map_px' in _ov25, \
+        "build() 没把方向/地图尺寸传给页面"
+    _hud_kt = (ROOT / "android/app/src/main/java/mm/runnercoach/app/PanelHud.kt") \
+        .read_text(encoding="utf-8")
+    assert "private val land = w > h" in _hud_kt and "if (land) LY(" in _hud_kt, \
+        "原生 HUD 没按画布方向选版式：横版成片的数据会挤在左上角"
+    assert "1012f, 96f, 22f" in _hud_kt, "原生 HUD 缺横版版式常量（要和 overlay.py 的 LY 一致）"
     assert 'track = [[la, lo] for la, lo in zip(rt["lat"], rt["lon"])]' in _ov25, \
         "面板用了 detail.track（抽稀过）：和 1Hz 序列不等长，播放头越界后凭空消失"
     assert 'base = _f(rt.get("t0"), 0.0) / 1000.0' in _ov25, \
         "面板起点必须用 route.t0（UTC 毫秒）"
     assert "strptime(start_ts" not in _ov25, \
         "面板又把 start_ts 当 UTC 解析了：它是本地时间，会差 8 小时跑到活动外"
-    assert "Math.max(W / vw, H / vh)" in _ov25, \
-        "视频没按 cover 裁切铺满（横屏视频塞竖屏会变形或留黑边）"
+    # 铺满由 `<video>` 的 object-fit 负责（安卓 WebView 里 drawImage(<video>) 会全黑）。
+    # 画布方向跟着素材走，所以同向素材是 cover；比例差得多才 contain。
+    assert "needBox(" in _ov25 and "? 'contain' : 'cover'" in _ov25, \
+        "视频没按 needBox 判铺满/留边：同向素材会被裁或者留黑边"
     # 2026-11-30 改架构：**浏览器不再抽视频帧、也不编码视频**。
     # `seeked` 之后 drawImage 可能还是上一帧，成片就"HUD 流畅、画面卡顿"；
     # 现在页面只画透明 HUD 帧，视频轨由服务器 ffmpeg 叠上去（`vcompose.py`），
@@ -10126,8 +10142,8 @@ def run() -> int:
         "面板缺校准滑块：手机与手表时钟差几十秒，整条 HUD 全错位且看不出来"
     assert "SEGD" in _ov25 or "30,140,99" in _ov25, \
         "进度条丢了「本段覆盖」（本段区间要比整场进度更深一档）"
-    assert "by + bh + 30" in _ov25, \
-        "进度尺没贴在迷你地图下面：整场线性尺是唯一能看出「本段占全程多少」的地方"
+    assert "var ry = LY.barY" in _ov25 and "barY: 1800" in _ov25 and "barY: 1012" in _ov25, \
+        "进度尺位置丢了：整场线性尺是唯一能看出「本段占全程多少」的地方"
     _wa25 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
     assert '"/app/overlay"' in _wa25 and "def _overlay_page(" in _wa25, \
         "网页版没有 /app/overlay 路由"
