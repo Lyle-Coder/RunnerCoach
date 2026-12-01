@@ -289,14 +289,26 @@ def benefit(raw: dict) -> str:
 
 
 def _pace_series(run: list, win: int = 8) -> list:
-    """滚动窗口配速（秒/公里）：窗口内的耗时 ÷ 窗口内的位移。"""
+    """按**距离窗口**算配速（秒/公里）：窗口内的耗时 ÷ 窗口内的位移。
+
+    以前是固定 8 个采样点（≈8 秒）：GPS 每秒的里程本身有 ±3 m 抖动，8 秒只
+    走了 ~37 m，这点抖动直接变成 ±25 秒/公里的假尖峰——图上全是锯齿，而分圈
+    却清一色 5'22"（真机 2026-12-01 那张 12 km 就是被问到的）。按距离切窗口，
+    同样的抖动摊到 250 m 上就只剩 ±1 秒，曲线才反映真实起伏。
+    """
     out = []
+    if not run:
+        return out
+    meters = float(win) * 30.0        # win=8 → 240 m 左右
+    k = 0
     for i, p in enumerate(run):
-        j = max(0, i - win)
-        dt = (p.get("t") or 0) - (run[j].get("t") or 0)
-        dd = (p.get("dist") or 0) - (run[j].get("dist") or 0)
-        # 位移太小（原地/GPS 打点漂移）就不给值，宁可断线也不画假数据
-        out.append(dt / (dd / 1000.0) if dt > 2 and dd > 8 else None)
+        d_i = p.get("dist") or 0.0
+        while k < i and (d_i - (run[k].get("dist") or 0.0)) > meters:
+            k += 1
+        dd = d_i - (run[k].get("dist") or 0.0)
+        dt = (p.get("t") or 0) - (run[k].get("t") or 0)
+        # 位移太小（原地/GPS 打点漂移、起跑头几十米）就不给值，宁可断线也不画假数
+        out.append(dt / (dd / 1000.0) if dt >= 10 and dd >= 40 else None)
     return out
 
 
@@ -1214,6 +1226,11 @@ def lap_rows(laps: list[dict], theme: dict | None = None,
     total_dist = sum(l["dist_m"] for l in real)
     avg = sum(l["dur_s"] for l in real) * 1000 / total_dist if total_dist else None
     span = (slow - fast) or 1
+    # 名义圈长：Garmin 自动计圈按 2.00 km 切，实际落库是 1999.4 / 2001.2 这种，
+    # 直接 %.2f 就会在表里出现「1.99 / 2.00」交替，看着像分圈错乱（用户报的）。
+    # 与名义值差 2% 以内就按名义值显示——数字更可信，配速仍用真实距离算。
+    _fd = sorted(l["dist_m"] for l in full if l.get("dist_m"))
+    nominal = _fd[len(_fd) // 2] if _fd else 0.0
     out = []
     for i, l in enumerate(real):
         k = (l["pace_s"] - fast) / span           # 0=最快 1=最慢
@@ -1223,7 +1240,10 @@ def lap_rows(laps: list[dict], theme: dict | None = None,
         # 判定用的是原始圈（group_laps 合并过的行不再重判），所以超过 10 圈的
         # 活动合并成几行后，彩虹依然落在同一张表里。
         color = EG.rainbow_bg(i, len(real)) if egg else _mix("#4FD6A6", "#E8843A", k)
-        dist = f"{l['dist_m'] / 1000:.2f}"
+        _dm = l["dist_m"]
+        if nominal and not l.get("is_partial") and abs(_dm - nominal) <= nominal * 0.02:
+            _dm = nominal
+        dist = f"{_dm / 1000:.2f}"
         cad = f"{l['cad']:.0f}" if l.get("cad") else "—"
         hr = f"{l['hr_avg']:.0f}" if l.get("hr_avg") else "—"
         main = (f"{kmh(l['pace_s']):.1f}" if th["kind"] == "speed"
