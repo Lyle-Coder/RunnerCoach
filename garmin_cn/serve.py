@@ -1623,6 +1623,12 @@ class _Handler(SimpleHTTPRequestHandler):
                 MAN.add_nap(date, minutes, v.get("time") or None)
         except OSError:
             pass
+        # 补录完马上回「今日」看数字：不主动失效的话，页缓存（按数据文件
+        # mtime 判）和这里的写入是同一次操作，容易撞在 120 秒 TTL 里，
+        # 用户看到的是「补了没反应」。文件指纹已经包含 manual.json，
+        # 这里再兜一次，保证下一屏一定是新的。
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
         return self._see_other("/nap")
 
     def _group_post(self, u) -> None:
@@ -2467,6 +2473,9 @@ _HOME_FILES = (
     # 佳明 API key 决定「我的」那行的文案（配没配、还剩几天），少一个就是
     # 「刚配完回去看还是未配置」。
     "data/garmin_api.json",
+    # 手动补录的小睡/主睡眠：直接进睡眠债和恢复度，少一个就是
+    # 「补录完回来发现数字没变」（真机问过两次）。
+    "data/manual.json",
 )
 
 

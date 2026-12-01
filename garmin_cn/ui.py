@@ -2957,10 +2957,26 @@ def nap_page(q: dict | None = None, back: str = "/") -> str:
             '</div>')
     if store is not None:
         store.conn.close()
+    # 把「现在欠多少」摆在最上面：补一条看不到数字变化时，人会以为没生效
+    #（补到本来就够睡的那天，缺口确实一点都不会动——那不是 bug）。
+    _debt = None
+    try:
+        from .metrics import derive as _derive
+
+        # 上一步的 store 已经关了（逐行取完就 close），这里另开一个。
+        _st2 = Store(DB)
+        _debt = (_derive(_st2, today.isoformat()).get("sleep") or {}).get("debt_h")
+        _st2.conn.close()
+    except Exception:      # noqa: BLE001 - 算不出来就不显示这一句
+        _debt = None
+    _head = "近 7 天"
+    if _debt is not None:
+        _head += f" · 缺口 {_debt:g} h"
     body = ('<p class="note">佳明只在「长时间静止、不在常规睡眠时段、单次不超过 3 小时」'
             '时才记小睡，漏记很常见，补一条就行。补录和佳明数据二选一，不会重复累加；'
-            '补完睡眠债和恢复度会立刻按新的总量重算。</p>'
-            + sec("近 7 天", '<div class="card">' + "".join(rows) + '</div>'))
+            '补完睡眠债和恢复度会立刻按新的总量重算——但补到本来就够睡的那天，'
+            '缺口不会变，那是正常的。</p>'
+            + sec(_head, '<div class="card">' + "".join(rows) + '</div>'))
     return page("NAP · 补录小睡", "补录小睡", "佳明漏记的午睡在这里补", body,
                 back=("返回今日", back))
 
