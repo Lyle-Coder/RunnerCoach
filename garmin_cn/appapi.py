@@ -38,7 +38,8 @@ from pathlib import Path
 from . import __version__
 from .auth import AuthError, GarminCNAuth, MfaRequired
 from .client import GarminCNClient, SessionExpired
-from .exportspec import BG_ACT, BG_CARD, spec as export_spec
+from .exportspec import BG_ACT, BG_CARD, TALL_MIN_LAPS
+from .exportspec import spec as export_spec
 from .metrics import derive
 from .store import Store
 from .sync import SyncService
@@ -3982,10 +3983,15 @@ def act_card_html(activity_id: str, title: str | None = None,
         out = OUT / f"act-{row.get('date') or 'unknown'}-{aid}{suffix}.html"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(html, encoding="utf-8")
+        # 分圈超过 10 张就出长图：宽度铺满 1080、高度随内容延展。
+        # 分圈不再合并之后，十几圈收进 9:16 要缩到 60%，字全糊（用户报过）。
+        n_laps = len([l for l in (detail or {}).get("laps") or []
+                      if (l.get("pace_s") or 0) > 0])
         return {"ok": True, "html": str(out), "name": row.get("name") or "活动",
                 "date": row.get("date"), "width": W, "height": H,
                 "privacy": mode, "privacy_note": PV.note(mode, mask_info),
-                **export_spec(BG_ACT)}
+                "laps": n_laps,
+                **export_spec(BG_ACT, tall=n_laps > TALL_MIN_LAPS)}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 

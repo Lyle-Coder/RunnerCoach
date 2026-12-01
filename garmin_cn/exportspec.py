@@ -50,6 +50,15 @@ BG_ACT = "#0F1319"
 # 最外层画布的标记，探针和 App 都按它找内容盒。
 CANVAS_ATTR = "data-gc-canvas"
 
+# 长图模式（`export_tall`）：分圈超过 TALL_MIN_LAPS 张时，成品不再收进 9:16，
+# 而是**宽度铺满 1080、高度随内容延展**（1080×N，可以超出手机屏）。
+# 分圈不再合并之后，十几圈收进 9:16 要缩到 60% 以下，字和柱状图全糊；
+# 宁可让图变长、让分享预览只露一截，也不把内容压小。
+TALL_MIN_LAPS = 10
+# 高度上限：1080×6000 的 ARGB 位图已经 26 MB，再长低端机会 OOM。
+# 超过就封顶（等比收窄宽度），40 圈以上才可能触发。
+TALL_MAX_H = 6000
+
 # 探针返回 6 段纯数字，不用 JSON：evaluateJavascript 对字符串返回值会加引号
 # 和转义，管道分隔最不容易解析错。第 5 段（visualViewport.width）是关键。
 PROBE = """<script>
@@ -114,9 +123,12 @@ def check() -> None:
     assert fit_scale(1080, 0) == 1.0
     assert content_height(1080, 1080, 2250) == 2250
     assert content_height(1080, 1080, 1920) == 1920
+    # 长图模式的字段由 selftest 断言：spec() 内部会调 check()，
+    # 在这里再调 spec() 会无限递归（第一版就踩了）。
+    assert TALL_MIN_LAPS > 0 and TALL_MAX_H > H
 
 
-def spec(bg: str, trim: bool = True) -> dict:
+def spec(bg: str, trim: bool = True, tall: bool = False) -> dict:
     """给 appapi 的返回值用的导出契约字段（不改动原有 width/height）。
 
     `trim` 表示出图前要不要把页面四周的底色留白裁掉：
@@ -124,17 +136,30 @@ def spec(bg: str, trim: bool = True) -> dict:
       padding 会变成成品里最粗的那圈边框；
     * 一图流（画幅本身就是 1080×1920，比例与成品完全一致）**不要裁**，
       它自己的 padding 就是设计留白，裁掉反而让上下被撑大。
+
+    `tall=True` 表示长图模式：`export_width` 仍是 1080（铺满屏宽），
+    高度由内容决定。**旧 APK 忽略 `export_tall`、仍按 `export_height` 收进
+    9:16**，所以这里必须继续给 1920——给 0 会让旧 APK 的 `fitToFrame`
+    除以 0 直接崩。
     """
     check()
     assert bg in (BG_CARD, BG_ACT), bg
-    return {
+    out = {
         "export_width": W,
+        # 旧 APK 唯一读的字段：永远给 9:16，老版本行为完全不变。
         "export_height": H,
         "export_bg": bg,
         # contain = 内容超出画幅时整体等比缩小，绝不裁内容；短了就补同色底。
         "export_mode": "contain",
         "export_trim": trim,
     }
+    if tall:
+        out.update({
+            "export_tall": True,
+            "export_mode": "width",
+            "export_max_height": TALL_MAX_H,
+        })
+    return out
 
 
 def probe() -> str:

@@ -211,6 +211,22 @@ def run() -> int:
         assert (sp["export_width"], sp["export_height"]) == (1080, 1920), sp
         assert sp["export_width"] * 16 == sp["export_height"] * 9, sp
         assert sp["export_mode"] == "contain", sp
+    # 长图模式：分圈超过 10 张就按「宽度铺满 + 高度随内容」出图（1080×N 可超出屏幕）。
+    # 旧 APK 只读 export_height，所以它必须仍是 1920；宽高不能给 0，否则旧版
+    # fitToFrame 会拿 0 去除、直接崩。
+    _tall = EX.spec(EX.BG_ACT, tall=True)
+    assert (_tall["export_width"], _tall["export_height"]) == (1080, 1920), _tall
+    assert _tall.get("export_tall") is True, _tall
+    assert _tall["export_mode"] == "width", _tall
+    assert "export_tall" not in EX.spec(EX.BG_ACT), "9:16 那条不该带长图标记"
+    _kt_main = (KT / "MainActivity.kt").read_text(encoding="utf-8")
+    assert '"export_tall"' in _kt_main, "App 没读长图标记，>10 圈还是被缩进 9:16"
+    assert "private val TALL_MAX_H" in _kt_main, "长图没有高度上限，四十圈会 OOM"
+    assert "fitToFrame(cropped, exportW, exportH, bg, tall)" in _kt_main, \
+        "出图收框没把长图模式传下去"
+    _api_src = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "tall=n_laps > TALL_MIN_LAPS" in _api_src, \
+        "活动图没按分圈数判长图"
     for mod in (CARD, ACTCARD):
         assert mod._EXPORT_PROBE == EX.probe()
         assert EX.CANVAS_ATTR in mod._EXPORT_PROBE
@@ -6850,8 +6866,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.38 → 210：匀速彩蛋白紫比例调回 38%）。
-    assert 'versionCode = 210' in (
+    # 每次发版要同步改这里（本次 2.1.39 → 211：>10 圈出长图，宽度铺满高度随内容）。
+    assert 'versionCode = 211' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
