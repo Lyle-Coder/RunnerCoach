@@ -1321,6 +1321,35 @@ def run() -> int:
     assert _fons, "岔路卡片没有选项按钮"
     assert all("rcFork(" in x for x in _fons), f"岔路按钮应该调 rcFork：{_fons}"
 
+    # ---- 远征的奖励回显 ------------------------------------------------
+    # 「任务跑完了也看不到奖励是什么」是真实反馈：卡片上只有一句「核验通过」，
+    # 玩家不知道试炼换到了什么，这套数值图标也一直没落地（设计文档 11.8）。
+    for _k in ("advance", "supply", "morale", "buff", "strand", "camp",
+               "relic", "vigor"):
+        assert _k in _RS.GAIN_META, f"数值图标缺 {_k}（docs/用户组设计.md 那一套）"
+        assert _RS._icon(_k, 14), f"图标 {_k} 画不出来"
+    _tri = {"id": "t9", "type": "trial", "title": "河谷匀速",
+            "text": "跑完六公里。", "quality": {"metric": "even_pace", "distance_km": 6},
+            "chosen": "ok", "level": "verified", "result": "跑完了。",
+            "gained": {"advance": 3, "morale": 1},
+            "reward": {"advance": 3, "supply": 1,
+                       "buff": {"name": "节奏", "value": 1, "unit": "格"}}}
+    _done = _RS.event_card(dict(_tri, chosen="ok"), 0)
+    assert "已拿到" in _done and "+3" in _done and "行程" in _done, \
+        "跑完的试炼没显示实际奖励"
+    _todo = _RS.event_card({k: v for k, v in _tri.items()
+                            if k not in ("chosen", "level", "result", "gained")}, 0)
+    assert "完成可得" in _todo and "节奏" in _todo, \
+        "没跑的试炼没显示「完成可得什么」"
+    # 服务端的「结算」和「回显」必须是同一个函数，否则会说给 3 格实际给 2 格
+    _ex = (ROOT / "server/expedition.py").read_text(encoding="utf-8")
+    assert "def _trial_eff(" in _ex and "def _gain_view(" in _ex, \
+        "服务端没有统一的试炼结算/回显函数"
+    assert _ex.count("_trial_eff(") >= 2, \
+        "api_run_trial 与 api_state 用的不是同一份试炼结算"
+    assert 'v["gained"] = _gain_view(' in _ex and 'v["reward"] = _gain_view(' in _ex, \
+        "state 没把奖励回显下发（跑完也看不到拿到了什么）"
+
     # 远征页所有写操作都必须带 gid。漏了服务端永远收到 0，任何按钮都会
     # 静默失败——而前端失败也是 reload，用户只看到页面闪一下。
     _rsrc = (ROOT / "garmin_cn/runsui.py").read_text(encoding="utf-8")
