@@ -135,7 +135,10 @@ def _hsl(t: float, light: int = 62) -> str:
 
 
 EVEN_FROM = "#FFFFFF"
-EVEN_TO = ("#E9DCFF", "#C9A6FF", "#9B5CFF")
+# 白只是柱子的起手一小截，主体是紫——原来三档都太淡（#E9DCFF 几乎等于白），
+# 压在深底上一整条柱子发灰，用户提「紫色太浅、白色太多」。
+EVEN_TO = ("#B98CFF", "#8B4DFF", "#6520C9")
+EVEN_WHITE_STOP = 0.10      # 越过这里就完全是紫，不再有白的成分
 
 
 def _lerp_hex(c1: str, c2: str, t: float) -> str:
@@ -163,14 +166,19 @@ def even_bg(i: int, n: int) -> str:
 
     渐变的紫端随圈序加深，整张表读起来是一条从白到紫的带子；
     每根柱子自己也是左白右紫，所以单独看一根也成立。
+
+    白只在最左 14%（再留一点过渡）就交棒给紫，右端再压深一档——
+    否则「白 → 紫」铺满整条柱子时，前半截全是灰白，饱和度被稀释掉。
     """
     t = (i + 0.5) / max(1, n)
     k = t * (len(EVEN_TO) - 1)
     lo = EVEN_TO[min(int(k), len(EVEN_TO) - 1)]
     hi = EVEN_TO[min(int(k) + 1, len(EVEN_TO) - 1)]
     end = _lerp_hex(lo, hi, k - int(k))
+    deep = _lerp_hex(end, "#2B0B5E", 0.22)     # 右端再压深一档，柱子有纵深
     return (f"url({_STAR_TILE}) repeat, "
-            f"linear-gradient(90deg,{EVEN_FROM},{end})")
+            f"linear-gradient(90deg,{EVEN_FROM} 0%,{end} "
+            f"{EVEN_WHITE_STOP * 100:.0f}%,{deep} 100%)")
 
 
 def rainbow_bg(i: int, n: int) -> str:
@@ -271,8 +279,11 @@ def even_badge_html(uid: str = "gcEven") -> str:
     """
     star = _star_path(80, 80, 72, 31)
     g = f"url(#{uid}Even)"
+    # 白只占最前 12%（和柱子的 EVEN_WHITE_STOP 同口径）：等距排布时
+    # 白→浅紫要走到 33%，整枚徽章看上去就是白的。
+    _lo = 0.12
     stops = "".join(
-        f'<stop offset="{i / (len(EVEN_TO) - 1):.3f}" stop-color="{c}"/>'
+        f'<stop offset="{_lo + i / (len(EVEN_TO) - 1) * (1 - _lo):.3f}" stop-color="{c}"/>'
         for i, c in enumerate(EVEN_TO))
     return f'''<div class="egg-badge" aria-hidden="true">
 <svg viewBox="0 0 160 160" xmlns="http://www.w3.org/2000/svg">
@@ -340,14 +351,15 @@ EGG_CSS = """
 
 /* 「完美匀速」：同族但换成白→紫，卡片描边也一起转淡紫，两枚一眼分得开 */
 .lp.egg-even::before{height:3px;opacity:1;
-  background:linear-gradient(90deg,#FFFFFF,#E9DCFF,#C9A6FF,#9B5CFF)}
-.lp.egg-even{border-color:#4A3D63;
-  box-shadow:0 0 38px -20px rgba(180,140,255,.9)}
+  background:linear-gradient(90deg,#FFFFFF 0%,#B98CFF 16%,#8B4DFF 58%,#6520C9)}
+.lp.egg-even{border-color:#5B3F8F;
+  box-shadow:0 0 42px -18px rgba(150,90,255,.95)}
 .lp.egg-even .lrow .lpace{color:#FBF7FF;
-  text-shadow:0 0 14px rgba(200,170,255,.5)}
-.lp.egg-even .lbar i{box-shadow:0 0 12px rgba(220,200,255,.35)}
+  text-shadow:0 0 14px rgba(185,140,255,.6)}
+.lp.egg-even .lbar i{box-shadow:0 0 14px rgba(160,110,255,.5)}
+/* 副标题是 13px 小字，压到 #6520C9 会糊在深底上：只用前两档，收在亮紫 */
 .egg-even .egg-sub,
-.egg-sub.even{background:linear-gradient(90deg,#FFFFFF,#E9DCFF,#C9A6FF,#9B5CFF);
+.egg-sub.even{background:linear-gradient(90deg,#FFFFFF 0%,#D6BEFF 30%,#A46BFF 70%,#8B4DFF);
   -webkit-background-clip:text;-webkit-text-fill-color:transparent}
 """
 
