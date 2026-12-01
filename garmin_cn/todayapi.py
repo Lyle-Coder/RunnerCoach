@@ -95,13 +95,28 @@ def delta_text(delta: int | None) -> str:
     return f"比近 28 天基准{'低' if delta < 0 else '高'} {abs(delta)}"
 
 
-def para_text(score, delta: int | None) -> str:
-    """hero 里那句解释。恢复度 + 与自己的基线比，两句并一句。"""
+def para_text(score, delta: int | None, res: dict | None = None) -> str:
+    """hero 里那句解释。恢复度 + 与自己的基线比，两句并一句。
+
+    传了 `res` 时，**结论被降级就把原因补上**：恢复度 98 却写着「别上强度」，
+    不解释一句，用户只会觉得分数和结论自相矛盾（2026-12-01 真机问过
+    「为什么数据很好，还是对我评价不高」——就是这行没写）。
+    """
     meta = delta_text(delta)
     try:
-        return f"恢复度 {float(score):.0f}，{meta}。"
+        out = f"恢复度 {float(score):.0f}，{meta}。"
     except (TypeError, ValueError):
-        return meta + "。"
+        out = meta + "。"
+    if res:
+        try:
+            from .coach import stance
+
+            st = stance(res)
+            if st.get("soft") and st.get("why"):
+                out += f"今天降级的原因：{st['why']}。"
+        except Exception:      # noqa: BLE001 - 解释性文字，算不出来就不加
+            pass
+    return out
 
 
 def session(res: dict) -> str:
@@ -333,7 +348,7 @@ def build(store, day: str, today: str | None = None,
             "verdict": verdict(score, res),
             "delta": delta,
             "delta_text": delta_text(delta),
-            "para": para_text(score, delta),
+            "para": para_text(score, delta, res),
             "parts": [{
                 "name": _text(p.get("name"), 8),
                 "score": _int(p.get("score")),

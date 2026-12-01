@@ -1758,7 +1758,7 @@ def home_model() -> dict:
         # 颜色跟结论走：结论已经因为睡眠债降级了，还挂个绿点等于自我否定
         "tone": _hero_tone(res, _sc0),
         "verdict": _verdict(score, res),
-        "para": T.para_text(_sc0, delta),
+        "para": T.para_text(_sc0, delta, res),
         "parts": rd.get("parts") or [],
         # 建议从一整句改成几个胶囊：一句话里塞「St24×2 · 优先补觉」时，
         # 谁都会把它当成一段说明文读过去，而不是三个可执行的动作。
