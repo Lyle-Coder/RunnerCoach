@@ -138,7 +138,10 @@ EVEN_FROM = "#FFFFFF"
 # 白只是柱子的起手一小截，主体是紫——原来三档都太淡（#E9DCFF 几乎等于白），
 # 压在深底上一整条柱子发灰，用户提「紫色太浅、白色太多」。
 EVEN_TO = ("#B98CFF", "#8B4DFF", "#6520C9")
-EVEN_WHITE_STOP = 0.10      # 越过这里就完全是紫，不再有白的成分
+# 白 → 紫的过渡占到柱子的 38%（上一版只留 10%，整条柱子被紫吃满，
+# 白只剩最左一小条，反过来变成「紫色太多」）。色值仍用深紫：白多不等于紫浅，
+# 靠拉长白紫过渡来平衡，而不是把紫调回灰白。
+EVEN_WHITE_STOP = 0.38
 
 
 def _lerp_hex(c1: str, c2: str, t: float) -> str:
@@ -167,8 +170,8 @@ def even_bg(i: int, n: int) -> str:
     渐变的紫端随圈序加深，整张表读起来是一条从白到紫的带子；
     每根柱子自己也是左白右紫，所以单独看一根也成立。
 
-    白只在最左 14%（再留一点过渡）就交棒给紫，右端再压深一档——
-    否则「白 → 紫」铺满整条柱子时，前半截全是灰白，饱和度被稀释掉。
+    白 → 紫的过渡占前 38%，之后是紫到深紫——白和紫各占一端，
+    既不「整条发白」（白铺满时饱和度被稀释），也不「整条吃紫」。
     """
     t = (i + 0.5) / max(1, n)
     k = t * (len(EVEN_TO) - 1)
@@ -279,9 +282,9 @@ def even_badge_html(uid: str = "gcEven") -> str:
     """
     star = _star_path(80, 80, 72, 31)
     g = f"url(#{uid}Even)"
-    # 白只占最前 12%（和柱子的 EVEN_WHITE_STOP 同口径）：等距排布时
-    # 白→浅紫要走到 33%，整枚徽章看上去就是白的。
-    _lo = 0.12
+    # 白占前 30%（和柱子同口径：白紫要看得见两头）——上一版只留 12%，
+    # 徽章整枚发紫。等距排布时白→浅紫本来会拖到 33%，这里显式给个 30%。
+    _lo = 0.30
     stops = "".join(
         f'<stop offset="{_lo + i / (len(EVEN_TO) - 1) * (1 - _lo):.3f}" stop-color="{c}"/>'
         for i, c in enumerate(EVEN_TO))
@@ -351,7 +354,7 @@ EGG_CSS = """
 
 /* 「完美匀速」：同族但换成白→紫，卡片描边也一起转淡紫，两枚一眼分得开 */
 .lp.egg-even::before{height:3px;opacity:1;
-  background:linear-gradient(90deg,#FFFFFF 0%,#B98CFF 16%,#8B4DFF 58%,#6520C9)}
+  background:linear-gradient(90deg,#FFFFFF 0%,#DCC9FF 32%,#A46BFF 66%,#6520C9)}
 .lp.egg-even{border-color:#5B3F8F;
   box-shadow:0 0 42px -18px rgba(150,90,255,.95)}
 .lp.egg-even .lrow .lpace{color:#FBF7FF;
