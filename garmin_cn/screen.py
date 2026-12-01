@@ -272,6 +272,10 @@ a.rc-up-t .tt::after{content:" ›";color:var(--ink-3,#7A8DA4);font-weight:400}
 .rc-beian a{color:inherit;text-decoration:none;
   border-bottom:1px solid rgba(255,255,255,.16)}
 .rc-beian span{margin:0 6px}
+/* 「关于」里那三条带标签：左对齐、行距松一点，读起来像一份清单 */
+.rc-beian.labeled{text-align:left;line-height:2}
+.rc-beian.labeled div{display:flex;gap:8px}
+.rc-beian.labeled span{color:var(--faint,#7689A2);min-width:56px}
 @media(max-width:380px){
   .rc-hero{gap:10px}
   .rc-ring{flex-basis:96px;width:96px;height:96px}

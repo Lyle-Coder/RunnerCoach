@@ -132,6 +132,8 @@ def main() -> int:
                     help="发布后只保留最近 N 个 APK（默认 1：只留刚发的）；不加就不动历史包")
     ap.add_argument("--prune-only", action="store_true",
                     help="只清理历史 APK，不上传（配合 --prune N）")
+    ap.add_argument("--force", action="store_true",
+                    help="线上已有同版本且内容不同时仍然覆盖（会让缓存继续发旧包）")
     ap.add_argument("--allow-mismatch", action="store_true",
                     help="包内 __version__ 与 versionName 不一致时仍然发布（不推荐）")
     a = ap.parse_args()
@@ -164,6 +166,21 @@ def main() -> int:
     meta = {"version": version, "version_code": code, "file": fname,
             "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
             "notes": a.notes, "published": time.strftime("%Y-%m-%d")}
+
+    # 同名重发会撞上「永久缓存」：文件名里就是版本号，CDN/浏览器看到同一个名字
+    # 就不再回源，用户装到的还是上一份字节。所以先问一句线上是不是已经发过
+    # 这个版本、内容一样不一样。
+    if not a.force:
+        try:
+            cur = json.loads((_ssh(a, f"sudo cat {REMOTE_DIR}/latest.json").stdout or "{}"))
+        except Exception:      # noqa: BLE001 - 读不到就当没发过
+            cur = {}
+        if cur.get("version") == version and cur.get("sha256") \
+                and cur["sha256"] != meta["sha256"]:
+            print(f"× 线上已经有 {version}，但内容不同（sha256 不一致）")
+            print("  同名文件会被 CDN/浏览器永久缓存，用户装到的还是旧字节。")
+            print("  抬一个版本号再发；确实要覆盖就加 --force。")
+            return 4
 
     print(f"包     {apk.name}  {len(data) / 1048576:.1f} MB")
     print(f"版本   {version} ({code})")

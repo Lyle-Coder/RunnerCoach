@@ -1136,18 +1136,31 @@ def coverage() -> dict:
 # 链接到官方查询页**；移动应用备案同理，所以 App 页脚也放一份（审核会看）。
 # 换主体/换域名时只改这里，页脚与「关于」两处同时生效。
 BEIAN_ICP = ("陕ICP备2026035445号-1", "https://beian.miit.gov.cn/")
+# App 备案是独立的一条记录（同一主体的 -2A），应用商店与通管局核查时看这个。
+BEIAN_APP = ("陕ICP备2026035445号-2A", "https://beian.miit.gov.cn/")
 BEIAN_POLICE = ("陕公网安备61019002004543号",
                 "https://beian.mps.gov.cn/#/query/webSearch?code=61019002004543")
 
 
-def beian_html(cls: str = "rc-beian") -> str:
-    """备案那一行（页脚与「关于」共用，避免两个地方写出两个号）。"""
-    icp, pol = BEIAN_ICP, BEIAN_POLICE
-    return (f'<div class="{cls}">'
-            f'<a href="{esc(icp[1])}" target="_blank" rel="noopener">{esc(icp[0])}</a>'
-            '<span>·</span>'
-            f'<a href="{esc(pol[1])}" target="_blank" rel="noopener">{esc(pol[0])}</a>'
-            '</div>')
+def beian_html(cls: str = "rc-beian", labels: bool = False) -> str:
+    """备案那一行（页脚与「关于」共用，避免两个地方写出两个号）。
+
+    `labels=True` 给「关于」用：三条各带一个标签，一眼分得清哪个是网站、
+    哪个是 App、哪个是公安。页脚是淡字，只列号、用 · 分隔，省高度。
+    """
+    items = (("网站备案", BEIAN_ICP), ("App 备案", BEIAN_APP),
+             ("公安备案", BEIAN_POLICE))
+
+    def link(item) -> str:
+        num, url = item
+        return f'<a href="{esc(url)}" target="_blank" rel="noopener">{esc(num)}</a>'
+
+    if labels:
+        rows = "".join(f'<div><span>{esc(lab)}</span> {link(it)}</div>'
+                       for lab, it in items)
+        return f'<div class="{cls} labeled">{rows}</div>'
+    return f'<div class="{cls}">' + '<span>·</span>'.join(link(it) for _, it in items) + '</div>'
+
 
 
 def page(kicker: str, title: str, lede: str, body: str,
@@ -3245,7 +3258,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
              '<div class="note" style="margin-top:8px;font-size:12px;line-height:1.65">'
              + _about_txt + '</div>'
              # 应用备案号也放这儿：应用商店/通管局核查时看得到，用户也能自己验。
-             + beian_html("rc-beian") + '</div>')
+             + beian_html("rc-beian", labels=True) + '</div>')
 
     # 三个数字没必要各发一张卡：它们是一句话的三个分句。
     # 原来 3 张 stat 卡约 110px，换一行 30px，且一眼能连起来读。

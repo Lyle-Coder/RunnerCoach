@@ -89,6 +89,8 @@ def main(argv=None) -> int:
                     help="发布后清掉没被 latest.json / by-base 引用的历史包")
     ap.add_argument("--prune-only", action="store_true",
                     help="只清理历史包，不上传")
+    ap.add_argument("--force", action="store_true",
+                    help="同版本文件已存在时仍然覆盖（会让缓存继续发旧包）")
     ap.add_argument("--probe", action="store_true",
                     help="额外塞一个 _packprobe.py：只有代码包真的接管导入才 import 得到，"
                          "用来验证机制（正式发版别开）")
@@ -114,6 +116,17 @@ def main(argv=None) -> int:
         return 2
 
     fname = f"code-{ver}.zip"
+    # 同版本重发：文件名就是版本号，客户端和 CDN 都会永久缓存，覆盖等于白改。
+    if not a.force:
+        try:
+            r = _ssh(a, f"test -f {REMOTE_DIR}/{fname} && echo yes")
+            exists = "yes" in (r.stdout or "")
+        except Exception:      # noqa: BLE001
+            exists = False
+        if exists:
+            print(f"× 线上已经有 {fname}，同名重发会被缓存住（客户端还会校验 sha256 失败）")
+            print("  换个版本号（-N 加一）再发；确实要覆盖就加 --force。")
+            return 4
     out = ROOT / "dist" / fname
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
