@@ -534,9 +534,13 @@ def build_html(res: dict, sync_at: str | None = None,
         # 否则半栏宽度会被 「5′06″ · HR87 · 13′ · 133 kcal」 挤成省略号。
         cls = "aact" + (" span2" if (n_act == 1 or (n_act % 2 == 1 and idx == n_act - 1)) else "")
         vcls = "aact-v" if n_act <= 2 else "aact-v sm"
+        # 爬升：跑步的人看它比看卡路里多。平地日常跑常是 0~10 m，
+        # 那就干脆不写——「↑0 m」只是噪声。
+        _asc = num(a.get("ascent")) or 0
         sub = " · ".join(x for x in (
             metric,
             f"HR{_f(a.get('avg_hr'))}",
+            f"↑{_asc:.0f} m" if _asc >= 5 else "",
             _dur if n_act == 1 else "",
             f"{num(a.get('calories')) or 0:.0f} kcal" if n_act == 1 else "",
         ) if x)
@@ -664,8 +668,22 @@ def build_html(res: dict, sync_at: str | None = None,
     else:
         body_rows = ('<div class="empty today-empty">今天还没有训练记录。'
                      '练完同步后显示在这里。</div>')
+    # 今日合计：里程 + 爬升。标题右侧留给本周跑量，这两个数贴着标题走，
+    # 一眼就能回答「今天一共跑了多少、爬了多少」。
+    # 合计按**今天全部活动**算，不是按下面显示的 5 格：方块最多 5 个，
+    # 但「今日训练」这个标题说的是整天（今天 7 条时两者差 0.2 km / 54 m）。
+    _day_acts = [x for x in acts if (x.get("date") or "")[:10] == res["date"]]
+    _t_km = sum((num(x.get("distance_m"), 0) or 0) for x in _day_acts) / 1000
+    _t_asc = sum((num(x.get("ascent"), 0) or 0) for x in _day_acts)
+    t_head = ""
+    if t_acts:
+        _bits = [f"{_t_km:.2f} km"]
+        if _t_asc >= 5:
+            _bits.append(f"爬升 {_t_asc:.0f} m")
+        t_head = f'<span class="cht">{" · ".join(_bits)}</span>'
     today_card = (f'<div class="card today-card">'
-                  f'<div class="chd"><h3>今日训练</h3>{wk_head}</div>'
+                  f'<div class="chd"><div class="chl"><h3>今日训练</h3>{t_head}</div>'
+                  f'{wk_head}</div>'
                   f'{body_rows}</div>')
 
     # 身体电量：当前值 / 曲线来自 live.py 在出图前的实时拉取（bb_now / bb_series）
@@ -954,6 +972,9 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
 .aline b{{font-size:19px;font-weight:600;color:#9AA5B1;white-space:nowrap;flex:none}}
 .chd{{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}}
 .chd h3{{margin-bottom:0}}
+.chl{{display:flex;align-items:baseline;gap:10px;min-width:0}}
+.cht{{font-size:21px;color:#9FB0C4;white-space:nowrap}}
+.cht b{{color:#E8EEF6;font-weight:600}}
 .chw{{font-size:20px;color:#7F8A97;flex:none}}
 .chw b{{font-size:26px;color:#4FD6A6;font-weight:700;margin:0 2px}}
 .nutri{{display:flex;flex-direction:column;gap:6px;margin-top:9px}}

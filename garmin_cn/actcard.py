@@ -1208,10 +1208,15 @@ def group_laps(laps: list[dict], max_rows: int = 11) -> list[dict]:
 
 
 def lap_rows(laps: list[dict], theme: dict | None = None,
-             egg: dict | None = None) -> str:
-    """分圈表。`egg` 命中时把每根条换成连续彩虹（判定见 easteregg.py）。"""
+             egg: dict | None = None, even: dict | None = None) -> str:
+    """分圈表。`egg` 命中换彩虹，`even` 命中换白紫星（判定见 easteregg.py）。
+
+    **不再合并圈**：10 圈以内一屏排得下，更多就向下堆叠（2026-12-01 用户要求）。
+    合并的代价是「圈号变成 3-4」、配速和心率被加权平均，看起来像分圈错了；
+    宁可让图变长一点，也要和佳明 App 的圈一一对应。
+    """
     th = theme or theme_for(None)
-    real = group_laps(laps)
+    real = [l for l in laps if (l.get("pace_s") or 0) > 0]
     if not real:
         return '<div class="empty">无分圈数据</div>'
     paces = [l["pace_s"] for l in real]
@@ -1246,7 +1251,12 @@ def lap_rows(laps: list[dict], theme: dict | None = None,
         # 彩蛋：不再按快慢配色，按「第几圈」沿色带走，越到后段越偏紫蓝。
         # 判定用的是原始圈（group_laps 合并过的行不再重判），所以超过 10 圈的
         # 活动合并成几行后，彩虹依然落在同一张表里。
-        color = EG.rainbow_bg(i, len(real)) if egg else _mix("#4FD6A6", "#E8843A", k)
+        if even:
+            color = EG.even_bg(i, len(real))
+        elif egg:
+            color = EG.rainbow_bg(i, len(real))
+        else:
+            color = _mix("#4FD6A6", "#E8843A", k)
         _dm = l["dist_m"]
         if nominal and not l.get("is_partial") and abs(_dm - nominal) <= nominal * 0.02:
             _dm = nominal
@@ -1598,6 +1608,8 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     # 彩蛋：只看这一张图要画的那种「圈」——间歇卡用强度组，普通卡用分圈。
     # 判定放在渲染之前，两条路径共用同一枚徽章。
     egg = EG.evaluate(laps, iv)
+    # 「完美匀速」只在普通分圈卡上判：间歇课本来就该有快有慢，套「匀速」没意义。
+    even = EG.evaluate_even(laps) if (not iv and not egg) else None
     # 爬楼课：距离是楼层折算的，配速/步幅/每公里这些口径对它没有意义。
     # 判据是间歇结构首档叫「爬升」——不是靠活动名或运动类型猜。
     stair = False
@@ -1635,8 +1647,9 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     else:
         # 12 而不是 10：10 公里跑者正好 11 圈，卡在阈值上会被合成「每 2 圈」，
         # 和佳明 App 的每公里对不上（用户报「分圈配速和佳明不一样」，先从这里来）。
-        if n_real > 11:
-            lap_title, lap_sub = "分段", f"每 {math.ceil(n_real / 11)} 圈合并"
+        if n_real > 10:
+            # 超过 10 圈不合并，直接向下堆叠；行距收窄（.tight）保证还能读
+            lap_title, lap_sub = "分圈", f"{n_real} 圈"
         elif n_real <= 1:
             # 单圈活动（骑行代步、短距离）按「每公里」标题会显得莫名其妙
             lap_title, lap_sub = "全程", "未分段"
@@ -1644,18 +1657,26 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
             lap_title, lap_sub = ("分圈" if SP.family(row.get("type")) == "bike" else "每公里"), f"{n_real} 圈"
         if is_coros and detail.get("lap_distance_m") != 1000 and n_real > 1:
             lap_title, lap_sub = "分圈", f"{n_real} 圈"
-        lap_html = lap_rows(laps, th, egg=egg)
+        lap_html = lap_rows(laps, th, egg=egg, even=even)
     if bike_iv:
         from .cycling import interval_html
         lap_title, lap_sub = "骑行功率间歇", f'{bike_iv["sets"]} 组 · 按功率区分工作与恢复'
         lap_html = interval_html(bike_iv)
     if egg:
         unit = "组" if egg["kind"] == "interval" else "圈"
-        lap_sub = (f'{lap_sub} · <em class="egg-sub">'
-                   f'{egg["sets"]} {unit}完美渐加速</em>')
-    head_cls = "head egg" if egg else "head"
-    lp_cls = "card lp egg" if egg else "card lp"
-    egg_badge = EG.badge_html(EG.badge_uid(row, title)) if egg else ""
+        # 副标题整句换掉，不再拼「10 圈 · 10 圈完美渐加速」那种重复
+        lap_sub = f'<em class="egg-sub">{egg["sets"]} {unit}完美渐加速</em>'
+    elif even:
+        lap_sub = f'<em class="egg-sub">{even["sets"]} 圈完美匀速跑</em>'
+    head_cls = "head egg" if (egg or even) else "head"
+    lp_cls = ("card lp egg egg-even" if even
+              else ("card lp egg" if egg else "card lp"))
+    if even:
+        egg_badge = EG.even_badge_html(EG.badge_uid(row, title))
+    elif egg:
+        egg_badge = EG.badge_html(EG.badge_uid(row, title))
+    else:
+        egg_badge = ""
     # 图上只用橙点标出被校准过的采样点，不再在页脚写「修正了多少点」——
     # 那是数据处理的中间量，看板上不需要（问起来反而要解释）。
     cad_avg = s.get("cad_avg")

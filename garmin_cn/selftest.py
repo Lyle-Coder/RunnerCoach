@@ -397,9 +397,9 @@ def run() -> int:
     assert _egg_html.count("linear-gradient(90deg,hsl(") == 10, \
         "10 根分圈条都要换成彩虹"
     assert "10 圈完美渐加速" in _egg_html
-    # 未命中：中途掉速 / 不足 5 圈 / 匀速，都不能出徽章与彩虹
+    # 未命中：中途掉速 / 不足 5 圈 / 时快时慢（既非渐加速也非匀速）
     for _ps in ([330, 325, 340, 315, 310, 305], [330, 325, 320, 315],
-                [330] * 6):
+                [330, 322, 335, 318, 330, 325]):
         _h = ACTCARD.build_html(
             _egg_row, {"laps": _laps(_ps),
                        "training": {"interval": False, "type": "running"}},
@@ -412,12 +412,38 @@ def run() -> int:
     _tail = _laps(_ramp) + [{"idx": 11, "dist_m": 80.0, "dur_s": 90.0,
                              "pace_s": 1125.0, "is_partial": True}]
     assert EG.evaluate(_tail)["sets"] == 10
-    # 12 圈会被合并成 6 行：判定用原始圈，彩虹落在合并后的每一行
+    # 12 圈**不再合并**（2026-12-01 用户要求）：彩虹落在每一圈上，圈号与佳明一一对应
     _long_html = ACTCARD.build_html(
         _egg_row, {"laps": _laps(list(range(360, 300, -5)))},
         None, None, "12 圈")
     assert '<div class="egg-badge"' in _long_html
-    assert _long_html.count("linear-gradient(90deg,hsl(") == 6
+    assert _long_html.count("linear-gradient(90deg,hsl(") == 12, \
+        "12 圈应该画 12 根条，不再合成 6 行"
+
+    # ---- 「完美匀速」彩蛋：白→紫 + 星星，和彩虹那枚互斥 -------------------
+    _even_ps = [323, 322, 322, 322, 323, 322]
+    _even_html = ACTCARD.build_html(
+        _egg_row, {"laps": _laps(_even_ps),
+                   "training": {"interval": False, "type": "running"}},
+        None, None, "匀速跑")
+    assert '<div class="egg-badge"' in _even_html
+    assert EG.BADGE_EVEN_LINE2 in _even_html, "徽章文案要是「匀速跑」"
+    assert 'class="card lp egg egg-even"' in _even_html, "分圈卡要切匀速样式"
+    assert "6 圈完美匀速跑" in _even_html
+    # 数星星纹理而不是数渐变字符串：CSS 里那两条 .egg-even 规则也含同样的渐变
+    assert _even_html.count("url(data:image/svg") == 6, \
+        "每根条都要是白→紫渐变 + 星星纹理"
+    assert "linear-gradient(90deg,#FFFFFF" in _even_html
+    assert "linear-gradient(90deg,hsl(" not in _even_html, \
+        "匀速彩蛋不该用彩虹配色"
+    # 差 3 秒就不算匀速（阈值 2 秒）
+    _no_even = ACTCARD.build_html(
+        _egg_row, {"laps": _laps([323, 322, 325, 322, 323, 322]),
+                   "training": {"interval": False, "type": "running"}},
+        None, None, "差 3 秒")
+    # 只查类名与徽章文案：EGG_CSS 是常驻注入的，`egg-even` 这个字符串本来就在样式里
+    assert 'class="card lp egg egg-even"' not in _no_even
+    assert 'class="egg-badge"' not in _no_even
     # 间歇：强度组（非恢复段）逐组变快，6 组全彩虹 + 徽章
     _egg_pts: list[dict] = []
     _t = 0.0
@@ -6824,9 +6850,9 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.35 → 207：重打包修「装完仍显示 2.1.33」
-    # ——src/main/python 没同步，包内 __version__ 比 versionName 旧一版）。
-    assert 'versionCode = 207' in (
+    # 每次发版要同步改这里（本次 2.1.36 → 208：分圈不再合并、完美匀速彩蛋、
+    # 今日训练补爬升；kernel 有改动，只能走 APK）。
+    assert 'versionCode = 208' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
