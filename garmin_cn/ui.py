@@ -1132,6 +1132,24 @@ def coverage() -> dict:
     return cov
 
 
+# 备案信息：工信部 ICP 与公安联网备案。法规要求网站在底部**可见并把备案号
+# 链接到官方查询页**；移动应用备案同理，所以 App 页脚也放一份（审核会看）。
+# 换主体/换域名时只改这里，页脚与「关于」两处同时生效。
+BEIAN_ICP = ("陕ICP备2026035445号-1", "https://beian.miit.gov.cn/")
+BEIAN_POLICE = ("陕公网安备61019002004543号",
+                "https://beian.mps.gov.cn/#/query/webSearch?code=61019002004543")
+
+
+def beian_html(cls: str = "rc-beian") -> str:
+    """备案那一行（页脚与「关于」共用，避免两个地方写出两个号）。"""
+    icp, pol = BEIAN_ICP, BEIAN_POLICE
+    return (f'<div class="{cls}">'
+            f'<a href="{esc(icp[1])}" target="_blank" rel="noopener">{esc(icp[0])}</a>'
+            '<span>·</span>'
+            f'<a href="{esc(pol[1])}" target="_blank" rel="noopener">{esc(pol[0])}</a>'
+            '</div>')
+
+
 def page(kicker: str, title: str, lede: str, body: str,
          chips: str = "", foot: str = "数据只保存在本机，不上传任何第三方。",
          back: tuple[str, str] | None = None, action: str = "",
@@ -1161,7 +1179,7 @@ def page(kicker: str, title: str, lede: str, body: str,
     # 页头不再放品牌角标：原生顶栏已经有一枚同样的图形（0.6.11），
     # 两枚叠在左上角显得重复。页脚左下角的字标保留，仍是同一个图形。
     foot_html = ('<div class="rc-foot">' + BR.badge_html(18) +
-                 '<span>RunnerCoach</span></div>' + esc(foot))
+                 '<span>RunnerCoach</span></div>' + esc(foot) + beian_html())
     lede_html = "" if screen else f'<p class="lede">{esc(lede)}</p>'
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -3225,7 +3243,9 @@ def me_page(web: bool = False, group_row: str = "") -> str:
              '<div class="note" style="margin-top:2px">跑步与骑行训练助手</div>'
              '</div></div>'
              '<div class="note" style="margin-top:8px;font-size:12px;line-height:1.65">'
-             + _about_txt + '</div></div>')
+             + _about_txt + '</div>'
+             # 应用备案号也放这儿：应用商店/通管局核查时看得到，用户也能自己验。
+             + beian_html("rc-beian") + '</div>')
 
     # 三个数字没必要各发一张卡：它们是一句话的三个分句。
     # 原来 3 张 stat 卡约 110px，换一行 30px，且一眼能连起来读。

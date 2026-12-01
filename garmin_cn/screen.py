@@ -266,6 +266,12 @@ a.rc-up-t .tt::after{content:" ›";color:var(--ink-3,#7A8DA4);font-weight:400}
    旋转入口，再来一个 App 按钮既重复又会触发额外的系统旋转提示。 */
 .rc-foot-line{margin-top:2px;font-size:11px;color:var(--faint,#7689A2);
   text-align:center;letter-spacing:.2px}
+/* 备案：法规要求「可见 + 能点进官方查询」，压在页脚最下面一行，不抢内容。 */
+.rc-beian{margin-top:6px;font-size:11px;color:var(--faint,#7689A2);
+  text-align:center;line-height:1.7;word-break:break-all}
+.rc-beian a{color:inherit;text-decoration:none;
+  border-bottom:1px solid rgba(255,255,255,.16)}
+.rc-beian span{margin:0 6px}
 @media(max-width:380px){
   .rc-hero{gap:10px}
   .rc-ring{flex-basis:96px;width:96px;height:96px}
