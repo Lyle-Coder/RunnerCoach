@@ -1922,9 +1922,9 @@ def _home_html(m: dict) -> str:
         _nap_min = int((b.get("nap_min") or 0))
     except (TypeError, ValueError):
         _nap_min = 0
-    _nap_line = ('<div class="rc-nutline">'
-                 + (f'今日小睡 {_nap_min} 分 · ' if _nap_min else '午睡漏记了？')
-                 + '<a href="/nap">补录小睡 →</a></div>')
+    _nap_line = ('<a class="rc-nutline rc-nap" href="/nap">'
+                 + (f'今日小睡 {_nap_min} 分' if _nap_min else '午睡漏记了？')
+                 + '<b>补录 →</b></a>')
     body_html = (f'<section class="rc-panel rc-body-panel">'
                  f'<div class="rc-panel-hd"><span class="rc-eyebrow">身体数据</span>'
                  f'<span class="rc-win">近 14 天趋势</span></div>'

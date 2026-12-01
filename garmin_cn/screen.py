@@ -146,6 +146,12 @@ _BASE = """
 .rc-nutline a{display:flex;align-items:center;flex:1 1 100%;min-height:40px;
   margin:2px 0 -6px;text-decoration:none}
 .rc-nutline i{font-style:normal;color:var(--faint,#7689A2)}
+/* 「补录小睡」这一行**整行就是一个链接**：套上面那条 `.rc-nutline a`
+   （flex:1 1 100% + 40 高）会变成「一行说明 + 一个 40 高的链接」两块，
+   白占 90px，设计语言里最忌这种空。压成一行 32 高的触控目标，右边给动作词。 */
+.rc-nap{flex-wrap:nowrap;align-items:center;justify-content:space-between;
+  min-height:32px;margin-top:6px;padding-top:4px;text-decoration:none;font-size:12px}
+.rc-nap b{font-weight:600;color:var(--acc,#4C8DFF);white-space:nowrap}
 /* 身体数据 2×2：--surface-2 底、**无边框**。
    原来是「半透明底 + 1px 蓝边」套在大卡里，正是设计语言 §4.3 禁止的
    「卡里套卡」——两层描边叠在一起，边缘会显脏。 */
