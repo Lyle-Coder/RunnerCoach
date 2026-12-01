@@ -309,6 +309,49 @@ def _cookie_dict(headers) -> dict[str, str]:
     return jar
 
 
+# 小米把「这张票已经作废」直接当值写回来：`Set-Cookie: passToken=EXPIRED`，
+# serviceLogin 的 JSON 里也可能是 `"passToken":"EXPIRED"`。**它不是票据，是个
+# 死亡标记**。当成新票存回磁盘，下一次就一定登不上——而且会覆盖掉原本还能用
+# 的那张（2026-12-01 在线上文件里实测到过）。
+DEAD_TOKEN = {"expired", "null", "none", "undefined", "0", "false"}
+
+
+def _alive_token(v) -> str:
+    """把「作废标记」当作空值，只返回还能用的票据。"""
+    text = str(v or "").strip()
+    return "" if text.lower() in DEAD_TOKEN else text
+
+
+def _alive_uid(v) -> str:
+    """`userId` 只认纯数字。
+
+    小米在票据失效时会把 Set-Cookie 一起标成 `userId=EXPIRED`，照抄就会把真实
+    的 12 位 id 覆盖成 7 个字母——线上文件里实测到过，界面立刻显示「登录态异常」。
+    """
+    text = _alive_token(v)
+    return text if text.isdigit() else ""
+
+
+def _scrub_cookie(text: str) -> str:
+    """Cookie 串里剔掉 `passToken=EXPIRED` 这种死键。
+
+    发出去只会让小米更确信这张票废了；存下来则会在下一次 show 给界面
+    「已登录」，然后同步又失败。宁可让 `passToken` 真的空着。
+    """
+    if not text:
+        return ""
+    keep = []
+    for part in str(text).split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        k, _, v = part.partition("=")
+        if k.strip() in ("passToken", "serviceToken") and not _alive_token(v):
+            continue
+        keep.append(part)
+    return "; ".join(keep)
+
+
 def _cookie_str(jar: dict[str, str]) -> str:
     return "; ".join(f"{k}={v}" for k, v in jar.items() if v)
 
@@ -404,17 +447,19 @@ class MiCloud:
             d = json.loads(self.auth_path.read_text(encoding="utf-8"))
         except Exception:
             return False
-        self.user_id = str(d.get("userId") or "")
+        self.user_id = _alive_uid(d.get("userId"))
         self.pass_token = str(d.get("passToken") or "")
-        self.cookie_raw = str(d.get("cookie") or "")
-        self._cookie = str(d.get("session") or "")
+        self.cookie_raw = _scrub_cookie(str(d.get("cookie") or ""))
+        self._cookie = _scrub_cookie(str(d.get("session") or ""))
         self.saved_at = str(d.get("saved_at") or "")
         self.region = d.get("region") or self.region
         # 短信验证那一步拿到的 Cookie 里其实带着 userId / passToken，但 body 里没有，
         # 当初只从 body 取就会存成空——回头从 Cookie 补齐，省得显示「userId=未知」。
+        self.pass_token = _alive_token(self.pass_token)
         jar = _cookie_parse(self.cookie_raw or self._cookie)
-        self.user_id = self.user_id or jar.get("userId", "")
-        self.pass_token = self.pass_token or jar.get("passToken", "")
+        self.user_id = _alive_uid(self.user_id) or _alive_uid(jar.get("userId", ""))
+        self.pass_token = (self.pass_token
+                           or _alive_token(jar.get("passToken", "")))
         if d.get("ssecurity"):
             try:
                 self._ssecurity = base64.b64decode(d["ssecurity"])
@@ -433,9 +478,9 @@ class MiCloud:
             "saved_at": self.saved_at,
         }
         if self.cookie_raw:
-            data["cookie"] = self.cookie_raw
+            data["cookie"] = _scrub_cookie(self.cookie_raw)
         if self._cookie:
-            data["session"] = self._cookie
+            data["session"] = _scrub_cookie(self._cookie)
         if self._ssecurity:
             data["ssecurity"] = base64.b64encode(self._ssecurity).decode()
         self.auth_path.write_text(json.dumps(data, ensure_ascii=False, indent=1),
@@ -458,7 +503,7 @@ class MiCloud:
     def cookie_header(self) -> str:
         """送给 account.xiaomi.com 的 Cookie。整串优先，其次拼 userId+passToken。"""
         if self.cookie_raw:
-            return self.cookie_raw
+            return _scrub_cookie(self.cookie_raw)
         parts = []
         if self.user_id:
             parts.append(f"userId={self.user_id}")
@@ -486,9 +531,10 @@ class MiCloud:
             raise MiAuthError(
                 f"这串 Cookie 里没有小米的会话（只有 {', '.join(sorted(names))[:120]}）。"
                 "要的是 account.xiaomi.com 域下的，不是 i.mi.com 页面的其它 cookie")
-        self.cookie_raw = "; ".join(f"{k}={v}" for k, v in jar.items())
-        self.user_id = jar.get("userId") or jar.get("cUserId") or ""
-        self.pass_token = jar.get("passToken") or ""
+        self.cookie_raw = _scrub_cookie("; ".join(f"{k}={v}" for k, v in jar.items()))
+        self.user_id = (_alive_uid(jar.get("userId"))
+                        or _alive_uid(jar.get("cUserId")))
+        self.pass_token = _alive_token(jar.get("passToken"))
         self.save(note="cookie")
 
     # ---------- 登录 ----------
@@ -890,16 +936,18 @@ class MiCloud:
         # 不接住的话，下一次还拿旧票，而小米那边已经把它作废了——表现就是
         # 「隔一阵就要重新登录」。登录那条路接了，续期这条路以前漏了。
         _jar = _cookie_dict(hd)
-        if _jar.get("passToken"):
-            self.pass_token = str(_jar["passToken"])
-        if _jar.get("userId"):
-            self.user_id = str(_jar["userId"])
+        _tok = _alive_token(_jar.get("passToken"))
+        if _tok:
+            self.pass_token = _tok
+        _uid = _alive_uid(_jar.get("userId"))
+        if _uid:
+            self.user_id = _uid
         sec = info.get("ssecurity") or _pragma_ssecurity(hd)
         if sec:
             self._ssecurity = base64.b64decode(sec)
             if info.get("location"):
                 self._cookie = self._follow(info["location"], seed=cookie)
-            self.pass_token = info.get("passToken") or self.pass_token
+            self.pass_token = _alive_token(info.get("passToken")) or self.pass_token
             return True
 
         # 没有 ssecurity：如果给的是带 ticket 的落点，先换 serviceToken，再拿它问一次
@@ -915,7 +963,8 @@ class MiCloud:
                 sec2 = info2.get("ssecurity") or _pragma_ssecurity(hd2)
                 if sec2:
                     self._ssecurity = base64.b64decode(sec2)
-                    self.pass_token = info2.get("passToken") or self.pass_token
+                    self.pass_token = (_alive_token(info2.get("passToken"))
+                                       or self.pass_token)
                     return True
                 if self.pragma_security:
                     self._ssecurity = base64.b64decode(self.pragma_security)

@@ -1077,6 +1077,20 @@ def run() -> int:
         assert _bgsrc.index("MI.keepalive") < _bgsrc.index("lst = G.groups()"), \
             "小米续期排在了拉小组之后：组凭据失效时它也会被跳过"
 
+        # 死票：小米把「这张票废了」写成字面量 EXPIRED 回给我们（Set-Cookie 与
+        # serviceLogin 的 JSON 都可能）。当成新票存回去就是永久登不上——线上
+        # 文件里实测到过一次，别再有第二次。
+        assert _MI._alive_token("EXPIRED") == "", "EXPIRED 被当成了有效票据"
+        assert _MI._alive_token(" V1:abc ") == "V1:abc"
+        _raw = "userId=7; passToken=EXPIRED; serviceToken=EXPIRED; cUserId=9"
+        _clean = _MI._scrub_cookie(_raw)
+        assert "passToken" not in _clean and "serviceToken" not in _clean, _clean
+        assert "userId=7" in _clean and "cUserId=9" in _clean, _clean
+        # userId 也只在是纯数字时才收：票失效时小米会回 `userId=EXPIRED`，
+        # 照抄会把真实 id 覆盖掉（线上实测过，界面立刻显示登录态异常）
+        assert _MI._alive_uid("EXPIRED") == "" and _MI._alive_uid("2208108197") == "2208108197"
+        assert _MI._alive_uid("") == ""
+        # 存盘也要洗：cookie 字段里留着死票，界面上就是「已登录」然后同步失败
         # 换票必须落盘：小米每次 serviceLogin 都可能轮换 passToken 且旧票作废。
         # 以前只有「登录」和「后台保活」会 save，正常同步换完票就丢了，
         # 下次拿旧票去换必然失败——用户感受就是「过一阵子就要重新授权」。

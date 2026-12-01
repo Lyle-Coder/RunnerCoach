@@ -6,6 +6,7 @@
     python tick.py --quiet      # 没有要结算的就一声不吭（给高频 cron 用）
     python tick.py --no-media   # 只结算，不动素材（排查时用）
     python tick.py --no-members # 跳过「组员榜单兜底」（排查时用）
+    python tick.py --no-mi      # 跳过小米票据续期（排查时用）
 
 crontab（服务器是 UTC，脚本内部按北京时间算「今天」）：
 
@@ -120,6 +121,48 @@ def run(*, dry: bool = False, quiet: bool = False,
             "failed": failed, "ms": round(cost)}
 
 
+def mi_keepalive(quiet: bool = True) -> int:
+    """网页版那份小米票据的续期。
+
+    手机上是 App 的后台补传在续；**服务端这份是另一份独立凭据**（用户在网页
+    登录小米时写的），以前没有任何东西碰它——放着一直凉到死，用户哪天在网页
+    上同步体重才发现「登录已失效」。这里跟着 10 分钟的 tick 顺手续一下。
+
+    真实请求受 `mi.keepalive` 内部的 12 小时节流约束（记账在该用户的 meta 表，
+    失败会退避到最长一周），所以高频跑也不会拿一个死凭据去撞小米风控。
+
+    返回真正换过票的账号数。一个账号出问题不能拖累别人，逐个 try。
+    """
+    from garmin_cn import mi as MI
+    from garmin_cn.store import Store
+
+    n = 0
+    for auth in sorted(USERS_DIR.glob("*/data/mi_auth.json")):
+        home = auth.parent.parent
+        db = home / "data" / "garmin.db"
+        if not db.is_file():
+            continue
+        st = None
+        try:
+            st = Store(db)
+            r = MI.keepalive(home, store=st, min_hours=12)
+            if r.get("ok") and not r.get("skip"):
+                n += 1
+            elif not quiet and r.get("skip") not in ("recent", "no_auth"):
+                print(f"小米续期 {home.name}：{r.get('skip')} {r.get('reason', '')}")
+        except Exception as e:      # noqa: BLE001 - 单个账号失败不影响其它人
+            if not quiet:
+                print(f"小米续期 {home.name} 失败：{type(e).__name__}: {e}",
+                      file=sys.stderr)
+        finally:
+            try:
+                if st is not None:
+                    st.conn.close()
+            except Exception:      # noqa: BLE001
+                pass
+    return n
+
+
 def main() -> int:
     dry = "--dry-run" in sys.argv
     quiet = "--quiet" in sys.argv
@@ -140,6 +183,17 @@ def main() -> int:
         except Exception as e:      # noqa: BLE001 - 兜底失败不该拦住结算
             if not quiet:
                 print(f"组员榜单兜底失败：{type(e).__name__}: {e}", file=sys.stderr)
+    # 小米票据续期：和赛季结算完全无关，配没配内容都要做——它是「网页版同步
+    # 体重还要不要重新登录」的唯一保命机制。放在结算之前：结算可能因为内容
+    # 没配而提前 return，票据不该跟着没人管。
+    if "--no-mi" not in sys.argv:
+        try:
+            _mn = mi_keepalive(quiet=quiet)
+            if not quiet and _mn:
+                print(f"小米票据续期：{_mn} 个账号换到新票")
+        except Exception as e:      # noqa: BLE001 - 续期失败不能挡住结算
+            if not quiet:
+                print(f"小米票据续期失败：{type(e).__name__}: {e}", file=sys.stderr)
     # 内容没配就别跑了，免得刷一屏 503 日志
     if not EXP.POOL_PATH.is_file():
         print(f"赛季内容未配置：{EXP.POOL_PATH}", file=sys.stderr)
