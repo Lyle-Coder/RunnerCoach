@@ -100,6 +100,9 @@ def main() -> int:
         # 运动设置：心率区间 / FTP。表单提交到 /app/sports，由 webapp 转成
         # sports.save_settings()，不经过 App 的 /__sports（那条只认本机）。
         html = ui.sports_page("", (qs.get("msg") or [""])[0])
+    elif kind == "nap":
+        # 补录小睡：表单提交到 /app/nap/add（`_webify` 会把 action 改写过去）。
+        html = ui.nap_page(qs, back="/app")
     elif kind == "garmin-api":
         # 佳明官方 API 配置页：网页版（iPhone 没有 App）唯一的接入口。
         # 同一份渲染函数，`web=True` 只换表单地址和几句文案。

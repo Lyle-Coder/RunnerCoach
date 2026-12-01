@@ -88,6 +88,25 @@ def nap_of(date: str) -> dict:
     }
 
 
+def del_nap(date: str) -> dict:
+    """撤销该天**最后一条**补录（误点的最常见情况）。
+
+    不做「清空整天」：一天补两条很常见（午睡 + 傍晚小憩），全删掉反而要重录。
+    """
+    data = _load()
+    naps = data.get("naps") or {}
+    items = naps.get(date) or []
+    if items:
+        items.pop()
+        if items:
+            naps[date] = items
+        else:
+            naps.pop(date, None)
+        data["naps"] = naps
+        _save(data)
+    return nap_of(date)
+
+
 def merge(garmin_min, date: str) -> tuple[int, str]:
     """佳明与手动二选一，返回 (分钟, 来源)。
 

@@ -1781,6 +1781,8 @@ def home_model() -> dict:
         },
         "body": {
             "dd": _dd,
+            # 今日小睡（分钟）：佳明漏记午睡很常见，页面据此给「补录」入口
+            "nap_min": int(sleep.get("nap_min") or 0),
             # (标签, 数值, 单位, 说明)；数值为空时组件自己画「—」
             "cells": [
                 (f"睡眠 · {_dd}",
@@ -1914,11 +1916,20 @@ def _home_html(m: dict) -> str:
                   '<div class="rc-nutline"><a href="/garmin-api">'
                   + "、".join(_miss)
                   + " 今天还没同步到 · 去「佳明」体检 / 补最近 7 天</a></div>")
+    # 小睡单独一行：佳明漏记午睡很常见，而睡眠债是「主睡眠 + 小睡」算的，
+    # 少记一段就高估缺口、把今日处方压低。入口放在数据旁边，才有人会去补。
+    try:
+        _nap_min = int((b.get("nap_min") or 0))
+    except (TypeError, ValueError):
+        _nap_min = 0
+    _nap_line = ('<div class="rc-nutline">'
+                 + (f'今日小睡 {_nap_min} 分 · ' if _nap_min else '午睡漏记了？')
+                 + '<a href="/nap">补录小睡 →</a></div>')
     body_html = (f'<section class="rc-panel rc-body-panel">'
                  f'<div class="rc-panel-hd"><span class="rc-eyebrow">身体数据</span>'
                  f'<span class="rc-win">近 14 天趋势</span></div>'
                  f'<div class="rc-body">{"".join(cells)}</div>'
-                 f'{_nut_line}{_miss_line}</section>')
+                 f'{_nut_line}{_miss_line}{_nap_line}</section>')
 
     # ---- 计划一条 --------------------------------------------------------
     p = m["plan"]
@@ -2879,6 +2890,79 @@ def sports_page(token: str, message: str = "") -> str:
              + f'<div class="note">{esc(S.NOTE)}</div>'
                '<div class="pager"><button class="btn primary" type="submit">保存运动设置</button></div></form>')
     return page("SPORTS · 运动设置", "运动设置", "可以分别设置跑步和骑行的参数", body, back=("返回我的", "/me"))
+
+
+def nap_page(q: dict | None = None, back: str = "/") -> str:
+    """补录小睡（近 7 天）。
+
+    为什么要有这一页：佳明的小睡只在「设备长时间静止 + 不在常规睡眠时段 +
+    单次不超过 3 小时」时才记（官方口径，且官方自己也说手动触发更可靠），
+    午睡漏记非常常见。而睡眠债是「主睡眠 + 小睡」对动态需求算的——漏一段
+    就高估一截，直接把今日处方压低（用户看到的正是「数据很好却让我别上强度」）。
+
+    补录与佳明数据**二选一**（`manual.merge`：有佳明就信佳明），同一段小睡
+    不会算两遍。
+    """
+    import datetime as _dt
+
+    from . import manual as MAN
+    from .appapi import DB
+    from .store import Store
+
+    today = _dt.date.today()
+    try:
+        store = Store(DB)
+    except Exception:      # noqa: BLE001 - 读不到库就只显示手动那一列
+        store = None
+    rows = []
+    for i in range(7):
+        d = today - _dt.timedelta(days=i)
+        ds = d.isoformat()
+        row = {}
+        if store is not None:
+            try:
+                row = store.day(ds) or {}
+            except Exception:      # noqa: BLE001
+                row = {}
+        g = int(row.get("nap_min") or 0)
+        man = MAN.nap_of(ds)
+        lab = "今天" if i == 0 else ("昨天" if i == 1 else
+                                    "周" + "一二三四五六日"[d.weekday()])
+        bits = []
+        if g:
+            bits.append(f"佳明 {g} 分")
+        if man.get("minutes"):
+            bits.append(f"手动 {man['minutes']} 分")
+        txt = " · ".join(bits) or "没有记录"
+        btns = "".join(
+            f'<button class="btn" name="minutes" value="{v}" '
+            f'style="padding:5px 9px;font-size:13px">{v}′</button>'
+            for v in (15, 30, 60, 90))
+        undo = ""
+        if man.get("minutes"):
+            undo = ('<button class="btn" name="del" value="1" '
+                    'style="padding:5px 9px;font-size:13px">撤销</button>')
+        # 两行：上面「哪天 + 现在记了多少」，下面一排补录按钮。
+        # 挤成一行在 430px 宽的手机上会把第 4 个按钮顶出去（还带歪整页宽度）。
+        rows.append(
+            '<div style="padding:12px 0;border-bottom:1px solid var(--line)">'
+            '<div style="display:flex;align-items:baseline;gap:10px">'
+            f'<b style="min-width:42px">{esc(lab)}</b>'
+            f'<span class="note" style="font-size:12px">{esc(ds[5:])}</span>'
+            f'<span style="flex:1;text-align:right;font-size:14px">{esc(txt)}</span>'
+            '</div>'
+            f'<form method="post" action="/__nap/add" '
+            'style="display:flex;gap:6px;margin:8px 0 0;flex-wrap:wrap">'
+            f'<input type="hidden" name="date" value="{esc(ds)}">{btns}{undo}</form>'
+            '</div>')
+    if store is not None:
+        store.conn.close()
+    body = ('<p class="note">佳明只在「长时间静止、不在常规睡眠时段、单次不超过 3 小时」'
+            '时才记小睡，漏记很常见，补一条就行。补录和佳明数据二选一，不会重复累加；'
+            '补完睡眠债和恢复度会立刻按新的总量重算。</p>'
+            + sec("近 7 天", '<div class="card">' + "".join(rows) + '</div>'))
+    return page("NAP · 补录小睡", "补录小睡", "佳明漏记的午睡在这里补", body,
+                back=("返回今日", back))
 
 
 def me_page(web: bool = False, group_row: str = "") -> str:
