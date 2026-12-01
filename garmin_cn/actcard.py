@@ -1225,7 +1225,12 @@ def lap_rows(laps: list[dict], theme: dict | None = None,
         s_idx = max(full, key=lambda x: x["pace_s"])
     total_dist = sum(l["dist_m"] for l in real)
     avg = sum(l["dur_s"] for l in real) * 1000 / total_dist if total_dist else None
-    span = (slow - fast) or 1
+    # 视觉量程要有**下限**：6 个 2 km 分段都在 5'22"~5'23" 时真实跨度只有 1 秒，
+    # 按 1 秒归一化就会把「差 1 秒」画成「差一倍」——柱子从 22% 跳到 100%，
+    # 用户看到的就是「配速明明差不多，柱子却长短不一」（2026-12-01 报的）。
+    # 取 3%（或 8 秒）作量程地板：1 秒的差异只剩一点点，柱子自然接近；
+    # 真有间歇（差 60 秒）时仍然拉满，对比照样看得出来。
+    span = max((slow - fast), max(8.0, fast * 0.03))
     # 名义圈长：Garmin 自动计圈按 2.00 km 切，实际落库是 1999.4 / 2001.2 这种，
     # 直接 %.2f 就会在表里出现「1.99 / 2.00」交替，看着像分圈错乱（用户报的）。
     # 与名义值差 2% 以内就按名义值显示——数字更可信，配速仍用真实距离算。
@@ -1233,9 +1238,11 @@ def lap_rows(laps: list[dict], theme: dict | None = None,
     nominal = _fd[len(_fd) // 2] if _fd else 0.0
     out = []
     for i, l in enumerate(real):
-        k = (l["pace_s"] - fast) / span           # 0=最快 1=最慢
+        k = min(1.0, max(0.0, (l["pace_s"] - fast) / span))   # 0=最快 1=最慢
         # 快 = 短条 + 冷色；慢 = 长条 + 暖色
-        width = 22 + k * 78
+        # 量程地板之后柱子不会再有 22% 那么空：给一个 40 的起点，
+        # 全表接近时是一排等长的「水平条」，而不是一片空槽。
+        width = 40 + k * 60
         # 彩蛋：不再按快慢配色，按「第几圈」沿色带走，越到后段越偏紫蓝。
         # 判定用的是原始圈（group_laps 合并过的行不再重判），所以超过 10 圈的
         # 活动合并成几行后，彩虹依然落在同一张表里。
