@@ -381,6 +381,9 @@ class MiCloud:
         self._cookie = ""
         self._sn = b""
         self.diag = ""
+        # 上次换票/登录的时间（落盘在 mi_auth.json 的 saved_at）。界面拿它算
+        # 「多久没续了」——离线能判断票据新鲜度的唯一线索。
+        self.saved_at = ""
         self.pragma_security = ""
         self.notify_url = ""
         self.captcha_url = ""
@@ -405,6 +408,7 @@ class MiCloud:
         self.pass_token = str(d.get("passToken") or "")
         self.cookie_raw = str(d.get("cookie") or "")
         self._cookie = str(d.get("session") or "")
+        self.saved_at = str(d.get("saved_at") or "")
         self.region = d.get("region") or self.region
         # 短信验证那一步拿到的 Cookie 里其实带着 userId / passToken，但 body 里没有，
         # 当初只从 body 取就会存成空——回头从 Cookie 补齐，省得显示「userId=未知」。
@@ -420,12 +424,13 @@ class MiCloud:
 
     def save(self, note: str = "") -> None:
         self.auth_path.parent.mkdir(parents=True, exist_ok=True)
+        self.saved_at = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
         data = {
             "userId": self.user_id,
             "passToken": self.pass_token,
             "region": self.region,
             "note": note,
-            "saved_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "saved_at": self.saved_at,
         }
         if self.cookie_raw:
             data["cookie"] = self.cookie_raw
@@ -844,6 +849,29 @@ class MiCloud:
         return _login_payload(text), hd
 
     def open_session(self) -> bool:
+        """换票 + **把轮换出来的新票落盘**。
+
+        小米每次 `serviceLogin` 都可能轮换 `passToken` / `serviceToken`，而且
+        旧票随即作废。以前只有「登录」和「后台保活」两条路会 `save()`：
+        正常同步（`mi_sync` → `sync()`）换完票就丢了，下次还拿旧票去换，
+        小米那边已经作废 → 报「登录已失效」→ 用户感受就是「过一阵子就要
+        重新授权」（2026-12-01 反馈）。这里统一在换票出口落盘，所有调用方
+        自动受益，不必各自记得存。
+        """
+        ok = False
+        try:
+            ok = self._open_session()
+            return ok
+        finally:
+            # 只在换票成功时写：失败时内存里的票没变，写一遍只会把原来的
+            # note（密码 / 短信验证 / 浏览器导入）覆盖成 rotate，白丢诊断信息。
+            if ok and self.auth_path.exists():
+                try:
+                    self.save(note="rotate")
+                except Exception:      # noqa: BLE001 - 存不下也要让本次请求走完
+                    pass
+
+    def _open_session(self) -> bool:
         """用现有凭据换 ssecurity + serviceToken。返回是否真的换到了新会话。
 
         三条容易踩空的路，这里都兜住了：

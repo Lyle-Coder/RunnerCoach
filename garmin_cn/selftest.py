@@ -1070,8 +1070,29 @@ def run() -> int:
         _gs.set_meta(_MI.KA_AT, dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
         _ka1 = _MI.keepalive(_gdir, store=_gs)
         assert _ka1.get("skip") == "recent", f"刚续过不该再打小米：{_ka1}"
-        assert "keepalive" in (ROOT / "garmin_cn/bg.py").read_text(
-            encoding="utf-8"), "后台补传没挂小米续期，等于没做"
+        _bgsrc = (ROOT / "garmin_cn/bg.py").read_text(encoding="utf-8")
+        assert "keepalive" in _bgsrc, "后台补传没挂小米续期，等于没做"
+        # 续期必须排在「拉小组」**之前**：组的 token 一过期就 return，
+        # 小米票据跟着没人管，两条不相关的凭据被绑死了。
+        assert _bgsrc.index("MI.keepalive") < _bgsrc.index("lst = G.groups()"), \
+            "小米续期排在了拉小组之后：组凭据失效时它也会被跳过"
+
+        # 换票必须落盘：小米每次 serviceLogin 都可能轮换 passToken 且旧票作废。
+        # 以前只有「登录」和「后台保活」会 save，正常同步换完票就丢了，
+        # 下次拿旧票去换必然失败——用户感受就是「过一阵子就要重新授权」。
+        _misrc = (ROOT / "garmin_cn/mi.py").read_text(encoding="utf-8")
+        assert "def _open_session(" in _misrc, "open_session 没有拆出可包一层的内层"
+        assert 'self.save(note="rotate")' in _misrc, \
+            "换票后没落盘：轮换出来的新票会随进程丢掉"
+        assert "def sync(" in _misrc and _misrc.index("def sync(") > 0
+        _sync_body = _misrc[_misrc.index("def sync("):]
+        _sync_body = _sync_body[:_sync_body.index("\n\ndef ") if "\n\ndef " in _sync_body else 4000]
+        assert "open_session()" in _sync_body, "同步没走换票"
+        # 状态接口要能说出「几天前换的票」，否则界面只能说「应该还有效」
+        _apisrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+        assert '"age_days"' in _apisrc and '"saved_at"' in _apisrc, \
+            "mi_status 没带上票据新鲜度"
+        assert "self.saved_at" in _misrc, "MiCloud 没记住上次换票时间"
 
         # ---------------- 后台补传 ----------------
         # 三个出口全部替换掉（拉组列表 / 上报 / 拉详情），只看调度与记账：

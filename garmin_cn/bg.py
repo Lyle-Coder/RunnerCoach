@@ -143,6 +143,21 @@ def _run(store, today: str | None, force: bool) -> dict:
                                      "relay": relay_info}, run_new, force)
 
         day = today or dt.date.today().isoformat()
+
+        # 小米体重：趁这一轮顺手把会话续一下。App 不是每天开，`passToken`
+        # 靠「隔段时间回 serviceLogin 换一次票」活着；这里 12 小时最多一次，
+        # 失败只记账不打扰（有退避，见 mi.keepalive）。
+        # **必须放在拉小组之前**：原先排在 `G.groups()` 的 ok 检查之后，组的
+        # token 一过期就直接 return，小米票据也跟着没人续——两条完全不相关的
+        # 凭据被绑在了一起，用户看到的是「隔一阵体重就要重新授权」。
+        try:
+            from . import appapi as A
+            from . import mi as MI
+
+            MI.keepalive(A.HOME, store=store)
+        except Exception as e:      # noqa: BLE001 - 续期失败不能挡住补传
+            diag.log_exc("bg.mi_keepalive", e)
+
         lst = G.groups()
         if not lst.get("ok"):
             # token 过期也会走到这里。不写 KEY_AT：失败不该把节流推后，
@@ -152,9 +167,6 @@ def _run(store, today: str | None, force: bool) -> dict:
                                      "error": lst.get("error") or "拉不到小组列表"},
                              run_new, force)
 
-        # 小米体重：趁这一轮顺手把会话续一下。App 不是每天开，`passToken`
-        # 靠「隔段时间回 serviceLogin 换一次票」活着；这里 12 小时最多一次，
-        # 失败只记账不打扰（有退避，见 mi.keepalive）。
         # 界面覆盖包：和代码包同一个地址、同一个「下次生效」语义，但它只有
         # CSS，所以可以放心在有网的时候悄悄取（改动下一次加载页面就生效）。
         try:
@@ -163,14 +175,6 @@ def _run(store, today: str | None, force: bool) -> dict:
             UI.refresh_async()
         except Exception as e:      # noqa: BLE001 - 拿不到就继续用包里那份
             diag.log_exc("bg.uipack", e)
-
-        try:
-            from . import appapi as A
-            from . import mi as MI
-
-            MI.keepalive(A.HOME, store=store)
-        except Exception as e:      # noqa: BLE001 - 续期失败不能挡住补传
-            diag.log_exc("bg.mi_keepalive", e)
 
         gids = [int(x["id"]) for x in (lst.get("groups") or []) if x.get("id")]
         names = {int(x["id"]): str(x.get("name") or "小组")

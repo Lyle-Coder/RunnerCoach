@@ -3064,6 +3064,12 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     # 小米/华为只检查本地凭据文件在不在，刻意不联网验证。写「已登录」会被
     # 读成「凭据现在还有效」，于是同步报 401 时看着像 App 自相矛盾。
     m_ok = "已保存登录信息" if m.get("logged_in") else "未连接"
+    # 小米的票会轮换：换一次旧票立刻作废，所以「几天前换的票」才是它是否
+    # 还活着的线索。只写「已保存登录信息」等于说「应该还有效」，而同步那天
+    # 直接报失效时，用户会觉得 App 前后矛盾（2026-12-01 反馈）。
+    _m_age = m.get("age_days")
+    if m.get("logged_in") and isinstance(_m_age, int):
+        m_ok = "今天换过票" if _m_age <= 0 else f"{_m_age} 天前换票"
     h_ok = "已保存登录信息" if h.get("logged_in") else "未连接"
     try:
         k_ok = "已保存登录" if A.keep_status().get("logged_in") else "未连接"

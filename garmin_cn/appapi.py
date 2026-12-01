@@ -563,14 +563,29 @@ def body_set_source(source: str) -> dict:
 
 
 def mi_status() -> dict:
-    """小米登录态：只看凭据文件是否存在（不联网验证，别让面板卡住）。"""
+    """小米登录态：只看凭据文件是否存在（不联网验证，别让面板卡住）。
+
+    顺手带上 `saved_at` / `age_days`：小米的票是**会轮换**的（换一次旧的作废），
+    所以「多久没换过票」是离线能判断它是否还活着的唯一线索。以前界面只有
+    「已保存登录信息」一句，读到就是「应该还有效」，可同步那天直接说失效，
+    看着像 App 自相矛盾。
+    """
     try:
         from . import mi as M
 
         cloud = M.MiCloud(HOME)
         loaded = cloud.load()
-        return {"ok": True, "logged_in": bool(loaded),
-                "user_id": _mask_uid(cloud.user_id) if loaded else ""}
+        out = {"ok": True, "logged_in": bool(loaded),
+               "user_id": _mask_uid(cloud.user_id) if loaded else "",
+               "saved_at": cloud.saved_at if loaded else "",
+               "age_days": None}
+        if loaded and cloud.saved_at:
+            try:
+                at = dt.datetime.strptime(cloud.saved_at, "%Y-%m-%d %H:%M")
+                out["age_days"] = max(0, (dt.datetime.now() - at).days)
+            except ValueError:
+                pass
+        return out
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
