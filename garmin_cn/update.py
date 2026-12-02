@@ -135,8 +135,13 @@ def from_server(cur: str, timeout: float = TIMEOUT) -> dict | None:
         # 认不了自签证书；改走明文又会被 networkSecurityConfig 拦掉
         # （targetSdk 34 默认禁明文，DownloadManager 也受这条约束）——
         # 用户看到的就是「下载失败 0.00 B」。所以走 Python + TLS。
-        "url_tls": (f"{base}{d['url_tls']}"
-                    if str(d.get("url_tls") or "").startswith("/") else ""),
+        # 相对路径按平台域名拼；绝对 https 原样用（CDN 直连安装包就是这种）。
+        # 以前只认相对路径，绝对地址一律置空——服务端切 CDN 后，新客户端会
+        # 白丢一个已知可用的地址，只剩 `url` 那条回落。
+        "url_tls": (
+            f"{base}{d['url_tls']}" if str(d.get("url_tls") or "").startswith("/")
+            else (str(d["url_tls"]) if str(d.get("url_tls") or "").startswith("https://")
+                  else "")),
     }
 
 
