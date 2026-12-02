@@ -236,6 +236,33 @@ def run() -> int:
         assert h.count("__gcExportInfo") == 1, "探针重复注入"
         assert "__gcFit" in h and "visualViewport" in h, "HTML 缺缩放校正探针"
 
+    # ---- 今日训练：方块最多摆 8 个 ---------------------------------------
+    # 2026-12-02 反馈「第 6 个活动以后不显示」。原因是两处叠加：
+    #   ① 取分圈用的是 [:5]，第 6 条起在数据层就被丢掉；
+    #   ② 行轨道写成 `auto`，被 1fr 的提醒行抢高度，今日训练卡一长高就
+    #      **盖住**下面的「需要注意」（实测 5 条重叠 71 px、8 条 174 px）。
+    # 两边一起改：上限对齐 todayapi 的 8 条，轨道改 max-content。
+    assert CARD.MAX_TODAY_ACTS >= 8, "方块上限被改小，一天分段记录又会丢"
+    _d = str(res["date"])[:10]
+    _seg = [{"activity_id": f"sel{i}", "date": _d,
+             "start_ts": f"{_d} {6 + i:02d}:00", "type": "running",
+             "name": f"分段 {i + 1}", "distance_m": 1000.0,
+             "duration_s": 322.0, "pace_s_km": 322, "avg_hr": 140,
+             "calories": 200, "ascent": 3, "load": 30} for i in range(6)]
+    _h6 = CARD.build_html(dict(res, activities=_seg))
+    _n6 = _h6.count('<div class="aact"') + _h6.count('<div class="aact span2"')
+    assert _n6 == 6, f"6 条活动画出了 {_n6} 个方块"
+    # 活动多时「本周与上周对比」让位：右列高度固定，不撤它就会挤掉提醒
+    assert 'class="card tcard"' not in _h6, "活动多时对比卡没让位"
+    _h10 = CARD.build_html(dict(res, activities=_seg * 2))
+    _n10 = _h10.count('<div class="aact"') + _h10.count('<div class="aact span2"')
+    assert _n10 == 8, f"超过上限画出了 {_n10} 个方块"
+    # 12 条活动只摆 8 格，剩下 4 条要在标题里说出来
+    assert "另有 4 条" in _h10, "超过上限时没写「另有 N 条」，看着像数据丢了"
+    _card_src = (ROOT / "garmin_cn/card.py").read_text(encoding="utf-8")
+    assert "grid-template-rows:max-content 1fr auto" in _card_src, \
+        "行轨道改回 auto 会让今日训练卡盖住下面的「需要注意」"
+
     # 间歇版式只看佳明的训练模式标记（hasIntensityIntervals），不再靠速度猜：
     # 标记为间歇才切底部双栏，未标记一律原样保留分圈表。
     from kernel import interval as IV

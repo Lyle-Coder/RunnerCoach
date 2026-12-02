@@ -22,6 +22,10 @@ from .plan import item_line
 
 W = 1080
 H = 1920          # 图区压缩后总高跟着收，避免两列对齐后底部空出一大块
+# 今日训练最多摆几个方块。与 todayapi「最近活动」的 8 条同口径：
+# 一天里热身/正课/放松/通勤分开记录是常态，5 条不够用（2026-12-02 反馈）。
+# 再多的不占方块，只在标题里写「另有 N 条」——合计本来就按整天算。
+MAX_TODAY_ACTS = 8
 _EXPORT_PROBE = _export_probe()   # 手机端导出探针，桌面无头截图不调用
 CHROME_CANDIDATES = [
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -498,14 +502,15 @@ def build_html(res: dict, sync_at: str | None = None,
             last = (f'{esc((a.get("date") or "")[5:])} · {dist:.2f}km · {pace_s}'
                     f' · HR{_f(a.get("avg_hr"))}')
 
-    # 今日训练：每条活动一个摘要块，块数和内容都会变，所以不做固定格数，
-    # 每天的活动上限按 4–5 条设计：方块网格 2 列，行高 1fr，
-    # 块数变多时自动往上长（1 条横跨两列、奇数条最后一块横跨），
-    # 全部撑满今日训练卡，不再有「文字挤在一行、底下留白」的问题。
+    # 今日训练：每条活动一个摘要块，块数和内容都会变，所以不做固定格数。
+    # 上限 8 条（MAX_TODAY_ACTS）：一天里热身/正课/放松/通勤分开记是常态，
+    # 5 条会静默丢掉后面的（2026-12-02 用户反馈「第 6 个以后不显示」）。
+    # 超过 8 条的部分不占方块，只在标题写「另有 N 条」——合计按整天算，
+    # 里程不会少，只是不给它一格。
     today_rows = []
     # 按时间正序排：一天里先跑后骑，读起来是时间线，不是倒序堆叠。
     t_acts = sorted([x for x in acts if (x.get("date") or "")[:10] == res["date"]],
-                    key=lambda x: x.get("start_ts") or "")[:5]
+                    key=lambda x: x.get("start_ts") or "")[:MAX_TODAY_ACTS]
     n_act = len(t_acts)
     for idx, a in enumerate(t_acts):
         atype = (a.get("type") or "").lower()
@@ -660,8 +665,11 @@ def build_html(res: dict, sync_at: str | None = None,
     if t_acts:
         # 方块只占「够用」的高度：行高按条数定，剩余高度留给需要提醒的卡。
         # 以前今日训练吃满 1fr，把提醒挤成两行省略号——提醒折叠了就没意义。
+        # 行高随行数递减：一行给足 128，两行 100，三行 76，四行 66。
+        # 一行三行文字（19 + 26 + 20）约 65 px，66 是还能读的下限；
+        # 四行时再高就把「需要注意」顶出页脚（1080×1920 是死画幅）。
         _rows = 1 if n_act <= 1 else (n_act + 1) // 2
-        _hh = 128 if _rows == 1 else 90
+        _hh = 128 if _rows == 1 else (100 if _rows == 2 else (76 if _rows == 3 else 66))
         _minh = _rows * _hh + (_rows - 1) * 9
         body_rows = (f'<div class="today-body" style="min-height:{_minh}px">'
                      f'{"".join(today_rows)}</div>')
@@ -670,8 +678,9 @@ def build_html(res: dict, sync_at: str | None = None,
                      '练完同步后显示在这里。</div>')
     # 今日合计：里程 + 爬升。标题右侧留给本周跑量，这两个数贴着标题走，
     # 一眼就能回答「今天一共跑了多少、爬了多少」。
-    # 合计按**今天全部活动**算，不是按下面显示的 5 格：方块最多 5 个，
-    # 但「今日训练」这个标题说的是整天（今天 7 条时两者差 0.2 km / 54 m）。
+    # 合计按**今天全部活动**算，不是按下面显示的方块：方块最多 8 个，
+    # 超过的部分不摆格子，但「今日训练」这个标题说的是整天——里程与爬升
+    # 必须和真实的一天对得上，不能跟着方块数缩水。
     _day_acts = [x for x in acts if (x.get("date") or "")[:10] == res["date"]]
     _t_km = sum((num(x.get("distance_m"), 0) or 0) for x in _day_acts) / 1000
     _t_asc = sum((num(x.get("ascent"), 0) or 0) for x in _day_acts)
@@ -680,11 +689,23 @@ def build_html(res: dict, sync_at: str | None = None,
         _bits = [f"{_t_km:.2f} km"]
         if _t_asc >= 5:
             _bits.append(f"爬升 {_t_asc:.0f} m")
+        # 超出方块的条数写在标题里：8 条以后的部分不再占格子，但要让人知道
+        # 「今天不止这些」，否则看着像数据丢了。
+        _more = len(_day_acts) - n_act
+        if _more > 0:
+            _bits.append(f"另有 {_more} 条")
         t_head = f'<span class="cht">{" · ".join(_bits)}</span>'
     today_card = (f'<div class="card today-card">'
                   f'<div class="chd"><div class="chl"><h3>今日训练</h3>{t_head}</div>'
                   f'{wk_head}</div>'
                   f'{body_rows}</div>')
+    # 活动多时（≥5）把「本周与上周对比」让位给今日训练。
+    # 右列总高是固定的：今日训练长高一行约 +99 px，而提醒卡不能被压
+    # （压成两行省略号就等于没提醒）。两害相权，先撤对比——
+    # 它在每天 3 条的日子照样回来，而「今天练了什么」是这一屏的主题。
+    tc_html = ('' if n_act >= 5 else
+               '<div class="card tcard"><h3>本周与上周对比</h3>'
+               + _trend_rows(res.get("history") or []) + '</div>')
 
     # 身体电量：当前值 / 曲线来自 live.py 在出图前的实时拉取（bb_now / bb_series）
     # 夜间手表掉落时这些读数是缺测残渣，manual.apply_sleep_fix 已作废——
@@ -865,10 +886,12 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
 /* 双列用 grid 而不是两个 flex 列：行轨道由两列共享，右列三卡的总高
    与左卡严格相等，底部永远齐平——flex 各自撑高做不到这一点。
    1fr 那行（今日训练）吃掉剩余高度，活动方块随之撑开。 */
-/* 行权重：今日训练按内容定高（auto），多出来的高度给「需要注意」（1fr）。
-   以前 1fr 给的是今日训练，卡片一撑高就把提醒挤到只剩两行折叠——提醒被
-   折叠等于没有提醒。 */
-.dual{{display:grid;grid-template-columns:1.15fr 1fr;grid-template-rows:auto 1fr auto;
+/* 行权重：今日训练必须按内容定高（max-content），否则会被 1fr 的提醒行
+   抢走高度——卡片内容一超过轨道高度就**盖住**下面那张卡（5 条起重叠
+   71 px，8 条 174 px，实测 2026-12-02）。auto 在这种「内容可压缩
+   （.aact min-height:0）+ 兄弟行 1fr」的组合下会算成 0 起点，别用。
+   多出来的高度给「需要注意」（1fr）——提醒被折叠等于没有提醒。 */
+.dual{{display:grid;grid-template-columns:1.15fr 1fr;grid-template-rows:max-content 1fr auto;
   gap:10px 18px;margin-top:14px;align-items:stretch}}
 .lcol{{grid-column:1;grid-row:1 / span 3;display:flex;flex-direction:column;min-height:0}}
 .today-card{{grid-column:2;grid-row:1}}
@@ -1086,10 +1109,7 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
     <h3>需要注意</h3>
     <ul>{flags}</ul>
   </div>
-  <div class="card tcard">
-    <h3>本周与上周对比</h3>
-    {_trend_rows(res.get("history") or [])}
-  </div>
+  {tc_html}
 </div>
 
 <div class="foot"><span class="rc-foot">{BR.badge_html(18)}RunnerCoach</span><span>数据来源：{esc(src)}</span><span>生成于 {dt.datetime.now().strftime("%m-%d %H:%M")}</span></div>
