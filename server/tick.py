@@ -7,6 +7,7 @@
     python tick.py --no-media   # 只结算，不动素材（排查时用）
     python tick.py --no-members # 跳过「组员榜单兜底」（排查时用）
     python tick.py --no-mi      # 跳过小米票据续期（排查时用）
+    python tick.py --no-garmin  # 跳过佳明票据续期（排查时用）
 
 crontab（服务器是 UTC，脚本内部按北京时间算「今天」）：
 
@@ -163,6 +164,86 @@ def mi_keepalive(quiet: bool = True) -> int:
     return n
 
 
+GARMIN_KA = "garmin_ka_at"          # 上次成功续签（本地时间字符串）
+GARMIN_KA_FAIL = "garmin_ka_fail"   # 上次续签失败：退避用，别拿死会话反复撞
+
+
+def _minutes_ago(ts) -> float:
+    """`YYYY-mm-dd HH:MM` 距现在多少分钟。读不到就当很久以前（0 太危险）。"""
+    try:
+        at = dt.datetime.strptime(str(ts or ""), "%Y-%m-%d %H:%M")
+    except (TypeError, ValueError):
+        return 1e9
+    return (dt.datetime.now() - at).total_seconds() / 60
+
+
+def garmin_keepalive(quiet: bool = True, min_hours: float = 12) -> int:
+    """给每个有会话的账号续一次佳明票。
+
+    以前服务端**完全没人管佳明凭据**：`JWT_WEB` 只有几小时，SSO 会话更久，
+    但没人访问网页版就不会有人续——放着一路凉到 SSO 也过期，之后再想续都
+    续不动，只能人登一次。用户看到的就是「网页版过一阵子就要重新登录」。
+
+    这里跟着 10 分钟的 tick 顺手续：`auth.renew()` 不碰密码，靠 SSO 会话
+    回门户走一趟换新票。12 小时节流（JWT 够撑到下一轮）；失败退避 6 小时，
+    免得一个死会话每十分钟被撞一次。
+
+    续不上不是 bug：SSO 真过期了，佳明要人机校验，只能人去登一次。这时记
+    一笔失败时间，界面据此说「需要登录」，而不是含糊的「未登录」。
+
+    返回真正换到新票的账号数。一个账号出问题不能拖累别人，逐个 try。
+    """
+    from garmin_cn.auth import GarminCNAuth
+    from garmin_cn.store import Store
+
+    n = 0
+    for sess in sorted(USERS_DIR.glob("*/data/session.json")):
+        home = sess.parent.parent
+        db = home / "data" / "garmin.db"
+        if not db.is_file():
+            continue
+        st = None
+        try:
+            st = Store(db)
+            if _minutes_ago(st.get_meta(GARMIN_KA)) < min_hours * 60:
+                continue
+            if _minutes_ago(st.get_meta(GARMIN_KA_FAIL)) < 6 * 60:
+                continue
+            auth = GarminCNAuth(home)
+            # 先留一份字节快照：`renew()` 的请求本身会轮换 Cookie 并**自动
+            # 落盘**，续不上时那份半截状态就留在文件里了——下一次连原始
+            # SSO Cookie 都没了，比不续还糟（2026-12-02 实测踩到：一次失败
+            # 的续签把还能用的票写成了 401）。失败就原样写回。
+            _snap = sess.read_bytes() if sess.is_file() else None
+            ok = bool(auth.renew())
+            if not ok and _snap is not None:
+                try:
+                    sess.write_bytes(_snap)
+                except Exception:      # noqa: BLE001 - 写不回去也只能认了
+                    pass
+            stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+            if ok:
+                st.set_meta(GARMIN_KA, stamp)
+                st.set_meta(GARMIN_KA_FAIL, "")
+                n += 1
+            else:
+                st.set_meta(GARMIN_KA_FAIL, stamp)
+                if not quiet:
+                    print(f"佳明续签 {home.name}：续不上（SSO 多半已过期，需要人登一次）",
+                          file=sys.stderr)
+        except Exception as e:      # noqa: BLE001 - 单个账号失败不影响其它人
+            if not quiet:
+                print(f"佳明续签 {home.name} 失败：{type(e).__name__}: {e}",
+                      file=sys.stderr)
+        finally:
+            try:
+                if st is not None:
+                    st.conn.close()
+            except Exception:      # noqa: BLE001
+                pass
+    return n
+
+
 def main() -> int:
     dry = "--dry-run" in sys.argv
     quiet = "--quiet" in sys.argv
@@ -194,6 +275,18 @@ def main() -> int:
         except Exception as e:      # noqa: BLE001 - 续期失败不能挡住结算
             if not quiet:
                 print(f"小米票据续期失败：{type(e).__name__}: {e}", file=sys.stderr)
+
+    # 佳明续签：同样与结算无关，而且**必须在结算之前**——结算可能因为内容
+    # 没配提前 return，凭据不该跟着没人管。续的是网页版那份 session，
+    # 手机端有自己的后台补传，两边互不影响。
+    if "--no-garmin" not in sys.argv:
+        try:
+            _gn = garmin_keepalive(quiet=quiet)
+            if not quiet and _gn:
+                print(f"佳明票据续期：{_gn} 个账号换到新票")
+        except Exception as e:      # noqa: BLE001
+            if not quiet:
+                print(f"佳明票据续期失败：{type(e).__name__}: {e}", file=sys.stderr)
     # 内容没配就别跑了，免得刷一屏 503 日志
     if not EXP.POOL_PATH.is_file():
         print(f"赛季内容未配置：{EXP.POOL_PATH}", file=sys.stderr)
