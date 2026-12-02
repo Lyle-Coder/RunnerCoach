@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 
 from . import brand as BR
+from . import exercise as EX
 from .coach import brief
 from .exportspec import probe as _export_probe
 from .metrics import num
@@ -543,6 +544,12 @@ def build_html(res: dict, sync_at: str | None = None,
             # 「8.02 km」放在一起视觉重量差太多，看着像没填完。
             metric = ""
             big = f'{_min}<small> 分钟</small>'
+            # 有动作组就说「32 组」——力量课最有信息量的数字是练了多少组，
+            # 时长只是它的退路（动作组要登录态才拿得到，见 exercise.py）。
+            _ex = a.get("exercise") or {}
+            _sets = int(_ex.get("sets") or 0) if isinstance(_ex, dict) else 0
+            if _sets > 0:
+                big = f'{_sets}<small> 组</small>'
         head = (a.get("start_ts") or "")[11:16] or "今天"
         name = (a.get("name") or "训练")
         if len(name) > 14:
@@ -560,9 +567,15 @@ def build_html(res: dict, sync_at: str | None = None,
         # 副行第一项：有距离说配速/均速，动作型活动说训练负荷（76 比
         # 「0.00 km」有用得多）；两个都没有就留空，让心率顶上第一位。
         _first = metric if _far else (f"负荷 {_load:.0f}" if _load else "")
+        # 有动作名就用动作名顶掉负荷——「弓步 · 深蹲 · 硬拉」比「负荷 76」
+        # 更能说明这节课练了什么（2026-12-02 反馈）。动作名一排就占满半栏，
+        # 这时心率挤进去只会变成省略号，索性让位。
+        _exline = "" if _far else EX.text(a.get("exercise"))
+        if _exline:
+            _first = _exline
         sub = " · ".join(x for x in (
             _first,
-            f"HR{_f(a.get('avg_hr'))}",
+            "" if _exline else f"HR{_f(a.get('avg_hr'))}",
             f"↑{_asc:.0f} m" if _asc >= 5 else "",
             _dur if (_far and n_act == 1) else "",
             f"{num(a.get('calories')) or 0:.0f} kcal" if n_act == 1 else "",

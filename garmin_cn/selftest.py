@@ -279,6 +279,26 @@ def run() -> int:
                                                        pace_s_km=322, load=132)]))
     assert "8.02<small> km</small>" in _hfar, "有距离的活动仍然要说 km"
 
+    # ---- 力量课的动作组 ---------------------------------------------------
+    # 动作组来自登录态端点（官方 API key 档位 404），拿到就比时长有信息量：
+    # 主数字说「32 组」，副行说「弓步 · 深蹲 · 硬拉」。
+    from garmin_cn import exercise as _EX
+
+    _EX.check()
+    _hexer = CARD.build_html(dict(res, activities=[
+        dict(_nofar[0], exercise={"sets": 32, "reps": 255,
+                                  "cats": [["LUNGE", 6], ["SQUAT", 4],
+                                           ["DEADLIFT", 3]]})]))
+    assert "32<small> 组</small>" in _hexer, "有动作组时主数字该说组数"
+    assert "弓步 · 深蹲 · 硬拉" in _hexer, "动作名没写进副行"
+    assert "37<small> 分钟</small>" not in _hexer, "有组数了就别再写时长"
+    assert "负荷 76" not in _hexer, "动作名已经占了副行，不该再挤负荷"
+    # 没拿到动作（没登录/瑜伽这类没记组）就退回时长，不能让方块空着
+    assert "37<small> 分钟</small>" in _hstr
+    _asrc2 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "_fill_exercise(store, res, d)" in _asrc2, "一图流出图前没补动作组"
+    assert "def _fill_exercise(" in _asrc2
+
     # 间歇版式只看佳明的训练模式标记（hasIntensityIntervals），不再靠速度猜：
     # 标记为间歇才切底部双栏，未标记一律原样保留分圈表。
     from kernel import interval as IV

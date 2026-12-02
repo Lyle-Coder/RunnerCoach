@@ -2537,6 +2537,32 @@ def widget_data(date: str | None = None) -> dict:
     return out
 
 
+def _fill_exercise(store: Store, res: dict, day: str) -> None:
+    """给当天的力量课补动作摘要（写进 `res["activities"][i]["exercise"]`）。
+
+    动作组只有登录态通道有（官方 API key 档位 404），而一图流里力量课那格
+    只有它有意义：距离恒为 0。只补**当天**、只补非跑骑游的活动——通常一两
+    条，代价很小；补不到就让方块退回时长，绝不为它拖住出图。
+    """
+    from . import exercise as EX
+    from .sports import family
+
+    for a in res.get("activities") or []:
+        if (a.get("date") or "")[:10] != day:
+            continue
+        if family(a.get("type")) in ("run", "bike", "swim"):
+            continue
+        aid = str(a.get("activity_id") or "")
+        if not aid:
+            continue
+        det = store.get_detail(aid)
+        if not det:
+            continue      # 连明细都没有：别为它单独跑一趟网络
+        got = EX.ensure(aid, det, save=lambda i=aid, dd=det: store.save_detail(i, dd))
+        if got:
+            a["exercise"] = got
+
+
 def card_html(date: str | None = None) -> dict:
     """竖版一图流的 HTML（1080×1920）。PNG 交给 WebView 截，不依赖无头浏览器。"""
     store = Store(DB)
@@ -2551,6 +2577,7 @@ def card_html(date: str | None = None) -> dict:
 
     try:
         res = attach(derive(store, d))
+        _fill_exercise(store, res, d)
         from .report import source_badge
 
         # 一图流是「点一下就要出图」的场景，等太久会显得卡住。
