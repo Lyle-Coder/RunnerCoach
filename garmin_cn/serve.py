@@ -2040,7 +2040,12 @@ class _Handler(SimpleHTTPRequestHandler):
             from . import native as N
 
             if path == "/api/v1/today":
-                return self._json(N.today(one("date") or None))
+                out = N.today(one("date") or None)
+                # 记「今天用户已经打开过首页」：早上的训练提醒据此决定要不要
+                # 弹——他已经看过了，再叫一遍就是噪音。放在返回之前，失败也
+                # 不影响这次请求（_mark_seen 自己吞异常）。
+                _mark_seen()
+                return self._json(out)
             if path == "/api/v1/sync":
                 return self._json(N.sync_pull(_int(one("cursor")),
                                               _int(one("window"), 35)))
@@ -2477,6 +2482,35 @@ _HOME_FILES = (
     # 「补录完回来发现数字没变」（真机问过两次）。
     "data/manual.json",
 )
+
+
+_SEEN = {"day": ""}
+
+
+def _mark_seen() -> None:
+    """记一笔「今天打开过首页」。
+
+    进程内缓存一天只写一次：首页是最高频的请求，每次都开一次 sqlite
+    连接去写同一个值不值得。跨进程（网页版另起进程）会各写一次，但写的
+    是同一个值，无害。
+    """
+    import datetime as _dt
+
+    day = _dt.date.today().isoformat()
+    if _SEEN["day"] == day:
+        return
+    try:
+        from . import appapi as A
+        from .store import Store
+
+        st = Store(A.DB)
+        try:
+            st.set_meta("app_seen_day", day)
+        finally:
+            st.conn.close()
+        _SEEN["day"] = day
+    except Exception:      # noqa: BLE001 - 记账失败绝不该影响首页
+        pass
 
 
 def _home_stamp(home: Path) -> tuple:

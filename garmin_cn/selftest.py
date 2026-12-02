@@ -1090,6 +1090,58 @@ def run() -> int:
         # 照抄会把真实 id 覆盖掉（线上实测过，界面立刻显示登录态异常）
         assert _MI._alive_uid("EXPIRED") == "" and _MI._alive_uid("2208108197") == "2208108197"
         assert _MI._alive_uid("") == ""
+        # ---- 今早练什么：时段 / 一天一条 / 看过不发 ----------------------
+        # 这条通知是唯一「用户没要求、我们自己推」的，多发一条就会被关掉。
+        from garmin_cn import bg as _BG
+
+        _day = dt.date.today().isoformat()
+        _of, _ot = _BG.NOTICE_FROM, _BG.NOTICE_TO
+        try:
+            # 时段放开，先验「一天一条」和「看过不发」
+            _BG.NOTICE_FROM, _BG.NOTICE_TO = 0, 24
+            _gs.set_meta(_BG.NOTICE_DAY, "")
+            _gs.set_meta(_BG.SEEN_DAY, "")
+            _n1 = _BG._coach_notice(_gs, _day)
+            if _n1 is not None:
+                assert "title" in _n1 and "body" in _n1, _n1
+                assert _gs.get_meta(_BG.NOTICE_DAY) == _day, "发过没记账，会重复推"
+                assert _BG._coach_notice(_gs, _day) is None, "同一天不该发第二条"
+                _gs.set_meta(_BG.NOTICE_DAY, "")
+                _gs.set_meta(_BG.SEEN_DAY, _day)
+                assert _BG._coach_notice(_gs, _day) is None, \
+                    "用户今天已经打开过页面，不该再叫他"
+            # 时段外一条都不发
+            _BG.NOTICE_FROM, _BG.NOTICE_TO = 99, 100
+            _gs.set_meta(_BG.NOTICE_DAY, "")
+            _gs.set_meta(_BG.SEEN_DAY, "")
+            assert _BG._coach_notice(_gs, _day) is None, "不在早上时段还发提醒"
+        finally:
+            _BG.NOTICE_FROM, _BG.NOTICE_TO = _of, _ot
+            _gs.set_meta(_BG.NOTICE_DAY, "")
+            _gs.set_meta(_BG.SEEN_DAY, "")
+
+        # 该不该发，逐种情况过一遍（纯函数，不用编数据造恢复度）
+        _ok = _BG._notice_of({"session": {
+            "type": "轻松跑 8 km", "duration": "50 分钟", "intensity": "Z2",
+            "why": "恢复度 82，按计划走。后面几天会加量。"}})
+        assert _ok and _ok["title"] == "轻松跑 8 km", _ok
+        assert "50 分钟" in _ok["body"] and "Z2" in _ok["body"], _ok
+        assert "后面几天" not in _ok["body"], "正文只取第一句，别把整段 why 塞进通知"
+        for _bad in ("完全休息 / 主动恢复", "课表已完成 · 放松恢复",
+                     "今日已训练 · 放松恢复", "数据不足", ""):
+            assert _BG._notice_of({"session": {"type": _bad}}) is None, \
+                f"「{_bad}」不该弹通知"
+
+        _knoti = (KT / "Notify.kt").read_text(encoding="utf-8")
+        assert "CH_COACH" in _knoti and "fun emitCoach(" in _knoti, \
+            "没有单独的「今日训练」通知渠道：想关掉早安提醒的人只能连跑完提醒一起关"
+        _syncjob = (KT / "SyncJob.kt").read_text(encoding="utf-8")
+        assert "emitCoach" in _syncjob and "optJSONObject(\"notice\")" in _syncjob, \
+            "后台任务没把 notice 发出去"
+        _srvsrc = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+        assert "_mark_seen()" in _srvsrc and "app_seen_day" in _srvsrc, \
+            "首页没记「今天看过」，早上会重复提醒"
+
         # 存盘也要洗：cookie 字段里留着死票，界面上就是「已登录」然后同步失败
         # 换票必须落盘：小米每次 serviceLogin 都可能轮换 passToken 且旧票作废。
         # 以前只有「登录」和「后台保活」会 save，正常同步换完票就丢了，
@@ -6930,8 +6982,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.39 → 211：>10 圈出长图，宽度铺满高度随内容）。
-    assert 'versionCode = 211' in (
+    # 每次发版要同步改这里（本次 2.1.40 → 212：早上推「今天练什么」）。
+    assert 'versionCode = 212' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次

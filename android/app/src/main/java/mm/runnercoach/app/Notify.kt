@@ -33,6 +33,13 @@ object Notify {
     const val CH = "group_news"
     /** 「刚跑完」单独一个渠道：用户可能想留运动提醒、但关掉小组消息。 */
     const val CH_RUN = "run_done"
+    /**
+     * 「今早练什么」单独一个渠道。
+     *
+     * 这是唯一一条**用户没要求、我们自己推的**通知，所以必须能被单独关掉：
+     * 有人愿意看「跑完提醒」，但不想要每天早上被安排一次。
+     */
+    const val CH_COACH = "coach_today"
     private const val TAG = "Notify"
 
     /** 建渠道。幂等，重复建会被系统忽略。 */
@@ -211,6 +218,54 @@ object Notify {
             .build()
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         nm.notify(9001, n)
+    }
+
+    /**
+     * 今早该练什么。一天最多一条，由 Python 侧判断（`bg._coach_notice`）。
+     *
+     * 为什么内容全在 Python：休息日不发、已经练过不发、没同步上不发，这三条
+     * 判断要用到恢复度、课表、今天的活动记录，Kotlin 这边看不到。这边只负责
+     * 「弹出来、点进去」。
+     */
+    fun emitCoach(ctx: Context, title: String, body: String) {
+        if (title.isBlank()) return
+        if (!allowed(ctx)) {
+            Log.i(TAG, "没有通知权限，丢掉一条训练提醒")
+            return
+        }
+        ensureCoachChannel(ctx)
+        val it = Intent(ctx, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        // 固定 id：一天只有一条，不该堆成一列
+        val pi = PendingIntent.getActivity(
+            ctx, 9003, it,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(ctx, CH_COACH)
+            .setSmallIcon(R.drawable.ic_tab_today)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+        try {
+            ctx.getSystemService(NotificationManager::class.java)?.notify(9003, n)
+        } catch (t: Throwable) {
+            Log.w(TAG, "训练提醒发不出去", t)
+        }
+    }
+
+    private fun ensureCoachChannel(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(CH_COACH) != null) return
+        nm.createNotificationChannel(
+            NotificationChannel(CH_COACH, "今日训练", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "早上告诉你今天该练什么，休息日不发"
+                setShowBadge(false)
+            }
+        )
     }
 
     private fun ensureRunChannel(ctx: Context) {
