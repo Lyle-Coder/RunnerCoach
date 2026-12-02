@@ -187,6 +187,24 @@ def main(argv=None) -> int:
     if meta["sha256"] not in out_txt:
         print("× latest.json 与刚上传的不一致")
         return 1
+    # ---- CDN 自检 --------------------------------------------------------
+    # 代码包目前**仍走主域名**（客户端拿 platform_base 拼相对路径），所以这里
+    # 只在 CDN 上做一次「能不能取到 + 字节对不对」的探测：规则先准备好，
+    # 等客户端支持绝对地址那天，切过去只需要改一行。取不到不算失败——
+    # 这条路径还不承载真实流量，别让发布被一个还没上线的通道卡住。
+    try:
+        import cdnwarm
+
+        _base = cdnwarm.remote_cdn_base(a)
+        if _base:
+            print()
+            print(f"→ CDN 预检（{_base}，代码包尚未切过去）")
+            if not cdnwarm.warm(a, _base, f"/v1/code/{fname}",
+                                meta["sha256"], len(data)):
+                print("  提示：代码包在 CDN 上取不到，但客户端仍走主域名，不影响本次发布")
+    except ImportError:
+        pass
+
     print("\n发布完成。客户端下次启动会取到：")
     print(f"  {ver} / {len(data) / 1024:.0f} KB")
     print(f"  适用 APK {base_ver}（其它版本按 by-base/ 各自的索引取，互不影响）")

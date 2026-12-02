@@ -228,12 +228,34 @@ def main() -> int:
         print("× latest.json 里的 sha256 和刚上传的不一致")
         return 1
 
+    # ---- CDN 预热 + 发布自检 -------------------------------------------
+    # 上传成功 ≠ 用户能拿到。这里真去 CDN 拉一遍、对 sha256，再连查两次
+    # 最新版接口确认没被缓存住（缓存住就等于「发版了但没人收到更新」）。
+    _cdn_hint = "未配置（下载走主域名）"
+    try:
+        import cdnwarm
+
+        _base = cdnwarm.remote_cdn_base(a)
+        if _base:
+            _cdn_hint = f"{_base}/apk/{fname}"
+            print()
+            print(f"→ CDN 自检（{_base}）")
+            _okfile = cdnwarm.warm(a, _base, f"/apk/{fname}",
+                                   meta["sha256"], len(data))
+            _okapi = cdnwarm.check_latest(a, _base, "/v1/app/latest", version)
+            if not (_okfile and _okapi):
+                print("× CDN 自检没通过：先别指望客户端能更新到这一版")
+                return 5
+    except ImportError:
+        pass                    # 单独跑脚本时可能没有 cdnwarm，不阻塞发布
+
     print()
     pub = (a.public_base or "").strip().rstrip("/")
     print("发布完成。客户端下次检查更新会读到：")
     print(f"  版本 {version} ({code})")
     if pub:
         print(f"  地址 {pub}/apk/{fname}")
+        print(f"  CDN  {_cdn_hint}")
     else:
         print(f"  地址 http://{a.host}:8088/apk/{fname}")
     print("如果 App 里没弹更新，确认它连的服务端地址正确，且版本低于这个。")
