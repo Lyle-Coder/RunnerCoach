@@ -75,7 +75,7 @@ def is_perfect(paces: list[float], *, min_sets: int = MIN_SETS,
     return gain >= max(MIN_GAIN_S, paces[0] * MIN_GAIN_RATIO)
 
 
-# 「完美匀速」：分圈配速几乎一模一样。差 2 秒以内、且不超过均值的 0.6%——
+# 「完美匀速」：分圈配速几乎一模一样。差 2 秒以内，慢配速允许按 0.6% 放宽——
 # 5'22" 的配速意味着每圈只差 1~2 秒，这是控速能力最直接的证据。
 EVEN_SPREAD_S = 2.0
 EVEN_MAX_RATIO = 0.006
@@ -85,12 +85,24 @@ BADGE_EVEN_LINE2 = "匀速跑"
 
 def is_even(paces: list[float], *, min_sets: int = EVEN_MIN_SETS,
             spread: float = EVEN_SPREAD_S, ratio: float = EVEN_MAX_RATIO) -> bool:
-    """每圈配速都在同一个极窄带里（与「渐加速」互斥：那个要求首尾拉开 4 秒以上）。"""
+    """每圈配速都在同一个极窄带里（与「渐加速」互斥：那个要求首尾拉开 4 秒以上）。
+
+    两条上限取**较宽**的那条，不是同时满足：
+
+    * `spread`（2 s）是地板——快配速（4'00" 时 0.6% 只有 1.44 s）也至少
+      允许差 2 秒；
+    * `mean * ratio`（0.6%）是慢跑时的放宽——7'00" 允许差到 2.5 秒。
+
+    原来写成 `and`，等于永远按更严的那条卡：5'22" 的 0.6% 只有 1.93 秒，
+    比 2 秒还紧，于是「8 圈配速全在 5'20"~5'22"」这种教科书式的匀速跑
+    反而拿不到彩蛋（2026-12-02 用户实测反馈）。快配速更惨，4'00" 时上限
+    只剩 1.44 秒，几乎不可能命中。倍率的作用是放宽，不该反过来收紧。
+    """
     if len(paces) < min_sets or any(p <= 0 for p in paces):
         return False
     lo, hi = min(paces), max(paces)
     mean = sum(paces) / len(paces)
-    return (hi - lo) <= spread and (hi - lo) <= mean * ratio
+    return (hi - lo) <= max(spread, mean * ratio)
 
 
 def evaluate_even(laps: list[dict] | None) -> dict | None:
@@ -379,6 +391,18 @@ def check() -> None:
     assert not is_perfect([300] * 6), "匀速跑不算渐加速"
     assert not is_perfect([300, 299, 298, 297, 296]), "首尾只快 4 s/km 以下不算"
     assert not is_perfect([360, 352, 344, 336, 328, 400]), "最后冲崩不算"
+
+    # 匀速：8 圈都压在 5'20"~5'22"（用户 2026-12-02 那条真实分圈）
+    assert is_even([322, 321, 322, 322, 322, 322, 320, 321]), \
+        "差 2 秒的匀速跑必须命中（0.6% 在此配速只有 1.93 s，不能反过来收紧）"
+    # 快配速同样至少给 2 秒：4'00" 的 0.6% 只有 1.44 s
+    assert is_even([240, 242, 240, 241, 240]), "快配速别被 0.6% 卡到不可能命中"
+    # 慢跑按倍率放宽：7'00" 的 0.6% 是 2.52 秒，差 2.4 秒该过（2 秒地板反而不够）。
+    # 注：pace_s 由 dur/dist 取整到秒，实际数据里只可能出现整秒差，
+    # 所以这条倍率只在浮点配速（导入的 GPX/第三方数据）时才真的起作用。
+    assert is_even([420, 422.4, 421, 422, 420]), "慢跑的 0.6% 该是放宽"
+    assert not is_even([322, 325, 320, 322, 321]), "差 3 秒以上不算匀速"
+    assert not is_even([322, 321, 322, 322]), "少于 5 圈不触发"
 
     laps = [{"idx": i + 1, "dist_m": 1000.0, "pace_s": p,
              "dur_s": p, "is_partial": False} for i, p in enumerate(ramp)]

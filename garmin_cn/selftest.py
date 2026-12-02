@@ -444,6 +444,14 @@ def run() -> int:
         None, None, "匀速跑")
     assert '<div class="egg-badge"' in _even_html
     assert EG.BADGE_EVEN_LINE2 in _even_html, "徽章文案要是「匀速跑」"
+    # 差 2 秒的匀速必须命中（2026-12-02 用户那条 8 圈 5'20"~5'22" 没触发）。
+    # 根因是两条上限用了 and：5'22" 的 0.6% 只有 1.93 s，比 2 s 地板还紧，
+    # 等于把「差 2 秒以内」的承诺改成了「差 1 秒以内」。
+    assert EG.is_even([322, 321, 322, 322, 322, 322, 320, 321]), \
+        "差 2 秒的匀速跑被判掉了（0.6% 不该反过来收紧）"
+    _e8 = EG.evaluate_even(_laps([322, 321, 322, 322, 322, 322, 320, 321]))
+    assert _e8 and _e8["sets"] == 8 and _e8["spread_s"] == 2.0, _e8
+    assert not EG.is_even([322, 325, 320, 322, 321]), "差 3 秒不该算匀速"
     assert 'class="card lp egg egg-even"' in _even_html, "分圈卡要切匀速样式"
     assert "6 圈完美匀速跑" in _even_html
     # 数星星纹理而不是数渐变字符串：CSS 里那两条 .egg-even 规则也含同样的渐变
@@ -6982,8 +6990,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.40 → 212：早上推「今天练什么」）。
-    assert 'versionCode = 212' in (
+    # 每次发版要同步改这里（本次 2.1.41 → 213：匀速判定 0.6% 不再反过来收紧）。
+    assert 'versionCode = 213' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
