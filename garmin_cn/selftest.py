@@ -263,6 +263,22 @@ def run() -> int:
     assert "grid-template-rows:max-content 1fr auto" in _card_src, \
         "行轨道改回 auto 会让今日训练卡盖住下面的「需要注意」"
 
+    # ---- 动作型活动（力量 / 瑜伽）不该说「0.00 km」-----------------------
+    # 它们本来就没有距离，摆一个 0 既没信息又像数据缺了；主数字换成时长，
+    # 副行给训练负荷（2026-12-02 反馈「力量卡片展示距离太怪」）。
+    _nofar = [{"activity_id": "s1", "date": _d, "start_ts": f"{_d} 20:35",
+               "type": "strength_training", "name": "力量A 臀腿",
+               "distance_m": 0, "duration_s": 2200, "pace_s_km": 0,
+               "avg_hr": 105, "calories": 210, "ascent": 0, "load": 76}]
+    _hstr = CARD.build_html(dict(res, activities=_nofar))
+    assert "0.00<small> km</small>" not in _hstr, "力量课还在说「0.00 km」"
+    assert "<small> 分钟</small>" in _hstr, "动作型活动该拿时长当主数字"
+    assert "负荷 76" in _hstr, "动作型活动没把训练负荷放进副行"
+    # 有距离的照旧说 km，别被一起改掉
+    _hfar = CARD.build_html(dict(res, activities=[dict(_nofar[0], distance_m=8020,
+                                                       pace_s_km=322, load=132)]))
+    assert "8.02<small> km</small>" in _hfar, "有距离的活动仍然要说 km"
+
     # 间歇版式只看佳明的训练模式标记（hasIntensityIntervals），不再靠速度猜：
     # 标记为间歇才切底部双栏，未标记一律原样保留分圈表。
     from kernel import interval as IV

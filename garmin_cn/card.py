@@ -517,41 +517,59 @@ def build_html(res: dict, sync_at: str | None = None,
         dist = (num(a.get("distance_m"), 0) or 0) / 1000
         dur_s = num(a.get("duration_s")) or 0
         pace = num(a.get("pace_s_km"))
-        # 骑行/游泳这类用配速没意义：5′06″/km 得自己换算才知道是 11.8 km/h，
-        # 直接给均速。跑步仍然给配速，那是跑者真正在意的数字。
+        _min = int(round(dur_s / 60))
+        _dur = f"{_min // 60}:{_min % 60:02d}" if _min >= 60 else f"{_min}′"
+        # 这一格说什么，先看有没有距离。
+        # 力量 / 瑜伽 / 室内操这类「动作型」活动 distance 恒为 0：摆一个
+        # 「0.00 km」既没有信息，又像数据缺了一块（2026-12-02 用户反馈）。
+        # 它们真正的主指标是**时长**，副行给训练负荷与心率；有距离的项目
+        # 照旧说 km + 配速/均速，跑者要的是那个数。
+        _far = dist >= 0.05
         from .sports import family
-        if family(atype) == "bike" and dist > 0 and dur_s > 0:
-            from .sports import metric_text
-            metric = metric_text(a)
-        elif family(atype) == "swim" and pace:
-            from .sports import metric_text
-            metric = metric_text(a)
+        if _far:
+            # 骑行/游泳这类用配速没意义：5′06″/km 得自己换算才知道是 11.8 km/h，
+            # 直接给均速。跑步仍然给配速，那是跑者真正在意的数字。
+            if family(atype) == "bike" and dur_s > 0:
+                from .sports import metric_text
+                metric = metric_text(a)
+            elif family(atype) == "swim" and pace:
+                from .sports import metric_text
+                metric = metric_text(a)
+            else:
+                metric = f"{int(pace)//60}′{int(pace)%60:02d}″" if pace else ""
+            big = f"{dist:.2f}<small> km</small>"
         else:
-            metric = f"{int(pace)//60}′{int(pace)%60:02d}″" if pace else ""
+            # 时长写成「37 分钟」而不是「37′」：光一个数字加撇号，和隔壁
+            # 「8.02 km」放在一起视觉重量差太多，看着像没填完。
+            metric = ""
+            big = f'{_min}<small> 分钟</small>'
         head = (a.get("start_ts") or "")[11:16] or "今天"
         name = (a.get("name") or "训练")
         if len(name) > 14:
             name = name[:13] + "…"
-        _min = int(round(dur_s / 60))
-        _dur = f"{_min // 60}:{_min % 60:02d}" if _min >= 60 else f"{_min}′"
-        # 单个方块：名称一行、距离一行、指标一行。
+        # 单个方块：名称一行、主数字一行、指标一行。
         # 1 条时空间富余，指标行再加时长与卡路里；2 条以上只留指标和心率，
         # 否则半栏宽度会被 「5′06″ · HR87 · 13′ · 133 kcal」 挤成省略号。
+        # 无距离时主数字本身就是时长，时长不再进副行（同一个数写两遍）。
         cls = "aact" + (" span2" if (n_act == 1 or (n_act % 2 == 1 and idx == n_act - 1)) else "")
         vcls = "aact-v" if n_act <= 2 else "aact-v sm"
         # 爬升：跑步的人看它比看卡路里多。平地日常跑常是 0~10 m，
         # 那就干脆不写——「↑0 m」只是噪声。
         _asc = num(a.get("ascent")) or 0
+        _load = num(a.get("load") or a.get("training_load")) or 0
+        # 副行第一项：有距离说配速/均速，动作型活动说训练负荷（76 比
+        # 「0.00 km」有用得多）；两个都没有就留空，让心率顶上第一位。
+        _first = metric if _far else (f"负荷 {_load:.0f}" if _load else "")
         sub = " · ".join(x for x in (
-            metric,
+            _first,
             f"HR{_f(a.get('avg_hr'))}",
             f"↑{_asc:.0f} m" if _asc >= 5 else "",
-            _dur if n_act == 1 else "",
+            _dur if (_far and n_act == 1) else "",
             f"{num(a.get('calories')) or 0:.0f} kcal" if n_act == 1 else "",
         ) if x)
         today_rows.append(
             f'<div class="{cls}"><div class="aact-h">{esc(head)} · {esc(name)}</div>'
-            f'<div class="{vcls}">{dist:.2f}<small> km</small></div>'
+            f'<div class="{vcls}">{big}</div>'
             f'<div class="aact-m">{esc(sub)}</div></div>'
         )
 
