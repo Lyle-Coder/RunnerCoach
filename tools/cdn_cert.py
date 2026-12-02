@@ -109,7 +109,15 @@ def _check_cert(cert: str, key: str) -> None:
     if "PRIVATE KEY" not in key:
         raise SystemExit("× 私钥文件不像 PEM（缺 PRIVATE KEY）")
     dom = _env("CDN_DOMAIN", "dl.runnercoach.cn")
-    if dom not in cert:
+    # PEM 是 base64 的 DER，域名**不会以明文出现在文件里**——要在解码后的
+    # DER 里找（SAN 存的是 IA5String，就是 ASCII 明文）。第一版直接
+    # `dom in cert` 判断，结果每张证书都被判成「拿错了文件」。
+    try:
+        der = base64.b64decode("".join(
+            ln for ln in cert.splitlines() if ln and not ln.startswith("-----")))
+    except Exception:      # noqa: BLE001
+        raise SystemExit("× 证书不是合法 PEM") from None
+    if dom.encode() not in der:
         raise SystemExit(f"× 证书里找不到域名 {dom}，是不是拿错了文件")
 
 
@@ -131,7 +139,10 @@ def upload() -> int:
 
     r = call("SetCdnDomainSSLCertificate", {
         "DomainName": dom,
-        "CertName": f"{dom}-le-{time.strftime('%Y%m%d')}",
+        # 名字必须带**到秒**的时间戳：阿里云要求 CertName 唯一，同名会报
+        # CertNameAlreadyExists。按天命名时，同一天里重试一次（修 bug、
+        # 手工补推）就撞名——而重试恰恰是最需要它成功的时刻。
+        "CertName": f"{dom}-le-{time.strftime('%Y%m%d%H%M%S')}",
         "CertType": "upload",
         "SSLProtocol": "on",
         "SSLPub": cert,
@@ -161,19 +172,30 @@ def status(ak: str = "", sk: str = "", dom: str = "", quiet: bool = True) -> int
     if not lst:
         print(f"（{dom} 上没有查到证书）")
         return 0
-    for c in lst:
-        if str(c.get("DomainName") or "") != dom:
-            continue
-        # LastTime 是毫秒时间戳
-        try:
-            exp = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(c.get("LastTime") or 0) / 1000))
-            left = int((int(c["LastTime"]) / 1000 - time.time()) // 86400)
-        except Exception:      # noqa: BLE001
-            exp, left = "?", -1
-        print(f"CDN 证书：{c.get('CertName')}  到期 {exp}（剩 {left} 天）")
-        return 0 if left > 7 else 1
-    print(f"（{dom} 上没有查到证书）")
-    return 1
+    # 这个接口返回的条目**没有 DomainName 字段**（实测：只有 CertName /
+    # Common / Issuer / LastTime）。按 DomainName 比对会一条都匹配不上，
+    # 直接报「没有查到证书」——看着像没配，其实是解析写错了。优先用
+    # DomainName，退到证书的 CN（Common）。
+    hits = [c for c in lst
+            if not dom or dom in (str(c.get("DomainName") or "")
+                                  or str(c.get("Common") or ""))]
+    if not hits:
+        print(f"（{dom} 上没有查到证书）")
+        return 1
+    # 每推一次就多一张（阿里云按 CertName 留存历史），取最新的那张说话。
+    # 同一张证书重推几次，LastTime 完全相同，只比它挑不出最新的那张；
+    # CertId 是自增的，拿它做第二排序键才准。
+    hit = max(hits, key=lambda c: (int(c.get("LastTime") or 0),
+                                   int(c.get("CertId") or 0)))
+    try:
+        exp = time.strftime("%Y-%m-%d %H:%M",
+                            time.localtime(int(hit.get("LastTime") or 0) / 1000))
+        left = int((int(hit["LastTime"]) / 1000 - time.time()) // 86400)
+    except Exception:      # noqa: BLE001
+        exp, left = "?", -1
+    tail = f"（账号下同名证书共 {len(hits)} 张，旧的忽略）" if len(hits) > 1 else ""
+    print(f"CDN 证书：{hit.get('CertName')}  到期 {exp}（剩 {left} 天）{tail}")
+    return 0 if left > 7 else 1
 
 
 def main() -> int:
