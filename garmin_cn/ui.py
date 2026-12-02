@@ -1835,8 +1835,11 @@ def home_model() -> dict:
     }
 
 
-def home_page() -> str:
+def home_page(layout: dict | None = None) -> str:
     """「今日」tab：把 `home_model()` 排成一页式大屏（0.6.7）。
+
+    `layout` 为 None 时读用户保存的模块布局（`homelayout.load()`）；
+    自检/测试可以显式传一份，避免读到本机偏好。
 
     依据《主页面设计说明》：主页不是展示全部数据的地方，是回答
     「今天怎么样、今天怎么练」的地方。竖屏 6 段（结论条 / 恢复环 /
@@ -1848,13 +1851,33 @@ def home_page() -> str:
     冗余入口一并收掉：四个 sec-head 的「完整 XX →」、两张快捷卡、
     卡底那条总进度条、和结论条重复的「今天休息」。
     """
-    return _home_html(home_model())
+    return _home_html(home_model(), layout)
 
 
-def _home_html(m: dict) -> str:
+def _mod_cls(html: str, key: str) -> str:
+    """给板块的根标签补 `rc-mod-<id>`，宽屏栅格按 id 决定占几列。
+
+    没有改各板块自己的模板（它们分散在多个文件里），只在最外层 class 上追加。
+    找不到 class 就原样返回——宁可少一列，也不要把结构改坏。
+    """
+    if not html:
+        return html
+    i = html.find('class="')
+    if i < 0:
+        return html
+    j = html.find('"', i + len('class="'))
+    if j < 0:
+        return html
+    return html[:j] + f" rc-mod-{key}" + html[j:]
+
+
+def _home_html(m: dict, layout: dict | None = None) -> str:
     """今日页的模板：只读 `m`，不做任何取数。
 
     这里不出现 `Store` / `A.` / `M.`——一旦出现，就说明有口径漏回了模板层。
+
+    板块由 `homelayout` 决定：`m` 仍一次算全（各板块共用同一份
+    derive 结果），只是渲染时按用户顺序挑出要显示的那几块。
     """
     # ---- 恢复 hero ≈176：一句结论 + 一句解释 + 环 + 3 条分解 + 建议 ---
     advice = ('<div class="rc-advice"><b>今日建议</b>'
@@ -1972,9 +1995,52 @@ def _home_html(m: dict) -> str:
                  f'<div class="rc-days">{SC.week_bars(w["pairs"], w["day"])}</div>'
                  f'<div class="rc-samples">{samples}</div></div></section>')
 
-    body_html_all = ('<div class="rc-screen">' + hero + load_html
-                     + body_html + plan_html + _upcoming_html()
-                     + week_html + _reading_card() + '</div>')
+    # ---- 模块化：按用户保存的顺序与开关拼装 ------------------------------
+    # `m` 已经算全（各板块共用同一份 derive 结果），这里只决定渲染哪几块。
+    from . import homelayout as HL
+    from . import homeblocks as HB
+
+    lay = layout or HL.load()
+    enabled = HL.enabled(lay)
+    parts = {
+        "hero": hero,
+        "load": load_html,
+        "body": body_html,
+        "plan": plan_html,
+        "upcoming": _upcoming_html(),
+        "week": week_html,
+        "reading": _reading_card(),
+    }
+    # 本地模块按需构建：关掉的板块不查库、不读文件，首页不白算。
+    _local = {
+        "hist_overview": HB.hist_overview,
+        "hist_recent": HB.hist_recent,
+        "tools": HB.tools,
+    }
+    for key in enabled:
+        if key in parts:
+            continue
+        if key in _local:
+            try:
+                parts[key] = _local[key]()
+            except Exception:      # noqa: BLE001 - 一块可选内容坏了不该拖垮首页
+                parts[key] = ""
+        elif key in HL.LAZY:
+            # 远程模块：先给占位，页面加载后由 /__block/<id> 换成真实片段。
+            _meta = HL.META[key]
+            parts[key] = (
+                f'<section class="rc-panel rc-lazy" data-lazy="{esc(key)}">'
+                f'<div class="rc-panel-hd"><span class="rc-eyebrow">'
+                f'{esc(_meta["name"])}</span><span class="rc-win">加载中…</span>'
+                f'</div><div class="sk" style="height:74px"></div></section>')
+    # 自定义布局不再套宽屏「命名区域」栅格（区域名是按默认顺序写的）。
+    # 宽屏用自适应多列（见 screen._CUSTOM），手机仍是单列，DOM 顺序即显示顺序；
+    # 给每块补一个 rc-mod-<id>，宽屏靠它决定占几列。
+    _cls = "rc-screen" if HL.is_default(lay) else "rc-screen rc-custom"
+    _chunks = [parts.get(k, "") for k in enabled]
+    if not HL.is_default(lay):
+        _chunks = [_mod_cls(x, k) for x, k in zip(_chunks, enabled)]
+    body_html_all = (f'<div class="{_cls}">' + "".join(_chunks) + '</div>')
     # 只留两个数据胶囊：宽屏自动铺成大屏，不再需要第三个按钮。
     # 一图流也不再挂页头：那枚胶囊在横屏大屏里孤零零地压着结论条，
     # 0.6.13 起统一收进「我的」页的低频动作列表。
@@ -1986,7 +2052,10 @@ def _home_html(m: dict) -> str:
     # 打开首页时自动拉一次佳明云（今天/昨天）。onResume 只补传本地数据，
     # 后台任务也只补传，两者都不拉佳明——所以跑完回来打开 App 看不到新活动，
     # 以前必须手动去「数据源」点同步。同步逻辑在 serve 的 /__sync/today。
-    return _h.replace("</body>", _AUTO_SYNC_JS + "</body>")
+    _scripts = _AUTO_SYNC_JS
+    if any(k in HL.LAZY for k in enabled):
+        _scripts = _LAZY_JS + _scripts
+    return _h.replace("</body>", _scripts + "</body>")
 
 
 # 首页加载后静默同步一次。自包含（元素自己创建），不依赖页面结构。
@@ -2053,6 +2122,49 @@ _AUTO_SYNC_JS = """<script>(function(){
        setTimeout(function(){location.reload();},1200);
      }).catch(function(){});
   },2200);
+})();</script>"""
+
+
+# 远程模块（AI / 小组）的懒加载：首页先渲染占位，脚本逐个换掉。
+# 每个请求独立失败、独立重试，一块慢或一块挂了都不影响其它块。
+_LAZY_JS = """<script>(function(){
+  function fail(el,e){
+    var w=el.querySelector('.rc-win');if(w)w.textContent='加载失败';
+    var b=el.querySelector('.sk');if(!b)return;
+    b.className='note';
+    b.textContent='加载失败（'+((e&&e.message)||e)+'）';
+    var a=document.createElement('a');
+    a.href='javascript:void(0)';
+    a.textContent=' 重试';
+    a.style.cssText='color:var(--brand-ink);text-decoration:underline';
+    a.onclick=function(){location.reload();};
+    b.appendChild(a);
+  }
+  function load(el){
+    var key=el.getAttribute('data-lazy');if(!key)return;
+    fetch('/__block/'+key,{credentials:'same-origin'})
+      .then(function(r){
+        if(!r.ok)throw new Error('HTTP '+r.status);
+        return r.text();
+      })
+      .then(function(h){
+        if(!h||!h.trim())throw new Error('空内容');
+        // 用 DOM 替换而不是 outerHTML：占位上的 rc-mod-<id> 要带到新节点上，
+        // 否则宽屏按模块排版的类名会在远程内容回来那一刻丢掉。
+        var t=document.createElement('template');
+        t.innerHTML=h.trim();
+        var node=t.content.firstElementChild;
+        if(node){
+          node.classList.add('rc-mod-'+key);
+          el.replaceWith(node);
+        }else{
+          el.outerHTML=h;
+        }
+      })
+      .catch(function(e){fail(el,e);});
+  }
+  var all=document.querySelectorAll('.rc-lazy[data-lazy]');
+  for(var i=0;i<all.length;i++)load(all[i]);
 })();</script>"""
 
 
@@ -2881,6 +2993,90 @@ def sports_page(token: str, message: str = "") -> str:
     return page("SPORTS · 运动设置", "运动设置", "可以分别设置跑步和骑行的参数", body, back=("返回我的", "/me"))
 
 
+_HOME_LAYOUT_CSS = """
+.hmcard{padding:0 14px}
+.hmrow{display:flex;align-items:center;gap:10px;padding:11px 0;
+  border-bottom:1px solid var(--line2)}
+.hmrow:last-child{border-bottom:0}
+.hmon{display:flex;align-items:flex-start;gap:10px;flex:1;min-width:0;cursor:pointer}
+.hmon input{width:18px;height:18px;margin:2px 0 0;accent-color:var(--brand);
+  flex:0 0 auto}
+.hmtx{display:flex;flex-direction:column;min-width:0}
+.hmtx b{font-size:14px;color:var(--ink);line-height:1.3}
+.hmtag{font-size:10px;font-style:normal;font-weight:500;color:var(--brand-ink);
+  border:1px solid var(--line-brand);border-radius:999px;padding:0 6px;
+  margin-left:6px;vertical-align:1px;white-space:nowrap}
+.hmtx i{font-size:11px;font-style:normal;color:var(--muted);margin-top:2px;
+  line-height:1.35}
+.hmord{display:flex;gap:6px;flex:0 0 auto}
+/* 44px 是触控目标下限：38px 的箭头在手机上点不准，尤其它还要和滚动抢手势 */
+.hmbtn{min-width:44px;height:44px;border-radius:10px;border:1px solid var(--line);
+  background:var(--surface-2);color:var(--ink2);font-size:15px;line-height:1;
+  cursor:pointer}
+.hmbtn:active{background:var(--brand-soft);border-color:var(--line-brand)}
+.hmbtn:disabled{opacity:.28}
+"""
+
+
+def home_layout_page(message: str = "") -> str:
+    """首页模块编辑页（属「我的」）：勾选显示哪些板块，↑↓ 调顺序。
+
+    不做拖拽：WebView 里拖拽和下拉刷新、页面滚动抢手势，误触代价比省下的
+    两次点击高。↑↓ 是纯服务端表单，断网也能用，也不依赖 WebView 的 JS。
+    """
+    from . import homelayout as HL
+
+    lay = HL.load()
+    off = set(lay.get("off") or ())
+    rows = []
+    order = lay["order"]
+    last = len(order) - 1
+    for i, key in enumerate(order):
+        name = HL.LABELS.get(key, key)
+        cat = HL.CATS.get(key, "")
+        desc = HL.DESCS.get(key, "")
+        if key in HL.LAZY:
+            desc += " · 联网加载"
+        on = "" if key in off else " checked"
+        up = ("" if i == 0 else
+              f'<button class="hmbtn" type="submit" name="move" '
+              f'value="up:{esc(key)}" aria-label="上移 {esc(name)}">↑</button>')
+        down = ("" if i == last else
+                f'<button class="hmbtn" type="submit" name="move" '
+                f'value="down:{esc(key)}" aria-label="下移 {esc(name)}">↓</button>')
+        # 禁用边界按钮：少一个「点了没反应」的误解
+        if i == 0:
+            up = '<button class="hmbtn" type="button" disabled aria-hidden="true">↑</button>'
+        if i == last:
+            down = '<button class="hmbtn" type="button" disabled aria-hidden="true">↓</button>'
+        rows.append(
+            f'<div class="hmrow"><label class="hmon">'
+            f'<input type="checkbox" name="on" value="{esc(key)}"{on}>'
+            f'<span class="hmtx"><b>{esc(name)}'
+            f'<em class="hmtag">{esc(cat)}</em></b>'
+            f'<i>{esc(desc)}</i></span>'
+            f'</label><span class="hmord">{up}{down}</span>'
+            # item 按当前顺序提交，服务端据此交换上下位置
+            f'<input type="hidden" name="item" value="{esc(key)}"></div>')
+    msg = f'<p class="note">{esc(message)}</p>' if message else ""
+    body = (
+        msg
+        + f'<form action="/__home-layout" method="post">'
+        + sec("显示板块", '<div class="card hmcard">' + "".join(rows) + '</div>')
+        + '<div class="note">勾选要显示的板块，用 ↑ ↓ 调整顺序。'
+          '至少保留一个；关掉的板块只是不显示，不会删除数据。'
+          '标「联网加载」的板块会先出占位，再在后台取内容，'
+          '失败只影响那一块。</div>'
+          '<div class="pager"><button class="btn primary" type="submit">'
+          '保存布局</button></div></form>'
+        + '<form action="/__home-layout" method="post" style="margin-top:12px">'
+          '<input type="hidden" name="reset" value="1">'
+          '<button class="btn" type="submit">恢复默认布局</button></form>')
+    return page("HOME · 首页模块", "首页模块",
+                "决定「今日」页显示哪些板块，以及先后顺序",
+                body, back=("返回我的", "/me"), css=_HOME_LAYOUT_CSS)
+
+
 def me_page(web: bool = False, group_row: str = "") -> str:
     """「我的」tab：数据源、低频动作、产物、关于。原本都在右上角 ⋮ 里。
 
@@ -3085,6 +3281,8 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         data_tiles = ""
     else:
         tool_tiles = acts_grid([
+            act("▤", "首页模块", "选择显示板块与顺序", href="/home-layout"),
+            act("▥", "训练计划", "今日课表与本周安排", href="/plan"),
             act("⇪", "导出今日看板", "生成长图", action="export"),
             act("✂", "回放素材", f"{_clip_count()} 项照片和视频", action="clips"),
             act("⌖", "地图底图",

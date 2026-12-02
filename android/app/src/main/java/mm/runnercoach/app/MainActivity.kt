@@ -718,6 +718,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             path.startsWith("/files") -> goTab(TAB_ME)     // 产物属于我的
             path.startsWith("/privacy") -> goTab(TAB_ME)   // 隐私说明也挂在我的下面
             path.startsWith("/sports") -> goTab(TAB_ME)    // 运动设置属于我的
+            path.startsWith("/home-layout") -> goTab(TAB_ME) // 首页模块属于我的
             // 小组的二级页要逐级上退，不能一步跳回「今日」：
             // 足迹/六件衫/Bingo 在 /groups/{id}/xxx，上一级是组详情；
             // 组详情上一级是组列表；动态详情上一级是动态列表。
@@ -980,7 +981,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             path.startsWith("/groups") || path.startsWith("/run") -> TAB_GROUP
             path.startsWith("/ai") -> TAB_COACH
             path.startsWith("/me") || path.startsWith("/files") ||
-                path.startsWith("/privacy") || path.startsWith("/sports") -> TAB_ME
+                path.startsWith("/privacy") || path.startsWith("/sports") ||
+                path.startsWith("/home-layout") -> TAB_ME
             path.startsWith("/history") || path.startsWith("/view") -> TAB_HISTORY
             else -> TAB_TODAY
         }

@@ -5354,7 +5354,9 @@ def clips_update(clip_id: str, dur: float = 0, w: int = 0, h: int = 0,
 BUNDLE_KIND = "runnercoach-data"
 BUNDLE_VER = 1
 BUNDLE_EXTRAS = ("plan.json", "manual.json", "meals.json", "clips.json",
-                 "sports.json", "ai_chat.json", "posture.json")
+                 "sports.json", "ai_chat.json", "posture.json",
+                 # 首页模块顺序/显隐属于「换手机也想要」的设置
+                 "home_layout.json")
 BUNDLE_TABLES = ("daily", "activities", "activity_detail", "body",
                  "race_results", "coach_notes")
 

@@ -448,11 +448,74 @@ _VIS = """
 }
 """
 
+# 自定义首页布局。宽屏/横屏的 `.rc-screen` 是**命名区域**栅格（h/l/b/w/p），
+# 区域名是按默认顺序写死的：用户换序或关掉某块后，那块区域仍会留一个空洞。
+# 所以只要不是默认布局，就统一退回列布局，DOM 顺序即显示顺序；同时解除
+# 赛事提醒/延伸阅读在横屏与宽屏下的隐藏（它们本来就没有 grid-area）。
+# 放在最后：和宽屏规则同特异度时按顺序覆盖；带 !important 的那两条也用
+# 更高特异度压回去。
+_CUSTOM = """
+.rc-screen.rc-custom{display:flex;flex-direction:column;gap:10px;
+  height:auto;min-height:0}
+.rc-screen.rc-custom .rc-panel{overflow:visible}
+.rc-screen.rc-custom .rc-up-panel,
+.rc-screen.rc-custom .rc-rd-panel{display:block!important}
+/* 宽屏的自定义首页：单列铺满 1280 时，hero 和 sparkline 会被拉成一条
+   很长的空带。这里在 ≥900 切两列、≥1200 切三列；手机仍是单列，
+   不改阅读顺序。 */
+@media(min-width:900px){
+  /* 宽屏用多列瀑布流，而不是等高栅格：板块高度差很大（历史概览 500px、
+     小组/评分卡 130px），等高栅格会在短卡下面留一大片空白。多列按 DOM
+     顺序向下流，和手机上的阅读顺序一致；hero 单独跨全宽。
+     不用 CSS grid 的 span：默认宽屏的 grid-area 名字绕不开，多列更省心。 */
+  .rc-screen.rc-custom{display:block;column-count:2;column-gap:12px;
+    height:auto;min-height:0}
+  .rc-screen.rc-custom > .rc-panel,
+  .rc-screen.rc-custom > section,
+  .rc-screen.rc-custom > a{break-inside:avoid;margin:0 0 12px}
+  .rc-screen.rc-custom > .rc-hero-panel{column-span:all}
+  .rc-screen.rc-custom .rc-up-panel,
+  .rc-screen.rc-custom .rc-rd-panel{display:block!important}
+}
+@media(min-width:1200px){
+  .rc-screen.rc-custom{column-count:3}
+}
+/* 远程模块懒加载占位：一个会呼吸的骨架，别让首页出现一块死白 */
+.rc-lazy .sk{height:74px;border-radius:14px;
+  background:linear-gradient(90deg,rgba(96,165,250,.07),
+    rgba(96,165,250,.16),rgba(96,165,250,.07));
+  background-size:200% 100%;animation:rc-sk 1.2s linear infinite}
+@keyframes rc-sk{from{background-position:200% 0}to{background-position:-200% 0}}
+/* 自定义模块内部的层级：区块小标比首页一级标题低一档 */
+.rc-g-sub{font-size:11px;color:var(--faint);letter-spacing:.06em;
+  margin:12px 0 2px}
+.rc-hist-chart{margin-top:8px}
+.rc-hist-chart svg{max-width:100%;height:auto}
+/* AI 卡片：不引 aiui 那一套样式，只保留同样的信息层级 */
+.rc-ai-h{display:block;font-size:16px;line-height:1.4;color:var(--ink);
+  margin:2px 0 4px}
+.rc-ai-f{font-size:12px;color:var(--ink2);margin:0}
+.rc-ai-ul{list-style:none;margin:10px 0 0;padding:0;display:flex;
+  flex-direction:column;gap:7px}
+.rc-ai-ul li{display:flex;gap:8px;font-size:12px;line-height:1.55;
+  color:var(--ink2)}
+.rc-ai-ul i{font-style:normal;font-weight:600;flex:0 0 14px}
+.rc-ai-ul i.yes{color:var(--ok)}
+.rc-ai-ul i.no{color:var(--bad)}
+.rc-ai-warn{margin-top:10px;padding:9px 11px;border-radius:14px;
+  background:rgba(230,160,90,.12);color:#f0c48a;font-size:12px;
+  line-height:1.55}
+.rc-ai-note{font-size:14px;line-height:1.7;color:var(--ink2);
+  margin:2px 0 6px}
+.rc-ai-meta{font-size:11px;color:var(--faint);margin-top:8px}
+"""
+
 SCREEN_CSS = (
     _BASE
     + "@media(min-width:900px){" + _BIG.replace("{p}", "") + "}\n"
     + _LAND
     + _VIS
+    + _CUSTOM
 )
 
 RING_R = 45

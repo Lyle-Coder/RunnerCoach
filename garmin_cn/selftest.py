@@ -178,6 +178,14 @@ def run() -> int:
 
     tmp_db = Path(tempfile.gettempdir()) / "garmin_selftest.db"
     tmp_html = Path(tempfile.gettempdir()) / "garmin_selftest.html"
+    # 首页模块布局也要隔离：本机若保存了自定义布局，下面所有 home_page()
+    # 的「默认顺序/内容齐全」断言都会假失败。固定指到临时文件。
+    from garmin_cn import homelayout as HL
+
+    _hl_path = Path(tempfile.gettempdir()) / "garmin_selftest_home_layout.json"
+    _hl_old_path = HL.PATH
+    HL.PATH = _hl_path
+    _hl_path.unlink(missing_ok=True)
     if tmp_db.exists():
         tmp_db.unlink()
     store = Store(tmp_db)
@@ -3059,8 +3067,16 @@ def run() -> int:
         import importlib
 
         _bf = importlib.import_module("build_font")
-        _miss = _bf.check_coverage(_font, _bf.story_text())
-        assert not _miss, f"这些字不在字体里，正文会显示方框：{''.join(_miss)}"
+        # 覆盖检查要 fontTools（读 woff2 还要 brotli；只在构建/检查字体时才需要，
+        # 运行时零依赖不变）。没装就跳过这一项，不让整个自检挂掉——
+        # 字体本身已在上面验过存在与体积。
+        try:
+            _miss = _bf.check_coverage(_font, _bf.story_text())
+        except ImportError as _e:
+            print(f"… 跳过字体覆盖检查（{_e}；不影响运行，"
+                  "装了 fontTools + brotli 可复查）")
+        else:
+            assert not _miss, f"这些字不在字体里，正文会显示方框：{''.join(_miss)}"
     finally:
         sys.path[:] = _sys_path
 
@@ -6666,10 +6682,10 @@ def run() -> int:
     assert re.search(r"\.me \.grid\.three \.card\{[^}]*height:88px", _ucss, re.S), \
         "三张数值卡没固定高度"
     _ads = re.findall(r'<span class="ad">([^<]*)</span>', _me)
-    # 2 列网格必须偶数（单数会让最后一行只挂一张卡）。10 → 12：
-    # 「跑完提醒」和「诊断日志」进了「常用」（诊断原来藏在「关于」折叠里，
-    # 崩溃时根本找不到；跑完提醒要能一键验证通不通）。
-    assert len(_ads) == 12 and all(len(a) <= 14 for a in _ads), \
+    # 2 列网格必须偶数（单数会让最后一行只挂一张卡）。10 → 12 → 14：
+    # 「跑完提醒」「诊断日志」先进「常用」；后来「首页模块」「训练计划」
+    # 也放进来——首页模块要能改，训练计划从「我的」进去比先回今日更快。
+    assert len(_ads) == 14 and all(len(a) <= 14 for a in _ads), \
         f"网格卡数量或说明长度不对：{_ads}"
     assert any("系统日历" in a for a in _ads), "「我的」页没有日历提醒入口"
 
@@ -6743,6 +6759,62 @@ def run() -> int:
     _h_dom = _h.split("<main>")[1]
     assert '<div class="rc-screen">' in _h and 'class="app rc-page"' in _h, \
         "首屏没套上专属作用域"
+
+    # ---- 首页模块布局：显式布局不读本机偏好，顺序/显隐必须真的生效 ----
+    from garmin_cn import homelayout as _HL
+
+    _custom = {"order": ["load", "hero", "body", "plan", "upcoming", "week",
+                         "reading"],
+               "off": ["body"]}
+    _hc = U.home_page(_custom)
+    _hc_dom = _hc.split("<main>")[1]
+    assert "rc-screen rc-custom" in _hc_dom, "自定义布局没和默认布局区分开"
+    assert -1 < _hc_dom.find("rc-load-panel") < _hc_dom.find("rc-hero-panel"), \
+        "自定义顺序没生效（板块仍按默认顺序排）"
+    assert "rc-body-panel" not in _hc_dom, "关掉的板块还在渲染"
+    # 存储层：未知 id 过滤、缺失模块补全、reset 清空
+    _hlp = Path(tempfile.gettempdir()) / "garmin_selftest_home_layout.json"
+    _oldp = _HL.PATH
+    _HL.PATH = _hlp
+    try:
+        _hlp.unlink(missing_ok=True)
+        assert tuple(_HL.load()["order"]) == _HL.DEFAULT_ORDER, \
+            "默认布局不是注册表顺序"
+        _HL.save(["week", "hero", "bogus"], ["reading", "bogus"])
+        _lay = _HL.load()
+        assert _lay["order"][:2] == ["week", "hero"], "保存后顺序丢了"
+        assert set(_lay["order"]) == set(_HL.DEFAULT_ORDER), "保存后模块不全"
+        assert _lay["off"] == ["reading"], "关掉的模块没存对（或未知 id 没过滤）"
+        _HL.reset()
+        assert set(_HL.load()["off"]) == set(_HL.DEFAULT_OFF), \
+            "恢复默认没回到「远程模块默认关闭」"
+    finally:
+        _HL.PATH = _oldp
+        _hlp.unlink(missing_ok=True)
+    # 新模块：本地板块能独立渲染；远程板块只在首页出占位，不在这里联网
+    from garmin_cn import homeblocks as _HB
+
+    _ov = _HB.hist_overview()
+    assert "本月跑量" in _ov and "rc-hist-chart" in _ov, "历史概览没接上"
+    _tr = _HB.hist_recent()
+    assert "rc-recent" in _tr and "/history" in _tr, "最近活动模块没接上"
+    _tt = _HB.tools()
+    assert 'data-act="export"' in _tt and "/sports" in _tt, "工具模块没接上"
+    assert _HL.LAZY >= {"ai_today", "ai_coach", "group"}, "远程模块没标成懒加载"
+    _lz = U.home_page({"order": ["ai_today", "group", "hero"], "off": []})
+    _lz_dom = _lz.split("<main>")[1]
+    assert _lz_dom.count("rc-panel rc-lazy") == 2 \
+        and 'data-lazy="ai_today"' in _lz_dom, "远程模块没有生成懒加载占位"
+    assert "rc-mod-ai_today" in _lz_dom, "懒加载占位没带模块类名"
+    assert "/__block/" in _lz, "首页没带远程模块的懒加载脚本"
+    assert "classList.add('rc-mod-'" in _u._LAZY_JS, \
+        "懒加载替换会丢掉宽屏排版用的 rc-mod-<id>"
+    # 宽屏自定义首页用多列瀑布流；设置页箭头 44px 触控下限
+    assert "column-count:2" in _SC.SCREEN_CSS \
+        and "column-count:3" in _SC.SCREEN_CSS, "宽屏自定义首页没切多列"
+    _hp2 = U.home_layout_page()
+    assert 'class="hmtag"' in _hp2 and "min-width:44px;height:44px" in _hp2, \
+        "首页模块设置页缺分类标签或触控目标不达标"
     # 结论并进了 hero：原来页首一条结论条 + hero 里再说一遍，同一个结论写两遍
     assert 'class="rc-verdict"' not in _h, "独立结论条又回来了（和 hero 重复）"
     assert 'class="rc-hero-t"' in _h and 'class="rc-dot' in _h, \
@@ -10618,6 +10690,14 @@ def run() -> int:
     assert "import metrics" not in _nat and "metrics." not in _nat, \
         "native.py 自己算了指标"
     assert "syncapi" in _nat, "native.py 没复用共用同步协议"
+
+    # 把临时布局路径还回去，避免同一进程里后续代码误用测试配置
+    HL.PATH = _hl_old_path
+    for _p in (_hl_path,):
+        try:
+            _p.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     print(f"√ 自检通过：恢复度 {res['readiness']['score']}，CTL {res['load']['ctl']}，"
           f"ACWR {res['load']['acwr']}，输出 {out.stat().st_size // 1024} KB")

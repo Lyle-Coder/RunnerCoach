@@ -347,6 +347,9 @@ class _Handler(SimpleHTTPRequestHandler):
             return
         if u.path.startswith("/api/v1/"):
             return self._native_api(u)
+        if u.path.startswith("/__block/"):
+            # 首页远程模块的懒加载片段（AI / 小组）。同源取回后原地替换占位。
+            return self._block(u.path[len("/__block/"):])
         # 五个 tab 的页面：同源、只读本地库，App 的 JS 桥照常挂在上面。
         # 放在 gate 之后，局域网带访问码的访问也受同一套保护。
         root = Path(self.directory)
@@ -447,6 +450,14 @@ class _Handler(SimpleHTTPRequestHandler):
             if not getattr(self.server, "sports_token", ""):
                 self.server.sports_token = secrets.token_urlsafe(32)
             return self._html(ui.sports_page(self.server.sports_token))
+        if u.path in ("/home-layout", "/home-layout.html"):
+            # 只改本机界面偏好，和运动设置一样只许回环访问。
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            msg = (parse_qs(u.query).get("msg") or [""])[0]
+            return self._html(cached_page(
+                "home-layout?" + (u.query or ""),
+                lambda: ui.home_layout_page(msg)))
         if u.path in ("/plan", "/plan.html"):
             return self._html(cached_page(
                 "plan?" + (u.query or ""),
@@ -1064,6 +1075,67 @@ class _Handler(SimpleHTTPRequestHandler):
             "official_ascent": ev["ascent_m"], "ascent_off": off,
         })
 
+    def _block(self, key: str) -> None:
+        """首页远程模块片段。只允许本机：AI 会花钱，小组数据也不该给局域网看。"""
+        from . import homeblocks
+
+        fn = {
+            "ai_today": homeblocks.ai_today,
+            "ai_coach": homeblocks.ai_coach,
+            "group": homeblocks.group,
+        }.get(key)
+        if not fn:
+            return self._json({"ok": False, "error": "没有这个首页模块"}, 404)
+        if not self._is_loopback():
+            return self._html('<section class="rc-panel"><p class="note">'
+                              '这个模块只允许在本机 App 里查看。</p></section>')
+        try:
+            return self._html(fn())
+        except Exception as e:      # noqa: BLE001 - 一块可选内容不能拖垮首页
+            from . import diag
+
+            diag.log_exc(f"home.block.{key}", e)
+            return self._html('<section class="rc-panel"><p class="note">'
+                              '这一块暂时加载失败，其它内容不受影响。</p>'
+                              '</section>')
+
+    def _home_layout_post(self) -> None:
+        """保存首页模块布局：勾选 + ↑↓ 一次提交，服务端据此写文件。"""
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        from . import homelayout as HL
+
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 8192:
+                raise ValueError("参数过大或为空")
+            values = parse_qs(self.rfile.read(n).decode("utf-8"),
+                              keep_blank_values=True)
+        except (ValueError, OSError):
+            return self._see_other("/home-layout?msg=" + quote("参数不合法"))
+        if (values.get("reset") or [""])[0]:
+            HL.reset()
+            return self._see_other("/home-layout?msg=" + quote("已恢复默认布局"))
+        # 隐藏的 item 按 DOM 顺序提交，就是当前显示顺序
+        order = [str(x) for x in (values.get("item") or []) if x]
+        ons = {str(x) for x in (values.get("on") or []) if x}
+        move = (values.get("move") or [""])[0]
+        if move:
+            direction, _, mid = move.partition(":")
+            if mid in order:
+                i = order.index(mid)
+                j = i - 1 if direction == "up" else i + 1
+                if 0 <= j < len(order):
+                    order[i], order[j] = order[j], order[i]
+        if not ons:
+            return self._see_other("/home-layout?msg=" + quote("至少保留一个板块"))
+        try:
+            HL.save(order, [k for k in order if k not in ons])
+        except OSError as e:
+            return self._see_other(
+                "/home-layout?msg=" + quote(f"保存失败：{e}"))
+        return self._see_other("/home-layout?msg=" + quote("已保存"))
+
     def _files_delete(self) -> None:
         """批量删除产物。只允许本机。
 
@@ -1123,6 +1195,8 @@ class _Handler(SimpleHTTPRequestHandler):
                 return self._json(A.coros_workout_submit(str(values.get("preview_id") or ""), u.path.endswith("/check")))
             except (ValueError, OSError) as e:
                 return self._json({"ok": False, "error": str(e)}, 400)
+        if u.path == "/__home-layout":
+            return self._home_layout_post()
         if u.path == "/__sports":
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
@@ -2421,6 +2495,8 @@ _HOME_FILES = (
     "data/garmin.db", "data/sync.db", "data/plan.json",
     "data/plan_overrides.json", "data/coach_notes.json",
     "data/posture.json", "data/event.json", "data/settings.json",
+    # 首页模块布局：改了顺序/显隐要立刻重新渲染，别让用户回到旧页面
+    "data/home_layout.json",
     # 这几份也直接决定页面内容：模型配置决定体态页 hero 走哪条分支，
     # 饮食记录是首页营养行，行程规则决定赛事提醒显不显示。少一个就是
     # 「改完配置回来看见旧页面」。
