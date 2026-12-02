@@ -445,10 +445,12 @@ def run() -> int:
     assert '<div class="egg-badge"' in _even_html
     assert EG.BADGE_EVEN_LINE2 in _even_html, "徽章文案要是「匀速跑」"
     # 差 2 秒的匀速必须命中（2026-12-02 用户那条 8 圈 5'20"~5'22" 没触发）。
-    # 根因是两条上限用了 and：5'22" 的 0.6% 只有 1.93 s，比 2 s 地板还紧，
-    # 等于把「差 2 秒以内」的承诺改成了「差 1 秒以内」。
+    # 判据现在只有 2 秒这一条绝对阈值，不再叠「均值的 0.6%」那种百分比换算。
     assert EG.is_even([322, 321, 322, 322, 322, 322, 320, 321]), \
-        "差 2 秒的匀速跑被判掉了（0.6% 不该反过来收紧）"
+        "差 2 秒的匀速跑被判掉了"
+    # 快配速（4'00"）用同一把尺：不能因为百分比换算把上限收紧到 1.44 秒
+    assert EG.is_even([240, 242, 240, 241, 240]), "快配速也得按 2 秒判"
+    assert not hasattr(EG, "EVEN_MAX_RATIO"), "0.6% 的换算应该已经删掉"
     _e8 = EG.evaluate_even(_laps([322, 321, 322, 322, 322, 322, 320, 321]))
     assert _e8 and _e8["sets"] == 8 and _e8["spread_s"] == 2.0, _e8
     assert not EG.is_even([322, 325, 320, 322, 321]), "差 3 秒不该算匀速"
@@ -6990,8 +6992,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.41 → 213：匀速判定 0.6% 不再反过来收紧）。
-    assert 'versionCode = 213' in (
+    # 每次发版要同步改这里（本次 2.1.42 → 214：匀速判据只留 2 秒，删掉 0.6%）。
+    assert 'versionCode = 214' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
