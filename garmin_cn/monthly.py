@@ -145,18 +145,6 @@ def _weeks_label(month: str, ndays: int) -> str:
     return f"第 {a}–{b} 周" if b > a else f"第 {a} 周"
 
 
-def _wm(d: dict) -> str:
-    """页头水印：当月最长那条轨迹，压到 6% 透明度。整张图只此一处装饰。"""
-    best, km = None, 0.0
-    for v in (d.get("daily") or {}).values():
-        for t in v:
-            if isinstance(t, dict) and float(t.get("km") or 0) > km:
-                best, km = t.get("track"), float(t.get("km") or 0)
-    p = _path(best, 470, 150, pad=8, keep=72) if best else ""
-    return (f'<svg class="wm" viewBox="0 0 470 150"><path d="{p}"/></svg>'
-            if p else "")
-
-
 # ---------------------------------------------------------------- 主结论
 def _summary(d: dict) -> str:
     """主结论卡：跑量 + 唯一的环比 + 结论句 + 三格副行；右列爬升 / 消耗 / 配速。
@@ -514,9 +502,6 @@ b,i,em,small,.hn,.hn small,.mv,.hs b,.grp b{font-variant-numeric:tabular-nums}
 /* 标题：月份 + 起止日期 */
 .hd{flex:0 0 auto;display:flex;align-items:flex-end;justify-content:space-between;
   padding:0 2px;position:relative;margin-bottom:-6px}
-.hd .wm{position:absolute;right:96px;top:-16px;width:470px;height:150px;opacity:.06;
-  pointer-events:none}
-.hd .wm path{fill:none;stroke:%(tr)s;stroke-width:1.4;stroke-linejoin:round}
 .hd .eb{font-size:12px;letter-spacing:2.4px;color:%(faint)s}
 .hd .ttl{display:flex;align-items:flex-end;gap:9px;margin-top:1px}
 .hd .big{font-size:60px;font-weight:600;line-height:1;letter-spacing:-3px}
@@ -717,7 +702,7 @@ def build_html(d: dict) -> str:
     dual = "" if zero else _load(d) + _status(d)
     body = (
         '<div class="page">'
-        f'<div class="hd">{_wm(d)}<div><div class="eb">MONTHLY · {esc(year)} · 跑步</div>'
+        f'<div class="hd"><div><div class="eb">MONTHLY · {esc(year)} · 跑步</div>'
         # 周区间挂在标题右下角（脚标位置），不再单占一行：单占一行会把
         # 标题和 Hero 分开，而它本来就是「11 月」的注释。
         '<div class="ttl">'
