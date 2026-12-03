@@ -16,6 +16,8 @@ from pathlib import Path
 
 from . import brand as BR
 from . import exercise as EX
+from .artbg import body_svg as _body_svg_impl
+from .artbg import track_svg as _track_svg_impl
 from .coach import brief
 from .exportspec import probe as _export_probe
 from .metrics import num
@@ -52,133 +54,15 @@ def _f(v, unit="", d=0):
     return f"{v:.{d}f}{unit}" if d else f"{v:.0f}{unit}"
 
 
-# 轨迹剪影的配色：与活动图同一套语义色。这里不能 import actcard——那边
-# 反向依赖本模块的 `_find_browser`，会成环。改色时两处一起改。
-_TRACK_COLOR = {
-    "run": "#5CE1D0", "bike": "#FFC46B", "swim": "#7CD3FF",
-    "walking": "#9BE7C4", "hiking": "#9FE08A",
-}
-_TRACK_MUTED = "#9FB3C8"
-# 轨迹横向最多占多少画布单位（整格 200）：再宽就压到左边的文字了
-_TRACK_MAX_W = 118.0
-
-
+# 底纹渲染（轨迹剪影 / 肌肉分布）统一在 `artbg`：今日页「最近活动」和历史页
+# 的活动列表也要同一套效果，三处各写一份迟早分叉（颜色、比例、抽稀点数）。
+# 这里只固定一图流那格用的尺寸与 class。
 def _track_svg(track, fam, *, keep: int = 90) -> str:
-    """把轨迹压成一枚背景剪影（100×100 视图，实际大小交给 CSS）。
-
-    为什么放进方块：一图流那几格全是数字，同一天两条跑步放在一起时，光看
-    「8.02 km / 5.02 km」分不出哪条是操场绕圈、哪条是一路向西。轨迹形状是
-    一眼能认出来的东西，而只画线不画底图，成本只有几百字节。
-
-    不做底图：一图流是分享图，底图有版权与体积两重顾虑（活动图那套
-    basemap 是本地生成、也不随分享图走，见 actcard 的说明）。
-    """
-    from .activity import project
-
-    pts = [p for p in (track or [])
-           if isinstance(p, (list, tuple)) and len(p) >= 2]
-    # 少于 8 个点画不出形状，只有起终点的那两条线不如不画
-    if len(pts) < 8:
-        return ""
-    if len(pts) > keep:
-        step = len(pts) / keep
-        pts = [pts[min(int(i * step), len(pts) - 1)] for i in range(keep)]
-    # 画布给整格的尺度（200×90）：这样轨迹的**大小**和「整格铺满」那版一致，
-    # 只是位置在右边。缩到 54% 那版看着太小——轨迹本身多是竖长的（实测西安
-    # 几条 bbox 高 74、宽 29~101），一缩宽度就只剩几十像素。
-    _W, _H = 200.0, 90.0
-    try:
-        xy = project(pts, _W, _H, pad=8.0)
-    except Exception:      # noqa: BLE001 - 坐标异常就少一枚装饰，不该影响出图
-        return ""
-    if len(xy) < 2:
-        return ""
-    xs = [p[0] for p in xy]
-    span = (max(xs) - min(xs)) or 1.0
-    # 太宽的路线（东西向长条，实测有 101 px 的）等比收一档，否则会横穿到
-    # 左边压住文字；竖长的（几十像素）不动，它本来就不占地方。
-    if span > _TRACK_MAX_W:
-        k = _TRACK_MAX_W / span
-        cx = (max(xs) + min(xs)) / 2.0
-        cy = sum(p[1] for p in xy) / len(xy)
-        xy = [(cx + (x - cx) * k, cy + (y - cy) * k) for x, y in xy]
-        xs = [p[0] for p in xy]
-    # 右对齐：project 是居中，这里把整条推到右边距上，文字区留在左侧。
-    # 右边距给 14（不是画布那个 8）：标题那一行会一直写到方块右侧，贴太紧
-    # 看着像线压住了字。
-    shift = (_W - 14.0) - max(xs)
-    d = "M" + "L".join(f"{x + shift:.1f} {y:.1f}" for x, y in xy)
-    col = _TRACK_COLOR.get(str(fam or ""), _TRACK_MUTED)
-    return (f'<svg class="aact-tr" viewBox="0 0 {int(_W)} {int(_H)}"'
-            f' preserveAspectRatio="xMidYMid meet" aria-hidden="true">'
-            f'<path d="{d}" style="stroke:{col}"/></svg>')
+    return _track_svg_impl(track, fam, keep=keep, cls="aact-tr")
 
 
-# 人体示意图：正面 + 背面并排（正面中心 x≈30，背面 x≈90），坐标是 120×100
-# 视图里的绝对位置。肌肉块一律用椭圆——在这个尺寸下（方块里约 90 px 高）
-# 精确的解剖形状看不出来，能看出「哪块亮」就够了，佳明自己也是色块。
-_MUSCLE_SHAPES = (
-    # 正面：胸 / 腹 / 三角 / 二头 / 股四头（贴合剪影，别溢到轮廓外）
-    ("chest", 26.4, 23.2, 4.0, 3.2), ("chest", 33.6, 23.2, 4.0, 3.2),
-    ("abs", 30.0, 34.6, 4.0, 5.6),
-    ("shoulders", 20.4, 18.0, 3.0, 2.8), ("shoulders", 39.6, 18.0, 3.0, 2.8),
-    ("biceps", 18.4, 27.5, 2.1, 4.6), ("biceps", 41.6, 27.5, 2.1, 4.6),
-    ("quads", 25.9, 56.0, 2.7, 7.6), ("quads", 34.1, 56.0, 2.7, 7.6),
-    # 背面：背阔 / 下背 / 三头 / 臀 / 腘绳 / 小腿
-    ("lats", 86.4, 25.0, 4.3, 6.2), ("lats", 93.6, 25.0, 4.3, 6.2),
-    ("lower_back", 90.0, 36.6, 4.0, 3.6),
-    ("triceps", 78.4, 27.5, 2.1, 4.6), ("triceps", 101.6, 27.5, 2.1, 4.6),
-    ("glutes", 86.4, 48.6, 3.5, 3.7), ("glutes", 93.6, 48.6, 3.5, 3.7),
-    ("hams", 86.4, 59.0, 2.6, 7.2), ("hams", 93.6, 59.0, 2.6, 7.2),
-    ("calves", 85.4, 75.5, 2.2, 5.6), ("calves", 94.6, 75.5, 2.2, 5.6),
-)
-# 人形用**实心剪影**而不是线条：细胳膊细腿的描边看着像火柴人（2026-12-03
-# 反馈「火柴人太奇怪」）。圆 + 圆角矩形的填充拼出来的剪影，只要颜色统一、
-# 彼此**留一点重叠**，接缝就看不出来，也正好卡在 90 px 高的方块里。
-_BODY_SHAPES = (
-    # 正面：头 / 躯干（肩→收腰→髋）/ 双臂 / 双腿
-    '<circle cx="30" cy="9" r="5.2"/>'
-    '<path d="M21.5 15.5 Q30 13.6 38.5 15.5 L37.7 33.5 '
-    'Q37.3 40.5 37.5 45.5 L22.5 45.5 Q22.7 40.5 22.3 33.5 Z"/>'
-    '<rect x="16.2" y="16.2" width="5.6" height="27" rx="2.8"/>'
-    '<rect x="38.2" y="16.2" width="5.6" height="27" rx="2.8"/>'
-    '<rect x="22.4" y="44.5" width="7" height="37.5" rx="3.5"/>'
-    '<rect x="30.6" y="44.5" width="7" height="37.5" rx="3.5"/>'
-    # 背面（中心 x=90）
-    '<circle cx="90" cy="9" r="5.2"/>'
-    '<path d="M81.5 15.5 Q90 13.6 98.5 15.5 L97.7 33.5 '
-    'Q97.3 40.5 97.5 45.5 L82.5 45.5 Q82.7 40.5 82.3 33.5 Z"/>'
-    '<rect x="76.2" y="16.2" width="5.6" height="27" rx="2.8"/>'
-    '<rect x="98.2" y="16.2" width="5.6" height="27" rx="2.8"/>'
-    '<rect x="82.4" y="44.5" width="7" height="37.5" rx="3.5"/>'
-    '<rect x="90.6" y="44.5" width="7" height="37.5" rx="3.5"/>'
-)
-
-
-def _body_svg(active: dict | None) -> str:
-    """力量课的肌肉分布底纹：练到的分区点亮，其余保持暗淡。
-
-    两档亮度：组数最多的那批是主练（.m1），其余是次练（.m2）。只标主练会让
-    「深蹲 + 提踵」看起来像只练了腿前侧，全标一样亮又等于没标——按组数分档
-    才看得出这节课的重心（2026-12-03 用户要求，参照佳明的人体图）。
-    """
-    if not active:
-        return ""
-    top = max(active.values())
-    cells = []
-    for name, cx, cy, rx, ry in _MUSCLE_SHAPES:
-        n = active.get(name, 0)
-        if not n:
-            cls = "ms"
-        elif n >= top * 0.6:
-            cls = "m1"
-        else:
-            cls = "m2"
-        cells.append(f'<ellipse class="{cls}" cx="{cx:g}" cy="{cy:g}"'
-                     f' rx="{rx:g}" ry="{ry:g}"/>')
-    return ('<svg class="aact-mu" viewBox="0 0 120 100" aria-hidden="true">'
-            + '<g class="sil">' + _BODY_SHAPES + "</g>"
-            + "".join(cells) + "</svg>")
+def _body_svg(active) -> str:
+    return _body_svg_impl(active, cls="aact-mu")
 
 
 def _find_browser() -> str | None:

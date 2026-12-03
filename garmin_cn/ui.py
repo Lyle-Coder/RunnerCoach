@@ -222,6 +222,21 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
   overflow:hidden;word-break:break-word}
 .row .d{font-size:12px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+/* 活动底纹槽（轨迹剪影 / 肌肉图）：历史页活动行与今日页最近活动共用。
+   尺寸、配色只在这里定义一次——两处各写一份，改色时迟早漏一处。
+   页面只负责「槽放在哪」（right / 让位宽度）。 */
+.rb{position:absolute;top:50%;right:34px;width:96px;height:56px;
+  transform:translateY(-50%);pointer-events:none}
+.rb svg{width:100%;height:100%;display:block}
+.rb .rb-tr{opacity:.30}
+.rb .rb-tr path{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.rb .rb-mu{opacity:.55}
+.rb .rb-mu .sil{fill:#33425A}
+.rb .rb-mu .ms{fill:#4A5F7E}
+.rb .rb-mu .m2{fill:#8B6FD8;opacity:.65}
+.rb .rb-mu .m1{fill:#C2A8FF;opacity:.95}
+.row{position:relative}
+.row.has-art .tx{padding-right:92px}
 .row .go{margin-left:auto;color:var(--faint);font-size:16px;flex:0 0 auto}
 /* 行尾开关：和数据源那种「当前用哪个」不同，它表示服务开不开。
    视觉上只有 38×22，但**命中区做到 44×44**——22px 高的可点元素手指按不准，
@@ -1276,7 +1291,7 @@ def stat(label: str, value, note: str = "", unit: str = "") -> str:
 def row(icon: str, title: str, desc: str, *, act: str = "", href: str = "",
         aid: str = "", tone: str = "", go: bool = True,
         on: bool = False, nopush: bool = False,
-        switch: str = "", sw_act: str = "") -> str:
+        switch: str = "", sw_act: str = "", bg: str = "") -> str:
     """列表行。
 
     `on=True` 表示「当前选中的那一条」，左侧加一道蓝条；
@@ -1300,11 +1315,16 @@ def row(icon: str, title: str, desc: str, *, act: str = "", href: str = "",
               + (f' data-act="{esc(sw_act)}"' if sw_act else "")
               + f' role="switch" aria-checked="{"true" if switch == "on" else "false"}"'
               + ' aria-label="开关"><i></i></span>')
+    # 底纹单独一层 `<span class="rb">`，绝对定位在右侧；`.tx` 靠 has-art 让位。
+    # 不把 svg 直接塞进行里当背景：那会和标题抢地方，读起来是「字压线」。
     cls = "row on" if on else "row"
+    if bg:
+        cls += " has-art"
     # 可点元素要么是 <a>（天然可访问），要么补上 role/tabindex/aria-label
     a11y = ("" if href else
             f' role="button" tabindex="0" aria-label="{esc(title)}"')
-    return (f'<{tag} class="{cls}"{attr}{a11y}>'
+    bg_html = f'<span class="rb" aria-hidden="true">{bg}</span>' if bg else ""
+    return (f'<{tag} class="{cls}"{attr}{a11y}>{bg_html}'
             f'<span class="ic {esc(tone)}" aria-hidden="true">{esc(icon)}</span>'
             f'<span class="tx"><span class="t">{esc(title)}</span>'
             f'<span class="d">{esc(desc)}</span></span>{sw}{arrow}</{tag}>')
@@ -1762,11 +1782,22 @@ def home_model() -> dict:
     side = f"{len(week_acts)} 次 · {dur_txt}"
     if _asc:
         side += f" · 爬升 {_asc:.0f} m"
+    # 底纹素材只读本地明细（3 条，代价可以忽略）。拿不到就不画，绝不为了
+    # 一行装饰去联网——首页首屏的速度比这枚剪影重要得多。
+    try:
+        from . import appapi as _A
+
+        _A.decorate_art(acts[:3])
+    except Exception:      # noqa: BLE001 - 装饰失败不该让首页挂掉
+        pass
     samples = []
     for a in acts[:3]:
         _ld = a.get("training_load") or a.get("load")
         samples.append({
             "aid": str(a.get("activity_id") or ""),
+            # 底纹素材原样带过去，渲染层再决定用轨迹还是肌肉图
+            "track": a.get("track"),
+            "exercise": a.get("exercise"),
             # 手表会把课名写进活动名（「西安市 - W2 周二 10km@E」）：这里也要洗
             # 一遍，否则首页最近活动会露出「W2」这种内部周标签。
             "name": _plan_name(str(a.get("name") or "活动")),
@@ -1988,14 +2019,25 @@ def _home_html(m: dict) -> str:
 
     # ---- 最近 7 天 ≈300：一个大数 + 7 根柱 + 3 条样本 --------------------
     w = m["week"]
-    samples = "".join(
-        f'<div class="rc-sample" data-aid="{esc(s["aid"])}" role="button" '
-        f'tabindex="0" aria-label="{esc(s["name"])}">'
-        f'<i class="ico">{_act_icon(s["type"])}</i>'
-        f'<div class="m"><div class="t">{esc(s["name"])}</div>'
-        f'<div class="d">{esc(s["metric"])}</div></div>'
-        f'<div class="r">{esc(s["load"])}</div></div>'
-        for s in w["samples"])
+    def _sample(s: dict) -> str:
+        """一行最近活动。底纹和文字**分列**：底纹绝对定位在右侧，`.m` 让出
+        同样宽度——一图流那种「字压线上」在 44px 高的行里更难读。"""
+        from . import artbg as _B
+
+        svg, kind = _B.for_item(s, w=96.0, h=56.0, keep=70, pad=4.0,
+                                right_pad=4.0, tr_cls="rb-tr", mu_cls="rb-mu")
+        # 有负荷的行底纹要让开（负荷是右对齐的小字），没有就贴到右边
+        cls = ("rc-sample" + (f" has-{kind}" if kind else "")
+               + (" with-load" if s.get("load") else ""))
+        bg = f'<span class="rb" aria-hidden="true">{svg}</span>' if svg else ""
+        return (f'<div class="{cls}" data-aid="{esc(s["aid"])}" role="button" '
+                f'tabindex="0" aria-label="{esc(s["name"])}">{bg}'
+                f'<i class="ico">{_act_icon(s["type"])}</i>'
+                f'<div class="m"><div class="t">{esc(s["name"])}</div>'
+                f'<div class="d">{esc(s["metric"])}</div></div>'
+                f'<div class="r">{esc(s["load"])}</div></div>')
+
+    samples = "".join(_sample(s) for s in w["samples"])
     if not samples:
         # 空态即入口（引导设计 §5）：先说为什么空，再给一个能点的去处。
         if w["has_acts"]:

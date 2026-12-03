@@ -334,6 +334,35 @@ def run() -> int:
     _hnobody = CARD.build_html(dict(res, activities=[dict(_nofar[0])]))
     assert 'class="aact-mu"' not in _hnobody
 
+    # ---- 底纹三处共用一份渲染 -------------------------------------------
+    # 今日页最近活动、历史页活动列表要跟一图流同款，但三处各写一份的话
+    # 颜色/比例/抽稀点数迟早分叉。渲染统一在 artbg，页面只给尺寸。
+    from . import artbg as _AB
+
+    _AB.check()
+    _cardsrc = (ROOT / "garmin_cn/card.py").read_text(encoding="utf-8")
+    assert "from .artbg import track_svg" in _cardsrc and \
+        "from .artbg import body_svg" in _cardsrc, "一图流没走共享底纹渲染"
+    _uisrc2 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert 'tr_cls="rb-tr"' in _uisrc2, "今日页最近活动没接底纹"
+    _hsrc2 = (ROOT / "garmin_cn/history.py").read_text(encoding="utf-8")
+    assert "A.decorate_art(items)" in _hsrc2 and "bg=_art(i)" in _hsrc2, \
+        "历史页没接底纹"
+    assert ".rb-tr{opacity" in _uisrc2, "底纹样式不在 ui.CSS：两页各写一份会分叉"
+    # 列表一页 60 条，底纹只能读本地明细，绝不为装饰联网
+    _apisrc3 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def decorate_art(" in _apisrc3 and "online: bool = False" in _apisrc3, \
+        "decorate_art 默认必须只读本地"
+    assert "elif online and family" in _apisrc3, \
+        "动作组补抓没受 online 开关约束，历史页会逐条打网络"
+    # 行布局：底纹单独一层 span，不直接塞进 flex 流（那样会挤窄标题）
+    from . import ui as _UIR
+
+    _row_html = _UIR.row("▶", "标题", "副行", bg='<svg class="rb-tr"></svg>')
+    assert '<span class="rb"' in _row_html and "has-art" in _row_html, _row_html
+    assert "has-art" not in _UIR.row("▶", "标题", "副行"), \
+        "没有底纹不该带让位 class"
+
     # 间歇版式只看佳明的训练模式标记（hasIntensityIntervals），不再靠速度猜：
     # 标记为间歇才切底部双栏，未标记一律原样保留分圈表。
     from kernel import interval as IV
@@ -7064,7 +7093,10 @@ def run() -> int:
     # 最近 7 天：7 根柱、当天高亮、3 条样本、力量课不写假距离、零值不画假柱
     assert _h.count('<a class="rc-day') == 7, "不是每天一柱"
     assert "rc-day on" in _h or "rc-day zero on" in _h, "当天柱子没高亮"
-    assert _h.count('class="rc-sample"') == 3, "样本不是最近 3 条"
+    # class 后面可能跟 has-tr / with-load；不能按前缀数——那样会把
+    # 外层 `class="rc-samples"` 也算进来（多出 1 条）。
+    _n_sample = len(re.findall(r'class="rc-sample[ "]', _h))
+    assert _n_sample == 3, f"样本不是最近 3 条（={_n_sample}）"
     assert "0.00 km · 配速 —" not in _h, "力量训练又写成了跑了 0 公里"
     assert ".rc-day.zero .bar{height:0" in _base_css, "零值还在画假柱"
     _bars = _SC.week_bars([("2026-11-03", 0), ("2026-11-04", 5.0)],

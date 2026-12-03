@@ -2537,37 +2537,50 @@ def widget_data(date: str | None = None) -> dict:
     return out
 
 
-def _fill_activity_extra(store: Store, res: dict, day: str) -> None:
-    """给当天活动补两样一图流要用的东西：轨迹剪影 + 力量课动作组。
+def decorate_art(items, *, store: Store | None = None, day: str | None = None,
+                 online: bool = False) -> int:
+    """给活动条目挂上底纹素材：`track`（轨迹）+ `exercise`（力量课动作组）。
 
-    * **轨迹**（`a["track"]`）：只读 `activity_detail.payload.track`——那是
-      已经抽稀过的 lat/lon（≤900 点）。没有明细的活动不为了画一条线去联网。
-    * **动作组**（`a["exercise"]`）：只有登录态通道有（官方 API key 档位 404）。
-      只对非跑骑游的活动补，通常一两条。
+    一图流、今日页「最近活动」、历史页活动列表三处共用。**默认只读本地**：
+    历史页一页 60 条，一条条打网络会把页面拖到转圈；列表里的底纹是锦上添花，
+    拿不到就不画。一图流传 `online=True`——它本来就要为当天那几条补一次。
 
-    两样共用同一次 `get_detail`：同一个活动查两遍库、解两遍 JSON 没意义。
+    `day` 给了就只处理那一天（一图流的用法）。返回实际补到的条数。
     """
     from . import exercise as EX
     from .sports import family
 
-    for a in res.get("activities") or []:
-        if (a.get("date") or "")[:10] != day:
+    st = store or Store(DB)
+    n = 0
+    for a in items or []:
+        if day and (a.get("date") or "")[:10] != day:
             continue
-        aid = str(a.get("activity_id") or "")
+        # `activities()` 返回的行用 `id`，一图流的活动结构用 `activity_id`
+        aid = str(a.get("activity_id") or a.get("id") or "")
         if not aid:
             continue
-        det = store.get_detail(aid)
+        det = st.get_detail(aid)
         if not det:
             continue
         # 少于 8 个点画不出形状，塞过去也只是让渲染多做一次投影
         tr = det.get("track") or []
         if len(tr) >= 8:
             a["track"] = tr
-        if family(a.get("type")) in ("run", "bike", "swim"):
-            continue
-        got = EX.ensure(aid, det, save=lambda i=aid, dd=det: store.save_detail(i, dd))
-        if got:
-            a["exercise"] = got
+        ex = det.get("exercise")
+        if isinstance(ex, dict) and ex.get("cats"):
+            a["exercise"] = ex
+        elif online and family(a.get("type")) not in ("run", "bike", "swim"):
+            # 只有登录态通道有动作组（官方 API key 档位 404），且只在出图时补
+            got = EX.ensure(aid, det, save=lambda i=aid, dd=det: st.save_detail(i, dd))
+            if got:
+                a["exercise"] = got
+        n += 1
+    return n
+
+
+def _fill_activity_extra(store: Store, res: dict, day: str) -> None:
+    """一图流出图前补底纹素材：当天的轨迹 + 力量课动作组。"""
+    decorate_art(res.get("activities"), store=store, day=day, online=True)
 
 
 def card_html(date: str | None = None) -> dict:

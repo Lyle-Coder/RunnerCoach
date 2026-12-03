@@ -506,6 +506,12 @@ def history_page(qs: dict) -> str:
         if not r.get("ok"):
             return _message("历史活动查询失败", str(r.get("error") or "未知错误"), cov)
         items = r.get("items") or []
+        # 底纹素材：轨迹 / 力量课肌肉图，**只读本地明细**。一页 60 条，
+        # 一条条打网络会把页面拖到转圈；拿不到就不画，列表照样读。
+        try:
+            A.decorate_art(items)
+        except Exception:      # noqa: BLE001 - 装饰失败不该让历史页挂掉
+            pass
         s = r.get("start") or cov.get("act_first") or ""
         e = r.get("end") or dt.date.today().isoformat()
         scope = f"{s} ~ {e}" if s else "全部"
@@ -530,11 +536,19 @@ def history_page(qs: dict) -> str:
         <a class="chip" href="/history?{_q(mode='list', type=kind)}" data-nopush>全部</a>
       </div></form>"""
 
+        from . import artbg as _AB
+
+        def _art(i: dict) -> str:
+            """一行活动的底纹：有轨迹给路线，力量课给肌肉图，其余留空。"""
+            svg, _k = _AB.for_item(i, w=96.0, h=56.0, keep=70, pad=4.0,
+                                   right_pad=4.0, tr_cls="rb-tr", mu_cls="rb-mu")
+            return svg
+
         rows = "".join(
             ui.row("▶", f"{i.get('date')} {i.get('start')} · {i.get('name')}",
                    f"{i.get('dist', 0):.2f} km · {i.get('metric_text') or i.get('pace')} · "
                    f"时长 {i.get('dur')} · 心率 {i.get('hr') or '—'} · 查看活动图",
-                   aid=str(i.get("id") or ""), tone="b")
+                   aid=str(i.get("id") or ""), tone="b", bg=_art(i))
             for i in items)
         if not rows:
             # 空态即入口（引导设计 §5）：筛选筛空了和一条记录都没有是两件事，

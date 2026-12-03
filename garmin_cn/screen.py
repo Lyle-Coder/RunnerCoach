@@ -261,6 +261,13 @@ a.rc-up-t .tt::after{content:" ›";color:var(--ink-3,#7A8DA4);font-weight:400}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rc-sample .r{font-size:var(--fs-micro,11px);color:var(--ink-3,#7A8DA4);
   white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right}
+/* 活动底纹：样式在 ui.CSS 的 .rb（历史页活动行共用），这里只说位置。
+   行高只有 44px，所以底纹走右侧独立的一条、文字让出同样宽度，
+   不做「字压线上」。有「负荷 76」那列时让开它——右对齐的小字压线最糊。 */
+.rc-sample{position:relative}
+.rc-sample .rb{right:12px}
+.rc-sample.with-load .rb{right:56px}
+.rc-sample.has-tr .m,.rc-sample.has-mu .m{padding-right:96px}
 
 /* 宽屏铺开完全交给 @media，不再有横屏按钮：倾斜手机时系统已有
    旋转入口，再来一个 App 按钮既重复又会触发额外的系统旋转提示。 */
