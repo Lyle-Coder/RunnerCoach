@@ -102,31 +102,40 @@ def _track_svg(track, fam, *, keep: int = 90) -> str:
 # 视图里的绝对位置。肌肉块一律用椭圆——在这个尺寸下（方块里约 90 px 高）
 # 精确的解剖形状看不出来，能看出「哪块亮」就够了，佳明自己也是色块。
 _MUSCLE_SHAPES = (
-    # 正面：胸 / 腹 / 三角 / 二头 / 股四头
-    ("chest", 26.2, 24.0, 4.2, 3.4), ("chest", 33.8, 24.0, 4.2, 3.4),
-    ("abs", 30.0, 35.5, 4.4, 6.4),
-    ("shoulders", 20.0, 19.0, 3.3, 3.3), ("shoulders", 40.0, 19.0, 3.3, 3.3),
-    ("biceps", 15.5, 29.0, 2.3, 4.8), ("biceps", 44.5, 29.0, 2.3, 4.8),
-    ("quads", 26.2, 57.0, 3.2, 9.6), ("quads", 33.8, 57.0, 3.2, 9.6),
+    # 正面：胸 / 腹 / 三角 / 二头 / 股四头（贴合剪影，别溢到轮廓外）
+    ("chest", 26.4, 23.2, 4.0, 3.2), ("chest", 33.6, 23.2, 4.0, 3.2),
+    ("abs", 30.0, 34.6, 4.0, 5.6),
+    ("shoulders", 20.4, 18.0, 3.0, 2.8), ("shoulders", 39.6, 18.0, 3.0, 2.8),
+    ("biceps", 18.4, 27.5, 2.1, 4.6), ("biceps", 41.6, 27.5, 2.1, 4.6),
+    ("quads", 25.9, 56.0, 2.7, 7.6), ("quads", 34.1, 56.0, 2.7, 7.6),
     # 背面：背阔 / 下背 / 三头 / 臀 / 腘绳 / 小腿
-    ("lats", 86.2, 26.0, 4.6, 6.8), ("lats", 93.8, 26.0, 4.6, 6.8),
-    ("lower_back", 90.0, 37.5, 4.4, 4.0),
-    ("triceps", 79.5, 29.0, 2.3, 4.8), ("triceps", 100.5, 29.0, 2.3, 4.8),
-    ("glutes", 86.4, 49.5, 3.8, 4.0), ("glutes", 93.6, 49.5, 3.8, 4.0),
-    ("hams", 86.4, 60.5, 2.9, 8.6), ("hams", 93.6, 60.5, 2.9, 8.6),
-    ("calves", 85.2, 77.0, 2.3, 6.2), ("calves", 94.8, 77.0, 2.3, 6.2),
+    ("lats", 86.4, 25.0, 4.3, 6.2), ("lats", 93.6, 25.0, 4.3, 6.2),
+    ("lower_back", 90.0, 36.6, 4.0, 3.6),
+    ("triceps", 78.4, 27.5, 2.1, 4.6), ("triceps", 101.6, 27.5, 2.1, 4.6),
+    ("glutes", 86.4, 48.6, 3.5, 3.7), ("glutes", 93.6, 48.6, 3.5, 3.7),
+    ("hams", 86.4, 59.0, 2.6, 7.2), ("hams", 93.6, 59.0, 2.6, 7.2),
+    ("calves", 85.4, 75.5, 2.2, 5.6), ("calves", 94.6, 75.5, 2.2, 5.6),
 )
-_BODY_OUTLINE = (
-    # 正面
-    '<circle class="ln" cx="30" cy="9" r="4.8"/>'
-    '<path class="ln" d="M21.5 17 H38.5 L37 45 H23 Z"/>'
-    '<path class="ln" d="M21 18 L15.5 43 M39 18 L44.5 43"/>'
-    '<path class="ln" d="M26 45 L25 87 M34 45 L35 87"/>'
-    # 背面
-    '<circle class="ln" cx="90" cy="9" r="4.8"/>'
-    '<path class="ln" d="M81.5 17 H98.5 L97 45 H83 Z"/>'
-    '<path class="ln" d="M81 18 L75.5 43 M99 18 L104.5 43"/>'
-    '<path class="ln" d="M86 45 L85 87 M94 45 L95 87"/>'
+# 人形用**实心剪影**而不是线条：细胳膊细腿的描边看着像火柴人（2026-12-03
+# 反馈「火柴人太奇怪」）。圆 + 圆角矩形的填充拼出来的剪影，只要颜色统一、
+# 彼此**留一点重叠**，接缝就看不出来，也正好卡在 90 px 高的方块里。
+_BODY_SHAPES = (
+    # 正面：头 / 躯干（肩→收腰→髋）/ 双臂 / 双腿
+    '<circle cx="30" cy="9" r="5.2"/>'
+    '<path d="M21.5 15.5 Q30 13.6 38.5 15.5 L37.7 33.5 '
+    'Q37.3 40.5 37.5 45.5 L22.5 45.5 Q22.7 40.5 22.3 33.5 Z"/>'
+    '<rect x="16.2" y="16.2" width="5.6" height="27" rx="2.8"/>'
+    '<rect x="38.2" y="16.2" width="5.6" height="27" rx="2.8"/>'
+    '<rect x="22.4" y="44.5" width="7" height="37.5" rx="3.5"/>'
+    '<rect x="30.6" y="44.5" width="7" height="37.5" rx="3.5"/>'
+    # 背面（中心 x=90）
+    '<circle cx="90" cy="9" r="5.2"/>'
+    '<path d="M81.5 15.5 Q90 13.6 98.5 15.5 L97.7 33.5 '
+    'Q97.3 40.5 97.5 45.5 L82.5 45.5 Q82.7 40.5 82.3 33.5 Z"/>'
+    '<rect x="76.2" y="16.2" width="5.6" height="27" rx="2.8"/>'
+    '<rect x="98.2" y="16.2" width="5.6" height="27" rx="2.8"/>'
+    '<rect x="82.4" y="44.5" width="7" height="37.5" rx="3.5"/>'
+    '<rect x="90.6" y="44.5" width="7" height="37.5" rx="3.5"/>'
 )
 
 
@@ -152,7 +161,8 @@ def _body_svg(active: dict | None) -> str:
         cells.append(f'<ellipse class="{cls}" cx="{cx:g}" cy="{cy:g}"'
                      f' rx="{rx:g}" ry="{ry:g}"/>')
     return ('<svg class="aact-mu" viewBox="0 0 120 100" aria-hidden="true">'
-            + _BODY_OUTLINE + "".join(cells) + "</svg>")
+            + '<g class="sil">' + _BODY_SHAPES + "</g>"
+            + "".join(cells) + "</svg>")
 
 
 def _find_browser() -> str | None:
@@ -1167,11 +1177,14 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
   pointer-events:none}}
 .aact-tr{{opacity:.26}}
 .aact-tr path{{fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}}
-.aact-mu{{opacity:.62;top:7px;bottom:7px;width:46%;right:5px}}
-.aact-mu .ln{{fill:none;stroke:#3C4A5E;stroke-width:1}}
-.aact-mu .ms{{fill:#2B3647}}
-.aact-mu .m1{{fill:#C2A8FF;opacity:.9}}
-.aact-mu .m2{{fill:#9B7FE0;opacity:.5}}
+.aact-mu{{opacity:.8;top:7px;bottom:7px;width:46%;right:5px}}
+/* 三层明度：剪影底 < 没练到的肌肉 < 次练 < 主练。第一版剪影用了 #232E3E，
+   跟方块底 #20272F 几乎同色，人形根本看不见，只剩几团紫色浮着——看着更怪。
+   现在剪影比底色明确亮一档，「人还是那个人，只是这几块被点亮」。 */
+.aact-mu .sil{{fill:#33425A}}
+.aact-mu .ms{{fill:#4A5F7E}}
+.aact-mu .m2{{fill:#8B6FD8;opacity:.65}}
+.aact-mu .m1{{fill:#C2A8FF;opacity:.95}}
 .aact-h{{font-size:16px;color:#8C97A4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 .aact-v{{font-size:30px;font-weight:700;letter-spacing:-.8px;line-height:1.1}}
 .aact-v.sm{{font-size:24px}}
