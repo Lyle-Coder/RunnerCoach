@@ -38,7 +38,8 @@ from pathlib import Path
 from . import __version__
 from .auth import AuthError, GarminCNAuth, MfaRequired
 from .client import GarminCNClient, SessionExpired
-from .exportspec import BG_ACT, BG_CARD, spec as export_spec
+from .exportspec import BG_ACT, BG_CARD, TALL_MIN_LAPS
+from .exportspec import spec as export_spec
 from .metrics import derive
 from .store import Store
 from .sync import SyncService
@@ -226,6 +227,7 @@ def _today(store: Store) -> dict:
 _API = {
     "env_info", "status", "login", "submit_mfa", "sync", "sync_range",
     "dashboard", "card_html", "act_card_html", "expedition_card_html",
+    "monthly_html", "monthly_data",
     "runs", "activities", "days_index",
     "history_stats", "backfill_next",
     "plan", "plan_week", "plan_save", "plan_save_week", "plan_clear",
@@ -562,14 +564,29 @@ def body_set_source(source: str) -> dict:
 
 
 def mi_status() -> dict:
-    """小米登录态：只看凭据文件是否存在（不联网验证，别让面板卡住）。"""
+    """小米登录态：只看凭据文件是否存在（不联网验证，别让面板卡住）。
+
+    顺手带上 `saved_at` / `age_days`：小米的票是**会轮换**的（换一次旧的作废），
+    所以「多久没换过票」是离线能判断它是否还活着的唯一线索。以前界面只有
+    「已保存登录信息」一句，读到就是「应该还有效」，可同步那天直接说失效，
+    看着像 App 自相矛盾。
+    """
     try:
         from . import mi as M
 
         cloud = M.MiCloud(HOME)
         loaded = cloud.load()
-        return {"ok": True, "logged_in": bool(loaded),
-                "user_id": _mask_uid(cloud.user_id) if loaded else ""}
+        out = {"ok": True, "logged_in": bool(loaded),
+               "user_id": _mask_uid(cloud.user_id) if loaded else "",
+               "saved_at": cloud.saved_at if loaded else "",
+               "age_days": None}
+        if loaded and cloud.saved_at:
+            try:
+                at = dt.datetime.strptime(cloud.saved_at, "%Y-%m-%d %H:%M")
+                out["age_days"] = max(0, (dt.datetime.now() - at).days)
+            except ValueError:
+                pass
+        return out
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
@@ -2521,6 +2538,52 @@ def widget_data(date: str | None = None) -> dict:
     return out
 
 
+def decorate_art(items, *, store: Store | None = None, day: str | None = None,
+                 online: bool = False) -> int:
+    """给活动条目挂上底纹素材：`track`（轨迹）+ `exercise`（力量课动作组）。
+
+    一图流、今日页「最近活动」、历史页活动列表三处共用。**默认只读本地**：
+    历史页一页 60 条，一条条打网络会把页面拖到转圈；列表里的底纹是锦上添花，
+    拿不到就不画。一图流传 `online=True`——它本来就要为当天那几条补一次。
+
+    `day` 给了就只处理那一天（一图流的用法）。返回实际补到的条数。
+    """
+    from . import exercise as EX
+    from .sports import family
+
+    st = store or Store(DB)
+    n = 0
+    for a in items or []:
+        if day and (a.get("date") or "")[:10] != day:
+            continue
+        # `activities()` 返回的行用 `id`，一图流的活动结构用 `activity_id`
+        aid = str(a.get("activity_id") or a.get("id") or "")
+        if not aid:
+            continue
+        det = st.get_detail(aid)
+        if not det:
+            continue
+        # 少于 8 个点画不出形状，塞过去也只是让渲染多做一次投影
+        tr = det.get("track") or []
+        if len(tr) >= 8:
+            a["track"] = tr
+        ex = det.get("exercise")
+        if isinstance(ex, dict) and ex.get("cats"):
+            a["exercise"] = ex
+        elif online and family(a.get("type")) not in ("run", "bike", "swim"):
+            # 只有登录态通道有动作组（官方 API key 档位 404），且只在出图时补
+            got = EX.ensure(aid, det, save=lambda i=aid, dd=det: st.save_detail(i, dd))
+            if got:
+                a["exercise"] = got
+        n += 1
+    return n
+
+
+def _fill_activity_extra(store: Store, res: dict, day: str) -> None:
+    """一图流出图前补底纹素材：当天的轨迹 + 力量课动作组。"""
+    decorate_art(res.get("activities"), store=store, day=day, online=True)
+
+
 def card_html(date: str | None = None) -> dict:
     """竖版一图流的 HTML（1080×1920）。PNG 交给 WebView 截，不依赖无头浏览器。"""
     store = Store(DB)
@@ -2535,6 +2598,7 @@ def card_html(date: str | None = None) -> dict:
 
     try:
         res = attach(derive(store, d))
+        _fill_activity_extra(store, res, d)
         from .report import source_badge
 
         # 一图流是「点一下就要出图」的场景，等太久会显得卡住。
@@ -2562,6 +2626,284 @@ def card_html(date: str | None = None) -> dict:
     # 新 APK 用的成品画幅契约（9:16），两者含义不同，别混用。
     return {"ok": True, "html": str(out), "date": d, "width": 1080, "height": 1920,
             **export_spec(BG_CARD, trim=False)}
+
+
+def _shift_month(month: str, n: int) -> str:
+    """`YYYY-MM` 加减 n 个月。不用 dateutil：一行算得清，少一个依赖。"""
+    y, m = (int(x) for x in str(month).split("-"))
+    t = y * 12 + (m - 1) + n
+    return f"{t // 12:04d}-{t % 12 + 1:02d}"
+
+
+def _month_bounds(month: str) -> tuple[str, str]:
+    y, m = (int(x) for x in str(month).split("-"))
+    start = dt.date(y, m, 1)
+    end = dt.date(y + (m == 12), (m % 12) + 1, 1) - dt.timedelta(days=1)
+    return start.isoformat(), end.isoformat()
+
+
+def _magg(rows: list[dict]) -> dict:
+    """一个月（或任意一批活动）的汇总。
+
+    `pace_s` 用总时长 ÷ 总距离算，不是各次配速的平均——后者会让 1 公里的
+    短课和 30 公里的长课等权，月度配速被短课带偏。缺心率的课不进心率加权。
+    """
+    km = sum(float(r.get("distance_m") or 0) for r in rows) / 1000.0
+    dur = sum(float(r.get("duration_s") or 0) for r in rows)
+    hrs = [(float(r.get("avg_hr") or 0), float(r.get("duration_s") or 0))
+           for r in rows]
+    hrs = [(h, s) for h, s in hrs if h > 0 and s > 0]
+    return {
+        "count": len(rows),
+        "km": round(km, 1),
+        "dur_h": round(dur / 3600.0, 1),
+        "ascent": round(sum(float(r.get("ascent") or 0) for r in rows)),
+        "kcal": round(sum(float(r.get("calories") or 0) for r in rows)),
+        "pace_s": int(dur / km) if km > 0.05 else 0,
+        "hr": round(sum(h * s for h, s in hrs) / sum(s for _, s in hrs)) if hrs else 0,
+    }
+
+
+def _median(vals: list[float]) -> float:
+    """中位数：月度配速/心率用中位数而不是均值。
+
+    均值会被那两条超长时长的课（45.6 km 记了 349 分钟、20.1 km 记了 469 分钟）
+    一把拽走；中位数只取「大多数课是什么水平」，趋势线要的是这个。
+    """
+    xs = sorted(v for v in vals if v and v > 0)
+    if not xs:
+        return 0.0
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2.0
+
+
+def _streak(days: list[str]) -> int:
+    """最长连续跑步天数。日期是 `YYYY-MM-DD` 字符串，按字典序排就是日期序。"""
+    best = run = 0
+    last = None
+    for d in sorted(set(days)):
+        try:
+            cur = dt.date.fromisoformat(d)
+        except ValueError:
+            continue
+        run = run + 1 if last and (cur - last).days == 1 else 1
+        best = max(best, run)
+        last = cur
+    return best
+
+
+def _dist_seq(det: dict | None, act: dict | None = None) -> list[tuple[float, float]]:
+    """一次跑步的「累计距离 m → 时间戳 s」序列，用来切最快分段。
+
+    采样点约 70 m 一个（75 分钟以上的课会被抽稀到 600 点），对「哪一段最快」
+    这个精度够用：距离和时间都是真实值，算出来的只是边界上的插值误差。
+    """
+    pts = ((det or {}).get("series") or {}).get("points") or []
+    seq: list[tuple[float, float]] = []
+    for o in pts:
+        d, t = o.get("dist"), o.get("t")
+        if d is None or not t:
+            continue
+        seq.append((float(d), float(t)))
+    if not seq:
+        return []
+    # 采样序列的末端常比活动总距离短十几米（最后一个点之后还有几秒），
+    # 不补这段，10.01 km 的课就取不出 10K 的最快分段。
+    if act:
+        total = float(act.get("distance_m") or 0)
+        dur = float(act.get("duration_s") or 0)
+        if total > seq[-1][0] + 1 and dur > 0:
+            seq.append((total, seq[0][1] + dur))
+        if seq[0][0] > 1:
+            seq.insert(0, (0.0, seq[0][1]))
+    return seq
+
+
+def _best_seg(seq: list[tuple[float, float]], target: float) -> tuple[float, float] | None:
+    """滑窗找「跑满 target 米用时最短」的那一段，返回 (秒, 结束时刻)。
+
+    45.6 km 那次的总时长里含着前后各 3 km 的热身和收操，拿它当全马成绩
+    会慢出四十多分钟；跑者说的「全马」本来就是其中最快的 42.195 km。
+    """
+    n = len(seq)
+    if n < 2 or seq[-1][0] - seq[0][0] < target:
+        return None
+    best = None
+    j = 0
+    for i in range(n):
+        while j < n and seq[j][0] - seq[i][0] < target:
+            j += 1
+        if j >= n:
+            break
+        d0, t0 = seq[j - 1]
+        d1, t1 = seq[j]
+        if d1 <= d0:
+            continue
+        # 终点插值到「恰好跑满 target 米」的那一刻
+        t_end = t0 + (seq[i][0] + target - d0) / (d1 - d0) * (t1 - t0)
+        dur = t_end - seq[i][1]
+        if best is None or dur < best[0]:
+            best = (dur, t_end)
+    return best
+
+
+def monthly_data(month: str | None = None, types: str = "run") -> dict:
+    """月度回顾的数据：当月汇总 + 上月 + 近 5 个月 + 每日轨迹 + 本月之最。
+
+    默认给**上个月**。月初打开时当月才过了几天，「本月回顾」全是零，
+    看着像坏了；真要看当月就用日历页。
+    """
+    from .sports import allowed_types
+
+    if not month:
+        month = _shift_month(dt.date.today().strftime("%Y-%m"), -1)
+    try:
+        start, end = _month_bounds(month)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "月份格式应为 YYYY-MM"}
+
+    store = Store(DB)
+    try:
+        allow = allowed_types(types)
+        rows = store.activities(start, end)
+        picked = [r for r in rows if allow is None or (r.get("type") or "") in allow]
+        prev_start, prev_end = _month_bounds(_shift_month(month, -1))
+        prev = [r for r in store.activities(prev_start, prev_end)
+                if allow is None or (r.get("type") or "") in allow]
+
+        # 每日轨迹：一天可能多条（热身 + 正课），同一格里叠着画
+        daily: dict[str, list] = {}
+        all_tr: list[list] = []
+        seqs: dict[str, list] = {}
+        for r in picked:
+            aid = str(r.get("activity_id") or "")
+            det = store.get_detail(aid) if aid else None
+            # 只有够长的课才可能进「距离段最快」，其余的不用建距离序列
+            if aid and float(r.get("distance_m") or 0) >= 9000:
+                seqs[aid] = _dist_seq(det, r)
+            tr = (det or {}).get("track") or []
+            if len(tr) < 8:
+                continue
+            all_tr.append(tr)
+            daily.setdefault(str(r.get("date") or "")[8:10], []).append(
+                {"track": tr, "km": round(float(r.get("distance_m") or 0) / 1000.0, 2)})
+    finally:
+        store.conn.close()
+
+    cur = _magg(picked)
+    y, m = (int(x) for x in month.split("-"))
+    months = []
+    for i in range(4, -1, -1):
+        key = _shift_month(month, -i)
+        s0, e0 = _month_bounds(key)
+        st2 = Store(DB)
+        try:
+            rs = [r for r in st2.activities(s0, e0)
+                  if allow is None or (r.get("type") or "") in allow]
+        finally:
+            st2.conn.close()
+        pace = _median([float(r.get("pace_s_km") or 0) for r in rs])
+        months.append({
+            "label": f"{int(key[5:7])}月",
+            "km": round(sum(float(r.get("distance_m") or 0) for r in rs) / 1000.0, 1),
+            "ascent": round(sum(float(r.get("ascent") or 0) for r in rs)),
+            # 趋势卡用配速（秒/公里），速度只在需要跨运动比较时才用
+            "speed": round(3600.0 / pace, 1) if pace else None,
+            "pace": int(round(pace)) if pace else None,
+            "hr": round(_median([float(r.get("avg_hr") or 0) for r in rs])) or None,
+            "on": key == month})
+
+    longest = max(picked, key=lambda r: float(r.get("distance_m") or 0), default=None)
+    climb = max(picked, key=lambda r: float(r.get("ascent") or 0), default=None)
+    fast = [r for r in picked
+            if float(r.get("distance_m") or 0) >= 5000 and float(r.get("pace_s_km") or 0) > 0]
+    quick = min(fast, key=lambda r: float(r.get("pace_s_km") or 0), default=None)
+    # 距离段的最快纪录（全马 / 半马 / 10K）：在一次更长的跑步里**截出**
+    # 跑满这个距离的最快那一程，不是整次的总时长——45.6 km 那趟带着前后
+    # 各 3 km 的热身和收操，直接用总时长会慢出四十多分钟。
+    prs = []
+    for dist, dist_txt, label in ((42.195, "42.195", "全马"),
+                             (21.0975, "21.097", "半马"), (10.0, "10K", "10K")):
+        cand = [r for r in picked
+                if float(r.get("distance_m") or 0) / 1000.0 >= dist - 0.01]
+        sec, day = 0.0, ""
+        for r in cand:
+            seg = _best_seg(seqs.get(str(r.get("activity_id") or "")) or [],
+                            dist * 1000.0)
+            if seg and (not sec or seg[0] < sec):
+                sec, day = seg[0], str(r.get("date") or "")
+        if not sec and cand:
+            # 没有明细（老数据 / 没拉过 series）才退回整次时长
+            fb = min(cand, key=lambda r: float(r.get("duration_s") or 10**9))
+            sec, day = float(fb.get("duration_s") or 0), str(fb.get("date") or "")
+        if sec:
+            n = int(round(sec))
+            hh, mm, ss = n // 3600, n % 3600 // 60, n % 60
+            t = f"{hh}:{mm:02d}:{ss:02d}" if hh else f"{mm}:{ss:02d}"
+            prs.append({"label": label, "txt": dist_txt, "v": t, "d": day[5:]})
+        else:
+            prs.append({"label": label, "txt": dist_txt, "v": "", "d": ""})
+
+    # 口径写在标签里：右列是「本月合计」，这里是「单次最多」，两边都叫「爬升」
+    # 会让人以为是同一个数（3716 vs 1367）。
+    most = []
+    mark: dict[str, str] = {}
+    if longest:
+        most.append({"k": "单次最长", "v": f"{float(longest['distance_m']) / 1000:.1f}",
+                     "u": "km", "d": str(longest.get("date") or "")[5:]})
+        mark["long"] = str(longest.get("date") or "")[8:10]
+    if climb and float(climb.get("ascent") or 0) > 0:
+        most.append({"k": "单次爬升最多", "v": f"{float(climb['ascent']):.0f}",
+                     "u": "m", "d": str(climb.get("date") or "")[5:]})
+        mark["climb"] = str(climb.get("date") or "")[8:10]
+    if quick:
+        p = int(float(quick["pace_s_km"]))
+        most.append({"k": "最快配速", "v": f"{p // 60}′{p % 60:02d}″", "u": "/km",
+                     "d": str(quick.get("date") or "")[5:]})
+        mark["fast"] = str(quick.get("date") or "")[8:10]
+
+    return {
+        "ok": True,
+        "month": month,
+        "label": f"{m} 月",
+        "year": str(y),
+        "days_run": len({str(r.get("date") or "") for r in picked}),
+        "days_total": int((dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days) + 1,
+        "longest": round(float((longest or {}).get("distance_m") or 0) / 1000.0, 1),
+        "streak": _streak([str(r.get("date") or "") for r in picked]),
+        # 平均配速用中位数：总时长÷总距离会被那两条脏时长课拽到 8:33
+        "pace_med": int(_median([float(r.get("pace_s_km") or 0) for r in picked])),
+        # 月历里标出跑得最远的那天：29 个格子里总得有个视觉焦点
+        "peak": max(((k, sum(float(t.get("km") or 0) for t in v))
+                     for k, v in daily.items()), key=lambda kv: kv[1], default=("", 0.0))[0],
+        "prev": {**_magg(prev), "label": f"{int(_shift_month(month, -1)[5:7])} 月"},
+        "months": months,
+        "most": most,
+        "prs": prs,
+        # 三类关键日：月历上分别描绿 / 琥珀 / 青框，跟之最卡一一对应
+        "mark": mark,
+        "daily": daily,
+        "all": all_tr,
+        **cur,
+    }
+
+
+def monthly_html(month: str | None = None) -> dict:
+    """月度回顾的 HTML（1080×1350）。PNG 交给 App 的 WebView 截。"""
+    from .monthly import H as MH
+    from .monthly import build_html
+
+    data = monthly_data(month)
+    if not data.get("ok"):
+        return data
+    html = build_html(data)
+    out = OUT / f"monthly-{data['month']}.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    return {"ok": True, "html": str(out), "month": data["month"],
+            "width": 1080, "height": MH,
+            "count": data["count"], "km": data["km"],
+            **export_spec(BG_CARD, trim=False, height=MH)}
 
 
 # ---------------------------------------------------------------- 历史补全
@@ -3982,10 +4324,15 @@ def act_card_html(activity_id: str, title: str | None = None,
         out = OUT / f"act-{row.get('date') or 'unknown'}-{aid}{suffix}.html"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(html, encoding="utf-8")
+        # 分圈超过 10 张就出长图：宽度铺满 1080、高度随内容延展。
+        # 分圈不再合并之后，十几圈收进 9:16 要缩到 60%，字全糊（用户报过）。
+        n_laps = len([l for l in (detail or {}).get("laps") or []
+                      if (l.get("pace_s") or 0) > 0])
         return {"ok": True, "html": str(out), "name": row.get("name") or "活动",
                 "date": row.get("date"), "width": W, "height": H,
                 "privacy": mode, "privacy_note": PV.note(mode, mask_info),
-                **export_spec(BG_ACT)}
+                "laps": n_laps,
+                **export_spec(BG_ACT, tall=n_laps > TALL_MIN_LAPS)}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 

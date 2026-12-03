@@ -148,6 +148,16 @@ CSS = """
 .lev.verified{color:#6FD2A8}
 .lev.claimed{color:var(--faint)}
 .lev.failed{color:#F58C90}
+/* 奖励那一行：「已拿到 / 完成可得」+ 若干「图标 数值 标签」。
+   图标自带语义色（见 GAIN_META），所以这里只管排版不管颜色。 */
+.gains{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:9px;
+  font-size:12px;line-height:1.4}
+.gains em{font-style:normal;font-size:11px;letter-spacing:.4px;color:var(--faint)}
+.gains .g{display:inline-flex;align-items:center;gap:4px;font-weight:600}
+.gains .g b{font-variant-numeric:tabular-nums;font-weight:600}
+.gains .g span{font-weight:400;opacity:.82}
+/* 还没跑的那一条压暗一档：它是预期，不该比「核验通过」更抢眼 */
+.gains.todo{opacity:.86}
 
 /* ---------- 营地 ---------- */
 /* 五行等级表：名字 / 效果 / 代价。已解锁的整行提亮，未解锁的用灰——
@@ -253,7 +263,22 @@ def _on(code: str) -> str:
     return f'onclick="{_hes(code, quote=True)}"'
 
 
-def _icon(name: str, size: int = 16) -> str:
+# 数值图标：语义 + 颜色 + 中文标签，**唯一来源**。
+# 与 `docs/用户组设计.md` 的「数值图标」一节一一对应；改颜色只改这里，
+# 页头状态条、奖励行、增益胶囊三处一起跟着变。
+GAIN_META = {
+    "advance": ("行程", "#5CB8FF"),
+    "supply": ("补给", "#F2B45C"),
+    "morale": ("士气", "#5CE1D0"),
+    "buff": ("增益", "#B98CFF"),
+    "strand": ("受困", "#FF6B5E"),
+    "camp": ("营地", "#FAC775"),
+    "relic": ("遗迹", "#A8B4BC"),
+    "vigor": ("休整", "#9FD8FF"),
+}
+
+
+def _icon(name: str, size: int = 16, color: str = "") -> str:
     """内联 SVG 图标。用 path 不用字体：图标字体在 WebView 里要么缺字要么糊。"""
     paths = {
         "fire": ('<path d="M8 2 C8 2 4 6.2 4 9 A4 4 0 0 0 12 9 C12 6.2 8 2 8 2 Z"'
@@ -276,12 +301,56 @@ def _icon(name: str, size: int = 16) -> str:
         "target": ('<circle cx="8" cy="8" r="5.1" stroke="currentColor"'
                    ' stroke-width="1.2" fill="none"/>'
                    '<circle cx="8" cy="8" r="1.5" fill="currentColor"/>'),
+        # ---- 远征的八个数值图标（设计语言里那一套，此前一个都没落地）----
+        # advance 折线：行程是「走了多远」，折线比箭头更像路程
+        "advance": ('<path d="M1.9 11.4 L5.7 7.3 L8.7 10.1 L13.9 4.7" fill="none"'
+                    ' stroke="currentColor" stroke-width="1.5" stroke-linecap="round"'
+                    ' stroke-linejoin="round"/>'
+                    '<path d="M10.4 4.7 h3.5 v3.4" fill="none" stroke="currentColor"'
+                    ' stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'),
+        # supply 背包：个人资源，背在身上
+        "supply": ('<path d="M5.4 4.8 v-1.2 a2.6 2.6 0 0 1 5.2 0 v1.2" fill="none"'
+                   ' stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>'
+                   '<rect x="2.4" y="4.8" width="11.2" height="8.8" rx="2.1" fill="none"'
+                   ' stroke="currentColor" stroke-width="1.3"/>'
+                   '<path d="M2.4 8.4 h11.2" stroke="currentColor" stroke-width="1"'
+                   ' opacity=".55"/>'),
+        # morale 旗：团队意志，插在营地上
+        "morale": ('<path d="M4.3 1.9 v12.2" stroke="currentColor" stroke-width="1.4"'
+                   ' stroke-linecap="round"/>'
+                   '<path d="M4.3 2.6 h8.1 l-2.1 3.1 2.1 3.1 h-8.1 Z" fill="currentColor"'
+                   ' opacity=".92"/>'),
+        # buff 上升箭头：这一周身上挂着的临时加成
+        "buff": ('<path d="M8 13.6 V3.4" stroke="currentColor" stroke-width="1.5"'
+                 ' stroke-linecap="round"/>'
+                 '<path d="M3.9 7.2 L8 3 L12.1 7.2" fill="none" stroke="currentColor"'
+                 ' stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'),
+        # strand 警示三角：受困，红色
+        "strand": ('<path d="M8 2.3 L14.2 12.9 H1.8 Z" fill="none" stroke="currentColor"'
+                   ' stroke-width="1.3" stroke-linejoin="round"/>'
+                   '<path d="M8 6.1 v3.4" stroke="currentColor" stroke-width="1.4"'
+                   ' stroke-linecap="round"/>'
+                   '<circle cx="8" cy="11.2" r=".85" fill="currentColor"/>'),
+        # camp 营火：营地等级与休整点
+        "camp": ('<path d="M8 2.5 c0 0 -3.1 3.3 -3.1 5.6 a3.1 3.1 0 0 0 6.2 0'
+                 ' C11.1 5.8 8 2.5 8 2.5 Z" fill="currentColor" opacity=".9"/>'
+                 '<path d="M3.6 14.2 L6 11.9 M12.4 14.2 L10 11.9" stroke="currentColor"'
+                 ' stroke-width="1.3" stroke-linecap="round" opacity=".7"/>'),
+        # relic 石碑：遗迹碎片
+        "relic": ('<path d="M5.1 13.9 V6.7 a2.9 2.9 0 0 1 5.8 0 v7.2 Z" fill="none"'
+                  ' stroke="currentColor" stroke-width="1.3"/>'
+                  '<path d="M3.2 13.9 h9.6" stroke="currentColor" stroke-width="1.3"'
+                  ' stroke-linecap="round"/>'),
+        # vigor 月牙：休整点（营地货币）
+        "vigor": ('<path d="M9.9 2.3 a5.7 5.7 0 1 0 3.7 9.6 A4.7 4.7 0 0 1 9.9 2.3 Z"'
+                  ' fill="currentColor" opacity=".95"/>'),
     }
     p = paths.get(name)
     if not p:
         return ""
+    col = f";color:{color}" if color else ""
     return (f'<svg width="{size}" height="{size}" viewBox="0 0 16 16"'
-            f' aria-hidden="true" style="display:block;flex:0 0 auto">{p}</svg>')
+            f' aria-hidden="true" style="display:block;flex:0 0 auto{col}">{p}</svg>')
 
 
 # ---------------------------------------------------------------- 山与路
@@ -418,6 +487,42 @@ def _options_html(ev: dict, slot: int) -> str:
     return "".join(out)
 
 
+def _gain_html(g: dict | None, todo: bool = False) -> str:
+    """奖励那一行：「图标 + 数值 + 标签」，与页头状态条同一套图标。
+
+    `todo=True` 表示「跑成了能得到什么」（还没跑），否则是「已经拿到什么」。
+    两块刻意用同一套渲染：分成两套排版，迟早会写成「说给 3 格、实际 2 格」。
+    """
+    if not g:
+        return ""
+    parts = []
+    for key in ("advance", "supply", "morale"):
+        try:
+            n = int(g.get(key) or 0)
+        except (TypeError, ValueError):
+            n = 0
+        if not n:
+            continue
+        label, col = GAIN_META[key]
+        parts.append(f'<span class="g" style="color:{col}">'
+                     f'{_icon(key, 14)}<b>{n:+d}</b>'
+                     f'<span>{label}</span></span>')
+    b = g.get("buff")
+    if isinstance(b, dict) and b.get("name"):
+        col = GAIN_META["buff"][1]
+        val = float(b.get("value") or 0)
+        unit = str(b.get("unit") or "")
+        num = f"{val:+g}{unit}" if val else ""
+        parts.append(f'<span class="g" style="color:{col}">{_icon("buff", 14)}'
+                     f'<b>{esc(str(b["name"]))}</b>'
+                     + (f'<span>{esc(num)}</span>' if num else "") + "</span>")
+    if not parts:
+        return ""
+    head = "完成可得" if todo else "已拿到"
+    return (f'<div class="gains{" todo" if todo else ""}"><em>{head}</em>'
+            + "".join(parts) + "</div>")
+
+
 def event_card(ev: dict, slot: int) -> str:
     """一张事件卡。试炼与「有事要选」分两条渲染路径。
 
@@ -452,6 +557,10 @@ def event_card(ev: dict, slot: int) -> str:
         req = " · ".join(x for x in ((f"{km:g} km" if km else ""), metric) if x)
         if req:
             tail += f'<div class="treq">{_icon("target", 13)}<span>{esc(req)}</span></div>'
+        if not chosen:
+            # 还没跑：把「跑成了给什么」写在要求下面。以前这条卡只有要求和
+            # 两个按钮，跑完只剩一句「核验通过」，玩家始终不知道自己换到了什么。
+            tail += _gain_html(ev.get("reward"), todo=True)
         if chosen:
             tail += f'<div class="res">{esc(ev.get("result") or "")}</div>'
             lv = str(ev.get("level") or "")
@@ -465,6 +574,9 @@ def event_card(ev: dict, slot: int) -> str:
                 verdict, vcls = "已记录", "claimed"
             tail += (f'<div class="lev {vcls}">{_icon("check", 12)}'
                      f"<span>{esc(verdict)}</span></div>")
+            # 实际拿到什么。未核验时服务端已经把格数折半、士气与增益剔掉，
+            # 所以这里的数字就是账上的数字，不是「本该给」。
+            tail += _gain_html(ev.get("gained"))
         else:
             tid = json.dumps(str(ev.get("id") or ""))
             tail += ('<div class="tbtns">'
@@ -504,8 +616,14 @@ def buff_chips(buffs: list[dict]) -> str:
         else:
             txt = tpl.format(v=float(b.get("value") or 0))
         name = str(b.get("name") or "")
-        out.append(f'<span class="b{" dim" if dim else ""}">{esc(name)}'
-                   + (f" <b>{esc(txt)}</b>" if txt else "") + "</span>")
+        # 服务端每个增益都带 icon（advance/supply/morale/...），界面此前只
+        # 拼了「名字 + 数值」，那套图标一直没落地。认不出的名字返回空串，
+        # 退化成纯文字，不会画出半个方块。
+        ico = _icon(str(b.get("icon") or "buff"), 13,
+                    GAIN_META["buff"][1] if not dim else "")
+        out.append(f'<span class="b{" dim" if dim else ""}">{ico}'
+                   f'<span>{esc(name)}</span>'
+                   + (f"<b>{esc(txt)}</b>" if txt else "") + "</span>")
     return f'<div class="buffs">{"".join(out)}</div>' if out else ""
 
 
@@ -611,12 +729,14 @@ def run_page(token: str, message: str = "", data: dict | None = None,
     # ---- 状态条
     low = "zero" if supply <= 0 else ("low" if supply < 2 else "")
     bar = (f'<div class="rbar">'
-           f'<span class="it">{_icon("fire")}<span>士气</span><b>{morale}</b></span>'
+           f'<span class="it">{_icon("morale", 15, GAIN_META["morale"][1])}'
+           f'<span>士气</span><b>{morale}</b></span>'
            '<span class="sep"></span>'
-           f'<span class="it {low}">{_icon("flask")}<span>补给</span><b>{supply}</b></span>'
+           f'<span class="it {low}">{_icon("supply", 15, GAIN_META["supply"][1])}'
+           f'<span>补给</span><b>{supply}</b></span>'
            '<span class="sep"></span>'
-           f'<span class="it">{_icon("foot")}<span>行程</span><b>{pos}</b>'
-           '<span>格</span></span>'
+           f'<span class="it">{_icon("advance", 15, GAIN_META["advance"][1])}'
+           f'<span>行程</span><b>{pos}</b><span>格</span></span>'
            f'<span class="sp"></span><span class="note">目标 {wt:g} km</span></div>')
 
     # ---- 四段路

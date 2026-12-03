@@ -695,6 +695,9 @@ def _webify(html: str) -> str:
         ('href="/me"', 'href="/app/me"'),
         ('href="/privacy"', 'href="/app/privacy"'),
         ('action="/__sports"', 'action="/app/sports"'),
+        # 补录小睡：App 走 `/__nap/add`（本机回环），网页版收进 `/app/nap/add`
+        ('action="/__nap/add"', 'action="/app/nap/add"'),
+        ('href="/nap"', 'href="/app/nap"'),
         # 计划页的全部写操作：App 走 `/__plan/*`（本机 + 页面令牌），网页版收进
         # `/app/plan/*`（会话鉴权），由 `_plan_op_post` → `web_plan.py` 子进程执行。
         # 表单的 action 必须逐条改：漏一条就是「点了没反应 / 掉到落地页」。
@@ -3718,6 +3721,39 @@ def _plan_push_post(handler, me) -> None:
     return _plan_op_post(handler, me, "push", {})
 
 
+def _nap_post(handler, form: dict, me) -> None:
+    """补录 / 撤销一条小睡（网页版）。
+
+    写盘交给 `web_nap.py` 子进程：`manual` 的 HOME 是模块级常量，父进程
+    直接调会写到服务器自己的目录，而且不报错（补了等于没补）。
+    """
+    v = {k: (x[0] if isinstance(x, list) and x else x) for k, x in (form or {}).items()}
+    env = os.environ.copy()
+    env["GARMIN_HOME"] = str(_home(int(me["user_id"])))
+    env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
+    env["PYTHONUNBUFFERED"] = "1"
+    payload = json.dumps({"date": v.get("date") or "",
+                          "minutes": v.get("minutes") or 0,
+                          "del": v.get("del") or ""}, ensure_ascii=False)
+    try:
+        p = subprocess.run([sys.executable, str(APP_DIR / "web_nap.py")],
+                           input=payload, env=env, cwd=str(APP_DIR),
+                           capture_output=True, text=True, timeout=30)
+        out = {}
+        for line in reversed((p.stdout or "").strip().splitlines()):
+            try:
+                out = json.loads(line)
+                break
+            except ValueError:
+                continue
+    except subprocess.TimeoutExpired:
+        out = {"ok": False, "error": "操作超时"}
+    if not out.get("ok"):
+        msg = str(out.get("error") or "补录失败")[:80]
+        return _redirect(handler, "/app/nap?msg=" + urllib.parse.quote(msg))
+    _redirect(handler, "/app/nap")
+
+
 def _sports_post(handler, form: dict, me) -> None:
     """保存运动设置（心率区间 / FTP）。
 
@@ -3954,6 +3990,27 @@ def _history_page(handler, me, qs: dict) -> None:
     _auto_sync(uid)
     html = _render(uid, "history", qs)
     html = _shell(html, "/app/history", _banner(uid), _fresh_line(uid))
+    _send_html(handler, html)
+
+
+def _monthly_page(handler, me, qs: dict) -> None:
+    """月度回顾画报（网页版）。App 里按钮走原生 WebView 截图存相册；
+    网页没有原生桥，就把同一份 HTML 直接打开，用户自己截图。"""
+    uid = int(me["user_id"])
+    html = _render(uid, "monthly", qs)
+    if "<html" in html.lower():
+        # 月报是 1080 定宽的完整文档，没法套 _shell（那套是给 5 tab 页面用的），
+        # 只能注一段顶栏进去当返回入口。
+        css = ("<style>.mbar{position:fixed;left:0;right:0;top:0;z-index:9;"
+               "display:flex;align-items:center;gap:12px;padding:9px 14px;"
+               "background:rgba(12,16,22,.88);font:13px/1.4 -apple-system,"
+               "'PingFang SC','Microsoft YaHei',sans-serif;color:#9FB2C6}"
+               ".mbar a{color:#5CE1D0;text-decoration:none;font-weight:600}"
+               ".mbar span{margin-left:auto;font-size:12px;color:#6C7C90}</style>")
+        bar = ('<div class="mbar"><a href="/app/history?mode=month">← 历史</a>'
+               '<span>截图即可保存</span></div>')
+        html = html.replace("</head>", css + "</head>", 1)
+        html = html.replace("<body>", "<body>" + bar, 1)
     _send_html(handler, html)
 
 
@@ -5078,6 +5135,8 @@ def handle_get(handler) -> None:
         return _today_page(handler, me, qs)
     if path == "/app/history":
         return _history_page(handler, me, qs)
+    if path == "/app/monthly":
+        return _monthly_page(handler, me, qs)
     if path == "/app/view":
         return _view_page(handler, me, qs)
     if path == "/app/me":
@@ -5119,6 +5178,9 @@ def handle_get(handler) -> None:
     if path == "/app/sports":
         return _send_html(handler, _shell(_render(int(me["user_id"]), "sports", qs),
                                           "/app/me", _banner(int(me["user_id"]))))
+    if path == "/app/nap":
+        return _send_html(handler, _shell(_render(int(me["user_id"]), "nap", qs),
+                                          "/app", _banner(int(me["user_id"]))))
     if path == "/app/act":
         return _act_page(handler, me, qs)
     if path == "/app/replay":
@@ -5279,6 +5341,8 @@ def handle_post(handler) -> None:
         return _garmin_api_post(handler, form, me)
     if path == "/app/sports":
         return _sports_post(handler, form, me)
+    if path == "/app/nap/add":
+        return _nap_post(handler, form, me)
     if path == "/app/import":
         return _import_post(handler, form, me)
     if path == "/app/sync":

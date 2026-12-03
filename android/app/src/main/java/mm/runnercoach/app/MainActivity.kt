@@ -828,6 +828,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                         openAmap(name.removePrefix("amapNav:"), nav = true)
                     } else if (name.startsWith("amapView:")) {
                         openAmap(name.removePrefix("amapView:"), nav = false)
+                    } else if (name.startsWith("monthly:")) {
+                        exportMonthly(name.removePrefix("monthly:"))
                     } else {
                         toast("未知操作：$name")
                     }
@@ -4366,6 +4368,36 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     /**
+     * 月度回顾画报（1080×1350）。历史页每个月的「月报」按钮走这里。
+     * 和一图流共用 renderToPng，只是画幅换成 4:5。
+     */
+    private fun exportMonthly(month: String) {
+        if (port == 0) {
+            toast("还在启动，稍等一下")
+            return
+        }
+        busy(true)
+        thread {
+            val r = apiCall("monthly_html", month)
+            ui {
+                if (!r.optBoolean("ok")) {
+                    busy(false)
+                    toast("生成月报失败：${r.optString("error")}")
+                    return@ui
+                }
+                renderToPng(
+                    fileUrl(r.optString("html")),
+                    r.optInt("width", 1080), r.optInt("height", 1350),
+                    "monthly", "分享月度回顾",
+                    r.optInt("export_width", 1080), r.optInt("export_height", 1350),
+                    r.optString("export_bg", "#12161B"),
+                    r.optBoolean("export_trim", false),
+                )
+            }
+        }
+    }
+
+    /**
      * 分享前脱敏：轨迹起终点能反推住址，所以出图前先问一次档位。
      * 这一步同时充当「分享前确认」——点「生成并分享」才会真的出图并弹分享面板。
      * 选择存在 gc_prefs（与存密码的 gc_secrets 分开），默认 trim。
@@ -4464,6 +4496,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     r.optInt("export_width", 1080), r.optInt("export_height", 1920),
                     r.optString("export_bg", "#0F1319"),
                     r.optBoolean("export_trim", true),
+                    // 分圈超过 10 张：宽度铺满、高度随内容延展（长图）
+                    r.optBoolean("export_tall", false),
                 )
             }
         }
@@ -5285,6 +5319,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     private fun renderToPng(
         url: String, w: Int, h: Int, prefix: String, shareTitle: String,
         exportW: Int, exportH: Int, bgHex: String, trimSrc: Boolean = true,
+        tall: Boolean = false,
     ) {
         val bg = try {
             Color.parseColor(bgHex)
@@ -5359,7 +5394,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                         "内容区域过小（${right - left}x${bottom - top}），疑似没渲染完整")
                 }
                 val cropped = Bitmap.createBitmap(raw, left, top, right - left, bottom - top)
-                val out = fitToFrame(cropped, exportW, exportH, bg)
+                val out = fitToFrame(cropped, exportW, exportH, bg, tall)
                 Log.d(TAG, "render view=${vw}x${vh} " +
                     "crop=[$left,$top ${right - left}x${bottom - top}] " +
                     "out=${out.width}x${out.height} bg=$bgHex targetH=$targetH")
@@ -5551,7 +5586,42 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
      * （裁掉页面自带底色留白，Kotlin 与桌面 pngutil.trim_bg 同一套规则），
      * 活动图与一图流的四边都只剩安全带和 contain 的微差 ≈ 2~3%。
      */
-    private fun fitToFrame(src: Bitmap, dw: Int, dh: Int, bg: Int): Bitmap {
+    /** 长图高度上限（见 fitToFrame）：1080×6000 = 26 MB，再长低端机 OOM。 */
+    private val TALL_MAX_H = 6000
+
+    /**
+     * 收框。两种模式：
+     *
+     * * 默认（9:16 contain）：内容等比缩进 dw×dh，四周补同色安全带。一图流、
+     *   赛季图用它——分享面板对 9:16 的预览最规整。
+     * * `tall`（长图）：**宽度铺满 dw、高度按内容比例延展**，成品 1080×N 可以
+     *   高出屏幕。分圈不再合并之后，十几圈收进 9:16 要缩到 60% 以下，字和柱状图
+     *   全糊；宁可图变长、分享预览只露一截，也不把内容压小。
+     */
+    private fun fitToFrame(src: Bitmap, dw: Int, dh: Int, bg: Int, tall: Boolean = false): Bitmap {
+        if (tall) {
+            // 按**宽度**定标：成品宽度恒为 dw（铺满手机屏），高度随内容延展。
+            // 左右各留 24px 深色边——裁掉页面 padding 之后卡片是贴边的，
+            // 一点不留会显得满：留窄边既不缩小内容，也还有呼吸。
+            val pad = (dw * 0.022).roundToInt().coerceAtLeast(12)
+            val boxW = (dw - 2 * pad).coerceAtLeast(1)
+            var s = boxW.toDouble() / src.width
+            var th = max(1, (src.height * s).roundToInt())
+            if (th > TALL_MAX_H) {
+                // 极端圈数（四十圈以上）才到这里：高度封顶、宽度随之收窄。
+                // 1080×9000 的 ARGB 位图要 39 MB，低端机直接 OOM。
+                s *= TALL_MAX_H.toDouble() / th
+                th = TALL_MAX_H
+            }
+            val tw = max(1, (src.width * s).roundToInt())
+            val scaled = if (tw == src.width && th == src.height) src
+            else Bitmap.createScaledBitmap(src, tw, th, true)
+            val out = Bitmap.createBitmap(dw, th, Bitmap.Config.ARGB_8888)
+            out.eraseColor(bg)
+            Canvas(out).drawBitmap(scaled, ((dw - tw) / 2).toFloat(), 0f, null)
+            if (scaled !== src) scaled.recycle()
+            return out
+        }
         val pad = max(12, (dh * 0.016).roundToInt())
         val boxW = (dw - 2 * pad).coerceAtLeast(1)
         val boxH = (dh - 2 * pad).coerceAtLeast(1)

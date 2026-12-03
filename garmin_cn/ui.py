@@ -222,6 +222,21 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
   overflow:hidden;word-break:break-word}
 .row .d{font-size:12px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+/* 活动底纹槽（轨迹剪影 / 肌肉图）：历史页活动行与今日页最近活动共用。
+   尺寸、配色只在这里定义一次——两处各写一份，改色时迟早漏一处。
+   页面只负责「槽放在哪」（right / 让位宽度）。 */
+.rb{position:absolute;top:50%;right:34px;width:96px;height:56px;
+  transform:translateY(-50%);pointer-events:none}
+.rb svg{width:100%;height:100%;display:block}
+.rb .rb-tr{opacity:.30}
+.rb .rb-tr path{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.rb .rb-mu{opacity:.55}
+.rb .rb-mu .sil{fill:#33425A}
+.rb .rb-mu .ms{fill:#4A5F7E}
+.rb .rb-mu .m2{fill:#8B6FD8;opacity:.65}
+.rb .rb-mu .m1{fill:#C2A8FF;opacity:.95}
+.row{position:relative}
+.row.has-art .tx{padding-right:92px}
 .row .go{margin-left:auto;color:var(--faint);font-size:16px;flex:0 0 auto}
 /* 行尾开关：和数据源那种「当前用哪个」不同，它表示服务开不开。
    视觉上只有 38×22，但**命中区做到 44×44**——22px 高的可点元素手指按不准，
@@ -546,6 +561,15 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
 .pb i{display:block;height:100%;border-radius:999px;background:var(--brand)}
 .prow .go{font-size:16px;color:var(--ink-3);line-height:1}
 .prow.on .go{color:var(--brand-ink)}
+/* 「月报」按钮：不能塞进 .prow（那是 <a>，套 <a> 非法），所以另起一层
+   wrapper 绝对定位压在行右端，给行留出 padding-right 免得压住描述。 */
+.pmwrap{position:relative}
+.pmwrap .prow{padding-right:70px}
+.pmbtn{position:absolute;right:76px;top:50%;transform:translateY(-50%);
+  padding:5px 11px;border-radius:999px;font-size:11px;font-weight:600;
+  line-height:1.2;letter-spacing:.2px;cursor:pointer;
+  background:var(--brand-soft);color:var(--brand-ink);
+  border:1px solid var(--line-brand)}
 /* 连续空周期合并行：虚线边一眼看出「这里没有数据但可以展开」，
    实线会和真实数据行混在一起。 */
 .gap{margin:0 0 8px}
@@ -1132,6 +1156,37 @@ def coverage() -> dict:
     return cov
 
 
+# 备案信息：工信部 ICP 与公安联网备案。法规要求网站在底部**可见并把备案号
+# 链接到官方查询页**；移动应用备案同理，所以 App 页脚也放一份（审核会看）。
+# 换主体/换域名时只改这里，页脚与「关于」两处同时生效。
+BEIAN_ICP = ("陕ICP备2026035445号-1", "https://beian.miit.gov.cn/")
+# App 备案是独立的一条记录（同一主体的 -2A），应用商店与通管局核查时看这个。
+BEIAN_APP = ("陕ICP备2026035445号-2A", "https://beian.miit.gov.cn/")
+BEIAN_POLICE = ("陕公网安备61019002004543号",
+                "https://beian.mps.gov.cn/#/query/webSearch?code=61019002004543")
+
+
+def beian_html(cls: str = "rc-beian", labels: bool = False) -> str:
+    """备案那一行（页脚与「关于」共用，避免两个地方写出两个号）。
+
+    `labels=True` 给「关于」用：三条各带一个标签，一眼分得清哪个是网站、
+    哪个是 App、哪个是公安。页脚是淡字，只列号、用 · 分隔，省高度。
+    """
+    items = (("网站备案", BEIAN_ICP), ("App 备案", BEIAN_APP),
+             ("公安备案", BEIAN_POLICE))
+
+    def link(item) -> str:
+        num, url = item
+        return f'<a href="{esc(url)}" target="_blank" rel="noopener">{esc(num)}</a>'
+
+    if labels:
+        rows = "".join(f'<div><span>{esc(lab)}</span> {link(it)}</div>'
+                       for lab, it in items)
+        return f'<div class="{cls} labeled">{rows}</div>'
+    return f'<div class="{cls}">' + '<span>·</span>'.join(link(it) for _, it in items) + '</div>'
+
+
+
 def page(kicker: str, title: str, lede: str, body: str,
          chips: str = "", foot: str = "数据只保存在本机，不上传任何第三方。",
          back: tuple[str, str] | None = None, action: str = "",
@@ -1161,7 +1216,7 @@ def page(kicker: str, title: str, lede: str, body: str,
     # 页头不再放品牌角标：原生顶栏已经有一枚同样的图形（0.6.11），
     # 两枚叠在左上角显得重复。页脚左下角的字标保留，仍是同一个图形。
     foot_html = ('<div class="rc-foot">' + BR.badge_html(18) +
-                 '<span>RunnerCoach</span></div>' + esc(foot))
+                 '<span>RunnerCoach</span></div>' + esc(foot) + beian_html())
     lede_html = "" if screen else f'<p class="lede">{esc(lede)}</p>'
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -1245,7 +1300,7 @@ def stat(label: str, value, note: str = "", unit: str = "") -> str:
 def row(icon: str, title: str, desc: str, *, act: str = "", href: str = "",
         aid: str = "", tone: str = "", go: bool = True,
         on: bool = False, nopush: bool = False,
-        switch: str = "", sw_act: str = "") -> str:
+        switch: str = "", sw_act: str = "", bg: str = "") -> str:
     """列表行。
 
     `on=True` 表示「当前选中的那一条」，左侧加一道蓝条；
@@ -1269,11 +1324,16 @@ def row(icon: str, title: str, desc: str, *, act: str = "", href: str = "",
               + (f' data-act="{esc(sw_act)}"' if sw_act else "")
               + f' role="switch" aria-checked="{"true" if switch == "on" else "false"}"'
               + ' aria-label="开关"><i></i></span>')
+    # 底纹单独一层 `<span class="rb">`，绝对定位在右侧；`.tx` 靠 has-art 让位。
+    # 不把 svg 直接塞进行里当背景：那会和标题抢地方，读起来是「字压线」。
     cls = "row on" if on else "row"
+    if bg:
+        cls += " has-art"
     # 可点元素要么是 <a>（天然可访问），要么补上 role/tabindex/aria-label
     a11y = ("" if href else
             f' role="button" tabindex="0" aria-label="{esc(title)}"')
-    return (f'<{tag} class="{cls}"{attr}{a11y}>'
+    bg_html = f'<span class="rb" aria-hidden="true">{bg}</span>' if bg else ""
+    return (f'<{tag} class="{cls}"{attr}{a11y}>{bg_html}'
             f'<span class="ic {esc(tone)}" aria-hidden="true">{esc(icon)}</span>'
             f'<span class="tx"><span class="t">{esc(title)}</span>'
             f'<span class="d">{esc(desc)}</span></span>{sw}{arrow}</{tag}>')
@@ -1731,11 +1791,22 @@ def home_model() -> dict:
     side = f"{len(week_acts)} 次 · {dur_txt}"
     if _asc:
         side += f" · 爬升 {_asc:.0f} m"
+    # 底纹素材只读本地明细（3 条，代价可以忽略）。拿不到就不画，绝不为了
+    # 一行装饰去联网——首页首屏的速度比这枚剪影重要得多。
+    try:
+        from . import appapi as _A
+
+        _A.decorate_art(acts[:3])
+    except Exception:      # noqa: BLE001 - 装饰失败不该让首页挂掉
+        pass
     samples = []
     for a in acts[:3]:
         _ld = a.get("training_load") or a.get("load")
         samples.append({
             "aid": str(a.get("activity_id") or ""),
+            # 底纹素材原样带过去，渲染层再决定用轨迹还是肌肉图
+            "track": a.get("track"),
+            "exercise": a.get("exercise"),
             # 手表会把课名写进活动名（「西安市 - W2 周二 10km@E」）：这里也要洗
             # 一遍，否则首页最近活动会露出「W2」这种内部周标签。
             "name": _plan_name(str(a.get("name") or "活动")),
@@ -1758,7 +1829,7 @@ def home_model() -> dict:
         # 颜色跟结论走：结论已经因为睡眠债降级了，还挂个绿点等于自我否定
         "tone": _hero_tone(res, _sc0),
         "verdict": _verdict(score, res),
-        "para": T.para_text(_sc0, delta),
+        "para": T.para_text(_sc0, delta, res),
         "parts": rd.get("parts") or [],
         # 建议从一整句改成几个胶囊：一句话里塞「St24×2 · 优先补觉」时，
         # 谁都会把它当成一段说明文读过去，而不是三个可执行的动作。
@@ -1781,6 +1852,8 @@ def home_model() -> dict:
         },
         "body": {
             "dd": _dd,
+            # 今日小睡（分钟）：佳明漏记午睡很常见，页面据此给「补录」入口
+            "nap_min": int(sleep.get("nap_min") or 0),
             # (标签, 数值, 单位, 说明)；数值为空时组件自己画「—」
             "cells": [
                 (f"睡眠 · {_dd}",
@@ -1914,11 +1987,20 @@ def _home_html(m: dict) -> str:
                   '<div class="rc-nutline"><a href="/garmin-api">'
                   + "、".join(_miss)
                   + " 今天还没同步到 · 去「佳明」体检 / 补最近 7 天</a></div>")
+    # 小睡单独一行：佳明漏记午睡很常见，而睡眠债是「主睡眠 + 小睡」算的，
+    # 少记一段就高估缺口、把今日处方压低。入口放在数据旁边，才有人会去补。
+    try:
+        _nap_min = int((b.get("nap_min") or 0))
+    except (TypeError, ValueError):
+        _nap_min = 0
+    _nap_line = ('<a class="rc-nutline rc-nap" href="/nap">'
+                 + (f'今日小睡 {_nap_min} 分' if _nap_min else '午睡漏记了？')
+                 + '<b>补录 →</b></a>')
     body_html = (f'<section class="rc-panel rc-body-panel">'
                  f'<div class="rc-panel-hd"><span class="rc-eyebrow">身体数据</span>'
                  f'<span class="rc-win">近 14 天趋势</span></div>'
                  f'<div class="rc-body">{"".join(cells)}</div>'
-                 f'{_nut_line}{_miss_line}</section>')
+                 f'{_nut_line}{_miss_line}{_nap_line}</section>')
 
     # ---- 计划一条 --------------------------------------------------------
     p = m["plan"]
@@ -1946,14 +2028,25 @@ def _home_html(m: dict) -> str:
 
     # ---- 最近 7 天 ≈300：一个大数 + 7 根柱 + 3 条样本 --------------------
     w = m["week"]
-    samples = "".join(
-        f'<div class="rc-sample" data-aid="{esc(s["aid"])}" role="button" '
-        f'tabindex="0" aria-label="{esc(s["name"])}">'
-        f'<i class="ico">{_act_icon(s["type"])}</i>'
-        f'<div class="m"><div class="t">{esc(s["name"])}</div>'
-        f'<div class="d">{esc(s["metric"])}</div></div>'
-        f'<div class="r">{esc(s["load"])}</div></div>'
-        for s in w["samples"])
+    def _sample(s: dict) -> str:
+        """一行最近活动。底纹和文字**分列**：底纹绝对定位在右侧，`.m` 让出
+        同样宽度——一图流那种「字压线上」在 44px 高的行里更难读。"""
+        from . import artbg as _B
+
+        svg, kind = _B.for_item(s, w=96.0, h=56.0, keep=70, pad=4.0,
+                                right_pad=4.0, tr_cls="rb-tr", mu_cls="rb-mu")
+        # 有负荷的行底纹要让开（负荷是右对齐的小字），没有就贴到右边
+        cls = ("rc-sample" + (f" has-{kind}" if kind else "")
+               + (" with-load" if s.get("load") else ""))
+        bg = f'<span class="rb" aria-hidden="true">{svg}</span>' if svg else ""
+        return (f'<div class="{cls}" data-aid="{esc(s["aid"])}" role="button" '
+                f'tabindex="0" aria-label="{esc(s["name"])}">{bg}'
+                f'<i class="ico">{_act_icon(s["type"])}</i>'
+                f'<div class="m"><div class="t">{esc(s["name"])}</div>'
+                f'<div class="d">{esc(s["metric"])}</div></div>'
+                f'<div class="r">{esc(s["load"])}</div></div>')
+
+    samples = "".join(_sample(s) for s in w["samples"])
     if not samples:
         # 空态即入口（引导设计 §5）：先说为什么空，再给一个能点的去处。
         if w["has_acts"]:
@@ -2881,6 +2974,95 @@ def sports_page(token: str, message: str = "") -> str:
     return page("SPORTS · 运动设置", "运动设置", "可以分别设置跑步和骑行的参数", body, back=("返回我的", "/me"))
 
 
+def nap_page(q: dict | None = None, back: str = "/") -> str:
+    """补录小睡（近 7 天）。
+
+    为什么要有这一页：佳明的小睡只在「设备长时间静止 + 不在常规睡眠时段 +
+    单次不超过 3 小时」时才记（官方口径，且官方自己也说手动触发更可靠），
+    午睡漏记非常常见。而睡眠债是「主睡眠 + 小睡」对动态需求算的——漏一段
+    就高估一截，直接把今日处方压低（用户看到的正是「数据很好却让我别上强度」）。
+
+    补录与佳明数据**二选一**（`manual.merge`：有佳明就信佳明），同一段小睡
+    不会算两遍。
+    """
+    import datetime as _dt
+
+    from . import manual as MAN
+    from .appapi import DB
+    from .store import Store
+
+    today = _dt.date.today()
+    try:
+        store = Store(DB)
+    except Exception:      # noqa: BLE001 - 读不到库就只显示手动那一列
+        store = None
+    rows = []
+    for i in range(7):
+        d = today - _dt.timedelta(days=i)
+        ds = d.isoformat()
+        row = {}
+        if store is not None:
+            try:
+                row = store.day(ds) or {}
+            except Exception:      # noqa: BLE001
+                row = {}
+        g = int(row.get("nap_min") or 0)
+        man = MAN.nap_of(ds)
+        lab = "今天" if i == 0 else ("昨天" if i == 1 else
+                                    "周" + "一二三四五六日"[d.weekday()])
+        bits = []
+        if g:
+            bits.append(f"佳明 {g} 分")
+        if man.get("minutes"):
+            bits.append(f"手动 {man['minutes']} 分")
+        txt = " · ".join(bits) or "没有记录"
+        btns = "".join(
+            f'<button class="btn" name="minutes" value="{v}" '
+            f'style="padding:5px 9px;font-size:13px">{v}′</button>'
+            for v in (15, 30, 60, 90))
+        undo = ""
+        if man.get("minutes"):
+            undo = ('<button class="btn" name="del" value="1" '
+                    'style="padding:5px 9px;font-size:13px">撤销</button>')
+        # 两行：上面「哪天 + 现在记了多少」，下面一排补录按钮。
+        # 挤成一行在 430px 宽的手机上会把第 4 个按钮顶出去（还带歪整页宽度）。
+        rows.append(
+            '<div style="padding:12px 0;border-bottom:1px solid var(--line)">'
+            '<div style="display:flex;align-items:baseline;gap:10px">'
+            f'<b style="min-width:42px">{esc(lab)}</b>'
+            f'<span class="note" style="font-size:12px">{esc(ds[5:])}</span>'
+            f'<span style="flex:1;text-align:right;font-size:14px">{esc(txt)}</span>'
+            '</div>'
+            f'<form method="post" action="/__nap/add" '
+            'style="display:flex;gap:6px;margin:8px 0 0;flex-wrap:wrap">'
+            f'<input type="hidden" name="date" value="{esc(ds)}">{btns}{undo}</form>'
+            '</div>')
+    if store is not None:
+        store.conn.close()
+    # 把「现在欠多少」摆在最上面：补一条看不到数字变化时，人会以为没生效
+    #（补到本来就够睡的那天，缺口确实一点都不会动——那不是 bug）。
+    _debt = None
+    try:
+        from .metrics import derive as _derive
+
+        # 上一步的 store 已经关了（逐行取完就 close），这里另开一个。
+        _st2 = Store(DB)
+        _debt = (_derive(_st2, today.isoformat()).get("sleep") or {}).get("debt_h")
+        _st2.conn.close()
+    except Exception:      # noqa: BLE001 - 算不出来就不显示这一句
+        _debt = None
+    _head = "近 7 天"
+    if _debt is not None:
+        _head += f" · 缺口 {_debt:g} h"
+    body = ('<p class="note">佳明只在「长时间静止、不在常规睡眠时段、单次不超过 3 小时」'
+            '时才记小睡，漏记很常见，补一条就行。补录和佳明数据二选一，不会重复累加；'
+            '补完睡眠债和恢复度会立刻按新的总量重算——但补到本来就够睡的那天，'
+            '缺口不会变，那是正常的。</p>'
+            + sec(_head, '<div class="card">' + "".join(rows) + '</div>'))
+    return page("NAP · 补录小睡", "补录小睡", "佳明漏记的午睡在这里补", body,
+                back=("返回今日", back))
+
+
 def me_page(web: bool = False, group_row: str = "") -> str:
     """「我的」tab：数据源、低频动作、产物、关于。原本都在右上角 ⋮ 里。
 
@@ -2933,6 +3115,12 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     # 小米/华为只检查本地凭据文件在不在，刻意不联网验证。写「已登录」会被
     # 读成「凭据现在还有效」，于是同步报 401 时看着像 App 自相矛盾。
     m_ok = "已保存登录信息" if m.get("logged_in") else "未连接"
+    # 小米的票会轮换：换一次旧票立刻作废，所以「几天前换的票」才是它是否
+    # 还活着的线索。只写「已保存登录信息」等于说「应该还有效」，而同步那天
+    # 直接报失效时，用户会觉得 App 前后矛盾（2026-12-01 反馈）。
+    _m_age = m.get("age_days")
+    if m.get("logged_in") and isinstance(_m_age, int):
+        m_ok = "今天换过票" if _m_age <= 0 else f"{_m_age} 天前换票"
     h_ok = "已保存登录信息" if h.get("logged_in") else "未连接"
     try:
         k_ok = "已保存登录" if A.keep_status().get("logged_in") else "未连接"
@@ -3125,7 +3313,9 @@ def me_page(web: bool = False, group_row: str = "") -> str:
              '<div class="note" style="margin-top:2px">跑步与骑行训练助手</div>'
              '</div></div>'
              '<div class="note" style="margin-top:8px;font-size:12px;line-height:1.65">'
-             + _about_txt + '</div></div>')
+             + _about_txt + '</div>'
+             # 应用备案号也放这儿：应用商店/通管局核查时看得到，用户也能自己验。
+             + beian_html("rc-beian", labels=True) + '</div>')
 
     # 三个数字没必要各发一张卡：它们是一句话的三个分句。
     # 原来 3 张 stat 卡约 110px，换一行 30px，且一眼能连起来读。

@@ -186,6 +186,10 @@ SMS_TEMPLATE = os.environ.get("SMS_TEMPLATE_CODE", "")
 # GET /v1/client/config。换域名、轮换分享码只改这两个值并重启容器，
 # 不必重新发版；留空则客户端继续用出厂内置值。
 CLIENT_PLATFORM_BASE = os.environ.get("RC_PUBLIC_BASE", "").strip().rstrip("/")
+# 静态下载专用的 CDN 域名（如 https://dl.runnercoach.cn）。只影响「安装包从哪下」，
+# 不影响任何接口地址——`/v1/*` 里混着动态 JSON，那些必须回源，不能被缓存。
+# 不配就是空串，行为与以前完全一致。
+CDN_BASE = os.environ.get("RC_CDN_BASE", "").strip().rstrip("/")
 CLIENT_SHARE_CODE = os.environ.get("RC_SHARE_CODE", "").strip()
 
 # ── 临时关闭（维护态）：RC_SERVICE_CLOSED=1 时认证/问答/支付一律快速拒绝 ──
@@ -1392,11 +1396,23 @@ class Handler(BaseHTTPRequestHandler):
         f = APK_DIR / base
         if not f.is_file():
             return self._json({"ok": False, "error": "没有这个文件"}, 404)
-        size = f.stat().st_size
+        st = f.stat()
+        size = st.st_size
+        # App 内更新走的就是这条（Python 下载 + 内置证书）。文件名带版本，
+        # 内容不会变 → 永久缓存；ETag 兜住「同名重发」的意外。
+        etag = '"%x-%x"' % (size, st.st_mtime_ns)
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/vnd.android.package-archive")
         self.send_header("Content-Length", str(size))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Connection", "close")
         self.end_headers()
         try:
@@ -1419,10 +1435,21 @@ class Handler(BaseHTTPRequestHandler):
         if not f.is_file():
             return self._json({"ok": False, "error": "没有这个文件"}, 404)
         data = f.read_bytes()
+        # 界面包/代码包都用版本号命名（ui-<ver>.zip），同版本内容不会变。
+        # 以前写的是 no-store：每次启动都整包回源，上了 CDN 也命中不了。
+        etag = '"%s"' % hashlib.sha256(data).hexdigest()[:16]
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/zip")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Connection", "close")
         self.end_headers()
         try:
@@ -1440,10 +1467,22 @@ class Handler(BaseHTTPRequestHandler):
         if not f.is_file():
             return self._json({"ok": False, "error": "没有这个文件"}, 404)
         data = f.read_bytes()
+        # 文件名就是版本号（code-2.1.35-11.zip），同版本内容不会变。
+        # 以前是 no-store：每台设备每次启动都整包 1.3 MB 回源，CDN 命中不了。
+        # ETag 用内容哈希，同名重发时缓存会自动失效（客户端还会校验 sha256）。
+        etag = '"%s"' % hashlib.sha256(data).hexdigest()[:16]
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/zip")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Connection", "close")
         self.end_headers()
         try:
@@ -2015,16 +2054,28 @@ def api_app_latest() -> dict:
     # 浏览器和系统下载管理器都认。只有没配 `RC_PUBLIC_BASE` 时才退回
     # 「IP + 明文端口」——那条路在 targetSdk 34 上会被明文策略拦掉。
     _pub = (CLIENT_PLATFORM_BASE or "").strip().rstrip("/")
-    if _pub.startswith("https://"):
+    _cdn = CDN_BASE if CDN_BASE.startswith("https://") else ""
+    if _cdn:
+        # 走 CDN：文件名带版本号，边缘缓存一年，回源从「每人每次 23 MB」
+        # 降到「每个节点一次」。两条 URL 都给绝对地址——
+        #   * 新客户端：url_tls 直接用（CDN 是公共 CA 证书，内置信任链认）；
+        #   * 旧客户端：update.py 把「非 / 开头」的 url_tls 当无效值置空，
+        #     于是 apk_fetch 回落 `url`，同样落在 CDN 上。不用重装 APK。
+        url = f"{_cdn}/apk/{fname}"
+        _tls = url
+    elif _pub.startswith("https://"):
         url = f"{_pub}/apk/{fname}"
+        _tls = f"/v1/apk/{fname}"
     elif APK_PORT:
         url = f"http://{_apk_host()}:{APK_PORT}/apk/{fname}"
+        _tls = f"/v1/apk/{fname}"
     else:
         url = ""
+        _tls = f"/v1/apk/{fname}"
     return {"ok": True,
             # 加密地址：App 内部更新走这条（系统下载管理器不认自签证书，
             # 明文又会被 networkSecurityConfig 拦，所以只能 Python + TLS）
-            "url_tls": f"/v1/apk/{fname}",
+            "url_tls": _tls,
             "version": str(meta.get("version") or ""),
             "version_code": int(meta.get("version_code") or 0),
             "file": fname,
@@ -2067,11 +2118,25 @@ class ApkHandler(BaseHTTPRequestHandler):
         f = APK_DIR / name
         if not f.is_file():
             return self._send(404, b"not found")
-        size = f.stat().st_size
+        st = f.stat()
+        size = st.st_size
+        # 文件名带版本（RunnerCoach-v2.1.35-release.apk），内容不会变 → 可以永久缓存，
+        # 给 CDN / 浏览器一个「别再问」的信号。ETag 兜住「同名重发」这种意外：
+        # 缓存层看到 ETag 变了会自动取新的。
+        etag = '"%x-%x"' % (size, st.st_mtime_ns)
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/vnd.android.package-archive")
         self.send_header("Content-Length", str(size))
         self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Connection", "close")
         self.end_headers()
         if self.command == "HEAD":

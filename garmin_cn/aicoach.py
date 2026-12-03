@@ -238,6 +238,9 @@ def daily_advice(date: str | None = None, force: bool = False) -> dict:
   时长「{sess.get('duration') or '未知'}」。dos 第一条要围绕它展开，不要另外发明训练。
 - 如果上下文标了休息日，dos 就写恢复相关的事（睡眠、拉伸、补给），不要塞训练。
 - 如果风险标记里有 alert/warn，watch 必须对应到其中最严重的一条。
+- watch 里的数字**只能用上下文里出现过的**（例如静息心率 49、基线 51、睡眠债 6.5 小时）。
+  不要自己发明阈值或参考值——写「静息心率上到 55 就休息」这种上下文里没有的数，
+  用户会以为你没看到他的数据。
 - 必须服从上下文的「今日裁决」：裁决说轻松练，就不要在 dos 里写加量、上强度或间歇；
   数据看起来和裁决冲突时，按裁决写，并在 why 里说清是哪个因素压低了强度。"""
 
@@ -919,10 +922,16 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
             parts.append(f"恢复度 {r['score']}（{r.get('level') or '—'}）")
         if s.get("total_h"):
             parts.append(f"昨夜睡眠 {s['total_h']} 小时、睡眠分 {s.get('score')}")
+        # 基线和数值一起给：只说「静息心率 49」时模型不知道他平时 51，
+        # 就会自己编一个「上到 55 就休息」的阈值来提醒（真机上就是这么写的，
+        # 用户看到的第一反应是「它是不是看不到我的静息心率」）。
+        _rp = {p.get("name"): p for p in (r.get("parts") or [])}
         if td.get("resting_hr"):
-            parts.append(f"静息心率 {td['resting_hr']}")
+            _d = str((_rp.get("静息心率") or {}).get("detail") or "").strip()
+            parts.append("静息心率 " + (_d or f"{td['resting_hr']} bpm"))
         if td.get("hrv_night"):
-            parts.append(f"夜间 HRV {td['hrv_night']}")
+            _d = str((_rp.get("HRV") or {}).get("detail") or "").strip()
+            parts.append("夜间 HRV " + (_d or f"{td['hrv_night']} ms"))
         if sess.get("type"):
             parts.append(f"今日处方：{sess.get('type')}｜{sess.get('duration')}"
                          f"｜{sess.get('intensity')}")

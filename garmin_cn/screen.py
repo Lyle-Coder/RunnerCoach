@@ -146,6 +146,12 @@ _BASE = """
 .rc-nutline a{display:flex;align-items:center;flex:1 1 100%;min-height:40px;
   margin:2px 0 -6px;text-decoration:none}
 .rc-nutline i{font-style:normal;color:var(--faint,#7689A2)}
+/* 「补录小睡」这一行**整行就是一个链接**：套上面那条 `.rc-nutline a`
+   （flex:1 1 100% + 40 高）会变成「一行说明 + 一个 40 高的链接」两块，
+   白占 90px，设计语言里最忌这种空。压成一行 32 高的触控目标，右边给动作词。 */
+.rc-nap{flex-wrap:nowrap;align-items:center;justify-content:space-between;
+  min-height:32px;margin-top:6px;padding-top:4px;text-decoration:none;font-size:12px}
+.rc-nap b{font-weight:600;color:var(--acc,#4C8DFF);white-space:nowrap}
 /* 身体数据 2×2：--surface-2 底、**无边框**。
    原来是「半透明底 + 1px 蓝边」套在大卡里，正是设计语言 §4.3 禁止的
    「卡里套卡」——两层描边叠在一起，边缘会显脏。 */
@@ -255,11 +261,28 @@ a.rc-up-t .tt::after{content:" ›";color:var(--ink-3,#7A8DA4);font-weight:400}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rc-sample .r{font-size:var(--fs-micro,11px);color:var(--ink-3,#7A8DA4);
   white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right}
+/* 活动底纹：样式在 ui.CSS 的 .rb（历史页活动行共用），这里只说位置。
+   行高只有 44px，所以底纹走右侧独立的一条、文字让出同样宽度，
+   不做「字压线上」。有「负荷 76」那列时让开它——右对齐的小字压线最糊。 */
+.rc-sample{position:relative}
+.rc-sample .rb{right:12px}
+.rc-sample.with-load .rb{right:56px}
+.rc-sample.has-tr .m,.rc-sample.has-mu .m{padding-right:96px}
 
 /* 宽屏铺开完全交给 @media，不再有横屏按钮：倾斜手机时系统已有
    旋转入口，再来一个 App 按钮既重复又会触发额外的系统旋转提示。 */
 .rc-foot-line{margin-top:2px;font-size:11px;color:var(--faint,#7689A2);
   text-align:center;letter-spacing:.2px}
+/* 备案：法规要求「可见 + 能点进官方查询」，压在页脚最下面一行，不抢内容。 */
+.rc-beian{margin-top:6px;font-size:11px;color:var(--faint,#7689A2);
+  text-align:center;line-height:1.7;word-break:break-all}
+.rc-beian a{color:inherit;text-decoration:none;
+  border-bottom:1px solid rgba(255,255,255,.16)}
+.rc-beian span{margin:0 6px}
+/* 「关于」里那三条带标签：左对齐、行距松一点，读起来像一份清单 */
+.rc-beian.labeled{text-align:left;line-height:2}
+.rc-beian.labeled div{display:flex;gap:8px}
+.rc-beian.labeled span{color:var(--faint,#7689A2);min-width:56px}
 @media(max-width:380px){
   .rc-hero{gap:10px}
   .rc-ring{flex-basis:96px;width:96px;height:96px}

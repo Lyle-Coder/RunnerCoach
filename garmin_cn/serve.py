@@ -441,6 +441,8 @@ class _Handler(SimpleHTTPRequestHandler):
                 return self._html(groupui.group_page(
                     tok, int(seg[0]), msg, _fn, _fc, (q.get("at") or [""])[0]))
             return self._json({"ok": False, "error": "没有这个页面"}, 404)
+        if u.path == "/nap":
+            return self._html(ui.nap_page(parse_qs(u.query)))
         if u.path == "/sports":
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
@@ -1148,6 +1150,8 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._group_post(u)
         if u.path.startswith("/__run/"):
             return self._run_post(u)
+        if u.path == "/__nap/add":
+            return self._nap_post(u)
         # 回放视频：动画页 `?export=1` 会自己逐帧 POST 上来，这里只负责收。
         if u.path.startswith(("/__frame", "/__hud", "/__done", "/__timeline", "/__diag")):
             return self._frame_post(u)
@@ -1586,6 +1590,47 @@ class _Handler(SimpleHTTPRequestHandler):
             return {}, "本周还没同步到能核验的跑步记录，先按未核验记。"
         return evid, ""
 
+    def _nap_post(self, u) -> None:
+        """补录 / 撤销一条日间小睡，回跳补录页。
+
+        只允许回环：这一页在 App 里是本机页面，网页版走 `webapp` 的
+        `/app/nap/add`（会话鉴权），两条入口最终都调 `manual.add_nap`。
+        """
+        from . import manual as MAN
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 4096:
+                raise ValueError("参数为空")
+            v = {k: x[0] for k, x in
+                 parse_qs(self.rfile.read(n).decode("utf-8"),
+                          keep_blank_values=True).items()}
+        except (ValueError, OSError):
+            return self._see_other("/nap")
+        import datetime as _dt
+
+        date = (v.get("date") or "").strip() or _dt.date.today().isoformat()
+        try:
+            minutes = float(v.get("minutes") or 0)
+        except (TypeError, ValueError):
+            minutes = 0.0
+        try:
+            if (v.get("del") or "") == "1":
+                MAN.del_nap(date)
+            elif 0 < minutes <= 600:
+                MAN.add_nap(date, minutes, v.get("time") or None)
+        except OSError:
+            pass
+        # 补录完马上回「今日」看数字：不主动失效的话，页缓存（按数据文件
+        # mtime 判）和这里的写入是同一次操作，容易撞在 120 秒 TTL 里，
+        # 用户看到的是「补了没反应」。文件指纹已经包含 manual.json，
+        # 这里再兜一次，保证下一屏一定是新的。
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._see_other("/nap")
+
     def _group_post(self, u) -> None:
         """训练小组的写接口：登录、建组、加入、共享、上报、赛事、退出。"""
         from . import account as AC, group as G
@@ -1995,7 +2040,12 @@ class _Handler(SimpleHTTPRequestHandler):
             from . import native as N
 
             if path == "/api/v1/today":
-                return self._json(N.today(one("date") or None))
+                out = N.today(one("date") or None)
+                # 记「今天用户已经打开过首页」：早上的训练提醒据此决定要不要
+                # 弹——他已经看过了，再叫一遍就是噪音。放在返回之前，失败也
+                # 不影响这次请求（_mark_seen 自己吞异常）。
+                _mark_seen()
+                return self._json(out)
             if path == "/api/v1/sync":
                 return self._json(N.sync_pull(_int(one("cursor")),
                                               _int(one("window"), 35)))
@@ -2428,7 +2478,39 @@ _HOME_FILES = (
     # 佳明 API key 决定「我的」那行的文案（配没配、还剩几天），少一个就是
     # 「刚配完回去看还是未配置」。
     "data/garmin_api.json",
+    # 手动补录的小睡/主睡眠：直接进睡眠债和恢复度，少一个就是
+    # 「补录完回来发现数字没变」（真机问过两次）。
+    "data/manual.json",
 )
+
+
+_SEEN = {"day": ""}
+
+
+def _mark_seen() -> None:
+    """记一笔「今天打开过首页」。
+
+    进程内缓存一天只写一次：首页是最高频的请求，每次都开一次 sqlite
+    连接去写同一个值不值得。跨进程（网页版另起进程）会各写一次，但写的
+    是同一个值，无害。
+    """
+    import datetime as _dt
+
+    day = _dt.date.today().isoformat()
+    if _SEEN["day"] == day:
+        return
+    try:
+        from . import appapi as A
+        from .store import Store
+
+        st = Store(A.DB)
+        try:
+            st.set_meta("app_seen_day", day)
+        finally:
+            st.conn.close()
+        _SEEN["day"] = day
+    except Exception:      # noqa: BLE001 - 记账失败绝不该影响首页
+        pass
 
 
 def _home_stamp(home: Path) -> tuple:

@@ -15,6 +15,9 @@ import tempfile
 from pathlib import Path
 
 from . import brand as BR
+from . import exercise as EX
+from .artbg import body_svg as _body_svg_impl
+from .artbg import track_svg as _track_svg_impl
 from .coach import brief
 from .exportspec import probe as _export_probe
 from .metrics import num
@@ -22,6 +25,10 @@ from .plan import item_line
 
 W = 1080
 H = 1920          # 图区压缩后总高跟着收，避免两列对齐后底部空出一大块
+# 今日训练最多摆几个方块。与 todayapi「最近活动」的 8 条同口径：
+# 一天里热身/正课/放松/通勤分开记录是常态，5 条不够用（2026-12-02 反馈）。
+# 再多的不占方块，只在标题里写「另有 N 条」——合计本来就按整天算。
+MAX_TODAY_ACTS = 8
 _EXPORT_PROBE = _export_probe()   # 手机端导出探针，桌面无头截图不调用
 CHROME_CANDIDATES = [
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -45,6 +52,17 @@ def _f(v, unit="", d=0):
     if v is None:
         return "—"
     return f"{v:.{d}f}{unit}" if d else f"{v:.0f}{unit}"
+
+
+# 底纹渲染（轨迹剪影 / 肌肉分布）统一在 `artbg`：今日页「最近活动」和历史页
+# 的活动列表也要同一套效果，三处各写一份迟早分叉（颜色、比例、抽稀点数）。
+# 这里只固定一图流那格用的尺寸与 class。
+def _track_svg(track, fam, *, keep: int = 90) -> str:
+    return _track_svg_impl(track, fam, keep=keep, cls="aact-tr")
+
+
+def _body_svg(active) -> str:
+    return _body_svg_impl(active, cls="aact-mu")
 
 
 def _find_browser() -> str | None:
@@ -498,51 +516,96 @@ def build_html(res: dict, sync_at: str | None = None,
             last = (f'{esc((a.get("date") or "")[5:])} · {dist:.2f}km · {pace_s}'
                     f' · HR{_f(a.get("avg_hr"))}')
 
-    # 今日训练：每条活动一个摘要块，块数和内容都会变，所以不做固定格数，
-    # 每天的活动上限按 4–5 条设计：方块网格 2 列，行高 1fr，
-    # 块数变多时自动往上长（1 条横跨两列、奇数条最后一块横跨），
-    # 全部撑满今日训练卡，不再有「文字挤在一行、底下留白」的问题。
+    # 今日训练：每条活动一个摘要块，块数和内容都会变，所以不做固定格数。
+    # 上限 8 条（MAX_TODAY_ACTS）：一天里热身/正课/放松/通勤分开记是常态，
+    # 5 条会静默丢掉后面的（2026-12-02 用户反馈「第 6 个以后不显示」）。
+    # 超过 8 条的部分不占方块，只在标题写「另有 N 条」——合计按整天算，
+    # 里程不会少，只是不给它一格。
     today_rows = []
     # 按时间正序排：一天里先跑后骑，读起来是时间线，不是倒序堆叠。
     t_acts = sorted([x for x in acts if (x.get("date") or "")[:10] == res["date"]],
-                    key=lambda x: x.get("start_ts") or "")[:5]
+                    key=lambda x: x.get("start_ts") or "")[:MAX_TODAY_ACTS]
     n_act = len(t_acts)
     for idx, a in enumerate(t_acts):
         atype = (a.get("type") or "").lower()
         dist = (num(a.get("distance_m"), 0) or 0) / 1000
         dur_s = num(a.get("duration_s")) or 0
         pace = num(a.get("pace_s_km"))
-        # 骑行/游泳这类用配速没意义：5′06″/km 得自己换算才知道是 11.8 km/h，
-        # 直接给均速。跑步仍然给配速，那是跑者真正在意的数字。
+        _min = int(round(dur_s / 60))
+        _dur = f"{_min // 60}:{_min % 60:02d}" if _min >= 60 else f"{_min}′"
+        # 这一格说什么，先看有没有距离。
+        # 力量 / 瑜伽 / 室内操这类「动作型」活动 distance 恒为 0：摆一个
+        # 「0.00 km」既没有信息，又像数据缺了一块（2026-12-02 用户反馈）。
+        # 它们真正的主指标是**时长**，副行给训练负荷与心率；有距离的项目
+        # 照旧说 km + 配速/均速，跑者要的是那个数。
+        _far = dist >= 0.05
         from .sports import family
-        if family(atype) == "bike" and dist > 0 and dur_s > 0:
-            from .sports import metric_text
-            metric = metric_text(a)
-        elif family(atype) == "swim" and pace:
-            from .sports import metric_text
-            metric = metric_text(a)
+        if _far:
+            # 骑行/游泳这类用配速没意义：5′06″/km 得自己换算才知道是 11.8 km/h，
+            # 直接给均速。跑步仍然给配速，那是跑者真正在意的数字。
+            if family(atype) == "bike" and dur_s > 0:
+                from .sports import metric_text
+                metric = metric_text(a)
+            elif family(atype) == "swim" and pace:
+                from .sports import metric_text
+                metric = metric_text(a)
+            else:
+                metric = f"{int(pace)//60}′{int(pace)%60:02d}″" if pace else ""
+            big = f"{dist:.2f}<small> km</small>"
         else:
-            metric = f"{int(pace)//60}′{int(pace)%60:02d}″" if pace else ""
+            # 时长写成「37 分钟」而不是「37′」：光一个数字加撇号，和隔壁
+            # 「8.02 km」放在一起视觉重量差太多，看着像没填完。
+            metric = ""
+            big = f'{_min}<small> 分钟</small>'
+            # 有动作组就说「32 组」——力量课最有信息量的数字是练了多少组，
+            # 时长只是它的退路（动作组要登录态才拿得到，见 exercise.py）。
+            _ex = a.get("exercise") or {}
+            _sets = int(_ex.get("sets") or 0) if isinstance(_ex, dict) else 0
+            if _sets > 0:
+                big = f'{_sets}<small> 组</small>'
         head = (a.get("start_ts") or "")[11:16] or "今天"
         name = (a.get("name") or "训练")
         if len(name) > 14:
             name = name[:13] + "…"
-        _min = int(round(dur_s / 60))
-        _dur = f"{_min // 60}:{_min % 60:02d}" if _min >= 60 else f"{_min}′"
-        # 单个方块：名称一行、距离一行、指标一行。
+        # 单个方块：名称一行、主数字一行、指标一行。
         # 1 条时空间富余，指标行再加时长与卡路里；2 条以上只留指标和心率，
         # 否则半栏宽度会被 「5′06″ · HR87 · 13′ · 133 kcal」 挤成省略号。
+        # 无距离时主数字本身就是时长，时长不再进副行（同一个数写两遍）。
         cls = "aact" + (" span2" if (n_act == 1 or (n_act % 2 == 1 and idx == n_act - 1)) else "")
         vcls = "aact-v" if n_act <= 2 else "aact-v sm"
+        # 爬升：跑步的人看它比看卡路里多。平地日常跑常是 0~10 m，
+        # 那就干脆不写——「↑0 m」只是噪声。
+        _asc = num(a.get("ascent")) or 0
+        _load = num(a.get("load") or a.get("training_load")) or 0
+        # 副行第一项：有距离说配速/均速，动作型活动说训练负荷（76 比
+        # 「0.00 km」有用得多）；两个都没有就留空，让心率顶上第一位。
+        _first = metric if _far else (f"负荷 {_load:.0f}" if _load else "")
+        # 有动作名就用动作名顶掉负荷——「弓步 · 深蹲 · 硬拉」比「负荷 76」
+        # 更能说明这节课练了什么（2026-12-02 反馈）。动作名一排就占满半栏，
+        # 这时心率挤进去只会变成省略号，索性让位。
+        _exline = "" if _far else EX.text(a.get("exercise"))
+        if _exline:
+            _first = _exline
         sub = " · ".join(x for x in (
-            metric,
-            f"HR{_f(a.get('avg_hr'))}",
-            _dur if n_act == 1 else "",
+            _first,
+            "" if _exline else f"HR{_f(a.get('avg_hr'))}",
+            f"↑{_asc:.0f} m" if _asc >= 5 else "",
+            _dur if (_far and n_act == 1) else "",
             f"{num(a.get('calories')) or 0:.0f} kcal" if n_act == 1 else "",
         ) if x)
+        # 底纹：有轨迹的贴路线剪影（跑/骑/走），力量课贴肌肉分布图。
+        # 都只做背景、不占布局——半栏方块本来只有 170 px 宽，切一块给图，
+        # 配速那行就会被挤成省略号。
+        if _far:
+            _bg = _track_svg(a.get("track"), family(atype))
+            _bgc = "has-tr" if _bg else ""
+        else:
+            _bg = _body_svg(EX.muscles((a.get("exercise") or {}).get("cats")))
+            _bgc = "has-mu" if _bg else ""
         today_rows.append(
-            f'<div class="{cls}"><div class="aact-h">{esc(head)} · {esc(name)}</div>'
-            f'<div class="{vcls}">{dist:.2f}<small> km</small></div>'
+            f'<div class="{(cls + " " + _bgc).strip()}">{_bg}'
+            f'<div class="aact-h">{esc(head)} · {esc(name)}</div>'
+            f'<div class="{vcls}">{big}</div>'
             f'<div class="aact-m">{esc(sub)}</div></div>'
         )
 
@@ -656,17 +719,47 @@ def build_html(res: dict, sync_at: str | None = None,
     if t_acts:
         # 方块只占「够用」的高度：行高按条数定，剩余高度留给需要提醒的卡。
         # 以前今日训练吃满 1fr，把提醒挤成两行省略号——提醒折叠了就没意义。
+        # 行高随行数递减：一行给足 128，两行 100，三行 76，四行 66。
+        # 一行三行文字（19 + 26 + 20）约 65 px，66 是还能读的下限；
+        # 四行时再高就把「需要注意」顶出页脚（1080×1920 是死画幅）。
         _rows = 1 if n_act <= 1 else (n_act + 1) // 2
-        _hh = 128 if _rows == 1 else 90
+        _hh = 128 if _rows == 1 else (100 if _rows == 2 else (76 if _rows == 3 else 66))
         _minh = _rows * _hh + (_rows - 1) * 9
         body_rows = (f'<div class="today-body" style="min-height:{_minh}px">'
                      f'{"".join(today_rows)}</div>')
     else:
         body_rows = ('<div class="empty today-empty">今天还没有训练记录。'
                      '练完同步后显示在这里。</div>')
+    # 今日合计：里程 + 爬升。标题右侧留给本周跑量，这两个数贴着标题走，
+    # 一眼就能回答「今天一共跑了多少、爬了多少」。
+    # 合计按**今天全部活动**算，不是按下面显示的方块：方块最多 8 个，
+    # 超过的部分不摆格子，但「今日训练」这个标题说的是整天——里程与爬升
+    # 必须和真实的一天对得上，不能跟着方块数缩水。
+    _day_acts = [x for x in acts if (x.get("date") or "")[:10] == res["date"]]
+    _t_km = sum((num(x.get("distance_m"), 0) or 0) for x in _day_acts) / 1000
+    _t_asc = sum((num(x.get("ascent"), 0) or 0) for x in _day_acts)
+    t_head = ""
+    if t_acts:
+        _bits = [f"{_t_km:.2f} km"]
+        if _t_asc >= 5:
+            _bits.append(f"爬升 {_t_asc:.0f} m")
+        # 超出方块的条数写在标题里：8 条以后的部分不再占格子，但要让人知道
+        # 「今天不止这些」，否则看着像数据丢了。
+        _more = len(_day_acts) - n_act
+        if _more > 0:
+            _bits.append(f"另有 {_more} 条")
+        t_head = f'<span class="cht">{" · ".join(_bits)}</span>'
     today_card = (f'<div class="card today-card">'
-                  f'<div class="chd"><h3>今日训练</h3>{wk_head}</div>'
+                  f'<div class="chd"><div class="chl"><h3>今日训练</h3>{t_head}</div>'
+                  f'{wk_head}</div>'
                   f'{body_rows}</div>')
+    # 活动多时（≥5）把「本周与上周对比」让位给今日训练。
+    # 右列总高是固定的：今日训练长高一行约 +99 px，而提醒卡不能被压
+    # （压成两行省略号就等于没提醒）。两害相权，先撤对比——
+    # 它在每天 3 条的日子照样回来，而「今天练了什么」是这一屏的主题。
+    tc_html = ('' if n_act >= 5 else
+               '<div class="card tcard"><h3>本周与上周对比</h3>'
+               + _trend_rows(res.get("history") or []) + '</div>')
 
     # 身体电量：当前值 / 曲线来自 live.py 在出图前的实时拉取（bb_now / bb_series）
     # 夜间手表掉落时这些读数是缺测残渣，manual.apply_sleep_fix 已作废——
@@ -847,10 +940,12 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
 /* 双列用 grid 而不是两个 flex 列：行轨道由两列共享，右列三卡的总高
    与左卡严格相等，底部永远齐平——flex 各自撑高做不到这一点。
    1fr 那行（今日训练）吃掉剩余高度，活动方块随之撑开。 */
-/* 行权重：今日训练按内容定高（auto），多出来的高度给「需要注意」（1fr）。
-   以前 1fr 给的是今日训练，卡片一撑高就把提醒挤到只剩两行折叠——提醒被
-   折叠等于没有提醒。 */
-.dual{{display:grid;grid-template-columns:1.15fr 1fr;grid-template-rows:auto 1fr auto;
+/* 行权重：今日训练必须按内容定高（max-content），否则会被 1fr 的提醒行
+   抢走高度——卡片内容一超过轨道高度就**盖住**下面那张卡（5 条起重叠
+   71 px，8 条 174 px，实测 2026-12-02）。auto 在这种「内容可压缩
+   （.aact min-height:0）+ 兄弟行 1fr」的组合下会算成 0 起点，别用。
+   多出来的高度给「需要注意」（1fr）——提醒被折叠等于没有提醒。 */
+.dual{{display:grid;grid-template-columns:1.15fr 1fr;grid-template-rows:max-content 1fr auto;
   gap:10px 18px;margin-top:14px;align-items:stretch}}
 .lcol{{grid-column:1;grid-row:1 / span 3;display:flex;flex-direction:column;min-height:0}}
 .today-card{{grid-column:2;grid-row:1}}
@@ -954,6 +1049,9 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
 .aline b{{font-size:19px;font-weight:600;color:#9AA5B1;white-space:nowrap;flex:none}}
 .chd{{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}}
 .chd h3{{margin-bottom:0}}
+.chl{{display:flex;align-items:baseline;gap:10px;min-width:0}}
+.cht{{font-size:21px;color:#9FB0C4;white-space:nowrap}}
+.cht b{{color:#E8EEF6;font-weight:600}}
 .chw{{font-size:20px;color:#7F8A97;flex:none}}
 .chw b{{font-size:26px;color:#4FD6A6;font-weight:700;margin:0 2px}}
 .nutri{{display:flex;flex-direction:column;gap:6px;margin-top:9px}}
@@ -969,8 +1067,32 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
 .today-empty{{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 12px}}
 .aact{{min-height:0;display:flex;flex-direction:column;justify-content:center;gap:2px;
   background:#20272F;border:1px solid #24344A;border-radius:12px;padding:10px 14px;
-  overflow:hidden}}
+  overflow:hidden;position:relative}}
 .aact.span2{{grid-column:span 2}}
+/* 轨迹剪影：**整格背景水印**，不占位也不让文字让路。
+   一开始贴在右侧留 56 px 给图，半栏方块的标题立刻被截成「17:13 · 西安…」
+   —— 那点装饰远不值得吃掉两三个字。铺满整格、压到 .14 的透明度，读起来
+   是「底纹」，而不是「一张小地图」。 */
+/* 两种底纹（轨迹 / 肌肉图）都靠右：文字左对齐，靠右侧三成就不会互相压。
+   早先试过整格铺满，字压在线上读着发花（2026-12-03 反馈「都被字遮挡了」）。 */
+.aact-tr{{position:absolute;top:0;right:0;bottom:0;width:100%;
+  pointer-events:none;opacity:.26}}
+/* 底纹占了右侧，文字让一点路。给 34 而不是整整一个轨迹宽：让满的话
+   标题会被截成「17:30 · 西…」，副行只剩「5′21″ · HR…」，信息损失太大。
+   34 刚好让最后几个字不压在线上，其余靠 opacity 分区（底纹 .26）。 */
+.aact.has-tr .aact-h,.aact.has-tr .aact-v,.aact.has-tr .aact-m{{padding-right:34px}}
+.aact.has-mu .aact-h,.aact.has-mu .aact-v,.aact.has-mu .aact-m{{padding-right:30px}}
+.aact-mu{{position:absolute;top:7px;right:5px;bottom:7px;width:46%;
+  pointer-events:none}}
+.aact-tr path{{fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}}
+.aact-mu{{opacity:.8}}
+/* 三层明度：剪影底 < 没练到的肌肉 < 次练 < 主练。第一版剪影用了 #232E3E，
+   跟方块底 #20272F 几乎同色，人形根本看不见，只剩几团紫色浮着——看着更怪。
+   现在剪影比底色明确亮一档，「人还是那个人，只是这几块被点亮」。 */
+.aact-mu .sil{{fill:#33425A}}
+.aact-mu .ms{{fill:#4A5F7E}}
+.aact-mu .m2{{fill:#8B6FD8;opacity:.65}}
+.aact-mu .m1{{fill:#C2A8FF;opacity:.95}}
 .aact-h{{font-size:16px;color:#8C97A4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 .aact-v{{font-size:30px;font-weight:700;letter-spacing:-.8px;line-height:1.1}}
 .aact-v.sm{{font-size:24px}}
@@ -1065,10 +1187,7 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
     <h3>需要注意</h3>
     <ul>{flags}</ul>
   </div>
-  <div class="card tcard">
-    <h3>本周与上周对比</h3>
-    {_trend_rows(res.get("history") or [])}
-  </div>
+  {tc_html}
 </div>
 
 <div class="foot"><span class="rc-foot">{BR.badge_html(18)}RunnerCoach</span><span>数据来源：{esc(src)}</span><span>生成于 {dt.datetime.now().strftime("%m-%d %H:%M")}</span></div>

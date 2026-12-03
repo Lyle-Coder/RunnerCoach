@@ -66,6 +66,75 @@ def status(store) -> dict:
             "due": _due(at)}
 
 
+# 「今早该提醒一句」的记账键。两个都要：
+#   NOTICE_DAY —— 今天发过就不要再发（一天一条封顶）
+#   SEEN_DAY   —— 用户今天已经打开过页面，那就不用再叫他（发了是噪音）
+NOTICE_DAY = "bg_notice_day"
+SEEN_DAY = "app_seen_day"
+# 只在早上这个窗口发。「该跑步了」在下午三点弹出来，对已经跑过或已经放弃
+# 今天的人来说都是笑话；夜里弹更是纯粹的骚扰。
+NOTICE_FROM, NOTICE_TO = 6, 10
+
+
+def _coach_notice(store, day: str) -> dict | None:
+    """今天早上要提醒的那一句，没有就返回 None。
+
+    只回答一个问题：**今天该练什么**。休息日、已经练完、数据不足这三种都
+    不发——那不是提醒，是打扰。真正的重活（算恢复度、排课表）都在
+    `coach.brief` 里，这里只裁一句话出来。
+    """
+    now = dt.datetime.now()
+    if not (NOTICE_FROM <= now.hour < NOTICE_TO):
+        return None
+    try:
+        if str(store.get_meta(NOTICE_DAY) or "") == day:
+            return None
+        if str(store.get_meta(SEEN_DAY) or "") == day:
+            return None
+    except Exception:      # noqa: BLE001 - 记账读不到就照发，别漏提醒
+        pass
+
+    try:
+        from . import coach, metrics
+
+        out = _notice_of(coach.brief(metrics.derive(store, day)))
+    except Exception:      # noqa: BLE001 - 算不出来就不发，不能因为通知拖垮补传
+        return None
+    if out is None:
+        return None
+    try:
+        store.set_meta(NOTICE_DAY, day)
+    except Exception:      # noqa: BLE001
+        pass
+    return out
+
+
+def _notice_of(brief: dict) -> dict | None:
+    """从今日简报里裁出通知该说的那一句；说明白点：哪些情况**不该**发。
+
+    抽成纯函数是为了能直接测：`_coach_notice` 要现算恢复度，测试没法注入
+    一个「今天是休息日」的场景。
+    """
+    s = brief.get("session") or {}
+    kind = str(s.get("type") or "").strip()
+    # 这几种都不该弹：「休息」是让人别练，弹出来只会让人以为有安排；
+    # 「已完成 / 已训练」是今天已经练过了；「数据不足」是没同步上，弹了也没内容。
+    # 注意 coach 这两类措辞并不统一（"课表已完成" / "今日已训练"），
+    # 只判「已完成」会漏掉后者。
+    if (not kind) or any(k in kind for k in ("休息", "已完成", "已训练", "数据不足")):
+        return None
+
+    bits = [x for x in (str(s.get("duration") or "").strip(),
+                        str(s.get("intensity") or "").strip())
+            if x and x != "—"]
+    why = str(s.get("why") or "").split("。")[0].strip()
+    body = " · ".join(bits)
+    if why:
+        body = (body + "。" if body else "") + why + "。"
+
+    return {"title": kind[:40], "body": body[:140], "kind": "coach"}
+
+
 def catch_up(store=None, today: str | None = None, force: bool = False) -> dict:
     """补传一轮。失败不抛，异常一律落 diag 并返回 ok=false。
 
@@ -143,6 +212,21 @@ def _run(store, today: str | None, force: bool) -> dict:
                                      "relay": relay_info}, run_new, force)
 
         day = today or dt.date.today().isoformat()
+
+        # 小米体重：趁这一轮顺手把会话续一下。App 不是每天开，`passToken`
+        # 靠「隔段时间回 serviceLogin 换一次票」活着；这里 12 小时最多一次，
+        # 失败只记账不打扰（有退避，见 mi.keepalive）。
+        # **必须放在拉小组之前**：原先排在 `G.groups()` 的 ok 检查之后，组的
+        # token 一过期就直接 return，小米票据也跟着没人续——两条完全不相关的
+        # 凭据被绑在了一起，用户看到的是「隔一阵体重就要重新授权」。
+        try:
+            from . import appapi as A
+            from . import mi as MI
+
+            MI.keepalive(A.HOME, store=store)
+        except Exception as e:      # noqa: BLE001 - 续期失败不能挡住补传
+            diag.log_exc("bg.mi_keepalive", e)
+
         lst = G.groups()
         if not lst.get("ok"):
             # token 过期也会走到这里。不写 KEY_AT：失败不该把节流推后，
@@ -152,9 +236,6 @@ def _run(store, today: str | None, force: bool) -> dict:
                                      "error": lst.get("error") or "拉不到小组列表"},
                              run_new, force)
 
-        # 小米体重：趁这一轮顺手把会话续一下。App 不是每天开，`passToken`
-        # 靠「隔段时间回 serviceLogin 换一次票」活着；这里 12 小时最多一次，
-        # 失败只记账不打扰（有退避，见 mi.keepalive）。
         # 界面覆盖包：和代码包同一个地址、同一个「下次生效」语义，但它只有
         # CSS，所以可以放心在有网的时候悄悄取（改动下一次加载页面就生效）。
         try:
@@ -163,14 +244,6 @@ def _run(store, today: str | None, force: bool) -> dict:
             UI.refresh_async()
         except Exception as e:      # noqa: BLE001 - 拿不到就继续用包里那份
             diag.log_exc("bg.uipack", e)
-
-        try:
-            from . import appapi as A
-            from . import mi as MI
-
-            MI.keepalive(A.HOME, store=store)
-        except Exception as e:      # noqa: BLE001 - 续期失败不能挡住补传
-            diag.log_exc("bg.mi_keepalive", e)
 
         gids = [int(x["id"]) for x in (lst.get("groups") or []) if x.get("id")]
         names = {int(x["id"]): str(x.get("name") or "小组")
@@ -230,8 +303,16 @@ def _run(store, today: str | None, force: bool) -> dict:
             pass
         # 原生拿 run_new 发「刚跑完」通知。放在 news 之外单列：一个是组里的
         # 社交消息，一个是自己的运动记录，两者不该混在同一个数组里。
+        # 今早该练什么。和 news 分开一个字段：一个是"别人干了什么"，
+        # 一个是"我该干什么"，客户端要分渠道、分优先级处理。
+        notice = None
+        try:
+            notice = _coach_notice(store, day)
+        except Exception as e:      # noqa: BLE001
+            diag.log_exc("bg.notice", e)
         return _with_run(store, {"ok": True, "groups": len(gids), "sent": sent,
-                                 "failed": failed, "at": stamp, "news": news},
+                                 "failed": failed, "at": stamp, "news": news,
+                                 "notice": notice},
                          run_new, force)
     finally:
         if own:

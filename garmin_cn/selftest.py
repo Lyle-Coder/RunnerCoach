@@ -211,6 +211,22 @@ def run() -> int:
         assert (sp["export_width"], sp["export_height"]) == (1080, 1920), sp
         assert sp["export_width"] * 16 == sp["export_height"] * 9, sp
         assert sp["export_mode"] == "contain", sp
+    # 长图模式：分圈超过 10 张就按「宽度铺满 + 高度随内容」出图（1080×N 可超出屏幕）。
+    # 旧 APK 只读 export_height，所以它必须仍是 1920；宽高不能给 0，否则旧版
+    # fitToFrame 会拿 0 去除、直接崩。
+    _tall = EX.spec(EX.BG_ACT, tall=True)
+    assert (_tall["export_width"], _tall["export_height"]) == (1080, 1920), _tall
+    assert _tall.get("export_tall") is True, _tall
+    assert _tall["export_mode"] == "width", _tall
+    assert "export_tall" not in EX.spec(EX.BG_ACT), "9:16 那条不该带长图标记"
+    _kt_main = (KT / "MainActivity.kt").read_text(encoding="utf-8")
+    assert '"export_tall"' in _kt_main, "App 没读长图标记，>10 圈还是被缩进 9:16"
+    assert "private val TALL_MAX_H" in _kt_main, "长图没有高度上限，四十圈会 OOM"
+    assert "fitToFrame(cropped, exportW, exportH, bg, tall)" in _kt_main, \
+        "出图收框没把长图模式传下去"
+    _api_src = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "tall=n_laps > TALL_MIN_LAPS" in _api_src, \
+        "活动图没按分圈数判长图"
     for mod in (CARD, ACTCARD):
         assert mod._EXPORT_PROBE == EX.probe()
         assert EX.CANVAS_ATTR in mod._EXPORT_PROBE
@@ -219,6 +235,173 @@ def run() -> int:
         assert EX.CANVAS_ATTR in h and "__gcExportInfo" in h, "HTML 缺导出探针"
         assert h.count("__gcExportInfo") == 1, "探针重复注入"
         assert "__gcFit" in h and "visualViewport" in h, "HTML 缺缩放校正探针"
+
+    # ---- 今日训练：方块最多摆 8 个 ---------------------------------------
+    # 2026-12-02 反馈「第 6 个活动以后不显示」。原因是两处叠加：
+    #   ① 取分圈用的是 [:5]，第 6 条起在数据层就被丢掉；
+    #   ② 行轨道写成 `auto`，被 1fr 的提醒行抢高度，今日训练卡一长高就
+    #      **盖住**下面的「需要注意」（实测 5 条重叠 71 px、8 条 174 px）。
+    # 两边一起改：上限对齐 todayapi 的 8 条，轨道改 max-content。
+    assert CARD.MAX_TODAY_ACTS >= 8, "方块上限被改小，一天分段记录又会丢"
+    _d = str(res["date"])[:10]
+    _seg = [{"activity_id": f"sel{i}", "date": _d,
+             "start_ts": f"{_d} {6 + i:02d}:00", "type": "running",
+             "name": f"分段 {i + 1}", "distance_m": 1000.0,
+             "duration_s": 322.0, "pace_s_km": 322, "avg_hr": 140,
+             "calories": 200, "ascent": 3, "load": 30} for i in range(6)]
+    _h6 = CARD.build_html(dict(res, activities=_seg))
+    _n6 = _h6.count('<div class="aact"') + _h6.count('<div class="aact span2"')
+    assert _n6 == 6, f"6 条活动画出了 {_n6} 个方块"
+    # 活动多时「本周与上周对比」让位：右列高度固定，不撤它就会挤掉提醒
+    assert 'class="card tcard"' not in _h6, "活动多时对比卡没让位"
+    _h10 = CARD.build_html(dict(res, activities=_seg * 2))
+    _n10 = _h10.count('<div class="aact"') + _h10.count('<div class="aact span2"')
+    assert _n10 == 8, f"超过上限画出了 {_n10} 个方块"
+    # 12 条活动只摆 8 格，剩下 4 条要在标题里说出来
+    assert "另有 4 条" in _h10, "超过上限时没写「另有 N 条」，看着像数据丢了"
+    _card_src = (ROOT / "garmin_cn/card.py").read_text(encoding="utf-8")
+    assert "grid-template-rows:max-content 1fr auto" in _card_src, \
+        "行轨道改回 auto 会让今日训练卡盖住下面的「需要注意」"
+
+    # ---- 动作型活动（力量 / 瑜伽）不该说「0.00 km」-----------------------
+    # 它们本来就没有距离，摆一个 0 既没信息又像数据缺了；主数字换成时长，
+    # 副行给训练负荷（2026-12-02 反馈「力量卡片展示距离太怪」）。
+    _nofar = [{"activity_id": "s1", "date": _d, "start_ts": f"{_d} 20:35",
+               "type": "strength_training", "name": "力量A 臀腿",
+               "distance_m": 0, "duration_s": 2200, "pace_s_km": 0,
+               "avg_hr": 105, "calories": 210, "ascent": 0, "load": 76}]
+    _hstr = CARD.build_html(dict(res, activities=_nofar))
+    assert "0.00<small> km</small>" not in _hstr, "力量课还在说「0.00 km」"
+    assert "<small> 分钟</small>" in _hstr, "动作型活动该拿时长当主数字"
+    assert "负荷 76" in _hstr, "动作型活动没把训练负荷放进副行"
+    # 有距离的照旧说 km，别被一起改掉
+    _hfar = CARD.build_html(dict(res, activities=[dict(_nofar[0], distance_m=8020,
+                                                       pace_s_km=322, load=132)]))
+    assert "8.02<small> km</small>" in _hfar, "有距离的活动仍然要说 km"
+
+    # ---- 力量课的动作组 ---------------------------------------------------
+    # 动作组来自登录态端点（官方 API key 档位 404），拿到就比时长有信息量：
+    # 主数字说「32 组」，副行说「弓步 · 深蹲 · 硬拉」。
+    from garmin_cn import exercise as _EX
+
+    _EX.check()
+    _hexer = CARD.build_html(dict(res, activities=[
+        dict(_nofar[0], exercise={"sets": 32, "reps": 255,
+                                  "cats": [["LUNGE", 6], ["SQUAT", 4],
+                                           ["DEADLIFT", 3]]})]))
+    assert "32<small> 组</small>" in _hexer, "有动作组时主数字该说组数"
+    assert "弓步 · 深蹲 · 硬拉" in _hexer, "动作名没写进副行"
+    assert "37<small> 分钟</small>" not in _hexer, "有组数了就别再写时长"
+    assert "负荷 76" not in _hexer, "动作名已经占了副行，不该再挤负荷"
+    # 没拿到动作（没登录/瑜伽这类没记组）就退回时长，不能让方块空着
+    assert "37<small> 分钟</small>" in _hstr
+    _asrc2 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "_fill_activity_extra(store, res, d)" in _asrc2, "一图流出图前没补动作组/轨迹"
+    assert "def _fill_activity_extra(" in _asrc2
+
+    # ---- 轨迹剪影 ---------------------------------------------------------
+    # 有轨迹的方块贴一枚背景路线（整格铺满、低透明度），没有的保持纯文字。
+    _trk = [[34.20 + i * 0.0002, 108.90 + (i % 7) * 0.0003] for i in range(24)]
+    _htrk = CARD.build_html(dict(res, activities=[
+        dict(_nofar[0], distance_m=3600, track=_trk)]))
+    assert 'class="aact-tr"' in _htrk, "有轨迹的活动没画剪影"
+    # 画布按整格给（200×90）：缩到 54% 那版轨迹只剩几十像素宽，看着太小
+    assert 'viewBox="0 0 200 90"' in _htrk, "轨迹画布不是整格尺度，会显示得很小"
+    assert "has-tr" in _htrk, "有轨迹的方块该带 has-tr（文字让位靠它）"
+    # 点太少（只有起终点）不值得画：两条线看不出形状，只是脏
+    _hshort = CARD.build_html(dict(res, activities=[
+        dict(_nofar[0], distance_m=3600, track=_trk[:4])]))
+    assert 'class="aact-tr"' not in _hshort, "轨迹点太少还在画"
+    # 没轨迹的活动不能凭空多一个空 svg
+    assert 'class="aact-tr"' not in _hstr
+
+    # ---- 力量课：肌肉分布底纹 --------------------------------------------
+    # 参照佳明的人体图：练到的分区点亮，其余暗着；只标主练会让「深蹲+提踵」
+    # 看起来像只练了腿前侧，全标一样亮又等于没标，所以按组数分两档。
+    _MUS = _EX.muscles([["LUNGE", 6], ["SQUAT", 4], ["DEADLIFT", 3]])
+    assert _MUS["glutes"] == 13 and _MUS["quads"] == 10, _MUS
+    assert _MUS["hams"] == 3 and _MUS["lower_back"] == 3, _MUS
+    assert "chest" not in _MUS, "臀腿课不该点亮胸"
+    assert _EX.muscles([["UNKNOWN", 9]]) == {}
+    _hbody = CARD.build_html(dict(res, activities=[
+        dict(_nofar[0], exercise={"sets": 32, "reps": 255,
+                                  "cats": [["LUNGE", 6], ["SQUAT", 4],
+                                           ["DEADLIFT", 3]]})]))
+    assert 'class="aact-mu"' in _hbody, "力量课没画肌肉分布图"
+    assert 'class="m1"' in _hbody and 'class="ms"' in _hbody, \
+        "肌肉图要分主练/次要/未练三档，才能看出重心"
+    # 没有动作组（瑜伽、或没登录）就不画人体，别凭空多一张图
+    _hnobody = CARD.build_html(dict(res, activities=[dict(_nofar[0])]))
+    assert 'class="aact-mu"' not in _hnobody
+
+    # ---- 底纹三处共用一份渲染 -------------------------------------------
+    # 今日页最近活动、历史页活动列表要跟一图流同款，但三处各写一份的话
+    # 颜色/比例/抽稀点数迟早分叉。渲染统一在 artbg，页面只给尺寸。
+    from . import artbg as _AB
+
+    _AB.check()
+    _cardsrc = (ROOT / "garmin_cn/card.py").read_text(encoding="utf-8")
+    assert "from .artbg import track_svg" in _cardsrc and \
+        "from .artbg import body_svg" in _cardsrc, "一图流没走共享底纹渲染"
+    _uisrc2 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert 'tr_cls="rb-tr"' in _uisrc2, "今日页最近活动没接底纹"
+    _hsrc2 = (ROOT / "garmin_cn/history.py").read_text(encoding="utf-8")
+    assert "A.decorate_art(items)" in _hsrc2 and "bg=_art(i)" in _hsrc2, \
+        "历史页没接底纹"
+
+    # ---- 月度回顾 -------------------------------------------------------
+    # 画报 1080×1350，不跟一图流的 9:16 走：月历 + 三块数据在 9:16 里塞不下。
+    from . import monthly as _MO
+
+    _MO.check()
+    _md = _API.monthly_data()
+    assert _md.get("ok"), "月度回顾取不到数据"
+    assert _md.get("prev", {}).get("label"), "环比要说清是跟上个月比"
+    assert _md.get("days_total"), "出勤率要分母"
+    _mh = _MO.build_html(_md)
+    # 评审结论：全图只允许一处环比箭头，否则主结论会被次级指标冲淡
+    assert _mh.count('class="pct"') == 1, "环比箭头只能有一处"
+    assert 'class="band' not in _mh, "足迹带默认应该关掉（月历已经说过在哪儿跑）"
+    assert " p-long" in _mh and " p-climb" in _mh, \
+        "单次最长 / 单次爬升最多的日子要在月历上标框"
+
+    # 距离段最快必须是「截出来的一程」，不是整次时长：
+    # 45.6 km 那趟带着前后热身和收操，直接用总时长会慢出四十多分钟。
+    _uniform = [(float(i * 100), 1000.0 + i * 30.0) for i in range(101)]
+    _seg = _API._best_seg(_uniform, 5000)
+    assert _seg and abs(_seg[0] - 1500.0) < 1e-6, "匀速 10 km 里切 5 km 应是半程时间"
+    assert _API._best_seg(_uniform, 20000) is None, "序列不够长时不该硬凑"
+    for _p in _md.get("prs") or []:
+        assert "v" in _p and "txt" in _p
+
+    # 月报入口：历史页月视图的行上要有按钮，网页版要有落地页——
+    # 否则 App 里点了出图、浏览器里点了没反应（死按钮）。
+    _hsrc3 = (ROOT / "garmin_cn/history.py").read_text(encoding="utf-8")
+    assert 'data-act="monthly:' in _hsrc3 and 'class="pmwrap"' in _hsrc3, \
+        "历史页月视图缺「月报」按钮"
+    _wsrc = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert '"/app/monthly"' in _wsrc and "def _monthly_page(" in _wsrc, \
+        "网页版缺 /app/monthly 落地页（没桥时按钮会变死键）"
+    assert 'kind == "monthly"' in (ROOT / "server/web_render.py").read_text(
+        encoding="utf-8"), "渲染子进程缺 monthly 分支"
+    _ksrc = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt"
+             ).read_text(encoding="utf-8")
+    assert "fun exportMonthly(" in _ksrc and 'startsWith("monthly:")' in _ksrc, \
+        "App 侧没接 monthly: 动作"
+    assert ".rb-tr{opacity" in _uisrc2, "底纹样式不在 ui.CSS：两页各写一份会分叉"
+    # 列表一页 60 条，底纹只能读本地明细，绝不为装饰联网
+    _apisrc3 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def decorate_art(" in _apisrc3 and "online: bool = False" in _apisrc3, \
+        "decorate_art 默认必须只读本地"
+    assert "elif online and family" in _apisrc3, \
+        "动作组补抓没受 online 开关约束，历史页会逐条打网络"
+    # 行布局：底纹单独一层 span，不直接塞进 flex 流（那样会挤窄标题）
+    from . import ui as _UIR
+
+    _row_html = _UIR.row("▶", "标题", "副行", bg='<svg class="rb-tr"></svg>')
+    assert '<span class="rb"' in _row_html and "has-art" in _row_html, _row_html
+    assert "has-art" not in _UIR.row("▶", "标题", "副行"), \
+        "没有底纹不该带让位 class"
 
     # 间歇版式只看佳明的训练模式标记（hasIntensityIntervals），不再靠速度猜：
     # 标记为间歇才切底部双栏，未标记一律原样保留分圈表。
@@ -397,9 +580,9 @@ def run() -> int:
     assert _egg_html.count("linear-gradient(90deg,hsl(") == 10, \
         "10 根分圈条都要换成彩虹"
     assert "10 圈完美渐加速" in _egg_html
-    # 未命中：中途掉速 / 不足 5 圈 / 匀速，都不能出徽章与彩虹
+    # 未命中：中途掉速 / 不足 5 圈 / 时快时慢（既非渐加速也非匀速）
     for _ps in ([330, 325, 340, 315, 310, 305], [330, 325, 320, 315],
-                [330] * 6):
+                [330, 322, 335, 318, 330, 325]):
         _h = ACTCARD.build_html(
             _egg_row, {"laps": _laps(_ps),
                        "training": {"interval": False, "type": "running"}},
@@ -412,12 +595,48 @@ def run() -> int:
     _tail = _laps(_ramp) + [{"idx": 11, "dist_m": 80.0, "dur_s": 90.0,
                              "pace_s": 1125.0, "is_partial": True}]
     assert EG.evaluate(_tail)["sets"] == 10
-    # 12 圈会被合并成 6 行：判定用原始圈，彩虹落在合并后的每一行
+    # 12 圈**不再合并**（2026-12-01 用户要求）：彩虹落在每一圈上，圈号与佳明一一对应
     _long_html = ACTCARD.build_html(
         _egg_row, {"laps": _laps(list(range(360, 300, -5)))},
         None, None, "12 圈")
     assert '<div class="egg-badge"' in _long_html
-    assert _long_html.count("linear-gradient(90deg,hsl(") == 6
+    assert _long_html.count("linear-gradient(90deg,hsl(") == 12, \
+        "12 圈应该画 12 根条，不再合成 6 行"
+
+    # ---- 「完美匀速」彩蛋：白→紫 + 星星，和彩虹那枚互斥 -------------------
+    _even_ps = [323, 322, 322, 322, 323, 322]
+    _even_html = ACTCARD.build_html(
+        _egg_row, {"laps": _laps(_even_ps),
+                   "training": {"interval": False, "type": "running"}},
+        None, None, "匀速跑")
+    assert '<div class="egg-badge"' in _even_html
+    assert EG.BADGE_EVEN_LINE2 in _even_html, "徽章文案要是「匀速跑」"
+    # 差 2 秒的匀速必须命中（2026-12-02 用户那条 8 圈 5'20"~5'22" 没触发）。
+    # 判据现在只有 2 秒这一条绝对阈值，不再叠「均值的 0.6%」那种百分比换算。
+    assert EG.is_even([322, 321, 322, 322, 322, 322, 320, 321]), \
+        "差 2 秒的匀速跑被判掉了"
+    # 快配速（4'00"）用同一把尺：不能因为百分比换算把上限收紧到 1.44 秒
+    assert EG.is_even([240, 242, 240, 241, 240]), "快配速也得按 2 秒判"
+    assert not hasattr(EG, "EVEN_MAX_RATIO"), "0.6% 的换算应该已经删掉"
+    _e8 = EG.evaluate_even(_laps([322, 321, 322, 322, 322, 322, 320, 321]))
+    assert _e8 and _e8["sets"] == 8 and _e8["spread_s"] == 2.0, _e8
+    assert not EG.is_even([322, 325, 320, 322, 321]), "差 3 秒不该算匀速"
+    assert 'class="card lp egg egg-even"' in _even_html, "分圈卡要切匀速样式"
+    assert "6 圈完美匀速跑" in _even_html
+    # 数星星纹理而不是数渐变字符串：CSS 里那两条 .egg-even 规则也含同样的渐变
+    assert _even_html.count("url(data:image/svg") == 6, \
+        "每根条都要是白→紫渐变 + 星星纹理"
+    assert "linear-gradient(90deg,#FFFFFF" in _even_html
+    assert "linear-gradient(90deg,hsl(" not in _even_html, \
+        "匀速彩蛋不该用彩虹配色"
+    # 差 3 秒就不算匀速（阈值 2 秒）
+    _no_even = ACTCARD.build_html(
+        _egg_row, {"laps": _laps([323, 322, 325, 322, 323, 322]),
+                   "training": {"interval": False, "type": "running"}},
+        None, None, "差 3 秒")
+    # 只查类名与徽章文案：EGG_CSS 是常驻注入的，`egg-even` 这个字符串本来就在样式里
+    assert 'class="card lp egg egg-even"' not in _no_even
+    assert 'class="egg-badge"' not in _no_even
     # 间歇：强度组（非恢复段）逐组变快，6 组全彩虹 + 徽章
     _egg_pts: list[dict] = []
     _t = 0.0
@@ -1028,8 +1247,95 @@ def run() -> int:
         _gs.set_meta(_MI.KA_AT, dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
         _ka1 = _MI.keepalive(_gdir, store=_gs)
         assert _ka1.get("skip") == "recent", f"刚续过不该再打小米：{_ka1}"
-        assert "keepalive" in (ROOT / "garmin_cn/bg.py").read_text(
-            encoding="utf-8"), "后台补传没挂小米续期，等于没做"
+        _bgsrc = (ROOT / "garmin_cn/bg.py").read_text(encoding="utf-8")
+        assert "keepalive" in _bgsrc, "后台补传没挂小米续期，等于没做"
+        # 续期必须排在「拉小组」**之前**：组的 token 一过期就 return，
+        # 小米票据跟着没人管，两条不相关的凭据被绑死了。
+        assert _bgsrc.index("MI.keepalive") < _bgsrc.index("lst = G.groups()"), \
+            "小米续期排在了拉小组之后：组凭据失效时它也会被跳过"
+
+        # 死票：小米把「这张票废了」写成字面量 EXPIRED 回给我们（Set-Cookie 与
+        # serviceLogin 的 JSON 都可能）。当成新票存回去就是永久登不上——线上
+        # 文件里实测到过一次，别再有第二次。
+        assert _MI._alive_token("EXPIRED") == "", "EXPIRED 被当成了有效票据"
+        assert _MI._alive_token(" V1:abc ") == "V1:abc"
+        _raw = "userId=7; passToken=EXPIRED; serviceToken=EXPIRED; cUserId=9"
+        _clean = _MI._scrub_cookie(_raw)
+        assert "passToken" not in _clean and "serviceToken" not in _clean, _clean
+        assert "userId=7" in _clean and "cUserId=9" in _clean, _clean
+        # userId 也只在是纯数字时才收：票失效时小米会回 `userId=EXPIRED`，
+        # 照抄会把真实 id 覆盖掉（线上实测过，界面立刻显示登录态异常）
+        assert _MI._alive_uid("EXPIRED") == "" and _MI._alive_uid("2208108197") == "2208108197"
+        assert _MI._alive_uid("") == ""
+        # ---- 今早练什么：时段 / 一天一条 / 看过不发 ----------------------
+        # 这条通知是唯一「用户没要求、我们自己推」的，多发一条就会被关掉。
+        from garmin_cn import bg as _BG
+
+        _day = dt.date.today().isoformat()
+        _of, _ot = _BG.NOTICE_FROM, _BG.NOTICE_TO
+        try:
+            # 时段放开，先验「一天一条」和「看过不发」
+            _BG.NOTICE_FROM, _BG.NOTICE_TO = 0, 24
+            _gs.set_meta(_BG.NOTICE_DAY, "")
+            _gs.set_meta(_BG.SEEN_DAY, "")
+            _n1 = _BG._coach_notice(_gs, _day)
+            if _n1 is not None:
+                assert "title" in _n1 and "body" in _n1, _n1
+                assert _gs.get_meta(_BG.NOTICE_DAY) == _day, "发过没记账，会重复推"
+                assert _BG._coach_notice(_gs, _day) is None, "同一天不该发第二条"
+                _gs.set_meta(_BG.NOTICE_DAY, "")
+                _gs.set_meta(_BG.SEEN_DAY, _day)
+                assert _BG._coach_notice(_gs, _day) is None, \
+                    "用户今天已经打开过页面，不该再叫他"
+            # 时段外一条都不发
+            _BG.NOTICE_FROM, _BG.NOTICE_TO = 99, 100
+            _gs.set_meta(_BG.NOTICE_DAY, "")
+            _gs.set_meta(_BG.SEEN_DAY, "")
+            assert _BG._coach_notice(_gs, _day) is None, "不在早上时段还发提醒"
+        finally:
+            _BG.NOTICE_FROM, _BG.NOTICE_TO = _of, _ot
+            _gs.set_meta(_BG.NOTICE_DAY, "")
+            _gs.set_meta(_BG.SEEN_DAY, "")
+
+        # 该不该发，逐种情况过一遍（纯函数，不用编数据造恢复度）
+        _ok = _BG._notice_of({"session": {
+            "type": "轻松跑 8 km", "duration": "50 分钟", "intensity": "Z2",
+            "why": "恢复度 82，按计划走。后面几天会加量。"}})
+        assert _ok and _ok["title"] == "轻松跑 8 km", _ok
+        assert "50 分钟" in _ok["body"] and "Z2" in _ok["body"], _ok
+        assert "后面几天" not in _ok["body"], "正文只取第一句，别把整段 why 塞进通知"
+        for _bad in ("完全休息 / 主动恢复", "课表已完成 · 放松恢复",
+                     "今日已训练 · 放松恢复", "数据不足", ""):
+            assert _BG._notice_of({"session": {"type": _bad}}) is None, \
+                f"「{_bad}」不该弹通知"
+
+        _knoti = (KT / "Notify.kt").read_text(encoding="utf-8")
+        assert "CH_COACH" in _knoti and "fun emitCoach(" in _knoti, \
+            "没有单独的「今日训练」通知渠道：想关掉早安提醒的人只能连跑完提醒一起关"
+        _syncjob = (KT / "SyncJob.kt").read_text(encoding="utf-8")
+        assert "emitCoach" in _syncjob and "optJSONObject(\"notice\")" in _syncjob, \
+            "后台任务没把 notice 发出去"
+        _srvsrc = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+        assert "_mark_seen()" in _srvsrc and "app_seen_day" in _srvsrc, \
+            "首页没记「今天看过」，早上会重复提醒"
+
+        # 存盘也要洗：cookie 字段里留着死票，界面上就是「已登录」然后同步失败
+        # 换票必须落盘：小米每次 serviceLogin 都可能轮换 passToken 且旧票作废。
+        # 以前只有「登录」和「后台保活」会 save，正常同步换完票就丢了，
+        # 下次拿旧票去换必然失败——用户感受就是「过一阵子就要重新授权」。
+        _misrc = (ROOT / "garmin_cn/mi.py").read_text(encoding="utf-8")
+        assert "def _open_session(" in _misrc, "open_session 没有拆出可包一层的内层"
+        assert 'self.save(note="rotate")' in _misrc, \
+            "换票后没落盘：轮换出来的新票会随进程丢掉"
+        assert "def sync(" in _misrc and _misrc.index("def sync(") > 0
+        _sync_body = _misrc[_misrc.index("def sync("):]
+        _sync_body = _sync_body[:_sync_body.index("\n\ndef ") if "\n\ndef " in _sync_body else 4000]
+        assert "open_session()" in _sync_body, "同步没走换票"
+        # 状态接口要能说出「几天前换的票」，否则界面只能说「应该还有效」
+        _apisrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+        assert '"age_days"' in _apisrc and '"saved_at"' in _apisrc, \
+            "mi_status 没带上票据新鲜度"
+        assert "self.saved_at" in _misrc, "MiCloud 没记住上次换票时间"
 
         # ---------------- 后台补传 ----------------
         # 三个出口全部替换掉（拉组列表 / 上报 / 拉详情），只看调度与记账：
@@ -1278,6 +1584,35 @@ def run() -> int:
              re.findall(r'onclick="([^"]*)"', _RS.event_card(_fk, -1))]
     assert _fons, "岔路卡片没有选项按钮"
     assert all("rcFork(" in x for x in _fons), f"岔路按钮应该调 rcFork：{_fons}"
+
+    # ---- 远征的奖励回显 ------------------------------------------------
+    # 「任务跑完了也看不到奖励是什么」是真实反馈：卡片上只有一句「核验通过」，
+    # 玩家不知道试炼换到了什么，这套数值图标也一直没落地（设计文档 11.8）。
+    for _k in ("advance", "supply", "morale", "buff", "strand", "camp",
+               "relic", "vigor"):
+        assert _k in _RS.GAIN_META, f"数值图标缺 {_k}（docs/用户组设计.md 那一套）"
+        assert _RS._icon(_k, 14), f"图标 {_k} 画不出来"
+    _tri = {"id": "t9", "type": "trial", "title": "河谷匀速",
+            "text": "跑完六公里。", "quality": {"metric": "even_pace", "distance_km": 6},
+            "chosen": "ok", "level": "verified", "result": "跑完了。",
+            "gained": {"advance": 3, "morale": 1},
+            "reward": {"advance": 3, "supply": 1,
+                       "buff": {"name": "节奏", "value": 1, "unit": "格"}}}
+    _done = _RS.event_card(dict(_tri, chosen="ok"), 0)
+    assert "已拿到" in _done and "+3" in _done and "行程" in _done, \
+        "跑完的试炼没显示实际奖励"
+    _todo = _RS.event_card({k: v for k, v in _tri.items()
+                            if k not in ("chosen", "level", "result", "gained")}, 0)
+    assert "完成可得" in _todo and "节奏" in _todo, \
+        "没跑的试炼没显示「完成可得什么」"
+    # 服务端的「结算」和「回显」必须是同一个函数，否则会说给 3 格实际给 2 格
+    _ex = (ROOT / "server/expedition.py").read_text(encoding="utf-8")
+    assert "def _trial_eff(" in _ex and "def _gain_view(" in _ex, \
+        "服务端没有统一的试炼结算/回显函数"
+    assert _ex.count("_trial_eff(") >= 2, \
+        "api_run_trial 与 api_state 用的不是同一份试炼结算"
+    assert 'v["gained"] = _gain_view(' in _ex and 'v["reward"] = _gain_view(' in _ex, \
+        "state 没把奖励回显下发（跑完也看不到拿到了什么）"
 
     # 远征页所有写操作都必须带 gid。漏了服务端永远收到 0，任何按钮都会
     # 静默失败——而前端失败也是 reload，用户只看到页面闪一下。
@@ -3642,8 +3977,14 @@ def run() -> int:
     # 预抽帧已把显示旋转烘进像素，不能再转一次，否则 90° 变 180°，
     # 成片里看着就是「旋转没生效」——这是用户实际反馈过的现象。
     assert "function usesPre(src)" in _msrc, "没区分「预抽帧已旋转」的路径"
-    assert re.search(r"usesPre\(p\.clip\.src\)\) ctx\.drawImage\(frame", _msrc), \
-        "预抽帧仍被二次旋转，旋转角度会翻倍"
+    assert "coverInto(frame, left + pad" in _msrc, \
+        "预抽帧仍被二次旋转 / 拉伸，画面会歪或变形"
+    # 卡片框必须按**解码出来的画面比例**定（`clipFrame`）：登记值 w/h 再按
+    # rotate 对调一次，转码后的横屏素材就会被压进竖卡片（用户报的那个）。
+    assert "function clipFrame(" in _msrc and '"disp": disp,' in _msrc, \
+        "卡片框又按登记值算了：横屏素材会被压成竖的"
+    assert "rot: f[2] ? 0 :" in _msrc, \
+        "popLayout 没把「帧已摆正」传给绘制：旋转会翻倍"
     # 图片素材也要按旋转摆正（以前直接画进旋转后的框，变形且看不出转）
     assert "drawRotated(cellOf(p.clip, im, fw, fh, true)" in _msrc, \
         "图片素材没应用显示旋转"
@@ -5328,10 +5669,12 @@ def run() -> int:
     assert "ClipMeta.of(src.absolutePath)" in _clip_dlg and \
         "if (fh > maxH) {" in _clip_dlg, \
         "裁剪预览没按素材宽高比摆放，竖屏会被裁成横条"
-    assert "function drawRotated(" in _msrc and "drawRotated(frame, p.clip" in _msrc, \
+    assert "function drawRotated(" in _msrc and "drawRotated(frame, { rotate: rotV }" in _msrc, \
         "回放绘制没处理 rotate，登记了角度也不生效"
-    assert "const rot = (c.rotate || 0) % 360;" in _msrc and \
-        "(rot === 90 || rot === 270) ? c.h : c.w" in _msrc, \
+    # 老数据（没有 disp 标记、运行时也取不到帧）仍要按登记角度交换宽高；
+    # 有 disp / 运行时尺寸时走上面那条，不再二次旋转。
+    assert "const swp = (rot === 90 || rot === 270);" in _msrc and \
+        "return [swp ? ch : cw, swp ? cw : ch, false];" in _msrc, \
         "卡片布局没按旋转交换宽高"
     assert '"rotate": int(pick.get("rotate") or 0) % 360,' in _msrc, \
         "payload 没带 rotate"
@@ -6790,7 +7133,10 @@ def run() -> int:
     # 最近 7 天：7 根柱、当天高亮、3 条样本、力量课不写假距离、零值不画假柱
     assert _h.count('<a class="rc-day') == 7, "不是每天一柱"
     assert "rc-day on" in _h or "rc-day zero on" in _h, "当天柱子没高亮"
-    assert _h.count('class="rc-sample"') == 3, "样本不是最近 3 条"
+    # class 后面可能跟 has-tr / with-load；不能按前缀数——那样会把
+    # 外层 `class="rc-samples"` 也算进来（多出 1 条）。
+    _n_sample = len(re.findall(r'class="rc-sample[ "]', _h))
+    assert _n_sample == 3, f"样本不是最近 3 条（={_n_sample}）"
     assert "0.00 km · 配速 —" not in _h, "力量训练又写成了跑了 0 公里"
     assert ".rc-day.zero .bar{height:0" in _base_css, "零值还在画假柱"
     _bars = _SC.week_bars([("2026-11-03", 0), ("2026-11-04", 5.0)],
@@ -6816,9 +7162,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.35 → 207：重打包修「装完仍显示 2.1.33」
-    # ——src/main/python 没同步，包内 __version__ 比 versionName 旧一版）。
-    assert 'versionCode = 207' in (
+    # 每次发版要同步改这里（本次 2.1.44 → 216：月报入口 + 去掉页头水印）。
+    assert 'versionCode = 216' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
