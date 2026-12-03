@@ -305,8 +305,9 @@ def run() -> int:
     _htrk = CARD.build_html(dict(res, activities=[
         dict(_nofar[0], distance_m=3600, track=_trk)]))
     assert 'class="aact-tr"' in _htrk, "有轨迹的活动没画剪影"
-    assert 'viewBox="0 0 128 58"' in _htrk, "轨迹画布比例改了（该按方块的宽扁比给）"
-    assert "has-bg" in _htrk
+    # 画布按整格给（200×90）：缩到 54% 那版轨迹只剩几十像素宽，看着太小
+    assert 'viewBox="0 0 200 90"' in _htrk, "轨迹画布不是整格尺度，会显示得很小"
+    assert "has-tr" in _htrk, "有轨迹的方块该带 has-tr（文字让位靠它）"
     # 点太少（只有起终点）不值得画：两条线看不出形状，只是脏
     _hshort = CARD.build_html(dict(res, activities=[
         dict(_nofar[0], distance_m=3600, track=_trk[:4])]))

@@ -59,6 +59,8 @@ _TRACK_COLOR = {
     "walking": "#9BE7C4", "hiking": "#9FE08A",
 }
 _TRACK_MUTED = "#9FB3C8"
+# 轨迹横向最多占多少画布单位（整格 200）：再宽就压到左边的文字了
+_TRACK_MAX_W = 118.0
 
 
 def _track_svg(track, fam, *, keep: int = 90) -> str:
@@ -81,17 +83,31 @@ def _track_svg(track, fam, *, keep: int = 90) -> str:
     if len(pts) > keep:
         step = len(pts) / keep
         pts = [pts[min(int(i * step), len(pts) - 1)] for i in range(keep)]
-    # 画布按方块的**实际比例**给（半栏 200×90 上下）：用正方形视图再靠 CSS
-    # 铺满时，轨迹会被缩到 90×90 居中，左右各空 55 px，看着像贴在中间的小图，
-    # 而不是铺开的底纹。宽扁的画布能让横向的路线横着铺满。
-    _W, _H = 128.0, 58.0
+    # 画布给整格的尺度（200×90）：这样轨迹的**大小**和「整格铺满」那版一致，
+    # 只是位置在右边。缩到 54% 那版看着太小——轨迹本身多是竖长的（实测西安
+    # 几条 bbox 高 74、宽 29~101），一缩宽度就只剩几十像素。
+    _W, _H = 200.0, 90.0
     try:
         xy = project(pts, _W, _H, pad=8.0)
     except Exception:      # noqa: BLE001 - 坐标异常就少一枚装饰，不该影响出图
         return ""
     if len(xy) < 2:
         return ""
-    d = "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in xy)
+    xs = [p[0] for p in xy]
+    span = (max(xs) - min(xs)) or 1.0
+    # 太宽的路线（东西向长条，实测有 101 px 的）等比收一档，否则会横穿到
+    # 左边压住文字；竖长的（几十像素）不动，它本来就不占地方。
+    if span > _TRACK_MAX_W:
+        k = _TRACK_MAX_W / span
+        cx = (max(xs) + min(xs)) / 2.0
+        cy = sum(p[1] for p in xy) / len(xy)
+        xy = [(cx + (x - cx) * k, cy + (y - cy) * k) for x, y in xy]
+        xs = [p[0] for p in xy]
+    # 右对齐：project 是居中，这里把整条推到右边距上，文字区留在左侧。
+    # 右边距给 14（不是画布那个 8）：标题那一行会一直写到方块右侧，贴太紧
+    # 看着像线压住了字。
+    shift = (_W - 14.0) - max(xs)
+    d = "M" + "L".join(f"{x + shift:.1f} {y:.1f}" for x, y in xy)
     col = _TRACK_COLOR.get(str(fam or ""), _TRACK_MUTED)
     return (f'<svg class="aact-tr" viewBox="0 0 {int(_W)} {int(_H)}"'
             f' preserveAspectRatio="xMidYMid meet" aria-hidden="true">'
@@ -698,10 +714,12 @@ def build_html(res: dict, sync_at: str | None = None,
         # 配速那行就会被挤成省略号。
         if _far:
             _bg = _track_svg(a.get("track"), family(atype))
+            _bgc = "has-tr" if _bg else ""
         else:
             _bg = _body_svg(EX.muscles((a.get("exercise") or {}).get("cats")))
+            _bgc = "has-mu" if _bg else ""
         today_rows.append(
-            f'<div class="{cls}{" has-bg" if _bg else ""}">{_bg}'
+            f'<div class="{(cls + " " + _bgc).strip()}">{_bg}'
             f'<div class="aact-h">{esc(head)} · {esc(name)}</div>'
             f'<div class="{vcls}">{big}</div>'
             f'<div class="aact-m">{esc(sub)}</div></div>'
@@ -1173,11 +1191,17 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
    是「底纹」，而不是「一张小地图」。 */
 /* 两种底纹（轨迹 / 肌肉图）都靠右：文字左对齐，靠右侧三成就不会互相压。
    早先试过整格铺满，字压在线上读着发花（2026-12-03 反馈「都被字遮挡了」）。 */
-.aact-tr,.aact-mu{{position:absolute;top:0;right:0;bottom:0;width:54%;
+.aact-tr{{position:absolute;top:0;right:0;bottom:0;width:100%;
+  pointer-events:none;opacity:.26}}
+/* 底纹占了右侧，文字让一点路。给 34 而不是整整一个轨迹宽：让满的话
+   标题会被截成「17:30 · 西…」，副行只剩「5′21″ · HR…」，信息损失太大。
+   34 刚好让最后几个字不压在线上，其余靠 opacity 分区（底纹 .26）。 */
+.aact.has-tr .aact-h,.aact.has-tr .aact-v,.aact.has-tr .aact-m{{padding-right:34px}}
+.aact.has-mu .aact-h,.aact.has-mu .aact-v,.aact.has-mu .aact-m{{padding-right:30px}}
+.aact-mu{{position:absolute;top:7px;right:5px;bottom:7px;width:46%;
   pointer-events:none}}
-.aact-tr{{opacity:.26}}
 .aact-tr path{{fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}}
-.aact-mu{{opacity:.8;top:7px;bottom:7px;width:46%;right:5px}}
+.aact-mu{{opacity:.8}}
 /* 三层明度：剪影底 < 没练到的肌肉 < 次练 < 主练。第一版剪影用了 #232E3E，
    跟方块底 #20272F 几乎同色，人形根本看不见，只剩几团紫色浮着——看着更怪。
    现在剪影比底色明确亮一档，「人还是那个人，只是这几块被点亮」。 */
