@@ -306,13 +306,32 @@ def run() -> int:
         dict(_nofar[0], distance_m=3600, track=_trk)]))
     assert 'class="aact-tr"' in _htrk, "有轨迹的活动没画剪影"
     assert 'viewBox="0 0 128 58"' in _htrk, "轨迹画布比例改了（该按方块的宽扁比给）"
-    assert "has-tr" in _htrk
+    assert "has-bg" in _htrk
     # 点太少（只有起终点）不值得画：两条线看不出形状，只是脏
     _hshort = CARD.build_html(dict(res, activities=[
         dict(_nofar[0], distance_m=3600, track=_trk[:4])]))
     assert 'class="aact-tr"' not in _hshort, "轨迹点太少还在画"
     # 没轨迹的活动不能凭空多一个空 svg
     assert 'class="aact-tr"' not in _hstr
+
+    # ---- 力量课：肌肉分布底纹 --------------------------------------------
+    # 参照佳明的人体图：练到的分区点亮，其余暗着；只标主练会让「深蹲+提踵」
+    # 看起来像只练了腿前侧，全标一样亮又等于没标，所以按组数分两档。
+    _MUS = _EX.muscles([["LUNGE", 6], ["SQUAT", 4], ["DEADLIFT", 3]])
+    assert _MUS["glutes"] == 13 and _MUS["quads"] == 10, _MUS
+    assert _MUS["hams"] == 3 and _MUS["lower_back"] == 3, _MUS
+    assert "chest" not in _MUS, "臀腿课不该点亮胸"
+    assert _EX.muscles([["UNKNOWN", 9]]) == {}
+    _hbody = CARD.build_html(dict(res, activities=[
+        dict(_nofar[0], exercise={"sets": 32, "reps": 255,
+                                  "cats": [["LUNGE", 6], ["SQUAT", 4],
+                                           ["DEADLIFT", 3]]})]))
+    assert 'class="aact-mu"' in _hbody, "力量课没画肌肉分布图"
+    assert 'class="m1"' in _hbody and 'class="ms"' in _hbody, \
+        "肌肉图要分主练/次要/未练三档，才能看出重心"
+    # 没有动作组（瑜伽、或没登录）就不画人体，别凭空多一张图
+    _hnobody = CARD.build_html(dict(res, activities=[dict(_nofar[0])]))
+    assert 'class="aact-mu"' not in _hnobody
 
     # 间歇版式只看佳明的训练模式标记（hasIntensityIntervals），不再靠速度猜：
     # 标记为间歇才切底部双栏，未标记一律原样保留分圈表。

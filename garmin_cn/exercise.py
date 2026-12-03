@@ -39,6 +39,48 @@ CAT_LABEL = {
     "YOGA": "瑜伽", "STRETCH": "拉伸", "MOBILITY": "灵活性",
     "BREATHWORK": "呼吸", "MEDITATION": "冥想",
 }
+# 动作 → 练到的肌肉分区。key 与 `card._body_svg()` 里的 data-m 一一对应：
+# chest 胸 / abs 腹 / shoulders 三角 / biceps 二头 / triceps 三头 /
+# lats 背阔 / lower_back 下背 / glutes 臀 / quads 股四头 / hams 腘绳 / calves 小腿。
+# 只写**主要发力**的那块，不追求解剖学完整——底纹要的是「这节课练了哪儿」，
+# 把协同肌全标上等于全亮，反而看不出重点。
+CAT_MUSCLES = {
+    "SQUAT": ("quads", "glutes"),
+    "LUNGE": ("quads", "glutes"),
+    "DEADLIFT": ("hams", "glutes", "lower_back"),
+    "CALF_RAISE": ("calves",),
+    "LEG_PRESS": ("quads", "glutes"),
+    "LEG_CURL": ("hams",),
+    "LEG_EXTENSION": ("quads",),
+    "LEG_RAISE": ("abs",),
+    "HIP_RAISE": ("glutes", "hams"),
+    "GLUTE_BRIDGE": ("glutes", "hams"),
+    "HIP_SWING": ("glutes",),
+    "HIP_STABILITY": ("glutes",),
+    "CORE": ("abs", "lower_back"),
+    "PLANK": ("abs",),
+    "SIT_UP": ("abs",),
+    "CRUNCH": ("abs",),
+    "RUSSIAN_TWIST": ("abs",),
+    "CURL": ("biceps",),
+    "BENCH_PRESS": ("chest", "triceps"),
+    "CHEST_PRESS": ("chest", "triceps"),
+    "PUSH_UP": ("chest", "triceps"),
+    "FLYE": ("chest",),
+    "DIP": ("triceps", "chest"),
+    "TRICEPS_EXTENSION": ("triceps",),
+    "TRICEPS_PRESS": ("triceps",),
+    "ROW": ("lats", "biceps"),
+    "PULL_UP": ("lats", "biceps"),
+    "PULL_DOWN": ("lats",),
+    "SHOULDER_PRESS": ("shoulders", "triceps"),
+    "LATERAL_RAISE": ("shoulders",),
+    "FRONT_RAISE": ("shoulders",),
+    "SHOULDER_STABILITY": ("shoulders",),
+    "CARRY": ("abs", "shoulders"),
+    "FARMERS_WALK": ("abs", "shoulders"),
+}
+
 # 这些不算「动作」：佳明没识别出来（UNKNOWN），或只是过渡
 _SKIP = {"", "UNKNOWN", "NONE", "OTHER", "TOTAL", "REST"}
 
@@ -147,6 +189,19 @@ def ensure(activity_id, detail: dict | None, save=None) -> dict | None:
         except Exception:      # noqa: BLE001 - 写不进库也不该让这一页挂掉
             pass
     return detail["exercise"]
+
+
+def muscles(cats) -> dict[str, int]:
+    """动作类别 → 各肌肉分区的**组数**。用于底纹上分主练/次练两档。
+
+    按组数累加而不是只做并集：深蹲 4 组、提踵 3 组时，股四头该比小腿亮。
+    底纹要能看出「这节课主要练什么」，全标成一样亮就等于没说。
+    """
+    out: dict[str, int] = {}
+    for cat, n in (cats or []):
+        for m in CAT_MUSCLES.get(str(cat or "").upper(), ()):
+            out[m] = out.get(m, 0) + int(n or 0)
+    return out
 
 
 def text(ex: dict | None) -> str:

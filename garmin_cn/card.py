@@ -98,6 +98,63 @@ def _track_svg(track, fam, *, keep: int = 90) -> str:
             f'<path d="{d}" style="stroke:{col}"/></svg>')
 
 
+# 人体示意图：正面 + 背面并排（正面中心 x≈30，背面 x≈90），坐标是 120×100
+# 视图里的绝对位置。肌肉块一律用椭圆——在这个尺寸下（方块里约 90 px 高）
+# 精确的解剖形状看不出来，能看出「哪块亮」就够了，佳明自己也是色块。
+_MUSCLE_SHAPES = (
+    # 正面：胸 / 腹 / 三角 / 二头 / 股四头
+    ("chest", 26.2, 24.0, 4.2, 3.4), ("chest", 33.8, 24.0, 4.2, 3.4),
+    ("abs", 30.0, 35.5, 4.4, 6.4),
+    ("shoulders", 20.0, 19.0, 3.3, 3.3), ("shoulders", 40.0, 19.0, 3.3, 3.3),
+    ("biceps", 15.5, 29.0, 2.3, 4.8), ("biceps", 44.5, 29.0, 2.3, 4.8),
+    ("quads", 26.2, 57.0, 3.2, 9.6), ("quads", 33.8, 57.0, 3.2, 9.6),
+    # 背面：背阔 / 下背 / 三头 / 臀 / 腘绳 / 小腿
+    ("lats", 86.2, 26.0, 4.6, 6.8), ("lats", 93.8, 26.0, 4.6, 6.8),
+    ("lower_back", 90.0, 37.5, 4.4, 4.0),
+    ("triceps", 79.5, 29.0, 2.3, 4.8), ("triceps", 100.5, 29.0, 2.3, 4.8),
+    ("glutes", 86.4, 49.5, 3.8, 4.0), ("glutes", 93.6, 49.5, 3.8, 4.0),
+    ("hams", 86.4, 60.5, 2.9, 8.6), ("hams", 93.6, 60.5, 2.9, 8.6),
+    ("calves", 85.2, 77.0, 2.3, 6.2), ("calves", 94.8, 77.0, 2.3, 6.2),
+)
+_BODY_OUTLINE = (
+    # 正面
+    '<circle class="ln" cx="30" cy="9" r="4.8"/>'
+    '<path class="ln" d="M21.5 17 H38.5 L37 45 H23 Z"/>'
+    '<path class="ln" d="M21 18 L15.5 43 M39 18 L44.5 43"/>'
+    '<path class="ln" d="M26 45 L25 87 M34 45 L35 87"/>'
+    # 背面
+    '<circle class="ln" cx="90" cy="9" r="4.8"/>'
+    '<path class="ln" d="M81.5 17 H98.5 L97 45 H83 Z"/>'
+    '<path class="ln" d="M81 18 L75.5 43 M99 18 L104.5 43"/>'
+    '<path class="ln" d="M86 45 L85 87 M94 45 L95 87"/>'
+)
+
+
+def _body_svg(active: dict | None) -> str:
+    """力量课的肌肉分布底纹：练到的分区点亮，其余保持暗淡。
+
+    两档亮度：组数最多的那批是主练（.m1），其余是次练（.m2）。只标主练会让
+    「深蹲 + 提踵」看起来像只练了腿前侧，全标一样亮又等于没标——按组数分档
+    才看得出这节课的重心（2026-12-03 用户要求，参照佳明的人体图）。
+    """
+    if not active:
+        return ""
+    top = max(active.values())
+    cells = []
+    for name, cx, cy, rx, ry in _MUSCLE_SHAPES:
+        n = active.get(name, 0)
+        if not n:
+            cls = "ms"
+        elif n >= top * 0.6:
+            cls = "m1"
+        else:
+            cls = "m2"
+        cells.append(f'<ellipse class="{cls}" cx="{cx:g}" cy="{cy:g}"'
+                     f' rx="{rx:g}" ry="{ry:g}"/>')
+    return ('<svg class="aact-mu" viewBox="0 0 120 100" aria-hidden="true">'
+            + _BODY_OUTLINE + "".join(cells) + "</svg>")
+
+
 def _find_browser() -> str | None:
     # 强制不出图：Termux 上想跳过截图、或者排查「是截图慢还是别的地方慢」时用
     if os.environ.get("GARMIN_NO_BROWSER") == "1":
@@ -626,12 +683,15 @@ def build_html(res: dict, sync_at: str | None = None,
             _dur if (_far and n_act == 1) else "",
             f"{num(a.get('calories')) or 0:.0f} kcal" if n_act == 1 else "",
         ) if x)
-        # 轨迹剪影：有轨迹才贴（跑步/骑行/徒步），没有格子里就还是纯文字。
-        # 只做背景，不占布局——半栏方块本来就只有 170 px 宽，再切一块给图，
-        # 配速那行会被挤成省略号。
-        _tr = _track_svg(a.get("track"), family(atype))
+        # 底纹：有轨迹的贴路线剪影（跑/骑/走），力量课贴肌肉分布图。
+        # 都只做背景、不占布局——半栏方块本来只有 170 px 宽，切一块给图，
+        # 配速那行就会被挤成省略号。
+        if _far:
+            _bg = _track_svg(a.get("track"), family(atype))
+        else:
+            _bg = _body_svg(EX.muscles((a.get("exercise") or {}).get("cats")))
         today_rows.append(
-            f'<div class="{cls}{" has-tr" if _tr else ""}">{_tr}'
+            f'<div class="{cls}{" has-bg" if _bg else ""}">{_bg}'
             f'<div class="aact-h">{esc(head)} · {esc(name)}</div>'
             f'<div class="{vcls}">{big}</div>'
             f'<div class="aact-m">{esc(sub)}</div></div>'
@@ -1101,9 +1161,17 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
    一开始贴在右侧留 56 px 给图，半栏方块的标题立刻被截成「17:13 · 西安…」
    —— 那点装饰远不值得吃掉两三个字。铺满整格、压到 .14 的透明度，读起来
    是「底纹」，而不是「一张小地图」。 */
-.aact-tr{{position:absolute;inset:0;width:100%;height:100%;opacity:.20;
+/* 两种底纹（轨迹 / 肌肉图）都靠右：文字左对齐，靠右侧三成就不会互相压。
+   早先试过整格铺满，字压在线上读着发花（2026-12-03 反馈「都被字遮挡了」）。 */
+.aact-tr,.aact-mu{{position:absolute;top:0;right:0;bottom:0;width:54%;
   pointer-events:none}}
+.aact-tr{{opacity:.26}}
 .aact-tr path{{fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}}
+.aact-mu{{opacity:.62;top:7px;bottom:7px;width:46%;right:5px}}
+.aact-mu .ln{{fill:none;stroke:#3C4A5E;stroke-width:1}}
+.aact-mu .ms{{fill:#2B3647}}
+.aact-mu .m1{{fill:#C2A8FF;opacity:.9}}
+.aact-mu .m2{{fill:#9B7FE0;opacity:.5}}
 .aact-h{{font-size:16px;color:#8C97A4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 .aact-v{{font-size:30px;font-weight:700;letter-spacing:-.8px;line-height:1.1}}
 .aact-v.sm{{font-size:24px}}
