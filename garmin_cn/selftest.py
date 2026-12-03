@@ -374,6 +374,25 @@ def run() -> int:
     for _p in _md.get("prs") or []:
         assert "v" in _p and "txt" in _p
 
+    # 间歇结构：佳明标了 intensityType 就必须按它分档（热身/跑/恢复/缓和）。
+    # 这里用 2.1.49 之前真机那条「12层×3」的 12 个圈做样本：三组工作 + 前后
+    # 热身缓和，其中热身圈的爬升比工作圈还大 —— 按爬升猜会算成 4 组。
+    from kernel import interval as _IV
+
+    _laps12 = [{"idx": i + 1, "dist_m": d, "dur_s": s_, "ele_gain": 0,
+                "intensity": k} for i, (d, s_, k) in enumerate([
+        (1000, 320, "WARMUP"), (1000, 302.9, "WARMUP"), (90.2, 53, "WARMUP"),
+        (248.3, 109, "ACTIVE"), (267.8, 125, "RECOVERY"),
+        (247.8, 110, "ACTIVE"), (284.9, 120, "RECOVERY"),
+        (224, 93, "ACTIVE"), (271.4, 151, "RECOVERY"),
+        (233.6, 91, "COOLDOWN"), (1000, 418, "COOLDOWN"),
+        (433.5, 145, "COOLDOWN")])]
+    _iv = _IV.detect_manual({"laps": _laps12})
+    assert _iv and [b["name"] for b in _iv["bands"]] == ["热身", "跑", "恢复", "缓和"], \
+        "结构化课没按 intensityType 分档"
+    assert sum(b["sets"] for b in _iv["bands"] if not b["rest"]) == 3, \
+        "工作组数应该是 3（热身/缓和不算组）"
+
     # 地形/掉速：GAP 系数或块切法错了图上完全看不出来
     from kernel import terrain as _TER
 
@@ -7176,8 +7195,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.48 → 220：越野特征 + 每 5km 掉速 + 力量次数）。
-    assert 'versionCode = 220' in (
+    # 每次发版要同步改这里（本次 2.1.49 → 221：间歇课按佳明强度标记分档）。
+    assert 'versionCode = 221' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次

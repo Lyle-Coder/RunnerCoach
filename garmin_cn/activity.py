@@ -266,6 +266,11 @@ def build_laps(splits: dict, points: list[dict], sport: str = "") -> list[dict]:
             "cad": round(statistics.fmean(cad), 1) if cad else num(l.get("averageBikeCadence")) if bike else None,
             "stride": round(statistics.fmean(stride), 1) if stride else None,
             "ele_gain": num(l.get("elevationGain")),
+            # 佳明自己标的强度类型（WARMUP/ACTIVE/RECOVERY/COOLDOWN）。
+            # 结构化训练课的「间歇」结构就靠这个字段，比按配速猜准得多，
+            # 也正是之前漏读的那个 —— 所以爬楼/间歇课会在图上退化成
+            # 「每公里 6 圈」（2026-12-03 用户报的「分圈标记丢了」）。
+            "intensity": (l.get("intensityType") or None),
             "cad_server": num(l.get("averageBikeCadence" if bike else "averageRunCadence")),
             "pwr_avg": num(l.get("averagePower")),
             "stride_server": num(l.get("strideLength")),

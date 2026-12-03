@@ -4284,6 +4284,20 @@ def days_index(limit: int = 400) -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
+def _looks_interval(row: dict) -> bool:
+    """这节像不像「按组切」的课：名字带层/组/间歇，或 raw 里有间歇标记。"""
+    raw = row.get("raw")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:      # noqa: BLE001
+            raw = {}
+    if isinstance(raw, dict) and raw.get("hasIntensityIntervals"):
+        return True
+    name = str(row.get("name") or "")
+    return bool(re.search(r"间歇|组|层[x×*]|楼梯|爬楼|\d+\s*[x×]\s*\d+", name))
+
+
 def act_card_html(activity_id: str, title: str | None = None,
                   email: str | None = None, password: str | None = None,
                   privacy: str = "none",
@@ -4338,6 +4352,15 @@ def act_card_html(activity_id: str, title: str | None = None,
         elif (not detail
               or (sport_family(row.get("type")) == "bike"
                   and detail.get("adapter_version", 0) < 3)
+              # 老缓存里没有 `intensity` 标记（那是 2.1.49 才开始存的）。
+              # 结构化课/爬楼课的分圈是佳明**事后补全**的，刚跑完那会儿
+              # 服务端只给 1 km 自动圈；不重抓一次，图上永远是「每公里 6 圈」
+              # （2026-12-03 用户报「分圈标记丢了」就是这个）。
+              # 只对「像间歇课」的重抓一次，用 meta 记着，别每次出图都上网。
+              or (detail.get("laps")
+                  and not any(l.get("intensity") for l in detail["laps"])
+                  and not store.get_meta(f"spl:{aid}")
+                  and (_looks_interval(row)))
               # v3 起 lap 用时改用 movingDuration（佳明口径）：有分圈的老明细
               # 重抓一次，否则「分圈配速和佳明不一样」修了也看不到效果。
               or (detail.get("laps") and detail.get("adapter_version", 0) < 3)):
@@ -4372,6 +4395,11 @@ def act_card_html(activity_id: str, title: str | None = None,
                                 "error": f"获取佳明活动明细失败：{e}"}
         if not detail:
             return {"ok": False, "error": "没拿到活动明细"}
+        if _looks_interval(row):
+            try:
+                store.set_meta(f"spl:{aid}", "1")
+            except Exception:          # noqa: BLE001
+                pass
 
         # 天气不在明细里（另一个端点，而且只有登录态通道有；官方 API key 档位
         # 是 404）。所以「用 key 抓的明细」天生没有天气 —— 用户看到的就是
