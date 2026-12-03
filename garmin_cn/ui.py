@@ -564,8 +564,12 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
 /* 「月报」按钮：不能塞进 .prow（那是 <a>，套 <a> 非法），所以另起一层
    wrapper 绝对定位压在行右端，给行留出 padding-right 免得压住描述。 */
 .pmwrap{position:relative}
-.pmwrap .prow{padding-right:70px}
-.pmbtn{position:absolute;right:76px;top:50%;transform:translateY(-50%);
+/* 右侧要给按钮留出「右偏移 + 按钮宽 + 间隙」：padding 小于这个值，按钮就会
+   压在「38.6 小时」上面（2026-12-03 用户报的重叠）。箭头在月行上省掉，
+   按钮本身就是那行的动作，留着箭头反而挤。 */
+.pmwrap .prow{padding-right:72px;grid-template-columns:auto minmax(0,1fr)}
+.pmwrap .prow .go{display:none}
+.pmbtn{position:absolute;right:13px;top:50%;transform:translateY(-50%);
   padding:5px 11px;border-radius:999px;font-size:11px;font-weight:600;
   line-height:1.2;letter-spacing:.2px;cursor:pointer;
   background:var(--brand-soft);color:var(--brand-ink);
