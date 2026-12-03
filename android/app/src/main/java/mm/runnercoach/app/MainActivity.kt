@@ -828,6 +828,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                         openAmap(name.removePrefix("amapNav:"), nav = true)
                     } else if (name.startsWith("amapView:")) {
                         openAmap(name.removePrefix("amapView:"), nav = false)
+                    } else if (name.startsWith("monthly:")) {
+                        exportMonthly(name.removePrefix("monthly:"))
                     } else {
                         toast("未知操作：$name")
                     }
@@ -4358,6 +4360,36 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     r.optInt("width", 1080), r.optInt("height", 1920),
                     "garmin", "分享一图流",
                     r.optInt("export_width", 1080), r.optInt("export_height", 1920),
+                    r.optString("export_bg", "#12161B"),
+                    r.optBoolean("export_trim", false),
+                )
+            }
+        }
+    }
+
+    /**
+     * 月度回顾画报（1080×1350）。历史页每个月的「月报」按钮走这里。
+     * 和一图流共用 renderToPng，只是画幅换成 4:5。
+     */
+    private fun exportMonthly(month: String) {
+        if (port == 0) {
+            toast("还在启动，稍等一下")
+            return
+        }
+        busy(true)
+        thread {
+            val r = apiCall("monthly_html", month)
+            ui {
+                if (!r.optBoolean("ok")) {
+                    busy(false)
+                    toast("生成月报失败：${r.optString("error")}")
+                    return@ui
+                }
+                renderToPng(
+                    fileUrl(r.optString("html")),
+                    r.optInt("width", 1080), r.optInt("height", 1350),
+                    "monthly", "分享月度回顾",
+                    r.optInt("export_width", 1080), r.optInt("export_height", 1350),
                     r.optString("export_bg", "#12161B"),
                     r.optBoolean("export_trim", false),
                 )

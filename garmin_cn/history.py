@@ -306,13 +306,24 @@ def _bucket_rows(items: list[dict], mode: str, kind: str, sel: str = "") -> str:
                 f" · {float(b.get('dur_h') or 0):.1f} 小时")
         href = f"/history?{_q(mode=mode, sel=key, type=kind)}"
         _on = " on" if (bool(sel) and key == sel) else ""
-        rows.append(
+        row = (
             f'<a class="prow{_on}" href="{_esc(href)}" data-nopush>'
             f'<span class="pm">{_esc(title)}'
             f'<i{" class=\"now\"" if key == _cur_key else ""}>{_esc(sub)}</i></span>'
             f'<span class="pd">{_esc(desc)}'
             f'<span class="pb"><i style="width:{pct}%"></i></span></span>'
             '<span class="go" aria-hidden="true">›</span></a>')
+        if mode == "month":
+            # 「月报」按钮只挂在月视图的行上。它不能塞进 .prow 里——那是 <a>，
+            # 套 <a> 是非法的；所以另起一层 wrapper，按钮绝对定位压在行右端。
+            # 没有原生桥（网页版）就退回 /app/monthly 看图，不留死按钮。
+            fallback = f"location.href='/app/monthly?month={_esc(key)}'"
+            row = (
+                '<div class="pmwrap">' + row +
+                f'<button class="pmbtn" data-act="monthly:{_esc(key)}" '
+                f'onclick="if(!(window.GC&&GC.action)){{{fallback}}}'
+                f'event.preventDefault()">月报</button></div>')
+        rows.append(row)
     if _empty:
         rows.append(_gap(_empty))
     return "".join(rows)

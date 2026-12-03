@@ -34,6 +34,20 @@ def main() -> int:
         html = history.history_page(qs)
     elif kind == "view":
         html = history.view_page(qs)
+    elif kind == "monthly":
+        # 月度回顾画报：和 App 同一份 build_html。这里直接返回整页 HTML
+        # （自带 <html>），不落盘——服务器上没有 WebView 去截它，
+        # 网页版就是「打开 → 截图 / 长按保存」。
+        from garmin_cn import appapi, monthly
+
+        month = str((qs.get("month") or [""])[0]) or None
+        data = appapi.monthly_data(month)
+        if not data.get("ok"):
+            html = ui.page("MONTHLY · 月度回顾", "打不开这个月",
+                           "这个月还没同步到数据，或月份格式不对。",
+                           '<div class="empty">换一个月份再试。</div>')
+        else:
+            html = monthly.build_html(data)
     elif kind == "plan":
         # web=True：快照过期时把「刷新计划」渲染成表单（网页没有原生桥）
         html = ui.plan_page(qs, web=True)

@@ -348,6 +348,46 @@ def run() -> int:
     _hsrc2 = (ROOT / "garmin_cn/history.py").read_text(encoding="utf-8")
     assert "A.decorate_art(items)" in _hsrc2 and "bg=_art(i)" in _hsrc2, \
         "历史页没接底纹"
+
+    # ---- 月度回顾 -------------------------------------------------------
+    # 画报 1080×1350，不跟一图流的 9:16 走：月历 + 三块数据在 9:16 里塞不下。
+    from . import monthly as _MO
+
+    _MO.check()
+    _md = _API.monthly_data()
+    assert _md.get("ok"), "月度回顾取不到数据"
+    assert _md.get("prev", {}).get("label"), "环比要说清是跟上个月比"
+    assert _md.get("days_total"), "出勤率要分母"
+    _mh = _MO.build_html(_md)
+    # 评审结论：全图只允许一处环比箭头，否则主结论会被次级指标冲淡
+    assert _mh.count('class="pct"') == 1, "环比箭头只能有一处"
+    assert 'class="band' not in _mh, "足迹带默认应该关掉（月历已经说过在哪儿跑）"
+    assert " p-long" in _mh and " p-climb" in _mh, \
+        "单次最长 / 单次爬升最多的日子要在月历上标框"
+
+    # 距离段最快必须是「截出来的一程」，不是整次时长：
+    # 45.6 km 那趟带着前后热身和收操，直接用总时长会慢出四十多分钟。
+    _uniform = [(float(i * 100), 1000.0 + i * 30.0) for i in range(101)]
+    _seg = _API._best_seg(_uniform, 5000)
+    assert _seg and abs(_seg[0] - 1500.0) < 1e-6, "匀速 10 km 里切 5 km 应是半程时间"
+    assert _API._best_seg(_uniform, 20000) is None, "序列不够长时不该硬凑"
+    for _p in _md.get("prs") or []:
+        assert "v" in _p and "txt" in _p
+
+    # 月报入口：历史页月视图的行上要有按钮，网页版要有落地页——
+    # 否则 App 里点了出图、浏览器里点了没反应（死按钮）。
+    _hsrc3 = (ROOT / "garmin_cn/history.py").read_text(encoding="utf-8")
+    assert 'data-act="monthly:' in _hsrc3 and 'class="pmwrap"' in _hsrc3, \
+        "历史页月视图缺「月报」按钮"
+    _wsrc = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert '"/app/monthly"' in _wsrc and "def _monthly_page(" in _wsrc, \
+        "网页版缺 /app/monthly 落地页（没桥时按钮会变死键）"
+    assert 'kind == "monthly"' in (ROOT / "server/web_render.py").read_text(
+        encoding="utf-8"), "渲染子进程缺 monthly 分支"
+    _ksrc = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt"
+             ).read_text(encoding="utf-8")
+    assert "fun exportMonthly(" in _ksrc and 'startsWith("monthly:")' in _ksrc, \
+        "App 侧没接 monthly: 动作"
     assert ".rb-tr{opacity" in _uisrc2, "底纹样式不在 ui.CSS：两页各写一份会分叉"
     # 列表一页 60 条，底纹只能读本地明细，绝不为装饰联网
     _apisrc3 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
@@ -7122,8 +7162,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.42 → 214：匀速判据只留 2 秒，删掉 0.6%）。
-    assert 'versionCode = 214' in (
+    # 每次发版要同步改这里（本次 2.1.43 → 215：月度回顾画报上线）。
+    assert 'versionCode = 215' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次

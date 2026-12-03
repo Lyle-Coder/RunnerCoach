@@ -561,6 +561,15 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
 .pb i{display:block;height:100%;border-radius:999px;background:var(--brand)}
 .prow .go{font-size:16px;color:var(--ink-3);line-height:1}
 .prow.on .go{color:var(--brand-ink)}
+/* 「月报」按钮：不能塞进 .prow（那是 <a>，套 <a> 非法），所以另起一层
+   wrapper 绝对定位压在行右端，给行留出 padding-right 免得压住描述。 */
+.pmwrap{position:relative}
+.pmwrap .prow{padding-right:70px}
+.pmbtn{position:absolute;right:76px;top:50%;transform:translateY(-50%);
+  padding:5px 11px;border-radius:999px;font-size:11px;font-weight:600;
+  line-height:1.2;letter-spacing:.2px;cursor:pointer;
+  background:var(--brand-soft);color:var(--brand-ink);
+  border:1px solid var(--line-brand)}
 /* 连续空周期合并行：虚线边一眼看出「这里没有数据但可以展开」，
    实线会和真实数据行混在一起。 */
 .gap{margin:0 0 8px}

@@ -128,7 +128,8 @@ def check() -> None:
     assert TALL_MIN_LAPS > 0 and TALL_MAX_H > H
 
 
-def spec(bg: str, trim: bool = True, tall: bool = False) -> dict:
+def spec(bg: str, trim: bool = True, tall: bool = False,
+         height: int | None = None) -> dict:
     """给 appapi 的返回值用的导出契约字段（不改动原有 width/height）。
 
     `trim` 表示出图前要不要把页面四周的底色留白裁掉：
@@ -141,13 +142,16 @@ def spec(bg: str, trim: bool = True, tall: bool = False) -> dict:
     高度由内容决定。**旧 APK 忽略 `export_tall`、仍按 `export_height` 收进
     9:16**，所以这里必须继续给 1920——给 0 会让旧 APK 的 `fitToFrame`
     除以 0 直接崩。
+
+    `height` 给「画幅不是 9:16」的页面用（月度回顾是 1080×1350）。旧 APK
+    会照这个值 contain，新 APK 也一样；不给就是 1920，老行为不变。
     """
     check()
     assert bg in (BG_CARD, BG_ACT), bg
     out = {
         "export_width": W,
-        # 旧 APK 唯一读的字段：永远给 9:16，老版本行为完全不变。
-        "export_height": H,
+        # 旧 APK 唯一读的字段：默认 9:16，老版本行为完全不变。
+        "export_height": int(height or H),
         "export_bg": bg,
         # contain = 内容超出画幅时整体等比缩小，绝不裁内容；短了就补同色底。
         "export_mode": "contain",

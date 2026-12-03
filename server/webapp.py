@@ -3993,6 +3993,27 @@ def _history_page(handler, me, qs: dict) -> None:
     _send_html(handler, html)
 
 
+def _monthly_page(handler, me, qs: dict) -> None:
+    """月度回顾画报（网页版）。App 里按钮走原生 WebView 截图存相册；
+    网页没有原生桥，就把同一份 HTML 直接打开，用户自己截图。"""
+    uid = int(me["user_id"])
+    html = _render(uid, "monthly", qs)
+    if "<html" in html.lower():
+        # 月报是 1080 定宽的完整文档，没法套 _shell（那套是给 5 tab 页面用的），
+        # 只能注一段顶栏进去当返回入口。
+        css = ("<style>.mbar{position:fixed;left:0;right:0;top:0;z-index:9;"
+               "display:flex;align-items:center;gap:12px;padding:9px 14px;"
+               "background:rgba(12,16,22,.88);font:13px/1.4 -apple-system,"
+               "'PingFang SC','Microsoft YaHei',sans-serif;color:#9FB2C6}"
+               ".mbar a{color:#5CE1D0;text-decoration:none;font-weight:600}"
+               ".mbar span{margin-left:auto;font-size:12px;color:#6C7C90}</style>")
+        bar = ('<div class="mbar"><a href="/app/history?mode=month">← 历史</a>'
+               '<span>截图即可保存</span></div>')
+        html = html.replace("</head>", css + "</head>", 1)
+        html = html.replace("<body>", "<body>" + bar, 1)
+    _send_html(handler, html)
+
+
 def _view_page(handler, me, qs: dict) -> None:
     uid = int(me["user_id"])
     html = _render(uid, "view", qs)
@@ -5114,6 +5135,8 @@ def handle_get(handler) -> None:
         return _today_page(handler, me, qs)
     if path == "/app/history":
         return _history_page(handler, me, qs)
+    if path == "/app/monthly":
+        return _monthly_page(handler, me, qs)
     if path == "/app/view":
         return _view_page(handler, me, qs)
     if path == "/app/me":
