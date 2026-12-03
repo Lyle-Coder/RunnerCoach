@@ -2782,11 +2782,17 @@ def monthly_data(month: str | None = None, types: str = "run") -> dict:
             if aid and float(r.get("distance_m") or 0) >= 9000:
                 seqs[aid] = _dist_seq(det, r)
             tr = (det or {}).get("track") or []
-            if len(tr) < 8:
+            day = str(r.get("date") or "")[8:10]
+            km = round(float(r.get("distance_m") or 0) / 1000.0, 2)
+            if not day or (not km and len(tr) < 8):
                 continue
-            all_tr.append(tr)
-            daily.setdefault(str(r.get("date") or "")[8:10], []).append(
-                {"track": tr, "km": round(float(r.get("distance_m") or 0) / 1000.0, 2)})
+            # 没有轨迹（跑步机 / 明细还没拉下来）也要留一条：以前 `len(tr)<8`
+            # 直接 continue，那几天在月历上**连公里数都没有**，看着像没跑
+            # （2026-12-03 用户报「1/2/3 号明明跑了但月报没记录」）。
+            if len(tr) >= 8:
+                all_tr.append(tr)
+            daily.setdefault(day, []).append(
+                {"track": tr if len(tr) >= 8 else [], "km": km})
     finally:
         store.conn.close()
 
