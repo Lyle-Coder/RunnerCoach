@@ -2537,12 +2537,15 @@ def widget_data(date: str | None = None) -> dict:
     return out
 
 
-def _fill_exercise(store: Store, res: dict, day: str) -> None:
-    """给当天的力量课补动作摘要（写进 `res["activities"][i]["exercise"]`）。
+def _fill_activity_extra(store: Store, res: dict, day: str) -> None:
+    """给当天活动补两样一图流要用的东西：轨迹剪影 + 力量课动作组。
 
-    动作组只有登录态通道有（官方 API key 档位 404），而一图流里力量课那格
-    只有它有意义：距离恒为 0。只补**当天**、只补非跑骑游的活动——通常一两
-    条，代价很小；补不到就让方块退回时长，绝不为它拖住出图。
+    * **轨迹**（`a["track"]`）：只读 `activity_detail.payload.track`——那是
+      已经抽稀过的 lat/lon（≤900 点）。没有明细的活动不为了画一条线去联网。
+    * **动作组**（`a["exercise"]`）：只有登录态通道有（官方 API key 档位 404）。
+      只对非跑骑游的活动补，通常一两条。
+
+    两样共用同一次 `get_detail`：同一个活动查两遍库、解两遍 JSON 没意义。
     """
     from . import exercise as EX
     from .sports import family
@@ -2550,14 +2553,18 @@ def _fill_exercise(store: Store, res: dict, day: str) -> None:
     for a in res.get("activities") or []:
         if (a.get("date") or "")[:10] != day:
             continue
-        if family(a.get("type")) in ("run", "bike", "swim"):
-            continue
         aid = str(a.get("activity_id") or "")
         if not aid:
             continue
         det = store.get_detail(aid)
         if not det:
-            continue      # 连明细都没有：别为它单独跑一趟网络
+            continue
+        # 少于 8 个点画不出形状，塞过去也只是让渲染多做一次投影
+        tr = det.get("track") or []
+        if len(tr) >= 8:
+            a["track"] = tr
+        if family(a.get("type")) in ("run", "bike", "swim"):
+            continue
         got = EX.ensure(aid, det, save=lambda i=aid, dd=det: store.save_detail(i, dd))
         if got:
             a["exercise"] = got
@@ -2577,7 +2584,7 @@ def card_html(date: str | None = None) -> dict:
 
     try:
         res = attach(derive(store, d))
-        _fill_exercise(store, res, d)
+        _fill_activity_extra(store, res, d)
         from .report import source_badge
 
         # 一图流是「点一下就要出图」的场景，等太久会显得卡住。

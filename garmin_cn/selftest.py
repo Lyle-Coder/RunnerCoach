@@ -296,8 +296,23 @@ def run() -> int:
     # 没拿到动作（没登录/瑜伽这类没记组）就退回时长，不能让方块空着
     assert "37<small> 分钟</small>" in _hstr
     _asrc2 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
-    assert "_fill_exercise(store, res, d)" in _asrc2, "一图流出图前没补动作组"
-    assert "def _fill_exercise(" in _asrc2
+    assert "_fill_activity_extra(store, res, d)" in _asrc2, "一图流出图前没补动作组/轨迹"
+    assert "def _fill_activity_extra(" in _asrc2
+
+    # ---- 轨迹剪影 ---------------------------------------------------------
+    # 有轨迹的方块贴一枚背景路线（整格铺满、低透明度），没有的保持纯文字。
+    _trk = [[34.20 + i * 0.0002, 108.90 + (i % 7) * 0.0003] for i in range(24)]
+    _htrk = CARD.build_html(dict(res, activities=[
+        dict(_nofar[0], distance_m=3600, track=_trk)]))
+    assert 'class="aact-tr"' in _htrk, "有轨迹的活动没画剪影"
+    assert 'viewBox="0 0 128 58"' in _htrk, "轨迹画布比例改了（该按方块的宽扁比给）"
+    assert "has-tr" in _htrk
+    # 点太少（只有起终点）不值得画：两条线看不出形状，只是脏
+    _hshort = CARD.build_html(dict(res, activities=[
+        dict(_nofar[0], distance_m=3600, track=_trk[:4])]))
+    assert 'class="aact-tr"' not in _hshort, "轨迹点太少还在画"
+    # 没轨迹的活动不能凭空多一个空 svg
+    assert 'class="aact-tr"' not in _hstr
 
     # 间歇版式只看佳明的训练模式标记（hasIntensityIntervals），不再靠速度猜：
     # 标记为间歇才切底部双栏，未标记一律原样保留分圈表。

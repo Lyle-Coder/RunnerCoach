@@ -52,6 +52,52 @@ def _f(v, unit="", d=0):
     return f"{v:.{d}f}{unit}" if d else f"{v:.0f}{unit}"
 
 
+# 轨迹剪影的配色：与活动图同一套语义色。这里不能 import actcard——那边
+# 反向依赖本模块的 `_find_browser`，会成环。改色时两处一起改。
+_TRACK_COLOR = {
+    "run": "#5CE1D0", "bike": "#FFC46B", "swim": "#7CD3FF",
+    "walking": "#9BE7C4", "hiking": "#9FE08A",
+}
+_TRACK_MUTED = "#9FB3C8"
+
+
+def _track_svg(track, fam, *, keep: int = 90) -> str:
+    """把轨迹压成一枚背景剪影（100×100 视图，实际大小交给 CSS）。
+
+    为什么放进方块：一图流那几格全是数字，同一天两条跑步放在一起时，光看
+    「8.02 km / 5.02 km」分不出哪条是操场绕圈、哪条是一路向西。轨迹形状是
+    一眼能认出来的东西，而只画线不画底图，成本只有几百字节。
+
+    不做底图：一图流是分享图，底图有版权与体积两重顾虑（活动图那套
+    basemap 是本地生成、也不随分享图走，见 actcard 的说明）。
+    """
+    from .activity import project
+
+    pts = [p for p in (track or [])
+           if isinstance(p, (list, tuple)) and len(p) >= 2]
+    # 少于 8 个点画不出形状，只有起终点的那两条线不如不画
+    if len(pts) < 8:
+        return ""
+    if len(pts) > keep:
+        step = len(pts) / keep
+        pts = [pts[min(int(i * step), len(pts) - 1)] for i in range(keep)]
+    # 画布按方块的**实际比例**给（半栏 200×90 上下）：用正方形视图再靠 CSS
+    # 铺满时，轨迹会被缩到 90×90 居中，左右各空 55 px，看着像贴在中间的小图，
+    # 而不是铺开的底纹。宽扁的画布能让横向的路线横着铺满。
+    _W, _H = 128.0, 58.0
+    try:
+        xy = project(pts, _W, _H, pad=8.0)
+    except Exception:      # noqa: BLE001 - 坐标异常就少一枚装饰，不该影响出图
+        return ""
+    if len(xy) < 2:
+        return ""
+    d = "M" + "L".join(f"{x:.1f} {y:.1f}" for x, y in xy)
+    col = _TRACK_COLOR.get(str(fam or ""), _TRACK_MUTED)
+    return (f'<svg class="aact-tr" viewBox="0 0 {int(_W)} {int(_H)}"'
+            f' preserveAspectRatio="xMidYMid meet" aria-hidden="true">'
+            f'<path d="{d}" style="stroke:{col}"/></svg>')
+
+
 def _find_browser() -> str | None:
     # 强制不出图：Termux 上想跳过截图、或者排查「是截图慢还是别的地方慢」时用
     if os.environ.get("GARMIN_NO_BROWSER") == "1":
@@ -580,8 +626,13 @@ def build_html(res: dict, sync_at: str | None = None,
             _dur if (_far and n_act == 1) else "",
             f"{num(a.get('calories')) or 0:.0f} kcal" if n_act == 1 else "",
         ) if x)
+        # 轨迹剪影：有轨迹才贴（跑步/骑行/徒步），没有格子里就还是纯文字。
+        # 只做背景，不占布局——半栏方块本来就只有 170 px 宽，再切一块给图，
+        # 配速那行会被挤成省略号。
+        _tr = _track_svg(a.get("track"), family(atype))
         today_rows.append(
-            f'<div class="{cls}"><div class="aact-h">{esc(head)} · {esc(name)}</div>'
+            f'<div class="{cls}{" has-tr" if _tr else ""}">{_tr}'
+            f'<div class="aact-h">{esc(head)} · {esc(name)}</div>'
             f'<div class="{vcls}">{big}</div>'
             f'<div class="aact-m">{esc(sub)}</div></div>'
         )
@@ -1044,8 +1095,15 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
 .today-empty{{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 12px}}
 .aact{{min-height:0;display:flex;flex-direction:column;justify-content:center;gap:2px;
   background:#20272F;border:1px solid #24344A;border-radius:12px;padding:10px 14px;
-  overflow:hidden}}
+  overflow:hidden;position:relative}}
 .aact.span2{{grid-column:span 2}}
+/* 轨迹剪影：**整格背景水印**，不占位也不让文字让路。
+   一开始贴在右侧留 56 px 给图，半栏方块的标题立刻被截成「17:13 · 西安…」
+   —— 那点装饰远不值得吃掉两三个字。铺满整格、压到 .14 的透明度，读起来
+   是「底纹」，而不是「一张小地图」。 */
+.aact-tr{{position:absolute;inset:0;width:100%;height:100%;opacity:.20;
+  pointer-events:none}}
+.aact-tr path{{fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}}
 .aact-h{{font-size:16px;color:#8C97A4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 .aact-v{{font-size:30px;font-weight:700;letter-spacing:-.8px;line-height:1.1}}
 .aact-v.sm{{font-size:24px}}
