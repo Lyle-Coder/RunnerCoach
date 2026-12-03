@@ -2894,12 +2894,74 @@ def monthly_data(month: str | None = None, types: str = "run") -> dict:
     }
 
 
+def _top_up_details(month: str, cap: int = 10, budget: float = 12.0) -> int:
+    """出月报前把当月缺轨迹的课补拉一次明细，返回拉到的条数。
+
+    明细平时只在「点开某次活动」时抓（`activity.ensure`），所以月初没点开过
+    的那几次在月历上只剩一个鞋印——用户会以为没记录。月报是「一次看整月」
+    的场景，值得多等几秒。
+
+    三道闸门，任何一个不满足就退回鞋印，绝不让出图卡住：
+    - 最多 `cap` 条、总耗时 `budget` 秒；
+    - 没登录 / 离线（`_client` 抛错）直接跳过；
+    - 每条约过一次就记 `mdet:<aid>`，跑步机那种「拉下来也没轨迹」的不会
+      每次出图都重拉。
+    """
+    from . import activity as ACT
+    from .sports import allowed_types
+
+    allow = allowed_types("run")
+    store = Store(DB)
+    try:
+        start, end = _month_bounds(month)
+        need = []
+        for r in store.activities(start, end):
+            if allow is not None and (r.get("type") or "") not in allow:
+                continue
+            aid = str(r.get("activity_id") or "")
+            if not aid or float(r.get("distance_m") or 0) <= 0:
+                continue
+            if store.get_meta(f"mdet:{aid}"):
+                continue
+            det = store.get_detail(aid)
+            if len(((det or {}).get("track") or [])) >= 8:
+                continue
+            need.append(aid)
+        if not need:
+            return 0
+        try:
+            client = _client(min_interval=0.25)
+        except Exception:          # noqa: BLE001 - 没登录就退鞋印
+            return 0
+        t0, done = time.monotonic(), 0
+        for aid in need[:cap]:
+            if time.monotonic() - t0 > budget:
+                break
+            try:
+                if ACT.ensure(store, client, aid):
+                    done += 1
+            except Exception:      # noqa: BLE001 - 单条失败不影响别的
+                pass
+            try:
+                store.set_meta(f"mdet:{aid}", "1")
+            except Exception:      # noqa: BLE001
+                pass
+        return done
+    finally:
+        store.conn.close()
+
+
 def monthly_html(month: str | None = None) -> dict:
     """月度回顾的 HTML（1080×1350）。PNG 交给 App 的 WebView 截。"""
     from .monthly import H as MH
     from .monthly import build_html
 
-    data = monthly_data(month)
+    m = month or _shift_month(dt.date.today().strftime("%Y-%m"), -1)
+    try:
+        _top_up_details(m)          # 缺明细的那几天先补一次，否则只有鞋印
+    except Exception:               # noqa: BLE001 - 补拉失败不影响出图
+        pass
+    data = monthly_data(m)
     if not data.get("ok"):
         return data
     html = build_html(data)

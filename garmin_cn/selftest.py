@@ -388,6 +388,12 @@ def run() -> int:
              ).read_text(encoding="utf-8")
     assert "fun exportMonthly(" in _ksrc and 'startsWith("monthly:")' in _ksrc, \
         "App 侧没接 monthly: 动作"
+
+    # 出图前补拉缺失明细，且**只补一次**：跑步机那种拉下来也没轨迹的，
+    # 没有 mdet 标记就会每次出图都白跑一遍网络。
+    _apisrc4 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def _top_up_details(" in _apisrc4 and 'f"mdet:{aid}"' in _apisrc4, \
+        "月报没补拉缺失明细 / 缺 mdet 去重标记"
     assert ".rb-tr{opacity" in _uisrc2, "底纹样式不在 ui.CSS：两页各写一份会分叉"
     # 列表一页 60 条，底纹只能读本地明细，绝不为装饰联网
     _apisrc3 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
@@ -7162,8 +7168,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.46 → 218：没有轨迹的日子也要上月历）。
-    assert 'versionCode = 218' in (
+    # 每次发版要同步改这里（本次 2.1.47 → 219：月报出图前补拉缺失明细）。
+    assert 'versionCode = 219' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次

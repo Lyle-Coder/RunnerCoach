@@ -41,6 +41,13 @@ def main() -> int:
         from garmin_cn import appapi, monthly
 
         month = str((qs.get("month") or [""])[0]) or None
+        # 和 App 一条路：缺明细的那几天先补一次（网页版用的是这个用户自己的
+        # 会话，抓不到就退回鞋印，不会卡住整页）
+        try:
+            appapi._top_up_details(month or appapi._shift_month(
+                __import__("datetime").date.today().strftime("%Y-%m"), -1))
+        except Exception:      # noqa: BLE001
+            pass
         data = appapi.monthly_data(month)
         if not data.get("ok"):
             html = ui.page("MONTHLY · 月度回顾", "打不开这个月",
