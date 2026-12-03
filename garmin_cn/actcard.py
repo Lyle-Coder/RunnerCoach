@@ -1486,6 +1486,60 @@ def _mix(c1: str, c2: str, k: float) -> str:
     return "#" + "".join(f"{round(a[i] + (b[i] - a[i]) * k):02x}" for i in range(3))
 
 
+# ------------------------------------------------------------------ 地形
+def terrain_card(row: dict, detail: dict, theme: dict) -> str:
+    """越野特征 + 每 5 km 衰减。两件事共用一条卡，平路长距离只出衰减那一半。"""
+    from kernel import terrain as T
+
+    info = T.summary(row, detail)
+    if not info:
+        return ""
+    km = (num(row.get("distance_m")) or 0) / 1000.0
+    trail = T.trail_like(row)
+    # 越野不做「衰减」：上下坡交替时 GAP 修正太粗，算出来常常是负的
+    # （下坡段拉快），叫「衰减」只会误导。越野看地形三项就够。
+    dec = info.get("decay") if (km >= 10 and not trail) else None
+    # 衰减超过 ±60% 基本都是「停了很久」而不是掉速，宁可空着也不给个吓人的数
+    if dec and abs(dec["pct"]) > 60:
+        dec = None
+    if not trail and not dec:
+        return ""
+
+    cells = []
+    if trail:
+        cells.append((f"{info['gain_km']:.0f}", "每公里爬升 m"))
+        cells.append((f"{info['descent']:.0f}" if info.get("descent") else "—",
+                      "累计下降 m"))
+        cells.append((f"{info['high']:.0f}" if info.get("high") is not None else "—",
+                      "最高点 m"))
+    grid = ("<div class=\"g\">" + "".join(
+        f'<div class="t"><b>{esc(v)}</b><span>{esc(k)}</span></div>'
+        for v, k in cells) + "</div>") if cells else ""
+
+    bars = ""
+    note = ""
+    if dec:
+        bl = [b for b in (info.get("blocks") or []) if b.get("gap")]
+        if bl:
+            gaps = [b["gap"] for b in bl]
+            lo, hi = min(gaps), max(gaps)
+            span = (hi - lo) or 1.0
+            items = "".join(
+                f'<i class="{"out" if b.get("outlier") else ""}" '
+                f'style="height:{18 + (hi - b["gap"]) / span * 66:.0f}%"></i>'
+                for b in bl)
+            bars = f'<div class="decb">{items}</div>'
+            note = (f'第 1 块 {pace_txt(dec["first"])} → 第 {dec["n"]} 块 '
+                    f'{pace_txt(dec["last"])}')
+    head = "越野特征" if trail else "后半程"
+    sub = (f'每 5 km {dec["per_block"]:+.1f}%' if dec
+           else ("GAP 已按爬升修正" if trail else ""))
+    return (f'<div class="card terr"><div class="ctitle">{esc(head)}'
+            f'<span>{esc(sub)}</span></div>{grid}{bars}'
+            + (f'<div class="dnote">{esc(note)}</div>' if note else "")
+            + '</div>')
+
+
 # ------------------------------------------------------------------ 组装
 def build_html(row: dict, detail: dict, photo: str | None = None,
                basemap: dict | None = None, title: str | None = None,
@@ -1945,6 +1999,8 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     </div>
   </div>
 
+  {terrain_card(row, detail, th)}
+
   <div class="{lp_cls}">
     <div class="ctitle">{lap_title}<span>{lap_sub}</span></div>
     {lap_html}
@@ -2118,6 +2174,15 @@ body{width:var(--page-w);overflow:hidden;background:#0F1319;
    两卡并排时结构一致，也不会让负荷卡中间空出一大块 */
 /* 负荷卡的说明区：**一个字号打底**（16px），层级靠字重和颜色。
    原来参照 15px、TE 14px、漂移 19px 三档字号四行，读起来像三段不相干的话。 */
+.terr .g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px}
+.terr .g b{display:block;font-size:30px;font-weight:700;line-height:1.15;
+  letter-spacing:-.6px}
+.terr .g span{font-size:15px;color:#939FAD}
+.terr .decb{display:flex;align-items:flex-end;gap:7px;height:58px;margin-top:14px}
+.terr .decb i{flex:1 1 0;border-radius:4px 4px 1px 1px;min-width:6px;
+  background:linear-gradient(180deg,rgba(92,225,208,.95),rgba(92,225,208,.35))}
+.terr .decb i.out{background:#2A3543}
+.terr .dnote{font-size:15px;color:#8FA4BF;margin-top:9px}
 .ldnote{font-size:16px;color:#8FA4BF;margin-top:10px;line-height:1.45;
   font-variant-numeric:tabular-nums}
 .drift{font-size:16px;color:#8FA4BF;line-height:1.5;margin-top:auto;

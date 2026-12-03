@@ -2796,6 +2796,26 @@ def monthly_data(month: str | None = None, types: str = "run") -> dict:
     finally:
         store.conn.close()
 
+    # 训练构成：月报的汇总只算跑步，但「力量 8 次」本身是用户要看的数，
+    # 单独统计非跑步运动给底部一行（没有就整行不画）。
+    from .sports import family as _fam
+
+    _LAB = {"strength_training": "力量", "strength": "力量", "bike": "骑行",
+            "walking": "徒步", "hiking": "徒步", "swimming": "游泳"}
+    others: dict[str, list] = {}
+    for r in rows:
+        fam = _fam(r.get("type"))
+        if fam == "run":
+            continue
+        key = _LAB.get(fam) or _LAB.get(str(r.get("type") or ""))
+        if not key:
+            continue
+        cell = others.setdefault(key, [0, 0.0])
+        cell[0] += 1
+        cell[1] += float(r.get("duration_s") or 0) / 3600.0
+    others_out = [{"label": k, "n": v[0], "h": round(v[1], 1)}
+                  for k, v in sorted(others.items(), key=lambda kv: -kv[1][0])][:3]
+
     cur = _magg(picked)
     y, m = (int(x) for x in month.split("-"))
     months = []
@@ -2885,6 +2905,7 @@ def monthly_data(month: str | None = None, types: str = "run") -> dict:
         "prev": {**_magg(prev), "label": f"{int(_shift_month(month, -1)[5:7])} 月"},
         "months": months,
         "most": most,
+        "others": others_out,
         "prs": prs,
         # 三类关键日：月历上分别描绿 / 琥珀 / 青框，跟之最卡一一对应
         "mark": mark,

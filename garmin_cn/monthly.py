@@ -467,6 +467,15 @@ def _status(d: dict) -> str:
         '</div>')
 
 
+def _others(d: dict) -> str:
+    """月报汇总只算跑步，但力量/骑行这些练了就该看见——放落款上方一行。"""
+    items = d.get("others") or []
+    if not items:
+        return ""
+    txt = " · ".join(f'{o["label"]} {o["n"]} 次' for o in items)
+    return f'<div class="others">另有 {esc(txt)}</div>'
+
+
 # ---------------------------------------------------------------- 落款
 def _foot(d: dict) -> str:
     label = str(d.get("label") or "")
@@ -666,6 +675,9 @@ b,i,em,small,.hn,.hn small,.mv,.hs b,.grp b{font-variant-numeric:tabular-nums}
 .labs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));font-size:11px;
   color:#6C7C90;text-align:center;margin-top:4px}
 
+.others{flex:0 0 auto;font-size:11.5px;color:#7E8DA1;letter-spacing:.2px;
+  padding:0 4px;margin-top:-2px}
+
 /* 落款 */
 .foot{flex:0 0 auto;display:flex;align-items:center;gap:9px;
   border-top:1px solid rgba(255,255,255,.06);padding-top:9px}
@@ -715,6 +727,7 @@ def build_html(d: dict) -> str:
         + _records(d)
         + _calendar(d)
         + (f'<div class="dual">{dual}</div>' if dual else "")
+        + _others(d)
         + _foot(d)
         + "</div>")
     return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'

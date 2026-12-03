@@ -374,6 +374,14 @@ def run() -> int:
     for _p in _md.get("prs") or []:
         assert "v" in _p and "txt" in _p
 
+    # 地形/掉速：GAP 系数或块切法错了图上完全看不出来
+    from kernel import terrain as _TER
+
+    _TER.check()
+    _acsrc = (ROOT / "garmin_cn/actcard.py").read_text(encoding="utf-8")
+    assert "terrain_card(row, detail, th)" in _acsrc, "活动卡没接越野/掉速块"
+    assert _md.get("others") is not None, "月报缺「训练构成」（力量次数）"
+
     # 月报入口：历史页月视图的行上要有按钮，网页版要有落地页——
     # 否则 App 里点了出图、浏览器里点了没反应（死按钮）。
     _hsrc3 = (ROOT / "garmin_cn/history.py").read_text(encoding="utf-8")
@@ -7168,8 +7176,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.47 → 219：月报出图前补拉缺失明细）。
-    assert 'versionCode = 219' in (
+    # 每次发版要同步改这里（本次 2.1.48 → 220：越野特征 + 每 5km 掉速 + 力量次数）。
+    assert 'versionCode = 220' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
