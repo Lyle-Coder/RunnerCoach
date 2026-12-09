@@ -320,62 +320,25 @@ object WidgetRender {
         // "今日已训练 · 放松恢复" 的前半截是状态，卡片头已有「已完成」，
         // 正文只留动作名；否则窄卡上一定会被 ellipsize。
         val title = full.split(" · ").lastOrNull()?.takeIf { it.isNotBlank() } ?: full
-        val wd = p?.optInt("week_done", 0) ?: 0
-        val wp = p?.optInt("week_planned", 0) ?: 0
         val mins = p?.optInt("minutes", 0) ?: 0
-        val sub = if (narrow) {
-            "本周 $wd/$wp 次" + if (mins > 0) " · $mins 分" else ""
-        } else {
-            "本周完成 $wd/$wp 次" + if (mins > 0) " · $mins 分钟" else ""
+        // 7 格周历在方形/窄卡上日标签会贴边，而且用户已明确不要每周小结；
+        // 只留课名 + 本次时长，不画周历。
+        val sub = when {
+            mins > 0 -> "预计 $mins 分钟"
+            rest -> "今天休息"
+            else -> ""
         }
 
-        val t1 = body.t + sp * 0.92f
         val big = tp(sp * 0.92f, INK, true)
-        txt(c, ellip(big, title, body.w), body.l, t1, big)
         val sp0 = tp(sp * 0.62f, MUTED)
-        // 课名是大字，行距按两个字号算；固定 0.78sp 时大字下缘会压住副标题
-        val t2 = t1 + big.textSize * 0.42f + sp0.textSize * 1.10f
-        txt(c, ellip(sp0, sub, body.w), body.l, t2, sp0)
-
-        val arr = p?.optJSONArray("week")
-        val n = arr?.length() ?: 0
-        if (n == 0 || arr == null) return
-        val dotH = min(sp * 0.72f, body.h * 0.20f).coerceAtLeast(6f)
-        val dotTop = max(t2 + sp * 0.36f, body.bot - dotH - sp * 0.72f)
-        val slot = body.w / n
-        val dw = slot * 0.70f
-        val dp = tp(min(sp * 0.54f, dotH * 0.58f), MUTED)
-        for (i in 0 until n) {
-            val o = arr.optJSONObject(i)
-            val st = o?.optString("state") ?: "rest"
-            val col = when (st) {
-                "done" -> GREEN
-                "missed" -> RED
-                "extra" -> CYAN
-                "plan" -> ACCENT
-                else -> alpha(INK, 0.16f)
-            }
-            val x = body.l + i * slot + (slot - dw) / 2f
-            val rr = RectF(x, dotTop, x + dw, dotTop + dotH)
-            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = alpha(col, if (st == "rest") 0.9f else 0.94f)
-            }
-            c.drawRoundRect(rr, dotH * 0.28f, dotH * 0.28f, fill)
-            if (st == "done") {
-                val ck = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeWidth = max(1.5f, dotH * 0.10f)
-                    strokeCap = Paint.Cap.ROUND
-                    this.color = 0xFF0B1A14.toInt()
-                }
-                val path = Path()
-                path.moveTo(x + dw * 0.25f, dotTop + dotH * 0.52f)
-                path.lineTo(x + dw * 0.45f, dotTop + dotH * 0.72f)
-                path.lineTo(x + dw * 0.78f, dotTop + dotH * 0.30f)
-                c.drawPath(path, ck)
-            }
-            txt(c, o?.optString("d") ?: "", x + dw / 2f,
-                dotTop + dotH + dp.textSize * 0.95f, dp, Paint.Align.CENTER)
+        val hasSub = sub.isNotBlank()
+        val lineGap = if (hasSub) sp0.textSize * 1.35f else 0f
+        val t1 = body.t + (body.h - big.textSize - lineGap) / 2f +
+            big.textSize * 0.85f
+        txt(c, ellip(big, title, body.w), body.l, t1, big)
+        if (hasSub) {
+            txt(c, ellip(sp0, sub, body.w), body.l,
+                t1 + sp0.textSize * 1.35f, sp0)
         }
     }
 
@@ -403,13 +366,13 @@ object WidgetRender {
         val ai = data.optJSONObject("ai")
         val text = (ai?.optString("text") ?: "").trim()
         if (text.isBlank()) {
-            val wd = p?.optInt("week_done", 0) ?: 0
-            val wp = p?.optInt("week_planned", 0) ?: 0
             val mins = p?.optInt("minutes", 0) ?: 0
-            val sub = "本周完成 $wd/$wp 次" + if (mins > 0) " · $mins 分钟" else ""
-            val sp0 = tp(sp * 0.55f, MUTED)
-            txt(c, ellip(sp0, sub, body.w), body.l,
-                titleBase + sp0.textSize * 1.5f, sp0)
+            val sub = if (mins > 0) "预计 $mins 分钟" else ""
+            if (sub.isNotBlank()) {
+                val sp0 = tp(sp * 0.55f, MUTED)
+                txt(c, ellip(sp0, sub, body.w), body.l,
+                    titleBase + sp0.textSize * 1.5f, sp0)
+            }
             return
         }
 
