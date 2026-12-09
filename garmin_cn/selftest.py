@@ -8177,7 +8177,10 @@ def run() -> int:
     assert _wsizes, "小组件版式尺寸没定义"
     _wmax = max(max(int(a), int(b)) for a, b in _wsizes)
     assert _wmax <= 900, f"小组件版式长边 {_wmax} 过大（>900 体积失控）"
-    assert "setImageViewBitmap" in _ktw, "小组件没把位图塞进 RemoteViews"
+    # 2026-12-09 起改成 setImageViewUri + content://（绕开 Binder 的位图
+    # 1MB 限制，也顺带解决拉伸发虚），两种都算合格，但必须有一个。
+    assert ("setImageViewUri" in _ktw or "setImageViewBitmap" in _ktw), \
+        "小组件没把图塞进 RemoteViews"
     assert "requestPinAppWidget" in _kt3, \
         "「我的 → 桌面小组件」没有绕过 ColorOS 卡片中心的直接添加入口"
     assert "override fun onConfigurationChanged(newConfig: Configuration)" in _kt3, \
