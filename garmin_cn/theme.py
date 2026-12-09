@@ -261,9 +261,14 @@ _PALETTES = {
     ),
 }
 
-THEMES = tuple({k: _PALETTES[t][k] for k in ("id", "name", "desc", "dots")}
-               for t in (DARK, FOREST, TWILIGHT, WHITE_ORANGE, FOG_BLUE,
-                         WHITE_PURPLE, WHITE_GREEN, STARRY, RAINBOW, XMAS))
+# 皮肤选择页要在右侧画一条「预览」：底色 + 轨迹色 + 强调点。所以除了
+# id/name/desc/dots，还得把 bg/surface/brand/cyan 带出去 —— 只给 dots 的话
+# 预览只能靠猜色，十套皮肤会画成一模一样的蓝（踩过）。
+THEMES = tuple(
+    {k: _PALETTES[t][k] for k in ("id", "name", "desc", "dots")}
+    | {k: _PALETTES[t].get(k, "") for k in ("bg", "surface", "brand", "cyan")}
+    for t in (DARK, FOREST, TWILIGHT, WHITE_ORANGE, FOG_BLUE,
+              WHITE_PURPLE, WHITE_GREEN, STARRY, RAINBOW, XMAS))
 
 
 def _ids() -> set[str]:

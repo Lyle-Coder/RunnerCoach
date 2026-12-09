@@ -3856,7 +3856,9 @@ def run() -> int:
     # 「公里节点消失」。做法是沿法线左右交替推开一个半径，**绝不跳过**：
     # 跳过就会漏号（2、19、21 直接不见），比轻微堆叠难看得多。
     assert "const usedK = new Map();" in _mo_src, "同一采样点的公里点没做沿线错开"
-    assert "const back = cnt * rad * 0.9;" in _mo_src, "沿线错开量没实现"
+    assert "const ahead = cnt * rad * 0.95;" in _mo_src, "沿线错开量没实现"
+    assert "const lx = px[k] + tx / tlen * ahead;" in _mo_src, \
+        "错开方向朝后：6 会画到 5 的前面（用户报过）"
     assert "const side = (km % 2 === 0)" not in _mo_src, "又在左右平移：用户要求在轨迹上"
     assert "kmFree" not in _mo_src, "又回到「挤不下就跳过」：会漏号"
     assert "if (!spot) continue;" not in _mo_src, "又回到「挤不下就跳过」：会漏号"

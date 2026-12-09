@@ -1655,6 +1655,7 @@ function drawTrack(rt, hd) {
   // 只有 15~20px，看着并不重叠也被判成碰撞，于是成片漏号）。
   // 唯一要处理的例外：两个公里落到同一个采样点时（采样比 1km 还稀），沿
   // **轨迹切线**错开半格，否则后画的会把前一个整块盖掉。
+  // 升序遍历：大数字后画，自然压在小数字上面（用户要求「大的在上」）。
   const usedK = new Map();
   for (const [km, k] of KM_MARKS) {
     if (T[k] > rt) continue;   // 还没跑到：不画，不提前透露后面的公里点
@@ -1666,9 +1667,11 @@ function drawTrack(rt, hd) {
     const tlen = Math.sqrt(tx * tx + ty * ty) || 1;
     const cnt = usedK.get(k) || 0;
     usedK.set(k, cnt + 1);
-    const back = cnt * rad * 0.9;              // 沿线往后退，仍落在轨迹上
-    const lx = px[k] - tx / tlen * back;
-    const ly = py[k] - ty / tlen * back;
+    // 同一采样点撞车时**往前走**：往后退会让 6 画到 5 的前面（用户看到的
+    // 「5 出现在 6 后面」就是这个）。方向必须和行进方向一致。
+    const ahead = cnt * rad * 0.95;
+    const lx = px[k] + tx / tlen * ahead;
+    const ly = py[k] + ty / tlen * ahead;
     ctx.beginPath(); ctx.arc(lx, ly, rad, 0, 7);
     ctx.fillStyle = '#0F1319'; ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.88)'; ctx.stroke();

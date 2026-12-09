@@ -3699,7 +3699,49 @@ _SKIN_CSS = """
 .skinnow{font-size:10px;font-weight:600;color:var(--brand-ink);
   border:1px solid var(--line-brand);border-radius:999px;padding:2px 7px;
   white-space:nowrap}
+/* 右侧预览条：右实左虚，向左渐隐进卡片，像"贴在卡片右边缘"。
+   不用截图而是用主题自己的 token 现画：换肤时自动跟着变，也不拖慢页面。 */
+.skinpeek{flex:0 0 auto;width:104px;height:46px;border-radius:12px;
+  overflow:hidden;pointer-events:none;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);
+  -webkit-mask-image:linear-gradient(to right,rgba(0,0,0,0),#000 58%);
+  mask-image:linear-gradient(to right,rgba(0,0,0,0),#000 58%)}
+.skinpeek svg{display:block;width:100%;height:100%}
+@media(max-width:340px){.skinpeek{width:76px}}
 """
+
+
+def _skin_peek(t: dict) -> str:
+    """皮肤选项右侧的「一眼看懂」预览条：底色 + 轨迹色 + 两个特征色块。
+
+    右侧实、向左渐隐（CSS mask），像从卡片右缘透出来，不跟左边文字抢注意力。
+    内部一律用渐变过渡，不放硬边色块 —— 直接在底色上叠一个 surface 矩形会在
+    渐隐区里留下一条竖线（看着像渲染错误）。
+
+    为什么不放截图：皮肤有十几套，每套截图会拖慢页面，也没法跟着默认主题
+    切换；用主题自己的 token 现画反而最准。
+    """
+    tid = esc(str(t.get("id") or "x"))
+    bg = esc(str(t.get("bg") or "#0B0F14"))
+    sf = esc(str(t.get("surface") or "#121820"))
+    br = esc(str(t.get("brand") or "#2563EB"))
+    cy = esc(str(t.get("cyan") or "#22D3EE"))
+    dots = t.get("dots") or ()
+    d1 = esc(str(dots[-1] if len(dots) > 2 else br))
+    return (
+        '<span class="skinpeek" aria-hidden="true">'
+        '<svg viewBox="0 0 104 46" preserveAspectRatio="none">'
+        f'<defs><linearGradient id="skg-{tid}" x1="0" y1="0" x2="1" y2="0">'
+        f'<stop offset="0" stop-color="{sf}" stop-opacity="0"/>'
+        f'<stop offset="1" stop-color="{sf}" stop-opacity=".85"/></linearGradient></defs>'
+        f'<rect width="104" height="46" fill="{bg}"/>'
+        f'<rect width="104" height="46" fill="url(#skg-{tid})"/>'
+        f'<path d="M2 40 C 22 34, 34 36, 48 26 S 78 22, 98 9" fill="none" '
+        f'stroke="{br}" stroke-width="3.2" stroke-linecap="round"/>'
+        f'<circle cx="48" cy="26" r="3.4" fill="{cy}"/>'
+        f'<rect x="84" y="8" width="16" height="5" rx="2.5" fill="{d1}" opacity=".85"/>'
+        f'<rect x="88" y="33" width="12" height="4" rx="2" fill="{br}" opacity=".45"/>'
+        '</svg></span>')
 
 
 def theme_page(message: str = "") -> str:
@@ -3718,7 +3760,7 @@ def theme_page(message: str = "") -> str:
             f'<button class="skinopt{" on" if on else ""}" type="submit">'
             f'<span class="skindots">{dots}</span>'
             f'<span class="skinmeta"><b>{esc(t["name"])}</b></span>'
-            f'{badge}</button></form>')
+            f'{badge}{_skin_peek(t)}</button></form>')
     msg = f'<p class="note">{esc(message)}</p>' if message else ""
     body = (msg + '<p class="note">选一个界面配色，立即生效并记住。'
             '只影响界面；导出的图片和视频配色不变。</p>'
