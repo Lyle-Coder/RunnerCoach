@@ -75,10 +75,18 @@ POWER = {
         ("台阶上步", 3, 10, None, "10 次/侧 · 全脚踩实 不借反弹", "LUNGE", "LUNGE"),
         ("离心下蹲", 3, 8, None, "8 次 · 数 4 秒下 立刻起", "SQUAT", "GOBLET_SQUAT"),
         ("提踵", 3, 15, None, "15 次 · 顶端停 1 秒", "CALF_RAISE", "STANDING_CALF_RAISE")],
-    4: [("死虫", 3, 10, None, "10 次/侧 · 腰贴地 对侧手脚", "CORE", ""),
-        ("鸟狗", 3, 10, None, "10 次/侧 · 骨盆不转", "CORE", ""),
+    # 力量 B：原方案是「死虫 / 鸟狗 / 侧平板 / 弹力带侧向走 / 单脚站」，
+    # 但这四个在国区动作库里找不到枚举（DEAD_BUG、BIRD_DOG、LATERAL_BAND_WALK
+    # 等 20 多种写法全部被服务端静默清空），手表只显示「开始」。
+    # 按训练目的换成有标准名的等价动作，宁可换动作也要让手表喊得出名字：
+    #   死虫（核心抗伸展）→ 平板支撑
+    #   鸟狗（抗旋 + 臀）  → 俄罗斯转体
+    #   弹力带侧走（臀中） → 侧弓步
+    # 单脚站例外：国区库确实没有平衡类枚举，保留 CORE 类别名。
+    4: [("平板支撑", 3, None, 30, "30 秒 · 腰不塌臀不翘", "PLANK", "PLANK"),
+        ("俄罗斯转体", 3, 20, None, "20 次（左右各算一次）· 腰背挺直", "CORE", "RUSSIAN_TWIST"),
         ("侧平板", 3, None, 30, "30 秒/侧", "PLANK", "SIDE_PLANK"),
-        ("弹力带侧向走", 3, 12, None, "12 步/侧 · 臀中发力", "BANDED_EXERCISES", ""),
+        ("侧弓步", 3, 10, None, "10 次/侧 · 膝盖对准脚尖 臀中发力", "LUNGE", "SIDE_LUNGE"),
         ("单脚站", 3, None, 45, "45 秒/侧 · 闭眼更难", "CORE", "")],
 }
 
@@ -180,8 +188,11 @@ def _power_steps(idx: int, order0: int) -> list[dict]:
             body["exerciseName"] = ex
         steps.append(_repeat(order, sets,
                              [body,
-                              _step(0, "recovery", "lap", 0, None,
-                                    "组间休息 / 换边 · 按 Lap 进下一组")]))
+                              # 休息固定 30 秒（用户 2026-12-09 指定）：按 lap
+                              # 虽然灵活，但组间不需要你判断「歇够了没有」，
+                              # 到点自动走更省心；要提前结束按一下 lap 也能跳。
+                              _step(0, "recovery", "fixed_rest", 30, None,
+                                    "组间休息 / 换边 · 30 秒")]))
         order += 1
     return steps
 
