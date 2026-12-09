@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 桌面小组件：整块就是一张透明的图（辉光看板），点一下打开 App。
-     图片由 WidgetRender 用 Canvas 画，布局里只留 ImageView。 -->
+<!-- 桌面小组件：整块是一张深色看板图，点一下打开 App。
+     图片由 WidgetRender 画，经 WidgetImageProvider 以 content:// 交给桌面，
+     不走 RemoteViews 的位图参数，避免 1MB Binder 限制把图压糊。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
@@ -11,6 +12,5 @@
         android:layout_height="match_parent"
         android:adjustViewBounds="true"
         android:contentDescription="@string/widget_desc"
-        android:src="@mipmap/ic_launcher"
         android:scaleType="fitCenter" />
 </FrameLayout>

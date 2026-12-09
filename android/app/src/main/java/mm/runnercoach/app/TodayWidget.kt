@@ -7,22 +7,26 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.widget.RemoteViews
 import com.chaquo.python.Python
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
 
 /**
- * 桌面小组件：把「辉光看板」画成透明底的图贴在桌面上。
+ * 桌面小组件：把「辉光看板」画成一张深色图贴在桌面上。
  *
- * 取数走 Python（`appapi.widget_data`），绘制走原生 Canvas（见 WidgetRender），
- * 因为小组件没有 Activity 窗口，离屏 WebView 渲不出来。
- *
- * 三种规格由系统回调的 options 决定（2×4 / 3×4 / 4×4），改尺寸时重新画一张。
- * 刷新周期 30 分钟（`updatePeriodMillis`），这是系统允许的最快值。
+ * 取数走 Python（`appapi.widget_data`），绘制走原生 Canvas（见 WidgetRender）。
+ * 图片不走 RemoteViews 的位图参数：那受 Binder 1MB 限制，560px 的图在
+ * 1300px 的宽格子上会被拉糊。这里把高清 PNG 写进 filesDir，由
+ * WidgetImageProvider 以 content:// 交给桌面 ImageView，格子多大就画多大。
+ * 刷新周期 30 分钟（`updatePeriodMillis`），系统允许的最快值。
  */
 class TodayWidget : AppWidgetProvider() {
     companion object {
@@ -78,6 +82,33 @@ class TodayWidget : AppWidgetProvider() {
             }
             ctx.sendBroadcast(i)
         }
+
+        /**
+         * 桌面包读取 content:// 需要授权。grantUriPermission 按包名给即可，
+         * 这里把 HOME 应用和 ColorOS 常见桌面/负一屏都带上。
+         */
+        private fun grantImage(ctx: Context, uri: Uri) {
+            val pkgs = mutableSetOf(
+                "com.android.launcher",
+                "com.oplus.launcher",
+                "com.coloros.assistantscreen",
+            )
+            try {
+                val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                ctx.packageManager.queryIntentActivities(home, 0).forEach {
+                    pkgs += it.activityInfo.packageName
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "home packages", t)
+            }
+            pkgs.forEach { pkg ->
+                try {
+                    ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (t: Throwable) {
+                    // 包不存在之类，忽略
+                }
+            }
+        }
     }
 
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
@@ -121,40 +152,62 @@ class TodayWidget : AppWidgetProvider() {
     ) {
         val o = opts ?: loadOptions(ctx, id) ?: mgr.getAppWidgetOptions(id)
         if (opts != null) saveOptions(ctx, id, opts)
-        // 当前格子就是 MIN 这一组；MAX 是「最多能拉到多大」，不是当前
-        // 高度。之前拿 MIN_WIDTH × MAX_HEIGHT 算，宽格子会被当成更高的
-        // 比例，fitCenter 后左右留白。
+        // 当前格子就是 MIN 这一组；MAX 是「最多能拉到多大」，不是当前高度。
         val minW = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 140)
         val minH = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 280)
-        val w = minW.coerceAtLeast(1)
-        val h = minH.coerceAtLeast(1)
-        val size = WidgetRender.pick(w, h)
-        // 画布也按桌面实际宽高比生成：比如 2×4 是 420×840，
-        // ColorOS 报 193×274 时就画 591×840，不再用固定 630×840 留白。
-        val ratio = w.toFloat() / h
-        val pxW: Int
-        val pxH: Int
-        if (ratio >= 1f) {
-            pxW = 840
-            pxH = Math.max(1, Math.round(840f / ratio).toInt())
-        } else {
-            pxH = 840
-            pxW = Math.max(1, Math.round(840f * ratio).toInt())
-        }
+        val wDp = minW.coerceAtLeast(1)
+        val hDp = minH.coerceAtLeast(1)
 
-        val views = RemoteViews(ctx.packageName, R.layout.widget_card)
+        val ratio = wDp.toFloat() / hDp
+        // 逻辑画布按宽高比选：宽版用 840，竖版/方形用 560。字号是画布
+        // 绝对像素，画布太大竖版字会变小；分成两档才能同时保证宽版不裁切、
+        // 竖版字够大。输出分辨率再按格子 dp×density 放大，最多 1400px。
+        val designMax = if (ratio >= 1.3f) 840f else 560f
+        val designW: Float
+        val designH: Float
+        if (ratio >= 1f) {
+            designW = designMax
+            designH = designMax / ratio
+        } else {
+            designH = designMax
+            designW = designMax * ratio
+        }
+        val size = WidgetRender.pick(designW.toInt(), designH.toInt())
+
+        val density = ctx.resources.displayMetrics.density
+        val viewW = (wDp * density).toInt().coerceAtLeast(1)
+        val viewH = (hDp * density).toInt().coerceAtLeast(1)
+        val outScale = min(1f, 1400f / max(viewW, viewH).toFloat())
+        val outW = max(1, (viewW * outScale).toInt())
+        val outH = max(1, (viewH * outScale).toInt())
+
+        val data = loadData(ctx)
         val raw = try {
-            WidgetRender.render(loadData(ctx), size, pxW, pxH)
+            WidgetRender.render(data, size, outW, outH, outW / designW)
         } catch (t: Throwable) {
             Log.w(TAG, "render", t)
-            // 画不出来也不能留白：退回上一次的图，没有就提示打开 App
-            loadCached(ctx, size) ?: fallback(ctx, size)
+            return
         }
-        // RemoteViews 走 Binder；840×840 的 ARGB 图接近 2.8 MB，部分 ROM
-        // （OPPO/ColorOS 实测）会直接拒绝或让桌面只显示空白。缩到 448px
-        // 以内再发，透明像素用 ARGB 保留，不能转 RGB_565（透明会变黑）。
-        val bmp = fitForRemoteViews(raw)
-        views.setImageViewBitmap(R.id.widget_img, bmp)
+        val file = File(ctx.filesDir, "widget_$id.png")
+        try {
+            FileOutputStream(file).use { out ->
+                raw.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "png", t)
+            raw.recycle()
+            return
+        }
+        raw.recycle()
+
+        // 加一个时间戳，确保桌面每次拿到的都是新 URI，不会读到旧缓存。
+        val uri = Uri.parse(
+            "content://${ctx.packageName}.widget/widget_$id.png?v=${System.currentTimeMillis()}",
+        )
+        grantImage(ctx, uri)
+
+        val views = RemoteViews(ctx.packageName, R.layout.widget_card)
+        views.setImageViewUri(R.id.widget_img, uri)
 
         // 点一下打开 App
         val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
@@ -173,24 +226,6 @@ class TodayWidget : AppWidgetProvider() {
         } catch (t: Throwable) {
             Log.w(TAG, "updateAppWidget", t)
         }
-        saveCached(ctx, size, bmp)
-    }
-
-    private fun fitForRemoteViews(src: Bitmap): Bitmap {
-        // 2×4 实机内容区约 496×928 px：448 会被放大两倍发虚，560 时
-        // ARGB 约 650 KB，仍在 Binder 1 MB 内（ColorOS 实测可正常显示）。
-        val maxSide = 560
-        val scale = minOf(1.0, maxSide.toDouble() / maxOf(src.width, src.height))
-        val w = Math.max(1, Math.round(src.width * scale).toInt())
-        val h = Math.max(1, Math.round(src.height * scale).toInt())
-        val scaled = if (w == src.width && h == src.height) src
-        else Bitmap.createScaledBitmap(src, w, h, true)
-        // copy 一定产生新对象；即使尺寸没变也走一次，确保 RemoteViews
-        // 拿到的是普通软件位图，而不是可能的 hardware bitmap。
-        val out = scaled.copy(Bitmap.Config.ARGB_8888, false) ?: scaled
-        if (scaled !== src) src.recycle()
-        if (out !== scaled) scaled.recycle()
-        return out
     }
 
     /** Python 取数；失败返回空对象，绘制那边会显示「待同步」。 */
@@ -206,36 +241,5 @@ class TodayWidget : AppWidgetProvider() {
             Log.w(TAG, "widget_data", t)
             JSONObject().put("ok", false)
         }
-    }
-
-    private fun cacheFile(ctx: Context, size: WidgetRender.Size): File =
-        File(ctx.filesDir, "widget_${size.name}.png")
-
-    private fun loadCached(ctx: Context, size: WidgetRender.Size): Bitmap? = try {
-        val f = cacheFile(ctx, size)
-        if (f.isFile && f.length() > 0) {
-            android.graphics.BitmapFactory.decodeFile(f.absolutePath)
-        } else null
-    } catch (t: Throwable) {
-        null
-    }
-
-    private fun saveCached(ctx: Context, size: WidgetRender.Size, bmp: Bitmap) {
-        try {
-            cacheFile(ctx, size).outputStream().use {
-                bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "save cache", t)
-        }
-    }
-
-    /** 连缓存都没有时的兜底：画一张「打开 App 同步」，不能留一块透明的空白。 */
-    private fun fallback(ctx: Context, size: WidgetRender.Size): Bitmap = try {
-        WidgetRender.render(
-            JSONObject().put("ok", false).put("error", "打开 App 同步"), size)
-    } catch (t: Throwable) {
-        Log.w(TAG, "fallback", t)
-        Bitmap.createBitmap(size.pxW, size.pxH, Bitmap.Config.ARGB_8888)
     }
 }

@@ -28,6 +28,11 @@
          resolveActivity 即使装了高德也返回 null，会被误判成「没装」而走网页。 -->
     <queries>
         <package android:name="com.autonavi.minimap" />
+        <!-- 小组件图片 grant 给当前桌面 -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
     </queries>
 
     <application
@@ -112,6 +117,12 @@
         <provider
             android:name=".ApkProvider"
             android:authorities="${applicationId}.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <!-- 小组件高清图出口：只给桌面包 grant 读权限，不对外导出 -->
+        <provider
+            android:name=".WidgetImageProvider"
+            android:authorities="${applicationId}.widget"
             android:exported="false"
             android:grantUriPermissions="true" />
         <receiver

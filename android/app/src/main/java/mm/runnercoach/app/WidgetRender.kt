@@ -35,7 +35,7 @@ import kotlin.math.min
 object WidgetRender {
     enum class Size(val pxW: Int, val pxH: Int, val sp: Float, val wide: Boolean = false) {
         TALL(420, 840, 38f),                  // 2×4 竖（只放 3 张卡，字号优先）
-        MID(630, 840, 38f),                   // 3×4
+        MID(630, 840, 30f),                   // 3×4（2 列卡窄，字号要收一档）
         FULL(840, 840, 38f),                  // 4×4
         WIDE(840, 420, 36f, wide = true),     // 4×2 横
     }
@@ -79,11 +79,26 @@ object WidgetRender {
         render(data, size, size.pxW, size.pxH)
 
     /** 按桌面实际给的宽高比画，避免固定 4:5 / 1:1 图片在容器里被 letterbox。 */
-    fun render(data: JSONObject, size: Size, pxW: Int, pxH: Int): Bitmap {
-        val w = pxW.coerceAtLeast(1)
-        val h = pxH.coerceAtLeast(1)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    fun render(data: JSONObject, size: Size, pxW: Int, pxH: Int): Bitmap =
+        render(data, size, pxW, pxH, 1f)
+
+    /**
+     * 高分辨率重绘：`scale` 只放大画布，不改逻辑尺寸/字号。
+     * 桌面 RemoteViews 直接传位图受 Binder 1MB 限制，只能传 560px 的图再
+     * 被拉大两倍；现在由桌面里的 WidgetView 按真实格子大小调用，文字按
+     * 真实像素重画，不再发虚。
+     */
+    fun render(
+        data: JSONObject, size: Size, pxW: Int, pxH: Int, scale: Float,
+    ): Bitmap {
+        val outW = pxW.coerceAtLeast(1)
+        val outH = pxH.coerceAtLeast(1)
+        val k = scale.coerceAtLeast(0.01f)
+        val w = outW / k
+        val h = outH / k
+        val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
+        c.scale(k, k)
         c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         // 壁纸不可控：先铺一层深色底，文字才不会被花壁纸吃掉。
         // 仍留一点透明，边缘看起来像压暗的玻璃，而不是纯黑矩形。
@@ -183,6 +198,7 @@ object WidgetRender {
         val sc = rd?.optDouble("score", Double.NaN) ?: Double.NaN
         val level = rd?.optString("level")?.takeIf { it.isNotBlank() } ?: "待同步"
         val body = panel(c, b, sp, "今日恢复度", tint, "")
+        val narrow = b.w < sp * 8f
 
         val parts = rd?.optJSONArray("parts")
         // 横版卡矮，四条分项会挤成一根线：少画一条换可读性
@@ -221,8 +237,14 @@ object WidgetRender {
         for (i in 0 until n) {
             val p = parts.optJSONObject(i) ?: continue
             val v = p.optDouble("score", 0.0).toFloat()
+            val raw = p.optString("name")
+            val name = if (narrow) when (raw) {
+                "静息心率" -> "静息"
+                "身体电量" -> "电量"
+                else -> raw
+            } else raw
             val top = body.t + i * rowH + rowH * 0.04f
-            pair(c, p.optString("name"), v.toInt().toString(),
+            pair(c, name, v.toInt().toString(),
                 px, body.r, top + fs, lp, vp, fs * 0.40f)
             bar(c, px, top + fs * 1.35f, body.r - px,
                 min(sp * 0.20f, rowH * 0.20f).coerceAtLeast(3f),
@@ -290,13 +312,22 @@ object WidgetRender {
             else -> "待完成"
         }
         val noteTint = if (done) GREEN else if (rest) MUTED else YELLOW
-        val body = panel(c, b, sp, "今日训练计划", CARB, note, noteTint)
+        val narrow = b.w < sp * 8f
+        val head = if (narrow) "今日训练" else "今日训练计划"
+        val body = panel(c, b, sp, head, CARB, note, noteTint)
 
-        val title = p?.optString("title")?.takeIf { it.isNotBlank() } ?: "自主训练"
+        val full = p?.optString("title")?.takeIf { it.isNotBlank() } ?: "自主训练"
+        // "今日已训练 · 放松恢复" 的前半截是状态，卡片头已有「已完成」，
+        // 正文只留动作名；否则窄卡上一定会被 ellipsize。
+        val title = full.split(" · ").lastOrNull()?.takeIf { it.isNotBlank() } ?: full
         val wd = p?.optInt("week_done", 0) ?: 0
         val wp = p?.optInt("week_planned", 0) ?: 0
         val mins = p?.optInt("minutes", 0) ?: 0
-        val sub = "本周完成 $wd/$wp 次" + if (mins > 0) " · $mins 分钟" else ""
+        val sub = if (narrow) {
+            "本周 $wd/$wp 次" + if (mins > 0) " · $mins 分" else ""
+        } else {
+            "本周完成 $wd/$wp 次" + if (mins > 0) " · $mins 分钟" else ""
+        }
 
         val t1 = body.t + sp * 0.92f
         val big = tp(sp * 0.92f, INK, true)
@@ -404,7 +435,9 @@ object WidgetRender {
         val steps = data.optDouble("steps", 0.0).toFloat()
         val goal = data.optDouble("step_goal", 0.0).toFloat()
         val pct = if (goal > 0f) (steps / goal * 100f).coerceAtMost(100f) else 0f
-        val body = panel(c, b, sp, "今日活动", CYAN, "步数 ${pct.toInt()}%")
+        val narrow = b.w < sp * 8f
+        val note = if (narrow) "${pct.toInt()}%" else "步数 ${pct.toInt()}%"
+        val body = panel(c, b, sp, "今日活动", CYAN, note)
 
         val acts = data.optJSONArray("acts")
         val n = min(acts?.length() ?: 0, 3)
@@ -429,8 +462,11 @@ object WidgetRender {
             if (n > 0 && acts != null) {
                 val a = acts.optJSONObject(0)
                 val y = barY + fs * 1.55f
-                pair(c, a.optString("name").trim(),
-                    "${f1(a.optDouble("km", 0.0))} km · ${a.optInt("min", 0)}′",
+                val km = f1(a.optDouble("km", 0.0))
+                val time = a.optInt("min", 0)
+                val value = if (narrow) "$km" + "km · ${time}′"
+                else "$km km · ${time}′"
+                pair(c, a.optString("name").trim(), value,
                     body.l, body.r, y, lp, vp, fs * 0.40f)
             } else {
                 txt(c, "今天还没有训练记录", body.l, barY + fs * 1.55f, lp)
@@ -665,7 +701,7 @@ object WidgetRender {
     }
 
     /** 右下角一团品牌色光晕：看板那道「辉光」的小组件版，压得很淡不糊文字。 */
-    private fun drawGlow(c: Canvas, w: Int, h: Int, color: Int) {
+    private fun drawGlow(c: Canvas, w: Float, h: Float, color: Int) {
         val r = min(w, h) * 0.62f
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
