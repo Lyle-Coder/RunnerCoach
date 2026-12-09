@@ -493,8 +493,12 @@ object WidgetRender {
                 val a = acts.optJSONObject(i) ?: continue
                 val km = a.optDouble("km", 0.0).toFloat()
                 val y = body.t + i * rowH
-                pair(c, a.optString("name").trim(),
-                    "${f1(km.toDouble())} km · ${a.optInt("min", 0)}′",
+                val value = if (narrow) {
+                    "${f1(km.toDouble())}km·${a.optInt("min", 0)}′"
+                } else {
+                    "${f1(km.toDouble())} km · ${a.optInt("min", 0)}′"
+                }
+                pair(c, a.optString("name").trim(), value,
                     body.l, body.r, y + fs, lp, vp, fs * 0.40f)
                 bar(c, body.l, y + fs * 1.32f, body.w,
                     min(sp * 0.22f, rowH * 0.26f).coerceAtLeast(3f),
