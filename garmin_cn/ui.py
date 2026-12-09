@@ -3698,50 +3698,109 @@ _SKIN_CSS = """
 .skinmeta b{display:block;font-size:14px;line-height:1.3}
 .skinnow{font-size:10px;font-weight:600;color:var(--brand-ink);
   border:1px solid var(--line-brand);border-radius:999px;padding:2px 7px;
-  white-space:nowrap}
-/* 右侧预览条：右实左虚，向左渐隐进卡片，像"贴在卡片右边缘"。
-   不用截图而是用主题自己的 token 现画：换肤时自动跟着变，也不拖慢页面。 */
-.skinpeek{flex:0 0 auto;width:104px;height:46px;border-radius:12px;
-  overflow:hidden;pointer-events:none;
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);
-  -webkit-mask-image:linear-gradient(to right,rgba(0,0,0,0),#000 58%);
-  mask-image:linear-gradient(to right,rgba(0,0,0,0),#000 58%)}
-.skinpeek svg{display:block;width:100%;height:100%}
-@media(max-width:340px){.skinpeek{width:76px}}
+  white-space:nowrap;
+  /* 角标放到预览块右上角：在文字流里会把标题挤成两截，浮在预览上反而清楚 */
+  position:absolute;right:10px;top:50%;transform:translateY(-50%);z-index:3;
+  background:rgba(8,10,14,.42);
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+/* 右侧整块预览：与卡片同高、贴右边缘，向左渐隐融进卡片。
+   用绝对定位盖住右侧 46%，同时在 flex 里放一个等宽占位（.skingap），
+   否则文字会被压到预览底下。 */
+.skinopt{position:relative;overflow:hidden}
+.skingap{flex:0 0 54%;height:1px}
+.skindots,.skinmeta,.skinnow{position:relative;z-index:1}
+.skinpeek{position:absolute;top:0;right:0;bottom:0;width:54%;
+  pointer-events:none;overflow:hidden;
+  -webkit-mask-image:linear-gradient(to right,rgba(0,0,0,0) 2%,#000 70%);
+  mask-image:linear-gradient(to right,rgba(0,0,0,0) 2%,#000 70%)}
+/* 兜底：有些 WebView 对 mask 支持不全，用一层「卡片底色→透明」的覆盖再压一遍，
+   确保左边缘一定是渐隐而不是一道竖线。 */
+.skinpeek::before{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;
+  background:linear-gradient(to right,var(--surface) 3%,rgba(0,0,0,0) 62%)}
+.skinpeek .skbg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.skinpeek .skart{position:absolute;display:block;opacity:1;
+  filter:drop-shadow(0 2px 6px rgba(0,0,0,.45))}
+.skinpeek .skart svg{display:block;width:100%;height:100%}
+@media(max-width:340px){.skingap,.skinpeek{width:40%;flex-basis:40%}}
 """
 
 
 def _skin_peek(t: dict) -> str:
-    """皮肤选项右侧的「一眼看懂」预览条：底色 + 轨迹色 + 两个特征色块。
+    """皮肤选项右侧的整块预览：底色 + 真实轨迹 + 主题特征（含贴图）。
 
-    右侧实、向左渐隐（CSS mask），像从卡片右缘透出来，不跟左边文字抢注意力。
-    内部一律用渐变过渡，不放硬边色块 —— 直接在底色上叠一个 surface 矩形会在
-    渐隐区里留下一条竖线（看着像渲染错误）。
+    为什么"整块"而不是小卡片：小卡片塞不下特征，也看不出这套皮肤什么感觉。
+    这里让预览与卡片同高、贴住右缘，再向左渐隐，像卡片自己的右半边。
 
-    为什么不放截图：皮肤有十几套，每套截图会拖慢页面，也没法跟着默认主题
-    切换；用主题自己的 token 现画反而最准。
+    取值全部来自真实出处（不臆造）：
+    - 轨迹色/样式取 `exporttheme.ACTIVITY[主题]`：圣诞夜是红白糖果条纹
+      （trail=candy），其余皮肤沿用一图流那支绿 —— 之前一律画绿，圣诞夜
+      看着就是错的（用户报过）；
+    - 底色、光晕用主题 bg/brand；
+    - 贴图复用 `ornament.ART` 的手绘 SVG（花环/拐杖糖），所以真有图案；
+    - 条形色块用主题 dots。
     """
-    tid = esc(str(t.get("id") or "x"))
+    from . import ornament as _ORN
+    from . import exporttheme as _ET
+
+    tid = str(t.get("id") or "")
     bg = esc(str(t.get("bg") or "#0B0F14"))
-    sf = esc(str(t.get("surface") or "#121820"))
     br = esc(str(t.get("brand") or "#2563EB"))
-    cy = esc(str(t.get("cyan") or "#22D3EE"))
     dots = t.get("dots") or ()
-    d1 = esc(str(dots[-1] if len(dots) > 2 else br))
+    d1 = esc(str(dots[1] if len(dots) > 1 else br))
+    act = _ET.ACTIVITY.get(tid) or {}
+    track = esc(str(act.get("acc") or _ET.ACCENT.get("dark", {}).get("tr") or "#4FD6A6"))
+    candy = str(act.get("trail") or "") == "candy"
+
+    path = "M6 68 C 40 60, 58 64, 82 46 S 126 38, 158 12"
+    if candy:
+        # 红白条纹：先铺红底，再用白色虚线段压上去，和导出图一致
+        lines = (f'<path d="{path}" fill="none" stroke="{track}" stroke-width="6" '
+                 f'stroke-linecap="round"/>'
+                 f'<path d="{path}" fill="none" stroke="#FFF6EE" stroke-width="6" '
+                 f'stroke-linecap="round" stroke-dasharray="5 5"/>')
+    else:
+        lines = (f'<path d="{path}" fill="none" stroke="{track}" stroke-width="5" '
+                 f'stroke-linecap="round" opacity=".95"/>'
+                 f'<path d="{path}" fill="none" stroke="{track}" stroke-width="1.4" '
+                 f'stroke-linecap="round" opacity=".3" transform="translate(0,4)"/>')
+
+    art = ""
+    cfg = _ORN.ART.get(tid)
+    if cfg:
+        slots = [s0 for s0 in (cfg.get("slots") or ()) if s0[0] in
+                 ("wreath", "cane", "bauble", "bell", "gift")]
+        # 贴图都压在右侧“实色”区：越往左越透明，放左边等于没画
+        pos = (("8%", "5%", 40, -10), ("42%", "3%", 34, 12),
+               ("58%", "30%", 24, 18))
+        for (name, *_rest), (top, right, size, rot) in zip(slots, pos):
+            try:
+                icon = _ORN._icon(name)
+            except Exception:      # noqa: BLE001
+                continue
+            art += (f'<span class="skart" style="top:{top};right:{right};'
+                    f'width:{size}px;height:{size}px;'
+                    f'transform:rotate({rot}deg)">{icon}</span>')
+
     return (
         '<span class="skinpeek" aria-hidden="true">'
-        '<svg viewBox="0 0 104 46" preserveAspectRatio="none">'
-        f'<defs><linearGradient id="skg-{tid}" x1="0" y1="0" x2="1" y2="0">'
-        f'<stop offset="0" stop-color="{sf}" stop-opacity="0"/>'
-        f'<stop offset="1" stop-color="{sf}" stop-opacity=".85"/></linearGradient></defs>'
-        f'<rect width="104" height="46" fill="{bg}"/>'
-        f'<rect width="104" height="46" fill="url(#skg-{tid})"/>'
-        f'<path d="M2 40 C 22 34, 34 36, 48 26 S 78 22, 98 9" fill="none" '
-        f'stroke="{br}" stroke-width="3.2" stroke-linecap="round"/>'
-        f'<circle cx="48" cy="26" r="3.4" fill="{cy}"/>'
-        f'<rect x="84" y="8" width="16" height="5" rx="2.5" fill="{d1}" opacity=".85"/>'
-        f'<rect x="88" y="33" width="12" height="4" rx="2" fill="{br}" opacity=".45"/>'
-        '</svg></span>')
+        '<svg class="skbg" viewBox="0 0 160 80" preserveAspectRatio="none">'
+        f'<defs>'
+        # 底色用**水平渐变**：左边全透明、右边满色。这样面板自身就没有硬边，
+        # 不依赖 CSS mask（有些 WebView 对 mask 支持不全，会露出一道竖线）。
+        f'<linearGradient id="skf-{esc(tid)}" x1="0" y1="0" x2="1" y2="0">'
+        f'<stop offset="0" stop-color="{bg}" stop-opacity="0"/>'
+        f'<stop offset=".42" stop-color="{bg}" stop-opacity=".72"/>'
+        f'<stop offset="1" stop-color="{bg}" stop-opacity="1"/></linearGradient>'
+        f'<radialGradient id="skr-{esc(tid)}" cx="0.84" cy="0.46" r="0.8">'
+        f'<stop offset="0" stop-color="{br}" stop-opacity=".5"/>'
+        f'<stop offset="1" stop-color="{br}" stop-opacity="0"/></radialGradient></defs>'
+        f'<rect width="160" height="80" fill="url(#skf-{esc(tid)})"/>'
+        f'<rect width="160" height="80" fill="url(#skr-{esc(tid)})"/>'
+        f'{lines}'
+        f'<circle cx="82" cy="46" r="4.6" fill="#fff" opacity=".92"/>'
+        f'<rect x="124" y="52" width="28" height="5" rx="2.5" fill="{d1}" opacity=".9"/>'
+        f'<rect x="132" y="62" width="20" height="4" rx="2" fill="{br}" opacity=".65"/>'
+        '</svg>' + art + '</span>')
 
 
 def theme_page(message: str = "") -> str:
@@ -3760,7 +3819,8 @@ def theme_page(message: str = "") -> str:
             f'<button class="skinopt{" on" if on else ""}" type="submit">'
             f'<span class="skindots">{dots}</span>'
             f'<span class="skinmeta"><b>{esc(t["name"])}</b></span>'
-            f'{badge}{_skin_peek(t)}</button></form>')
+            f'{badge}<span class="skingap" aria-hidden="true"></span>'
+            f'{_skin_peek(t)}</button></form>')
     msg = f'<p class="note">{esc(message)}</p>' if message else ""
     body = (msg + '<p class="note">选一个界面配色，立即生效并记住。'
             '只影响界面；导出的图片和视频配色不变。</p>'
