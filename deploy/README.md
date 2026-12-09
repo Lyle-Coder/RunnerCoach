@@ -137,7 +137,16 @@ python tools/publish_code.py --host <IP> --version 1.5.0-7 --notes "结算页改
 
 # 只发一个模块（**仅用于验证机制**，正式发版别用）
 python tools/publish_code.py --host <IP> --version 1.5.0-8 --only easteregg --probe
+
+# 发完顺手清理：只留 latest.json / by-base/*.json 引用到的包
+python tools/publish_code.py --host <IP> --prune
+# 不发版、只清理
+python tools/publish_code.py --host <IP> --prune-only
 ```
+
+- **清理只按「有没有被索引引用」判**，不按数量也不按时间：`by-base/2.1.20.json`
+  指着一个具体文件名，删了就是让那批还没升级的设备下载 404。读不到索引时
+  脚本直接 `ABORT`，一个都不删。
 
 - `--probe` 会塞一个 `_packprobe.py`：只有代码包真的接管了导入才 import 得到。
   App 的「我的 → 诊断日志」顶部会显示 `包外代码 <版本>`，用来确认这件事。
@@ -177,7 +186,17 @@ Android 10+ 明确禁止从可写目录 `dlopen()` / `execve()`（W^X）：
 ```bash
 # 打好的包在 android/app/build/outputs/apk/release/app-release.apk
 python tools/publish_apk.py --host <IP> --notes "这一版改了什么"
+
+# 发完只留最新的那个（历史包没用，一个 23MB，攒起来很占地方）
+python tools/publish_apk.py --host <IP> --prune
+python tools/publish_apk.py --host <IP> --prune 3   # 想留最近 3 个就写 --prune 3
+# 不发版、只清理
+python tools/publish_apk.py --host <IP> --prune-only
 ```
+
+`latest.json` 指向的那个永远不删（先 `grep -vx` 摘出来再 `tail`），所以不会出现
+「清理把线上包删了、App 更新 404」。不加 `--prune` 时脚本不会动历史包，只在
+发现目录里有多份时打一行提示。
 
 它读出 `build.gradle.kts` 里的版本号 → 传 APK 到 `/opt/runnercoach/apk/`
 → 写 `latest.json`（版本、大小、SHA256、说明）。App 启动时读

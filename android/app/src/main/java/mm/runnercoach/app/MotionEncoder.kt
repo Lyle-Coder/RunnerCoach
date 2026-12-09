@@ -2,6 +2,9 @@ package mm.runnercoach.app
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -10,6 +13,9 @@ import android.media.MediaMuxer
 import android.view.Surface
 import java.io.File
 import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * 把动画页逐帧推上来的 JPEG 编码成 H.264 MP4，并混入素材原声。
@@ -44,6 +50,73 @@ object MotionEncoder {
         val u = ByteArray(w / 2)
         val v = ByteArray(w / 2)
         val uv = ByteArray(w)
+    }
+
+    /**
+     * 把「原帧率视频帧 + HUD」合成一帧。
+     *
+     * HUD 由 [PanelHud] 用 Canvas 直接画（几毫秒），不再走「浏览器渲染成图片 →
+     * HTTP → 解码」那一条 — 1080p 带 alpha 的 PNG 在手机上编码要几百毫秒，
+     * 一帧一次就把出片拖到几分钟（2026-11-30 用户：「还不如之前 30 帧直接叠加」）。
+     *
+     * 视频帧率跟源片走，HUD 是逐帧重画的，两者互不牵制。
+     */
+    private class Panel(private val w: Int, private val h: Int,
+                        private val fps: Int, private val hud: PanelHud) {
+        private val dst = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        private val canvas = Canvas(dst)
+        private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        private val dstRect = Rect(0, 0, w, h)
+        private var pad: Bitmap? = null
+
+        fun compose(i: Int, video: Bitmap): Bitmap {
+            // 画布方向已经跟着素材走（横拍→1920x1080），同向素材直接铺满即可。
+            // 只有素材比例和画布差得多（4:3、2.35:1）才留边 —— 那种情况下 cover
+            // 会裁掉一大块，不如「虚化铺底 + 完整画面居中」。
+            val va = video.width.toFloat() / max(1, video.height)
+            val ca = w.toFloat() / max(1, h)
+            if (abs(va - ca) / ca > 0.12f) {
+                val pw = max(16, w / 12)
+                val ph = max(16, h / 12)
+                var pb = pad
+                if (pb == null || pb.width != pw || pb.height != ph || pb.isRecycled) {
+                    pb = Bitmap.createBitmap(pw, ph, Bitmap.Config.RGB_565)
+                    pad = pb
+                }
+                Canvas(pb).drawBitmap(video, cover(video, pw, ph), Rect(0, 0, pw, ph), paint)
+                canvas.drawBitmap(pb, null, dstRect, paint)     // 放大的小图 = 柔和的糊
+                canvas.drawColor(0x75060C14)                    // 0.46 压暗
+                val fit = min(w.toFloat() / video.width, h.toFloat() / video.height)
+                val dw = (video.width * fit).toInt()
+                val dh = (video.height * fit).toInt()
+                val l = (w - dw) / 2
+                val t = (h - dh) / 2
+                canvas.drawBitmap(video, null, Rect(l, t, l + dw, t + dh), paint)
+            } else {
+                canvas.drawBitmap(video, cover(video, w, h), dstRect, paint)
+            }
+            // HUD 画挂了就退化成「只有视频」，绝不因为版式出错就整段出不了片
+            try {
+                hud.draw(canvas, i.toDouble() / max(1, fps))
+            } catch (_: Throwable) {
+            }
+            return dst
+        }
+
+        /** 把 [video] 按 cover（裁边铺满）算出来源矩形。 */
+        private fun cover(video: Bitmap, tw: Int, th: Int): Rect {
+            val ta = tw.toFloat() / th
+            val wa = video.width.toFloat() / max(1, video.height)
+            return if (wa > ta) {
+                val cw = (video.height * ta).toInt().coerceAtMost(video.width)
+                val x = (video.width - cw) / 2
+                Rect(x, 0, x + cw, video.height)
+            } else {
+                val ch = (video.width / ta).toInt().coerceAtMost(video.height)
+                val y = (video.height - ch) / 2
+                Rect(0, y, video.width, y + ch)
+            }
+        }
     }
 
     /** 音视频共用一份 muxer：AAC 轨必须在 start() 前加好，视频 csd 要等编码器。 */
@@ -113,6 +186,8 @@ object MotionEncoder {
                segments: List<MotionAudio.Segment> = emptyList(),
                frameCount: Int = 0,
                frameAt: FrameAt? = null,
+               /** 面板 HUD 渲染器；null = 不叠 HUD（回放/老路径）。 */
+               hud: PanelHud? = null,
                cancelled: () -> Boolean = { false },
                onProgress: ((Int) -> Unit)? = null): Result {
         val listed = if (frameAt == null) {
@@ -138,7 +213,7 @@ object MotionEncoder {
             for (useSurface in listOf(true, false)) {
                 val r = try {
                     encodeOnce(count, source, outFile, w, h, fps, audio,
-                        cancelled, onProgress, useSurface)
+                        cancelled, onProgress, useSurface, hud)
                 } catch (t: Throwable) {
                     outFile.delete()
                     Result(false, "${if (useSurface) "GPU" else "CPU"} " +
@@ -158,7 +233,8 @@ object MotionEncoder {
     private fun encodeOnce(count: Int, source: FrameAt, outFile: File,
                            width: Int, height: Int, fps: Int,
                            audio: MotionAudio.Track?, cancelled: () -> Boolean,
-                           onProgress: ((Int) -> Unit)?, useSurface: Boolean): Result {
+                           onProgress: ((Int) -> Unit)?, useSurface: Boolean,
+                           hud: PanelHud? = null): Result {
         val format = MediaFormat.createVideoFormat(
             MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
@@ -178,6 +254,7 @@ object MotionEncoder {
         var inputSurface: Surface? = null
         var reusable: Bitmap? = null
         val scratch = if (!useSurface) Scratch(width, height) else null
+        val panel = if (hud != null) Panel(width, height, fps, hud) else null
         val via = if (useSurface) "GPU" else "CPU"
 
         try {
@@ -228,9 +305,12 @@ object MotionEncoder {
                     BitmapFactory.decodeFile(f.absolutePath)
                 } ?: return Result(false, "帧解码失败：${f.name}")
                 reusable = bmp
+                // 面板出片：视频帧按**原片帧率**来，HUD 只有 12fps ——
+                // 在这里按时间把最近一层 HUD 叠上去，视频帧率不受影响。
+                val shot = if (panel != null) panel!!.compose(i, bmp) else bmp
                 if (useSurface) {
                     // 时间戳随这一帧的 BufferQueue 一起交给编码器
-                    gl!!.draw(bmp, pts)
+                    gl!!.draw(shot, pts)
                 } else {
                     // 输入缓冲暂时拿不到要重试。旧版直接 continue 会丢帧，
                     // pts 却不推进，成片悄悄少帧、时长也对不上。
@@ -242,7 +322,7 @@ object MotionEncoder {
                     if (idx < 0) return Result(false, "编码器输入缓冲一直不可用")
                     val image = codec.getInputImage(idx)
                         ?: return Result(false, "编码器不接受 Bitmap 输入")
-                    fillYuv(image, bmp, width, height, scratch!!)
+                    fillYuv(image, shot, width, height, scratch!!)
                     codec.queueInputBuffer(idx, 0, width * height * 3 / 2, pts, 0)
                 }
                 pts += frameUs

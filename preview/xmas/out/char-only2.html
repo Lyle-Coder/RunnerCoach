@@ -1,0 +1,306 @@
+<!doctype html><meta charset=utf-8><style>
+body{background:#1B0A0F;margin:0;display:flex;gap:26px;padding:26px}
+.c{width:230px} .rc-ch-wrap{display:block}
+
+.rc-ch-wrap{display:block;width:100%}
+.rc-ch{display:block;width:100%;height:auto;overflow:visible}
+/* 关节锚点：换角色时这些点不变，动作才通用 */
+.rc-ch .ch-all{transform-origin:60px 128px}
+.rc-ch .ch-head{transform-origin:60px 76px}
+.rc-ch .ch-arm-l{transform-origin:34px 98px}
+.rc-ch .ch-arm-r{transform-origin:86px 98px}
+.rc-ch .ch-torso{transform-origin:60px 132px}
+.rc-ch .ch-hat{transform-origin:60px 37px}
+/* 显式声明参考框：老内核里 SVG 元素的 transform-origin 会按自身 bbox 算，
+   绝对坐标就会变成相对小盒子的偏移，关节位置全错 */
+.rc-ch .ch-all,.rc-ch .ch-head,.rc-ch .ch-arm-l,.rc-ch .ch-arm-r,
+.rc-ch .ch-torso,.rc-ch .ch-hat{transform-box:view-box}
+
+.rc-ch-wrap[data-pose="idle"] .ch-all{animation:rc-ch-breathe 4.2s ease-in-out infinite}
+.rc-ch-wrap[data-pose="idle"] .ch-hat{animation:rc-ch-hat 5.6s ease-in-out infinite}
+.rc-ch-wrap[data-pose="idle"] .ch-arm-r{animation:rc-ch-arm-idle 5.6s ease-in-out infinite}
+
+.rc-ch-wrap[data-pose="wave"] .ch-arm-r{animation:rc-ch-wave 1.5s ease-in-out infinite}
+.rc-ch-wrap[data-pose="wave"] .ch-all{animation:rc-ch-breathe 3.4s ease-in-out infinite}
+
+.rc-ch-wrap[data-pose="sleep"] .ch-head{animation:rc-ch-nod 5.2s ease-in-out infinite}
+.rc-ch-wrap[data-pose="sleep"] .ch-all{animation:rc-ch-breathe 6.4s ease-in-out infinite}
+.rc-ch-wrap[data-pose="sleep"] .ch-shadow{animation:rc-ch-shadow 6.4s ease-in-out infinite}
+
+@keyframes rc-ch-breathe{
+  0%,100%{transform:translateY(0) scaleY(1)}
+  50%{transform:translateY(-2.6px) scaleY(1.012)}
+}
+@keyframes rc-ch-hat{
+  0%,100%{transform:rotate(-2.4deg)}
+  50%{transform:rotate(2.4deg)}
+}
+@keyframes rc-ch-arm-idle{
+  0%,100%{transform:rotate(0)}
+  50%{transform:rotate(-5deg)}
+}
+@keyframes rc-ch-wave{
+  0%,100%{transform:rotate(-6deg)}
+  40%{transform:rotate(-58deg)}
+  60%{transform:rotate(-52deg)}
+}
+@keyframes rc-ch-nod{
+  0%,100%{transform:rotate(0) translateY(0)}
+  50%{transform:rotate(-9deg) translateY(2px)}
+}
+@keyframes rc-ch-shadow{
+  0%,100%{transform:scaleX(1);opacity:.28}
+  50%{transform:scaleX(.94);opacity:.22}
+}
+
+@media (prefers-reduced-motion: reduce){
+  .ch-all,.rc-ch *{animation:none!important}
+}
+
+</style><div class="c"><span class="rc-ch-wrap" data-pose="idle"><svg class="rc-ch rc-ch-santa" viewBox="0 0 120 180" fill="none">
+ <g class="ch-all">
+  <ellipse class="ch-shadow" cx="60" cy="171" rx="33" ry="6" fill="#000"
+           opacity=".28"/>
+
+  <!-- 袋子（在手臂后面，压住左臂根部） -->
+  <g class="ch-arm-l">
+    <ellipse cx="24" cy="108" rx="14" ry="17" fill="#2F7A48" stroke="#FFFFFF"
+             stroke-width="2.6"/>
+    <path d="M16 92c2-6 6-9 10-9" stroke="#2F7A48" stroke-width="3.2"
+          stroke-linecap="round"/>
+    <!-- 手臂：白底 + 红线两层，接缝自然 -->
+    <path d="M40 96c-8 10-11 20-9 30" stroke="#FFFFFF" stroke-width="18"
+          stroke-linecap="round" fill="none"/>
+    <path d="M40 96c-8 10-11 20-9 30" stroke="#D42A38" stroke-width="15"
+          stroke-linecap="round" fill="none"/>
+    <ellipse cx="30" cy="132" rx="9" ry="8" fill="#2F7A48" stroke="#FFFFFF"
+             stroke-width="2.4"/>
+  </g>
+
+  <g class="ch-legs">
+    <rect x="42" y="136" width="15" height="22" rx="7" fill="#D42A38" stroke="#FFFFFF"
+          stroke-width="2.4"/>
+    <rect x="63" y="136" width="15" height="22" rx="7" fill="#D42A38" stroke="#FFFFFF"
+          stroke-width="2.4"/>
+    <rect x="37" y="154" width="24" height="12" rx="5" fill="#2B2B33" stroke="#FFFFFF"
+          stroke-width="2.4"/>
+    <rect x="59" y="154" width="24" height="12" rx="5" fill="#2B2B33" stroke="#FFFFFF"
+          stroke-width="2.4"/>
+  </g>
+
+  <!-- 脖子：塞进头和身体之间，两头都叠住 -->
+  <rect x="52" y="70" width="16" height="22" rx="6" fill="#FFD9C0"/>
+
+  <g class="ch-torso">
+    <path d="M36 88h48v46a10 10 0 0 1-10 10H46a10 10 0 0 1-10-10z" fill="#D42A38"
+          stroke="#FFFFFF" stroke-width="2.8"/>
+    <path d="M36 134h48v0a10 10 0 0 1-10 10H46a10 10 0 0 1-10-10z" fill="#FFFFFF"/>
+    <rect x="36" y="110" width="48" height="13" fill="#2B2B33" stroke="#FFFFFF"
+          stroke-width="2"/>
+    <rect x="52" y="106" width="16" height="21" rx="3" fill="#F2C14E"
+          stroke="#FFFFFF" stroke-width="2"/>
+    <path d="M46 92c5-2 9-3 14-3s9 1 14 3" stroke="#B41E2C" stroke-width="1.5"
+          opacity=".5"/>
+  </g>
+
+  <g class="ch-head">
+    <circle cx="60" cy="58" r="21" fill="#FFD9C0" stroke="#FFFFFF" stroke-width="2.6"/>
+    <circle cx="52" cy="55" r="2.2" fill="#2B2B33"/>
+    <circle cx="68" cy="55" r="2.2" fill="#2B2B33"/>
+    <circle cx="60" cy="61" r="4.2" fill="#F0A08E"/>
+    <circle cx="45" cy="63" r="4.6" fill="#F4A0A0" opacity=".45"/>
+    <circle cx="75" cy="63" r="4.6" fill="#F4A0A0" opacity=".45"/>
+  </g>
+
+  <!-- 胡子：上沿压住脸的中线，下沿压住身体上沿 14px -->
+  <g class="ch-beard">
+    <path d="M60 62c-13 0-22 7-22 16 0 11 10 20 22 20s22-9 22-20c0-9-9-16-22-16z"
+          fill="#FFFFFF"/>
+    <path d="M45 74c5 3 10 4 15 4s10-1 15-4" stroke="#E7DCD4" stroke-width="1.7"
+          stroke-linecap="round"/>
+    <path d="M48 84c4 2 8 3 12 3s8-1 12-3" stroke="#E7DCD4" stroke-width="1.7"
+          stroke-linecap="round"/>
+  </g>
+
+  <!-- 帽子：帽檐压住头顶 8px，白球挂在帽尖 -->
+  <g class="ch-hat">
+    <path d="M44 40c0-14 7-24 16-27 4-1 6 3 3 6-7 5-10 13-10 21z" fill="#D42A38"
+          stroke="#FFFFFF" stroke-width="2.6"/>
+    <rect x="36" y="34" width="48" height="11" rx="5.5" fill="#FFFFFF"/>
+    <circle cx="62" cy="12" r="7.5" fill="#FFFFFF"/>
+  </g>
+
+  <g class="ch-arm-r">
+    <path d="M80 96c8 10 11 20 9 30" stroke="#FFFFFF" stroke-width="18"
+          stroke-linecap="round" fill="none"/>
+    <path d="M80 96c8 10 11 20 9 30" stroke="#D42A38" stroke-width="15"
+          stroke-linecap="round" fill="none"/>
+    <ellipse cx="90" cy="132" rx="9" ry="8" fill="#2F7A48" stroke="#FFFFFF"
+             stroke-width="2.4"/>
+  </g>
+ </g>
+</svg></span></div><div class="c"><span class="rc-ch-wrap" data-pose="wave"><svg class="rc-ch rc-ch-santa" viewBox="0 0 120 180" fill="none">
+ <g class="ch-all">
+  <ellipse class="ch-shadow" cx="60" cy="171" rx="33" ry="6" fill="#000"
+           opacity=".28"/>
+
+  <!-- 袋子（在手臂后面，压住左臂根部） -->
+  <g class="ch-arm-l">
+    <ellipse cx="24" cy="108" rx="14" ry="17" fill="#2F7A48" stroke="#FFFFFF"
+             stroke-width="2.6"/>
+    <path d="M16 92c2-6 6-9 10-9" stroke="#2F7A48" stroke-width="3.2"
+          stroke-linecap="round"/>
+    <!-- 手臂：白底 + 红线两层，接缝自然 -->
+    <path d="M40 96c-8 10-11 20-9 30" stroke="#FFFFFF" stroke-width="18"
+          stroke-linecap="round" fill="none"/>
+    <path d="M40 96c-8 10-11 20-9 30" stroke="#D42A38" stroke-width="15"
+          stroke-linecap="round" fill="none"/>
+    <ellipse cx="30" cy="132" rx="9" ry="8" fill="#2F7A48" stroke="#FFFFFF"
+             stroke-width="2.4"/>
+  </g>
+
+  <g class="ch-legs">
+    <rect x="42" y="136" width="15" height="22" rx="7" fill="#D42A38" stroke="#FFFFFF"
+          stroke-width="2.4"/>
+    <rect x="63" y="136" width="15" height="22" rx="7" fill="#D42A38" stroke="#FFFFFF"
+          stroke-width="2.4"/>
+    <rect x="37" y="154" width="24" height="12" rx="5" fill="#2B2B33" stroke="#FFFFFF"
+          stroke-width="2.4"/>
+    <rect x="59" y="154" width="24" height="12" rx="5" fill="#2B2B33" stroke="#FFFFFF"
+          stroke-width="2.4"/>
+  </g>
+
+  <!-- 脖子：塞进头和身体之间，两头都叠住 -->
+  <rect x="52" y="70" width="16" height="22" rx="6" fill="#FFD9C0"/>
+
+  <g class="ch-torso">
+    <path d="M36 88h48v46a10 10 0 0 1-10 10H46a10 10 0 0 1-10-10z" fill="#D42A38"
+          stroke="#FFFFFF" stroke-width="2.8"/>
+    <path d="M36 134h48v0a10 10 0 0 1-10 10H46a10 10 0 0 1-10-10z" fill="#FFFFFF"/>
+    <rect x="36" y="110" width="48" height="13" fill="#2B2B33" stroke="#FFFFFF"
+          stroke-width="2"/>
+    <rect x="52" y="106" width="16" height="21" rx="3" fill="#F2C14E"
+          stroke="#FFFFFF" stroke-width="2"/>
+    <path d="M46 92c5-2 9-3 14-3s9 1 14 3" stroke="#B41E2C" stroke-width="1.5"
+          opacity=".5"/>
+  </g>
+
+  <g class="ch-head">
+    <circle cx="60" cy="58" r="21" fill="#FFD9C0" stroke="#FFFFFF" stroke-width="2.6"/>
+    <circle cx="52" cy="55" r="2.2" fill="#2B2B33"/>
+    <circle cx="68" cy="55" r="2.2" fill="#2B2B33"/>
+    <circle cx="60" cy="61" r="4.2" fill="#F0A08E"/>
+    <circle cx="45" cy="63" r="4.6" fill="#F4A0A0" opacity=".45"/>
+    <circle cx="75" cy="63" r="4.6" fill="#F4A0A0" opacity=".45"/>
+  </g>
+
+  <!-- 胡子：上沿压住脸的中线，下沿压住身体上沿 14px -->
+  <g class="ch-beard">
+    <path d="M60 62c-13 0-22 7-22 16 0 11 10 20 22 20s22-9 22-20c0-9-9-16-22-16z"
+          fill="#FFFFFF"/>
+    <path d="M45 74c5 3 10 4 15 4s10-1 15-4" stroke="#E7DCD4" stroke-width="1.7"
+          stroke-linecap="round"/>
+    <path d="M48 84c4 2 8 3 12 3s8-1 12-3" stroke="#E7DCD4" stroke-width="1.7"
+          stroke-linecap="round"/>
+  </g>
+
+  <!-- 帽子：帽檐压住头顶 8px，白球挂在帽尖 -->
+  <g class="ch-hat">
+    <path d="M44 40c0-14 7-24 16-27 4-1 6 3 3 6-7 5-10 13-10 21z" fill="#D42A38"
+          stroke="#FFFFFF" stroke-width="2.6"/>
+    <rect x="36" y="34" width="48" height="11" rx="5.5" fill="#FFFFFF"/>
+    <circle cx="62" cy="12" r="7.5" fill="#FFFFFF"/>
+  </g>
+
+  <g class="ch-arm-r">
+    <path d="M80 96c8 10 11 20 9 30" stroke="#FFFFFF" stroke-width="18"
+          stroke-linecap="round" fill="none"/>
+    <path d="M80 96c8 10 11 20 9 30" stroke="#D42A38" stroke-width="15"
+          stroke-linecap="round" fill="none"/>
+    <ellipse cx="90" cy="132" rx="9" ry="8" fill="#2F7A48" stroke="#FFFFFF"
+             stroke-width="2.4"/>
+  </g>
+ </g>
+</svg></span></div><div class="c"><span class="rc-ch-wrap" data-pose="sleep"><svg class="rc-ch rc-ch-santa" viewBox="0 0 120 180" fill="none">
+ <g class="ch-all">
+  <ellipse class="ch-shadow" cx="60" cy="171" rx="33" ry="6" fill="#000"
+           opacity=".28"/>
+
+  <!-- 袋子（在手臂后面，压住左臂根部） -->
+  <g class="ch-arm-l">
+    <ellipse cx="24" cy="108" rx="14" ry="17" fill="#2F7A48" stroke="#FFFFFF"
+             stroke-width="2.6"/>
+    <path d="M16 92c2-6 6-9 10-9" stroke="#2F7A48" stroke-width="3.2"
+          stroke-linecap="round"/>
+    <!-- 手臂：白底 + 红线两层，接缝自然 -->
+    <path d="M40 96c-8 10-11 20-9 30" stroke="#FFFFFF" stroke-width="18"
+          stroke-linecap="round" fill="none"/>
+    <path d="M40 96c-8 10-11 20-9 30" stroke="#D42A38" stroke-width="15"
+          stroke-linecap="round" fill="none"/>
+    <ellipse cx="30" cy="132" rx="9" ry="8" fill="#2F7A48" stroke="#FFFFFF"
+             stroke-width="2.4"/>
+  </g>
+
+  <g class="ch-legs">
+    <rect x="42" y="136" width="15" height="22" rx="7" fill="#D42A38" stroke="#FFFFFF"
+          stroke-width="2.4"/>
+    <rect x="63" y="136" width="15" height="22" rx="7" fill="#D42A38" stroke="#FFFFFF"
+          stroke-width="2.4"/>
+    <rect x="37" y="154" width="24" height="12" rx="5" fill="#2B2B33" stroke="#FFFFFF"
+          stroke-width="2.4"/>
+    <rect x="59" y="154" width="24" height="12" rx="5" fill="#2B2B33" stroke="#FFFFFF"
+          stroke-width="2.4"/>
+  </g>
+
+  <!-- 脖子：塞进头和身体之间，两头都叠住 -->
+  <rect x="52" y="70" width="16" height="22" rx="6" fill="#FFD9C0"/>
+
+  <g class="ch-torso">
+    <path d="M36 88h48v46a10 10 0 0 1-10 10H46a10 10 0 0 1-10-10z" fill="#D42A38"
+          stroke="#FFFFFF" stroke-width="2.8"/>
+    <path d="M36 134h48v0a10 10 0 0 1-10 10H46a10 10 0 0 1-10-10z" fill="#FFFFFF"/>
+    <rect x="36" y="110" width="48" height="13" fill="#2B2B33" stroke="#FFFFFF"
+          stroke-width="2"/>
+    <rect x="52" y="106" width="16" height="21" rx="3" fill="#F2C14E"
+          stroke="#FFFFFF" stroke-width="2"/>
+    <path d="M46 92c5-2 9-3 14-3s9 1 14 3" stroke="#B41E2C" stroke-width="1.5"
+          opacity=".5"/>
+  </g>
+
+  <g class="ch-head">
+    <circle cx="60" cy="58" r="21" fill="#FFD9C0" stroke="#FFFFFF" stroke-width="2.6"/>
+    <circle cx="52" cy="55" r="2.2" fill="#2B2B33"/>
+    <circle cx="68" cy="55" r="2.2" fill="#2B2B33"/>
+    <circle cx="60" cy="61" r="4.2" fill="#F0A08E"/>
+    <circle cx="45" cy="63" r="4.6" fill="#F4A0A0" opacity=".45"/>
+    <circle cx="75" cy="63" r="4.6" fill="#F4A0A0" opacity=".45"/>
+  </g>
+
+  <!-- 胡子：上沿压住脸的中线，下沿压住身体上沿 14px -->
+  <g class="ch-beard">
+    <path d="M60 62c-13 0-22 7-22 16 0 11 10 20 22 20s22-9 22-20c0-9-9-16-22-16z"
+          fill="#FFFFFF"/>
+    <path d="M45 74c5 3 10 4 15 4s10-1 15-4" stroke="#E7DCD4" stroke-width="1.7"
+          stroke-linecap="round"/>
+    <path d="M48 84c4 2 8 3 12 3s8-1 12-3" stroke="#E7DCD4" stroke-width="1.7"
+          stroke-linecap="round"/>
+  </g>
+
+  <!-- 帽子：帽檐压住头顶 8px，白球挂在帽尖 -->
+  <g class="ch-hat">
+    <path d="M44 40c0-14 7-24 16-27 4-1 6 3 3 6-7 5-10 13-10 21z" fill="#D42A38"
+          stroke="#FFFFFF" stroke-width="2.6"/>
+    <rect x="36" y="34" width="48" height="11" rx="5.5" fill="#FFFFFF"/>
+    <circle cx="62" cy="12" r="7.5" fill="#FFFFFF"/>
+  </g>
+
+  <g class="ch-arm-r">
+    <path d="M80 96c8 10 11 20 9 30" stroke="#FFFFFF" stroke-width="18"
+          stroke-linecap="round" fill="none"/>
+    <path d="M80 96c8 10 11 20 9 30" stroke="#D42A38" stroke-width="15"
+          stroke-linecap="round" fill="none"/>
+    <ellipse cx="90" cy="132" rx="9" ry="8" fill="#2F7A48" stroke="#FFFFFF"
+             stroke-width="2.4"/>
+  </g>
+ </g>
+</svg></span></div>

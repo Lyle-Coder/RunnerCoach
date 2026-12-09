@@ -24,11 +24,14 @@ TOKENS = """
   /* 文字：3 级。ink-3 也要过 4.5:1，暗屏下才读得清 */
   --ink:#E9F0F8; --ink-2:#A6B8CD; --ink-3:#7A8DA4; --ink-inv:#F2F7FF;
   /* 品牌 / 语义：主色只做关键动作、当前选中、数据强调，不做大面积背景 */
-  --brand:#3B82F6; --brand-soft:rgba(59,130,246,.12); --brand-ink:#9CC6FF;
+  --brand:#2563EB; --brand-soft:rgba(37,99,235,.12); --brand-ink:#9CC6FF;
   --cyan:#22D3EE; --cyan-soft:rgba(34,211,238,.13);
   --ok:#3FD39A; --ok-soft:rgba(63,211,154,.10);
   --warn:#F5A524; --warn-soft:rgba(245,165,36,.10);
   --bad:#F2555A;  --bad-soft:rgba(242,85,90,.10);
+  /* 语义色描边：比实色轻、比 soft 实，跟着皮肤一起换 */
+  --ok-line:rgba(63,211,154,.28); --warn-line:rgba(245,165,36,.28);
+  --bad-line:rgba(242,85,90,.28); --cyan-line:rgba(34,211,238,.30);
   --blue:#5EA0FF; --blue-soft:rgba(94,160,255,.14);
   /* 地图专用：多人共同跑过的格子（白）与波点衫的底色。
      这两个不是界面色，是「图上的数据」，所以单列，别和 --surface 混用。 */
@@ -43,7 +46,7 @@ TOKENS = """
   --r-1:10px; --r-2:14px; --r-3:18px; --r-pill:999px;
   /* 阴影：e1 普通卡（黑影 + 发丝线），e2 hero（品牌描边 + 蓝影，一页一处） */
   --e1:0 1px 0 rgba(255,255,255,.03), 0 6px 18px -12px rgba(0,0,0,.9);
-  --e2:0 0 0 1px rgba(96,165,250,.20), 0 20px 44px -28px rgba(59,130,246,.45);
+  --e2:0 0 0 1px rgba(96,165,250,.20), 0 20px 44px -28px rgba(37,99,235,.45);
 }
 """
 

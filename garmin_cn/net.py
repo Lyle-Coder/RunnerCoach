@@ -140,6 +140,22 @@ class Net:
             self.jar.set_cookie(c)
         self._sig = self._cookie_sig()
 
+    def drop_cookie(self, *names: str) -> None:
+        """把指定名字的 Cookie 从 jar 里摘掉（只改内存，不落盘）。
+
+        用途只有一个：**强制换票**。佳明门户在「手里已经有有效 JWT」时不会
+        再走 CAS 换票（实测 2026-12-08），于是靠普通访问刷新 SSO 会话的滑动
+        窗口就成了空转 —— 先把票摘掉再去门户，CAS 才必然下发新票。
+        失败时调用方会把磁盘上的原样写回（见 `auth.keepalive`）。
+        """
+        for c in list(self.jar):
+            if c.name in names:
+                try:
+                    self.jar.clear(c.domain, c.path, c.name)
+                except KeyError:
+                    pass
+        self._sig = self._cookie_sig()
+
     def set_cookie(self, name: str, value: str, domain: str = ".garmin.cn", path: str = "/"):
         self.jar.set_cookie(
             Cookie(

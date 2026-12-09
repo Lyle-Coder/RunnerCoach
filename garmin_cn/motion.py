@@ -658,8 +658,13 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
                 # 尺寸以「真正送进浏览器的那个文件」为准：转码时 ffmpeg 已经把旋转
                 # 烘进像素、矩阵归一了，拿它的 tkhd 才是画面真实朝向。
                 real = clip_mod.probe(Path(src))
+                disp = False
                 if real.get("w") and real.get("h"):
                     vw, vh = real["w"], real["h"]
+                    # probe 的 w/h 已经是**显示尺寸**（tkhd 带 90°/270° 矩阵时它
+                    # 按矩阵对调过）。页面拿到这个标记就不要再按 rotate 转一次 ——
+                    # 转码后的文件矩阵已归一，浏览器解码出来本来就是正的。
+                    disp = True
                     k = min(1200 / max(vw, vh), 1.0)
                     vw, vh = max(int(vw * k), 1), max(int(vh * k), 1)
                 else:
@@ -671,6 +676,8 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
                     "local": str(Path(src).resolve()),
                     "kind": "video",
                     "w": vw, "h": vh,
+                    # w/h 是否「已经摆正」（显示尺寸）：true 时页面不能再转
+                    "disp": disp,
                     "dur": round(float(pick["dur"]), 2), "name": pick["name"],
                     "gap": pick["gap_m"], "approx": bool(pick.get("approx")),
                     "lead": CLIP_LEAD,
@@ -727,6 +734,14 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
     }
     if web:
         pl["base"] = _web_url(pl["base"])
+        # 同 actcard：底图名不变而内容会变，必须靠 URL 版本号才能真正回源，
+        # 否则浏览器一直用缓存里那张（可能是坏的）图。
+        try:
+            _ver = int(bm["png"].stat().st_mtime) if bm else 0
+        except OSError:
+            _ver = 0
+        if _ver and pl["base"]:
+            pl["base"] += ("&" if "?" in pl["base"] else "?") + f"v={_ver}"
         for p in pl["photos"]:
             for sh in p.get("shots") or []:
                 sh["src"] = _web_url(sh["src"])
@@ -741,13 +756,22 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
 # 像「底图被放大裁切」；偏小的一边又缩在一角。两种都是同一件事。
 # 这里把底图和轨迹用**同一组**仿射变换一起缩放到目标占比并居中：
 # 变换同时作用于底图位图与所有轨迹/照片坐标，地理对齐一点不变。
-VIEW_W, VIEW_H = 0.66, 0.70     # 轨迹外框目标占画布宽 / 高的比例
+VIEW_W, VIEW_H = 0.66, 0.70     # 轨迹外框的「理想」占画布比例（见下方 k 下限）
 VIEW_CY = 0.53                  # 目标中心略低于正中，给顶部 HUD 让位
-VIEW_K_MIN, VIEW_K_MAX = 0.60, 1.50
+# k 下限必须是 1：底图整张被画成 W*k × H*k，k<1 就盖不满画布、四周露深色底。
+# 于是「理想占比」只是上限意图——轨迹偏大时 k 落在 1，占比由原图决定；
+# 轨迹偏小时 k 放大到上限，占比才回到 66%/70%。_fit_zoom 保证了原图外框
+# 最多占 904×1744（PAD=44 的 BASE 坐标系 ×2），k=1 时仍在画布内，不会裁轨迹。
+VIEW_K_MIN, VIEW_K_MAX = 1.00, 1.50
 
 
 def _view_fit(pts: list[tuple[float, float]]) -> dict:
-    """算 (k, dx, dy)：`(x,y) -> (x*k+dx, y*k+dy)`，底图与轨迹一起用。"""
+    """算 (k, dx, dy)：`(x,y) -> (x*k+dx, y*k+dy)`，底图与轨迹一起用。
+
+    底图铺满的条件：整张图画到 [dx, dx+W*k] × [dy, dy+H*k] 后必须盖住
+    [0,W] × [0,H]。所以 k>=1 之外，还要把平移夹进 [W-W*k, 0] / [H-H*k, 0]；
+    否则轨迹中心一偏，底图就有一边露出来（k=1 时合法区间收敛成 {0}）。
+    """
     if len(pts) < 2:
         return {"k": 1.0, "dx": 0.0, "dy": 0.0, "ratio": [0.0, 0.0]}
     xs = [p[0] for p in pts]
@@ -758,8 +782,10 @@ def _view_fit(pts: list[tuple[float, float]]) -> dict:
     k = max(VIEW_K_MIN, min(VIEW_K_MAX, k))
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     tx, ty = W / 2, H * VIEW_CY
+    dx = max(W - W * k, min(0.0, tx - cx * k))
+    dy = max(H - H * k, min(0.0, ty - cy * k))
     return {"k": round(k, 4),
-            "dx": round(tx - cx * k, 1), "dy": round(ty - cy * k, 1),
+            "dx": round(dx, 1), "dy": round(dy, 1),
             "ratio": [round(bw / W, 3), round(bh / H, 3)]}
 
 
@@ -798,12 +824,263 @@ def _xy_at(rt: dict, pts: list[tuple[float, float]], sec: float) -> tuple[float,
 
 
 # ------------------------------------------------------------------ HTML
-def build_html(payload: dict) -> str:
-    return (_HTML
+def build_html(payload: dict, web: bool = False) -> str:
+    html = (_HTML
             .replace("__DATA__", json.dumps(payload, ensure_ascii=False,
                                             separators=(",", ":")))
             .replace("__W__", str(W)).replace("__H__", str(H))
             .replace("__ACCENT__", payload.get("accent") or ACCENT))
+    # 网页版要一层外壳：视口自适应 + 底部按钮 + 浏览器端编码。
+    # **只能网页版加**：App 里这页由原生全屏 WebView 承载，多出来的按钮会
+    # 压住画面，而且 App 走的是 `/__frame` 那条路（原生 MediaCodec 编码），
+    # 两套导出同时存在会各写一份文件。
+    return web_player(html) if web else html
+
+
+# 网页版外壳：canvas 是 1080×1920 的固定像素，这里只缩放显示，
+# 编码拿的仍是 canvas 自身分辨率（CSS 尺寸不影响 `new VideoFrame(cv)`）。
+_WEB_CSS = """
+html,body{width:100%!important;height:100%!important;overflow:hidden;background:#07090D}
+/* 底部给那排按钮留出真位置：canvas 是 flex 居中的，不留 padding 的话
+   画布下半截会被 #rcbar 压住（以前整页缩小 0.34 倍，看不出来）。 */
+body{display:flex;align-items:center;justify-content:center;
+  padding-bottom:calc(76px + env(safe-area-inset-bottom));box-sizing:border-box}
+#c{max-width:100vw;max-height:calc(100vh - 76px);max-height:calc(100dvh - 76px);
+  width:auto;height:auto;display:block}
+#rcbar{position:fixed;left:0;right:0;bottom:0;z-index:9;display:flex;align-items:center;
+  justify-content:space-between;gap:10px;padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
+#rcbar a,#rcbar button{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;
+  border-radius:999px;background:rgba(10,16,26,.86);border:1px solid rgba(255,255,255,.18);
+  color:#E9F0F8;font:13px/1 -apple-system,"PingFang SC",system-ui,sans-serif;
+  text-decoration:none;cursor:pointer;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#rcbar .r{display:flex;align-items:center;gap:8px}
+#rcbar button{background:rgba(78,161,255,.9);border-color:rgba(78,161,255,.9);
+  color:#06121F;font-weight:600}
+#rcbar button[disabled]{opacity:.6;cursor:default}
+#rcfail{position:fixed;inset:0;z-index:20;display:flex;align-items:center;
+  justify-content:center;text-align:center;padding:0 28px;background:rgba(7,9,13,.96);
+  color:#E9F0F8;font:14px/1.8 -apple-system,"PingFang SC",system-ui,sans-serif}
+#rcfail b{display:block;margin-bottom:8px;font-size:15px}
+#rcmsg{position:fixed;left:12px;right:12px;z-index:9;display:none;
+  bottom:calc(80px + env(safe-area-inset-bottom));
+  padding:10px 12px;border-radius:12px;background:rgba(10,16,26,.94);
+  border:1px solid rgba(96,165,250,.34);color:#E9F0F8;
+  font:12px/1.5 -apple-system,system-ui,sans-serif}
+"""
+
+_WEB_BAR = r"""<div id="rcmsg"></div>
+<div id="rcbar"><a id="rcback" href="__BACK__">&lsaquo; 返回</a>
+<span class="r">__CLIPS__<button id="rcvideo" type="button">存视频</button></span></div>
+<script>
+/* 网页版导出：**编码在用户浏览器里做**，服务器一个字节都不算。
+   和 App 那条路的差别只有「谁在编码」——App 交给原生 MediaCodec
+   （页面逐帧 POST 到 /__frame），这里交给浏览器自带的 VideoEncoder。
+   渲染仍然是同一份 drawFrame，所以成片的每一帧和屏幕上看的一模一样。
+
+   canvas 固定 1080×1920 物理像素，CSS 的缩放不影响出片分辨率。 */
+(function () {
+  var btn = document.getElementById('rcvideo');
+  var msg = document.getElementById('rcmsg');
+  var busy = false;
+  function say(t) { msg.textContent = t; msg.style.display = 'block'; }
+
+  btn.addEventListener('click', function () {
+    if (busy) return;
+    busy = true; btn.disabled = true;
+    msg.style.display = 'none';
+    encode().catch(function (e) {
+      say('导出失败：' + ((e && e.message) || e));
+    }).then(function () {
+      busy = false; btn.disabled = false; btn.textContent = '存视频';
+    });
+  });
+
+  async function encode() {
+    var M = window.__motion;
+    if (!M || !M.ready) {
+      say('底图还没取到：先去「我的 → 高德 Key」配一个，再回来导出');
+      return;
+    }
+    if (typeof VideoEncoder === 'undefined') {
+      say('这个浏览器不支持视频编码，换最新版 Chrome / Safari，或在 App 里导出');
+      return;
+    }
+    // muxer 是按需加载的（69KB）：只有真要出片时才下载，平时打开这页不受影响。
+    var mod;
+    try { mod = await import('/app/static/mp4-muxer.mjs'); }
+    catch (e) { say('编码组件没加载成功，检查网络后重试'); return; }
+
+    // 一帧 1080×1920 约 8MB 未压缩，码率按 1080p30 的 .07 比特/像素给。
+    // 再高对轨迹/文字没有可见收益，只会让文件大到微信传不动。
+    var fps = 30, bps = 4500000;
+    var codec = null, cands = ['avc1.640028', 'avc1.4D0028', 'avc1.42E01E'];
+    for (var i = 0; i < cands.length && !codec; i++) {
+      try {
+        var r = await VideoEncoder.isConfigSupported(
+          { codec: cands[i], width: W, height: H, bitrate: bps, framerate: fps });
+        if (r && r.supported) codec = cands[i];
+      } catch (e) { /* 这个档不支持，试下一个 */ }
+    }
+    if (!codec) { say('这个设备没有可用的 H.264 编码器'); return; }
+
+    var total = Math.max(1, Math.round(M.duration * fps));
+    pause();
+    exportMode = true;                       // 关过渡、按帧算透明度
+    try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}
+
+    var target = new mod.ArrayBufferTarget();
+    var muxer = new mod.Muxer({
+      target: target, fastStart: 'in-memory',
+      video: { codec: 'avc', width: W, height: H, frameRate: fps }
+    });
+    var bad = null;
+    var enc = new VideoEncoder({
+      output: function (c, meta) {
+        try { muxer.addVideoChunk(c, meta); } catch (e) { bad = bad || e; }
+      },
+      error: function (e) { bad = bad || e; }
+    });
+    enc.configure({ codec: codec, width: W, height: H, bitrate: bps, framerate: fps });
+
+    var step = 1 / fps;
+    for (var k = 0; k < total && !bad; k++) {
+      await seekTo(k * step);
+      var fr = new VideoFrame(cv, {
+        timestamp: Math.round(k * 1e6 / fps),
+        duration: Math.round(1e6 / fps)
+      });
+      // 每 2 秒一个关键帧：微信里拖进度条不用等，文件也不会因此变大多少
+      enc.encode(fr, { keyFrame: k % (fps * 2) === 0 });
+      fr.close();                            // 不 close 就是漏 GPU 内存
+      var t0 = 0;
+      while (enc.encodeQueueSize > 6 && !bad) {
+        if (!t0) t0 = Date.now();
+        if (Date.now() - t0 > 8000) { bad = new Error('编码器卡住了'); break; }
+        await new Promise(function (r) { setTimeout(r, 10); });
+      }
+      if ((k & 7) === 0) btn.textContent = '编码中 ' + Math.round((k + 1) * 100 / total) + '%';
+    }
+    try { await enc.flush(); } catch (e) { bad = bad || e; }
+    try { enc.close(); } catch (e) {}
+    if (bad) { say('编码失败：' + ((bad && bad.message) || bad)); return; }
+
+    muxer.finalize();
+    var blob = new Blob([target.buffer], { type: 'video/mp4' });
+    var name = String(D.title || 'runnercoach')
+      .replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 40) || 'runnercoach';
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = name + '.mp4';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+    say('已生成 ' + (blob.size / 1048576).toFixed(1) + ' MB，在浏览器下载里');
+  }
+})();
+/* 真机自检：素材/底图不出来时，服务端日志里往往什么都没有——浏览器压根没发
+   请求，或者请求挂在了中间层。页面自己知道的多得多（画布有没有尺寸、图有没有
+   到位、JS 有没有报错），回传一次比来回猜快得多。只在网页版外壳里跑，
+   App 那条收帧路径不受影响。 */
+(function () {
+  function snap() {
+    var c = document.getElementById('c');
+    var r = c ? c.getBoundingClientRect() : null;
+    var M = window.__motion || {};
+    var bm = (M.diag && M.diag.baseSize) || [0, 0];
+    return {
+      kind: 'replay',
+      ua: (navigator.userAgent || '').slice(0, 190),
+      vw: innerWidth, vh: innerHeight, dpr: window.devicePixelRatio || 1,
+      cw: r ? Math.round(r.width) : -1,
+      ch: r ? Math.round(r.height) : -1,
+      painted: !!window.__paintedFlag,
+      ready: !!M.ready,
+      baseSize: bm,
+      // 底下这几项是给「底图到底卡在哪一步」用的（2026-11-28 第六次）：
+      // cibm = 有没有 createImageBitmap；ld = load() 的取图账本
+      // （哪种方式成功/失败、最后一次的 status 与字节数）。
+      cibm: (typeof createImageBitmap === 'function'),
+      ld: window.__ldstat || null,
+      vis: M.diag && M.diag.vis,
+      missing: M.diag && M.diag.missing,
+      missingOne: (M.diag && M.diag.missingOne) || [],
+      errs: (window.__errs || []).slice(0, 3)
+    };
+  }
+  setTimeout(function () {
+    try {
+      fetch('/app/diag', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(snap()) });
+    } catch (e) { /* 上报失败不影响播放 */ }
+  }, 4200);
+
+  // 6 秒还没画出第一帧，说明画布压根没建起来（内存不够时 getContext('2d')
+  // 会返回 null，整个播放器脚本在第一步就断了）。这时页面只剩一层底色，
+  // 用户看到的就是「纯黑，什么都没了」——必须给一句话，别让人以为数据丢了。
+  // 6 秒还没有第一帧：说一句实话，别让用户对着空屏猜。
+  // 措辞不猜原因（以前写「内存不足」，其实多数是资源慢或内核问题）。
+  var _failTimer = setInterval(function () {
+    if (window.__paintedFlag) {
+      var d = document.getElementById('rcfail');
+      if (d) d.remove();       // 后来画出来了就撤掉，别一直挡着
+      clearInterval(_failTimer);
+      return;
+    }
+    if (document.getElementById('rcfail')) return;
+    var el = document.createElement('div');
+    el.id = 'rcfail';
+    el.innerHTML = '<div><b>画面还在准备</b>'
+      + '底图/素材加载比较慢。<br>稍等，或换 Chrome / Safari、'
+      + '在 App 里看回放。</div>';
+    document.body.appendChild(el);
+  }, 6000);
+})();
+</script>"""
+
+
+def web_player(html: str, back: str = "/app",
+               data_prefix: str = "/app/data/", clips: str = "") -> str:
+    """裸播放器 → 网页版可用的整页（自适应 + 返回 + 存视频）。
+
+    `back` 是左下角「返回」的目标，由调用方按来路给（活动图页 → 回活动图）。
+    `data_prefix` 换掉素材地址：`web=True` 生成的 `payload` 里是 App 本机服务
+    的 `/data/...`，网页版这一组文件在 `/app/data/` 下（同一个目录，同一份
+    白名单）。底图也在这里面（`/data/basemaps/...`，和组页的 `/basemap/`
+    不是一条路径，别混）。
+    `clips` 是「＋ 素材」的地址（`/app/clips?next=…`），空串就不出这个按钮
+    ——分享页、只读场景没有上传入口，少一个按不动的按钮。
+
+    **不改 `_HTML` 里的任何一行**：外壳是独立 `<style>` / `<script>`，
+    这样 App 那条收帧路径的行为不会被网页版改动牵连。
+    """
+    if data_prefix and data_prefix != "/data/":
+        html = (html.replace('"/data/', '"' + data_prefix)
+                .replace("'/data/", "'" + data_prefix))
+    # 底图**不内联**：内联成 292 KB 的 data URI 在这个内核上同样不解码，
+    # 页面还白白胀 4 倍。改成 `load()` 走 fetch+createImageBitmap（见那段注释）。
+    # 错误钩子必须挂在播放器脚本**之前**：它记的是"页面自己没说出口的失败"，
+    # 挂晚了就漏掉 boot 阶段的异常。
+    hook = ("<script>window.__errs=[];"
+            "window.addEventListener('error',function(e){"
+            "window.__errs.push((e.message||'err')+'@'+(e.lineno||0));});"
+            "window.addEventListener('unhandledrejection',function(e){"
+            "window.__errs.push('rej:'+((e.reason&&e.reason.message)||e.reason));});"
+            "</script>")
+    # **必须补 viewport meta**（2026-11-28）。页面模板是给 App 的 WebView 写的，
+    # 里面没有 `<meta name="viewport">`：手机上默认按 980 CSS px 的布局视口排版，
+    # 再把整页缩到屏幕宽（980 → 332，缩 0.34 倍）。canvas 是位图，缩了照样清楚；
+    # 可 `#rcbar` 那排按钮是 DOM，跟着缩到 1/3 —— 用户看到的就是「按钮特别小」。
+    # 活动图页（`_ACT_WRAPPER`）一直有这个 meta，所以两页摆在一起差得明显。
+    # 只在网页版外壳里补：App 那条路没有 DOM 覆盖层，改了反而可能动 canvas 尺寸。
+    head = ('<meta name="viewport" content="width=device-width,initial-scale=1,'
+            'viewport-fit=cover">' + hook + "<style>" + _WEB_CSS + "</style>")
+    html = html.replace("</head>", head + "</head>", 1)
+    bar = _WEB_BAR.replace("__BACK__", back).replace(
+        "__CLIPS__",
+        (f'<a id="rcclips" href="{clips}">＋ 素材</a>' if clips else ""))
+    if "</body>" in html:
+        return html.replace("</body>", bar + "</body>", 1)
+    return html + bar
 
 
 _HTML = r"""<!doctype html>
@@ -827,8 +1104,21 @@ const ACCENT = D.accent || '__ACCENT__';
 const F = '"Microsoft YaHei UI","PingFang SC","Segoe UI",system-ui,sans-serif';
 
 const QS = new URLSearchParams(location.search);
-const HTTP = location.protocol === 'http:';
+// 2026-11-28（第八次）：这里以前叫 `HTTP`，值是 `protocol === 'http:'` ——
+// 那是给 App 本机服务写的。可网页版是 **https**，于是 `?r=` 破缓存和
+// 「fetch 取图」这两条路在网页版上从未生效，一直走 `<img>`（正是被省流代理
+// 掐掉的那条）。改成「页面是不是从服务端来的」，两个都算。
+const ONLINE = /^https?:$/.test(location.protocol);
 const IMG = new Map();
+// 取图账本：**一开始就建**。`ld:null` 只该表示「这页的代码里没有它」，
+// 不该表示「没调用过」——2026-11-28 就是靠这个分清「fetch 那条路压根没跑」
+// （https 被当成 file:// 的老 bug）。自检回传里带上它。
+window.__ldstat = { ok: 0, f: 0, st: 0, n: 0, m: '', e: '' };
+
+// 图片像素尺寸：`<img>` 用 naturalWidth，ImageBitmap 用 width。
+// `load()` 现在可能返回两种东西（见 loadBlob），每处都写两遍迟早漏。
+function iwOf(im) { return im ? (im.width || im.naturalWidth || 0) : 0; }
+function ihOf(im) { return im ? (im.height || im.naturalHeight || 0) : 0; }
 
 // 页面由本地 HTTP 服务提供时走相对路径；本地双击打开走 file://
 // （payload 里存的是绝对文件路径，不是 URI——URI 会让导出时画布被污染）
@@ -841,27 +1131,117 @@ function toURL(p) {
   // 双斜杠是协议相对 URL，浏览器会去找名为 data 的主机，请求压根到不了
   // 本机服务，底图永远加载不出来。
   if (n.startsWith('/')) return n;
-  if (!HTTP) return 'file:///' + n;
+  if (!ONLINE) return 'file:///' + n;   // 本地双击打开（file://）才拼 file 路径
   const root = (D.root || '').replace(/\\/g, '/');
   return '/' + (n.toLowerCase().startsWith(root.toLowerCase()) ? n.slice(root.length + 1) : n);
 }
-async function load(src, tries = 3) {
+// onload 只说明「字节收齐了」，**不代表能解码**：缓存里存着一份截断的图时，
+// onload 照样触发，真正失败要到 drawImage 才知道（而且是静默跳过）。
+// `decode()` 明确 reject = 图坏了 → 必须重试；一直不返回 = 只是慢，图能用。
+async function decodeOk(im, ms = 3000) {
+  if (!im.decode) return true;
+  let timer;
+  const guard = new Promise(res => { timer = setTimeout(() => res(true), ms); });
+  try {
+    return await Promise.race([im.decode().then(() => true).catch(() => false), guard]);
+  } finally { clearTimeout(timer); }
+}
+
+// 2026-11-28 第六次：底图在夸克（X5）里「请求到了、200、字节也对，但永远
+// 不解码」——`<img>` 既不来 onload 也不来 onerror；把同一张图画成 292 KB 的
+// data URI 内联进页面，一样不解码（188 KB 的足迹底图内联是好的，所以这不是
+// 「data URI 不支持」，而是**太大的图/太长的 URL 被那条链路掐掉**）。
+// 于是两头都换掉：
+//   ① `fetch()` 取字节——省流代理只截图片子资源，普通 XHR 一直是通的
+//      （同一台手机上 `/app/sync/status`、`/app/diag` 从来没失败过）；
+//   ② `createImageBitmap()` 解码——完全不经过 `<img>` 解码器。
+// 两个都不行才退回原来的 `<img>` 重试（老内核 / file:// 预览走那条）。
+async function loadBlob(src, ms = 8000) {
+  // 取图账本：自检回传里带上它，一次就能看出是「没取到字节」还是
+  // 「取到了解不出来」（两种病，改法完全不同）。
+  const st = window.__ldstat || (window.__ldstat =
+    { ok: 0, f: 0, st: 0, n: 0, m: '', e: '' });
+  let timer = null;
+  try {
+    const opt = { cache: 'no-store' };
+    if (typeof AbortController === 'function') {
+      const ac = new AbortController();
+      opt.signal = ac.signal;
+      timer = setTimeout(() => { try { ac.abort(); } catch (e) {} }, ms);
+    }
+    const r = await fetch(toURL(src), opt);
+    if (timer) { clearTimeout(timer); timer = null; }
+    st.st = r ? r.status : -1;
+    if (!r || !r.ok) { st.f++; st.e = 'http' + (r ? r.status : '-'); return null; }
+    const b = await r.blob();
+    st.n = b ? b.size : 0;
+    if (!b || !b.size) { st.f++; st.e = 'empty'; return null; }
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bm = await createImageBitmap(b);
+        if (bm && bm.width) { bm.__bytes = b.size; st.m = 'bitmap'; st.ok++; return bm; }
+      } catch (e) {
+        st.e = 'cibm:' + ((e && e.name) || 'err');   // 换 <img> 再试一次
+      }
+    }
+    const url = URL.createObjectURL(b);
+    const im = new Image();
+    const hit = await new Promise(res => {
+      let done = false;
+      const fin = v => { if (!done) { done = true; res(v); } };
+      im.onload = () => fin(true);
+      im.onerror = () => fin(false);
+      setTimeout(() => fin(false), 6000);
+      im.src = url;
+    });
+    if (!hit || !(await decodeOk(im))) {
+      try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ }
+      st.f++; st.e = st.e || 'blobimg';
+      return null;
+    }
+    im.__bytes = b.size;
+    st.m = 'blobimg'; st.ok++;
+    return im;
+  } catch (e) {
+    if (timer) clearTimeout(timer);
+    st.f++; st.e = 'fetch:' + ((e && e.name) || 'err');
+    return null;
+  }
+}
+
+async function load(src, tries = 3, ms = 6000) {
   if (!src) return null;
+  // 先走 fetch+Blob；只有 http(s) 页面才有 fetch，file:// 双击预览直接跳过
+  if (ONLINE && typeof fetch === 'function') {
+    const im = await loadBlob(src, ms);
+    if (im) return im;
+  }
   // 六路并发向本地服务要同一批大图时，偶尔会有一次请求直接失败（不是慢，是断）。
   // 不重试的后果很隐蔽：这一路的所有帧都少了底图，但帧数齐全，导出不会报错。
+  let last = null;
   for (let t = 0; t < tries; t++) {
     const im = new Image();
-    im.src = toURL(src) + (HTTP && t ? '?r=' + t : '');   // file:// 加 query 会找不到文件
-    try {
-      await new Promise((res, rej) => { im.onload = res; im.onerror = rej; });
-      // 只等 onload 不够：大图可能还没解码完，逐帧导出时 drawImage 会静默跳过
-      if (im.decode) await im.decode().catch(() => {});
-      return im;
-    } catch (e) {
-      await new Promise(r => setTimeout(r, 120));
+    // **每个请求都带超时**：中间层把连接挂住时（响应头到了、body 不结束），
+    // 既不来 onload 也不来 onerror，只 await 就永远不返回 → boot 卡死 →
+    // 整页只剩一层底色，用户看到的就是「黑屏」。宁可判失败重试，不能干等。
+    const hit = await new Promise(res => {
+      let done = false;
+      const fin = v => { if (!done) { done = true; res(v); } };
+      // 先绑事件再赋 src：命中缓存的图会同步触发 onload，反过来写会漏掉
+      im.onload = () => fin(true);
+      im.onerror = () => fin(false);
+      setTimeout(() => fin(false), ms);
+      // `?r=` 也是**破缓存**的关键：坏图常常是缓存里那份，同一个 URL 再要一次
+      // 还是它，只有换 query 才会真的回源。
+      im.src = toURL(src) + (ONLINE && t ? '?r=' + t : '');   // file:// 加 query 会找不到文件
+    });
+    if (hit) {
+      if (await decodeOk(im)) return im;
+      last = im;                 // 记着：万一后面几轮都坏，拿它兜底
     }
+    await new Promise(r => setTimeout(r, 120));
   }
-  return null;
+  return last;
 }
 
 function rr(x, y, w, h, r) {
@@ -934,6 +1314,73 @@ function paceAt(rt) {
     }
   }
   return lastPace;
+}
+// 走势图专用：窗口原始配速，**不碰 lastPace**。paceAt 是给当前数字用的
+// 平滑值，若在折线里一帧调用 40 次会把平滑状态带跑，主数字会慢慢漂。
+function paceRaw(t) {
+  const b = Math.min(Math.max(t, 0), D.dur);
+  const a = Math.max(b - PACE_WIN, 0);
+  const dd = paceDist(b) - paceDist(a);
+  return (b - a > 0 && dd > 1) ? (b - a) / dd * 1000 : null;
+}
+
+// ---- 左上角迷你走势图（配速/心率）：最近 30 分钟，随播放头滚动。
+// 按**时间**而不是距离开窗：2km 的窗口在 5 分配速下只有 10 分钟，图线一秒一换，
+// 看不出趋势；30 分钟能看到一次完整的「起跑—巡航—后段掉速」。
+// 不足 30 分钟时从 0 开始累积，跑得越久窗口越长，到 30 分钟后开始滑动。
+// 数据都从 T/DIST/HR 现值插值得来，不另存一份历史：seek 到任意秒都能立刻
+// 反算窗口，导出逐帧渲染也不会因为「状态没走到」而画错。
+const SPARK_WIN = 1800, SPARK_N = 60;   // 窗口 30min，60 采样点（约 30s 一格）
+const KM_MARKS = (() => {
+  const out = [];
+  for (let km = 1; km * 1000 <= DIST[N - 1]; km++) {
+    let k = 0;
+    while (k + 1 < N && DIST[k + 1] < km * 1000) k++;
+    if (k < N - 1) out.push([km, k]);
+  }
+  return out;
+})();
+function hrAtT(t) {
+  let k = 0;
+  while (k + 1 < N && T[k + 1] <= t) k++;
+  const a = HR[k], b2 = HR[Math.min(k + 1, N - 1)];
+  if (a == null) return b2 == null ? null : b2;
+  if (b2 == null) return a;
+  if (T[k + 1] <= T[k]) return b2;
+  const f = Math.min(1, Math.max(0, (t - T[k]) / (T[k + 1] - T[k])));
+  return a + (b2 - a) * f;
+}
+// 画一条迷你折线：t0..t1 之间取 SPARK_N 点，fn 返回数值（null 跳过）。
+function drawSpark(x, y, w, h, t0, t1, fn, color) {
+  const vals = [];
+  for (let i = 0; i < SPARK_N; i++) {
+    const t = t0 + (t1 - t0) * i / (SPARK_N - 1);
+    const v = fn(t);
+    if (v != null && isFinite(v)) vals.push(v);
+  }
+  if (vals.length < 2) return;
+  let mn = Infinity, mx = -Infinity;
+  for (const v of vals) { if (v < mn) mn = v; if (v > mx) mx = v; }
+  if (mx - mn < 0.001) { mn -= 1; mx += 1; }
+  const pad = (mx - mn) * 0.14; mn -= pad; mx += pad;
+  ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x, y + h - .5); ctx.lineTo(x + w, y + h - .5); ctx.stroke();
+  ctx.beginPath();
+  let started = false, lastX = x, lastY = y + h / 2;
+  for (let i = 0; i < vals.length; i++) {
+    const px2 = x + w * i / (vals.length - 1);
+    const py2 = y + h - (vals[i] - mn) / (mx - mn) * h;
+    if (!started) { ctx.moveTo(px2, py2); started = true; }
+    else ctx.lineTo(px2, py2);
+    lastX = px2; lastY = py2;
+  }
+  ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.strokeStyle = color; ctx.globalAlpha = .32; ctx.lineWidth = 9; ctx.stroke();
+  ctx.globalAlpha = 1; ctx.lineWidth = 3; ctx.stroke();
+  ctx.beginPath(); ctx.arc(lastX, lastY, 5.5, 0, 7);
+  ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.beginPath(); ctx.arc(lastX, lastY, 11, 0, 7);
+  ctx.globalAlpha = .22; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1;
 }
 
 // ---- 时间轴：给「速度」设计曲线，再积分成位置
@@ -1084,7 +1531,11 @@ function pathOf(from, to) {
   }
   return p;
 }
-let restPath = null, donePath = new Path2D(), doneIdx = 0;
+// doneIdx 从 -1 起步：空 Path2D 的第一次 lineTo 会退化成 moveTo，
+// 所以循环必须从 k=0 把 px[0] 也喂进去，绿线才会从起点画起。
+// 原来以 0 起步时第一次喂的是 px[1]，px[0]→px[1] 那一段（trim 后约 60 m）
+// 就一直是白的 —— 表现为起点绿圆点与绿线之间脱开一截。
+let restPath = null, donePath = new Path2D(), doneIdx = -1;
 
 // ---- 底图
 // 压暗在开机时烘焙进一张离屏画布：每帧对 1080×1920 做一次 filter 是纯浪费，
@@ -1119,13 +1570,14 @@ function bakeBase() {
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d');
-  // 视口 k<1 时底图盖不满画布，先铺一层看板底色，边缘才不会露出纯黑
+  // v46 起 k>=1 且 (dx,dy) 已夹进合法区间，底图正常会盖满画布；这层底色
+  // 只作安全网：底图解码失败 / 尺寸异常时边缘才不会露出纯黑。
   g.fillStyle = '#0E131A'; g.fillRect(0, 0, W, H);
   // 高德静态图是浅底，压在深色看板上会抢主体，压暗到「看得到路名」就够。
   // 9 参 drawImage：源是全图，目标按 view 变换；Python 侧的轨迹点已用
   // 同一组 (k,dx,dy) 变换过，两者必须严格同源，否则路网和轨迹会错开。
   g.filter = 'brightness(.60) saturate(.72) contrast(1.04)';
-  const nw = im.naturalWidth || W, nh = im.naturalHeight || H;
+  const nw = iwOf(im) || W, nh = ihOf(im) || H;
   g.drawImage(im, 0, 0, nw, nh, V.dx, V.dy, W * V.k, H * V.k);
   g.filter = 'none';
   g.fillStyle = 'rgba(9,13,19,.30)';
@@ -1156,7 +1608,9 @@ function drawTrack(rt, hd) {
   ctx.strokeStyle = 'rgba(6,10,14,.55)'; ctx.lineWidth = 10; ctx.stroke(restPath);
   ctx.strokeStyle = 'rgba(255,255,255,.42)'; ctx.lineWidth = 6; ctx.stroke(restPath);
 
-  // donePath 只走到 i-1：i-1 与车头之间那半个点由车头圆点盖住
+  // donePath 只走到 i-1：i-1 与车头之间那半个点由车头圆点盖住。
+  // doneIdx 初值 -1 让循环从 k=0 起，空路径首个 lineTo 会落到 px[0]，
+  // 起点那一段才不会漏（见 doneIdx 声明处的说明）。
   const last = Math.max(i - 1, 0);
   if (last < doneIdx) { donePath = pathOf(0, last + 1); doneIdx = last; }
   for (let k = doneIdx + 1; k <= last; k++) donePath.lineTo(px[k], py[k]);
@@ -1190,6 +1644,38 @@ function drawTrack(rt, hd) {
     if (ctx.roundRect) ctx.roundRect(ex0 - hf0, ey0 - hf0, hf0 * 2, hf0 * 2, 2.5);
     else ctx.rect(ex0 - hf0, ey0 - hf0, hf0 * 2, hf0 * 2);
     ctx.fillStyle = '#E05555'; ctx.fill(); ctx.stroke();
+  }
+
+  // 每公里打点：只在经过后显示，不提前标注。KM_MARKS 在载入时算好，
+  // 逐帧只查表；T[k] 是该公里点的时间，用 T[k] <= rt 判断，seek 到任意秒
+  // 都能立刻得出该显示哪些点。黑圆点 + 白数字居中，圆半径按数字宽度自适应
+  // （两位数 10/11 也放得下），一圈细白描边让黑点从绿线/底图上浮出来。
+  // 贴着轨迹铺：**不左右平移、不跳过**。相邻公里挨得近就让它重叠 —— 号码
+  // 一个都不能少，重叠远比漏号可接受（之前按 40px 圆心距做避让，实际每公里
+  // 只有 15~20px，看着并不重叠也被判成碰撞，于是成片漏号）。
+  // 唯一要处理的例外：两个公里落到同一个采样点时（采样比 1km 还稀），沿
+  // **轨迹切线**错开半格，否则后画的会把前一个整块盖掉。
+  const usedK = new Map();
+  for (const [km, k] of KM_MARKS) {
+    if (T[k] > rt) continue;   // 还没跑到：不画，不提前透露后面的公里点
+    const label = String(km);
+    ctx.font = '700 26px ' + F;
+    const rad = Math.max(19, ctx.measureText(label).width / 2 + 9);
+    const i0 = Math.max(0, k - 1), i1 = Math.min(N - 1, k + 1);
+    const tx = px[i1] - px[i0], ty = py[i1] - py[i0];
+    const tlen = Math.sqrt(tx * tx + ty * ty) || 1;
+    const cnt = usedK.get(k) || 0;
+    usedK.set(k, cnt + 1);
+    const back = cnt * rad * 0.9;              // 沿线往后退，仍落在轨迹上
+    const lx = px[k] - tx / tlen * back;
+    const ly = py[k] - ty / tlen * back;
+    ctx.beginPath(); ctx.arc(lx, ly, rad, 0, 7);
+    ctx.fillStyle = '#0F1319'; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.88)'; ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(label, lx, ly + 1);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   }
 
   // 照片点
@@ -1266,7 +1752,7 @@ function drawTrack(rt, hd) {
       ctx.fillStyle = 'rgba(255,255,255,.94)'; ctx.fill();
       ctx.save();
       rr(x, y, w, h, 10); ctx.clip();
-      const iw = im.naturalWidth || w, ih = im.naturalHeight || h;
+      const iw = iwOf(im) || w, ih = ihOf(im) || h;
       const sc0 = Math.max(w / iw, h / ih);
       ctx.drawImage(im, x + (w - iw * sc0) / 2, y + (h - ih * sc0) / 2,
                     iw * sc0, ih * sc0);
@@ -1334,41 +1820,42 @@ function drawHud(hd, rt) {
   rr(52, 220, 506, 238, 26);
   ctx.strokeStyle = 'rgba(255,255,255,.08)'; ctx.lineWidth = 1.5; ctx.stroke();
 
-  // 里程（同样插值：1 Hz 采样直接取值会一秒一跳）
-  const km = ((DIST[j] + (DIST[i] - DIST[j]) * f) / 1000).toFixed(2);
-  ctx.font = '700 92px ' + F; ctx.fillStyle = '#fff';
-  ctx.fillText(km, 78, 328);
-  const kw = ctx.measureText(km).width;
-  ctx.font = '600 30px ' + F; ctx.fillStyle = '#93A1B0';
-  ctx.fillText('km', 78 + kw + 8, 328);
+  // 当前里程/配速/心率都插值：1 Hz 采样直接取值会一秒一跳
+  const curD = DIST[j] + (DIST[i] - DIST[j]) * f;
+  const kmv = (curD / 1000).toFixed(2);
+  const pace = paceAt(rt);
+  const paceV = D.is_bike ? (pace ? (3600 / pace).toFixed(1) : '—') : fmtPace(pace);
+  const paceU = D.is_bike ? 'km/h' : '/km';
+  const hrV = hrAtT(rt);
+  const hrS = hrV == null ? '—' : String(Math.round(hrV));
+  // 窗口按时间倒推 30 分钟：不足则从 0 累积，超过后随播放头滑动
+  const t0 = Math.max(0, rt - SPARK_WIN);
 
-  // 三格
-  const hrAt = (k) => { const v = HR[k]; return v == null ? null : v; };
-  const hrNow = () => {
-    const a = hrAt(j), b2 = hrAt(i);
-    if (a == null && b2 == null) return '—';
-    if (a == null) return String(Math.round(b2));
-    if (b2 == null) return String(Math.round(a));
-    return String(Math.round(a + (b2 - a) * f));
-  };
-  const cells = [
-    [D.is_bike ? '速度' : '配速', D.is_bike ? (paceAt(rt) ? (3600 / paceAt(rt)).toFixed(1) : '—') : fmtPace(paceAt(rt)), D.is_bike ? 'km/h' : '/km', '#E9EFF6'],
-    ['心率', hrNow(), 'bpm', '#FF7A6B'],
-    ['用时', fmtClock(rt), '', '#E9EFF6'],
-  ];
-  let x = 78;
-  for (const [k, v, u, color] of cells) {
-    ctx.font = '400 18px ' + F; ctx.fillStyle = '#788696';
-    ctx.fillText(k, x, 386);
-    ctx.font = '700 37px ' + F; ctx.fillStyle = color;
-    ctx.fillText(v, x, 428);
-    if (u) {
-      const vw = ctx.measureText(v).width;
-      ctx.font = '600 20px ' + F; ctx.fillStyle = '#8494A3';
-      ctx.fillText(u, x + vw + 4, 428);
-    }
-    x += k === '配速' ? 168 : 172;
-  }
+  // 配速（主数字）+ 最近 30 分钟走势
+  ctx.font = '400 18px ' + F; ctx.fillStyle = '#788696';
+  ctx.fillText(D.is_bike ? '速度' : '配速', 78, 268);
+  ctx.font = '700 46px ' + F; ctx.fillStyle = '#E9EFF6';
+  ctx.fillText(paceV, 78, 322);
+  const paceW = ctx.measureText(paceV).width;   // 必须在 46px 下量，切小字再量会压到数字上
+  ctx.font = '600 20px ' + F; ctx.fillStyle = '#8494A3';
+  ctx.fillText(paceU, 78 + paceW + 8, 322);
+  drawSpark(286, 252, 250, 74, t0, rt,
+    (t) => { const p = paceRaw(t); return D.is_bike ? (p ? 3600 / p : null) : p; },
+    '#E9EFF6');
+
+  // 心率（同窗口）+ 走势
+  ctx.font = '400 18px ' + F; ctx.fillStyle = '#788696';
+  ctx.fillText('心率', 78, 372);
+  ctx.font = '700 42px ' + F; ctx.fillStyle = '#FF7A6B';
+  ctx.fillText(hrS, 78, 420);
+  const hrW = ctx.measureText(hrS).width;
+  ctx.font = '600 20px ' + F; ctx.fillStyle = '#8494A3';
+  ctx.fillText('bpm', 78 + hrW + 8, 420);
+  drawSpark(286, 352, 250, 68, t0, rt, hrAtT, '#FF7A6B');
+
+  // 距离 · 用时同一行（原来里程是大字、用时在三格里，读起来是三件事）
+  ctx.font = '700 27px ' + F; ctx.fillStyle = '#B6C3D0';
+  ctx.fillText(kmv + ' km  ·  ' + fmtClock(rt), 78, 450);
 }
 
 // ---- 底部进度
@@ -1496,8 +1983,32 @@ async function loadClipImages(run) {
   } catch (e) { /* 没有原生帧（PC 端 / 老服务）就走页面预抽兜底 */ }
 }
 
+// 这一段素材**真正的画面比例**：以解码出来的帧为准。
+//
+// 为什么要这样：`clip.w/h/rotate` 是**登记值**（导入时按容器元数据记的），转码、
+// 丢掉 orientation hint、或者登记那一刻判断错了，都会和实际帧对不上。拿登记值
+// 去定卡片的框，横屏素材就会被塞进竖格子 —— 成片里就是「人被拉长、字幕变瘦」。
+// 而 `<video>` 的 videoWidth/Height 是**已经应用过旋转矩阵**的显示尺寸，
+// 原生预抽帧（VPRE）也已经把旋转烘进像素，两者都直接可用、都不需要再转。
+//
+// 返回 [宽, 高, 是否已摆正]：第三项为 true 时，调用方**不能再转一次**。
+function clipFrame(c) {
+  // ① 后端已经用 probe 读过**真正送进浏览器的那个文件**：w/h 就是显示尺寸，
+  //    直接信它（不按 rotate 再转）——最稳，且不会随视频加载时机抖动。
+  if (c.disp && c.w && c.h) return [c.w, c.h, true];
+  // ② 老数据没有 disp 标记：退到运行时。`videoWidth/Height` 已应用旋转矩阵，
+  //    原生预抽帧（VPRE）也把旋转烘进像素了，两者都是「已摆正」。
+  const v = VIDS.get(c.src);
+  if (v && v.videoWidth && v.videoHeight) return [v.videoWidth, v.videoHeight, true];
+  if (VPRE.src === c.src && VPRE.w && VPRE.h) return [VPRE.w, VPRE.h, true];
+  const rot = (((c.rotate || 0) % 360) + 360) % 360;
+  const swp = (rot === 90 || rot === 270);
+  const cw = c.w || 1080, ch = c.h || 1920;
+  return [swp ? ch : cw, swp ? cw : ch, false];
+}
+
 function preSize(clip) {
-  const cw0 = clip.w || 1080, ch0 = clip.h || 1920;
+  const [cw0, ch0] = clipFrame(clip);
   const k = Math.min(840 / cw0, 780 / ch0, 1.5);
   const cw = Math.max(1, Math.round(cw0 * k)), ch = Math.max(1, Math.round(ch0 * k));
   const s = Math.min(1, PRE_LONG / Math.max(cw, ch));
@@ -1690,13 +2201,14 @@ function videoFrame(src, v, w, h, rot) {
 function popLayout(p, picked) {
   if (p.clip) {
     const c = p.clip;
-    // 旋转 90/270 时卡片要竖着放：w/h 是原画幅，外接框得交换，
-    // 否则竖拍素材会被压进横卡片里（真机上「竖屏被压成横屏」就是这个）。
-    const rot = (c.rotate || 0) % 360;
-    const rw = (rot === 90 || rot === 270) ? c.h : c.w;
-    const rh = (rot === 90 || rot === 270) ? c.w : c.h;
-    const k = Math.min(840 / rw, 780 / rh, 1.5);
-    return { cells: [[Math.round(rw * k), Math.round(rh * k)]], crop: false };
+    // 卡片框按**解码出来的画面比例**定（见 clipFrame）：登记值只作兜底。
+    // 以前用 c.w/h 再按 rotate 对调一次 —— 转码后的文件已经是显示尺寸了，
+    // 那一步等于把横屏又转回竖的，横屏素材就被压成竖卡片（用户报的那个）。
+    const f = clipFrame(c);
+    const iw = f[0], ih = f[1];
+    const k = Math.min(840 / iw, 780 / ih, 1.5);
+    return { cells: [[Math.round(iw * k), Math.round(ih * k)]], crop: false,
+             rot: f[2] ? 0 : ((((c.rotate || 0) % 360) + 360) % 360) };
   }
   const shots = ((picked || p.shots) || []).slice(0, 2);
   // 单张等比完整显示（裁掉内容最可惜）；两张统一成同样大小的格子 + 中心裁切，
@@ -1723,7 +2235,7 @@ function cellOf(s, im, w, h, crop) {
   cv2 = document.createElement('canvas');
   cv2.width = w; cv2.height = h;
   const c2 = cv2.getContext('2d');
-  const nw = im.naturalWidth || s.w, nh = im.naturalHeight || s.h;
+  const nw = iwOf(im) || s.w, nh = ihOf(im) || s.h;
   if (crop) {
     const k = Math.max(w / nw, h / nh), sw = w / k, sh = h / k;
     c2.drawImage(im, (nw - sw) / 2, (nh - sh) / 2, sw, sh, 0, 0, w, h);
@@ -1741,9 +2253,19 @@ function drawCell(im, s, x, y, w, h, crop) {
 
 // 按素材的显示旋转把一帧画进 (x,y,w,h)。w/h 已经是**旋转后**的外接框，
 // 所以 90/270 时要画一个 (h,w) 的矩形才能正好填满；不旋转时零开销。
+// 把一张位图按 cover 铺进 (x,y,w,h)：比例不一致就裁边，**绝不拉伸**。
+// 回放卡片里所有「把某个已有画面放进一个框」的地方都走它 —— 拉长一次，
+// 人脸上就是「这视频被压扁了」，而裁掉一点边几乎没人会注意。
+function coverInto(im, x, y, w, h) {
+  const iw = im.width || w, ih = im.height || h;
+  if (!iw || !ih) return;
+  const k = Math.max(w / iw, h / ih);
+  ctx.drawImage(im, x + (w - iw * k) / 2, y + (h - ih * k) / 2, iw * k, ih * k);
+}
+
 function drawRotated(im, clip, x, y, w, h) {
   const rot = (((clip && clip.rotate) || 0) % 360 + 360) % 360;
-  if (!rot) { ctx.drawImage(im, x, y, w, h); return; }
+  if (!rot) { coverInto(im, x, y, w, h); return; }
   ctx.save();
   ctx.translate(x + w / 2, y + h / 2);
   ctx.rotate(rot * Math.PI / 180);
@@ -1832,12 +2354,18 @@ function drawPop(p, e) {
       const v = VIDS.get(p.clip.src);
       // readyState < 2 也不直接画空框：videoFrame 还有首帧兜底，
       // 画出来总比空框好（空框在成片里就是一处黑屏）。
-      const rotV = ((p.clip.rotate || 0) % 360 + 360) % 360;
+      // 旋转只认 popLayout 算出来的 `lay.rot`：帧已经摆正时它是 0，
+      // 再按登记值转一次就会把画面转 90°（或者转完再拉进框里变形）。
+      const rotV = lay.rot || 0;
       const frame = v ? videoFrame(p.clip.src, v, w, h, rotV) : null;
       if (frame) {
         // 预抽帧已按显示旋转摆正，直接铺满；播放模式的 <video> 才需要转
-        if (usesPre(p.clip.src)) ctx.drawImage(frame, left + pad, top + pad, w, h);
-        else drawRotated(frame, p.clip, left + pad, top + pad, w, h);
+        if (usesPre(p.clip.src)) {
+          // cover 而不是拉伸：帧的尺寸和框对不上时宁可裁一点，也不能把人拉长
+          coverInto(frame, left + pad, top + pad, w, h);
+        } else {
+          drawRotated(frame, { rotate: rotV }, left + pad, top + pad, w, h);
+        }
       } else { ctx.fillStyle = '#141A22'; ctx.fillRect(left + pad, top + pad, w, h); }
     }
   } else {
@@ -2215,6 +2743,15 @@ window.__motion = {
   frames: N, ready: false,
 };
 
+// 第一帧只画一次：boot 正常走完会调，看门狗兜底也会调。
+let __painted = false;
+function firstPaint() {
+  if (__painted) return;
+  __painted = true;
+  window.__paintedFlag = true;
+  drawFrame(0);
+}
+
 (async function boot() {
   // 先铺一层底色：底图要等加载+解码，这期间画布是透明的，截图/录屏会闪一下黑
   ctx.fillStyle = '#0E131A'; ctx.fillRect(0, 0, W, H);
@@ -2229,6 +2766,22 @@ window.__motion = {
       else clips.push(p.clip);
     }
   }
+
+  // **先把第一帧立起来，不等任何资源**。
+  // 以前是「资源全到齐才画第一帧」：底图一慢（7 秒超时 ×3 轮）页面就是纯黑，
+  // 用户以为活动数据丢了，反复刷新也没用（2026-11-28 报了三次）。
+  // 轨迹和卡片本身就有信息量，底图只是好看——顺序反过来才对。
+  bakeBase();
+  firstPaint();
+
+  // **立刻开播，不等任何资源**。
+  // 2026-11-28（第六次）：用户报「视频卡在第一帧不动」。根因不在播放器——
+  // 底图在夸克这类浏览器里被省流代理拦成破图，`load()` 三轮各 6 秒，
+  // 整个 boot 就卡在下面那个循环上，末尾的 play() 永远轮不到，画面停在
+  // 已经画好的第 0 帧。底图和素材只是「好看」，不该拿它当开播的前提；
+  // 底图后到就后到，`bakeBase()` 补上之后下一帧自然带上。
+  const interactive = !exportMode && QS.get('export') !== '1' && !QS.has('t');
+  if (interactive) { try { play(); } catch (e) {} }
 
   for (let round = 0; round < 3; round++) {
     const todo = need.filter(u => !IMG.has(u));
@@ -2275,12 +2828,15 @@ window.__motion = {
     // 真机上「底图缩放错」时靠这两个数定位：view 是本次的视口变换，
     // baseSize 是 WebView 实际解码出来的底图像素尺寸。
     view: D.view || null,
-    baseSize: bim ? [bim.naturalWidth, bim.naturalHeight] : [0, 0],
+    baseSize: [iwOf(bim), ihOf(bim)],
     names: clips.filter(c => {
       const v = VIDS.get(c.src); return !v || v.readyState < 2;
     }).map(c => c.name).slice(0, 3),
   };
-  drawFrame(0);
+  // 资源到了，把底图补上并重画当前帧。播放中也补一帧：底图后到时
+  // 「轨迹已经在动、地图还没来」是很正常的过渡，补上这一帧就不必等下一帧
+  // （暂停着的时候更是只能靠这里重画）。
+  if (baseBaked) { try { drawFrame(playT); } catch (e) {} }
 
   if (QS.get('export') === '1') {
     // 先把诊断回传：出了问题时原生能说清是底图、照片还是视频，
@@ -2293,8 +2849,19 @@ window.__motion = {
     runExport(); return;
   }
   if (QS.has('t')) { await seekTo(parseFloat(QS.get('t')) || 0); return; }
-  play();
+  // 交互播放上面已经起过了（`interactive`）；走到这里的只剩「资源加载期间
+  // 被用户手动停过」这种情况，那就别抢用户的操作。
+  if (!playing) play();
 })();
+
+// 看门狗：9 秒还没画出第一帧，就强制画一帧。
+// 触发它说明资源卡了（上面的超时已经尽量兜住），但**绝不能因为一张图让整页黑着**——
+// 底图缺了还有轨迹，轨迹缺了还有卡片，总比纯黑没线索好。
+setTimeout(function () {
+  if (__painted) return;
+  try { bakeBase(); } catch (e) { /* 底图没到就算了 */ }
+  try { firstPaint(); } catch (e) { /* 画不出来也不能抛 */ }
+}, 9000);
 
 // 浏览器默认禁止带声音的自动播放：点一下画面即可开原声
 let audioOn = false;

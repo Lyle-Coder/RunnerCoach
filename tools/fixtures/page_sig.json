@@ -1,0 +1,26 @@
+{
+ "/": {
+  "nodes": 186,
+  "sig": "def199b0e48ba437772441ffb55d9b3db4ef2afb"
+ },
+ "/history": {
+  "nodes": 81,
+  "sig": "b295c0ab06c728dc8da053f6d600526e55ae2ace"
+ },
+ "/me": {
+  "nodes": 150,
+  "sig": "9aa2786511b6660bdb9a8a15106bd289738eb17b"
+ },
+ "/plan?d=2026-11-26": {
+  "nodes": 105,
+  "sig": "9a97a0a7b19870f4341bf8c53e989c8085a45076"
+ },
+ "/posture": {
+  "nodes": 461,
+  "sig": "2ff035da1e960e477a8a071a3daa1f8062f76b7d"
+ },
+ "/privacy": {
+  "nodes": 57,
+  "sig": "b8b7925bdf5bc00ae4df8eee9ddbf5ff09abb7dd"
+ }
+}

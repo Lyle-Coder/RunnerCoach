@@ -1003,6 +1003,50 @@ def _route() -> dict:
     return {"acts": out, "stops": stops}
 
 
+def _trial_eff(ev: dict, done: bool, level: str) -> dict:
+    """试炼实际生效的数值。
+
+    **结算与回显必须走同一份**：api_run_trial 写库用它，api_state 给界面
+    显示「已拿到什么」也用它。两处分叉就会出现「界面说 +3 格、实际 +2 格」
+    这种永远查不清的账。
+    """
+    if not done:
+        return dict(ev.get("fail") or {})
+    eff = dict(ev.get("success") or {})
+    if level != "verified":
+        # 未核验：格数对折，士气与增益不给。补给是资源不是奖励，照给。
+        adv = int(eff.get("advance") or 0)
+        if adv:
+            eff["advance"] = max(1, adv // 2)
+        eff.pop("morale", None)
+        eff.pop("buff", None)
+    return eff
+
+
+def _gain_view(eff: dict) -> dict:
+    """把 effect 扁平成界面能直接画的东西（只留非零项）。
+
+    键名和 `docs/用户组设计.md` 的「数值图标」一一对应：
+    advance / supply / morale / buff。客户端拿图标名上色，不认识就退回默认色。
+    """
+    out: dict = {}
+    for k in ("advance", "supply", "morale"):
+        try:
+            n = int(eff.get(k) or 0)
+        except (TypeError, ValueError):
+            n = 0
+        if n:
+            out[k] = n
+    b = eff.get("buff")
+    if isinstance(b, dict) and b.get("effect"):
+        out["buff"] = {"name": str(b.get("name") or "")[:20],
+                       "icon": str(b.get("icon") or "buff")[:16],
+                       "effect": str(b.get("effect") or "")[:32],
+                       "value": float(b.get("value") or 0),
+                       "unit": str(b.get("unit") or "")[:8]}
+    return out
+
+
 def _event_view(e: dict, row=None) -> dict:
     """下发给客户端的事件。正文只在服务端——这里确实要给，因为要渲染。
 
@@ -1073,10 +1117,19 @@ def api_state(me, gid: int, query: dict) -> dict:
             t = trs.get(d["id"])
             if t:
                 ok = bool(int(t["done"]))
+                lv = t["level"] or ""
                 v["chosen"] = "ok" if ok else "fail"
-                v["level"] = t["level"] or ""
+                v["level"] = lv
                 v["result"] = (d.get("result_brief") or {}).get(
                     "success" if ok else "fail", "")
+                # 已经跑完：把**实际拿到**的数值发下去（未核验的折半也一致）。
+                # 原先只发一句「核验通过」，玩家永远不知道自己换到了什么，
+                # 试炼就变成了一件纯消耗的事（2026-12-01 反馈）。
+                v["gained"] = _gain_view(_trial_eff(d, ok, lv))
+            else:
+                # 还没跑：先让他看见「跑成了给什么」。这不是把答案透给玩家——
+                # 试炼是跑/不跑的二元题，不存在「哪个选项更划算」的可刷空间。
+                v["reward"] = _gain_view(dict(d.get("success") or {}))
         evs.append(v)
     return {
         "ok": True,
@@ -1309,18 +1362,7 @@ def api_trial(me, gid: int, body: dict) -> dict:
         else:
             done = claim          # 判不了：按用户说的记，但奖励打折
 
-        if done and level == "verified":
-            eff = dict(ev.get("success") or {})
-        elif done:
-            # 未核验：格数对折，士气与增益不给。补给是资源不是奖励，照给。
-            eff = dict(ev.get("success") or {})
-            adv = int(eff.get("advance") or 0)
-            if adv:
-                eff["advance"] = max(1, adv // 2)
-            eff.pop("morale", None)
-            eff.pop("buff", None)
-        else:
-            eff = dict(ev.get("fail") or {})
+        eff = _trial_eff(ev, done, level)
 
         c.execute("INSERT INTO group_run_trial(group_id,user_id,act,trial_id,done,"
                   "activity_id,ts,level) VALUES(?,?,?,?,?,?,?,?)",

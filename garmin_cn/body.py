@@ -302,9 +302,10 @@ def rows(store, end: str | None = None, days: int = 60) -> list[dict]:
     return [dict(r) for r in cur.fetchall()]
 
 
-SRC_RANK = {"mi": 0, "ble": 1, "huawei": 2, "csv": 3, "garmin": 4}
-SOURCE_LABELS = {"mi": "小米", "huawei": "华为", "ble": "蓝牙秤",
-                 "csv": "文件导入", "garmin": "佳明"}
+SRC_RANK = {"manual": -1, "mi": 0, "ble": 1, "huawei": 2, "csv": 3,
+            "garmin": 4}
+SOURCE_LABELS = {"manual": "手动", "mi": "小米", "huawei": "华为",
+                 "ble": "蓝牙秤", "csv": "文件导入", "garmin": "佳明"}
 _PREFERRED_SOURCE_KEY = "body.preferred_source"
 
 
@@ -363,6 +364,10 @@ def _prefer(rs: list[dict], preferred: str = "auto") -> list[dict]:
     if not rs:
         return rs
     sources = {r.get("source") for r in rs}
+    # 用户手动记的一条优先：体脂秤/云同步当天也可能有数据，但手动那笔
+    # 是有意校正，不能被自动来源盖掉。
+    if "manual" in sources:
+        return [r for r in rs if r.get("source") == "manual"]
     best = preferred if preferred in sources else min(
         sources, key=lambda s: (SRC_RANK.get(s, 99), str(s or "")))
     return [r for r in rs if r.get("source") == best]

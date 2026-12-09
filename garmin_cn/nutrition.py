@@ -29,6 +29,7 @@ import os as _os
 import re
 from pathlib import Path
 
+from . import i18n as I18N
 from .metrics import num
 
 GOALS = {
@@ -88,6 +89,104 @@ def load_meals() -> dict:
         return {}
 
 
+# 「一键记」的常见份量。数值是常见中位数：目的是把记录变成**一次点击**，
+# 不是当营养数据库用。用户改过一次之后就用自己那份（`data/quick_foods.json`），
+# 这份只当默认值与「恢复默认」的来源。
+QUICK = (
+    ("米饭 一碗", 230, 4.3),
+    ("鸡蛋 一个", 78, 6.3),
+    ("牛奶 250ml", 135, 8.0),
+    ("全麦面包 两片", 160, 6.0),
+    ("鸡胸肉 100g", 165, 31.0),
+    ("香蕉 一根", 105, 1.3),
+    ("酸奶 一盒", 110, 5.0),
+    ("蛋白粉 一勺", 120, 24.0),
+)
+# 用户自己的那份。**空列表也要落盘**：删光是一个明确的状态，不能悄悄
+# 回落到内置那八样，否则「我删掉的怎么又回来了」。
+QUICK_FILE = HOME / "data" / "quick_foods.json"
+QUICK_MAX = 20
+
+QUICK_PROMPT = (
+    "你在给跑步爱好者估算「一次常吃份量」的热量。用户只给食物名字，可能带份量"
+    "（比如「米饭 一碗」「半碗面」）。按最常见的份量估：一碗米饭约 150g、"
+    "一个鸡蛋约 50g、一盒酸奶约 100g。只输出一个 JSON 对象，不要解释、不要代码块（note 用简短一句）："
+    '{"kcal": 整数, "protein_g": 数字(一位小数), "note": "份量假设，15 字以内"}'
+)
+
+
+def _quick_clean(items) -> list[dict]:
+    out: list[dict] = []
+    for it in (items or [])[:QUICK_MAX]:
+        if not isinstance(it, dict):
+            continue
+        nm = str(it.get("name") or "").strip()[:20]
+        kc = num(it.get("kcal"))
+        if not nm or not kc or not 0 < kc <= 2000:
+            continue
+        out.append({"name": nm, "kcal": round(kc),
+                    "protein_g": round(num(it.get("protein_g")) or 0, 1)})
+    return out
+
+
+def quick_foods() -> list[dict]:
+    """快捷记录的候选（页面直接渲染成一行按钮）。
+
+    有用户自己那份就用它；没有文件才回落到内置默认。文件存在但读出空列表时
+    返回空——那是用户主动删光的结果，不该被"默认值"覆盖回去。
+    """
+    _ensure_migrated()
+    try:
+        raw = json.loads(QUICK_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return [{"name": n, "kcal": k, "protein_g": p} for n, k, p in QUICK]
+    items = raw.get("items") if isinstance(raw, dict) else raw
+    return _quick_clean(items)
+
+
+def quick_save(items) -> dict:
+    """整份保存（顺序即展示顺序）。校验在 `_quick_clean` 一处。"""
+    clean = _quick_clean(items)
+    QUICK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    QUICK_FILE.write_text(json.dumps({"items": clean}, ensure_ascii=False, indent=2),
+                          encoding="utf-8")
+    return {"ok": True, "items": clean}
+
+
+def quick_estimate(name: str) -> dict:
+    """只给名字，让模型估一份常见份量的热量与蛋白。
+
+    为什么要模型而不是内置表：用户吃的是「半碗面」「楼下那家拌粉」，
+    食物库覆盖不到；估一次、存下来，之后每次都是一次点击，不再花钱。
+    """
+    from . import llm
+
+    nm = str(name or "").strip()[:20]
+    if not nm:
+        raise ValueError("先写食物名字")
+    msg = [{"role": "system", "content": QUICK_PROMPT + I18N.ai_rule()},
+           {"role": "user", "content": nm}]
+    r = llm.chat(msg, temperature=0.2, max_tokens=240)
+    obj = _json_obj(r.get("text") or "")
+    kcal = num(obj.get("kcal")) or 0
+    if not 0 < kcal <= 2000:
+        # 一次重试：模型偶尔在正文里解释一通，JSON 就没了
+        retry = msg + [
+            {"role": "assistant", "content": (r.get("text") or "")[:400]},
+            {"role": "user", "content": '只输出 JSON：{"kcal": 数字, "protein_g": 数字}'},
+        ]
+        r2 = llm.chat(retry, temperature=0.2, max_tokens=240)
+        obj = _json_obj(r2.get("text") or "")
+        kcal = num(obj.get("kcal")) or 0
+        r = r2
+    if not 0 < kcal <= 2000:
+        raise ValueError("模型没给出可用的热量，换个更具体的名字试试")
+    return {"name": nm, "kcal": round(kcal),
+            "protein_g": round(num(obj.get("protein_g")) or 0, 1),
+            "note": str(obj.get("note") or "")[:20],
+            "model": r.get("model")}
+
+
 def add_meal(date: str, name: str, kcal: float, protein_g: float | None = None,
              carb_g: float | None = None, fat_g: float | None = None,
              clock: str | None = None) -> dict:
@@ -135,7 +234,7 @@ def add_meals(date: str, items: list[dict], clock: str | None = None) -> dict:
 
 # ---------------------------------------------------------------- 拍照识热量
 MEAL_PROMPT = """你是运动营养师。看照片识别食物，估算**整份**的份量与营养。
-只返回 JSON 对象本身，不要解释、不要写思考过程、不要英文、不要 markdown 围栏：
+只返回 JSON 对象本身，不要解释、不要写思考过程、不要额外说话、不要 markdown 围栏：
 {"items":[{"name":"米饭","grams":200,"kcal":232,"protein_g":4.8,"carb_g":51.6,"fat_g":0.6}],"note":"可选的一句提醒"}
 规则：
 - 按照片里实际可见的份量估，拿不准取常见中位数；
@@ -214,6 +313,9 @@ def estimate_meal(image_b64: str, mime: str = "image/jpeg",
         system = MEAL_PROMPT + (
             "\n注意：这次没有照片，只有文字描述。"
             "按描述里的食物逐项估，不要因为没图就返回空 items，也不要要求用户补图。")
+    if I18N.is_en():
+        system += ("\nLanguage: write food names and the note in English. "
+                   "Keep grams and nutrition numbers unchanged.")
 
     msg = [
         {"role": "system", "content": system},
@@ -228,7 +330,7 @@ def estimate_meal(image_b64: str, mime: str = "image/jpeg",
         retry = msg + [
             {"role": "assistant", "content": (r.get("text") or "")[:800]},
             {"role": "user", "content": (
-                "上面那段不是我要的格式。只输出 JSON 对象，不要解释、不要英文。"
+                "上面那段不是我要的格式。只输出 JSON 对象，不要解释、不要额外说话。"
                 "把这一餐的食物逐项列出；认不出具体菜名就写可见/提到的品类；"
                 "份量拿不准按常见份量估，不要返回空 items。")},
         ]

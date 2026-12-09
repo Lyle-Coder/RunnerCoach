@@ -117,6 +117,10 @@ def _items() -> list[dict]:
 def _race_of(it: dict, today: dt.date) -> dict | None:
     """一条赛事 → 展示条目；**只认报名窗口内的**，其余一律返回 None。
 
+    注意这是 races.json 里的**一小部分**：2026-12-04 起那份文件收的是整份
+    赛事日历（平行赛不看现实报名窗口），而这里喂的是一图流/轮播的「报名剩
+    N 天」注脚——那个功能就是提醒你去报现实比赛，窗口外的不该出现。
+
     刻意不做「报名未开始 / 已截止」的灰条：这类卡片出现一次就会让人误以为
     还能报，宁可少显示一场。窗口字段缺失或解析失败同样不显示。
     """
@@ -159,7 +163,11 @@ def _race_of(it: dict, today: dt.date) -> dict | None:
 
 
 def races(today: dt.date | None = None, soon: int | None = None) -> list[dict]:
-    """报名窗口内的赛事（按截止日升序）。窗口外的、字段不全的都不返回。"""
+    """报名窗口内的赛事（按截止日升序）。窗口外的、字段不全的都不返回。
+
+    只是 races.json 的一个子集，别当成「所有赛事」用——赛事页（平行赛）读的是
+    整份文件，按比赛日排。
+    """
     today = today or dt.date.today()
     out = []
     for it in (_read(RACES).get("items") or []):
@@ -252,16 +260,23 @@ def validate() -> list[str]:
             bad.append(f"{RACES}[{i}]: id 重复 {iid}")
         _ids.add(iid)
         try:
-            _o = dt.date.fromisoformat(str(it.get("reg_open") or "")[:10])
-            _c = dt.date.fromisoformat(str(it.get("reg_close") or "")[:10])
             _d = dt.date.fromisoformat(str(it.get("date") or "")[:10])
         except ValueError:
-            bad.append(f"{RACES}[{i}]: 日期不可解析（date/reg_open/reg_close 都要 YYYY-MM-DD）")
+            bad.append(f"{RACES}[{i}]: 比赛日不可解析（date 要 YYYY-MM-DD）")
             continue
-        if _c < _o:
-            bad.append(f"{RACES}[{i}]: 报名截止早于报名开始")
-        if _d < _c:
-            bad.append(f"{RACES}[{i}]: 比赛日早于报名截止（多半填反了）")
+        # 报名窗口是**可选信息**：2026-12-04 起 races.json 收整份赛事日历
+        # （平沿赛不认报名窗口），大半条目压根没有窗口。有就校验成对关系，
+        # 没有就不管——把「没窗口」当坏数据会把整个文件判死。
+        try:
+            _o = dt.date.fromisoformat(str(it.get("reg_open") or "")[:10])
+            _c = dt.date.fromisoformat(str(it.get("reg_close") or "")[:10])
+        except ValueError:
+            _o = _c = None
+        if _o and _c:
+            if _c < _o:
+                bad.append(f"{RACES}[{i}]: 报名截止早于报名开始")
+            if _d < _c:
+                bad.append(f"{RACES}[{i}]: 比赛日早于报名截止（多半填反了）")
     for name in FILES:
         p = BUNDLED / name
         if not p.is_file():

@@ -100,6 +100,20 @@ CREATE TABLE IF NOT EXISTS explore_grid (
 CREATE TABLE IF NOT EXISTS explore_seen (
     activity_id TEXT PRIMARY KEY      -- 已经扫过轨迹的活动，避免重复计算
 );
+-- 疼痛记录：跑完顺手记一笔（1–5 分 + 部位）。
+-- 只在本机存，不随小组上报——疼痛是身体隐私，和探索格子同一档。
+CREATE TABLE IF NOT EXISTS pain (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    activity_id TEXT NOT NULL DEFAULT '',
+    date        TEXT NOT NULL,
+    km          REAL,                      -- 痛在哪个公里段；全程痛就留空
+    score       INTEGER NOT NULL,          -- 1 隐痛 … 5 疼得跑不动
+    site        TEXT NOT NULL DEFAULT '',  -- 膝 / 胫骨 / 跟腱 / 足底 / 髋 / 腰 / 肩背 / 其他
+    note        TEXT NOT NULL DEFAULT '',
+    created_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pain_date ON pain(date);
+CREATE INDEX IF NOT EXISTS idx_pain_act ON pain(activity_id);
 """
 
 
@@ -209,6 +223,38 @@ class Store:
             [data[c] for c in DAILY_COLS],
         )
         self.conn.commit()
+
+    def set_weight(self, date: str, kg: float, body_fat: float | None = None,
+                   fill_only: bool = True) -> None:
+        """只写体重（+体脂）这一列。
+
+        为什么要单独一个口：`DAILY_COLS` **刻意不含** weight_kg/body_fat_pct
+        ——日汇总接口根本不给这几列，整行覆盖会把 App 同步来的体重抹成 NULL。
+        所以体重只能走这条窄通道：只碰这两列，能选「只填空值」。
+        """
+        day = str(date or "")[:10]
+        if not day or not kg:
+            return
+        cols = ["date", "weight_kg"]
+        vals: list = [day, float(kg)]
+        sets = ["weight_kg=%s" % ("COALESCE(weight_kg, excluded.weight_kg)"
+                                  if fill_only else "excluded.weight_kg")]
+        if body_fat is not None:
+            cols.append("body_fat_pct")
+            vals.append(float(body_fat))
+            sets.append("body_fat_pct=%s" % (
+                "COALESCE(body_fat_pct, excluded.body_fat_pct)"
+                if fill_only else "excluded.body_fat_pct"))
+        ph = ",".join("?" * len(cols))
+        try:
+            self.conn.execute(
+                f"INSERT INTO daily ({','.join(cols)}) VALUES ({ph}) "
+                f"ON CONFLICT(date) DO UPDATE SET {','.join(sets)}", vals)
+            self.conn.commit()
+        except sqlite3.OperationalError:
+            # 老库没有 weight_kg 列（_ensure 会补，但这里兜一次）
+            self.conn.rollback()
+            raise
 
     def _day_from_coros(self, day: str) -> bool:
         """这一天在库里是不是高驰写的（高驰的 raw 里必然有 rhr 键）。"""
@@ -328,6 +374,53 @@ class Store:
                 "SELECT * FROM activities WHERE date=? ORDER BY duration_s DESC LIMIT 1", (date,)
             ).fetchone()
         return dict(row) if row else None
+
+    # ---------- 疼痛记录 ----------
+    def save_pain(self, date: str, score: int, site: str = "", km: float | None = None,
+                  note: str = "", activity_id: str = "") -> int:
+        """记一笔疼痛。分数夹在 1–5，`date` 为空时用今天。"""
+        import time as _t
+
+        day = str(date or "")[:10] or _t.strftime("%Y-%m-%d")
+        try:
+            sc = int(score)
+        except (TypeError, ValueError):
+            raise ValueError("疼痛分数必须是 1–5 的整数")
+        sc = max(1, min(5, sc))
+        cur = self.conn.execute(
+            "INSERT INTO pain (activity_id,date,km,score,site,note,created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (str(activity_id or ""), day,
+             float(km) if km not in (None, "") else None, sc,
+             str(site or "")[:12], str(note or "")[:200],
+             _t.strftime("%Y-%m-%d %H:%M")))
+        self.conn.commit()
+        return int(cur.lastrowid or 0)
+
+    def pains(self, start: str | None = None, end: str | None = None,
+              activity_id: str | None = None) -> list[dict]:
+        sql = "SELECT * FROM pain WHERE 1=1"
+        args: list = []
+        if start:
+            sql += " AND date>=?"
+            args.append(start)
+        if end:
+            sql += " AND date<=?"
+            args.append(end)
+        if activity_id:
+            sql += " AND activity_id=?"
+            args.append(str(activity_id))
+        sql += " ORDER BY date DESC, id DESC"
+        return [dict(r) for r in self.conn.execute(sql, args)]
+
+    def pain_days(self, start: str, end: str) -> dict[str, int]:
+        """日期 → 当天最高分。月历角标只要这一个数字。"""
+        out: dict[str, int] = {}
+        for r in self.conn.execute(
+                "SELECT date, MAX(score) AS s FROM pain WHERE date>=? AND date<=? "
+                "GROUP BY date", (start, end)):
+            out[str(r["date"])] = int(r["s"] or 0)
+        return out
 
     def set_meta(self, key: str, value: str) -> None:
         self.conn.execute(

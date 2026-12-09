@@ -19,9 +19,9 @@ import android.util.Log
  *
  * 两种触发
  * --------
- * - 周期任务：每 30 分钟跑一次。系统会按 Doze 维护窗口合并唤醒，
- *   所以「30 分钟」是下限不是准点；但每轮真正打佳明网络还有一道 25 分钟的闸
- *   （bg.py 的 BG_SYNC_GAP），不会因为改短了就翻十倍流量。
+ * - 周期任务：每 15 分钟跑一次（JobScheduler 允许的最小周期）。系统会按
+ *   Doze 维护窗口合并唤醒，所以「15 分钟」是下限不是准点；每轮真正打佳明
+ *   网络还有一道 10 分钟的闸（bg.py 的 BG_SYNC_GAP），不会翻倍费流量。
  * - nudge：App 回到前台 30 秒后跑一次，接住「跑完就切走、没点组页」。
  *   延迟 30 秒是为了不和首屏渲染抢带宽；Python 侧还有 20 分钟节流，
  *   来回切前后台不会反复上报。
@@ -35,27 +35,30 @@ object BgSync {
     const val JOB_PERIODIC = 8801
     const val JOB_NUDGE = 8802
 
-    // 30 分钟，原先是 6 小时。改短是为了「跑完不久就能收到一条」：
-    // 佳明不给我们 Push，只能靠周期去问。JobScheduler 最小 15 分钟，
-    // 30 分钟是耗电与及时性的折中；每轮只在「距上次拉佳明 25 分钟以上」
-    // 时才真的打网络（见 bg.py 的 BG_SYNC_GAP），所以并不会翻十倍流量。
-    private const val PERIOD_MS = 30 * 60 * 1000L
-    // flex 必须小于 period（setPeriodic 会校验），给 10 分钟窗口让系统
+    // 15 分钟：JobScheduler 的**最小**周期，再短就只能靠前台服务常驻了
+    // （耗电、还会被国产 ROM 杀）。佳明不给我们 Push，15 分钟是「无感」的
+    // 物理下限；每轮真正打网络还有一道 10 分钟的闸（bg.py 的 BG_SYNC_GAP）。
+    private const val PERIOD_MS = 15 * 60 * 1000L
+    // flex 必须小于 period（setPeriodic 会校验），给 5 分钟窗口让系统
     // 自己挑省电的时机跑——窗口越小越准点，也越耗电。
-    private const val FLEX_MS = 10 * 60 * 1000L
+    private const val FLEX_MS = 5 * 60 * 1000L
     private const val NUDGE_DELAY_MS = 30 * 1000L
     private const val TAG = "BgSync"
 
     /**
-     * 排周期任务。幂等：已经排过就不再动它。
+     * 排周期任务。幂等：已经按同一周期排过就不再动它。
      *
-     * 每次启动都调一次，是为了兜「job 被系统或用户清掉」的情况——
-     * getPendingJob 为 null 说明确实没了，重排一次。
+     * 每次启动都调一次，是为了兜两种情况：job 被系统或用户清掉
+     * （getPendingJob 为 null），以及**周期改过**——JobScheduler 不会因为
+     * 代码里的常量变了就更新已排的任务，不主动重排的话老用户会一直跑旧的
+     * 30 分钟周期，还以为改版没生效。
      */
     fun schedule(ctx: Context) {
         val js = js(ctx) ?: return
         try {
-            if (js.getPendingJob(JOB_PERIODIC) != null) return
+            val cur = js.getPendingJob(JOB_PERIODIC)
+            if (cur != null && cur.intervalMillis == PERIOD_MS) return
+            if (cur != null) js.cancel(JOB_PERIODIC)
             val info = JobInfo.Builder(JOB_PERIODIC, svc(ctx))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setPeriodic(PERIOD_MS, FLEX_MS)

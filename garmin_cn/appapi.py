@@ -36,9 +36,26 @@ import zipfile
 from pathlib import Path
 
 from . import __version__
+from . import i18n as I18N
 from .auth import AuthError, GarminCNAuth, MfaRequired
 from .client import GarminCNClient, SessionExpired
-from .exportspec import BG_ACT, BG_CARD, spec as export_spec
+from .exportspec import BG_ACT, BG_CARD, TALL_MIN_LAPS
+
+
+def _spec(trim: bool = False, height: int | None = None, *,
+          tall: bool = False, act: bool = False, follow: bool = False) -> dict:
+    """导出契约：底色跟着当前皮肤走。
+
+    活动图与看板的深色底不一样（#0F1319 / #12161B），浅色主题下都取皮肤的
+    bg——否则浅色页面配深色边，成品四周会留一圈黑。
+    """
+    from . import exporttheme as ET
+    from . import theme as TH
+
+    pal = ET.palette(TH.current())
+    return export_spec(pal["bg_act"] if act else pal["bg"],
+                       trim=trim, height=height, tall=tall)
+from .exportspec import spec as export_spec
 from .metrics import derive
 from .store import Store
 from .sync import SyncService
@@ -68,6 +85,55 @@ def _cfg() -> dict:
         return json.loads(CONFIG.read_text(encoding="utf-8"))
     except Exception:
         return {}
+
+
+def lang() -> str:
+    """界面语言：`zh`（默认）或 `en`。
+
+    和 simple_mode 一样存 config.json：它也是「这台设备怎么用」的偏好。
+    只认这两个值，旧配置/手改坏了都退回中文，页面不会因为一个错字变空白。
+    """
+    value = str(_cfg().get("lang") or "").strip().lower()
+    return value if value in ("zh", "en") else "zh"
+
+
+def set_lang(value: str) -> dict:
+    value = str(value or "").strip().lower()
+    if value not in ("zh", "en"):
+        return {"ok": False, "error": "不支持的语言"}
+    cfg = _cfg()
+    cfg["lang"] = value
+    try:
+        CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        CONFIG.chmod(0o600)
+    except Exception as e:
+        return {"ok": False, "error": f"写不进配置：{e}"}
+    return {"ok": True, "lang": value}
+
+
+def set_theme(name: str) -> dict:
+    """换界面皮肤。网页版走这条（App 自己走 `/__theme` 本机表单）。
+
+    皮肤只存在 `HOME/data/theme.json` 一个文件里，所以两边共用一份判断：
+    App 换了，网页打开就是同一套配色（渲染子进程的 GARMIN_HOME 是同一个人）。
+    """
+    from . import theme as T
+
+    try:
+        return T.save(str(name or "").strip())
+    except Exception as e:      # noqa: BLE001 - 名字非法/写不进都回一句话
+        return {"ok": False, "error": str(e)}
+
+
+def theme_state() -> dict:
+    from . import theme as T
+
+    return {"ok": True, "theme": T.current(), "all": [t["id"] for t in T.THEMES]}
+
+
+def lang_state() -> dict:
+    """给原生壳读的语言状态（启动时同步 tab 文案）。"""
+    return {"ok": True, "lang": lang()}
 
 
 def simple_mode() -> bool:
@@ -139,6 +205,14 @@ def _client(email: str | None = None, password: str | None = None,
             # 校验/续期过程中服务端可能轮换过 Cookie，重新从磁盘读一次最新值
             net = Net(auth.session_path, min_interval=min_interval)
 
+    # 票被服务端清掉了，但 SSO 会话还在（浏览器托管登录后很常见）：先免密码续
+    # 一次。少了这一步会直接落到「还没有登录，或会话已过期」——用户明明刚登录过，
+    # 却被要求再登一次。
+    if not ok and auth.has_sso_session():
+        ok = auth.renew()
+        if ok:
+            net = Net(auth.session_path, min_interval=min_interval)
+
     if not ok and email and password:
         auth.login(email, password)      # 可能要验证码，交给上层处理
         net = Net(auth.session_path, min_interval=min_interval)
@@ -150,6 +224,45 @@ def _client(email: str | None = None, password: str | None = None,
         _why = str(getattr(auth, "last_verify", "") or "").strip()
         raise AuthError("还没有登录，或会话已过期" + (f"（{_why}）" if _why else ""))
     return GarminCNClient(net)
+
+
+def _renew_client(revalidate: bool = False,
+                  min_interval: float = 0.5):
+    """票已经死了时，**免密码**续一次并返回新的 client；续不上返回 None。
+
+    为什么要有它
+    ------------
+    「有票」≠「票还能用」。`JWT_WEB` 只有几小时，`_client()` 默认只看本地
+    Cookie 有没有，于是票死了它照样返回一个 client，要等真正发请求才拿到
+    401（`SessionExpired`）。这条路以前只在同步里补过（先 `renew()` 再重试），
+    其它取数入口全靠用户自己救：刷新计划提示「会话过期」→ 用户去点登录
+    （点击登录做的就是续签）→ 立刻又能用。用户看到的就成了「为什么不能自动」。
+
+    所以把那段逻辑提成公共的，**只在已经失败之后调用**：正常路径一次请求
+    都不多付。`renew()` 本身不碰密码（靠 SSO 会话 Cookie），续不上说明 SSO
+    也过期了/佳明要求人机验证，那一步只能人来做。
+    """
+    try:
+        if not GarminCNAuth(HOME).renew():
+            return None
+    except Exception:      # noqa: BLE001 - 续签失败就是「需要人登一次」，不抛
+        return None
+    try:
+        return _client(revalidate=revalidate, min_interval=min_interval)
+    except Exception:      # noqa: BLE001
+        return None
+
+
+def _login_hint(err: object = "") -> str:
+    """「需要登录」这句话该怎么说。
+
+    能续却没续上时别喊「未登录」——用户会以为密码丢了、去翻账号，而其实
+    只是这一次网络没通。反过来 SSO 真的过期了，就得说清「需要人登一次」，
+    否则他会一直点刷新。
+    """
+    if _garmin_renewable():
+        return "佳明这次没连上，稍后会自动重试"
+    return "佳明登录已过期，去「我的 → 佳明」登录一次即可恢复"
 
 
 def _today(store: Store) -> dict:
@@ -179,6 +292,8 @@ def _today(store: Store) -> dict:
 _API = {
     "env_info", "status", "login", "submit_mfa", "sync", "sync_range",
     "dashboard", "card_html", "act_card_html", "expedition_card_html",
+    "monthly_html", "monthly_data", "pain_save", "pain_get", "pain_list",
+    "grid_html", "week_html", "week_data",
     "runs", "activities", "days_index",
     "history_stats", "backfill_next",
     "plan", "plan_week", "plan_save", "plan_save_week", "plan_clear",
@@ -188,24 +303,30 @@ _API = {
     "set_amap_key", "start_server", "recent", "read_html",
     "db_export", "db_import", "diag_text", "diag_clear", "apk_fetch",
     "motion_html", "motion_status", "motion_cleanup", "motion_audio",
+    "panel_html", "panel_plan", "panel_commit", "clips_restore",
     "clips_list", "clips_add", "clips_remove", "clips_reprobe",
     "clips_remove_many", "clips_update",
     "set_llm_config", "get_llm_config", "ai", "ai_toggle", "simple_toggle",
-    "simple_state",
+    "simple_state", "lang_state", "set_lang", "theme_state", "set_theme",
     "mi_status", "mi_login", "mi_captcha", "mi_send_code", "mi_verify_code",
-    "mi_logout", "mi_sync",
+    "mi_logout", "mi_sync", "mi_pending_info", "mi_login_captcha",
+    "mi_pending_clear", "mi_prepare_login", "mi_pend_unsend",
     "hw_status", "hw_import", "hw_login", "hw_probe", "hw_sync", "hw_logout",
     "hw_login_start", "hw_login_finish", "hw_login_cancel",
+    "hwhealth_status", "hwhealth_login_start", "hwhealth_login_finish",
+    "hwhealth_login_cancel", "hwhealth_sync", "hwhealth_logout",
     "body_sources", "body_set_source", "check_update",
     "account_info", "garmin_logout", "garmin_adopt", "data_source",
+    "garmin_renew_prepare",
     "coros_status", "coros_login", "coros_logout", "coros_sync",
     "coros_mcp_status", "coros_mcp_login_url", "coros_mcp_finish",
+    "coros_mcp_pending_info",
     "coros_mcp_sleep", "coros_mcp_logout",
     "coros_workout_preview", "coros_workout_submit", "coros_workout_check",
     "keep_status", "keep_login", "keep_logout", "keep_sync",
     "meal_today", "meal_add", "meal_estimate",
     "calendar_list",
-    "bg_catch_up", "bg_status",
+    "bg_catch_up", "bg_status", "note_notify", "notify_state",
 }
 
 # 模型接口配置（App「设置」写入）：未来的 AI 点评等功能从这里读。
@@ -306,7 +427,7 @@ def env_info() -> dict:
     }
 
 
-def status() -> dict:
+def status(with_today: bool = True) -> dict:
     try:
         store = Store(DB)
         st = store.stats()
@@ -317,8 +438,14 @@ def status() -> dict:
     # 两处各写一份迟早会不一致。
     session_ok = _garmin_session_ok()
 
-    today_info = _today(store) if st.get("days") else None
+    # `with_today=False`：首页自己会 `derive` 一次，别再算第二遍（首屏渲染
+    # 少一次 30 天指标计算）。App 顶栏要 `today`，那边保持默认 True。
+    today_info = (_today(store) if (with_today and st.get("days")) else None)
     last_sync = store.get_meta("last_sync")
+    # 只接了高驰的账号没有 `last_sync`，界面「上次同步」就剩一个空串
+    # （2026-11-28 用户看到的「上次同步 」后面什么都没有）。两个都取出来。
+    # **必须在这里取**：函数后半段 store 已经关了（下面会 close）。
+    last_sync_coros = store.get_meta("last_sync_coros")
     # 「补全历史」是后台慢慢往前挪的游标：退到下限之前都算还欠着。
     # 下限不再固定 8 年，而是数据源里最早那条活动（缓存值，这里不联网探测）。
     _cursor = store.get_meta(BACKFILL_META)
@@ -345,15 +472,36 @@ def status() -> dict:
     except Exception:
         pass
 
+    # 官方 API 密钥是第三条通道：它没有会话，`logged_in` 永远是 False。
+    # App 的「下拉同步」和首启登录框以前只认 `logged_in`，于是**只配了 key
+    # （没存密码——那正是用 key 的目的）的机器一拉就弹登录框**，明明能同步。
+    # 把这条判据显式交出去，让界面按「有没有可用数据源」判断，而不是按会话。
+    try:
+        from . import garmin_api as _GA_S
+
+        _api = _GA_S.state()
+        _api_set = bool(_api.get("has_key"))
+        _api_exp = bool(_api.get("expired"))
+        _api_left = _api.get("days_left")
+    except Exception:      # noqa: BLE001 - 读不到 key 就当没有，不影响状态页
+        _api_set, _api_exp, _api_left = False, False, None
+
     return {
         "ok": True,
         "logged_in": session_ok,
         "email": _cfg().get("email"),
+        # 只用 API key 的机器：这三个字段是它「接通过佳明」的唯一凭据。
+        # 分开给「配过」和「过期」，界面才能说对那句话——过期的 key 该去换一张，
+        # 不是去登录（佳明登录页强制人机校验，这类机器根本登不进去）。
+        "api_key": _api_set,
+        "api_expired": _api_exp,
+        "api_days_left": _api_left,
         "days": st.get("days", 0),
         "activities": st.get("activities", 0),
         "first": st.get("first"),
         "last": st.get("last"),
         "last_sync": last_sync,
+        "last_sync_coros": last_sync_coros,
         "today": today_info,
         "needs_backfill": need_bf,
         # 数据源里最早一条活动的日期（空 = 还没有记录）；界面用它说明「补到哪为止」
@@ -386,6 +534,65 @@ def login(email: str, password: str) -> dict:
     return {"ok": True, "need_mfa": False, "name": name}
 
 
+def _clear_login_nag() -> None:
+    """手动重连成功后清掉提示节流戳。
+
+    自动同步的提醒是「同一源 24 小时内只弹一次」；用户按提示重连好了，下一次
+    真过期应该立刻还能提醒，而不是被上一次的戳压住。
+    """
+    try:
+        store = Store(DB)
+        try:
+            store.set_meta("login_nag", "")
+        finally:
+            store.conn.close()
+    except Exception:      # noqa: BLE001 - 清不掉不影响登录
+        pass
+
+
+def garmin_renew_prepare() -> dict:
+    """给原生「静默续签」准备 Cookie。只看本地文件，不联网。
+
+    为什么要这一步：隐藏 WebView 用的是系统的 CookieManager，和我们
+    `data/session.json` 是**两套存储**。用户若从浏览器导入过会话，WebView 里
+    可能一条佳明 Cookie 都没有，打开登录页只会看到空登录框，等于白跑一次。
+    所以先把本地这份灌进去，WebView 才带着 SSO 会话上路。
+
+    返回的 `need` 是「值不值得开一次页面」：只有本地确实有会话（JWT_WEB /
+    SESSIONID / CASTGC）才开。没有会话时静默刷新什么也做不了——那要人输密码。
+    """
+    try:
+        from . import auth as AA
+
+        a = AA.GarminCNAuth(HOME)
+        if not a.session_path.exists():
+            return {"ok": True, "need": False, "cookies": [],
+                    "reason": "本地没有会话，需要人来登录"}
+        items = []
+        for c in a.net.jar:
+            dom = (getattr(c, "domain", "") or "")
+            if not dom.endswith("garmin.cn"):
+                continue
+            name = getattr(c, "name", "") or ""
+            value = getattr(c, "value", "") or ""
+            if not name or not value:
+                continue
+            items.append({
+                "name": name,
+                "value": value,
+                "domain": dom.lstrip(".") or "connect.garmin.cn",
+                "path": getattr(c, "path", "/") or "/",
+            })
+        names = {i["name"] for i in items}
+        need = bool(names & {"JWT_WEB", "SESSIONID", "session", "SESSION", "CASTGC"})
+        return {"ok": True, "need": need, "cookies": items,
+                "count": len(items),
+                "reason": "" if need else "会话里没有任何佳明凭据"}
+    except Exception as e:      # noqa: BLE001 - 原生那边只按 ok/need 走
+        return {"ok": False, "need": False, "cookies": [],
+                "error": f"{type(e).__name__}: {e}"}
+
+
 def garmin_adopt(cookies_json: str) -> dict:
     """接住应用内浏览器登录拿回来的 Cookie。
 
@@ -413,6 +620,7 @@ def garmin_adopt(cookies_json: str) -> dict:
     except Exception as e:      # noqa: BLE001
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
+    _clear_login_nag()
     p = result.get("profile") or {}
     name = " ".join(x for x in (p.get("displayName"), p.get("fullName")) if x)
     return {"ok": True, "name": name, "fresh": bool(result.get("fresh"))}
@@ -468,19 +676,34 @@ def body_set_source(source: str) -> dict:
 
 
 def mi_status() -> dict:
-    """小米登录态：只看凭据文件是否存在（不联网验证，别让面板卡住）。"""
+    """小米登录态：只看凭据文件是否存在（不联网验证，别让面板卡住）。
+
+    顺手带上 `saved_at` / `age_days`：小米的票是**会轮换**的（换一次旧的作废），
+    所以「多久没换过票」是离线能判断它是否还活着的唯一线索。以前界面只有
+    「已保存登录信息」一句，读到就是「应该还有效」，可同步那天直接说失效，
+    看着像 App 自相矛盾。
+    """
     try:
         from . import mi as M
 
         cloud = M.MiCloud(HOME)
         loaded = cloud.load()
-        return {"ok": True, "logged_in": bool(loaded),
-                "user_id": _mask_uid(cloud.user_id) if loaded else ""}
+        out = {"ok": True, "logged_in": bool(loaded),
+               "user_id": _mask_uid(cloud.user_id) if loaded else "",
+               "saved_at": cloud.saved_at if loaded else "",
+               "age_days": None}
+        if loaded and cloud.saved_at:
+            try:
+                at = dt.datetime.strptime(cloud.saved_at, "%Y-%m-%d %H:%M")
+                out["age_days"] = max(0, (dt.datetime.now() - at).days)
+            except ValueError:
+                pass
+        return out
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
-def mi_login(user: str, password: str) -> dict:
+def mi_login(user: str, password: str, icode: str = "") -> dict:
     """账号密码登录小米健康云。要求安全验证时返回 need_verify=True。
 
     密码只在本次调用里用（MiCloud 也只在内存留一份用于验证后自动重登），
@@ -490,12 +713,37 @@ def mi_login(user: str, password: str) -> dict:
         return {"ok": False, "error": "账号和密码都要填"}
     from . import mi as M
 
+    # 老版本把表单列表直接 str() 了，存下来是 "['1529…']"。这里兜一次：
+    # 去掉方括号和引号，别让脏账号继续被提交（用户看不出区别，只会觉得
+    # 「怎么填都说验证码错」）。
+    _u = str(user or "").strip()
+    if _u.startswith("[") and _u.endswith("]"):
+        _u = _u.strip("[]").strip().strip("'").strip('"').strip()
+    user = _u
     cloud = M.MiCloud(HOME)
+    # 上一跳（87001）留下的设备 Cookie / 图形码配对标识要带上，
+    # 否则填完码再提交，小米会当成另一台设备重新拦一次。
+    _prev = _mi_pend_load()
+    _seed = ""
+    if _prev is not None and _prev.captcha_url:
+        cloud.captcha_url = _prev.captcha_url
+        cloud._id_jar = dict(_prev._id_jar)
+        cloud._ick = _prev._ick
+        # **Cookie 也要带上**：图形码和这台「设备」绑在一起，只把 ick 当表单
+        # 字段传是不够的——auth2 那次请求得是同一份会话，否则小米认不出
+        # 你看的是哪张图，永远回「验证码输入错误」。
+        _seed = M._cookie_str(cloud._id_jar)
     with _MI["lock"]:
         try:
-            cloud.login(user, password)
+            cloud.login(user, password, icode=icode, seed=_seed)
+        except M.MiNeedCaptcha as e:
+            _MI["cloud"] = cloud
+            _mi_pend_save(cloud, user=user)
+            return {"ok": False, "need_captcha": True,
+                    "error": "小米要图形验证码（新设备/异地登录会拦）"}
         except M.MiNeedVerify as e:
             _MI["cloud"] = cloud          # 验证材料挂在这个实例上，后续步骤要用
+            _mi_pend_save(cloud, user=user)   # 网页版跨请求要用（App 常驻进程用不到）
             info = e.info or {}
             flag = str(info.get("flag") or "")
             return {"ok": True, "need_verify": True,
@@ -509,12 +757,270 @@ def mi_login(user: str, password: str) -> dict:
             _MI["cloud"] = None
             return {"ok": False, "error": f"连不上小米服务器：{e}"}
         _MI["cloud"] = None
+        _mi_pend_clear()
     return {"ok": True, "logged_in": True, "user_id": _mask_uid(cloud.user_id)}
+
+
+# 小米登录的**中间态**。App 里 `_MI["cloud"]` 常驻一个进程，登录→图形码→短信码
+# 三步共用同一个对象；网页版每个请求是一个新进程，所以必须把这一小份状态
+# 落盘（10 分钟有效，过时就删）。
+# 只存「验证链路」需要的东西：**不存密码**——密码只在判断 ssecurity 缺失时
+# 用来重登，那条路失败会让人重来一次（和 App 的提示一致），不值得为它落盘。
+_MI_PEND = "data/mi_pending.json"
+_MI_PEND_TTL = 600
+
+
+def _mi_pend_path():
+    return HOME / _MI_PEND
+
+
+def _mi_pend_save(cloud, user: str = "") -> None:
+    import base64 as _b64
+    import json as _json
+    import time as _t
+
+    p = _mi_pend_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(_json.dumps({
+            "ts": _t.time(),
+            "user": user,
+            "kind": ("verify" if cloud._verify else
+                     ("captcha" if cloud.captcha_url else "")),
+            "captcha_url": cloud.captcha_url,
+            "region": cloud.region,
+            "verify_url": cloud.verify_url,
+            "notify_url": cloud.notify_url,
+            "verify": cloud._verify,
+            "id_jar": cloud._id_jar,
+            "ick": cloud._ick,
+            "user_id": cloud.user_id,
+            "pass_token": cloud.pass_token,
+            "cookie_raw": cloud.cookie_raw,
+            "cookie": cloud._cookie,
+            "ssecurity": (_b64.b64encode(cloud._ssecurity).decode()
+                          if cloud._ssecurity else ""),
+            "pragma": cloud.pragma_security,
+        }, ensure_ascii=False), encoding="utf-8")
+        try:
+            p.chmod(0o600)
+        except OSError:
+            pass
+    except Exception:      # noqa: BLE001 - 存不下来就退回「请重新登录」
+        pass
+
+
+def _mi_pend_load():
+    """把落盘的中间态还原成一个 MiCloud（过期/损坏都返回 None）。"""
+    import base64 as _b64
+    import json as _json
+    import time as _t
+
+    from . import mi as M
+
+    p = _mi_pend_path()
+    if not p.is_file():
+        return None
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+        if _t.time() - float(d.get("ts") or 0) > _MI_PEND_TTL:
+            p.unlink(missing_ok=True)
+            return None
+        cloud = M.MiCloud(HOME, region=str(d.get("region") or "cn"))
+        cloud.captcha_url = str(d.get("captcha_url") or "")
+        cloud.verify_url = str(d.get("verify_url") or "")
+        cloud.notify_url = str(d.get("notify_url") or "")
+        cloud._verify = d.get("verify") or {}
+        cloud._id_jar = d.get("id_jar") or {}
+        cloud._ick = str(d.get("ick") or "")
+        cloud.user_id = str(d.get("user_id") or "")
+        cloud.pass_token = str(d.get("pass_token") or "")
+        cloud.cookie_raw = str(d.get("cookie_raw") or "")
+        cloud._cookie = str(d.get("cookie") or "")
+        cloud.pragma_security = str(d.get("pragma") or "")
+        if d.get("ssecurity"):
+            cloud._ssecurity = _b64.b64decode(str(d["ssecurity"]))
+        # 有两种中间态：等图形码（只有 captcha_url）或等短信号。
+        return cloud if (cloud._verify or cloud.captcha_url) else None
+    except Exception:      # noqa: BLE001 - 文件坏了就当没有
+        return None
+
+
+def _mi_pend_clear() -> None:
+    try:
+        _mi_pend_path().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _mi_pend_mark_sent() -> None:
+    """记下「验证码已经发出去了」——页面据此把「发送」表单收起来，只留「确认」。"""
+    import json as _json
+    import time as _t
+
+    p = _mi_pend_path()
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+    except Exception:      # noqa: BLE001
+        return
+    d["sent_at"] = _t.time()
+    try:
+        p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        p.chmod(0o600)
+    except Exception:      # noqa: BLE001
+        pass
+
+
+def mi_pend_unsend() -> dict:
+    """「没收到？重新发送」：把已发状态清掉，回去显示图形码 + 发送。"""
+    import json as _json
+
+    p = _mi_pend_path()
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+        d.pop("sent_at", None)
+        d.pop("cap_b64", None)          # 重新发要换一张图
+        p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        p.chmod(0o600)
+    except Exception:      # noqa: BLE001
+        return {"ok": False}
+    return {"ok": True}
+
+
+def mi_pending_info() -> dict:
+    """有没有「等验证码」的登录在进行（网页要据此显示对应表单）。
+
+    `kind` 有两种：
+    - `captcha`：密码那一步就被 87001 拦下，要图形验证码（连密码都还没验）；
+    - `verify`：密码过了，要短信/邮件验证码。
+    """
+    cloud = _MI.get("cloud") or _mi_pend_load()
+    if cloud is None:
+        return {"ok": True, "pending": False}
+    if not cloud._verify:
+        if not cloud.captcha_url:
+            return {"ok": True, "pending": False}
+        return {"ok": True, "pending": True, "kind": "captcha",
+                "user": _mi_pend_user()}
+    v = cloud._verify or {}
+    flag = str(v.get("flag") or "")
+    _sent = False
+    try:
+        import json as _json
+
+        _sent = bool(_json.loads(_mi_pend_path().read_text(encoding="utf-8"))
+                     .get("sent_at"))
+    except Exception:      # noqa: BLE001
+        _sent = False
+    return {"ok": True, "pending": True, "kind": "verify", "sent": _sent,
+            "user": _mi_pend_user(),
+            "channel": "sms" if flag == "4" else ("email" if flag == "8" else ""),
+            "masked": str(v.get("masked") or "绑定的手机号")}
+
+
+def _mi_pend_user() -> str:
+    """中间态里记的账号（只用来回填输入框，不是秘密）。"""
+    import json as _json
+
+    p = _mi_pend_path()
+    if not p.is_file():
+        return ""
+    try:
+        return str(_json.loads(p.read_text(encoding="utf-8")).get("user") or "")
+    except Exception:      # noqa: BLE001
+        return ""
+
+
+def mi_prepare_login(force: bool = False) -> dict:
+    """进页面就先备好一张图形验证码（小米登录页就是这么做的）。
+
+    这样「账号 + 密码 + 图形码」**一次提交**，不会出现
+    「填密码 → 报验证码错 → 再填一遍密码」的来回。图缓存在中间态里，
+    和 ick 一起，保证「看到的」就是「提交时用的」。
+    """
+    import base64
+    import json as _json
+
+    from . import mi as M
+
+    p = _mi_pend_path()
+    if not force and p.is_file():
+        try:
+            d = _json.loads(p.read_text(encoding="utf-8"))
+            if d.get("cap_b64"):
+                return {"ok": True, "jpeg_b64": str(d["cap_b64"]),
+                        "user": str(d.get("user") or "")}
+        except Exception:      # noqa: BLE001
+            pass
+    cloud = M.MiCloud(HOME)
+    with _MI["lock"]:
+        try:
+            img = cloud.prefetch_captcha()
+        except M.MiError as e:
+            return {"ok": False, "error": str(e)}
+    _mi_pend_save(cloud, user=_mi_pend_user())
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+    except Exception:      # noqa: BLE001
+        d = {}
+    d["cap_b64"] = base64.b64encode(img).decode()
+    try:
+        p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        p.chmod(0o600)
+    except Exception:      # noqa: BLE001
+        pass
+    return {"ok": True, "jpeg_b64": d["cap_b64"], "user": d.get("user") or ""}
+
+
+def mi_login_captcha(force: bool = False) -> dict:
+    """「密码那一步」的图形验证码（JPEG base64）。
+
+    **默认返回缓存的那张**：每取一次小米都会换图并换掉配对 Cookie（ick），
+    页面一刷新就重取的话，用户看到的是上一张、提交的是下一张的 ick——永远
+    「验证码输入错误」。只有用户主动点「换一张」才重新取。
+    """
+    import base64
+    import json as _json
+
+    cloud = _MI.get("cloud") or _mi_pend_load()
+    if cloud is None or not cloud.captcha_url:
+        return {"ok": False, "error": "没有待验证的登录，请重新输入账号密码"}
+    p = _mi_pend_path()
+    cached = ""
+    if not force and p.is_file():
+        try:
+            cached = str(_json.loads(p.read_text(encoding="utf-8")).get("cap_b64") or "")
+        except Exception:      # noqa: BLE001
+            cached = ""
+    if cached:
+        return {"ok": True, "jpeg_b64": cached}
+    from . import mi as M
+
+    with _MI["lock"]:
+        try:
+            img = cloud.login_captcha()
+        except M.MiError as e:
+            return {"ok": False, "error": str(e)}
+    b64 = base64.b64encode(img).decode()
+    _mi_pend_save(cloud)              # 新的 ick 先落盘（这一步会整份重写）
+    # 再把图追加进去：图和 ick 必须一起存，下次渲染直接拿这张，
+    # 提交时用的还是同一个 ick（顺序反了会被 _mi_pend_save 整份覆盖掉）。
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+    except Exception:          # noqa: BLE001
+        d = {}
+    d["cap_b64"] = b64
+    try:
+        p.write_text(_json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        p.chmod(0o600)
+    except Exception:          # noqa: BLE001
+        pass
+    return {"ok": True, "jpeg_b64": b64}
 
 
 def mi_captcha() -> dict:
     """取一张图形验证码（JPEG），base64 给界面直接显示。"""
-    cloud = _MI.get("cloud")
+    cloud = _MI.get("cloud") or _mi_pend_load()
     if cloud is None:
         return {"ok": False, "error": "没有进行中的登录，请重新输入账号密码"}
     from . import mi as M
@@ -531,7 +1037,7 @@ def mi_captcha() -> dict:
 
 def mi_send_code(icode: str) -> dict:
     """带图形验证码请求下发短信/邮件验证码。码不对时 need_captcha=True。"""
-    cloud = _MI.get("cloud")
+    cloud = _MI.get("cloud") or _mi_pend_load()
     if cloud is None:
         return {"ok": False, "error": "没有进行中的登录，请重新输入账号密码"}
     from . import mi as M
@@ -542,6 +1048,8 @@ def mi_send_code(icode: str) -> dict:
         except M.MiError as e:
             return {"ok": False, "error": str(e), "need_captcha": True}
     ok = str(r.get("code")) == "0"
+    if ok:
+        _mi_pend_mark_sent()
     out = {"ok": ok, "code": r.get("code"),
            "desc": str(r.get("desc") or r.get("reason") or "")}
     if not ok:
@@ -551,7 +1059,7 @@ def mi_send_code(icode: str) -> dict:
 
 def mi_verify_code(code: str) -> dict:
     """提交短信/邮件验证码。`retry=True` 表示码填错，可以重输。"""
-    cloud = _MI.get("cloud")
+    cloud = _MI.get("cloud") or _mi_pend_load()
     if cloud is None:
         return {"ok": False, "error": "没有进行中的登录，请重新输入账号密码"}
     from . import mi as M
@@ -566,6 +1074,7 @@ def mi_verify_code(code: str) -> dict:
         except M.MiError as e:
             return {"ok": False, "error": f"连不上小米服务器：{e}"}
         _MI["cloud"] = None
+        _mi_pend_clear()                  # 登录链路走完，落盘的中间态一并删掉
         cloud._cred = ("", "")            # 登录链路走完，内存里的账号密码不再需要
     return {"ok": True, "user_id": _mask_uid(r.get("userId") or cloud.user_id),
             "relogged": bool(r.get("relogged")), "partial": bool(r.get("partial"))}
@@ -744,6 +1253,122 @@ def hw_logout() -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
+# ---------------------------------------------------------------- 华为 Health Kit（官方）
+# 与上面的「华为体重」是两条完全不同的链路：
+#   - 体重走运动健康 App 自己的 client（私有协议），只读体重；
+#   - 这里走 RunnerCoach 在 AGC 注册的 OAuth client，只读**锻炼记录**。
+# 日常体征（连续心率/睡眠/血氧）属于高阶数据，个人开发者拿不到，这里不碰。
+_HWH_LOGIN: dict = {"state": "", "started": 0, "lock": threading.Lock()}
+
+
+def hwhealth_status() -> dict:
+    """配置、授权、token 剩余时间。只看本地文件，不联网。"""
+    try:
+        from . import hwhealth as HH
+
+        return {"ok": True, **HH.status(HOME)}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def hwhealth_login_start() -> dict:
+    import time
+    from . import hwhealth as HH
+
+    with _HWH_LOGIN["lock"]:
+        state = secrets.token_urlsafe(32)
+        _HWH_LOGIN.update(state=state, started=time.monotonic())
+    try:
+        HH.save_pending(HOME, state)
+        url = HH.login_url(state)
+    except HH.HwHealthError as e:
+        with _HWH_LOGIN["lock"]:
+            _HWH_LOGIN.update(state="", started=0)
+        HH.clear_pending(HOME)
+        return {"ok": False, "error": str(e), "configured": HH.configured()}
+    return {"ok": True, "url": url, "configured": True,
+            "redirect_uri": HH.config()["redirect_uri"]}
+
+
+def hwhealth_login_cancel() -> dict:
+    from . import hwhealth as HH
+
+    with _HWH_LOGIN["lock"]:
+        _HWH_LOGIN.update(state="", started=0)
+    HH.clear_pending(HOME)
+    return {"ok": True}
+
+
+def hwhealth_login_finish(callback: str) -> dict:
+    """回调 URL（或 query 串）→ 校验 state → code 换 token。"""
+    import hmac
+    import time
+    import urllib.parse
+    from . import hwhealth as HH
+
+    with _HWH_LOGIN["lock"]:
+        state, started = _HWH_LOGIN["state"], _HWH_LOGIN["started"]
+        _HWH_LOGIN.update(state="", started=0)      # 一次性消费
+    stale = bool(state) and time.monotonic() - started > 900
+    if not state:
+        # 网页版每条请求都是新进程，内存里的 state 读不到，退回落盘那份
+        state, started_ts = HH.load_pending(HOME)
+        stale = bool(state) and bool(started_ts) and time.time() - started_ts > 900
+    HH.clear_pending(HOME)
+    if not state or stale:
+        return {"ok": False, "error": "授权已过期，请重新连接"}
+    raw = str(callback or "").strip()
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(raw).query)
+    if not q:
+        q = urllib.parse.parse_qs(raw)
+    got = (q.get("state") or [""])[0]
+    if not got or not hmac.compare_digest(got.encode(), state.encode()):
+        return {"ok": False, "error": "授权校验失效，请重新连接"}
+    if "error" in q:
+        return {"ok": False, "error": "华为授权未完成或已取消"}
+    code = (q.get("code") or [""])[0].strip()
+    if not code:
+        return {"ok": False, "error": "华为没有返回授权码，请重新连接"}
+    try:
+        HH.HwHealthCloud(HOME).exchange(code)
+        return {"ok": True, "logged_in": True}
+    except HH.HwHealthAuthError as e:
+        return {"ok": False, "error": str(e)}
+    except HH.HwHealthError as e:
+        return {"ok": False, "error": str(e)}
+    except Exception:
+        return {"ok": False, "error": "华为授权未完成，请重试"}
+
+
+def hwhealth_sync(days: int = 30) -> dict:
+    """拉最近 N 天的华为运动记录并入库。"""
+    from . import hwhealth as HH
+
+    store = Store(DB)
+    try:
+        n, recs = HH.sync(store, HOME, days=max(1, min(int(days), 365)))
+    except HH.HwHealthAuthError as e:
+        return {"ok": False, "need_login": True, "error": str(e)}
+    except HH.HwHealthError as e:
+        return {"ok": False, "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    finally:
+        store.conn.close()
+    return {"ok": True, "count": n,
+            "latest": recs[-1]["date"] if recs else None}
+
+
+def hwhealth_logout() -> dict:
+    try:
+        from . import hwhealth as HH
+
+        HH.HwHealthCloud(HOME).clear()
+        return {"ok": True}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
 # ---------------------------------------------------------------- 高驰
 def _mask_mail(mail: str | None) -> str:
     """邮箱只露首字母：截图/录屏时别把人家的完整邮箱带出去。"""
@@ -850,12 +1475,20 @@ def account_info(source: str = "garmin") -> dict:
                 **stats}
     cfg = _cfg()
     ok = _garmin_session_ok()
+    _ren = _garmin_renewable() if ok else False
+    if not ok:
+        _sess = "会话已失效，需要重新登录"
+    elif _ren:
+        _sess = "会话可用 · 票过期会自动续签"
+    else:
+        _sess = "会话可用 · 没有 SSO 会话，过期后要重新登录"
     return {"ok": True, "source": "garmin", "logged_in": ok,
             "account": _mask_mail(cfg.get("email")) if ok else "",
             "label": "Garmin 佳明",
             "region": "国区",
             "device": _garmin_device() if ok else "",
-            "session": "会话可用" if ok else "会话已失效，需要重新登录",
+            "session": _sess,
+            "renewable": _ren,
             **stats}
 
 
@@ -917,6 +1550,96 @@ def coros_login(email: str, password: str, region: str = "asia") -> dict:
 
 _MCP_PENDING: dict[str, object] = {}
 
+# 高驰授权的中间态。App 里 `_MCP_PENDING["cloud"]` 挂在一个常驻进程上：
+# 「点授权 → 用户在浏览器里同意 → 回调打回本机 53682 → finish 换 token」
+# 全程是同一个对象，PKCE 的 verifier / state 都还在。网页版每个请求是新进程，
+# 不落盘的话 `finish` 只会得到「请在同一个进程里重新发起」。
+# 只存这次授权要用的：region / client_id / verifier / state，**不存 token**
+# （token 由 CorosMcp.save() 自己写到 coros_mcp.json）。
+_MCP_PEND = "data/coros_pending.json"
+_MCP_PEND_TTL = 900
+
+
+def _mcp_pend_path():
+    return HOME / _MCP_PEND
+
+
+def _mcp_pend_save(cloud, url: str = "") -> None:
+    import json as _json
+    import time as _t
+
+    p = _mcp_pend_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(_json.dumps({
+            "ts": _t.time(),
+            "region": cloud.region,
+            "client_id": cloud.client_id,
+            "verifier": cloud._verifier,
+            "state": cloud._state,
+            # 授权页地址也存下来：网页版生成完链接要跳到下一页显示它，
+            # 重新调 authorize_url() 会换一整套 verifier/state，等于白点。
+            "url": url,
+        }, ensure_ascii=False), encoding="utf-8")
+        try:
+            p.chmod(0o600)
+        except OSError:
+            pass
+    except OSError:
+        pass                    # 存不下来就退回「重新点一次授权」，不影响主流程
+
+
+def _mcp_pend_load():
+    """把落盘的中间态还原成 CorosMcp；过期/损坏返回 None。"""
+    import json as _json
+    import time as _t
+
+    from . import coros_mcp as MC
+
+    p = _mcp_pend_path()
+    if not p.is_file():
+        return None
+    try:
+        d = _json.loads(p.read_text(encoding="utf-8"))
+        if _t.time() - float(d.get("ts") or 0) > _MCP_PEND_TTL:
+            p.unlink(missing_ok=True)
+            return None
+        cloud = MC.CorosMcp(HOME, str(d.get("region") or "auto"))
+        cloud.client_id = str(d.get("client_id") or "")
+        cloud._verifier = str(d.get("verifier") or "")
+        cloud._state = str(d.get("state") or "")
+        return cloud if (cloud.client_id and cloud._verifier) else None
+    except Exception:      # noqa: BLE001 - 文件坏了就当没有
+        return None
+
+
+def _mcp_pend_clear() -> None:
+    try:
+        _mcp_pend_path().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def coros_mcp_pending_info() -> dict:
+    """有没有「等授权回调」的会话（网页版据此显示粘贴框）。
+
+    `url` 是建议用户在**自己电脑**上打开的授权页——回调固定
+    `http://127.0.0.1:53682/callback`，在服务器上点开也回不来。
+    """
+    import json as _json
+
+    cloud = _MCP_PENDING.get("cloud") or _mcp_pend_load()
+    if cloud is None:
+        return {"ok": True, "pending": False}
+    url = ""
+    try:
+        url = str(_json.loads(_mcp_pend_path().read_text(encoding="utf-8"))
+                  .get("url") or "")
+    except (OSError, ValueError):
+        url = ""
+    return {"ok": True, "pending": True, "url": url}
+
+
 
 def _coros_region() -> str:
     """高驰账号所在区域。
@@ -959,6 +1682,7 @@ def coros_mcp_login_url(region: str = "") -> dict:
         cloud = MC.CorosMcp(HOME, region or _coros_region())
         url = cloud.authorize_url()
         _MCP_PENDING["cloud"] = cloud
+        _mcp_pend_save(cloud, url)   # 网页版跨请求要用（App 常驻进程用不到）
         return {"ok": True, "url": url, "callback": MC.CALLBACK,
                 "region": cloud.region,
                 "region_cn": MC.REGION_CN.get(cloud.region, cloud.region)}
@@ -967,15 +1691,22 @@ def coros_mcp_login_url(region: str = "") -> dict:
 
 
 def coros_mcp_finish(callback: str) -> dict:
-    """把 WebView 截到的回调地址换成 token。"""
+    """把 WebView 截到的回调地址换成 token。
+
+    网页版是「用户在自己浏览器里授权 → 复制地址栏那条 127.0.0.1 回调 →
+    粘贴回来」，中间隔了两个请求，所以内存里没有就还原落盘的那份。
+    """
     try:
         from . import coros_mcp as MC
 
         cloud = _MCP_PENDING.get("cloud")
         if not isinstance(cloud, MC.CorosMcp):
+            cloud = _mcp_pend_load()
+        if not isinstance(cloud, MC.CorosMcp):
             return {"ok": False, "error": "授权会话已失效，请重新点一次授权"}
         r = cloud.finish(callback)
         _MCP_PENDING.pop("cloud", None)
+        _mcp_pend_clear()
         return {"ok": True, **r}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
@@ -1010,6 +1741,7 @@ def coros_mcp_logout() -> dict:
 
         MC.CorosMcp(HOME, _coros_region()).clear()
         _MCP_PENDING.pop("cloud", None)
+        _mcp_pend_clear()      # 顺手把「等回调」的中间态也清掉
         return {"ok": True}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
@@ -1158,11 +1890,16 @@ def _act_count(store) -> int:
 
 
 def _latest_run(store) -> dict | None:
-    """最新一条跑步活动的摘要，给「刚跑完」通知用。"""
+    """最新一条跑步活动的摘要，给「刚跑完」通知用。
+
+    只在**真的刚跑完**时返回：后台第一次全量拉历史、或者在地铁里憋了两小时
+    才连上网，都会「拉到新活动」，但那时候弹「刚跑完」是撒谎。所以按活动
+    结束时间卡一个 3 小时的窗，超了就只入库、不通知。
+    """
     try:
         r = store.conn.execute(
-            "SELECT type, distance_m, duration_s FROM activities"
-            " ORDER BY date DESC, activity_id DESC LIMIT 1").fetchone()
+            "SELECT type, distance_m, duration_s, start_ts, date, activity_id"
+            " FROM activities ORDER BY date DESC, activity_id DESC LIMIT 1").fetchone()
         from .explore import is_run
 
         if not r or not is_run(r["type"]):
@@ -1170,7 +1907,21 @@ def _latest_run(store) -> dict | None:
         km = round(float(r["distance_m"] or 0) / 1000.0, 2)
         if km <= 0.2:
             return None       # 误触记录不值得弹通知
-        return {"km": km, "mins": int(float(r["duration_s"] or 0) // 60)}
+        dur = float(r["duration_s"] or 0)
+        try:
+            start = float(r["start_ts"] or 0)
+        except (TypeError, ValueError):
+            start = 0.0
+        if start and time.time() - (start + dur) > 3 * 3600:
+            return None
+        return {
+            "km": km,
+            "mins": int(dur // 60),
+            # 每公里秒数：通知里显示成 4'58"，比「42 分钟」更像个跑者关心的数
+            "pace_s": int(round(dur / km)) if dur and km else 0,
+            "date": str(r["date"] or ""),
+            "aid": str(r["activity_id"] or ""),
+        }
     except Exception:      # noqa: BLE001
         return None
 
@@ -1298,8 +2049,23 @@ def sync_all(days: int = 1) -> dict:
         used: list[str] = []
         failed: list[str] = []
         need_login: list[str] = []
+        need_key: list[str] = []
+        # 佳明「配过源」的判据：有会话 **或** 有 API key。
+        # 只配了 key（从没走浏览器登录）的机器，以前会被判成没配、永远不同步。
+        # key **过期**也算「配过」：跳过它只会让数据悄悄停更，用户什么提示都
+        # 收不到。让它跑一次，`sync()` 会回 need_key，界面才说得清「去换一张」。
+        from . import garmin_api as _GA4
+
+        def _garmin_alive() -> bool:
+            if _garmin_session_ok() or _GA4.usable():
+                return True
+            try:
+                return bool(_GA4.state().get("has_key"))
+            except Exception:      # noqa: BLE001 - 读不到状态就当没配
+                return False
+
         for name, fn, key, alive in (
-            ("garmin", sync, "last_sync", _garmin_session_ok),
+            ("garmin", sync, "last_sync", _garmin_alive),
             ("coros", coros_sync, "last_sync_coros", _coros_session_ok),
             # Keep 的 alive 以前是 None：只认「同步成功过」的 last_sync_keep。
             # 这有两个坑：①刚登录、还没同步过 → 永远不试；②从没登录过但
@@ -1307,6 +2073,10 @@ def sync_all(days: int = 1) -> dict:
             # 被当成「配过」。现在判据改成**本地真有登录凭据**，没登录就不碰。
             ("keep", keep_sync, "last_sync_keep",
              lambda: bool(keep_status().get("logged_in"))),
+            # 华为官方 Health Kit：只有锻炼记录，没有日常体征。
+            # 没授权就跳过，不要把「没连过」当成「登录失效」去打扰用户。
+            ("huawei_health", hwhealth_sync, "last_sync_hwhealth",
+             lambda: bool(hwhealth_status().get("logged_in"))),
         ):
             # 判据：**有会话或有账密**。以前是 `last_sync* or 有票据`，于是
             # 「从没登录过、但库里留着一个空/旧 last_sync_keep」也会被当成
@@ -1327,6 +2097,8 @@ def sync_all(days: int = 1) -> dict:
                 elif name == "coros":
                     _e, _p = creds.get("coros") or (None, None)
                     r = fn(days=days, email=_e or "", password=_p or "")
+                elif name == "huawei_health":
+                    r = fn(days=days)
                 else:
                     _m, _p = creds.get("keep") or (None, None)
                     r = fn(days=days, mobile=_m or "", password=_p or "")
@@ -1340,11 +2112,18 @@ def sync_all(days: int = 1) -> dict:
                 failed.append(name)
                 if r.get("need_login") or r.get("need_mfa"):
                     need_login.append(name)
+                # key 失效单独记：这不是「该登录了」，而是「该换一张 key」。
+                # 混进 need_login 会让用户去重新登录（登了也没用，那条路还过不了
+                # 验证码），是最招人烦的一种错误引导。
+                if r.get("need_key"):
+                    need_key.append(name)
                 continue
             used.append(name)
         after = _act_count(store)
         out = {"ok": bool(used), "sources": used, "failed": failed,
                "new": max(0, after - before)}
+        if need_key:
+            out["need_key"] = need_key
         if need_login:
             # 交给界面提示「去「我的」重新连一下」。这是自动同步唯一救不了
             # 的情况：后台不能存密码，佳明 JWT 几小时一过期。
@@ -1424,7 +2203,7 @@ def coros_sync(days: int = 30, email: str = "", password: str = "") -> dict:
 def sync(days: int = 30, email: str | None = None, password: str | None = None,
          with_body: bool = True, progress=None, force: bool = False,
          end: str | None = None, activity_pages: int = 1,
-         bulk: bool = False) -> dict:
+         bulk: bool = False, incremental: bool = True) -> dict:
     """拉数据。`email/password` 只在会话过期时用来续一次，不会被写盘。
 
     增量是默认行为：已有数据且早已过完的日子不会再请求一遍，
@@ -1444,24 +2223,111 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
             except Exception:
                 pass
 
+    # ---- 通道选择：官方 API 优先，浏览器会话兜底 -------------------------
+    # 为什么优先：会话两小时过期、续期要过 Cloudflare 门户，一夜能弹三次登录；
+    # API key 是长期的，换 token 不需要人。这条通道**只读健康与活动**，
+    # 课表（日历）仍然只能由会话拉——`SyncService.sync_plan` 会自己跳过。
+    #
+    # 冲突规则（很重要，别以后改成「两边都拉再合并」）：
+    #   1. 一轮同步只走一条通道，不做双写合并——半新半旧比整份旧更难解释；
+    #   2. API 失败（网络 / key 失效）**静默退到会话**，不因此弹登录；
+    #   3. 只有「会话也失败」才报 need_login，而且写操作（推课表）才值得打扰。
+    from . import garmin_api as GA
+
+    _api_auth_failed = False
+    _api_tried = GA.usable()
+    if _api_tried:
+        try:
+            got = GA.sync(days=days, end=end, force=force,
+                          activity_pages=activity_pages, progress=cb, bulk=bulk,
+                          incremental=incremental)
+        except GA.ApiAuthError as e:
+            from . import diag as _dg2
+
+            _dg2.log_exc("sync.api.auth", e)
+            _api_auth_failed = True
+            got = None
+        except Exception as e:      # noqa: BLE001 - 任何意外都退回会话
+            from . import diag as _dg2
+
+            _dg2.log_exc("sync.api", e)
+            got = None
+        if got and got.get("ok"):
+            # 官方 API 有几天只回活动、不回日汇总/睡眠/HRV（端点权限或返回体差异）。
+            # 那几天的关键格会空着，首页就只剩「—」。有会话时用会话补一次——
+            # 只补最近 3 天、只补缺的那几天，补不到就算了，绝不反过来覆盖 API 写的数据。
+            try:
+                _fill_gaps()
+            except Exception as e:      # noqa: BLE001 - 补缺失败不能影响本轮结果
+                from . import diag as _dg3
+
+                _dg3.log_exc("sync.gapfill", e)
+            return _sync_with_body(got, days=days, with_body=with_body)
+
+    # 有 key 但已经过期（或没有密码可续期）：这时候该说「换一张 key」，
+    # 而不是「请登录」。只配 key 的机器没有账密，登录这条路对它根本走不通——
+    # 佳明登录页强制人机校验，程序里登不进去。
+    _key_expired = False
+    if not _api_auth_failed and not (email and password):
+        try:
+            _ks = GA.state()
+            _key_expired = bool(_ks.get("has_key")) and bool(_ks.get("expired"))
+        except Exception:      # noqa: BLE001 - 状态读不到就按原逻辑走
+            _key_expired = False
+
     # 日常增量一轮只有 8 个请求，0.5s 间隔在里面占三四秒；
     # 补历史、日常都收紧，靠 net.py 的 429 自适应兜底
     _gap = BULK_MIN_INTERVAL if bulk else FAST_MIN_INTERVAL
+    # 顺手续一口 SSO（40 分钟一次，自带节流）：**票还没过期时也要换一次**，
+    # 因为佳明 SSO 会话空闲一小时就作废，等 JWT 到期才续必然 403
+    # （2026-12-08 实测：35 分钟前的会话能换票，1.5 小时前的一律失败）。
+    # 后台同步 15 分钟一轮，这里 40 分钟节流 = 每条命都喂得住。
+    try:
+        from .auth import keepalive as _g_ka
+
+        _g_ka(HOME, 40)
+    except Exception:      # noqa: BLE001 - 保鲜失败不能挡住同步
+        pass
     try:
         client = _client(email, password, revalidate=True, min_interval=_gap)
     except MfaRequired:
         return {"ok": False, "need_mfa": True, "error": "续期需要邮箱验证码，请重新登录"}
     except AuthError as e:
+        if _api_auth_failed or _key_expired:
+            # key 失效 + 会话也不行：这时候喊「请登录」是错的引导——用户手里
+            # 有一张坏 key，去换一张比再登一次更快，而且不会让人以为密码丢了。
+            return {"ok": False, "need_key": True,
+                    "error": "佳明 API 密钥已失效，去「我的 → 佳明」换一张"}
+        if _api_tried and not (email and password):
+            # 有 key 但这次没连上（网络/DNS/佳明抽风）：不是「该登录」。
+            # 只配 key 的机器没有密码，弹登录框会把人引到一条走不通的路。
+            return {"ok": False, "error": "佳明这次没连上，稍后会自动重试"}
         return {"ok": False, "need_login": True, "error": str(e)}
 
     store = Store(DB)
     svc = SyncService(client, store)
     try:
         res = svc.sync(days=days, end=end, extras=False, progress=cb,
-                       force=force, activity_pages=activity_pages, bulk=bulk)
+                       force=force, activity_pages=activity_pages, bulk=bulk,
+                       incremental=incremental)
     except SessionExpired:
-        # 会话刚好过期：有凭据就重登一次再试，没有就让界面去登录
-        if not (email and password):
+        # 会话在同步途中过期：**先试免密码续期**，再决定是否让用户登录。
+        #
+        # 这里以前只在「存了邮箱+密码」时才重试，而明文密码早已按安全口径
+        # 删掉（`_save_cfg` 里 pop），于是这个分支永远走到「请重新登录」——
+        # 真机一天被弹好几次，就是它。`renew()` 不碰密码，失败也不比原来糟。
+        renewed = False
+        try:
+            renewed = GarminCNAuth(HOME).renew()
+        except Exception:      # noqa: BLE001 - 续期失败按「需要登录」处理
+            renewed = False
+        if not renewed and not (email and password):
+            if _api_auth_failed or _key_expired:
+                return {"ok": False, "need_key": True,
+                        "error": "佳明 API 密钥已失效，去「我的 → 佳明」换一张"}
+            if _api_tried:
+                # 有 key 只是这次没连上：别喊登录（理由同上）
+                return {"ok": False, "error": "佳明这次没连上，稍后会自动重试"}
             return {"ok": False, "need_login": True, "error": "会话已过期"}
         try:
             client = _client(email, password, min_interval=_gap)
@@ -1485,18 +2351,91 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
            "earliest_activity": res.get("earliest_activity"),
            "list_exhausted": bool(res.get("list_exhausted"))}
 
+    return _sync_with_body(out, days=days, with_body=with_body)
+
+
+def _fill_gaps(days: int = 7) -> int:
+    """用会话把最近几天缺的关键格补上，返回补了几天。
+
+    为什么只补「最近 7 天」：远端日期的睡眠/HRV 不会变，缺了多半是当时那轮
+    没拉到；补一次就够，不必把 30 天全再走一遍会话。之所以从 3 天放宽到 7 天：
+    整行覆盖那个 bug 会把连续几天的值一起抹掉，只补 3 天留了个尾巴。
+
+    为什么要存在：API 通道是**只读的官方接口**，字段覆盖面和网页会话不完全
+    一致。以前一条通道走到底，API 拉不到的部分就永远空着——用户看到的是
+    「首页的 HRV、睡眠、心率都没了」。这里只在**确实缺**的时候才多打几次请求，
+    补不到（会话过期/接口没给）也不报错、不打扰。
+    """
+    if not _garmin_session_ok():
+        return 0
+    try:
+        store = Store(DB)
+    except Exception:      # noqa: BLE001
+        return 0
+    try:
+        today = dt.date.today()
+        missing = []
+        for i in range(max(1, min(7, int(days)))):
+            d = (today - dt.timedelta(days=i)).isoformat()
+            try:
+                row = store.day(d) or {}
+            except Exception:      # noqa: BLE001
+                continue
+            if not (row.get("sleep_total_min") and row.get("hrv_night")
+                    and row.get("resting_hr")):
+                missing.append(d)
+        if not missing:
+            return 0
+        # 补一次就够，但**失败也会留下空洞**（会话过期、那天真没有）。不节流的话
+        # 每次同步都会走一遍会话：创建客户端、可能还要续期，几秒起步，而且永远
+        # 补不上——用户的感觉就是「更新越来越慢」。6 小时内只试一次。
+        now = dt.datetime.now()
+        try:
+            last = dt.datetime.strptime(
+                str(store.get_meta("gapfill_at") or ""), "%Y-%m-%d %H:%M:%S")
+            if (now - last).total_seconds() < 6 * 3600:
+                return 0
+        except ValueError:
+            pass
+        try:
+            store.set_meta("gapfill_at", now.strftime("%Y-%m-%d %H:%M:%S"))
+        except Exception:      # noqa: BLE001 - 记不上就退化成不节流，不影响正确性
+            pass
+        client = _client(None, None, min_interval=FAST_MIN_INTERVAL)
+        svc = SyncService(client, store)
+        ok = 0
+        for d in missing:
+            try:
+                svc.sync_day(d)
+                ok += 1
+            except Exception:      # noqa: BLE001 - 一天失败不耽误别的天
+                break
+        return ok
+    finally:
+        try:
+            store.conn.close()
+        except Exception:      # noqa: BLE001
+            pass
+
+
+def _sync_with_body(out: dict, days: int, with_body: bool) -> dict:
+    """同步成功后的收尾：体重来源、以及把会话交给云端网页版。
+
+    抽出来是因为现在有两条取数通道（API / 会话），收尾逻辑必须完全一样——
+    抄两遍的话，早晚有一边忘了补体重。
+    """
     if with_body:
         try:
             from . import body as B
 
-            n, recs = B.sync_preferred(store, HOME, days=min(max(days, 7), 120))
+            n, recs = B.sync_preferred(Store(DB), HOME, days=min(max(days, 7), 120))
             out["body"] = {"count": n, "latest": recs[-1]["date"] if recs else None}
-        except Exception as e:
+        except Exception as e:      # noqa: BLE001
             out["body"] = {"count": 0, "error": f"{type(e).__name__}: {e}"}
 
     # 顺手把登录态交给平台：网页版在服务器上，而服务器（机房 IP）过不了佳明
-    # 登录页的 Cloudflare 挑战，只能靠手机这边登录一次再传上去。节流在
-    # websession 内部，失败不影响同步结果。
+    # 登录页的 Cloudflare 挑战。走 API 通道时本地可能没有新鲜 Cookie，
+    # push 自己会 skip，失败也不影响同步结果。
     try:
         from . import websession
 
@@ -1505,7 +2444,6 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
             out["web_session"] = "已同步"
     except Exception:      # noqa: BLE001 - 回传是附赠动作
         pass
-
     return out
 
 
@@ -1532,9 +2470,11 @@ def sync_range(start: str, end: str | None = None,
         return {"ok": False, "error": "一次最多补 3 年（1095 天），请分段拉取"}
     pages = activity_pages if activity_pages is not None else min(
         20, max(1, (days + 29) // 30))
+    # incremental=False：区间是调用方点名要的，不能再被「只看最近 10 天」截断
     out = sync(days=days, email=email, password=password,
                with_body=with_body, progress=None, force=force,
-               end=e.isoformat(), activity_pages=pages, bulk=bulk)
+               end=e.isoformat(), activity_pages=pages, bulk=bulk,
+               incremental=False)
     if out.get("ok"):
         out["start"] = s.isoformat()
         out["end"] = e.isoformat()
@@ -1842,6 +2782,65 @@ def widget_data(date: str | None = None) -> dict:
     return out
 
 
+def decorate_art(items, *, store: Store | None = None, day: str | None = None,
+                 online: bool = False) -> int:
+    """给活动条目挂上底纹素材：`track`（轨迹）+ `exercise`（力量课动作组）。
+
+    一图流、今日页「最近活动」、历史页活动列表三处共用。**默认只读本地**：
+    历史页一页 60 条，一条条打网络会把页面拖到转圈；列表里的底纹是锦上添花，
+    拿不到就不画。一图流传 `online=True`——它本来就要为当天那几条补一次。
+
+    `day` 给了就只处理那一天（一图流的用法）。返回实际补到的条数。
+    """
+    from . import exercise as EX
+    from .sports import family
+
+    st = store or Store(DB)
+    n = 0
+    for a in items or []:
+        if day and (a.get("date") or "")[:10] != day:
+            continue
+        # `activities()` 返回的行用 `id`，一图流的活动结构用 `activity_id`
+        aid = str(a.get("activity_id") or a.get("id") or "")
+        if not aid:
+            continue
+        det = st.get_detail(aid)
+        if det:
+            # 少于 8 个点画不出形状，塞过去也只是让渲染多做一次投影
+            tr = det.get("track") or []
+            if len(tr) >= 8:
+                a["track"] = tr
+        ex = (det or {}).get("exercise")
+        if isinstance(ex, dict) and ex.get("cats"):
+            a["exercise"] = ex
+        elif online and family(a.get("type")) not in ("run", "bike", "swim"):
+            # 只有登录态通道有动作组（官方 API key 档位 404），且只在出图时补。
+            #
+            # **明细不在也要抓**：力量课刚练完、还没点开过活动图，这时候库里
+            # 没有 detail，以前 `if not det: continue` 直接跳过，肌肉图永远
+            # 画不出来（2026-12-04「力量B 核心」就是这样）。但这种情况不能
+            # 走 ensure+save——那会落一条只有 exercise、没有轨迹的空明细，
+            # 之后 act.ensure 认为「已缓存」，活动图就再也拉不到真实明细。
+            # 所以无 detail 时只 fetch、不落库。
+            if det:
+                got = EX.ensure(aid, det,
+                                save=lambda i=aid, dd=det: st.save_detail(i, dd))
+            else:
+                try:
+                    got = EX.fetch(aid)
+                except Exception:      # noqa: BLE001 - 抓不到就不画底纹
+                    got = None
+            if got:
+                a["exercise"] = got
+        n += 1
+    return n
+
+
+def _fill_activity_extra(store: Store, res: dict, day: str) -> None:
+    """一图流出图前补底纹素材：当天的轨迹 + 力量课动作组。"""
+    decorate_art(res.get("activities"), store=store, day=day, online=True)
+
+
 def card_html(date: str | None = None) -> dict:
     """竖版一图流的 HTML（1080×1920）。PNG 交给 WebView 截，不依赖无头浏览器。"""
     store = Store(DB)
@@ -1856,6 +2855,7 @@ def card_html(date: str | None = None) -> dict:
 
     try:
         res = attach(derive(store, d))
+        _fill_activity_extra(store, res, d)
         from .report import source_badge
 
         # 一图流是「点一下就要出图」的场景，等太久会显得卡住。
@@ -1873,16 +2873,758 @@ def card_html(date: str | None = None) -> dict:
         html = build_html(res,
                           sync_at=store.get_meta("last_sync") or store.get_meta("last_sync_coros"),
                           src=_label, ai_note=ai_note)
+        from . import exporttheme as _ET
+        from . import theme as _TH
+
+        _th = _TH.current()
+        html = _ET.recolor_export(html, _th)
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
     out = OUT / f"card-{d}.html"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(html, encoding="utf-8")
+    out.write_text(I18N.localize_html(html), encoding="utf-8")
     # width/height 是 HTML 的布局基准，旧 APK 仍按它建 View；export_* 是
     # 新 APK 用的成品画幅契约（9:16），两者含义不同，别混用。
     return {"ok": True, "html": str(out), "date": d, "width": 1080, "height": 1920,
-            **export_spec(BG_CARD, trim=False)}
+            **_spec(trim=False)}
+
+
+def _shift_month(month: str, n: int) -> str:
+    """`YYYY-MM` 加减 n 个月。不用 dateutil：一行算得清，少一个依赖。"""
+    y, m = (int(x) for x in str(month).split("-"))
+    t = y * 12 + (m - 1) + n
+    return f"{t // 12:04d}-{t % 12 + 1:02d}"
+
+
+def _month_bounds(month: str) -> tuple[str, str]:
+    y, m = (int(x) for x in str(month).split("-"))
+    start = dt.date(y, m, 1)
+    end = dt.date(y + (m == 12), (m % 12) + 1, 1) - dt.timedelta(days=1)
+    return start.isoformat(), end.isoformat()
+
+
+def _magg(rows: list[dict]) -> dict:
+    """一个月（或任意一批活动）的汇总。
+
+    `pace_s` 用总时长 ÷ 总距离算，不是各次配速的平均——后者会让 1 公里的
+    短课和 30 公里的长课等权，月度配速被短课带偏。缺心率的课不进心率加权。
+    """
+    km = sum(float(r.get("distance_m") or 0) for r in rows) / 1000.0
+    dur = sum(float(r.get("duration_s") or 0) for r in rows)
+    hrs = [(float(r.get("avg_hr") or 0), float(r.get("duration_s") or 0))
+           for r in rows]
+    hrs = [(h, s) for h, s in hrs if h > 0 and s > 0]
+    return {
+        "count": len(rows),
+        "km": round(km, 1),
+        "dur_h": round(dur / 3600.0, 1),
+        "ascent": round(sum(float(r.get("ascent") or 0) for r in rows)),
+        "kcal": round(sum(float(r.get("calories") or 0) for r in rows)),
+        "pace_s": int(dur / km) if km > 0.05 else 0,
+        "hr": round(sum(h * s for h, s in hrs) / sum(s for _, s in hrs)) if hrs else 0,
+    }
+
+
+def _median(vals: list[float]) -> float:
+    """中位数：月度配速/心率用中位数而不是均值。
+
+    均值会被那两条超长时长的课（45.6 km 记了 349 分钟、20.1 km 记了 469 分钟）
+    一把拽走；中位数只取「大多数课是什么水平」，趋势线要的是这个。
+    """
+    xs = sorted(v for v in vals if v and v > 0)
+    if not xs:
+        return 0.0
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2.0
+
+
+def _streak(days: list[str]) -> int:
+    """最长连续跑步天数。日期是 `YYYY-MM-DD` 字符串，按字典序排就是日期序。"""
+    best = run = 0
+    last = None
+    for d in sorted(set(days)):
+        try:
+            cur = dt.date.fromisoformat(d)
+        except ValueError:
+            continue
+        run = run + 1 if last and (cur - last).days == 1 else 1
+        best = max(best, run)
+        last = cur
+    return best
+
+
+def _dist_seq(det: dict | None, act: dict | None = None) -> list[tuple[float, float]]:
+    """一次跑步的「累计距离 m → 时间戳 s」序列，用来切最快分段。
+
+    采样点约 70 m 一个（75 分钟以上的课会被抽稀到 600 点），对「哪一段最快」
+    这个精度够用：距离和时间都是真实值，算出来的只是边界上的插值误差。
+    """
+    pts = ((det or {}).get("series") or {}).get("points") or []
+    seq: list[tuple[float, float]] = []
+    for o in pts:
+        d, t = o.get("dist"), o.get("t")
+        if d is None or not t:
+            continue
+        seq.append((float(d), float(t)))
+    if not seq:
+        return []
+    # 采样序列的末端常比活动总距离短十几米（最后一个点之后还有几秒），
+    # 不补这段，10.01 km 的课就取不出 10K 的最快分段。
+    if act:
+        total = float(act.get("distance_m") or 0)
+        dur = float(act.get("duration_s") or 0)
+        if total > seq[-1][0] + 1 and dur > 0:
+            seq.append((total, seq[0][1] + dur))
+        if seq[0][0] > 1:
+            seq.insert(0, (0.0, seq[0][1]))
+    return seq
+
+
+def _best_seg(seq: list[tuple[float, float]], target: float) -> tuple[float, float] | None:
+    """滑窗找「跑满 target 米用时最短」的那一段，返回 (秒, 结束时刻)。
+
+    45.6 km 那次的总时长里含着前后各 3 km 的热身和收操，拿它当全马成绩
+    会慢出四十多分钟；跑者说的「全马」本来就是其中最快的 42.195 km。
+    """
+    n = len(seq)
+    if n < 2 or seq[-1][0] - seq[0][0] < target:
+        return None
+    best = None
+    j = 0
+    for i in range(n):
+        while j < n and seq[j][0] - seq[i][0] < target:
+            j += 1
+        if j >= n:
+            break
+        d0, t0 = seq[j - 1]
+        d1, t1 = seq[j]
+        if d1 <= d0:
+            continue
+        # 终点插值到「恰好跑满 target 米」的那一刻
+        t_end = t0 + (seq[i][0] + target - d0) / (d1 - d0) * (t1 - t0)
+        dur = t_end - seq[i][1]
+        if best is None or dur < best[0]:
+            best = (dur, t_end)
+    return best
+
+
+# 疼痛部位：固定 8 个，够覆盖跑者常见位置，又不至于让滑杆底下排三行。
+# 存的是中文本身（不存编码）：导出数据包给人看时不用再查表。
+PAIN_SITES = ("膝", "胫骨", "跟腱", "足底", "髋", "腰", "肩背", "其他")
+
+
+def _pain_text(row: dict) -> str:
+    parts = [str(row.get("site") or "疼痛")]
+    if row.get("km"):
+        parts.append(f'{float(row["km"]):g} km')
+    parts.append(f'{int(row.get("score") or 0)} 分')
+    return " · ".join(parts)
+
+
+def pain_save(activity_id: str = "", date: str = "", score: int = 0,
+              site: str = "", km=None, note: str = "") -> dict:
+    """记一笔疼痛。1–5 分、可选部位与公里段，跑完顺手三秒录完。
+
+    `date` 为空时用活动的日期（这样从活动图进来不用自己选日期）。
+    """
+    store = Store(DB)
+    try:
+        day = str(date or "")[:10]
+        if not day and activity_id:
+            row = store.get_activity(activity_id=str(activity_id)) or {}
+            day = str(row.get("date") or "")[:10]
+        pid = store.save_pain(date=day, score=score, site=site, km=km,
+                              note=note, activity_id=activity_id)
+        got = next((r for r in store.pains(activity_id=str(activity_id or ""))
+                    if r["id"] == pid), {})
+        return {"ok": True, "id": pid, "date": day,
+                "text": _pain_text(got), "sites": list(PAIN_SITES)}
+    except Exception as e:         # noqa: BLE001
+        return {"ok": False, "error": f"记录失败：{type(e).__name__}: {e}"}
+    finally:
+        store.conn.close()
+
+
+def pain_get(activity_id: str = "") -> dict:
+    """这次活动记过的疼痛（最近 5 条）。"""
+    store = Store(DB)
+    try:
+        rows = store.pains(activity_id=str(activity_id or ""))[:5]
+        return {"ok": True, "items": rows, "sites": list(PAIN_SITES),
+                "text": _pain_text(rows[0]) if rows else ""}
+    finally:
+        store.conn.close()
+
+
+def pain_list(month: str = "") -> dict:
+    """某月的疼痛记录（默认本月），给「我的」页与月报复用。"""
+    store = Store(DB)
+    try:
+        m = month or dt.date.today().strftime("%Y-%m")
+        start, end = _month_bounds(m)
+        rows = store.pains(start=start, end=end)
+        return {"ok": True, "month": m, "items": rows,
+                "days": {str(r["date"]): int(r["score"]) for r in rows},
+                "sites": list(PAIN_SITES)}
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "月份格式应为 YYYY-MM"}
+    finally:
+        store.conn.close()
+
+
+def monthly_data(month: str | None = None, types: str = "run") -> dict:
+    """月度回顾的数据：当月汇总 + 上月 + 近 5 个月 + 每日轨迹 + 本月之最。
+
+    默认给**上个月**。月初打开时当月才过了几天，「本月回顾」全是零，
+    看着像坏了；真要看当月就用日历页。
+    """
+    from .sports import allowed_types
+
+    if not month:
+        month = _shift_month(dt.date.today().strftime("%Y-%m"), -1)
+    try:
+        start, end = _month_bounds(month)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "月份格式应为 YYYY-MM"}
+
+    store = Store(DB)
+    try:
+        allow = allowed_types(types)
+        rows = store.activities(start, end)
+        picked = [r for r in rows if allow is None or (r.get("type") or "") in allow]
+        prev_start, prev_end = _month_bounds(_shift_month(month, -1))
+        prev = [r for r in store.activities(prev_start, prev_end)
+                if allow is None or (r.get("type") or "") in allow]
+
+        # 每日轨迹：一天可能多条（热身 + 正课），同一格里叠着画
+        daily: dict[str, list] = {}
+        all_tr: list[list] = []
+        seqs: dict[str, list] = {}
+        for r in picked:
+            aid = str(r.get("activity_id") or "")
+            det = store.get_detail(aid) if aid else None
+            # 只有够长的课才可能进「距离段最快」，其余的不用建距离序列
+            if aid and float(r.get("distance_m") or 0) >= 9000:
+                seqs[aid] = _dist_seq(det, r)
+            tr = (det or {}).get("track") or []
+            day = str(r.get("date") or "")[8:10]
+            km = round(float(r.get("distance_m") or 0) / 1000.0, 2)
+            if not day or (not km and len(tr) < 8):
+                continue
+            # 没有轨迹（跑步机 / 明细还没拉下来）也要留一条：以前 `len(tr)<8`
+            # 直接 continue，那几天在月历上**连公里数都没有**，看着像没跑
+            # （2026-12-03 用户报「1/2/3 号明明跑了但月报没记录」）。
+            if len(tr) >= 8:
+                all_tr.append(tr)
+            daily.setdefault(day, []).append(
+                {"track": tr if len(tr) >= 8 else [], "km": km})
+    finally:
+        store.conn.close()
+
+    # 训练构成：月报的汇总只算跑步，但「力量 8 次」本身是用户要看的数，
+    # 单独统计非跑步运动给底部一行（没有就整行不画）。
+    from .sports import family as _fam
+
+    _LAB = {"strength_training": "力量", "strength": "力量", "bike": "骑行",
+            "walking": "徒步", "hiking": "徒步", "swimming": "游泳"}
+    others: dict[str, list] = {}
+    for r in rows:
+        fam = _fam(r.get("type"))
+        if fam == "run":
+            continue
+        key = _LAB.get(fam) or _LAB.get(str(r.get("type") or ""))
+        if not key:
+            continue
+        cell = others.setdefault(key, [0, 0.0])
+        cell[0] += 1
+        cell[1] += float(r.get("duration_s") or 0) / 3600.0
+    others_out = [{"label": k, "n": v[0], "h": round(v[1], 1)}
+                  for k, v in sorted(others.items(), key=lambda kv: -kv[1][0])][:3]
+
+    # 每日徽章：训练重点（心率三分）+ 力量/骑行次数 + 爬升合计。
+    # 分区时长就在 `activities.raw.hrTimeInZone_1..5`，不用拉明细，一个月
+    # 三十条也不会为徽章多打一次网络。跑步日的训练重点取当天最长那一次
+    # （一天两练时，主课才代表这天的性质）。
+    from kernel import focus as _FOC
+
+    day_meta: dict[str, dict] = {}
+    for r in rows:
+        day = str(r.get("date") or "")[8:10]
+        if not day:
+            continue
+        raw = r.get("raw")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except Exception:      # noqa: BLE001
+                raw = {}
+        raw = raw if isinstance(raw, dict) else {}
+        cell = day_meta.setdefault(day, {"focus": None, "strength": 0,
+                                         "bike": 0, "ascent": 0.0})
+        cell["ascent"] += float(r.get("ascent") or 0)
+        fam = _fam(r.get("type"))
+        # family() 对力量课返回原样的 "strength_training"（它只归并跑/骑/游），
+        # 写成 == "strength" 会让 💪 徽章永远不出现。
+        if fam.startswith("strength") or fam in ("indoor_cardio", "yoga"):
+            cell["strength"] += 1
+        elif fam == "bike":
+            cell["bike"] += 1
+        elif fam == "run":
+            f = _FOC.of(raw)
+            km = float(r.get("distance_m") or 0)
+            if f and (cell.get("_km") is None or km > cell["_km"]):
+                cell["focus"], cell["_km"] = f, km
+    for c in day_meta.values():
+        c.pop("_km", None)
+        c["ascent"] = round(c["ascent"])
+    # 疼痛角标：只取当天最高分。没运动的日子也可能是「休息但还疼」，
+    # 所以单独补一遍——月历上那格没有轨迹，但角标要有。
+    try:
+        st3 = Store(DB)
+        try:
+            for day, sc in st3.pain_days(start, end).items():
+                cell = day_meta.setdefault(day[8:10], {"focus": None, "strength": 0,
+                                                       "bike": 0, "ascent": 0})
+                cell["pain"] = int(sc)
+        finally:
+            st3.conn.close()
+    except Exception:          # noqa: BLE001 - 老库没有 pain 表也不该让月报挂掉
+        pass
+
+    cur = _magg(picked)
+    y, m = (int(x) for x in month.split("-"))
+    months = []
+    for i in range(4, -1, -1):
+        key = _shift_month(month, -i)
+        s0, e0 = _month_bounds(key)
+        st2 = Store(DB)
+        try:
+            rs = [r for r in st2.activities(s0, e0)
+                  if allow is None or (r.get("type") or "") in allow]
+        finally:
+            st2.conn.close()
+        pace = _median([float(r.get("pace_s_km") or 0) for r in rs])
+        months.append({
+            "label": f"{int(key[5:7])}月",
+            "km": round(sum(float(r.get("distance_m") or 0) for r in rs) / 1000.0, 1),
+            "ascent": round(sum(float(r.get("ascent") or 0) for r in rs)),
+            # 趋势卡用配速（秒/公里），速度只在需要跨运动比较时才用
+            "speed": round(3600.0 / pace, 1) if pace else None,
+            "pace": int(round(pace)) if pace else None,
+            "hr": round(_median([float(r.get("avg_hr") or 0) for r in rs])) or None,
+            "on": key == month})
+
+    longest = max(picked, key=lambda r: float(r.get("distance_m") or 0), default=None)
+    climb = max(picked, key=lambda r: float(r.get("ascent") or 0), default=None)
+    fast = [r for r in picked
+            if float(r.get("distance_m") or 0) >= 5000 and float(r.get("pace_s_km") or 0) > 0]
+    quick = min(fast, key=lambda r: float(r.get("pace_s_km") or 0), default=None)
+    # 距离段的最快纪录（全马 / 半马 / 10K）：在一次更长的跑步里**截出**
+    # 跑满这个距离的最快那一程，不是整次的总时长——45.6 km 那趟带着前后
+    # 各 3 km 的热身和收操，直接用总时长会慢出四十多分钟。
+    prs = []
+    for dist, dist_txt, label in ((42.195, "42.195", "全马"),
+                             (21.0975, "21.097", "半马"), (10.0, "10K", "10K")):
+        cand = [r for r in picked
+                if float(r.get("distance_m") or 0) / 1000.0 >= dist - 0.01]
+        sec, day = 0.0, ""
+        for r in cand:
+            seg = _best_seg(seqs.get(str(r.get("activity_id") or "")) or [],
+                            dist * 1000.0)
+            if seg and (not sec or seg[0] < sec):
+                sec, day = seg[0], str(r.get("date") or "")
+        if not sec and cand:
+            # 没有明细（老数据 / 没拉过 series）才退回整次时长
+            fb = min(cand, key=lambda r: float(r.get("duration_s") or 10**9))
+            sec, day = float(fb.get("duration_s") or 0), str(fb.get("date") or "")
+        if sec:
+            n = int(round(sec))
+            hh, mm, ss = n // 3600, n % 3600 // 60, n % 60
+            t = f"{hh}:{mm:02d}:{ss:02d}" if hh else f"{mm}:{ss:02d}"
+            prs.append({"label": label, "txt": dist_txt, "v": t, "d": day[5:]})
+        else:
+            prs.append({"label": label, "txt": dist_txt, "v": "", "d": ""})
+
+    # 口径写在标签里：右列是「本月合计」，这里是「单次最多」，两边都叫「爬升」
+    # 会让人以为是同一个数（3716 vs 1367）。
+    most = []
+    mark: dict[str, str] = {}
+    if longest:
+        most.append({"k": "单次最长", "v": f"{float(longest['distance_m']) / 1000:.1f}",
+                     "u": "km", "d": str(longest.get("date") or "")[5:]})
+        mark["long"] = str(longest.get("date") or "")[8:10]
+    if climb and float(climb.get("ascent") or 0) > 0:
+        most.append({"k": "单次爬升最多", "v": f"{float(climb['ascent']):.0f}",
+                     "u": "m", "d": str(climb.get("date") or "")[5:]})
+        mark["climb"] = str(climb.get("date") or "")[8:10]
+    if quick:
+        p = int(float(quick["pace_s_km"]))
+        most.append({"k": "最快配速", "v": f"{p // 60}′{p % 60:02d}″", "u": "/km",
+                     "d": str(quick.get("date") or "")[5:]})
+        mark["fast"] = str(quick.get("date") or "")[8:10]
+
+    return {
+        "ok": True,
+        "month": month,
+        "label": f"{m} 月",
+        "year": str(y),
+        "days_run": len({str(r.get("date") or "") for r in picked}),
+        "days_total": int((dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days) + 1,
+        "longest": round(float((longest or {}).get("distance_m") or 0) / 1000.0, 1),
+        "streak": _streak([str(r.get("date") or "") for r in picked]),
+        # 平均配速用中位数：总时长÷总距离会被那两条脏时长课拽到 8:33
+        "pace_med": int(_median([float(r.get("pace_s_km") or 0) for r in picked])),
+        # 月历里标出跑得最远的那天：29 个格子里总得有个视觉焦点
+        "peak": max(((k, sum(float(t.get("km") or 0) for t in v))
+                     for k, v in daily.items()), key=lambda kv: kv[1], default=("", 0.0))[0],
+        "prev": {**_magg(prev), "label": f"{int(_shift_month(month, -1)[5:7])} 月"},
+        "months": months,
+        "most": most,
+        "others": others_out,
+        "prs": prs,
+        # 三类关键日：月历上分别描绿 / 琥珀 / 青框，跟之最卡一一对应
+        "mark": mark,
+        "daily": daily,
+        "days": day_meta,
+        "all": all_tr,
+        **cur,
+    }
+
+
+def _top_up_details(month: str, cap: int = 10, budget: float = 12.0) -> int:
+    """出月报前把当月缺轨迹的课补拉一次明细，返回拉到的条数。
+
+    明细平时只在「点开某次活动」时抓（`activity.ensure`），所以月初没点开过
+    的那几次在月历上只剩一个鞋印——用户会以为没记录。月报是「一次看整月」
+    的场景，值得多等几秒。
+
+    三道闸门，任何一个不满足就退回鞋印，绝不让出图卡住：
+    - 最多 `cap` 条、总耗时 `budget` 秒；
+    - 没登录 / 离线（`_client` 抛错）直接跳过；
+    - 每条约过一次就记 `mdet:<aid>`，跑步机那种「拉下来也没轨迹」的不会
+      每次出图都重拉。
+    """
+    from . import activity as ACT
+    from .sports import allowed_types
+
+    allow = allowed_types("run")
+    store = Store(DB)
+    try:
+        start, end = _month_bounds(month)
+        need = []
+        for r in store.activities(start, end):
+            if allow is not None and (r.get("type") or "") not in allow:
+                continue
+            aid = str(r.get("activity_id") or "")
+            if not aid or float(r.get("distance_m") or 0) <= 0:
+                continue
+            if store.get_meta(f"mdet:{aid}"):
+                continue
+            det = store.get_detail(aid)
+            if len(((det or {}).get("track") or [])) >= 8:
+                continue
+            need.append(aid)
+        if not need:
+            return 0
+        try:
+            client = _client(min_interval=0.25)
+        except Exception:          # noqa: BLE001 - 没登录就退鞋印
+            return 0
+        t0, done = time.monotonic(), 0
+        for aid in need[:cap]:
+            if time.monotonic() - t0 > budget:
+                break
+            try:
+                if ACT.ensure(store, client, aid):
+                    done += 1
+            except Exception:      # noqa: BLE001 - 单条失败不影响别的
+                pass
+            try:
+                store.set_meta(f"mdet:{aid}", "1")
+            except Exception:      # noqa: BLE001
+                pass
+        return done
+    finally:
+        store.conn.close()
+
+
+def monthly_html(month: str | None = None) -> dict:
+    """月度回顾的 HTML（1080×1350）。PNG 交给 App 的 WebView 截。"""
+    from .monthly import H as MH
+    from .monthly import build_html
+
+    m = month or _shift_month(dt.date.today().strftime("%Y-%m"), -1)
+    try:
+        _top_up_details(m)          # 缺明细的那几天先补一次，否则只有鞋印
+    except Exception:               # noqa: BLE001 - 补拉失败不影响出图
+        pass
+    data = monthly_data(m)
+    if not data.get("ok"):
+        return data
+    from . import theme as _TH
+
+    html = build_html(data, theme=_TH.current())
+    out = OUT / f"monthly-{data['month']}.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(I18N.localize_html(html), encoding="utf-8")
+    return {"ok": True, "html": str(out), "month": data["month"],
+            "width": 1080, "height": MH,
+            "count": data["count"], "km": data["km"],
+            # 2 倍栅格：1080 宽的画布在 6.7 寸屏上全屏看会被放大近两倍，
+            # 字就发虚。新 APK 按这个倍数放大控件与 initialScale 再截图，
+            # 文字/SVG 以矢量重绘，成品 2160×2700。旧 APK 不认这个字段，
+            # 仍按 1080 出图，行为不变。
+            "render_scale": 2,
+            **_spec(trim=False, height=MH, follow=True)}
+
+
+def week_data(day: str | None = None, types: str = "run") -> dict:
+    """一周回顾的数据（周一为一周之始）。
+
+    与月报同源同口径：跑量/纪录/周历/训练重点都与 `monthly_data` 一致，
+    这样「周报 42 km、月报 42.0 km」不会对不上。
+    """
+    from kernel import focus as FOC
+    from .sports import allowed_types, family as _fam
+
+    base = dt.date.fromisoformat(str(day)[:10]) if day else dt.date.today()
+    start = base - dt.timedelta(days=base.weekday())
+    end = start + dt.timedelta(days=6)
+    # 对比用**完整上周**：按「同期」算的话，周一打开时上周只有周一一天，
+    # 会显示「上周同期 0.0 km」——那不是训练变好了，是日历只过了一天。
+    # 标签写「上周」而不是「上周同期」，避免语义骗人。
+    prev_start = start - dt.timedelta(days=7)
+    prev_end = start - dt.timedelta(days=1)
+
+    store = Store(DB)
+    try:
+        allow = allowed_types(types)
+        rows = store.activities(start.isoformat(), end.isoformat())
+        picked = [r for r in rows if allow is None or (r.get("type") or "") in allow]
+        prev_rows = store.activities(prev_start.isoformat(), prev_end.isoformat())
+        prev = [r for r in prev_rows if allow is None or (r.get("type") or "") in allow]
+
+        daily: dict[str, list] = {}
+        days: dict[str, dict] = {}
+        all_tr: list[list] = []
+        for r in picked:
+            aid = str(r.get("activity_id") or "")
+            det = store.get_detail(aid) if aid else None
+            tr = (det or {}).get("track") or []
+            key = str(r.get("date") or "")[5:10]
+            km = round(float(r.get("distance_m") or 0) / 1000.0, 2)
+            if key and (km or len(tr) >= 8):
+                if len(tr) >= 8:
+                    all_tr.append(tr)
+                daily.setdefault(key, []).append(
+                    {"track": tr if len(tr) >= 8 else [], "km": km,
+                     "type": str(r.get("type") or "")})
+
+        # 每日徽章：与月报同一套（训练重点 / 力量 / 骑行 / 爬升 / 疼痛）
+        for r in rows:
+            key = str(r.get("date") or "")[5:10]
+            if not key:
+                continue
+            raw = r.get("raw")
+            if isinstance(raw, str):
+                try:
+                    raw = json.loads(raw)
+                except Exception:      # noqa: BLE001
+                    raw = {}
+            raw = raw if isinstance(raw, dict) else {}
+            cell = days.setdefault(key, {"focus": None, "strength": 0,
+                                         "bike": 0, "ascent": 0.0})
+            cell["ascent"] += float(r.get("ascent") or 0)
+            fam = _fam(r.get("type"))
+            if fam.startswith("strength") or fam in ("indoor_cardio", "yoga"):
+                cell["strength"] += 1
+            elif fam == "bike":
+                cell["bike"] += 1
+            elif fam == "run":
+                f = FOC.of(raw)
+                km = float(r.get("distance_m") or 0)
+                if f and (cell.get("_km") is None or km > cell["_km"]):
+                    cell["focus"], cell["_km"] = f, km
+        for c in days.values():
+            c.pop("_km", None)
+            c["ascent"] = round(c["ascent"])
+        try:
+            for d0, sc in store.pain_days(start.isoformat(), end.isoformat()).items():
+                cell = days.setdefault(d0[5:10], {"focus": None, "strength": 0,
+                                                 "bike": 0, "ascent": 0})
+                cell["pain"] = int(sc)
+        except Exception:              # noqa: BLE001
+            pass
+
+        fcnt = {"aerobic": 0, "threshold": 0, "anaerobic": 0}
+        for v in days.values():
+            k = (v.get("focus") or {}).get("key")
+            if k in fcnt:
+                fcnt[k] += 1
+
+        others: dict[str, int] = {}
+        for r in rows:
+            fam = _fam(r.get("type"))
+            if fam == "run":
+                continue
+            label = {"strength_training": "力量", "strength": "力量",
+                     "bike": "骑行", "walking": "徒步", "hiking": "徒步",
+                     "swimming": "游泳"}.get(fam)
+            if label:
+                others[label] = others.get(label, 0) + 1
+
+        # 近 8 周趋势：周报要能看出「这周在整条线里是什么位置」。
+        # 8 次按周查询，走 date 索引，本地几十毫秒。
+        trends = []
+        for i in range(7, -1, -1):
+            ws = start - dt.timedelta(days=7 * i)
+            we = ws + dt.timedelta(days=6)
+            rs = [r for r in store.activities(ws.isoformat(), we.isoformat())
+                  if allow is None or (r.get("type") or "") in allow]
+            a = _magg(rs)
+            iso_w = ws.isocalendar()
+            # 配速用中位数、不用总量：爬楼课的水平位移小、耗时长，算进去
+            # 一周配速会跳到 12 分钟（W46 实测 753 s/km），趋势线直接压平。
+            pmed = int(_median([float(r.get("pace_s_km") or 0) for r in rs]))
+            trends.append({
+                "label": f"W{iso_w[1]:02d}",
+                "week": f"{iso_w[0]}-W{iso_w[1]:02d}",
+                "on": i == 0,
+                "km": a["km"], "ascent": a["ascent"],
+                "pace": pmed, "hr": a["hr"], "runs": a["count"],
+            })
+
+        # 每日训练负荷：周报底部那排柱子用它（和「今日」页同一个 load 字段）
+        load_by_day: dict[str, float] = {}
+        for r in picked:
+            k0 = str(r.get("date") or "")[5:10]
+            if k0:
+                load_by_day[k0] = load_by_day.get(k0, 0.0) + float(r.get("load") or 0)
+
+        longest = max(picked, key=lambda r: float(r.get("distance_m") or 0), default=None)
+        climb = max(picked, key=lambda r: float(r.get("ascent") or 0), default=None)
+        fast = [r for r in picked
+                if float(r.get("distance_m") or 0) >= 3000
+                and float(r.get("pace_s_km") or 0) > 0]
+        quick = min(fast, key=lambda r: float(r.get("pace_s_km") or 0), default=None)
+    finally:
+        store.conn.close()
+
+    def _most(row, kind: str) -> dict | None:
+        if not row:
+            return None
+        if kind == "km":
+            return {"k": "最长一次", "v": f"{float(row.get('distance_m') or 0) / 1000:.1f}",
+                    "u": "km", "d": str(row.get("date") or "")[5:]}
+        if kind == "climb":
+            v = float(row.get("ascent") or 0)
+            if v <= 0:
+                return None
+            return {"k": "爬升最多", "v": f"{v:.0f}", "u": "m",
+                    "d": str(row.get("date") or "")[5:]}
+        pc = int(float(row.get("pace_s_km") or 0))
+        return {"k": "最快配速", "v": f"{pc // 60}'{pc % 60:02d}''", "u": "/km",
+                "d": str(row.get("date") or "")[5:]}
+
+    most = [x for x in (_most(longest, "km"), _most(climb, "climb"),
+                        _most(quick, "fast")) if x]
+
+    cur = _magg(picked)
+    pv = _magg(prev)
+    iso = start.isocalendar()
+    load = {}
+    try:
+        from . import metrics as M
+        res = M.derive(Store(DB), min(end, dt.date.today()).isoformat())
+        L = res.get("load") or {}
+        load = {"ctl": L.get("ctl"), "atl": L.get("atl"), "tsb": L.get("tsb"),
+                "acwr": L.get("acwr"), "acwr_state": L.get("acwr_state") or "",
+                "week_load": round(sum(float(r.get("load") or 0) for r in picked)),
+                "prev_load": round(sum(float(r.get("load") or 0) for r in prev))}
+    except Exception:                  # noqa: BLE001 - 负荷算不出来不影响整张图
+        load = {"week_load": round(sum(float(r.get("load") or 0) for r in picked))}
+
+    return {
+        "ok": True,
+        "week": f"{iso[0]}-W{iso[1]:02d}",
+        "year": str(iso[0]),
+        "label": f"第 {iso[1]} 周",
+        "span": f"{start.month:02d}/{start.day:02d} - {end.month:02d}/{end.day:02d}",
+        "start": start.isoformat(), "end": end.isoformat(),
+        "days_run": len({str(r.get("date") or "") for r in picked}),
+        "days_total": 7,
+        "pace_med": int(_median([float(r.get("pace_s_km") or 0) for r in picked])),
+        "hr": round(_median([float(r.get("avg_hr") or 0) for r in picked])) or None,
+        "prev": {"label": "上周", "km": pv["km"], "count": pv["count"]},
+        "most": most,
+        "daily": daily,
+        "days": days,
+        "focus": fcnt,
+        "focus_total": sum(fcnt.values()),
+        "others": [{"label": k, "n": v} for k, v in
+                   sorted(others.items(), key=lambda kv: -kv[1])][:3],
+        "all": all_tr,
+        "load": load,
+        # 补齐 7 天（没负荷的那天给 0）：周报的负荷柱要和周历一样是 7 列，
+        # 只画有数据的那几天，柱子会按 flex 摊宽，和上面对不齐。
+        "trends": trends,
+        "load_series": [
+            {"d": (start + dt.timedelta(days=i)).strftime("%m-%d"),
+             "v": round(load_by_day.get(
+                 (start + dt.timedelta(days=i)).strftime("%m-%d"), 0.0))}
+            for i in range(7)],
+        **cur,
+    }
+
+
+def week_html(day: str | None = None) -> dict:
+    """周报 HTML（1080x1350）。"""
+    from .weekly import H as WH
+    from .weekly import build_html as build_week
+
+    data = week_data(day)
+    if not data.get("ok"):
+        return data
+    from . import theme as _TH
+
+    html = build_week(data, theme=_TH.current())
+    out = OUT / f"weekly-{data['week']}.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(I18N.localize_html(html), encoding="utf-8")
+    return {"ok": True, "html": str(out), "week": data["week"],
+            "width": 1080, "height": WH, "render_scale": 2,
+            "km": data["km"], "count": data["count"],
+            **_spec(trim=False, height=WH, follow=True)}
+
+
+def grid_html(month: str | None = None) -> dict:
+    """朋友圈九宫格：3240×3240 的整页 HTML（9 张 1080×1080 拼成）。
+
+    边距为 0、每格正好 1080——网页端用 canvas 切九张，切出来不会带缝。
+    """
+    from .grid import W as GW
+    from .grid import build_html as build_grid
+
+    m = month or _shift_month(dt.date.today().strftime("%Y-%m"), -1)
+    try:
+        _top_up_details(m)
+    except Exception:               # noqa: BLE001 - 补拉失败不影响出图
+        pass
+    data = monthly_data(m)
+    if not data.get("ok"):
+        return data
+    html = build_grid(data)
+    out = OUT / f"grid-{data['month']}.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(I18N.localize_html(html), encoding="utf-8")
+    # 成品是正方形：spec() 的 export_width 固定 1080（给长图用），这里必须
+    # 覆盖成 3240，否则 fitToFrame 会把它压成 1080×3240 的窄条。
+    spec = export_spec("#0C1016", trim=False, height=GW)
+    spec["export_width"] = GW
+    return {"ok": True, "html": str(out), "month": data["month"],
+            "width": GW, "height": GW, "count": data["count"], "km": data["km"],
+            "cols": 3, "rows": 3, "cell": GW // 3, **spec}
 
 
 # ---------------------------------------------------------------- 历史补全
@@ -1911,6 +3653,10 @@ EARLIEST_AT_META = "earliest_activity_at"
 EARLIEST_TTL = 30 * 86400
 EARLIEST_PROBE_PAGES = 60                # 最多翻 60 页（3600 条活动）
 EMPTY_STREAK_META = "backfill_empty_streak"
+# 补到头之后记一笔：网页版后台靠它决定「不用再排了」，不必每轮都去算一遍
+BACKFILL_DONE_META = "backfill_done_at"
+# 一次性自愈标记：修「API 通道每段只补 10 天」那个 bug（见 _daily_big_gap）
+BACKFILL_HEAL_META = "backfill_healed_at"
 # 高驰自己一套游标：口径与佳明一样，但区间更短（90 天），因为它一次要拉的
 # 是「区间日汇总」，一年请求在手机上又慢又容易被限流。
 COROS_BACKFILL_META = "backfill_cursor_coros"
@@ -2038,6 +3784,35 @@ def _coros_session_ok() -> bool:
         return False
 
 
+def _garmin_renewable() -> bool:
+    """能不能**不碰密码**换一张新票。
+
+    靠的是 SSO 会话 Cookie（`CASTGC` / `GARMIN-SSO` / `session`）：带着它访问
+    一次 SSO 门户登录页，CAS 会自己 302 回来并下发新的 `JWT_WEB`（见
+    `auth.renew()`）。密码这条路已经没了——佳明登录页强制人机校验。
+
+    所以「有票」和「能续」是两件事：只导入了 `JWT_WEB`（比如从 F12 里只复制
+    了这一个值）时，票能用几小时，到期就只能重新登录。这里只读本地 Cookie
+    文件，不联网。
+
+    还要看**最近喂得动吗**：SSO 的 Cookie 可能还在文件里，服务端那边早作废了。
+    连续两次换不到票就说明人得登一次了 —— 继续说「稍后会自动重试」只会让
+    用户一直等，日志也一直报（2026-12-08 用户反馈）。
+    """
+    try:
+        auth = GarminCNAuth(HOME)
+        if not auth.has_sso_session():
+            return False
+        from .auth import ka_state
+
+        ka = ka_state(HOME)
+        if ka and ka.get("ok") is False and int(ka.get("fails") or 0) >= 2:
+            return False
+        return True
+    except Exception:      # noqa: BLE001 - 读不到就当不能续，界面会说清
+        return False
+
+
 def _garmin_session_ok() -> bool:
     """佳明会话是否还在。只看本地 cookie，不联网。"""
     try:
@@ -2061,6 +3836,12 @@ def data_source() -> dict:
     """
     garmin = _garmin_session_ok()
     coros = _coros_session_ok()
+    try:
+        from . import hwhealth as HH
+
+        huawei_health = bool(HH.status(HOME).get("logged_in"))
+    except Exception:      # noqa: BLE001 - 新模块坏了不该让整页打不开
+        huawei_health = False
     mcp = False
     if coros:
         try:
@@ -2068,9 +3849,52 @@ def data_source() -> dict:
         except Exception:
             mcp = False
     return {"ok": True, "garmin": garmin, "coros": coros,
+            # 华为官方 Health Kit：只同步锻炼记录，不含日常体征
+            "huawei_health": huawei_health,
             # 导入高驰训练走官方 MCP；账号登录了但没授权，仍要引导去授权
             "coros_import": mcp,
-            "any": garmin or coros}
+            "any": garmin or coros or huawei_health}
+
+
+def _daily_big_gap(store, start: str, end: str, min_gap: int = 15) -> str:
+    """[start, end] 里最长的一段「一天记录都没有」的区间；够长就返回它的起点。
+
+    为什么要它：2026-11-27 发现补历史有个 bug——配了 API key 的账号，一段
+    60 天只补最后 10 天（`incremental` 没透传到 API 通道，被
+    `INCREMENTAL_DAYS` 截断），而游标照样往前跳 60 天，中间 50 天永久丢失；
+    更麻烦的是 `backfill_done_at` 也写了，之后再也不补。用户看到的就是
+    「历史数据还没拉完」，任务日志却写着「已到最早记录」。
+
+    bug 修好之后，这类库需要**再走一遍**。判据只读本地：`daily` 里有一段
+    连续 ≥15 天没有记录，就当作「补漏」而不是「那天没戴表」。
+    """
+    try:
+        rows = store.conn.execute(
+            "SELECT date FROM daily WHERE date BETWEEN ? AND ? ORDER BY date",
+            (start, end)).fetchall()
+    except Exception:      # noqa: BLE001 - 读不了就当没有洞
+        return ""
+    have = {str(r["date"])[:10] for r in rows}
+    try:
+        d = dt.date.fromisoformat(str(start)[:10])
+        stop = dt.date.fromisoformat(str(end)[:10])
+    except ValueError:
+        return ""
+    run = best_run = 0
+    cur = best = ""
+    while d <= stop:
+        key = d.isoformat()
+        if key in have:
+            run = 0
+            cur = ""
+        else:
+            if run == 0:
+                cur = key
+            run += 1
+            if run > best_run:
+                best_run, best = run, cur
+        d += dt.timedelta(days=1)
+    return best if best_run >= min_gap else ""
 
 
 def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
@@ -2096,6 +3920,19 @@ def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
             streak = int(store.get_meta(EMPTY_STREAK_META) or 0)
         except (TypeError, ValueError):
             streak = 0
+        # ---- 一次性自愈：修「每段只补 10 天」留下的空洞 ------------------
+        # 只在「已标记补完 + 没自愈过 + 确实有大段空洞」时重走一遍；自愈标记
+        # 落盘，所以「那天真没戴表」的库不会被反复重跑。
+        if (store.get_meta(BACKFILL_DONE_META)
+                and not store.get_meta(BACKFILL_HEAL_META) and earliest):
+            if _daily_big_gap(store, str(earliest), today.isoformat()):
+                store.set_meta(BACKFILL_META, today.isoformat())
+                store.set_meta(BACKFILL_DONE_META, "")
+                store.set_meta(EMPTY_STREAK_META, "0")
+                store.set_meta(BACKFILL_HEAL_META,
+                               dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+                raw = today.isoformat()
+                streak = 0
     finally:
         store.conn.close()
     try:
@@ -2169,8 +4006,16 @@ def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
                 reason = "empty_segments"
         store.set_meta(EMPTY_STREAK_META, str(streak))
         store.set_meta(BACKFILL_META, nxt.isoformat())
+        if done:
+            # 记一笔「已经补到头」。网页版后台只读这个标记，不重复排任务。
+            store.set_meta(BACKFILL_DONE_META,
+                           dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     finally:
         store.conn.close()
+
+    # 补到头了，如果活动表还明显短于日汇总，补一次明细（每次升级只做一次）
+    if done:
+        _maybe_repair_activities()
 
     return {"ok": True, "done": done, "ran": True,
             "start": start.isoformat(), "end": end.isoformat(),
@@ -2178,6 +4023,118 @@ def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
             "activities": out.get("activities", 0),
             "cursor": nxt.isoformat(), "floor": floor.isoformat(),
             "earliest": earliest or "", "reason": reason}
+
+
+#: 活动明细补全的一次性标记。日汇总补齐了、活动表却只到近几个月时用一次。
+ACTS_REPAIR_META = "activities_repaired_at"
+
+
+def activities_gap() -> dict:
+    """日汇总 vs 活动明细的覆盖差。只读库，不联网。
+
+    「拉了三年数据」说的是日汇总（步数/睡眠/静息心率），而历史页列的是
+    **活动明细**。这两张表各有各的补全路径：日汇总按天拉，活动靠翻列表。
+    2026-11-27 那次「一段只补 10 天」的事故里，日汇总被自愈补回来了，
+    活动明细没有——于是网页版写着 974 天数据、历史页只有 8 个月活动。
+    """
+    out = {"ok": True, "daily_first": "", "act_first": "", "act_total": 0,
+           "daily_days": 0, "missing_days": 0}
+    try:
+        store = Store(DB)
+        try:
+            r = store.conn.execute(
+                "SELECT MIN(date) a, COUNT(*) n FROM daily").fetchone()
+            out["daily_first"] = str(r["a"] or "")
+            out["daily_days"] = int(r["n"] or 0)
+            r = store.conn.execute(
+                "SELECT MIN(date) a, COUNT(*) n FROM activities").fetchone()
+            out["act_first"] = str(r["a"] or "")
+            out["act_total"] = int(r["n"] or 0)
+        finally:
+            store.conn.close()
+        if out["daily_first"] and out["act_first"]:
+            try:
+                d1 = dt.date.fromisoformat(out["daily_first"])
+                d2 = dt.date.fromisoformat(out["act_first"])
+                out["missing_days"] = max(0, (d2 - d1).days)
+            except ValueError:
+                pass
+    except Exception as e:      # noqa: BLE001 - 读不到就什么都不做
+        out = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    return out
+
+
+def repair_activities(max_pages: int = 24, stamp: bool = True) -> dict:
+    """把活动列表一路翻到最早那条，补进库里缺的。
+
+    为什么需要它：`SyncService.sync_activities` 是**每轮同步顺手翻几页**，
+    它只负责「最近的别漏」，不管「历史上缺的」。补历史那套游标只盯日汇总，
+    活动表短了没人发现。这里给一次性的补齐：翻到空页或到上限，
+    逐条 upsert（`ON CONFLICT` 幂等，重复跑不会翻倍）。
+
+    只在有会话时跑；没会话回 `ran=False`，让上层别把它当失败。
+    """
+    if not _garmin_session_ok():
+        return {"ok": True, "ran": False, "reason": "no_garmin", "saved": 0}
+    from .sync import SyncService
+
+    store = Store(DB)
+    try:
+        svc = SyncService(_client(), store)
+        n = svc.sync_activities(limit=60, max_pages=max(1, min(60, int(max_pages))),
+                                oldest=None)
+        out = {"ok": True, "ran": True, "saved": int(n or 0),
+               "earliest": svc.earliest_activity or "",
+               "exhausted": bool(svc.activities_exhausted),
+               "errors": svc.errors[:3]}
+        if stamp:
+            store.set_meta(ACTS_REPAIR_META,
+                           dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        return out
+    except Exception as e:      # noqa: BLE001 - 补明细失败不能拖垮补历史
+        return {"ok": False, "ran": True, "saved": 0,
+                "error": f"{type(e).__name__}: {e}"}
+    finally:
+        try:
+            store.conn.close()
+        except Exception:
+            pass
+
+
+def _maybe_repair_activities() -> None:
+    """补到头之后，若活动表明显短于日汇总，补一次明细（每次升级只做一次）。
+
+    判据用「活动表起点比日汇总起点晚 90 天以上」：正常补全的库两张表基本同一天
+    起步；只有出过「只补 10 天」那种事故才会差出几个月。
+    """
+    try:
+        store = Store(DB)
+        try:
+            if store.get_meta(ACTS_REPAIR_META):
+                return
+        finally:
+            store.conn.close()
+        gap = activities_gap()
+        if not gap.get("ok") or gap["missing_days"] < 90:
+            return
+        r = repair_activities()
+        from . import diag as _dg
+
+        if not r.get("ok"):
+            _dg.log_exc("appapi.repair_activities", RuntimeError(str(r.get("error"))))
+    except Exception as e:      # noqa: BLE001 - 自愈失败不影响任何正常流程
+        from . import diag as _dg
+
+        _dg.log_exc("appapi.repair_activities", e)
+
+
+def backfill_step(span_days: int = 60) -> dict:
+    """由近到远补**一段**历史。网页版后台调这个，App 直接调 `_backfill_garmin`。
+
+    窗口比 App 小（App 180 天）：服务器上一个任务限 300 秒，还可能有别的用户
+    排队；60 天约 120 次请求，跑得稳，也比一次拉半年更早看见新数据。
+    """
+    return _backfill_garmin(span_days=max(14, min(180, int(span_days or 60))))
 
 
 def _fresh_at(store, key: str, ttl: int = EARLIEST_TTL) -> bool:
@@ -2413,12 +4370,15 @@ def _plan_local(today: str, days: set[str], note: str = "") -> dict:
 
 
 def plan(refresh: bool = False, date: str | None = None,
-         source: str = "auto") -> dict:
+         source: str = "auto", fetch_missing: bool = True) -> dict:
     """训练安排（佳明日历优先，Garmin Coach 兜底）。
 
     默认读同步时落下的 `data/plan.json`——零请求，断网也能看。
     `refresh=True` 才联网拉一次，失败不影响已有快照。
     `source`：auto / calendar / coach，见 `plan.fetch()`。
+    `fetch_missing=False`：快照不存在时**不联网**，直接走本地课表。首屏的
+    `/api/v1/today` 必须用这个——没同步过的人一开 App 就等佳明日历，
+    网络稍差就是十几秒的白屏。
     此读取入口只处理佳明快照与本地兜底；高驰导入在 coros_workout_*。
     """
     from .plan import annotate, fetch, load
@@ -2427,12 +4387,16 @@ def plan(refresh: bool = False, date: str | None = None,
     path = HOME / "data" / "plan.json"
     days = _activity_days(today)
     data = None if refresh else load(path)
+    if not data and not fetch_missing:
+        return _plan_local(today, days, note="课表还没同步")
     if not data:
         try:
             client = _client()
         except AuthError as e:
-            # 没登录不是错误，是「换个数据源」：本地兜底比空白页有用
-            return _plan_local(today, days, note=f"佳明未登录：{e}")
+            # 没登录不是错误，是「换个数据源」：本地兜底比空白页有用。
+            # 但话要说准：`_client()` 在没有 Cookie 时已经试过续签，走到这里
+            # 说明 SSO 会话也没了——只有人登一次能恢复，别写「稍后自动重试」。
+            return _plan_local(today, days, note=_login_hint(e))
         except Exception as e:
             return _plan_local(today, days,
                                note=f"佳明连接失败：{type(e).__name__}")
@@ -2440,7 +4404,23 @@ def plan(refresh: bool = False, date: str | None = None,
             data = fetch(client, today, out_path=path, source=source,
                          activity_days=days)
         except SessionExpired:
-            return _plan_local(today, days, note="佳明会话过期，已改用本地课表")
+            # 票死了但 SSO 会话多半还在：先免密码续一次再重拉。
+            # 少了这一步，用户点了「刷新计划」看到的是「会话过期」→ 再去点
+            # 登录（点击登录做的就是续签）→ 立刻又能用，等于让他替程序点一次。
+            retry = _renew_client()
+            if retry is not None:
+                try:
+                    data = fetch(retry, today, out_path=path, source=source,
+                                 activity_days=days)
+                except Exception as e:  # noqa: BLE001 - 续完还失败就走本地
+                    data = None
+                    note = f"佳明读取失败：{type(e).__name__}"
+                else:
+                    note = ""
+            else:
+                note = _login_hint()
+            if not data:
+                return _plan_local(today, days, note=note or "佳明会话过期，已改用本地课表")
         except Exception as e:
             data = {"available": False, "reason": f"{type(e).__name__}: {e}"}
     if not data or not data.get("available"):
@@ -2633,9 +4613,17 @@ def plan_push(dry: bool = False, phase: str = "BASE") -> dict:
         km = week_target(data).get("km") or 0
         if dry:
             return PP.push(None, week, km, phase, dry=True)
-        return PP.push(_client(), week, km, phase)
+        # **必须 revalidate=True**：推课表是「此刻就要一张能写的手」，票过期
+        # 是最常见的情况（JWT 只有几小时）。以前这里用裸 `_client()`，票一死
+        # 就 401 → 直接弹「需要登录」——而其实 SSO 会话还在，能静默换一张。
+        # 用户报的「手机上老让我重新登录、电脑上却好好的」就是它：电脑那边
+        # 随便渲染一个页面都会走 revalidate，把票顺手刷新了。
+        return PP.push(_client(revalidate=True), week, km, phase)
     except AuthError as e:
-        return {"ok": False, "need_login": True, "error": f"佳明未登录：{e}"}
+        # 写操作（推课表到手表）**只能**走浏览器会话：个人 API 是只读的。
+        # 所以这里的提示要说得更准确——不是「佳明坏了」，而是「这一步需要登录」。
+        return {"ok": False, "need_login": True,
+                "error": f"推送到手表需要佳明登录（只读 API 做不到）：{e}"}
     except SessionExpired:
         return {"ok": False, "need_login": True, "error": "佳明会话已过期，请重新登录"}
     except Exception as e:  # noqa: BLE001
@@ -2647,7 +4635,7 @@ def plan_push_clear() -> dict:
     from . import planpush as PP
 
     try:
-        return PP.clear(_client())
+        return PP.clear(_client(revalidate=True))
     except AuthError as e:
         return {"ok": False, "need_login": True, "error": f"佳明未登录：{e}"}
     except Exception as e:  # noqa: BLE001
@@ -2948,6 +4936,81 @@ def days_index(limit: int = 400) -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
+def _looks_interval(row: dict) -> bool:
+    """这节像不像「按组切」的课：名字带层/组/间歇，或 raw 里有间歇标记。"""
+    raw = row.get("raw")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:      # noqa: BLE001
+            raw = {}
+    if isinstance(raw, dict) and raw.get("hasIntensityIntervals"):
+        return True
+    name = str(row.get("name") or "")
+    return bool(re.search(r"间歇|组|层[x×*]|楼梯|爬楼|\d+\s*[x×]\s*\d+", name))
+
+
+# 分圈补抓的节奏
+# --------------
+# 佳明对「按组切」的课是**事后**补分圈的：刚跑完那会儿只给 1 km 自动圈
+# （12-03 20:15 跑完、20:16 打开就是这种），过一阵才换成上/下楼短圈。
+# 所以「抓过一次」不等于「抓到了」：只要拿回来的还是整公里自动圈，就隔
+# 10 分钟再抓，最多 12 次（约 2 小时）。抓到真分圈就停；试满次数也不再
+# 上网，免得每次点开都拉一遍明细。
+#
+# meta 值：`done` = 已拿到真分圈；`<时间戳>:<次数>` = 上几次都还是自动圈。
+_SPL_RETRY_S = 600.0
+_SPL_MAX_TRIES = 12
+
+
+def _spl_state(store, aid: str) -> tuple[float, int, bool]:
+    """(上次尝试时间, 已尝试次数, 是否已完成)。"""
+    raw = (store.get_meta(f"spl:{aid}") or "").strip()
+    if raw == "done":
+        return 0.0, _SPL_MAX_TRIES, True
+    if ":" in raw:
+        ts, _, n = raw.partition(":")
+        try:
+            return float(ts), int(n), False
+        except ValueError:
+            return 0.0, 0, False
+    # 旧版本只写过一个 "1"：分不清它代表「真分圈」还是「自动圈也认了」。
+    # 当作没抓过处理，由 `_need_split` 再看一遍圈本身——已经分好的课不会
+    # 被无谓重抓（它压根不是自动圈）。
+    return 0.0, 0, False
+
+
+def _spl_need(store, aid: str, detail: dict, row: dict) -> bool:
+    """这份明细的分圈要不要再抓一次。"""
+    from kernel import interval as IV
+
+    laps = (detail or {}).get("laps") or []
+    # 只有「像按组切却没切出来」的课才补抓：普通跑步的 1 km 自动圈就是
+    # 它本来的样子，没有「补」这回事。
+    if not laps or not IV.auto_laps(laps, detail.get("lap_distance_m")):
+        return False
+    if not _looks_interval(row):
+        return False
+    ts, n, done = _spl_state(store, aid)
+    if done or n >= _SPL_MAX_TRIES:
+        return False
+    return (time.time() - ts) >= _SPL_RETRY_S
+
+
+def _spl_note(store, aid: str, detail: dict) -> None:
+    """抓完记一笔：真分圈就 `done`，还是自动圈就记时间与次数。"""
+    from kernel import interval as IV
+
+    laps = (detail or {}).get("laps") or []
+    still_auto = (not laps) or IV.auto_laps(laps, detail.get("lap_distance_m"))
+    _, n, _ = _spl_state(store, aid)
+    try:
+        store.set_meta(f"spl:{aid}",
+                       f"{time.time():.0f}:{n + 1}" if still_auto else "done")
+    except Exception:          # noqa: BLE001
+        pass
+
+
 def act_card_html(activity_id: str, title: str | None = None,
                   email: str | None = None, password: str | None = None,
                   privacy: str = "none",
@@ -2967,8 +5030,10 @@ def act_card_html(activity_id: str, title: str | None = None,
     `export_*` 把内容等比收进 9:16，避免分享面板对超长图二次裁切。
 
     与 `cli.py act --card` 的区别：直接调 `actcard.build_html`，不碰 `shoot()`
-    （那要无头 Chrome），也不取高德底图（`file://` 图片在 http 页面里加载不了，
-    而且离线优先）。轨迹回落到纯 SVG 矢量，断网也能出图。
+    （那要无头 Chrome）。底图会取，但给的是**同源 URL** `/basemap/<png>`：
+    `file://` 图片在 http 页面里加载不了，而相对根路径在 App 与网页版都成立
+    （网页版由 `webapp._asset_urls` 再改写成 `/app/basemap/`）。取不到底图时
+    轨迹回落到纯 SVG 矢量，断网也能出图。
 
     明细优先读库里的缓存；没有才联网抓一次并落库，之后就一直离线可用。
     高驰按原始活动记录识别，凭据由末尾两个独立参数传入；旧五参数调用保持兼容。
@@ -2985,6 +5050,12 @@ def act_card_html(activity_id: str, title: str | None = None,
         provider = CA.source(row)
 
         detail = store.get_detail(aid)
+        # 分圈还没长出来（佳明事后补）：这一轮要不要再抓一次。放在分支外，
+        # 抓完用它决定记「done」还是「还是自动圈，过会儿再来」。
+        spl_retry = bool(detail) and _spl_need(store, aid, detail, row)
+        before_detail = detail
+        did_fetch = False
+        spl_login = False
         if provider == "coros":
             # 高驰明细走同一条链路：缓存版本不对（旧口径把 lap 距离当成米，
             # 1 km 圈会显示成 100.00 km）就重抓一次，别让错数据一直留在库里。
@@ -2997,22 +5068,66 @@ def act_card_html(activity_id: str, title: str | None = None,
             except Exception as e:
                 return {"ok": False, "source": "coros",
                         "error": f"抓高驰明细失败（需要联网）：{type(e).__name__}: {e}"}
-        elif not detail or (sport_family(row.get("type")) == "bike" and detail.get("adapter_version", 0) < 2):
-            try:
-                from . import activity as act
+        elif (not detail
+              or (sport_family(row.get("type")) == "bike"
+                  and detail.get("adapter_version", 0) < 3)
+              # 老缓存里没有 `intensity` 标记（那是 2.1.49 才开始存的）。
+              # 分圈是佳明**事后补全**的：刚跑完只给 1 km 自动圈，过一阵才
+              # 换成按组的短圈。只要还是自动圈就隔 10 分钟再抓（`_spl_need`），
+              # 抓满 12 次或拿到真分圈才停。
+              or spl_retry
+              # v3 起 lap 用时改用 movingDuration（佳明口径）：有分圈的老明细
+              # 重抓一次，否则「分圈配速和佳明不一样」修了也看不到效果。
+              or (detail.get("laps") and detail.get("adapter_version", 0) < 3)):
+            did_fetch = True
+            from . import activity as act
+            from . import garmin_api as GA
 
-                detail = act.ensure(store, _client(email, password), aid)
-            except (AuthError, SessionExpired):
-                if not detail:
-                    return {"ok": False, "need_login": True, "source": "garmin",
-                            "error": "这条活动的明细还没缓存，需要联网登录后抓一次"}
-            except Exception as e:
-                if not detail:
-                    return {"ok": False,
-                            "source": provider,
-                            "error": f"获取佳明活动明细失败：{e}"}
+            # 先走官方 API key：它是「iPhone 上唯一的接入口」，而活动明细以前
+            # 只认登录态，于是配了 key 的人点开活动图还是被弹「登录佳明」。
+            # API 拿不到（没 key / 没额度 / 接口变了）再退回登录态通道。
+            if GA.usable():
+                detail = act.ensure_api(store, aid, sport=str(row.get("type") or ""),
+                                       force=spl_retry) or detail
+            if not detail or spl_retry:
+                try:
+                    detail = act.ensure(store, _client(email, password), aid,
+                                        force=spl_retry)
+                except (AuthError, SessionExpired):
+                    # 点开活动图才走到这里：票死了但 SSO 会话多半还在，
+                    # 续一次再抓，别一上来就弹「需要登录」。续不上才提示。
+                    retry = _renew_client()
+                    if retry is not None:
+                        try:
+                            detail = act.ensure(store, retry, aid)
+                        except Exception:      # noqa: BLE001
+                            detail = None
+                    if not detail:
+                        return {"ok": False, "need_login": True, "source": "garmin",
+                                "error": "这条活动的明细还没缓存，" + _login_hint()}
+                    # 票死了、续不上：分圈补不全，卡片上要说清是登录的事，
+                    # 别让用户以为是分组丢了（2026-12-03 现场就是 401）。
+                    spl_login = True
+                except Exception as e:
+                    if not detail:
+                        return {"ok": False,
+                                "source": provider,
+                                "error": f"获取佳明活动明细失败：{e}"}
         if not detail:
             return {"ok": False, "error": "没拿到活动明细"}
+        # 只有真抓回来一份新的才记账：登录失败/断网时 detail 还是原对象，
+        # 记次数会把 12 次配额白白用光——用户重登之后再也不会补抓。
+        if did_fetch and detail is not before_detail and _looks_interval(row):
+            _spl_note(store, aid, detail)
+
+        # 天气不在明细里（另一个端点，而且只有登录态通道有；官方 API key 档位
+        # 是 404）。所以「用 key 抓的明细」天生没有天气 —— 用户看到的就是
+        # 「这张活动图以前有天气，现在没了」。渲染前补一次，补到就落库。
+        try:
+            from . import weather as WX
+            WX.ensure(aid, detail, save=lambda: store.save_detail(aid, dict(detail)))
+        except Exception:      # noqa: BLE001 - 补不到就少一行环境信息
+            pass
 
         from . import privacy as PV
         from .actcard import H, TRK_CH, TRK_CW, W, build_html
@@ -3031,17 +5146,41 @@ def act_card_html(activity_id: str, title: str | None = None,
             got = BM.ensure(m_track, TRK_CW, TRK_CH, ident)
             if got:
                 name = Path(got["png"]).name
-                bm = {"png": f"/basemap/{name}", "meta": got["meta"]}
-        html = build_html(row, detail, None, bm, title, privacy=mode)
+                # `ver` 给下游缀在 URL 上：底图文件名只含「活动 + bounds」的
+                # hash，图重生成后名字不变，浏览器就会一直用缓存里那份（可能
+                # 是坏的）。mtime 一变 URL 就变，强制回源（2026-11-28）。
+                try:
+                    _ver = int(Path(got["png"]).stat().st_mtime)
+                except OSError:
+                    _ver = 0
+                bm = {"png": f"/basemap/{name}", "meta": got["meta"], "ver": _ver}
+        # 佳明还没补全这节课的分圈（拿到的全是整公里自动圈）时，标题要说明，
+        # 不能让用户以为我们把他的分组弄丢了。
+        from kernel import interval as _IV
+        laps_pending = bool(_looks_interval(row)
+                            and _IV.auto_laps((detail.get("laps") or []),
+                                              detail.get("lap_distance_m")))
+        html = build_html(row, detail, None, bm, title, privacy=mode,
+                          laps_pending=laps_pending, laps_login=spl_login)
+        from . import exporttheme as _ET
+        from . import theme as _TH
+
+        _th = _TH.current()
+        html = _ET.recolor_export(html, _th)
         # 档位不同就换文件名：别让脱敏版和原图互相覆盖，也便于事后自证
         suffix = "" if mode == PV.MODE_NONE else f"-{mode}"
         out = OUT / f"act-{row.get('date') or 'unknown'}-{aid}{suffix}.html"
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(html, encoding="utf-8")
+        out.write_text(I18N.localize_html(html), encoding="utf-8")
+        # 分圈超过 10 张就出长图：宽度铺满 1080、高度随内容延展。
+        # 分圈不再合并之后，十几圈收进 9:16 要缩到 60%，字全糊（用户报过）。
+        n_laps = len([l for l in (detail or {}).get("laps") or []
+                      if (l.get("pace_s") or 0) > 0])
         return {"ok": True, "html": str(out), "name": row.get("name") or "活动",
                 "date": row.get("date"), "width": W, "height": H,
                 "privacy": mode, "privacy_note": PV.note(mode, mask_info),
-                **export_spec(BG_ACT)}
+                "laps": n_laps,
+                **_spec(tall=n_laps > TALL_MIN_LAPS, act=True)}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
@@ -3076,7 +5215,7 @@ def expedition_card_html(gid: int = 0) -> dict:
         html = RC.build_html(d)
         out = OUT / f"run-share-{gid}.html"
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(html, encoding="utf-8")
+        out.write_text(I18N.localize_html(html), encoding="utf-8")
         return {"ok": True, "html": str(out), "ending": d.get("ending"),
                 "title": (d.get("ending_detail") or {}).get("title") or "",
                 "width": RC.W, "height": RC.H,
@@ -3148,9 +5287,17 @@ def _clips_read() -> list[dict]:
 
 
 def _clips_write(items: list[dict]) -> None:
+    """原子写：先写临时文件再 rename。
+
+    这份文件现在有**两个进程**会写（页面渲染/上传请求，和一个脱离会话的
+    转码进程），直接 `write_text` 会让读到的人碰上「写了一半的 JSON」——
+    解析失败就是「素材全没了」，比丢一次转码状态严重得多。
+    """
     CLIPS.parent.mkdir(parents=True, exist_ok=True)
-    CLIPS.write_text(json.dumps({"items": items}, ensure_ascii=False, indent=1) + "\n",
-                     encoding="utf-8")
+    body = json.dumps({"items": items}, ensure_ascii=False, indent=1) + "\n"
+    tmp = CLIPS.with_name(CLIPS.name + ".tmp")
+    tmp.write_text(body, encoding="utf-8")
+    os.replace(tmp, CLIPS)
 
 
 def _synth_route(detail: dict) -> dict:
@@ -3208,6 +5355,312 @@ def _synth_route(detail: dict) -> dict:
             # 里程也用缩放后的值：卡片上显示的公里数要跟 Garmin 一致
             "d": [round(x * scale, 1) for x in dist],
             "hr": hrs, "v": vs, "seg": [0] * len(track), "drift": 0.0}
+
+
+def _activity_for_clip(store, clip_item: dict) -> str:
+    """按素材的拍摄时间找活动：落在谁的时间窗里就是谁。
+
+    素材是从相册导的，用户不会（也不该）记得它属于哪次跑步。这里用
+    `t_utc`（毫秒）去比对活动的 `start_ts + duration_s`，前后各留 5 分钟
+    容差（手机与手表时钟常有几十秒差）。找不到完全包含的就取**最近的**
+    那条——差的距离由页面上的「不在本次活动时段内」提示说明。
+    """
+    try:
+        t = float(clip_item.get("t_utc") or 0) / 1000.0
+    except (TypeError, ValueError):
+        t = 0.0
+    if t <= 0:
+        return ""
+    import datetime as _dt
+
+    try:
+        d0 = _dt.date.fromtimestamp(t - 86400).isoformat()
+        d1 = _dt.date.fromtimestamp(t + 86400).isoformat()
+        rows = store.activities(d0, d1)
+    except Exception:      # noqa: BLE001 - 匹配不上就回空，让调用方报错
+        return ""
+    best, best_gap = "", 1e18
+    for a in rows:
+        try:
+            sec = _dt.datetime.strptime(
+                str(a.get("start_ts") or ""), "%Y-%m-%d %H:%M:%S").timestamp()
+        except (TypeError, ValueError):
+            continue
+        dur = float(a.get("duration_s") or 0)
+        if sec - 300 <= t <= sec + dur + 300:
+            return str(a.get("activity_id") or "")
+        gap = min(abs(t - sec), abs(t - (sec + dur)))
+        if gap < best_gap:
+            best, best_gap = str(a.get("activity_id") or ""), gap
+    return best
+
+
+def _epoch_of(raw) -> int:
+    """出发时刻 → epoch 秒。支持 "YYYY-mm-dd HH:MM:SS" 字符串和数字两种形态。"""
+    import datetime as _dt
+    import time as _t
+    if isinstance(raw, (int, float)) and raw > 0:
+        return int(raw)
+    s = str(raw or "").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return int(_t.mktime(_dt.datetime.strptime(s, fmt).timetuple()))
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
+def clips_restore(clip_id: str = "") -> dict:
+    """把「已被面板版顶替」的原片恢复回回放（清掉 `replaced_by`）。
+
+    用户选了面板版进回放，但可能后来想换回原片，或者想两段都不要面板效果。
+    面板版本身不删 —— 它还在素材列表里，可以单独删。
+    """
+    cid = str(clip_id or "").strip()
+    if not cid:
+        return {"ok": False, "error": "缺少素材 id"}
+    items = _clips_read()
+    hit = None
+    for it in items:
+        if str(it.get("id") or "") == cid:
+            it.pop("replaced_by", None)
+            hit = it
+            break
+    if hit is None:
+        return {"ok": False, "error": "没有这段素材"}
+    _clips_write(items)
+    return {"ok": True, "items": items}
+
+
+def panel_commit(path: str, clip_id: str = "") -> dict:
+    """面板出片完成：把成片登记成**素材**，让它能进轨迹回放。
+
+    用户的原话是「让素材叠加完 hud 后拍摄时间不变，我希望能插入之前的轨迹
+    回放中」。叠加 HUD 没有改动画面时间轴，所以成片仍然是那一刻拍的 —— 这里
+    把原素材的 `t_utc` 继承过来（同时写回 mp4 的 mvhd，见 `clip.stamp_creation`），
+    回放按拍摄时间对齐就能把它放回原位。
+
+    原片会被标成 `replaced_by`：回放和默认选中都跳过它，否则同一时刻会并排
+    播两遍（原片 + 面板版）。原片**不删**，列表里还能看到、点「恢复」还能用。
+    """
+    p = Path(str(path or ""))
+    if not p.is_file():
+        return {"ok": False, "error": "成片文件不在（可能被清理了）"}
+    items = _clips_read()
+    src = None
+    for it in items:
+        if str(it.get("id") or "") == str(clip_id):
+            src = it
+            break
+    t = 0
+    if src is not None:
+        try:
+            t = int(float(src.get("t_utc") or 0))
+        except (TypeError, ValueError):
+            t = 0
+    base = str((src or {}).get("name") or p.stem)
+    name = (base + " · 面板版") if src is not None else "面板版"
+    r = clips_add(str(p), name=name, kind="video", t_utc_ms=t,
+                  derived=str(clip_id or ""), hud=True)
+    if not r.get("ok"):
+        return r
+    if src is not None:
+        its = r.get("items") or []
+        for it in its:
+            if str(it.get("id") or "") == str(clip_id):
+                it["replaced_by"] = r.get("id")
+        _clips_write(its)
+    return {"ok": True, "id": r.get("id"), "t_utc": r.get("t_utc"),
+            "t_source": r.get("t_source"), "replaced": str(clip_id or "")}
+
+
+def panel_plan(clip_id: str = "") -> dict:
+    """出片前的对齐信息：这段素材落在**哪次活动**、从第几秒开始。
+
+    App 点「生成面板视频」先弹一个校准框，显示：
+    「视频拍摄 21:14:09 · 轨迹 21:14:06 出发，从第 3 秒开始」
+
+    之所以要让人看一眼：素材的 `t_utc` 来自相册/文件系统，手机和手表的钟
+    常差几十秒，差一点整条 HUD（心率、配速、里程）就一起错位。给一个
+    ±120 秒的滑块比让人重拍一段现实得多。
+    """
+    from . import overlay as OV
+
+    try:
+        store = Store(DB)
+        items = (clips_list() or {}).get("items") or []
+        clip_item = None
+        for it in items:
+            if str(it.get("id") or "") == str(clip_id):
+                clip_item = it
+                break
+        if clip_item is None:
+            return {"ok": False, "error": "找不到这段素材（可能已被删除）"}
+        aid = _activity_for_clip(store, clip_item) or ""
+        row = store.get_activity(activity_id=aid)
+        if not row:
+            return {"ok": False,
+                    "error": "这段素材对不上任何活动（拍摄时间不在活动时段内）"}
+        data = OV.build(str(row["activity_id"]), str(clip_id), web=False)
+        if data is None:
+            return {"ok": False,
+                    "error": "这次活动没有轨迹数据（室内跑 / 未抓明细 / 无 GPS）"}
+        clip = data.get("clip") or {}
+        dur = float(clip.get("dur") or clip_item.get("dur") or 0)
+        t_utc = float(clip_item.get("t_utc") or 0) / 1000.0
+        shot = ""
+        if t_utc > 0:
+            import time as _t
+            shot = _t.strftime("%m-%d %H:%M:%S", _t.localtime(t_utc))
+        # 校准要能「看画面 + 看数字」：把 1Hz 的轨迹序列一起发过去，原生拖动
+        # 滑块时自己插值（不要再一问一答，拖动会卡）。t 秒 / d 米 / hr bpm。
+        series = {
+            "t": [round(float(x), 1) for x in (data.get("t") or [])],
+            "d": [round(float(x), 1) for x in (data.get("d") or [])],
+            "hr": [int(x or 0) for x in (data.get("hr") or [])],
+            # 步频：校准框里也要能看到（用户报「校准数据里没有步频」）
+            "cad": [int(x or 0) for x in (data.get("cad") or [])],
+        }
+        return {
+            "ok": True,
+            "aid": str(data.get("aid") or ""),
+            "title": str(row.get("name") or "跑步"),
+            "dateLabel": str(data.get("dateLabel") or ""),
+            "totalDur": float(data.get("dur") or 0),
+            "clipDur": round(dur, 1),
+            "shotLabel": shot,
+            "segA": float(data.get("segA") or 0),
+            "approx": bool(data.get("approx")),
+            "segWhy": str(data.get("segWhy") or ""),
+            "segGap": float(data.get("segGap") or 0),
+            "series": series,
+            # 下面这些是**原生 HUD 渲染**要用的：面板出片不再让浏览器画 HUD
+            # （1080p 带 alpha 的 PNG 在手机上编码要几百毫秒，一帧一次没法用）。
+            "w": int(data.get("w") or 1080),
+            "h": int(data.get("h") or 1920),
+            # `data["start"]` 是 "2026-11-29 20:54:51" 这种**字符串**（数据库里的
+            # 出发时刻），不是时间戳。HUD 要 epoch 秒来算墙上时间，这里转换一次；
+            # 转不动就给 0，PanelHud 会显示 "--:--:--" 而不是整段出不了片。
+            "start": _epoch_of(data.get("start")),
+            "dist": float(data.get("dist") or 0),
+            "dur": float(data.get("dur") or 0),
+            # 心率区间（Z1–Z5）判定用；0 表示没配最大心率，HUD 不上区间色
+            "hrMax": int(data.get("hrmax") or 0),
+            "segDur": float(data.get("segDur") or 0),
+            "track": data.get("track") or [],
+            "weather": data.get("weather"),
+            "path": str(clip_item.get("path") or ""),
+            "clip": {
+                "id": str(clip_item.get("id") or ""),
+                "w": int(clip.get("w") or clip_item.get("w") or 0),
+                "h": int(clip.get("h") or clip_item.get("h") or 0),
+                "rotate": int(clip.get("rotate") or clip_item.get("rotate") or 0) % 360,
+            },
+        }
+    except Exception as e:      # noqa: BLE001 - 原生侧只认 ok/error
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def panel_html(activity_id: str, clip_id: str = "", fps: int = 30,
+               offset: float = 0.0) -> dict:
+    """App 端出片：把「视频面板」这一页准备成离屏 WebView 能跑的形态。
+
+    和回放出片是同一套管线（原生抽帧 → 离屏 WebView 逐帧渲染 → MediaCodec
+    编码 → 混原声），区别只有一处：这里视频是**整幅背景**，帧要按成片分辨率
+    抽（`longEdge=1080`），不是卡片缩略图。
+
+    为什么不在 WebView 里直接画 `<video>`：`seek` 之后 `drawImage` 拿到的
+    常常还是上一帧，成片就是「HUD 流畅、画面卡顿」（2026-11-30 折腾了三次）。
+    视频帧交给原生解码器抽，浏览器只负责贴图和画 HUD，帧率天然对齐。
+
+    返回给原生的字段：`html`（页面路径）、`dir`（帧目录）、`frames`/`fps`
+    （抽多少帧、多少帧率）、`clip`（源文件、时长、旋转）。
+
+    `offset` 是**时间轴校准**（秒）：手机和手表的钟常差几十秒，素材的拍摄时刻
+    和轨迹对不上时，整条 HUD 会一起错位。正数表示「视频再往后挪」，等于把
+    画面时间映射到更晚的轨迹位置。
+    """
+    from . import overlay as OV
+
+    try:
+        store = Store(DB)
+        items = (clips_list() or {}).get("items") or []
+        clip_item = None
+        for it in items:
+            if str(it.get("id") or "") == str(clip_id):
+                clip_item = it
+                break
+        if clip_item is None:
+            return {"ok": False, "error": "找不到这段素材（可能已被删除）"}
+        path = str(clip_item.get("path") or "")
+        if not path or not Path(path).is_file():
+            return {"ok": False,
+                    "error": "这段素材不在本机了（可能被清理过），重新导入一次"}
+        # 没给活动就**按拍摄时间匹配**：素材时间落在哪次活动的时间窗里就用哪次。
+        # 这是 App 端"选素材直接生成"的关键——用户在素材页不该再挑活动。
+        if not str(activity_id or "").strip():
+            activity_id = _activity_for_clip(store, clip_item) or ""
+        row = store.get_activity(activity_id=str(activity_id or ""))
+        if not row:
+            return {"ok": False,
+                    "error": "这段素材对不上任何活动（拍摄时间不在活动时段内），"
+                             "先从活动页出一次图再试"}
+        aid = str(row["activity_id"])
+        data = OV.build(aid, str(clip_item.get("id") or ""), web=False)
+        if data is None:
+            return {"ok": False,
+                    "error": "这次活动没有轨迹数据（室内跑 / 未抓明细 / 无 GPS）"}
+        clip = data.get("clip") or {}
+        src = str(clip.get("file") or "")
+        dur = float(clip.get("dur") or 0)
+        if dur <= 0.2:
+            return {"ok": False, "error": "这段素材读不出时长，先在素材页重新探测"}
+        try:
+            fps = max(10, min(int(fps or 12), 30))
+        except (TypeError, ValueError):
+            fps = 12
+        # HUD 数据是 1Hz，12fps 已经够（只有进度头逐帧动）。长素材再往上加帧是
+        # 白烧时间：封顶 1800 帧（2.5 分钟 12fps），超了自动降帧。
+        if dur * fps > 1800:
+            fps = max(6, int(1800 / max(1.0, dur)))
+        frames = max(1, int(round(dur * fps)))
+        _sweep_motion_frames()
+        run = "p" + secrets.token_hex(5)
+        root = OUT / "_frames" / run
+        (root / "v").mkdir(parents=True, exist_ok=True)
+        # 原声：整段素材原样搬到成片开头。原生 `MotionEncoder` 通过
+        # `motion_audio(run)` 读这份清单去解码混音（页面不参与）。
+        try:
+            (root / "_timeline.json").write_text(
+                json.dumps([{"file": str(Path(path)), "a": 0.0,
+                             "dur": round(dur, 3)}], ensure_ascii=False),
+                encoding="utf-8")
+        except OSError:
+            pass
+        html = OUT / ("panel-%s.html" % run)
+        try:
+            off = max(-600.0, min(600.0, float(offset or 0.0)))
+        except (TypeError, ValueError):
+            off = 0.0
+        html.write_text(
+            OV.page(aid, str(clip.get("id") or ""), export=True, total=frames,
+                    fps=fps, frames_url=f"_frames/{run}/v/", offset=off),
+            encoding="utf-8")
+        return {
+            "ok": True, "html": str(html), "run": run,
+            "dir": str(root), "frames": frames, "fps": fps,
+            "width": int(data.get("w") or 1080), "height": int(data.get("h") or 1920),
+            "duration": round(dur, 2), "offset": round(off, 1),
+            "name": str(row.get("name") or "跑步") + " · 视频面板",
+            "clip": {
+                "path": path, "file": src or Path(path).name,
+                "dur": round(dur, 3),
+                "rotate": int(clip.get("rotate") or 0) % 360,
+                "w": int(clip.get("w") or 0), "h": int(clip.get("h") or 0),
+            },
+        }
+    except Exception as e:      # noqa: BLE001 - 原生侧只认 ok/error
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
 def motion_html(activity_id: str, fps: int = 24, duration: int = 30,
@@ -3340,6 +5793,9 @@ def _clips_for_motion(rt: dict | None = None,
     out = []
     seen_path = set()
     for it in _clips_read():
+        # 已被面板版顶替的原片不再进回放：同一时刻并排播两遍，看着像放重了
+        if it.get("replaced_by"):
+            continue
         p = Path(str(it.get("path") or ""))
         if not p.is_file():
             continue
@@ -3716,10 +6172,140 @@ def clips_reprobe(clip_id: str) -> dict:
     return {"ok": False, "error": "没有这段素材"}
 
 
+# 网页版能收的素材扩展名。`/app/data/` 的读取白名单只认这几个
+# （见 `webapp._app_data` 的正则），多一个 HEIC 进来就是「上传成功、
+# 缩略图 404、回放黑卡」，不如在入口就拒绝并说清楚怎么办。
+CLIP_UPLOAD_EXT = {".jpg", ".jpeg", ".png", ".webp", ".mp4", ".m4v", ".mov"}
+
+
+def _ascii_stem(name: str, n: int = 24) -> str:
+    """落盘用的 ASCII 文件名主体（`/app/data/media/<name>` 只认这些字符）。"""
+    stem = Path(str(name or "")).stem
+    got = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-._")
+    return got[:n] or "clip"
+
+
+def clips_upload(tmp: str, name: str = "", taken_ms: float = 0) -> dict:
+    """网页版上传一段素材：字节先到 `tmp/`，这里搬进 `data/media/` 再登记。
+
+    App 那条是「相册选完 → 原生拷进 data/media → clips_add」；网页版没有
+    原生，上传的字节只能先落到服务器。除了这一步落盘，后面全是同一套代码
+    （探拍摄时间、挂到轨迹、回放插播），所以两端看到的效果一致。
+
+    文件名必须 ASCII 化：`/app/data/media/<name>` 的白名单是
+    `[A-Za-z0-9._-]{1,80}`，中文名会让「上传成功、缩略图 404」。原始名
+    （可能带 `IMG_20261114_174028` 这种时间戳）另存在 `name` 里，
+    `clips_add` 还要靠它抠拍摄时间。
+
+    `taken_ms` 是浏览器的 `File.lastModified`：EXIF / mvhd 都被剥掉时
+    （微信转发、截图、网页下载的图）这是最后一个「大致正确」的锚点。
+    """
+    src = Path(str(tmp or ""))
+
+    def _bail(msg: str) -> dict:
+        """失败就别把上传的临时文件留在 `tmp/` 里。
+
+        网页版一次最多传 160 MB，「拒收但留一份副本」等于每个失败的上传都
+        白占一块磁盘。`mediaclean` 两小时后会兜底扫掉，但没必要等它。
+        """
+        try:
+            src.unlink()
+        except OSError:
+            pass
+        return {"ok": False, "error": msg}
+
+    try:
+        size = src.stat().st_size
+    except OSError as e:
+        return {"ok": False, "error": f"没收到文件：{e}"}
+    if not src.is_file() or size <= 0:
+        return _bail("没收到文件")
+    real_name = (str(name or "").strip() or src.name)[:120]
+    ext = Path(real_name).suffix.lower()
+    if ext not in CLIP_UPLOAD_EXT:
+        if ext in (".heic", ".heif"):
+            return _bail("iPhone 的 HEIC 照片浏览器里显示不了：在「设置 → "
+                         "相机 → 格式」里选「兼容性最佳」，或者截图后再传")
+        return _bail(f"不支持的格式 {ext or '（没有扩展名）'}："
+                     "只收 JPG / PNG / WEBP / MP4 / MOV")
+    try:
+        h = hashlib.md5()
+        with src.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        digest = h.hexdigest()[:10]
+    except OSError as e:
+        return _bail(f"读不到上传的文件：{e}")
+    MEDIA.mkdir(parents=True, exist_ok=True)
+    dst = MEDIA / f"{_ascii_stem(real_name)}-{digest}{ext}"
+    # 同一份文件重复上传（多选时手滑选了两遍）：回「已经有了」。
+    # 不这么做的话，同一条轨迹位置上会并排两张一模一样的图。
+    for it in _clips_read():
+        if Path(str(it.get("path") or "")).name == dst.name:
+            # 重复上传：临时文件要自己清掉。这里提前 return，走不到下面的
+            # `shutil.move`，不清的话上传目录里会一直留着这份副本。
+            try:
+                src.unlink()
+            except OSError:
+                pass
+            return {"ok": True, "dup": True, "id": _clip_id(it),
+                    "name": it.get("name") or real_name,
+                    "kind": it.get("kind") or _kind_of(dst),
+                    "t_utc": it.get("t_utc"),
+                    "t_source": it.get("t_source") or "",
+                    "warn": "", "items": _clips_read()}
+    try:
+        if dst.exists():
+            dst.unlink()
+        shutil.move(str(src), str(dst))
+    except OSError as e:
+        return _bail(f"保存失败：{e}")
+    kind = _kind_of(dst)
+    out = clips_add(str(dst), name=real_name, kind=kind, taken_ms=taken_ms,
+                    web=True)
+    if not out.get("ok"):
+        try:
+            dst.unlink()          # 登记失败就别在磁盘上留孤儿
+        except OSError:
+            pass
+        return out
+    info = _probe_material(dst, name_hint=real_name)
+    codec = str(info.get("codec") or "").lower()
+    warn = ""
+    tc = ""
+    if kind == "video":
+        # 手机拍的多半是 4K HEVC + moov 在末尾：浏览器要下完整个文件才出第一帧，
+        # 部分安卓内核还解不了。转成 1080p H.264 + faststart 之后秒开、全网可播。
+        from . import transcode as TC
+
+        if TC.available() and TC.needs(dst):
+            # `detach=True` 是必须的：`clips_upload` 在网页版是跑在
+            # `api_worker.py` 短命子进程里的，线程活不过这个请求（见
+            # `transcode.submit` 的说明）。
+            if TC.submit(dst, detach=True):
+                tc = "doing"
+                warn = "正在转成 1080p H.264（4K 大视频要 1–3 分钟），转完刷新就能看"
+        elif codec and codec != "avc1":
+            warn = (f"这段视频是 {codec} 编码，Chrome 里放不出来；"
+                    "iPhone 上用 Safari 打开，或先在相册里导出成 H.264")
+    item = {}
+    for it in out.get("items") or []:
+        if str(it.get("id") or "") == str(out.get("id") or ""):
+            item = it
+            break
+    return {"ok": True, "id": out.get("id"), "name": real_name, "kind": kind,
+            "bytes": size, "codec": codec, "warn": warn, "tc": tc,
+            "t_utc": out.get("t_utc"), "t_source": out.get("t_source") or "",
+            "dur": item.get("dur") or 0, "w": item.get("w") or 0,
+            "h": item.get("h") or 0, "items": out.get("items") or []}
+
+
 def clips_add(path: str, name: str = "", dur: float = 0,
               w: int = 0, h: int = 0, kind: str = "",
               probe_from: str = "", taken_ms: float = 0,
-              rotate: int = 0, keep_src: str = "") -> dict:
+              rotate: int = 0, keep_src: str = "",
+              web: bool = False, t_utc_ms: float = 0,
+              derived: str = "", hud: bool = False) -> dict:
     """登记一段素材。视频的剪辑由原生侧用 MediaExtractor/Muxer 无损完成，
     图片直接拷进来即可；这里只记录结果（文件应落在 `data/media/` 下）。
 
@@ -3737,6 +6323,16 @@ def clips_add(path: str, name: str = "", dur: float = 0,
 
     `keep_src` 是**保留下来**的原始文件（不是临时 cache）：再次剪辑要回到
     未裁的原片，否则只能在已经裁过的成品上二次裁，首段永远找不回来。
+
+    `t_utc_ms` 是**显式指定**的拍摄时间（毫秒），优先级最高。面板成片用它
+    继承原素材的拍摄时刻：叠加 HUD 时画面时间轴没变，所以它仍然是那一刻拍的，
+    回放按 `t_utc` 对齐才能把它放回原位（见 `panel_commit`）。
+
+    `derived` / `hud` 标记「这条是由哪段素材派生出来的面板成片」。
+
+    `web=True` 标记「网页上传的副本」，只在这种情况下才写 `web_ts`。
+    服务端按它决定谁可以到期删（见 `server/mediaclean.py`，默认 8 小时）；
+    App 从相册导入的素材没有这个标记，永远不删——那是用户自己的东西。
     """
     p = Path(str(path or ""))
     if not p.is_file():
@@ -3756,8 +6352,12 @@ def clips_add(path: str, name: str = "", dur: float = 0,
     if k == "video":
         dur = float(fallback.get("dur") or meta.get("dur") or 0) or float(dur or 0)
     native = _norm_taken_ms(taken_ms)
-    t_utc = meta.get("t_utc") or fallback.get("t_utc") or native or None
-    if meta.get("t_utc"):
+    # 显式给的时间最可信（面板成片继承原素材的拍摄时刻）
+    forced = _norm_taken_ms(t_utc_ms)
+    t_utc = forced or meta.get("t_utc") or fallback.get("t_utc") or native or None
+    if forced:
+        t_src = "继承原素材"
+    elif meta.get("t_utc"):
         t_src = meta.get("t_source") or "剪辑前源文件"
     elif fallback.get("t_utc"):
         t_src = fallback.get("t_source") or "成品文件"
@@ -3793,6 +6393,13 @@ def clips_add(path: str, name: str = "", dur: float = 0,
         "rotate": rot,
         # 原始文件（再次剪辑用）。为空表示这条是旧记录或图片，不能再改起点
         "src": str(Path(keep_src)) if keep_src else "",
+        # 网页上传的副本：带上登记时刻，服务端据此到期清理（`mediaclean`）。
+        # 不写这两个字段的老记录、以及 App 相册导入的素材都不受影响。
+        "web": bool(web),
+        "web_ts": int(time.time()) if web else 0,
+        # 面板成片：记下它是从哪段素材派生的，以及「原片已被它顶替」
+        "derived": str(derived or ""),
+        "hud": bool(hud),
     })
     _clips_write(items)
     return {"ok": True, "id": cid, "t_utc": t_utc, "t_source": t_src,
@@ -3942,7 +6549,11 @@ def clips_update(clip_id: str, dur: float = 0, w: int = 0, h: int = 0,
 BUNDLE_KIND = "runnercoach-data"
 BUNDLE_VER = 1
 BUNDLE_EXTRAS = ("plan.json", "manual.json", "meals.json", "clips.json",
-                 "sports.json", "ai_chat.json", "posture.json")
+                 "sports.json", "ai_chat.json", "posture.json",
+                 # 首页模块顺序/显隐属于「换手机也想要」的设置
+                 "home_layout.json",
+                 # 皮肤选择也是界面偏好，换机跟着走
+                 "theme.json")
 BUNDLE_TABLES = ("daily", "activities", "activity_detail", "body",
                  "race_results", "coach_notes")
 
@@ -4330,6 +6941,19 @@ def start_server(port: int = 0) -> dict:
     srv.daemon_threads = True
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
+    # 首屏预热：从 loadUrl 到浏览器真的发出 `/` 请求，中间还要建 WebView 进程、
+    # 初始化网络栈（真机上几百毫秒）。这段时间把首页算出来，请求到达时直接读
+    # 缓存——Chaquopy 里 import 一遍 ui.py 加算 30 天指标是秒级的，重叠掉就是
+    # 首屏少等一秒。失败一律吞掉：预热只是没省下时间，不影响服务。
+    def _warm() -> None:
+        try:
+            from .serve import home_html
+
+            home_html()
+        except Exception:      # noqa: BLE001
+            pass
+
+    threading.Thread(target=_warm, name="rc-home-warm", daemon=True).start()
     # 赛事数据每天抓一次（后台线程，失败静默）。放在这里而不是首页渲染里：
     # 服务起来就说明用户在用，晚 6 秒抓不会和首屏抢带宽。
     try:
@@ -4396,6 +7020,48 @@ def bg_status() -> dict:
         return bg.status(store)
     finally:
         store.conn.close()
+
+
+def note_notify(flag: str = "") -> dict:
+    """Kotlin 侧回写「通知能不能弹」（`1` / `0`）。
+
+    Android 的通知权限只有原生知道，而「我的」页是 Python 渲染的。启动时和
+    点「发一条测试通知」时各回写一次；这里只存，不判断。
+    """
+    from .store import Store
+
+    store = Store(DB)
+    try:
+        store.set_meta("notify_ok", "1" if str(flag) == "1" else "0")
+    finally:
+        store.conn.close()
+    return {"ok": True}
+
+
+def notify_state() -> dict:
+    """「跑完提醒」现在的状态：权限 + 后台最近一次跑佳明的时间。
+
+    只读本地：`notify_ok` 由原生于启动时写入，`bg_sync_at` 由后台补传写入。
+    没跑过/没写过都返回空串，让界面自己决定怎么说。
+    """
+    from . import bg
+    from .store import Store
+
+    store = Store(DB)
+    try:
+        try:
+            ok = str(store.get_meta("notify_ok") or "")
+        except Exception:      # noqa: BLE001
+            ok = ""
+        try:
+            sync_at = str(store.get_meta(bg.BG_SYNC_META) or "")
+        except Exception:      # noqa: BLE001
+            sync_at = ""
+        st = bg.status(store)
+    finally:
+        store.conn.close()
+    return {"ok": True, "allowed": ok, "sync_at": sync_at,
+            "sent": st.get("result") or "", "due": st.get("due")}
 
 
 # ---------------------------------------------------------------- 自测

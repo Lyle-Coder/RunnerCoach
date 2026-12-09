@@ -22,6 +22,13 @@ from .sports import number
 
 _PREVIEWS = {}
 _LOCK = threading.Lock()
+# 预览的磁盘后备。App 是常驻进程，`_PREVIEWS` 够用；网页版每个请求都是新进程
+# （`api_worker` 子进程），预览在 A 里生成、导入在 B 里查 token —— 内存字典带不
+# 过去，之前只能回「预览已过期，请重新预览后导入」。落一份 JSON 两边都能用，
+# 顺带让 App 被杀掉进程后预览也不再丢。
+_PREVIEW_DIR = "data/coros_previews"
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
 TTL = 1800
 SECTION = {"warmup": 1, "interval": 2, "other": 2, "recovery": 3, "rest": 3, "cooldown": 4}
 INTENSITY = {"heart.rate.zone": 1, "pace.zone": 2, "power.zone": 4}
@@ -259,6 +266,63 @@ def _db(home):
     raise last  # type: ignore[misc]
 
 
+def _preview_file(home, token):
+    """预览文件路径。token 先过形状检查——它来自前端，直接拼路径会被穿越。"""
+    t = str(token or "")
+    if not _TOKEN_RE.match(t):
+        return None
+    return Path(home) / _PREVIEW_DIR / (t + ".json")
+
+
+def _preview_save(home, token, preview) -> None:
+    p = _preview_file(home, token)
+    if p is None:
+        return
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(_json(preview), encoding="utf-8")
+        try:
+            p.chmod(0o600)          # 里面有课表结构和账号绑定，不给同机其他用户读
+        except OSError:
+            pass
+    except OSError:
+        pass                        # 写不下去就用内存那份，不该让预览失败
+
+
+def _preview_load(home, token) -> dict | None:
+    p = _preview_file(home, token)
+    if p is None or not p.is_file():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _preview_drop(home, token) -> None:
+    p = _preview_file(home, token)
+    if p is None:
+        return
+    try:
+        p.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _preview_gc(home) -> None:
+    """清过期文件。只在 prepare 时顺手跑一次，不引后台线程。"""
+    d = Path(home) / _PREVIEW_DIR
+    if not d.is_dir():
+        return
+    now = time.time()
+    for f in d.glob("*.json"):
+        try:
+            if f.stat().st_mtime + TTL * 2 < now:
+                f.unlink(missing_ok=True)
+        except OSError:
+            continue
+
+
 def prepare(home, courses, cloud, *, date="", warnings=None, today=None):
     """Freeze exactly what the athlete previews. No COROS requests and no remote writes."""
     date = str(date or "")
@@ -285,6 +349,9 @@ def prepare(home, courses, cloud, *, date="", warnings=None, today=None):
         for old in [k for k, p in _PREVIEWS.items() if p["expires"] <= time.time()]:
             _PREVIEWS.pop(old, None)
         _PREVIEWS[token] = preview
+    # 落一份盘：网页版的「导入」是另一个进程（见 _PREVIEW_DIR 的说明）
+    _preview_save(home, token, preview)
+    _preview_gc(home)
     return {"ok": True, "preview_id": token, "date": date, "destination": "calendar" if date else "library",
             "courses": copy.deepcopy(courses), "warnings": list(warnings or []), "authorized": bool(binding)}
 
@@ -323,7 +390,11 @@ def local_session(home, db, date="", sport="auto") -> dict:
 def _snapshot(home, token, cloud):
     with _LOCK:
         p = copy.deepcopy(_PREVIEWS.get(str(token)))
+    if not p:
+        # 内存里没有（网页版换进程了，或 App 进程被杀过）→ 读盘那份
+        p = _preview_load(home, token)
     if not p or p["expires"] <= time.time() or p["home"] != str(Path(home).resolve()):
+        _preview_drop(home, token)      # 过期就顺手清，别攒着
         raise ValueError("预览已过期，请重新预览后导入")
     if not p["binding"] or cloud.binding() != p["binding"]:
         raise ValueError("高驰授权已变化，请授权后重新预览")

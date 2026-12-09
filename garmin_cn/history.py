@@ -14,6 +14,7 @@ import html
 from pathlib import Path
 from urllib.parse import urlencode
 
+from . import i18n as I18N
 from . import ui
 
 PAGE = 60          # 一页活动条数
@@ -114,7 +115,9 @@ def view_page(qs: dict) -> str:
     except OSError as e:
         return _message("看板打不开", str(e), cov)
     # 看板是独立产物，桌面 file:// 打开时不带这些；只有走 /view 才注入。
-    fix = f"<style>{ui.DASH_FIX}</style>"
+    from . import theme as TH
+
+    fix = f"<style>{ui.DASH_FIX}{TH.report_css()}</style>"
     return doc.replace("</head>", fix + "</head>", 1).replace(
         "<body>", "<body>" + ui.nav_html(day, cov, from_), 1)
 
@@ -306,13 +309,33 @@ def _bucket_rows(items: list[dict], mode: str, kind: str, sel: str = "") -> str:
                 f" · {float(b.get('dur_h') or 0):.1f} 小时")
         href = f"/history?{_q(mode=mode, sel=key, type=kind)}"
         _on = " on" if (bool(sel) and key == sel) else ""
-        rows.append(
+        row = (
             f'<a class="prow{_on}" href="{_esc(href)}" data-nopush>'
             f'<span class="pm">{_esc(title)}'
             f'<i{" class=\"now\"" if key == _cur_key else ""}>{_esc(sub)}</i></span>'
             f'<span class="pd">{_esc(desc)}'
             f'<span class="pb"><i style="width:{pct}%"></i></span></span>'
             '<span class="go" aria-hidden="true">›</span></a>')
+        if mode == "week":
+            # 周视图行上挂「周报」：和月报同一个按钮位、同一套兜底
+            # （网页版没有原生桥就打开 /app/weekly 自己截图）。
+            fallback = f"location.href='/app/weekly?d={_esc(key)}'"
+            row = (
+                '<div class="pmwrap">' + row +
+                f'<button class="pmbtn" data-act="weekly:{_esc(key)}" '
+                f'onclick="if(!(window.GC&&GC.action)){{{fallback}}}'
+                f'event.preventDefault()">周报</button></div>')
+        if mode == "month":
+            # 「月报」按钮只挂在月视图的行上。它不能塞进 .prow 里——那是 <a>，
+            # 套 <a> 是非法的；所以另起一层 wrapper，按钮绝对定位压在行右端。
+            # 没有原生桥（网页版）就退回 /app/monthly 看图，不留死按钮。
+            fallback = f"location.href='/app/monthly?month={_esc(key)}'"
+            row = (
+                '<div class="pmwrap">' + row +
+                f'<button class="pmbtn" data-act="monthly:{_esc(key)}" '
+                f'onclick="if(!(window.GC&&GC.action)){{{fallback}}}'
+                f'event.preventDefault()">月报</button></div>')
+        rows.append(row)
     if _empty:
         rows.append(_gap(_empty))
     return "".join(rows)
@@ -353,7 +376,8 @@ def history_page(qs: dict) -> str:
 
     # 「多少次」「累计多少公里」在下面的概览里已经写着——页头再来一遍，
     # 读者会以为上下两个数不一样。页头只留「从哪天开始」和「数据在哪」。
-    chips = (ui.chip(f"{(stats.get('range') or {}).get('first') or '—'} 起", "ok") +
+    _first = (stats.get("range") or {}).get("first") or "—"
+    chips = (ui.chip(f"since {_first}" if I18N.is_en() else f"{_first} 起", "ok") +
              ui.chip("本机 · 离线可用"))
 
     # ---- 页首：三个数和一张柱状图
@@ -398,13 +422,18 @@ def history_page(qs: dict) -> str:
         """
         if not (rs and re_):
             return ""
+        # 英文日期在 360 宽下会在连字符处折成「2026- / 12-31」，很难看；
+        # 同年只保留月日。
+        _span = (f"{rs[5:]} ~ {re_[5:]}"
+                 if I18N.is_en() and len(rs) >= 10 and len(re_) >= 10
+                 and rs[:4] == re_[:4] else f"{rs} ~ {re_}")
         if not count:
             return (f'<div class="note" style="margin-top:8px">'
-                    f'这个周期没有活动 · {rs} ~ {re_}</div>')
+                    f'这个周期没有活动 · {_span}</div>')
         href = f"/history?{_q(mode='list', start=rs, end=re_, type=kind)}"
         return (f'<div class="note" style="margin-top:8px">'
                 f'{float(km or 0):.1f} km · {count} 次 · '
-                f'{float(dur_h or 0):.1f} 小时 · {rs} ~ {re_}</div>'
+                f'{float(dur_h or 0):.1f} 小时 · {_span}</div>'
                 f'<div class="pager" style="margin-top:8px">'
                 f'<a class="btn primary" href="{href}" data-nopush>'
                 f'看这 {count} 次活动的明细</a></div>')
@@ -506,6 +535,12 @@ def history_page(qs: dict) -> str:
         if not r.get("ok"):
             return _message("历史活动查询失败", str(r.get("error") or "未知错误"), cov)
         items = r.get("items") or []
+        # 底纹素材：轨迹 / 力量课肌肉图，**只读本地明细**。一页 60 条，
+        # 一条条打网络会把页面拖到转圈；拿不到就不画，列表照样读。
+        try:
+            A.decorate_art(items)
+        except Exception:      # noqa: BLE001 - 装饰失败不该让历史页挂掉
+            pass
         s = r.get("start") or cov.get("act_first") or ""
         e = r.get("end") or dt.date.today().isoformat()
         scope = f"{s} ~ {e}" if s else "全部"
@@ -530,11 +565,19 @@ def history_page(qs: dict) -> str:
         <a class="chip" href="/history?{_q(mode='list', type=kind)}" data-nopush>全部</a>
       </div></form>"""
 
+        from . import artbg as _AB
+
+        def _art(i: dict) -> str:
+            """一行活动的底纹：有轨迹给路线，力量课给肌肉图，其余留空。"""
+            svg, _k = _AB.for_item(i, w=96.0, h=56.0, keep=70, pad=4.0,
+                                   right_pad=4.0, tr_cls="rb-tr", mu_cls="rb-mu")
+            return svg
+
         rows = "".join(
             ui.row("▶", f"{i.get('date')} {i.get('start')} · {i.get('name')}",
                    f"{i.get('dist', 0):.2f} km · {i.get('metric_text') or i.get('pace')} · "
                    f"时长 {i.get('dur')} · 心率 {i.get('hr') or '—'} · 查看活动图",
-                   aid=str(i.get("id") or ""), tone="b")
+                   aid=str(i.get("id") or ""), tone="b", bg=_art(i))
             for i in items)
         if not rows:
             # 空态即入口（引导设计 §5）：筛选筛空了和一条记录都没有是两件事，
@@ -577,6 +620,24 @@ def history_page(qs: dict) -> str:
                   '<details class="fold"><summary>按日期或类型筛选'
                   '<span class="fx">›</span></summary>' + form + '</details>')
 
-    body = ui.sec("概览", hero) + grouping + detail
+    # 日汇总与活动明细是**两张表、两条补全路径**：日汇总按天拉，活动靠翻列表。
+    # 出过「日汇总补到 3 年前、活动只到 8 个月前」的事故（2026-11-27 那个
+    # 「一段只补 10 天」），页面当时完全不解释，用户只看到「说 3 年却只有 8 个月」。
+    # 现在只要两张表的起点差出 3 个月以上，就把实情写在概览下面。
+    gap_note = ""
+    try:
+        import datetime as _dt
+
+        _d1 = _dt.date.fromisoformat(str(cov.get("first") or "")[:10])
+        _d2 = _dt.date.fromisoformat(str(cov.get("act_first") or "")[:10])
+        if (_d2 - _d1).days >= 90:
+            gap_note = ('<div class="note" style="margin-top:-2px">'
+                        f'日汇总覆盖 {cov.get("first")} 起（{cov.get("days")} 天），'
+                        f'活动明细从 {cov.get("act_first")} 起。'
+                        "明细由后台翻页补，刷新几次会继续往前挪。</div>")
+    except (TypeError, ValueError):
+        gap_note = ""
+
+    body = ui.sec("概览", hero + gap_note) + grouping + detail
     return ui.page("HISTORY · 历史", "历史数据",
                    "查看活动记录，以及每周、每月和每年的运动统计", body, chips)

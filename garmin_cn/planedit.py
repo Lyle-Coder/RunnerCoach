@@ -152,6 +152,30 @@ def clean_item(item: dict) -> dict:
     }
 
 
+# 一条课次「过 wire」的字段白名单。**和 `clean_item()` 的输出必须一致。**
+#
+# 这里的教训：`syncapi._overrides_payload` 原本只发 name/km/minutes，客户端
+# 把这一天改回去时 `clean_item` 收不到 `kind`，于是「间歇」被悄悄改回「轻松跑」，
+# 一天的路由细节（detail）也一起没了。少发一个字段不等于少发一点流量，等于
+# **用户改一次备注就丢一次数据**。
+ITEM_KEYS = ("name", "detail", "sport", "sport_key", "kind", "km",
+             "minutes", "note", "steps")
+
+
+def item_payload(item: dict) -> dict:
+    """把一条课次压成 `ITEM_KEYS` 那几项（发往客户端用）。"""
+    out = {}
+    for k in ITEM_KEYS:
+        v = (item or {}).get(k)
+        if k == "steps":
+            out[k] = v if isinstance(v, list) else []
+        elif k in ("km", "minutes"):
+            out[k] = v if isinstance(v, (int, float)) else None
+        else:
+            out[k] = "" if v is None else str(v)
+    return out
+
+
 def clean_day(items, *, rest: bool = False, note: str = "",
               origin: str = "manual") -> dict:
     # 只放过 None：空对象是「填错了」，静默丢掉会让用户少一条课还以为存进去了
@@ -170,6 +194,22 @@ def clean_day(items, *, rest: bool = False, note: str = "",
 
 
 # ---------------------------------------------------------------- 写入
+def check_day(date, items=None, *, rest: bool = False, note: str = "") -> dict:
+    """只校验、不落盘。
+
+    编辑页需要「边填边知道哪里不对」，但校验规则只能有一份——放在客户端就是
+    第二份，过几个月必然和这里说的不是一回事。所以编辑器把草稿发过来，这里回
+    「规整后的那一天」或者一句人话错误；客户端既不复制数值上限，也不猜文案。
+
+    返回里没有 `updated_at`：还没写盘，给个时间戳像是存过了。
+    """
+    day = _date(date)
+    row = clean_day(items, rest=rest, note=note)
+    out = {"date": day, **row}
+    out.pop("updated_at", None)
+    return out
+
+
 def save_day(date: str, items=None, rest: bool = False, note: str = "",
              path: Path | None = None, origin: str = "manual") -> dict:
     """保存某一天的课。`rest=True` 或 items 为空 = 改成休息日。"""
@@ -232,6 +272,18 @@ def clear_all(path: Path | None = None) -> dict:
         n = len(data["days"])
         _write(p, {"version": _FILE_VERSION, "days": {}})
     return {"ok": True, "cleared": n}
+
+
+def raw_days(path: Path | None = None) -> dict[str, dict]:
+    """按日期返回**落盘原样**的改动（不做展示裁剪）。
+
+    和 `list_overrides()` 的分工：那个是给人看的（补中文 `label`、汇总 km、
+    算 dow），裁剪是它的职责；同步要的是完整那份——拿展示版去发，`detail`、
+    `sport` 这些字段会在客户端往返一圈之后消失。
+    """
+    data = _read(overrides_path(path))
+    return {d: (row if isinstance(row, dict) else {})
+            for d, row in (data["days"] or {}).items()}
 
 
 def list_overrides(path: Path | None = None) -> dict:

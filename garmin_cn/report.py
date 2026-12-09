@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 
 from . import brand as BR
+from . import i18n as I18N
 from .coach import brief
 from .metrics import baseline, num
 
@@ -24,7 +25,7 @@ CSS = """
 :root{
   color-scheme:dark;
   --bg:#070B12; --card:#0F1622; --line:rgba(96,165,250,.16);
-  --line-2:rgba(96,165,250,.09);
+  --line-2:rgba(96,165,250,.09); --line-brand:rgba(77,163,255,.34);
   --ink:#E8F0FB; --ink-2:#B7C7DD; --muted:#7C8FA8; --faint:#5C6C82;
   --green:#34D399; --green-soft:rgba(52,211,153,.14);
   --amber:#F5C26B; --amber-soft:rgba(245,194,107,.14);
@@ -58,7 +59,7 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
 .top-act{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;
   gap:5px;min-height:40px;padding:0 14px;border-radius:999px;white-space:nowrap;
   font-size:12.5px;font-weight:600;color:var(--blue);text-decoration:none;
-  background:var(--blue-soft);border:1px solid rgba(77,163,255,.34)}
+  background:var(--blue-soft);border:1px solid var(--line-brand)}
 .top-act:active{background:rgba(77,163,255,.24)}
 .dot{width:6px;height:6px;border-radius:50%;background:var(--green);flex:0 0 auto}
 .card{background:linear-gradient(180deg,#121B2A,#0F1622);
@@ -117,10 +118,10 @@ td.name{color:var(--ink);max-width:220px;overflow:hidden;text-overflow:ellipsis;
 .note-meta{font-size:11.5px;color:var(--faint);margin-top:12px}
 .note-act{display:inline-flex;align-items:center;min-height:40px;margin-top:4px;
   font-size:12.5px;color:var(--blue);text-decoration:none}
-.placeholder.live{border-style:solid;border-color:rgba(77,163,255,.30)}
+.placeholder.live{border-style:solid;border-color:var(--line-brand)}
 .placeholder.live b{color:var(--blue)}
 .empty{color:var(--faint);font-size:13px}
-.placeholder{border:1px dashed rgba(96,165,250,.28);border-radius:12px;padding:22px;
+.placeholder{border:1px dashed var(--line-brand);border-radius:12px;padding:22px;
   text-align:center;background:rgba(9,14,22,.55)}
 .placeholder b{display:block;font-size:13px;font-weight:500;color:var(--ink-2);margin-bottom:4px}
 .placeholder span{font-size:12.5px;color:var(--faint)}
@@ -141,6 +142,7 @@ td.name{color:var(--ink);max-width:220px;overflow:hidden;text-overflow:ellipsis;
 .bcell b{display:block;font-size:16.5px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.3}
 .bcell b small{font-size:10.5px;font-weight:400;color:var(--muted);margin-left:2px}
 .bcell span{font-size:10.5px;color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html[lang="en"] .bcell span{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35}
 .bnote{font-size:11.5px;color:var(--faint);line-height:1.75;margin-top:10px}
 .nbar{display:flex;height:10px;border-radius:5px;overflow:hidden;margin:4px 0 12px;background:var(--line-2)}
 .nbar i{display:block;height:100%}
@@ -155,7 +157,26 @@ td.name{color:var(--ink);max-width:220px;overflow:hidden;text-overflow:ellipsis;
   border-radius:10px;padding:10px 12px;min-width:0}
 .kv b{display:block;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
 .kv span{font-size:11.5px;color:var(--muted)}
-.foot{margin-top:26px;font-size:11.5px;color:var(--faint);line-height:1.9;border-top:1px solid var(--line);padding-top:14px}
+.foot{margin-top:26px;font-size:11.5px;color:var(--faint);line-height:1.9;border-top:1px solid var(--line);padding-top:14px;text-align:center}
+.foot .rc-foot{margin-right:0;gap:6px;justify-content:center}
+.foot .rc-foot .copy{color:var(--faint);font-weight:400}
+.calc-link{appearance:none;border:0;background:none;padding:10px 0;min-height:44px;
+  font:inherit;font-size:12.5px;color:var(--blue);cursor:pointer;text-decoration:none}
+.calc-link:active{opacity:.65}
+.calc-dlg{width:min(560px,calc(100vw - 28px));max-height:82vh;overflow:auto;margin:auto;
+  padding:0;color:var(--ink);background:var(--card);border:1px solid var(--line-brand);
+  border-radius:16px;box-shadow:0 28px 80px -24px rgba(0,0,0,.9)}
+.calc-dlg::backdrop{background:rgba(3,7,14,.74);backdrop-filter:blur(3px)}
+.calc-hd{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:12px;
+  padding:14px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+.calc-hd h3{margin:0;font-size:16px;color:var(--ink);flex:1}
+.calc-x{appearance:none;border:1px solid var(--line);border-radius:999px;background:none;
+  color:var(--ink-2);font:inherit;font-size:12px;padding:0 12px;min-height:34px;cursor:pointer}
+.calc-x:focus-visible{outline:none;border-color:var(--blue)}
+.calc-body{padding:14px 16px 18px;font-size:13px;line-height:1.75;color:var(--ink-2)}
+.calc-body h4{margin:14px 0 4px;font-size:13px;color:var(--ink)}
+.calc-body h4:first-child{margin-top:0}
+.calc-body p{margin:0 0 8px}
 @media(max-width:960px){
   .hero{grid-template-columns:1fr}
   .two{grid-template-columns:1fr}
@@ -180,7 +201,7 @@ td.name{color:var(--ink);max-width:220px;overflow:hidden;text-overflow:ellipsis;
 /* 完整看板也用同一枚品牌角标；页头与页脚各一处，不压正文。 */
 .top .brandline{margin-bottom:4px}
 .top .brandline h1{margin:0}
-.foot .rc-foot{margin-right:8px;color:var(--blue);font-weight:600}
+.foot .rc-foot{color:var(--blue);font-weight:600}
 .foot .rc-foot .rc-badge{width:18px;height:18px}
 """
 
@@ -965,6 +986,27 @@ def render(res: dict, store, out_path: Path, sync_at: str | None = None) -> Path
     if src_ts:
         src_line += " · 同步于 " + esc(str(src_ts)[:16])
 
+    _src = "；".join(I18N.t(x) for x in source_foot(store).split("；"))
+    _period = ". " if I18N.is_en() else "。"
+    calc_modal = f"""
+<dialog id="calcDlg" class="calc-dlg" aria-labelledby="calcTitle">
+  <div class="calc-hd"><h3 id="calcTitle">这些数据是如何计算的？</h3>
+    <button class="calc-x" type="button"
+      onclick="document.getElementById('calcDlg').close()">关闭</button></div>
+  <div class="calc-body">
+    <h4>恢复度</h4>
+    <p>恢复度 = 睡眠 35% + HRV 30% + 静息心率 20% + 身体电量 15%。睡眠与身体电量直接用 Garmin 原始 0–100 分；</p>
+    <p>HRV 与静息心率以 28 天中位数为基线，持平或更好记满分，HRV 每低 30% 扣满、静息心率每高 6 bpm 扣满。</p>
+    <h4>训练负荷</h4>
+    <p>训练负荷比（ACWR）用最近 7 天的负荷除以最近 28 天的平均每周负荷。</p>
+    <p>长期负荷（CTL）和短期负荷（ATL）分别取 42 天和 7 天的指数移动平均，两者的差值是训练状态（TSB）。</p>
+    <h4>综合训练负荷</h4>
+    <p>综合训练负荷采用心率负荷（TRIMP），只统计有心率数据的活动。设备负荷和骑行训练压力分数（TSS）各自单独展示。</p>
+    <h4>数据来源</h4>
+    <p>{I18N.t("数据来源：")}{esc(_src)}{_period}{I18N.t("本页为本地生成，不上传任何数据。")}</p>
+  </div>
+</dialog>"""
+
     html_doc = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1050,14 +1092,12 @@ def render(res: dict, store, out_path: Path, sync_at: str | None = None) -> Path
 <div class="card">{table}</div>
 
 <div class="foot">
-<div class="rc-foot">{BR.badge_html(18)}RunnerCoach</div>
-恢复度 = 睡眠 35% + HRV 30% + 静息心率 20% + 身体电量 15%。睡眠与身体电量直接用 Garmin 原始 0–100 分；
-HRV 与静息心率以 28 天中位数为基线，持平或更好记满分，HRV 每低 30% 扣满、静息心率每高 6 bpm 扣满。<br>
-训练负荷比（ACWR）用最近 7 天的负荷除以最近 28 天的平均每周负荷。长期负荷（CTL）和短期负荷（ATL）分别取 42 天和 7 天的指数移动平均，两者的差值是训练状态（TSB）。<br>
-综合训练负荷采用心率负荷（TRIMP），只统计有心率数据的活动。设备负荷和骑行训练压力分数（TSS）各自单独展示。<br>
-数据来源：{esc(source_foot(store))}。本页为本地生成，不上传任何数据。
+  <button class="calc-link" type="button" aria-haspopup="dialog"
+    onclick="document.getElementById('calcDlg').showModal()">这些数据是如何计算的？</button>
+  <div class="rc-foot">{BR.badge_html(18)}<span>RunnerCoach</span><span class="copy">All rights reserved</span></div>
 </div>
+{calc_modal}
 </div></body></html>"""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html_doc, encoding="utf-8")
+    out_path.write_text(I18N.localize_html(html_doc), encoding="utf-8")
     return out_path

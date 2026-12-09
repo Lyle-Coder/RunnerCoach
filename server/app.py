@@ -164,6 +164,10 @@ APK_PORT = int(os.environ.get("RC_APK_PORT", "0") or 0)
 CODEPACK_DIR = Path(os.environ.get(
     "RC_CODEPACK_DIR", str(Path(__file__).resolve().parent / "codepack")))
 
+# 界面覆盖包（只有 CSS）：目录分开，和代码包各自发布、各自回滚
+UIPACK_DIR = Path(os.environ.get(
+    "RC_UIPACK_DIR", str(Path(__file__).resolve().parent / "uipack")))
+
 APK_DIR = Path(os.environ.get("RC_APK_DIR",
                               str(Path(__file__).resolve().parent / "apk")))
 
@@ -182,6 +186,10 @@ SMS_TEMPLATE = os.environ.get("SMS_TEMPLATE_CODE", "")
 # GET /v1/client/config。换域名、轮换分享码只改这两个值并重启容器，
 # 不必重新发版；留空则客户端继续用出厂内置值。
 CLIENT_PLATFORM_BASE = os.environ.get("RC_PUBLIC_BASE", "").strip().rstrip("/")
+# 静态下载专用的 CDN 域名（如 https://dl.runnercoach.cn）。只影响「安装包从哪下」，
+# 不影响任何接口地址——`/v1/*` 里混着动态 JSON，那些必须回源，不能被缓存。
+# 不配就是空串，行为与以前完全一致。
+CDN_BASE = os.environ.get("RC_CDN_BASE", "").strip().rstrip("/")
 CLIENT_SHARE_CODE = os.environ.get("RC_SHARE_CODE", "").strip()
 
 # ── 临时关闭（维护态）：RC_SERVICE_CLOSED=1 时认证/问答/支付一律快速拒绝 ──
@@ -326,25 +334,49 @@ def smtp_ready() -> bool:
     return bool(SMTP_HOST and SMTP_USER and SMTP_PASS)
 
 
-def send_email(to: str, code: str) -> None:
-    """SMTP 发验证码邮件（纯标准库 smtplib）。未配置 SMTP 时走开发模式回显。"""
-    if not smtp_ready():
-        print(f"  [email:dev] {to} 验证码 {code}", file=sys.stderr, flush=True)
-        return
-    import smtplib
+def verify_mail(to: str, code: str):
+    """组装验证码邮件。**送达率相关的头一个都不能省**：
+
+    - `Message-ID` / `Date`：smtplib 不会替你加，缺这两个是常见的垃圾特征
+      （QQ、163 尤其明显——这直接决定用户能不能在收件箱里看见它）；
+    - 纯文本 alternative：只有 HTML 的邮件垃圾分更高，纯文本客户端还会显示空白；
+    - `Reply-To`：noreply 是单向地址，但缺了它有些网关会判「不可回复」而加分。
+
+    这些不改内容，只让同一条邮件更容易进收件箱。
+    """
     from email.header import Header
+    from email.mime.multipart import MIMEMultipart
     from email.mime.text import MIMEText
-    from email.utils import formataddr
+    from email.utils import formataddr, formatdate, make_msgid
+
+    plain = (f"RunnerCoach\n\n你的登录验证码：{code}\n\n"
+             "5 分钟内有效。不是本人操作请忽略本邮件。\n")
     body = (
         f"<div style=\"font-family:-apple-system,sans-serif;max-width:420px;margin:0 auto\">"
         f"<h2 style=\"color:#1a7f5e\">RunnerCoach</h2>"
         f"<p>你的登录验证码：</p>"
         f"<p style=\"font-size:30px;font-weight:700;letter-spacing:6px;color:#111\">{code}</p>"
         f"<p style=\"color:#888\">5 分钟内有效。不是本人操作请忽略本邮件。</p></div>")
-    msg = MIMEText(body, "html", "utf-8")
+    msg = MIMEMultipart("alternative")
+    msg.attach(MIMEText(plain, "plain", "utf-8"))     # 纯文本在前：客户端优先挑它
+    msg.attach(MIMEText(body, "html", "utf-8"))
     msg["Subject"] = Header(f"RunnerCoach 验证码 {code}", "utf-8")
     msg["From"] = formataddr((str(Header("RunnerCoach", "utf-8")), SMTP_FROM))
     msg["To"] = to
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=SMTP_FROM.split("@")[-1] or None)
+    msg["Reply-To"] = SMTP_FROM
+    return msg
+
+
+def send_email(to: str, code: str) -> None:
+    """SMTP 发验证码邮件（纯标准库 smtplib）。未配置 SMTP 时走开发模式回显。"""
+    if not smtp_ready():
+        print(f"  [email:dev] {to} 验证码 {code}", file=sys.stderr, flush=True)
+        return
+    import smtplib
+
+    msg = verify_mail(to, code)
     try:
         if SMTP_PORT == 465:
             with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=15) as s:
@@ -1364,11 +1396,23 @@ class Handler(BaseHTTPRequestHandler):
         f = APK_DIR / base
         if not f.is_file():
             return self._json({"ok": False, "error": "没有这个文件"}, 404)
-        size = f.stat().st_size
+        st = f.stat()
+        size = st.st_size
+        # App 内更新走的就是这条（Python 下载 + 内置证书）。文件名带版本，
+        # 内容不会变 → 永久缓存；ETag 兜住「同名重发」的意外。
+        etag = '"%x-%x"' % (size, st.st_mtime_ns)
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/vnd.android.package-archive")
         self.send_header("Content-Length", str(size))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Connection", "close")
         self.end_headers()
         try:
@@ -1382,6 +1426,38 @@ class Handler(BaseHTTPRequestHandler):
             pass
         self.close_connection = True
 
+    def _send_uipack(self, name: str) -> None:
+        """界面覆盖包下载。只有 CSS，体积几十 KB。"""
+        base = os.path.basename(name)
+        if not base or base != name or not base.endswith(".zip"):
+            return self._json({"ok": False, "error": "没有这个文件"}, 404)
+        f = UIPACK_DIR / base
+        if not f.is_file():
+            return self._json({"ok": False, "error": "没有这个文件"}, 404)
+        data = f.read_bytes()
+        # 界面包/代码包都用版本号命名（ui-<ver>.zip），同版本内容不会变。
+        # 以前写的是 no-store：每次启动都整包回源，上了 CDN 也命中不了。
+        etag = '"%s"' % hashlib.sha256(data).hexdigest()[:16]
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        self.close_connection = True
+
     def _send_code(self, name: str) -> None:
         """代码包下载。只认目录里真实存在的 .zip，不做路径拼接。"""
         base = os.path.basename(name)
@@ -1391,10 +1467,22 @@ class Handler(BaseHTTPRequestHandler):
         if not f.is_file():
             return self._json({"ok": False, "error": "没有这个文件"}, 404)
         data = f.read_bytes()
+        # 文件名就是版本号（code-2.1.35-11.zip），同版本内容不会变。
+        # 以前是 no-store：每台设备每次启动都整包 1.3 MB 回源，CDN 命中不了。
+        # ETag 用内容哈希，同名重发时缓存会自动失效（客户端还会校验 sha256）。
+        etag = '"%s"' % hashlib.sha256(data).hexdigest()[:16]
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/zip")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Connection", "close")
         self.end_headers()
         try:
@@ -1501,11 +1589,18 @@ class Handler(BaseHTTPRequestHandler):
             if is_web:
                 import web as W
 
-                fn = W.handle_post if method == "POST" else W.handle_get
+                if method == "POST":
+                    # 带上真实 IP：加入小组有「同一 IP 每天 30 次」的限流，
+                    # 传字面量 "web" 会让全站共用一个配额（登录发码踩过）。
+                    _ip = (self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+                           or self.client_address[0])
+                    code, body, ctype, extra = W.handle_post(path, form, cookie, _ip)
+                else:
+                    code, body, ctype, extra = W.handle_get(path, query, cookie)
             else:
                 fn = M.handle_post if method == "POST" else M.handle_get
-            code, body, ctype, extra = fn(path, form if method == "POST" else query,
-                                          cookie)
+                code, body, ctype, extra = fn(path, form if method == "POST" else query,
+                                              cookie)
         except Exception as e:      # noqa: BLE001 - 后台白屏比报错更难查
             code, body = 500, f"后台出错：{type(e).__name__}: {e}".encode("utf-8")
             ctype, extra = "text/plain; charset=utf-8", {}
@@ -1530,7 +1625,10 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
-        if n > 2 * 1024 * 1024:
+        # 4 MB：分享链接要把一张 1080 宽的 PNG 以 base64 传上来（约 3.4 MB）。
+        # 别的接口远用不到这么多，但这一条上限对所有 /v1、/api 生效，
+        # 统一放宽比给一条路由单开读取简单，也少一处会漏的地方。
+        if n > 4 * 1024 * 1024:
             raise Gate(413, "请求过大")
         raw = self.rfile.read(n) if n else b""
         if not raw:
@@ -1575,12 +1673,37 @@ class Handler(BaseHTTPRequestHandler):
             if _p0 == "/app" or _p0.startswith("/app/"):
                 import webapp
                 return webapp.handle_get(self)
+            # 2.1.12：新版界面整体下线。以前发出去的 `/next/...` 链接回首页，
+            # 不留 404（旧书签、聊天记录里的地址还指着它）。
+            if _p0 == "/next" or _p0.startswith("/next/"):
+                self.send_response(302)
+                self.send_header("Location", "/app")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+            if _p0 == "/api" or _p0.startswith("/api/"):
+                import api
+                return api.handle(self)
+            # 公开分享页：不登录也能看，但页面带 noindex，内容只有那张图
+            if _p0 == "/s" or _p0.startswith("/s/"):
+                import sharepage
+                return sharepage.handle(self)
             if self.path.split("?")[0] == "/v1/app/latest":
                 return self._json(api_app_latest())
             if self.path.split("?")[0] == "/v1/code/latest":
-                return self._json(api_code_latest())
+                # `?base=2.0.3` 让老 APK 拿到「给它那个版本打的最新包」。不带
+                # 参数＝老客户端，走 latest.json（行为完全不变）。
+                _q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                return self._json(api_code_latest(
+                    (_q.get("base") or [""])[0]))
             if self.path.split("?")[0].startswith("/v1/code/"):
                 return self._send_code(self.path.split("?")[0][len("/v1/code/"):])
+            if self.path.split("?")[0] == "/v1/ui/latest":
+                _q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                return self._json(api_ui_latest((_q.get("base") or [""])[0]))
+            if self.path.split("?")[0].startswith("/v1/ui/"):
+                return self._send_uipack(
+                    self.path.split("?")[0][len("/v1/ui/"):])
             if self.path.split("?")[0].startswith("/v1/apk/"):
                 return self._send_apk(self.path.split("?")[0][len("/v1/apk/"):])
             if self.path.split("?")[0] == "/v1/content/index":
@@ -1667,6 +1790,21 @@ class Handler(BaseHTTPRequestHandler):
             if _mp == "/app" or _mp.startswith("/app/"):
                 import webapp
                 return webapp.handle_post(self)
+            # 教练页（`aiui`）的写动作是 `POST /ai/<action>`——页面代码和 App
+            # 共用一份，所以路径也得共用。不认这条会回 405，页面显示
+            # 「服务返回的不是 JSON（HTTP 405）」。
+            if _mp.startswith("/ai/"):
+                import webapp
+                return webapp.handle_post(self)
+            # 新手引导的「知道了 / 跳过」：页面和 App 是同一份（`ui.page` 注入），
+            # 所以路径也得共用 —— 只有 `/app*` 走 webapp 的话，这两个请求会
+            # 掉到最后的 404，表现成「引导关得掉、刷新又回来」。
+            if _mp in ("/__guide/ack", "/__guide/done"):
+                import webapp
+                return webapp.handle_post(self)
+            if _mp == "/api" or _mp.startswith("/api/"):
+                import api
+                return api.handle_post(self)
             body = self._read_body()
             ip = self.headers.get("X-Forwarded-For", "").split(",")[0].strip() \
                 or self.client_address[0]
@@ -1776,10 +1914,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_response(self, code, message=None):  # noqa: A003
         self._rc_headers_sent = True
+        self._rc_code = int(code)
         super().send_response(code, message)
 
     def log_message(self, fmt, *args) -> None:
-        sys.stderr.write("  %s %s\n" % (self.address_string(), self.path.split("?")[0]))
+        p = self.path.split("?")[0]
+        # 媒体请求最容易「日志里有请求、页面却没内容」：状态码和**真实**客户端
+        # 都要记。Caddy 在前面反代，`address_string()` 恒为 127.0.0.1，
+        # 真正的来源只在 X-Forwarded-For 里（2026-11-29 视频放不出来，
+        # 就是靠这一段才看清手机到底拿到了 206 还是 303）。
+        if p.startswith("/app/data/"):
+            xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            sys.stderr.write("  %s %s %s %s\n" % (
+                self.address_string(), getattr(self, "_rc_code", "-"), p, xff))
+            return
+        sys.stderr.write("  %s %s\n" % (self.address_string(), p))
 
 
 # ---------------------------------------------------------------- APK 分发
@@ -1815,9 +1964,23 @@ def api_content_index() -> dict:
     return {"ok": True, "files": [dict(name=k, **v) for k, v in _content_index.items()]}
 
 
-def api_code_latest() -> dict:
-    """最新代码包的元数据。没发布过就 ok=False，客户端按「没有更新」处理。"""
+def api_code_latest(base: str = "") -> dict:
+    """最新代码包的元数据。没发布过就 ok=False，客户端按「没有更新」处理。
+
+    `base` 是客户端当前 APK 的版本号。**为什么需要它**：代码包是覆盖式的，
+    只该盖在同一个 APK 版本上。以前只有一个 `latest.json`，于是「发一次新版
+    APK」就等于「老设备从此收不到任何代码包」——它们会一直看到「线上包适配
+    X，当前 Y」，界面还看不出原因。
+
+    现在发布脚本会按 base 各存一份索引（`by-base/<版本>.json`），客户端带上
+    自己的版本就能拿到「给自己的那份」。没带参数、或这个 base 没有包时，
+    仍然回 `latest.json`——老客户端行为不变。
+    """
     meta_path = CODEPACK_DIR / "latest.json"
+    if base:
+        cand = CODEPACK_DIR / "by-base" / f"{os.path.basename(base)}.json"
+        if cand.is_file():
+            meta_path = cand
     if not meta_path.is_file():
         return {"ok": False, "error": "还没有发布过代码包"}
     try:
@@ -1839,9 +2002,42 @@ def api_code_latest() -> dict:
             "partial": bool(meta.get("partial")),
             # 客户端据此判断「这个包能不能装在我这个 APK 上」
             "base_version": str(meta.get("base_version") or ""),
+            # 客户端带 base 来问时，告诉它这份是给谁的（诊断/日志用）
+            "asked_base": base,
             # 走加密端口：下载是 Python 干的，它信任内置那张证书。
             # 不像 APK 那样受系统下载管理器限制。
             "url": f"/v1/code/{fname}"}
+
+
+def api_ui_latest(base: str = "") -> dict:
+    """界面覆盖包的清单。没有就是 ok=False（客户端当「没有更新」）。
+
+    和代码包一样按 `base` 分索引：界面覆盖只对得上同一个 APK 版本的 DOM 结构。
+    没有对应索引时回落 `latest.json`，客户端自己判断 `base_version`。
+    """
+    meta_path = UIPACK_DIR / "latest.json"
+    if base:
+        cand = UIPACK_DIR / "by-base" / f"{os.path.basename(base)}.json"
+        if cand.is_file():
+            meta_path = cand
+    if not meta_path.is_file():
+        return {"ok": False, "error": "还没有发布过界面包"}
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception as e:      # noqa: BLE001
+        return {"ok": False, "error": f"latest.json 读不出来：{type(e).__name__}"}
+    fname = str(meta.get("file") or "")
+    if not fname or not (UIPACK_DIR / fname).is_file():
+        return {"ok": False, "error": "界面包文件不存在"}
+    return {"ok": True,
+            "version": str(meta.get("version") or ""),
+            "size": int(meta.get("size") or 0),
+            "sha256": str(meta.get("sha256") or ""),
+            "base_version": str(meta.get("base_version") or ""),
+            "notes": str(meta.get("notes") or "")[:400],
+            "published": str(meta.get("published") or ""),
+            "asked_base": base,
+            "url": f"/v1/ui/{fname}"}
 
 
 def api_app_latest() -> dict:
@@ -1860,11 +2056,32 @@ def api_app_latest() -> dict:
     fname = str(meta.get("file") or "")
     if not fname or not (APK_DIR / fname).is_file():
         return {"ok": False, "error": "安装包文件不存在"}
-    url = (f"http://{_apk_host()}:{APK_PORT}/apk/{fname}" if APK_PORT else "")
+    # 优先用公开域名：443 由 Caddy 反代到 8088，证书是 Let's Encrypt，
+    # 浏览器和系统下载管理器都认。只有没配 `RC_PUBLIC_BASE` 时才退回
+    # 「IP + 明文端口」——那条路在 targetSdk 34 上会被明文策略拦掉。
+    _pub = (CLIENT_PLATFORM_BASE or "").strip().rstrip("/")
+    _cdn = CDN_BASE if CDN_BASE.startswith("https://") else ""
+    if _cdn:
+        # 走 CDN：文件名带版本号，边缘缓存一年，回源从「每人每次 23 MB」
+        # 降到「每个节点一次」。两条 URL 都给绝对地址——
+        #   * 新客户端：url_tls 直接用（CDN 是公共 CA 证书，内置信任链认）；
+        #   * 旧客户端：update.py 把「非 / 开头」的 url_tls 当无效值置空，
+        #     于是 apk_fetch 回落 `url`，同样落在 CDN 上。不用重装 APK。
+        url = f"{_cdn}/apk/{fname}"
+        _tls = url
+    elif _pub.startswith("https://"):
+        url = f"{_pub}/apk/{fname}"
+        _tls = f"/v1/apk/{fname}"
+    elif APK_PORT:
+        url = f"http://{_apk_host()}:{APK_PORT}/apk/{fname}"
+        _tls = f"/v1/apk/{fname}"
+    else:
+        url = ""
+        _tls = f"/v1/apk/{fname}"
     return {"ok": True,
             # 加密地址：App 内部更新走这条（系统下载管理器不认自签证书，
             # 明文又会被 networkSecurityConfig 拦，所以只能 Python + TLS）
-            "url_tls": f"/v1/apk/{fname}",
+            "url_tls": _tls,
             "version": str(meta.get("version") or ""),
             "version_code": int(meta.get("version_code") or 0),
             "file": fname,
@@ -1907,11 +2124,25 @@ class ApkHandler(BaseHTTPRequestHandler):
         f = APK_DIR / name
         if not f.is_file():
             return self._send(404, b"not found")
-        size = f.stat().st_size
+        st = f.stat()
+        size = st.st_size
+        # 文件名带版本（RunnerCoach-v2.1.35-release.apk），内容不会变 → 可以永久缓存，
+        # 给 CDN / 浏览器一个「别再问」的信号。ETag 兜住「同名重发」这种意外：
+        # 缓存层看到 ETag 变了会自动取新的。
+        etag = '"%x-%x"' % (size, st.st_mtime_ns)
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/vnd.android.package-archive")
         self.send_header("Content-Length", str(size))
         self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Connection", "close")
         self.end_headers()
         if self.command == "HEAD":
@@ -1929,8 +2160,25 @@ class ApkHandler(BaseHTTPRequestHandler):
         self.close_connection = True
 
 
+class _Server(ThreadingHTTPServer):
+    """监听队列 128，不是 `socketserver` 默认的 5。
+
+    默认值 5 是**单机玩具的默认**：accept 循环和所有工作线程抢同一把 GIL，
+    工作线程一忙，accept 就排不上，队列瞬间填满 → 内核直接丢掉新到的 SYN，
+    客户端看到的是「连接被重置 / SSLEOFError」。2026-11-28 实测：8 并发还
+    正常，16 个同时打开页面就丢 2 条——而这正是「一个群里跑完比赛同时点开」
+    的形状。CPU 和内存都还很闲，卡的只是这 5 个坑位。
+
+    必须是类属性：`TCPServer.__init__` 里 `server_bind()` 就调
+    `socket.listen(request_queue_size)` 了，构造完再赋值已经晚了一步。
+    """
+
+    daemon_threads = True
+    request_queue_size = 128
+
+
 def _start_apk_server() -> ThreadingHTTPServer:
-    srv = ThreadingHTTPServer(("0.0.0.0", APK_PORT), ApkHandler)
+    srv = _Server(("0.0.0.0", APK_PORT), ApkHandler)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
@@ -1980,7 +2228,7 @@ def main() -> int:
         webapp.start_worker()
     except Exception as e:      # noqa: BLE001 - 网页版坏了不能让整个网关起不来
         print(f"  ！网页版模块未启用：{type(e).__name__}: {e}")
-    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    srv = _Server((HOST, PORT), Handler)
     srv.daemon_threads = True
     if TLS_CERT:
         # 关键：**accept 阶段不握手**。

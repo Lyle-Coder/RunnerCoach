@@ -19,6 +19,14 @@
 # 抓完要恢复直连：adb shell settings put global http_proxy :0
 set -e
 
+# adb 常不在 PATH（本机在 E:\android-toolchain\sdk\platform-tools）。
+# 把几个常见位置补进 PATH，后面就能直接用 adb，不必逐条改。
+for _d in /e/android-toolchain/sdk/platform-tools \
+          "$ANDROID_HOME/platform-tools" "$ANDROID_SDK_ROOT/platform-tools"; do
+  [ -n "$_d" ] && [ -x "$_d/adb.exe" ] && { export PATH="$_d:$PATH"; break; }
+done
+command -v adb >/dev/null 2>&1 || { echo "× 没找到 adb，装好 platform-tools 或设 ANDROID_HOME"; exit 2; }
+
 DEV="${DEV:-127.0.0.1:16384}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT_W="$(cygpath -m "$ROOT" 2>/dev/null || echo "$ROOT")"
@@ -34,6 +42,12 @@ sleep 1
 adb connect "$DEV" >/dev/null        # root 会重启 adbd，重连一次
 adb -s "$DEV" reverse tcp:8080 tcp:8080
 echo "  reverse: 模拟器 127.0.0.1:8080 → 本机 8080"
+
+# MuMu 默认伪装成 HONOR，运动健康据此走 EMUI 私有分支直接崩
+# （NoClassDefFoundError: WindowManagerEx）。改成 Xiaomi 机型。
+# 改机型需要模拟器助手的设置，adb 只能改部分属性；这里尽力改，失败则提示手动。
+adb -s "$DEV" shell "setprop ro.product.brand Xiaomi; setprop ro.product.model 2211133C" >/dev/null 2>&1 || true
+echo "  机型：已尝试设为 Xiaomi 2211133C（若仍崩，请在 MuMu 助手里把机型改成小米后重启）"
 
 # 首次运行时生成 CA
 if [ ! -f "$CA_DIR/mitmproxy-ca-cert.pem" ]; then

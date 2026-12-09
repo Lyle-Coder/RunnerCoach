@@ -186,6 +186,23 @@ def clean_group_data(dry_run: bool, log: list[str]) -> None:
         log.append(f"组数据：清理失败 {type(e).__name__}: {e}")
 
 
+def clean_shares(dry_run: bool, log: list[str]) -> None:
+    """过期分享（默认 90 天）。保留期在 `server/share.py` 的 DAYS 一处定义。"""
+    try:
+        sys.path.insert(0, str(APP_DIR))
+        import share  # noqa: PLC0415
+
+        if dry_run:
+            st = share.stats()
+            log.append(f"分享：现有 {st['shares']} 条 / {st['bytes'] // 1024} KB"
+                       f"（dry-run 不删，保留期 {share.DAYS} 天）")
+            return
+        n = share.prune()
+        log.append(f"分享：已删 {n} 条过期链接" if n else "分享：没有过期链接")
+    except Exception as e:      # noqa: BLE001
+        log.append(f"分享：清理失败 {type(e).__name__}: {e}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
@@ -212,6 +229,7 @@ def main() -> int:
     freed += clean_apk(a.dry_run, keep_apk, log)
     freed += clean_backup(a.dry_run, a.keep_days, log)
     clean_journal(a.dry_run, journal_max, log)
+    clean_shares(a.dry_run, log)
     if not a.skip_groups:
         clean_group_data(a.dry_run, log)
 

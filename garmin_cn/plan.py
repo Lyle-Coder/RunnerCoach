@@ -314,7 +314,7 @@ def annotate(data: dict, activity_days: set[str] | None = None,
     today = today or dt.date.today().isoformat()
     done = set(data.get("done_days") or []) if int(data.get("classify") or 0) >= CLASSIFY_REV else set()
     done |= {d for d in (activity_days or set()) if d}
-    from .sports import completion
+    from .sports import completion, trained_family
     # Dates establish that training occurred, never that a particular course was completed.
     evidence = list(activities or [])
     for w in data.get("week") or []:
@@ -336,6 +336,12 @@ def annotate(data: dict, activity_days: set[str] | None = None,
         # 计划外的活动被算进了计划完成率。
         w["trained"] = trained
         w["done"] = has_plan and completion(w.get("items") or [], [a for a in evidence if a.get("date") == w["date"]])
+        # 「练了但没练够」和「练的是别的项目」要分开。以前界面只有「有活动
+        # 就算已练」一档：课表 6 km 跑步、当天只骑了 4.2 km 通勤也被标「已练」。
+        # None = 记录里没有类型信息，界面沿用旧口径（宁可宽，不要误判成没练）。
+        w["partial"] = (trained_family(
+            w.get("items") or [], [a for a in evidence if a.get("date") == w["date"]])
+            if has_plan and not w["done"] else None)
         # 有计划以外还练过：单独记一笔，界面上叫「计划外」，不计入完成率
         w["extra"] = (not has_plan) and trained and w["date"] <= today
         # 今天还没过完，谈不上「没完成」
@@ -344,6 +350,9 @@ def annotate(data: dict, activity_days: set[str] | None = None,
     if t:
         t["trained"] = t.get("date") in done
         t["done"] = completion(t.get("items") or [], [a for a in evidence if a.get("date") == t.get("date")])
+        t["partial"] = (trained_family(
+            t.get("items") or [], [a for a in evidence if a.get("date") == t.get("date")])
+            if (t.get("items") or []) and not t["done"] else None)
         t["missed"] = False
 
     data["done_days"] = sorted(done)

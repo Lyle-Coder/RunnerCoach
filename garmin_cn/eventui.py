@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import io
 import re
 import urllib.parse as _up
@@ -60,7 +59,7 @@ CSS = """<style>
   border-bottom:1px solid var(--line);margin:0}
 .grow:last-child{border-bottom:0}
 .gchk{flex:none;width:20px;height:20px;margin:1px 0 0;padding:0;border-radius:6px;
-  border:1.5px solid rgba(127,138,151,.55);background:transparent;color:#070B12;
+  border:1.5px solid var(--ink-3,var(--line));background:transparent;color:#070B12;
   font-size:14px;line-height:1;font-weight:600;cursor:pointer;
   display:flex;align-items:center;justify-content:center}
 .gchk.on{background:var(--ok);border-color:var(--ok);color:var(--bg)}
@@ -121,7 +120,7 @@ select.fi{cursor:pointer}
 /* 删除按钮：视觉上是小字「删」，命中区给到 44×44（手指按得准），
    多出来的高度用负 margin 吃掉，行高不受影响。 */
 .dbtn{flex:none;min-width:44px;min-height:44px;padding:0;border-radius:10px;
-  cursor:pointer;border:1px solid rgba(224,106,95,.35);background:transparent;
+  cursor:pointer;border:1px solid var(--bad-line,var(--bad));background:transparent;
   color:var(--bad);font-size:12px;line-height:1;margin:-10px -4px -10px 0}
 .dinline{margin:0}
 .drb{font-size:12px;color:var(--ink-2);line-height:1.75;margin-top:3px;
@@ -143,7 +142,7 @@ select.fi{cursor:pointer}
 .dfa{display:flex;gap:6px;flex:none;margin-left:8px}
 .dfa .dfb{margin-left:0}
 /* 附件里的删除：和「预览 / 系统打开」同排但红一档，误点代价高 */
-.dfa .dfb.danger{color:var(--bad);border-color:rgba(224,106,95,.42);
+.dfa .dfb.danger{color:var(--bad);border-color:var(--bad-line,var(--bad));
   background:transparent}
 .dfa .dfb.danger:active{background:var(--bad-soft)}
 /* 行程与预订：一行一件事，左边标签、中间倒计时、右边日期与出处 */
@@ -151,11 +150,11 @@ select.fi{cursor:pointer}
   border-top:1px solid var(--line)}
 .trip:first-of-type{border-top:0}
 .tk{flex:none;font-size:11px;padding:1px 7px;border-radius:999px;
-  border:1px solid rgba(127,138,151,.3);color:var(--ink-2);line-height:1.6}
-.tk.flight{color:#8CC2FF;border-color:rgba(140,194,255,.4)}
-.tk.train{color:var(--ok);border-color:var(--ok-soft)}
-.tk.stay{color:var(--warn);border-color:rgba(214,167,90,.4)}
-.tk.race{color:var(--bad);border-color:rgba(224,106,95,.4)}
+  border:1px solid var(--line);color:var(--ink-2);line-height:1.6}
+.tk.flight{color:var(--blue);border-color:var(--line-brand)}
+.tk.train{color:var(--ok);border-color:var(--ok-line,var(--ok))}
+.tk.stay{color:var(--warn);border-color:var(--warn-line,var(--warn))}
+.tk.race{color:var(--bad);border-color:var(--bad-line,var(--bad))}
 .td{flex:none;font-size:11px;color:var(--ink-2);
   font-variant-numeric:tabular-nums}
 .td.warn{color:var(--warn)}
@@ -184,6 +183,8 @@ select.fi{cursor:pointer}
 /* 俯视图：SVG 是 720×360 的定尺，宽度拉满、高度按比例 */
 .cmap{margin-top:10px}
 .cmap svg{display:block;width:100%;height:auto;border-radius:10px}
+/* 盒子按设计比例（MAP_W:MAP_H）撑开，地图和轨迹一起等比缩放 */
+.cmap>div{max-width:100%}
 .maplg{display:flex;flex-wrap:wrap;gap:12px;margin:5px 0 2px;
   font-size:11px;color:var(--ink-2)}
 .maplg i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px}
@@ -237,7 +238,7 @@ select.fi{cursor:pointer}
 .evbar::-webkit-scrollbar{display:none}
 .ev{flex:none;display:flex;flex-direction:column;gap:1px;text-decoration:none;
   padding:7px 11px;border-radius:10px;background:var(--surface-2);
-  border:1px solid rgba(127,138,151,.22)}
+  border:1px solid var(--line)}
 .ev b{font-size:12px;font-weight:600;color:var(--ink-2)}
 .ev span{font-size:11px;color:var(--ink-2);opacity:.8}
 .ev.on{background:var(--ok-soft);border-color:var(--ok)}
@@ -291,7 +292,7 @@ select.fi{cursor:pointer}
 .ev.add{justify-content:center;border-style:dashed;opacity:.85}
 .ev.add b{font-size:14px}
 .errbar{margin:0 0 12px;padding:9px 12px;border-radius:10px;font-size:12px;
-  background:var(--bad-soft);border:1px solid rgba(224,106,95,.38);color:var(--bad)}
+  background:var(--bad-soft);border:1px solid var(--bad-line,var(--bad));color:var(--bad)}
 </style>"""
 
 
@@ -374,69 +375,33 @@ def _spark(profile: list, tick_km: float = 0) -> str:
 
 
 def _amap_gcj(lat, lon, name: str = ""):
-    """返回 (GCJ 纬, GCJ 经, 清洗过的名称)，转不了就返回 None。
+    """旧页的薄别名：真实现已挪到 `garmin_cn/amap.py`（SPA 共用一份）。"""
+    from . import amap as AM
 
-    轨迹和 trip.json 存的都是 WGS-84，高德 App 的 `androidamap://` 和网页
-    URI 都要 GCJ-02；直接塞 WGS 会偏 400~500 m，导航导到隔壁街。
-    两种入口共用这一处转换，别各写一遍。名称里的逗号换成空格：动作串用
-    逗号分隔，Kotlin 侧 split(",", 3) 才不会把地名切开。
-    """
-    try:
-        from . import basemap as BM
-
-        glat, glon = BM.to_gcj(float(lat), float(lon))
-    except Exception:
-        return None
-    return glat, glon, str(name or "位置").replace(",", " ")[:30]
+    return AM.gcj(lat, lon, name)
 
 
 def _amap_url(lat, lon, name: str, nav: bool = True) -> str:
-    """高德网页 URI：桌面浏览器直接用，App 里给「没装高德」兜底。
+    """高德网页 URI：桌面浏览器直接用，App 里给「没装高德」兜底。"""
+    from . import amap as AM
 
-    `nav=True` **不传 from**：高德在移动端会自动把当前位置填成起点；
-    `nav=False` 是单点标注，只定位不规划路线。
-    """
-    g = _amap_gcj(lat, lon, name)
-    if not g:
-        return ""
-    glat, glon, label = g
-    if nav:
-        q = _up.urlencode({"to": f"{glon:.6f},{glat:.6f},{label}",
-                           "mode": "car", "coordinate": "gaode",
-                           "callnative": "1", "src": "RunnerCoach"}, safe=",")
-        return "https://uri.amap.com/navigation?" + q
-    q = _up.urlencode({"position": f"{glon:.6f},{glat:.6f}",
-                       "name": label, "coordinate": "gaode",
-                       "callnative": "1", "src": "RunnerCoach"}, safe=",")
-    return "https://uri.amap.com/marker?" + q
+    return AM.nav_url(lat, lon, name) if nav else AM.marker_url(lat, lon, name)
 
 
 def _amap_act(lat, lon, name: str, nav: bool = True) -> str:
-    """原生动作载荷：让 Kotlin 用 `androidamap://` 直接拉起高德 App。
+    """原生动作载荷：让 Kotlin 用 `androidamap://` 直接拉起高德 App。"""
+    from . import amap as AM
 
-    格式 `amapNav|amapView:经度,纬度,URL编码的名称`。以前走网页 URI 的
-    `callnative=1`，要浏览器先打开高德网页再由网页唤起 App，多一跳且常被
-    国产 ROM / 浏览器拦掉，用户看到的就是「打开网页」。现在 WebView 里点
-    一下直接发 Intent；桌面浏览器没有 GC 桥，仍走 href 的网页兜底。
-    """
-    g = _amap_gcj(lat, lon, name)
-    if not g:
-        return ""
-    glat, glon, label = g
-    kind = "amapNav" if nav else "amapView"
-    return f"{kind}:{glon:.6f},{glat:.6f},{_up.quote(label, safe='')}"
+    return AM.act(lat, lon, name, nav=nav)
 
 
 def _pin_tag(coords: list) -> str:
     """POI 变了就换一张底图：取景里要装下酒店，缓存名必须跟着坐标变。
 
-    不带这层的话，加完住宿仍命中导入 GPX 时那张「只按轨迹取景」的缓存，
-    酒店会落在画幅外，看一眼像是没标上。
+    这段连同映射都挪到了 `event.pin_tag`：新页（SPA）也要拼同一个缓存名，
+    各写一份的话，两个页面会互相把对方的底图挤掉。
     """
-    if not coords:
-        return ""
-    raw = "|".join("%.5f,%.5f" % (float(a), float(b)) for a, b in coords)
-    return "-p" + hashlib.md5(raw.encode("utf-8")).hexdigest()[:6]
+    return E.pin_tag(coords)
 
 
 def _course_pins(slug: str, line: list) -> list[dict]:
@@ -491,21 +456,7 @@ def _course_map(slug: str, stats: dict) -> str:
     剖面回答「哪一段在爬」，俯视图回答「它在哪儿」；起点、终点、住哪儿
     是赛前真正要找的三个点：点一下只为「看位置」，导航走图下那排按钮。
     """
-    line = stats.get("polyline") or []
-    if len(line) < 2:
-        # 加 polyline 之前导的老数据：现读一次 GPX，顺便补写回 stats，
-        # 免得每次打开赛事页都解析一遍几 MB 的 XML
-        try:
-            g = E._dir(slug) / "track.gpx"
-            if g.is_file():
-                r = E.parse_gpx(g, slug=slug, save=False)
-                line = r.get("polyline") or []
-                if line:
-                    _s2 = dict(stats)
-                    _s2["polyline"] = line
-                    E._write(slug, "track_stats.json", _s2)
-        except Exception:
-            line = []
+    line = E.track_line(slug, stats)
     if len(line) < 2:
         return ""
 
@@ -531,8 +482,10 @@ def _course_map(slug: str, stats: dict) -> str:
     try:
         from . import actcard as AC
 
+        # fluid=True：备赛页是自适应宽度（手机上正文只有 ~350px），
+        # 死宽的 720px 地图会把右边整块切掉——「地图超出画面」。
         svg = AC.track_svg(line, E.MAP_W, E.MAP_H,
-                           basemap=bm, href=href, pins=pins)
+                           basemap=bm, href=href, pins=pins, fluid=True)
     except Exception:
         return ""
     cap = ("含高德底图 · 只作地形参考；<b>点标注可看位置，导航用下面的按钮</b>" if bm
@@ -923,7 +876,11 @@ def _hms(sec) -> str:
     return "%d:%02d:%02d" % (t // 3600, t % 3600 // 60, t % 60)
 
 
-def render_page(qs: dict | None = None) -> str:
+def render_page(qs: dict | None = None, web: bool = False) -> str:
+    """赛事页。`web=True` 是网页版：**附件上传 / 改名 / GPX / 规程截图 OCR 不渲染**
+    —— 这几样要走 multipart/raw 通道，网页端还没有；与其摆一个点不动的按钮，
+    不如说清楚「在手机上加」。
+    """
     qs = qs or {}
 
     def _q(k: str) -> str | None:
@@ -1224,16 +1181,16 @@ def render_page(qs: dict | None = None) -> str:
     except (TypeError, ValueError):
         _yr = 0
     _yr = _yr or dt.date.today().year
-    docs_rows, _idx = [], 0
+    docs_rows = []
     for _k in E.DOC_KINDS:
         part = [x for x in dcs["items"] if x["kind"] == _k]
         if not part:
             continue
         docs_rows.append(f'<div class="dg">{ui.esc(E.DOC_KINDS[_k])}</div>')
         for it in part:
-            i_now = None if it.get("locked") else _idx
-            if not it.get("locked"):
-                _idx += 1
+            # 用 docs() 给的原始下标，不再自己数：按分类分组后自己数出来的
+            # 序号和 docs.json 里的位置对不上，删一次就会删错条目
+            i_now = None if it.get("locked") else it.get("idx")
             body = ui.esc(it["body"]).replace("\n", "<br>")
             link = (f'<a class="dlink" href="{ui.esc(it["url"])}">{ui.esc(it["url"])}</a>'
                     if it.get("url") else "")
@@ -1292,7 +1249,7 @@ def render_page(qs: dict | None = None) -> str:
             stem = f["name"].rsplit(".", 1)[0]
             rename_form = (
                 '<details class="dmore"><summary>改名</summary>'
-                '<form class="frm" method="post" action="/__event/file">' + HID
+                '<form class="frm" method="post" action="/__event/file_op">' + HID
                 + '<input type="hidden" name="act" value="rename">'
                 f'<input type="hidden" name="name" value="{ui.esc(f["name"])}">'
                 '<div class="frow"><label>新名字<input class="fi" name="new_name" '
@@ -1300,19 +1257,34 @@ def render_page(qs: dict | None = None) -> str:
                 '<div class="fbtns"><button class="btn" type="submit">保存</button>'
                 '<span class="fhint">扩展名自动保留</span></div></form></details>')
             del_form = (
-                '<form class="dinline" method="post" action="/__event/file" '
+                '<form class="dinline" method="post" action="/__event/file_op" '
                 'onsubmit="return confirm(&quot;删掉这个附件？删了要重新上传&quot;)">'
                 + HID + '<input type="hidden" name="act" value="del">'
                 f'<input type="hidden" name="name" value="{ui.esc(f["name"])}">'
                 '<button class="dfb danger" type="submit" '
                 f'aria-label="删除附件 {ui.esc(f["name"])}">删除</button></form>')
-            rows_f.append(
-                f'<div class="df"><div class="dfl">'
-                f'<a class="dfn" href="{prev}">{ui.esc(f["name"])}</a>'
-                f'<span class="dfs">{size}</span></div>'
-                f'<div class="dfa"><a class="dfb" href="{prev}">预览</a>'
-                f'<button class="dfb" data-act="openUrl:{url}" type="button">用其他应用打开</button>'
-                + del_form + "</div>" + rename_form + "</div>")
+            if web:
+                # 网页版：链接走 `/app/event-file/<slug>/<name>`（服务端校验过
+                # 路径与扩展名），浏览器自己就能预览 PDF / 图片。
+                # 「用其他应用打开」是 App 的本机动作，网页上没有，不显示。
+                _link = "/app/event-file/%s/%s" % (slug, _up.quote(f["name"]))
+                rows_f.append(
+                    f'<div class="df"><div class="dfl">'
+                    f'<a class="dfn" href="{ui.esc(_link)}" target="_blank" '
+                    f'rel="noopener">{ui.esc(f["name"])}</a>'
+                    f'<span class="dfs">{size}</span></div>'
+                    f'<div class="dfa">'
+                    f'<a class="dfb" href="{ui.esc(_link)}" target="_blank" '
+                    f'rel="noopener">打开</a>'
+                    + del_form + "</div>" + rename_form + "</div>")
+            else:
+                rows_f.append(
+                    f'<div class="df"><div class="dfl">'
+                    f'<a class="dfn" href="{prev}">{ui.esc(f["name"])}</a>'
+                    f'<span class="dfs">{size}</span></div>'
+                    f'<div class="dfa"><a class="dfb" href="{prev}">预览</a>'
+                    f'<button class="dfb" data-act="openUrl:{url}" type="button">用其他应用打开</button>'
+                    + del_form + "</div>" + rename_form + "</div>")
         files_html = ('<div class="dg">附件 · 点名字在软件内预览；PDF / Office 走系统应用</div>'
                       + "".join(rows_f))
 
@@ -1336,13 +1308,37 @@ def render_page(qs: dict | None = None) -> str:
 
     docs_card = (
         '<p class="hint">赛前要翻的东西都放这里：规则、交通住宿、领物、报名凭证、成绩。'
-        + "规程 PDF、参赛号截图可以点右上「传附件」直接选文件。"
+        + ("规程 PDF、参赛号截图可以点下面的「选文件」直接上传。" if web
+           else "规程 PDF、参赛号截图可以点右上「传附件」直接选文件。")
         + '<b>订好的酒店 / 航班 / 高铁请到 <a href="#trip">行程与预订</a> 单条添加</b>：'
         + "那里能定位并在赛道图上标点，也会单独提醒。</p>"
-        + '<div class="pager" style="margin:10px 0 2px">'
-          f'<div class="btn primary" data-act="attach:{slug}">传附件</div>'
-          '<span class="fhint" style="margin-left:10px">PDF / 图片 / 文本，单个 ≤ 20 MB</span>'
-          "</div>"
+        + ('<div class="pager" style="margin:10px 0 2px">'
+           '<label class="btn primary" style="cursor:pointer">选文件'
+           '<input type="file" id="ev-attach" hidden '
+           'accept=".pdf,.png,.jpg,.jpeg,.txt,.md,.csv,.xlsx,.docx"></label>'
+           '<span class="fhint" style="margin-left:10px">PDF / 图片 / 文本，单个 ≤ 20 MB</span>'
+           '</div>'
+           '<p class="hint" id="ev-attach-msg"></p>'
+           # 网页版上传走 raw body（不是 multipart）：标准库没有解析器，
+           # 手写一份等于多一处会出错的二进制处理。fetch 直接把 File 当 body。
+           '<script>(function(){var el=document.getElementById("ev-attach");'
+           'if(!el)return;el.onchange=function(){var f=this.files&&this.files[0];'
+           'if(!f)return;var box=document.getElementById("ev-attach-msg");'
+           'if(box)box.textContent="正在上传 "+f.name+"…";'
+           'fetch("/app/upload/event-file?slug=' + slug + '&name="'
+           '+encodeURIComponent(f.name),{method:"POST",body:f})'
+           '.then(function(r){return r.json();})'
+           '.then(function(d){'
+           'if(d.ok){location.href="/app/event?slug=' + slug + '&ok="'
+           '+encodeURIComponent(d.msg||"已添加附件")+"#docs";}'
+           'else if(box){box.textContent=d.error||"上传失败";}'
+           '}).catch(function(){if(box)box.textContent="网络断了，稍后再试";});'
+           '};})();</script>'
+           if web else
+           '<div class="pager" style="margin:10px 0 2px">'
+           f'<div class="btn primary" data-act="attach:{slug}">传附件</div>'
+           '<span class="fhint" style="margin-left:10px">PDF / 图片 / 文本，单个 ≤ 20 MB</span>'
+           "</div>")
         + ("".join(docs_rows) if docs_rows else
            '<div class="sub2">还没有文字资料，下面加一条。</div>')
         + files_html + doc_form)
@@ -1777,36 +1773,43 @@ _PREVIEW_TEXT = (".txt", ".md", ".csv", ".ics", ".json")
 _PREVIEW_IMG = (".png", ".jpg", ".jpeg")
 
 
-def render_doc_page(qs: dict | None = None) -> str:
+def render_doc_page(qs: dict | None = None, web: bool = False) -> str:
     """附件在软件内预览：图片直接显示，文本原样排版，PDF / Office 明说去哪看。
 
     WebView 没有内置 PDF 渲染器，硬塞 iframe 只会得到一块空白；
     这类文件老实给「用系统应用打开」，比做一个假预览诚实。
+
+    `web=True` 两处不同，都是**能力**差异不是设计差异：
+    - 附件地址在 `/app/event-file/` 下（网页版统一收进 /app）；
+    - 浏览器自己能内联 PDF，所以那支给「在新窗口打开」的普通链接，
+      而不是 App 的 `data-act="openUrl:"`（网页没有原生桥，点了不会有反应）。
     """
     qs = qs or {}
+    _base = "/app" if web else ""
 
     def _q(k: str) -> str:
         return (qs.get(k) or [""])[0].strip()
 
     slug, name = _q("slug"), _q("name")
     if not slug or not name or "/" in name or "\\" in name or name.startswith("."):
-        return ui.page("EVENT · 资料", "打不开这个附件", "", 
+        return ui.page("EVENT · 资料", "打不开这个附件", "",
                        '<div class="dbig">文件名不合法。</div>'
-                       '<div class="pager"><a class="btn" href="/event">返回赛事</a></div>',
-                       back=("返回赛事", "/event"))
+                       f'<div class="pager"><a class="btn" href="{_base}/event">'
+                       '返回赛事</a></div>',
+                       back=("返回赛事", f"{_base}/event"))
     try:
         slug = E.active_slug(slug)
     except ValueError:
         return ui.page("EVENT · 资料", "找不到这场赛事", "",
                        '<div class="dbig">赛事可能已经被删除。</div>',
-                       back=("返回赛事", "/event"))
+                       back=("返回赛事", f"{_base}/event"))
     fp = E._dir(slug) / name
     if not fp.is_file():
         return ui.page("EVENT · 资料", "附件不见了", "",
                        f'<div class="dbig">赛事目录里没有 {ui.esc(name)}。</div>',
-                       back=("返回赛事", "/event"))
+                       back=("返回赛事", f"{_base}/event"))
     suf = fp.suffix.lower()
-    raw_url = "/event-file/%s/%s" % (slug, _up.quote(name))
+    raw_url = "%s/event-file/%s/%s" % (_base, slug, _up.quote(name))
     if suf in _PREVIEW_IMG:
         body = (f'<img class="dimg" id="pvImg" src="{raw_url}" '
                 f'alt="{ui.esc(name)}">'
@@ -1824,6 +1827,11 @@ def render_doc_page(qs: dict | None = None) -> str:
         except OSError as e:
             text = "读不出来：%s" % e
         body = f'<pre class="dpre">{ui.esc(text)}</pre>'
+    elif web:
+        body = ('<div class="dbig">浏览器能直接打开 PDF；Office 文档请下载后用本地应用看。</div>'
+                f'<div class="pager" style="justify-content:center">'
+                f'<a class="btn primary" href="{raw_url}" target="_blank" '
+                'rel="noopener">在新窗口打开</a></div>')
     else:
         body = ('<div class="dbig">手机里没有内置的 PDF / Office 渲染器，'
                 '点下面用系统应用打开。</div>'
@@ -1835,4 +1843,5 @@ def render_doc_page(qs: dict | None = None) -> str:
                    f"{slug} · {size}",
                    '<div class="card">' + _PV_CSS + body + "</div>",
                    chips=ui.chip(suf.lstrip(".").upper()),
-                   back=("返回赛事", "/event#docs"))
+                   back=("返回赛事", f"{_base}/event#docs"))
+

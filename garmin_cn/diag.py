@@ -24,6 +24,15 @@ def log_path() -> Path:
     return root / "data" / "diag.log"
 
 
+def log(scope: str, msg: str) -> None:
+    """记一条人话（不是异常）：用来留「这次同步到底拿到了什么」这种证词。
+
+    出问题时最缺的从来不是堆栈，而是事实——「睡眠有没有被拉回来」这件事
+    以前在库里看不出来（拿不到就是 NULL，和没同步过一模一样），只能靠猜。
+    """
+    log_exc(scope, msg)
+
+
 def log_exc(scope: str, exc: BaseException | str) -> None:
     """记一条。写不进去也绝不抛——日志不该把主流程拖垮。"""
     p = log_path()

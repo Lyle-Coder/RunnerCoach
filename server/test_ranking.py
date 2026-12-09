@@ -237,6 +237,22 @@ def main() -> int:
     many = R.prediction_result({v: 2 for v in (1, 3, 4, 5, 6, 7, 8, 9)}, act, goals)
     check("加成封顶 10 分", max(many["bonus"].values()) <= R.BONUS_MAX, str(many["bonus"]))
 
+    print("\n12b. 周没结束就不结算（2026-11-27 用户报「没结算就显示猜中加分」）")
+    check("周日当天仍算进行中", R.week_closed("2026-11-29", "2026-11-29") is False, "")
+    check("周一算上周已结束", R.week_closed("2026-11-30", "2026-11-29") is True, "")
+    check("周中更没关", R.week_closed("2026-11-25", "2026-11-29") is False, "")
+    pr_p = R.pair_results(pr, {1: 105, 2: 25}, closed=False)
+    check("周内让分赛给 pending，不判逆袭",
+          pr_p[0]["result"] == "pending", str(pr_p))
+    check("pending 也带实际里程（页面要写进度）",
+          pr_p[0].get("small_actual") == 25.0, str(pr_p))
+    pd = R.prediction_result({1: 2, 4: 2}, {1: 2, 2: 0}, goals, closed=False)
+    check("周内预言不结算、不产生加分",
+          not pd["bonus"] and all(r["result"] == "pending" for r in pd["rows"]), str(pd))
+    pd2 = R.prediction_result({1: 9}, {1: 0}, goals, closed=False)
+    check("周内猜没目标的仍是 unknown",
+          pd2["rows"][0]["result"] == "unknown", str(pd2))
+
     print("\n13. 加分并进赛季分")
     base_rows = {1: [day("2026-11-16", 50000)]}
     plain = R.build(base_rows, {})

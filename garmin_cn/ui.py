@@ -23,7 +23,9 @@ from pathlib import Path
 
 from . import brand as BR
 from . import design as D
+from . import i18n as I18N
 from . import screen as SC
+from . import todayapi as T
 from .icons import ico
 
 # 与 android values/colors.xml、aiui.CSS、report.CSS 保持同一组色值。
@@ -87,7 +89,7 @@ a{color:var(--brand-ink);text-decoration:none}
 .meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
 .chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:3px 9px;
   border-radius:999px;background:rgba(15,22,34,.72);border:1px solid var(--line);color:var(--ink2)}
-.chip.ok{background:var(--brand-soft);border-color:rgba(59,130,246,.34);color:var(--brand-ink)}
+.chip.ok{background:var(--brand-soft);border-color:var(--line-brand);color:var(--brand-ink)}
 a.chip{min-height:44px;padding:0 14px;justify-content:center}
 .chip b{font-weight:600;color:var(--ink)}
 .chip.warn{background:var(--amber-soft);border-color:var(--warn);color:var(--warn)}
@@ -98,12 +100,12 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
   padding:0 10px;border-radius:var(--r-pill);font-size:var(--fs-micro,11px);
   font-weight:600;white-space:nowrap;border:1px solid transparent;
   font-variant-numeric:tabular-nums}
-.pill.ok{color:var(--ok);background:var(--ok-soft);border-color:rgba(63,211,154,.28)}
+.pill.ok{color:var(--ok);background:var(--ok-soft);border-color:var(--ok-line)}
 .pill.run{color:var(--brand-ink);background:var(--brand-soft);border-color:var(--line-brand)}
-.pill.warn{color:var(--warn);background:var(--warn-soft);border-color:rgba(245,165,36,.28)}
-.pill.bad{color:var(--bad);background:var(--bad-soft);border-color:rgba(242,85,90,.28)}
+.pill.warn{color:var(--warn);background:var(--warn-soft);border-color:var(--warn-line)}
+.pill.bad{color:var(--bad);background:var(--bad-soft);border-color:var(--bad-line)}
 /* 虚线灰：计划外、跳过这类「有这件事但不算计划内」的状态 */
-.pill.mute{color:var(--ink-3);background:transparent;border:1px dashed rgba(148,163,184,.38)}
+.pill.mute{color:var(--ink-3);background:transparent;border:1px dashed var(--line-strong)}
 /* 中性胶囊：既不是状态也不是动作，只是「几个并列的选项」（今日建议、
    筛选条件）。用灰边灰字，别和表示状态的彩色胶囊抢注意力。 */
 .pill.ghost{color:var(--ink-2);background:var(--surface-2);
@@ -221,6 +223,21 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
   overflow:hidden;word-break:break-word}
 .row .d{font-size:12px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+/* 活动底纹槽（轨迹剪影 / 肌肉图）：历史页活动行与今日页最近活动共用。
+   尺寸、配色只在这里定义一次——两处各写一份，改色时迟早漏一处。
+   页面只负责「槽放在哪」（right / 让位宽度）。 */
+.rb{position:absolute;top:50%;right:34px;width:96px;height:56px;
+  transform:translateY(-50%);pointer-events:none}
+.rb svg{width:100%;height:100%;display:block}
+.rb .rb-tr{opacity:.30}
+.rb .rb-tr path{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.rb .rb-mu{opacity:.55}
+.rb .rb-mu .sil{fill:#33425A}
+.rb .rb-mu .ms{fill:#4A5F7E}
+.rb .rb-mu .m2{fill:#8B6FD8;opacity:.65}
+.rb .rb-mu .m1{fill:#C2A8FF;opacity:.95}
+.row{position:relative}
+.row.has-art .tx{padding-right:92px}
 .row .go{margin-left:auto;color:var(--faint);font-size:16px;flex:0 0 auto}
 /* 行尾开关：和数据源那种「当前用哪个」不同，它表示服务开不开。
    视觉上只有 38×22，但**命中区做到 44×44**——22px 高的可点元素手指按不准，
@@ -229,10 +246,11 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
 .row .sw{position:relative;flex:0 0 auto;margin-left:auto;width:44px;height:44px;
   cursor:pointer}
 .row .sw::before{content:"";position:absolute;left:3px;top:11px;width:38px;height:22px;
-  border-radius:10px;background:var(--line-strong);transition:background .18s}
+  box-sizing:border-box;border-radius:10px;background:var(--ink-3);opacity:.42;
+  transition:background .18s,opacity .18s}
 .row .sw i{position:absolute;left:5px;top:13px;width:18px;height:18px;border-radius:50%;
-  background:var(--ink-inv);transition:transform .18s,background .18s}
-.row .sw.on::before{background:var(--ok)}
+  background:var(--ink);transition:transform .18s,background .18s}
+.row .sw.on::before{background:var(--ok);opacity:1}
 .row .sw.on i{transform:translateX(16px);background:var(--bg)}
 .acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 /* 「我的」页 2 列网格：图标在左，标题 + 一行说明在右，整卡固定 68px，
@@ -278,7 +296,7 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
   color:var(--ink-inv);font-weight:600}
 /* 危险按钮（解散组这类不可逆动作）：红描边 + 红字，不填实色——
    填实色会让人以为「这已经按下去了」。全局一份，别在页面里各写一套。 */
-.btn.danger{border-color:rgba(242,85,90,.42);color:var(--bad)}
+.btn.danger{border-color:var(--bad-line);color:var(--bad)}
 .btn.danger:active{background:var(--bad-soft)}
 .btn:active{opacity:.85}
 .empty{padding:20px 4px;font-size:14px;color:var(--muted);line-height:1.8}
@@ -294,12 +312,19 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
 .link-act{display:inline-flex;align-items:center;min-height:44px;
   color:var(--brand-ink);text-decoration:none}
 .foot{margin-top:30px;padding-top:14px;border-top:1px solid var(--line2);
-  font-size:11px;color:var(--faint);line-height:1.8}
+  font-size:11px;color:var(--faint);line-height:1.8;text-align:center}
+.foot .rc-foot{margin-right:0;gap:6px}
+.foot .rc-foot .copy{color:var(--faint);font-weight:400}
 form.filters{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
 form.filters label{display:inline-flex;gap:5px;align-items:center;font-size:12px;color:var(--muted)}
 input,select{font-family:inherit;font-size:12px;color:var(--ink);
   background:var(--surface-2);border:1px solid var(--line);border-radius:10px;
-  padding:7px 9px;max-width:100%}
+  padding:7px 9px;max-width:100%;min-height:40px}
+/* 触控目标：表单控件也是要点的东西，32px 高的输入框在手机上要瞄准。
+   checkbox/radio/range 例外——它们的命中区是外面那个 label，撑到 40 只会
+   把整行布局顶歪（`label.row.pick` 才是被量的那个）。 */
+input[type=checkbox],input[type=radio],input[type=range],
+input[type=hidden],input[type=file]{min-height:0}
 input:focus,select:focus{outline:none;border-color:var(--brand);
   box-shadow:0 0 0 3px var(--brand-soft)}
 .pager{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
@@ -310,6 +335,10 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
   padding:16px 18px;position:relative;overflow:hidden}
 .plan-hero .t{font-size:var(--fs-h1,24px);font-weight:600;line-height:1.3;
   letter-spacing:-.6px}
+/* 标题 + 完成胶囊：首页与计划页共用一个函数渲染，样式也放一处 */
+.plan-hero .ph{display:flex;align-items:flex-start;gap:10px}
+.plan-hero .ph .t{flex:1;min-width:0}
+.plan-hero .ph .pill{flex:0 0 auto;margin-top:3px}
 /* 本周完成的 6 段小条：比「2/6 次」更容易一眼看出还剩几次 */
 .wseg{display:flex;gap:4px;align-items:center;margin-top:12px}
 .wseg i{flex:0 0 auto;width:26px;height:6px;border-radius:999px;
@@ -339,7 +368,7 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
    原来是「左侧 3px 条」——一条竖线在整行里太弱，扫一眼分不出哪行是今天。 */
 .wrow.today{background:var(--surface-2);border-color:var(--line-brand);
   box-shadow:0 0 0 1px var(--line-brand)}
-.wrow.today .wd{color:var(--brand-ink);box-shadow:inset -1px 0 0 rgba(96,165,250,.22)}
+.wrow.today .wd{color:var(--brand-ink);box-shadow:inset -1px 0 0 var(--line-brand)}
 .wrow.rest .wb{color:var(--muted);font-weight:400}
 /* 草稿页要看清「为什么这么排」和每节课的说明，不能像周视图那样省略号截断 */
 .whyrow{display:flex;gap:8px;font-size:12px;color:var(--ink2);
@@ -486,6 +515,30 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
 .fold-lg>summary{font-size:var(--fs-body,14px);font-weight:600;color:var(--ink);
   padding-bottom:8px}
 .fold-lg>summary .fx{color:var(--ink-3)}
+/* 数据源折叠：四家并排的小圆标 + 一句状态，收起来只占一行。
+   颜色只做「这是谁」的标识，状态交给右下角那个点 —— 一屏里四块品牌色已经
+   够花了，再用底色表达状态会看不清。 */
+.srcfold{border-top:0;margin-top:0}
+/* 摘要行自己就是一张卡（和下面的 `.row` 同一套盒模型）：不用 .card 包一层，
+   否则行卡套在卡里，边框叠边框，看着像画坏了。 */
+.srcfold>summary{position:relative;list-style:none;cursor:pointer;display:flex;
+  align-items:center;gap:12px;min-height:64px;padding:10px 14px;color:inherit;
+  background:var(--surface);border:1px solid var(--line);border-radius:14px;
+  box-shadow:var(--shadow)}
+.srcfold>summary::-webkit-details-marker{display:none}
+.srcfold[open]>summary{margin-bottom:8px;border-color:var(--line-brand)}
+.srcstack{display:flex;align-items:center;flex:0 0 auto}
+.bmark{position:relative;display:inline-flex;flex:0 0 auto}
+.bmark+.bmark{margin-left:7px}
+.bmark>i{position:absolute;right:-1px;bottom:-1px;width:8px;height:8px;
+  border-radius:50%;background:var(--muted);border:2px solid var(--surface)}
+.bmark>i.ok{background:var(--ok)}
+.srctext{min-width:0;flex:1;font-size:var(--fs-body,14px);font-weight:600;
+  color:var(--ink)}
+.srctext em{display:block;font-style:normal;font-size:11px;font-weight:400;
+  color:var(--ink-3);margin-top:3px}
+.row .ic.brand{background:none;border:0;padding:0;overflow:visible}
+.row .ic.brand svg{display:block;border-radius:50%}
 /* 设置项一行一个：左边名字、右边控件，没有外框，只靠间距分组 */
 /* 分段控件：一条胶囊槽 + 选中块。一屏里两组（粒度 / 运动类型）用同一形态，
    比两排散装 chip 更容易看出「这是单选」。 */
@@ -536,6 +589,19 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
 .pb i{display:block;height:100%;border-radius:999px;background:var(--brand)}
 .prow .go{font-size:16px;color:var(--ink-3);line-height:1}
 .prow.on .go{color:var(--brand-ink)}
+/* 「月报」按钮：不能塞进 .prow（那是 <a>，套 <a> 非法），所以另起一层
+   wrapper 绝对定位压在行右端，给行留出 padding-right 免得压住描述。 */
+.pmwrap{position:relative}
+/* 右侧要给按钮留出「右偏移 + 按钮宽 + 间隙」：padding 小于这个值，按钮就会
+   压在「38.6 小时」上面（2026-12-03 用户报的重叠）。箭头在月行上省掉，
+   按钮本身就是那行的动作，留着箭头反而挤。 */
+.pmwrap .prow{padding-right:72px;grid-template-columns:auto minmax(0,1fr)}
+.pmwrap .prow .go{display:none}
+.pmbtn{position:absolute;right:13px;top:50%;transform:translateY(-50%);
+  padding:5px 11px;border-radius:999px;font-size:11px;font-weight:600;
+  line-height:1.2;letter-spacing:.2px;cursor:pointer;
+  background:var(--brand-soft);color:var(--brand-ink);
+  border:1px solid var(--line-brand)}
 /* 连续空周期合并行：虚线边一眼看出「这里没有数据但可以展开」，
    实线会和真实数据行混在一起。 */
 .gap{margin:0 0 8px}
@@ -599,8 +665,8 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
   border:1px solid var(--line2);background:rgba(255,255,255,.015);
   display:flex;align-items:center;justify-content:center;text-align:center;
   font-size:11px;line-height:1.3;color:var(--faint);letter-spacing:-.2px}
-.bcell.on{background:var(--brand-soft);border-color:rgba(59,130,246,.34);color:var(--ink)}
-.bcell.free{background:var(--cyan-soft);border-color:rgba(34,211,238,.3);color:var(--cyan)}
+.bcell.on{background:var(--brand-soft);border-color:var(--line-brand);color:var(--ink)}
+.bcell.free{background:var(--cyan-soft);border-color:var(--cyan-line);color:var(--cyan)}
 /* 组内路线图。卡片贴边、图例压在下面一行——地图是主体，图例别抢高度。 */
 .gmapcard{padding:0;overflow:hidden}
 .gmap{display:block;width:100%;height:auto}
@@ -979,7 +1045,7 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
   margin:0 -10px;padding:10px}
 /* 整块可点的计划条：点击面积从「一个小链接」扩到整张卡。
    里面的排版全交给 .rc-plan 的 flex，这里只负责别把链接样式漏进去。 */
-a.rc-plan-link{color:inherit;text-decoration:none;cursor:pointer;
+a.rc-plan-link{display:block;color:inherit;text-decoration:none;cursor:pointer;
   -webkit-tap-highlight-color:transparent;transition:border-color .16s}
 a.rc-plan-link:active{transform:scale(.997)}
 a.rc-plan-link:focus-visible{outline:2px solid var(--line-brand);outline-offset:2px}
@@ -998,6 +1064,41 @@ a.rc-plan-link .chev{flex:0 0 auto;font-size:20px;line-height:1;color:var(--mute
   .big{font-size:32px}
 }
 @media(max-width:340px){.acts{grid-template-columns:1fr}}
+
+/* 存储体检（独立页 `/storage`）。只读面板：表格 + 两个按钮，
+   不出现任何删除动作。 */
+.stor-top{display:block}
+.stor-total{font-size:24px;font-weight:600;letter-spacing:-.4px;
+  font-variant-numeric:tabular-nums}
+.stor-rows{margin-top:10px;display:flex;flex-direction:column}
+.stor-row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;
+  padding:8px 0;border-top:1px solid var(--line);align-items:baseline}
+.stor-row .n{font-size:14px}
+.stor-row .v{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.stor-row .d{grid-column:1/-1;font-size:11px;color:var(--ink3);line-height:1.5}
+.stor-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;
+  font-size:11px;background:var(--surface2);color:var(--ink3)}
+.stor-tag.cache{background:var(--brand-soft);color:var(--brand-ink)}
+.stor-tag.stale{background:var(--brand-soft);color:var(--brand-ink);font-weight:600}
+.stor-act{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.stor-hint{margin-top:10px;font-size:11px;color:var(--ink3);line-height:1.6}
+.stor-days{display:flex;gap:6px;align-items:center;flex-wrap:wrap;
+  margin-top:10px;font-size:11px;color:var(--ink3)}
+.stor-chip{font:inherit;font-size:11px;padding:3px 9px;border-radius:999px;
+  background:var(--surface2);color:var(--ink2);border:1px solid transparent;
+  cursor:pointer}
+.stor-chip.on{background:var(--brand-soft);color:var(--brand-ink);
+  border-color:var(--line-brand);font-weight:600}
+.stor-picks{margin-top:10px;display:flex;flex-direction:column}
+.stor-pick{display:flex;gap:10px;align-items:flex-start;padding:9px 0;
+  border-top:1px solid var(--line)}
+.stor-pick input{width:18px;height:18px;margin:2px 0 0;flex:none;
+  accent-color:var(--brand)}
+.stor-pick .t{display:flex;flex-direction:column;gap:3px;min-width:0}
+.stor-pick .t b{font-size:14px;font-weight:500}
+.stor-pick .t span{font-size:11px;color:var(--ink3);line-height:1.5}
+.btn.danger.armed{background:var(--bad);color:var(--ink-inv, #fff);
+  border-color:transparent;font-weight:600}
 """ + BR.BRAND_CSS + SC.SCREEN_CSS
 
 # 看板是独立的宽版 HTML：在 App 里强制单列/收紧留白，别让三栏挤成一小坨。
@@ -1036,8 +1137,6 @@ AI_FIX = """
 .card{border-radius:18px;border-color:var(--line-brand);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.035),
     0 14px 34px -22px rgba(0,0,0,.9)}
-/* tabs 槽底比页面再深一点，选中项才浮得起来 */
-.tabs{background:var(--surface-2);border:1px solid var(--line-brand)}
 """ + BR.BRAND_CSS + """
 /* AI 页自带 CSS，用 h1 的角标伪元素补上同一枚品牌图标，不改它的 DOM。 */
 .top>div:first-child h1{display:flex;align-items:center;gap:9px}
@@ -1124,6 +1223,37 @@ def coverage() -> dict:
     return cov
 
 
+# 备案信息：工信部 ICP 与公安联网备案。法规要求网站在底部**可见并把备案号
+# 链接到官方查询页**；移动应用备案同理，所以 App 页脚也放一份（审核会看）。
+# 换主体/换域名时只改这里，页脚与「关于」两处同时生效。
+BEIAN_ICP = ("陕ICP备2026035445号-1", "https://beian.miit.gov.cn/")
+# App 备案是独立的一条记录（同一主体的 -2A），应用商店与通管局核查时看这个。
+BEIAN_APP = ("陕ICP备2026035445号-2A", "https://beian.miit.gov.cn/")
+BEIAN_POLICE = ("陕公网安备61019002004543号",
+                "https://beian.mps.gov.cn/#/query/webSearch?code=61019002004543")
+
+
+def beian_html(cls: str = "rc-beian", labels: bool = False) -> str:
+    """备案那一行，只出现在「我的 → 关于」。
+
+    `labels=True` 时三条各带一个标签，一眼分得清哪个是网站、哪个是 App、
+    哪个是公安。页脚不再放备案号，只留品牌图标 + 版权。
+    """
+    items = (("网站备案", BEIAN_ICP), ("App 备案", BEIAN_APP),
+             ("公安备案", BEIAN_POLICE))
+
+    def link(item) -> str:
+        num, url = item
+        return f'<a href="{esc(url)}" target="_blank" rel="noopener">{esc(num)}</a>'
+
+    if labels:
+        rows = "".join(f'<div><span>{esc(lab)}</span> {link(it)}</div>'
+                       for lab, it in items)
+        return f'<div class="{cls} labeled">{rows}</div>'
+    return f'<div class="{cls}">' + '<span>·</span>'.join(link(it) for _, it in items) + '</div>'
+
+
+
 def page(kicker: str, title: str, lede: str, body: str,
          chips: str = "", foot: str = "数据只保存在本机，不上传任何第三方。",
          back: tuple[str, str] | None = None, action: str = "",
@@ -1140,6 +1270,14 @@ def page(kicker: str, title: str, lede: str, body: str,
     `head_bg` 是塞进页头最底层的一段装饰 HTML（远征页的山脊剪影），绝对定位、
     不参与布局——这样不用为了背景图去改页头的结构。
     """
+    from . import ornament as _ORN
+    from . import theme as _TH
+
+    _theme_css = _TH.css()
+    # 装饰层：只有主题声明了 ART 才有内容，默认皮肤零开销
+    _orn = _ORN.layer(_TH.current(), kicker)
+    _orn_css = _ORN.CSS if _orn else ""
+    _theme_bg = _TH.meta_color()
     back_html, head_cls = "", ""
     if back:
         back_html = f'<a class="back" href="{esc(back[1])}">← {esc(back[0])}</a>'
@@ -1150,16 +1288,38 @@ def page(kicker: str, title: str, lede: str, body: str,
         head_cls += " rc-compact"
     # 首屏要脱离 .app 的 820px 上限：宽屏时铺满 12 栅格，其它 tab 不受影响。
     app_cls = "app rc-page" if screen else "app"
-    # 页头不再放品牌角标：原生顶栏已经有一枚同样的图形（0.6.11），
-    # 两枚叠在左上角显得重复。页脚左下角的字标保留，仍是同一个图形。
+    # 页脚居中：图标 + App 名字 + 版权。`foot` 参数保留给调用方兼容，
+    # 但不再把长句铺在每页底部。备案号收进「我的 → 关于」。
     foot_html = ('<div class="rc-foot">' + BR.badge_html(18) +
-                 '<span>RunnerCoach</span></div>' + esc(foot))
+                 '<span>RunnerCoach</span>'
+                 '<span class="copy">All rights reserved</span></div>')
     lede_html = "" if screen else f'<p class="lede">{esc(lede)}</p>'
-    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+    # 新手引导：页内首次提示 + 首启一屏。都只在「没看过」时出，出过就是空串，
+    # 默认用户页面一个字都不多（`guide.json` 不存在时首启那一次除外）。
+    # CSS 与 JS **必须分开两个槽**：`GD_JS` 是一段 `<script>`，以前和 CSS
+    # 一起塞进 `<style>`，浏览器把它当 CSS 文本吞掉 —— `gdAck`/`gdDone`
+    # 从未定义过，于是「知道了」和「先随便看看」点了毫无反应（2026-12-08
+    # 用户报「点下面的先随便看看没反应」）。
+    _gd_tip = _gd_mask = _gd_css = _gd_js = ""
+    try:
+        from . import guide as _GD
+
+        _gd_tip = _GD.tip_html(kicker)
+        # 首启只压在首页：切到别的 tab 时突然盖一层遮罩很跳，而首页是每个人
+        # 打开 App 的第一站，在这里出现一次就够了。
+        if not back and str(kicker or "").upper().startswith("TODAY"):
+            _gd_mask = _GD.overlay_html("/connect")
+        if _gd_tip or _gd_mask:
+            _gd_css = _GD.GD_CSS
+            _gd_js = _GD.GD_JS
+    except Exception:      # noqa: BLE001 - 引导挂了不能连累页面
+        pass
+    return I18N.localize_html(f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#070B12">
+<meta name="theme-color" content="{_theme_bg}">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230F1B2A'/%3E%3Cg fill='%238CC2FF'%3E%3Crect x='8' y='17' width='3' height='7' rx='1.5'/%3E%3Crect x='14' y='11' width='3' height='13' rx='1.5'/%3E%3Crect x='20' y='14' width='3' height='10' rx='1.5'/%3E%3C/g%3E%3C/svg%3E">
 <title>{esc(title)} · RunnerCoach</title>
-<style>{CSS}{css}</style></head><body><div class="{app_cls}">
+<style>{CSS}{_theme_css}{_orn_css}{css}{_gd_css}</style></head><body>{_orn}{_gd_mask}<div class="{app_cls}">
 {back_html}
 <header class="page-head{head_cls}">
   {head_bg}
@@ -1168,9 +1328,9 @@ def page(kicker: str, title: str, lede: str, body: str,
   {(f"<h1>{esc(title)}</h1>" if title else "")}{lede_html}
   <div class="meta">{chips}</div>
 </header>
-<main>{body}</main>
+<main>{_gd_tip}{body}</main>
 <div class="foot">{foot_html}</div>
-</div>{BRIDGE_JS}</body></html>"""
+</div>{BRIDGE_JS}{I18N.client_js()}{_gd_js}</body></html>""")
 
 
 def sec(title: str, body: str, more: str = "", anchor: str = "") -> str:
@@ -1233,10 +1393,86 @@ def stat(label: str, value, note: str = "", unit: str = "") -> str:
             f'<div class="note">{esc(note)}</div></div>')
 
 
+_BRANDS = {
+    # (圆底色, 图形)。只画**能认出是谁**的几何：佳明的三角、COROS 的 C、
+    # Keep 的 K、小米的 mi、华为的花瓣。不去临摹完整商标——16px 下细节糊成
+    # 一团，反而认不出；品牌色 + 主形态已经足够一眼分辨。
+    "garmin": ("#007CC3", '<path d="M12 5.3 20.3 19.4H3.7z" fill="#fff"/>'),
+    "coros": ("#121417", '<path d="M16.3 9.3a4.9 4.9 0 1 0 .1 5.5" fill="none" '
+                         'stroke="#FF6A00" stroke-width="2.6" stroke-linecap="round"/>'),
+    "keep": ("#121417", '<path d="M8.7 6.7v10.6M8.7 12.1l5.3-5.2M8.7 11.9l5.6 5.5" '
+                        'fill="none" stroke="#fff" stroke-width="2.3" '
+                        'stroke-linecap="round" stroke-linejoin="round"/>'),
+    "mi": ("#FF6900", '<path d="M6.4 16.8v-5.6c0-1 .8-1.8 1.8-1.8s1.8.8 1.8 1.8v5.6'
+                      'M10 16.8v-5.6c0-1 .8-1.8 1.8-1.8s1.8.8 1.8 1.8v5.6'
+                      'M15.4 16.8v-7" fill="none" stroke="#fff" stroke-width="1.7" '
+                      'stroke-linecap="round"/>'
+                      '<circle cx="15.4" cy="7.4" r="1.05" fill="#fff"/>'),
+    "huawei": ("#C7000B", '<path d="M12 5.1c1.45 2.1 1.45 5.35 0 7.45-1.45-2.1-1.45-5.35 0-7.45z'
+                          'M12 18.9c-1.45-2.1-1.45-5.35 0-7.45 1.45 2.1 1.45 5.35 0 7.45z'
+                          'M5.5 9.1c2.45.6 4.55 3.1 5.05 5.85-2.45-.6-4.55-3.1-5.05-5.85z'
+                          'M18.5 14.9c-2.45-.6-4.55-3.1-5.05-5.85 2.45.6 4.55 3.1 5.05 5.85z" '
+                          'fill="#fff"/>'),
+}
+
+
+def brand_svg(key: str, size: int = 34) -> str:
+    """数据源的品牌标记：圆底 + 主形态，`size` 给多少就画多少。"""
+    bg, inner = _BRANDS.get(key, ("#3A4351", ""))
+    return (f'<svg width="{int(size)}" height="{int(size)}" viewBox="0 0 24 24" '
+            f'aria-hidden="true"><circle cx="12" cy="12" r="12" fill="{bg}"/>'
+            f'{inner}</svg>')
+
+
+def brand_mark(key: str, ok: bool, size: int = 24) -> str:
+    """折叠摘要里的小圆标，右下角一个点表示连没连上。"""
+    return (f'<span class="bmark" aria-hidden="true">{brand_svg(key, size)}'
+            f'<i class="{"ok" if ok else ""}"></i></span>')
+
+
+_SRC_NAMES = {"garmin": "佳明", "coros": "高驰", "keep": "Keep",
+              "mi": "小米体重", "huawei": "华为体重"}
+
+
+def _body_brand(pref: str) -> str:
+    """体重行的图标跟着「当前来源」走，而不是永远画小米。"""
+    return "huawei" if str(pref or "").lower().startswith("hua") else "mi"
+
+
+def _src_fold(rows: str, keys: tuple) -> str:
+    """数据源折叠卡：摘要行**只画已连上**的品牌标，没连的不展示。
+
+    只列已连接的数据源（图标 + 名字）；灰标和「还没连：高驰、Keep」只会让
+    一张「已连接」的卡看着像待办清单。展开的行是连接/管理入口，保留原样，
+    否则新用户没法连第一个数据源。
+    默认收起；**一个都没连上时展开** —— 那是新用户唯一要做的事，收起来
+    等于把入口藏了。
+    """
+    connected = [(k, ok) for k, ok in keys if ok]
+    n = len(connected)
+    marks = "".join(brand_mark(k, True) for k, _ in connected)
+    if n == 0:
+        title = "还没有连接数据源 ›"
+        sub = "连一块手表或体重秤，后面每天自动更新"
+    else:
+        # 箭头写进文字流（不做定位）：`position:absolute` 挂 summary 或文字块
+        # 都会算到视口外，390 宽真机上完全看不见（2026-12-08 截图试了三种写法）。
+        title = f"{n} 个数据源已连接 ›"
+        sub = " · ".join(_SRC_NAMES.get(k, k) for k, _ in connected)
+    # 一个都没连时 marks 为空，别留一个空的 srcstack 占位（gap 会顶出空白）
+    stack = f'<span class="srcstack">{marks}</span>' if marks else ""
+    return (f'<details class="srcfold"{"" if n else " open"}>'
+            f'<summary>{stack}'
+            f'<span class="srctext">{esc(title)}<em>{esc(sub)}</em></span>'
+            '</summary>'
+            f'<div class="foldbody">{rows}</div></details>')
+
+
 def row(icon: str, title: str, desc: str, *, act: str = "", href: str = "",
         aid: str = "", tone: str = "", go: bool = True,
         on: bool = False, nopush: bool = False,
-        switch: str = "", sw_act: str = "") -> str:
+        switch: str = "", sw_act: str = "", bg: str = "",
+        badge: str = "") -> str:
     """列表行。
 
     `on=True` 表示「当前选中的那一条」，左侧加一道蓝条；
@@ -1260,12 +1496,20 @@ def row(icon: str, title: str, desc: str, *, act: str = "", href: str = "",
               + (f' data-act="{esc(sw_act)}"' if sw_act else "")
               + f' role="switch" aria-checked="{"true" if switch == "on" else "false"}"'
               + ' aria-label="开关"><i></i></span>')
+    # 底纹单独一层 `<span class="rb">`，绝对定位在右侧；`.tx` 靠 has-art 让位。
+    # 不把 svg 直接塞进行里当背景：那会和标题抢地方，读起来是「字压线」。
     cls = "row on" if on else "row"
+    if bg:
+        cls += " has-art"
     # 可点元素要么是 <a>（天然可访问），要么补上 role/tabindex/aria-label
     a11y = ("" if href else
             f' role="button" tabindex="0" aria-label="{esc(title)}"')
-    return (f'<{tag} class="{cls}"{attr}{a11y}>'
-            f'<span class="ic {esc(tone)}" aria-hidden="true">{esc(icon)}</span>'
+    bg_html = f'<span class="rb" aria-hidden="true">{bg}</span>' if bg else ""
+    # `badge` 给的是品牌 SVG（各数据源那张脸）；没给才退回字母底座。
+    ic_html = (f'<span class="ic brand" aria-hidden="true">{badge}</span>' if badge
+               else f'<span class="ic {esc(tone)}" aria-hidden="true">{esc(icon)}</span>')
+    return (f'<{tag} class="{cls}"{attr}{a11y}>{bg_html}'
+            f'{ic_html}'
             f'<span class="tx"><span class="t">{esc(title)}</span>'
             f'<span class="d">{esc(desc)}</span></span>{sw}{arrow}</{tag}>')
 
@@ -1523,25 +1767,21 @@ def _reading_card(limit: int = 8) -> str:
             'tick();})();</script>')
 
 
-def home_page() -> str:
-    """「今日」tab：首屏即一页式大屏（0.6.7）。
+def home_model() -> dict:
+    """「今日」页的数据包（VM）：取数、口径、格式化全在这里。
 
-    依据《主页面设计说明》：主页不是展示全部数据的地方，是回答
-    「今天怎么样、今天怎么练」的地方。竖屏 6 段（结论条 / 恢复环 /
-    负荷带 / 身体 2×2 / 计划一条 / 最近 7 天），宽屏 ≥900px 由同一份
-    DOM 重排成 12 栅格 5 面板；宽屏/横屏由 CSS 自动切换，不再放
-    「大屏模式」按钮（系统旋转入口已覆盖这件事）；report.py 只保留
-    按日期回看与导出，首页不再长出第二个产品。
+    这一页要回答「今天怎么样、今天怎么练」。模板 `_home_html` 只读这个
+    dict，不碰 `Store` / `derive` / `plan`——以后改版式不必再理解指标怎么
+    算，写测试也只要断言这个 dict（`todayapi` 是同一条路）。
 
-    冗余入口一并收掉：四个 sec-head 的「完整 XX →」、两张快捷卡、
-    卡底那条总进度条、和结论条重复的「今天休息」。数据层仍只用
-    metrics.derive() 的返回值，不动 appapi / 请求数。
+    `A.status(with_today=False)` 之后自己 `derive` 一次：默认的 `status()`
+    也会算一遍今日，那份结果这里用不上，等于白算 30 天指标。
     """
     from . import appapi as A
     from . import metrics as M
 
     today = dt.date.today().isoformat()
-    st = A.status()
+    st = A.status(with_today=False)
     day = st.get("last") or today
     res: dict = {}
     try:
@@ -1553,7 +1793,13 @@ def home_page() -> str:
             res = M.derive(s, day)
         finally:
             s.conn.close()
-    except Exception:
+    except Exception as e:      # noqa: BLE001
+        # 以前这里是纯静默：整页的 HRV / 睡眠 / 静息心率 / 恢复度一起变空，
+        # 而用户只看到「首页什么都没了」。教练页会报错，首页却一声不响，
+        # 排查时只能靠猜。至少留一条进诊断日志。
+        from . import diag
+
+        diag.log_exc("ui.home.derive", e)
         res = {}
 
     rd = res.get("readiness") or {}
@@ -1564,92 +1810,21 @@ def home_page() -> str:
     today_row = res.get("today") or {}
     hist = res.get("history") or []
     acts = res.get("activities") or []
-    flags = res.get("flags") or []
     score = rd.get("score")
-    try:
-        d0 = dt.date.fromisoformat(day)
-        week_cn = "一二三四五六日"[d0.weekday()]
-    except (TypeError, ValueError):
-        d0 = dt.date.today()
-        week_cn = ""
-
-    # ---- L1 结论：并进 hero 当标题 -----------------------------------------
-    # 原来页首还有一条独立的「结论条」，和 hero 说的是同一句话，等于把
-    # 同一个结论写两遍；参考稿是「一句结论 + 一段解释 + 环」同处一卡。
-    delta = _baseline_delta(hist, score)
-    if delta is None:
-        meta = "记录不足，还没有 28 天基准"
-    else:
-        meta = f"比近 28 天基准{'低' if delta < 0 else '高'} {abs(delta)}"
-
-    # ---- 恢复 hero ≈176：一句结论 + 一句解释 + 环 + 3 条分解 + 建议 ---
-    # 常态不发光；只有 <50 / >90 的异常日才点亮，辉光才有意义。
-    alert = score is not None and (float(score) < 50 or float(score) > 90)
     try:
         _sc0 = float(score) if score is not None else None
     except (TypeError, ValueError):
         _sc0 = None
-    _tone = ("bad" if (_sc0 is not None and _sc0 < 50)
-             else "warn" if (_sc0 is not None and _sc0 < 70) else "ok")
-    para = (f"恢复度 {_sc0:.0f}，{meta}。" if _sc0 is not None else meta + "。")
 
-    # 建议从一整句改成几个胶囊：一句话里塞「St24×2 · 优先补觉」时，
-    # 谁都会把它当成一段说明文读过去，而不是三个可执行的动作。
-    _pills: list[str] = [_session(res)]
-    for _f in flags:
-        _t = str(_f.get("text") or "")
-        if "，" in _t:
-            _t = _t.split("，", 1)[1]
-        _t = _t.strip("。 ")
-        if _t and len(_t) <= 8 and _t not in _pills:
-            _pills.append(_t)
-    advice = ('<div class="rc-advice"><b>今日建议</b>'
-              '<div class="rc-advice-list">' + "".join(
-        f'<span class="pill ghost">{esc(x)}</span>' for x in _pills[:3])
-              + '</div></div>')
-    # L3 口径：默认收起。分数是相对值，用户最容易问「75 是高还是低」——
-    # 依据写在卡片里（para 那句对比），定义收进折叠，不占首屏。
-    if _sc0 is not None:
-        how = ('<details class="fold"><summary>恢复度怎么算的'
-               '<span class="fx">›</span></summary><div class="foldbody">'
-               '<p class="note">睡眠、HRV、静息心率、近期负荷四项各按权重算分，'
-               '再和你自己近 28 天的基线比，满分 100。分数只在同一个人不同周之间'
-               '可比：今天 75 比上周 81 低，说明该收着练，不代表别人比你强。</p>'
-               '</div></details>')
-    else:
-        # 首次无数据：空态就是入口，不留一块什么都点不了的空白。
-        how = ('<a class="gaprow" href="/me">还没有今日数据'
-               '<b>去连接数据源 →</b></a>')
-    hero = (f'<section class="rc-panel rc-hero-panel">'
-            f'<div class="rc-hero"><div class="rc-hero-main">'
-            f'<div class="rc-hero-t"><i class="rc-dot {_tone}"></i>'
-            f'{esc(_verdict(score))}</div>'
-            f'<p class="rc-hero-p">{esc(para)}</p></div>'
-            f'{SC.ring_svg(score, alert=alert)}</div>'
-            f'<div class="rc-parts">{SC.part_rows(rd.get("parts") or [], 3)}</div>'
-            f'{advice}{how}</section>')
+    # ---- 结论：并进 hero 当标题 -------------------------------------------
+    # 原来页首还有一条独立的「结论条」，和 hero 说的是同一句话，等于把同一个
+    # 结论写两遍；参考稿是「一句结论 + 一段解释 + 环」同处一卡。
+    delta = _baseline_delta(hist, score)
 
-    # ---- 负荷带 60：三个数并列，不是三张卡；每个数都带窗口 ----------------
+    # ---- 训练负荷 ---------------------------------------------------------
     acute, ctl, tsb = load.get("acute_7d"), load.get("ctl"), load.get("tsb")
-    items = (
-        ("7 天负荷", f"{acute:.0f}" if isinstance(acute, (int, float)) else "—",
-         "心率估算 TRIMP"),
-        ("长期负荷", f"{ctl:.1f}" if isinstance(ctl, (int, float)) else "—",
-         "42 天均值"),
-        ("训练状态", f"{tsb:+.1f}" if isinstance(tsb, (int, float)) else "—",
-         "长期减短期"),
-    )
-    load_html = ('<section class="rc-load rc-load-panel">'
-                 '<div class="rc-load-hd"><span class="rc-eyebrow">训练负荷</span>'
-                 '<span class="rc-win">近 7 天 / 42 天</span></div>' + "".join(
-        f'<div class="item"><div class="k">{esc(k)}</div>'
-        f'<div class="v rc-num">{esc(v)}</div><div class="w">{esc(w)}</div></div>'
-        for k, v, w in items)
-        + '<div class="rc-load-chart">'
-        + SC.load_chart(load.get("ctl_series"), load.get("atl_series"))
-        + '</div></section>')
 
-    # ---- 身体面板 ≈172：2×2，每格 数值 17 + 变化 + 22px sparkline --------
+    # ---- 身体面板：四格 ---------------------------------------------------
     wk = res.get("week") or {}
 
     def _wk(key: str) -> str:
@@ -1659,12 +1834,12 @@ def home_page() -> str:
     hrv_base = M.baseline(hist, "hrv_night") if hist else None
     rhr_base = M.baseline(hist, "resting_hr") if hist else None
     _sleep_sub = []
-    _sc = (sleep.get("score_est") if sleep.get("score_est") is not None
-           else sleep.get("score"))
-    if _sc is not None:
+    _sc_sleep = (sleep.get("score_est") if sleep.get("score_est") is not None
+                 else sleep.get("score"))
+    if _sc_sleep is not None:
         _sleep_sub.append(
             ("估算 " if sleep.get("score_est") is not None else "评分 ")
-            + f"{_sc:.0f}")
+            + f"{_sc_sleep:.0f}")
     _debt = (sleep.get("debt") or {}).get("deficit_h")
     if _debt:
         _sleep_sub.append(f"近 7 天少睡 {_debt:.1f} 小时")
@@ -1697,52 +1872,27 @@ def home_page() -> str:
     _dw = body.get("delta_w")
     if _dw is not None and abs(_dw) >= 0.05:
         _wsub.append(f"较前 7 天 {_dw:+.1f} kg")
-    cells = (
-        SC.body_cell(f"睡眠 · {_dd}", f"{sleep['total_h']:.1f}" if sleep.get("total_h") else None,
-                     "h", " · ".join(_sleep_sub) or "暂无 7 天平均值",
-                     _spark((series.get("sleep_h") or [])[-14:], h=22)),
-        SC.body_cell(f"HRV · {_dd}", f"{_hrv:.0f}" if _hrv else None, "ms",
-                     f"28 天基线 {hrv_base:.0f} · {_wk('hrv')}" if hrv_base else _wk("hrv"),
-                     _spark((series.get("hrv") or [])[-14:], h=22)),
-        SC.body_cell(f"静息心率 · {_dd}", f"{_rhr:.0f}" if _rhr else None, "bpm",
-                     f"28 天基线 {rhr_base:.0f} · {_wk('rhr')}" if rhr_base else _wk("rhr"),
-                     _spark((series.get("rhr") or [])[-14:], h=22)),
-        # 体重刻意给完整一行：不再 nowrap + ellipsis 把「较…」切掉。
-        SC.body_cell("体重 · 近 7 天", f"{_w:.2f}" if _w else None, "kg",
-                     " · ".join(_wsub) or "还没有体重记录",
-                     _spark((body.get("series") or [])[-14:], h=22)),
-    )
+
     # 今日营养：贴在身体面板底部一行。不放新面板——四格是固定 grid，
     # 新增 grid 区域会顶破横屏布局（`.rc-screen` 是命名区域）。
-    # 横屏由 CSS 隐藏：那边有负荷图和计划，一行小字反而挤。
     _nt = res.get("nutrition") or {}
-    _nut_line = ""
+    nut_rows = []
     if _nt.get("ok"):
         _eat = _nt.get("intake") or {}
-
-        def _nv(label, v, tgt, unit):
-            return (f'<span>{label} {esc(str(round(float(v or 0))))}'
-                    f'<i>/{esc(str(tgt))}{unit}</i></span>')
-
-        _nut_line = ('<div class="rc-nutline">'
-                     + _nv("热量", _eat.get("kcal"), _nt.get("target_kcal"), "")
-                     + _nv("蛋白", _eat.get("protein_g"), _nt.get("protein_g"), "g")
-                     + _nv("碳水", _eat.get("carb_g"), _nt.get("carb_g"), "g")
-                     + _nv("脂肪", _eat.get("fat_g"), _nt.get("fat_g"), "g")
-                     + '</div>')
-
-    body_html = (f'<section class="rc-panel rc-body-panel">'
-                 f'<div class="rc-panel-hd"><span class="rc-eyebrow">身体数据</span>'
-                 f'<span class="rc-win">近 14 天趋势</span></div>'
-                 f'<div class="rc-body">{"".join(cells)}</div>'
-                 f'{_nut_line}</section>')
+        for _lab, _k, _kt, _unit in (("热量", "kcal", "target_kcal", ""),
+                                     ("蛋白", "protein_g", "protein_g", "g"),
+                                     ("碳水", "carb_g", "carb_g", "g"),
+                                     ("脂肪", "fat_g", "fat_g", "g")):
+            nut_rows.append((_lab,
+                             str(round(float(_eat.get(_k) or 0))),
+                             str(_nt.get(_kt)), _unit))
 
     # ---- 计划一条：以「真实今天」为准，不再拿最后同步日当今天 -------------
     # 旧版把 st["last"]（最后同步日）当 d0，而课表快照的 next_date 是相对
     # 真实今天算的：没同步的日子里两者错开一天，今天的课就被写成「明天」。
     # 恢复度/身体指标仍看最新有数据的那天，只有训练计划看日历今天。
     try:
-        pl = A.plan(False) or {}
+        pl = A.plan(False, fetch_missing=False) or {}
     except Exception:
         pl = {}
     tday = dt.date.today()
@@ -1787,24 +1937,20 @@ def home_page() -> str:
         hr_cap = pick.get("hr_max") or pick.get("hr_cap") or pick.get("target_hr")
         if hr_cap:
             desc += f" · 心率 ≤ {hr_cap}"
-    # 没有元信息就不渲染副标题，别留一行空白把计划条撑厚。
-    desc_html = f'<div class="d">{esc(desc)}</div>' if desc else ""
     # 右上角原来写死「按日课表」，重复说明了这一块是什么；换成「本周 3 练」
     # 这种能一眼判断的信息，体积不变、信息量更大。
     _wp, _wd = int(pl.get("week_planned") or 0), int(pl.get("week_done") or 0)
     win_txt = (f"本周已完成 {_wd}/{_wp} 次" if _wp else "本周暂无训练安排")
-    # 整块可点：原来只有右上角「课表 →」那个小链接能点，手机上根本点不准。
-    # 现在整张卡就是一个链接，右侧留个 › 作为「可以进去」的暗示。
-    plan_html = (f'<a class="rc-panel rc-plan-panel rc-plan-link" href="/plan?from=today">'
-                 f'<div class="rc-panel-hd"><span class="rc-eyebrow">{esc(eyebrow)}</span>'
-                 f'<span class="rc-win">{esc(win_txt)}</span></div>'
-                 f'<div class="rc-plan"><div class="when"><b>{esc(when)}</b>'
-                 f'{esc(subwhen)}</div><div class="what"><div class="t">'
-                 f'{esc(title)}</div>{desc_html}</div>'
-                 f'<span class="chev" aria-hidden="true">›</span>'
-                 f'</div></a>')
+    # 今天这一课练完没有：只有「今天」那张才标，下一次的课没完成是正常的
+    _row = _plan_row(pl, real_today) if when == "今天" else {}
+    _pst, _pkind = _plan_state(_row)
+    _pprog = _plan_progress(_row)
 
-    # ---- 最近 7 天 ≈300：一个大数 + 7 根柱 + 3 条样本 --------------------
+    # ---- 最近 7 天 --------------------------------------------------------
+    try:
+        d0 = dt.date.fromisoformat(day)
+    except (TypeError, ValueError):
+        d0 = dt.date.today()
     dates = [(d0 - dt.timedelta(days=6 - i)).isoformat() for i in range(7)]
     week_acts = [a for a in acts
                  if dates[0] <= str(a.get("date") or "") <= day]
@@ -1820,25 +1966,305 @@ def home_page() -> str:
     side = f"{len(week_acts)} 次 · {dur_txt}"
     if _asc:
         side += f" · 爬升 {_asc:.0f} m"
-    samples = ""
+    # 底纹素材只读本地明细（3 条，代价可以忽略）。拿不到就不画，绝不为了
+    # 一行装饰去联网——首页首屏的速度比这枚剪影重要得多。
+    try:
+        from . import appapi as _A
+
+        _A.decorate_art(acts[:3])
+    except Exception:      # noqa: BLE001 - 装饰失败不该让首页挂掉
+        pass
+    samples = []
     for a in acts[:3]:
-        aid = str(a.get("activity_id") or "")
-        name = str(a.get("name") or "活动")
-        # 手表会把课名写进活动名（「西安市 - W2 周二 10km@E」）：这里也要洗一遍，
-        # 否则首页最近活动会露出「W2」这种内部周标签。
-        shown = _plan_name(name)
         _ld = a.get("training_load") or a.get("load")
-        load_txt = f"负荷 {int(_ld)}" if _ld else ""
-        samples += (f'<div class="rc-sample" data-aid="{esc(aid)}" role="button" '
-                    f'tabindex="0" aria-label="{esc(shown)}">'
-                    f'<i class="ico">{_act_icon(str(a.get("type") or ""))}</i>'
-                    f'<div class="m"><div class="t">{esc(shown)}</div>'
-                    f'<div class="d">{esc(_act_metric(a, want_load=False))}</div></div>'
-                    f'<div class="r">{esc(load_txt)}</div></div>')
+        samples.append({
+            "aid": str(a.get("activity_id") or ""),
+            # 底纹素材原样带过去，渲染层再决定用轨迹还是肌肉图
+            "track": a.get("track"),
+            "exercise": a.get("exercise"),
+            # 手表会把课名写进活动名（「西安市 - W2 周二 10km@E」）：这里也要洗
+            # 一遍，否则首页最近活动会露出「W2」这种内部周标签。
+            "name": _plan_name(str(a.get("name") or "活动")),
+            "type": str(a.get("type") or ""),
+            "metric": _act_metric(a, want_load=False),
+            "load": f"负荷 {int(_ld)}" if _ld else "",
+        })
+
+    # 「上次同步」两个源都要看：只接高驰的账号 `last_sync` 是 None，
+    # 以前拿它切片，界面上就剩一个空串（2026-11-28 CocoTang 的今日页）。
+    _ls_sync = str(st.get("last_sync") or st.get("last_sync_coros") or "")
+    return {
+        "today": today,
+        "day": day,
+        # 环读的是原始值（可能不是数字），标签读的是归一后的浮点。
+        "score_raw": score,
+        "score": _sc0,
+        # 常态不发光；只有 <50 / >90 的异常日才点亮，辉光才有意义。
+        "alert": _sc0 is not None and (_sc0 < 50 or _sc0 > 90),
+        # 颜色跟结论走：结论已经因为睡眠债降级了，还挂个绿点等于自我否定
+        "tone": _hero_tone(res, _sc0),
+        "verdict": _verdict(score, res),
+        "para": T.para_text(_sc0, delta, res),
+        "parts": rd.get("parts") or [],
+        # 建议从一整句改成几个胶囊：一句话里塞「St24×2 · 优先补觉」时，
+        # 谁都会把它当成一段说明文读过去，而不是三个可执行的动作。
+        # 口径（处方 + 从 flags 挑两条短的）在 todayapi 里，网页版调同一个函数。
+        "pills": T.advice(res)[:3],
+        "load": {
+            "items": (
+                ("7 天负荷",
+                 f"{acute:.0f}" if isinstance(acute, (int, float)) else "—",
+                 "心率估算 TRIMP"),
+                ("长期负荷",
+                 f"{ctl:.1f}" if isinstance(ctl, (int, float)) else "—",
+                 "42 天均值"),
+                ("训练状态",
+                 f"{tsb:+.1f}" if isinstance(tsb, (int, float)) else "—",
+                 "长期减短期"),
+            ),
+            "ctl_series": load.get("ctl_series"),
+            "atl_series": load.get("atl_series"),
+        },
+        "body": {
+            "dd": _dd,
+            # 今日小睡（分钟）：佳明漏记午睡很常见，页面据此给「补录」入口
+            "nap_min": int(sleep.get("nap_min") or 0),
+            # (标签, 数值, 单位, 说明)；数值为空时组件自己画「—」
+            "cells": [
+                (f"睡眠 · {_dd}",
+                 f"{sleep['total_h']:.1f}" if sleep.get("total_h") else None,
+                 "h", " · ".join(_sleep_sub) or "暂无 7 天平均值"),
+                (f"HRV · {_dd}", f"{_hrv:.0f}" if _hrv else None, "ms",
+                 f"28 天基线 {hrv_base:.0f} · {_wk('hrv')}" if hrv_base
+                 else _wk("hrv")),
+                (f"静息心率 · {_dd}", f"{_rhr:.0f}" if _rhr else None, "bpm",
+                 f"28 天基线 {rhr_base:.0f} · {_wk('rhr')}" if rhr_base
+                 else _wk("rhr")),
+                # 体重刻意给完整一行：不再 nowrap + ellipsis 把「较…」切掉。
+                ("体重 · 近 7 天", f"{_w:.2f}" if _w else None, "kg",
+                 " · ".join(_wsub) or "还没有体重记录"),
+            ],
+            "sparks": [
+                (series.get("sleep_h") or [])[-14:],
+                (series.get("hrv") or [])[-14:],
+                (series.get("rhr") or [])[-14:],
+                (body.get("series") or [])[-14:],
+            ],
+        },
+        "nutrition": {"ok": bool(_nt.get("ok")), "rows": nut_rows},
+        "plan": {
+            "eyebrow": eyebrow,
+            "win": win_txt,
+            "when": when,
+            "subwhen": subwhen,
+            "title": title,
+            "desc": desc,
+            # 完成状态与「计划 vs 实际」：首页这一条以前只有课名，练完
+            # 再回来看和没练时一模一样。
+            "state": _pst,
+            "state_kind": _pkind,
+            "progress": _pprog,
+        },
+        "week": {
+            "day": day,
+            "pairs": pairs,
+            "km7": km7,
+            "side": side,
+            "samples": samples,
+            # 空态要分两种：「最近 7 天没有」和「一条记录都没有」是两件事。
+            "has_acts": bool(acts),
+        },
+        "chips": {
+            "days": st.get("days") or 0,
+            # 数据停在旧日期时，把「上次同步」换成可执行的提示。
+            "sync": (f"数据截至 {_dd} · 下拉同步" if _stale else
+                     f"上次同步 {(_ls_sync[5:16] or '—')}"),
+        },
+    }
+
+
+def home_page(layout: dict | None = None) -> str:
+    """「今日」tab：把 `home_model()` 排成一页式大屏（0.6.7）。
+
+    `layout` 为 None 时读用户保存的模块布局（`homelayout.load()`）；
+    自检/测试可以显式传一份，避免读到本机偏好。
+
+    依据《主页面设计说明》：主页不是展示全部数据的地方，是回答
+    「今天怎么样、今天怎么练」的地方。竖屏 6 段（结论条 / 恢复环 /
+    负荷带 / 身体 2×2 / 计划一条 / 最近 7 天），宽屏 ≥900px 由同一份
+    DOM 重排成 12 栅格 5 面板；宽屏/横屏由 CSS 自动切换，不再放
+    「大屏模式」按钮（系统旋转入口已覆盖这件事）；report.py 只保留
+    按日期回看与导出，首页不再长出第二个产品。
+
+    冗余入口一并收掉：四个 sec-head 的「完整 XX →」、两张快捷卡、
+    卡底那条总进度条、和结论条重复的「今天休息」。
+    """
+    return _home_html(home_model(), layout)
+
+
+# 默认宽屏的 12 栅格是按这五块命名的；包一层折叠壳后，壳才是栅格子项。
+_FOLD_AREA = {
+    "hero": "rc-area-h", "load": "rc-area-l", "body": "rc-area-b",
+    "plan": "rc-area-p", "week": "rc-area-w",
+}
+# 赛事提醒/延伸阅读在宽屏默认隐藏；壳也要一起隐藏，否则会留一个空壳。
+_FOLD_HIDDEN = {"upcoming": "rc-fold-up", "reading": "rc-fold-rd"}
+
+
+def _fold_module(html: str, key: str, opened: bool = False) -> str:
+    """把一块首页模块包成「缩略 / 展开」卡片。
+
+    壳只负责裁切和折叠按钮，原板块的 DOM 原样放进 `.rc-fold-clip`；默认宽屏
+    的 12 栅格区域名转给壳（`rc-area-*`），否则外层壳不是栅格子项。
+    """
+    if not html:
+        return ""
+    cls = ["rc-fold", f"rc-mod-{key}"]
+    if key in _FOLD_AREA:
+        cls.append(_FOLD_AREA[key])
+    if key in _FOLD_HIDDEN:
+        cls.append(_FOLD_HIDDEN[key])
+    cls.append("rc-open" if opened else "rc-collapsed")
+    label = "收起" if opened else "展开详情"
+    return (
+        f'<div class="{" ".join(cls)}" data-key="{esc(key)}">'
+        f'<div class="rc-fold-clip">{html}</div>'
+        f'<button class="rc-foldbtn" type="button" data-fold="{esc(key)}" '
+        f'aria-expanded="{"true" if opened else "false"}" '
+        f'aria-label="{label}" title="{label}">'
+        '<span class="rc-foldchev" aria-hidden="true"></span></button>'
+        '</div>')
+
+
+def _home_html(m: dict, layout: dict | None = None) -> str:
+    """今日页的模板：只读 `m`，不做任何取数。
+
+    这里不出现 `Store` / `A.` / `M.`——一旦出现，就说明有口径漏回了模板层。
+
+    板块由 `homelayout` 决定：`m` 仍一次算全（各板块共用同一份
+    derive 结果），只是渲染时按用户顺序挑出要显示的那几块。
+    """
+    # ---- 恢复 hero ≈176：一句结论 + 一句解释 + 环 + 3 条分解 + 建议 ---
+    advice = ('<div class="rc-advice"><b>今日建议</b>'
+              '<div class="rc-advice-list">' + "".join(
+        f'<span class="pill ghost">{esc(x)}</span>' for x in m["pills"])
+              + '</div></div>')
+    # L3 口径：默认收起。分数是相对值，用户最容易问「75 是高还是低」——
+    # 依据写在卡片里（para 那句对比），定义收进折叠，不占首屏。
+    if m["score"] is not None:
+        how = ('<details class="fold"><summary>恢复度怎么算的'
+               '<span class="fx">›</span></summary><div class="foldbody">'
+               '<p class="note">睡眠、HRV、静息心率、近期负荷四项各按权重算分，'
+               '再和你自己近 28 天的基线比，满分 100。分数只在同一个人不同周之间'
+               '可比：今天 75 比上周 81 低，说明该收着练，不代表别人比你强。</p>'
+               '</div></details>')
+    else:
+        # 首次无数据：空态就是入口，不留一块什么都点不了的空白。
+        how = ('<a class="gaprow" href="/me">还没有今日数据'
+               '<b>去连接数据源 →</b></a>')
+    hero = (f'<section class="rc-panel rc-hero-panel">'
+            f'<div class="rc-hero"><div class="rc-hero-main">'
+            f'<div class="rc-hero-t"><i class="rc-dot {m["tone"]}"></i>'
+            f'{esc(m["verdict"])}</div>'
+            f'<p class="rc-hero-p">{esc(m["para"])}</p></div>'
+            f'{SC.ring_svg(m["score_raw"], alert=m["alert"])}</div>'
+            f'<div class="rc-parts">{SC.part_rows(m["parts"], 3)}</div>'
+            f'{advice}{how}</section>')
+
+    # ---- 负荷带 60：三个数并列，不是三张卡；每个数都带窗口 ----------------
+    load_html = ('<section class="rc-load rc-load-panel">'
+                 '<div class="rc-load-hd"><span class="rc-eyebrow">训练负荷</span>'
+                 '<span class="rc-win">近 7 天 / 42 天</span></div>' + "".join(
+        f'<div class="item"><div class="k">{esc(k)}</div>'
+        f'<div class="v rc-num">{esc(v)}</div><div class="w">{esc(w)}</div></div>'
+        for k, v, w in m["load"]["items"])
+        + '<div class="rc-load-chart">'
+        + SC.load_chart(m["load"]["ctl_series"], m["load"]["atl_series"])
+        + '</div></section>')
+
+    # ---- 身体面板 ≈172：2×2，每格 数值 17 + 变化 + 22px sparkline --------
+    b = m["body"]
+    cells = tuple(
+        SC.body_cell(lab, val, unit, sub, _spark(sp, h=22))
+        for (lab, val, unit, sub), sp in zip(b["cells"], b["sparks"]))
+    # 横屏由 CSS 隐藏：那边有负荷图和计划，一行小字反而挤。
+    _nut_line = ""
+    if m["nutrition"]["ok"]:
+        _nut_line = ('<div class="rc-nutline">' + "".join(
+            f'<span>{lab} {esc(v)}<i>/{esc(t)}{u}</i></span>'
+            for lab, v, t, u in m["nutrition"]["rows"]) + '</div>')
+    # 三格空着时明说「没同步到」并给出补数入口：以前就是几道「—」，
+    # 用户只会以为坏了，也不知道该点哪里。只在前三格（睡眠/HRV/静息心率）里判，
+    # 体重是另一条链（秤），不该混进这句话。
+    _miss = [lab.split(" · ")[0] for (lab, val, _u, _s) in b["cells"][:3]
+             if val is None]
+    _miss_line = ("" if not _miss else
+                  '<div class="rc-nutline"><a href="/garmin-api">'
+                  + "、".join(_miss)
+                  + " 今天还没同步到 · 去「佳明」体检 / 补最近 7 天</a></div>")
+    # 小睡单独一行：佳明漏记午睡很常见，而睡眠债是「主睡眠 + 小睡」算的，
+    # 少记一段就高估缺口、把今日处方压低。入口放在数据旁边，才有人会去补。
+    try:
+        _nap_min = int((b.get("nap_min") or 0))
+    except (TypeError, ValueError):
+        _nap_min = 0
+    _nap_line = ('<a class="rc-nutline rc-nap" href="/nap">'
+                 + (f'今日小睡 {_nap_min} 分' if _nap_min else '午睡漏记了？')
+                 + '<b>补录 →</b></a>')
+    body_html = (f'<section class="rc-panel rc-body-panel">'
+                 f'<div class="rc-panel-hd"><span class="rc-eyebrow">身体数据</span>'
+                 f'<span class="rc-win">近 14 天趋势</span></div>'
+                 f'<div class="rc-body">{"".join(cells)}</div>'
+                 f'{_nut_line}{_miss_line}{_nap_line}</section>')
+
+    # ---- 计划一条 --------------------------------------------------------
+    p = m["plan"]
+    # 完成状态：只有「今天」这一条会出现（下一次的课还没到，标「待完成」是错的）
+    _st = str(p.get("state") or "")
+    _pill = (f'<span class="pill {esc(str(p.get("state_kind") or "mute"))}">'
+             f'{esc(_st)}</span>' if _st else "")
+    # 进度并进副标题：两条 12px 小字会把计划条撑成三行，反而更难扫
+    _desc = str(p.get("desc") or "")
+    _prog = str(p.get("progress") or "")
+    if _prog:
+        _desc = (_desc + " · " + _prog) if _desc else _prog
+    # 没有元信息就不渲染副标题，别留一行空白把计划条撑厚。
+    desc_html = f'<div class="d">{esc(_desc)}</div>' if _desc else ""
+    # 整块可点：原来只有右上角「课表 →」那个小链接能点，手机上根本点不准。
+    # 现在整张卡就是一个链接，右侧留个 › 作为「可以进去」的暗示。
+    plan_html = (f'<a class="rc-panel rc-plan-panel rc-plan-link" href="/plan?from=today">'
+                 f'<div class="rc-panel-hd"><span class="rc-eyebrow">{esc(p["eyebrow"])}</span>'
+                 f'<span class="rc-win">{esc(p["win"])}</span></div>'
+                 f'<div class="rc-plan"><div class="when"><b>{esc(p["when"])}</b>'
+                 f'{esc(p["subwhen"])}</div><div class="what"><div class="th"><div class="t">'
+                 f'{esc(p["title"])}</div>{_pill}</div>{desc_html}</div>'
+                 f'<span class="chev" aria-hidden="true">›</span>'
+                 f'</div></a>')
+
+    # ---- 最近 7 天 ≈300：一个大数 + 7 根柱 + 3 条样本 --------------------
+    w = m["week"]
+    def _sample(s: dict) -> str:
+        """一行最近活动。底纹和文字**分列**：底纹绝对定位在右侧，`.m` 让出
+        同样宽度——一图流那种「字压线上」在 44px 高的行里更难读。"""
+        from . import artbg as _B
+
+        svg, kind = _B.for_item(s, w=96.0, h=56.0, keep=70, pad=4.0,
+                                right_pad=4.0, tr_cls="rb-tr", mu_cls="rb-mu")
+        # 有负荷的行底纹要让开（负荷是右对齐的小字），没有就贴到右边
+        cls = ("rc-sample" + (f" has-{kind}" if kind else "")
+               + (" with-load" if s.get("load") else ""))
+        bg = f'<span class="rb" aria-hidden="true">{svg}</span>' if svg else ""
+        return (f'<div class="{cls}" data-aid="{esc(s["aid"])}" role="button" '
+                f'tabindex="0" aria-label="{esc(s["name"])}">{bg}'
+                f'<i class="ico">{_act_icon(s["type"])}</i>'
+                f'<div class="m"><div class="t">{esc(s["name"])}</div>'
+                f'<div class="d">{esc(s["metric"])}</div></div>'
+                f'<div class="r">{esc(s["load"])}</div></div>')
+
+    samples = "".join(_sample(s) for s in w["samples"])
     if not samples:
         # 空态即入口（引导设计 §5）：先说为什么空，再给一个能点的去处。
-        # 「最近 7 天没有」和「一条记录都没有」是两件事，不能都写「暂无」。
-        if acts:
+        if w["has_acts"]:
             samples = ('<a class="gaprow" href="/history">最近 7 天没有训练'
                        '<b>看全部历史 →</b></a>')
         else:
@@ -1848,31 +2274,88 @@ def home_page() -> str:
                  f'<div class="rc-panel-hd"><span class="rc-eyebrow lvl3">最近活动</span>'
                  f'<span class="rc-win">最近 7 天</span></div>'
                  f'<div class="rc-week"><div class="rc-week-hd">'
-                 f'<div class="big-num rc-num">{km7:.1f}'
+                 f'<div class="big-num rc-num">{w["km7"]:.1f}'
                  f'<small>km · 最近 7 天</small></div>'
-                 f'<div class="side">{esc(side)}</div></div>'
-                 f'<div class="rc-days">{SC.week_bars(pairs, day)}</div>'
+                 f'<div class="side">{esc(w["side"])}</div></div>'
+                 f'<div class="rc-days">{SC.week_bars(w["pairs"], w["day"])}</div>'
                  f'<div class="rc-samples">{samples}</div></div></section>')
 
-    body_html_all = ('<div class="rc-screen">' + hero + load_html
-                     + body_html + plan_html + _upcoming_html()
-                     + week_html + _reading_card() + '</div>')
+    # ---- 模块化：按用户保存的顺序与开关拼装 ------------------------------
+    # `m` 已经算全（各板块共用同一份 derive 结果），这里只决定渲染哪几块。
+    from . import homelayout as HL
+    from . import homeblocks as HB
+
+    lay = layout or HL.load()
+    enabled = HL.enabled(lay)
+    parts = {
+        "hero": hero,
+        "load": load_html,
+        "body": body_html,
+        "plan": plan_html,
+        "upcoming": _upcoming_html(),
+        "week": week_html,
+        "reading": _reading_card(),
+    }
+    # 本地模块按需构建：关掉的板块不查库、不读文件，首页不白算。
+    _local = {
+        "hist_overview": HB.hist_overview,
+        "hist_recent": HB.hist_recent,
+        "meal": HB.meal,
+        "rest": HB.rest,
+        "nap": HB.nap,
+        "weight": HB.weight,
+        "tools": HB.tools,
+    }
+    for key in enabled:
+        if key in parts:
+            continue
+        if key in _local:
+            try:
+                parts[key] = _local[key]()
+            except Exception:      # noqa: BLE001 - 一块可选内容坏了不该拖垮首页
+                parts[key] = ""
+        elif key in HL.LAZY:
+            # 远程模块：先给占位，页面加载后由 /__block/<id> 换成真实片段。
+            _meta = HL.META[key]
+            parts[key] = (
+                f'<section class="rc-panel rc-lazy" data-lazy="{esc(key)}">'
+                f'<div class="rc-panel-hd"><span class="rc-eyebrow">'
+                f'{esc(_meta["name"])}</span><span class="rc-win">加载中…</span>'
+                f'</div><div class="sk" style="height:74px"></div></section>')
+    # 自定义布局不再套宽屏「命名区域」栅格（区域名是按默认顺序写的）。
+    # 宽屏用自适应多列（见 screen._CUSTOM），手机仍是单列，DOM 顺序即显示顺序。
+    _expanded = set(lay.get("expanded") or ())
+    # 训练负荷只有一行三个数（窄屏连曲线都不显示），折叠按钮点了没有任何
+    # 可见变化。它不参与「缩略/展开」，直接平铺；宽屏的 grid-area 已经写在
+    # `.rc-load` 自己身上（screen.py），不需要外壳。
+    _flat = {"load"}
+    _chunks = [parts.get(k, "") if k in _flat
+               else _fold_module(parts.get(k, ""), k, k in _expanded)
+               for k in enabled]
+    _has_fold = any(k not in _expanded and k not in _flat for k in enabled)
+    _cls = "rc-screen" if HL.is_default(lay) else "rc-screen rc-custom"
+    if _has_fold:
+        _cls += " rc-has-fold"
+    body_html_all = (f'<div class="{_cls}">' + _FOLD_BOOT
+                     + "".join(_chunks) + '</div>')
     # 只留两个数据胶囊：宽屏自动铺成大屏，不再需要第三个按钮。
     # 一图流也不再挂页头：那枚胶囊在横屏大屏里孤零零地压着结论条，
     # 0.6.13 起统一收进「我的」页的低频动作列表。
-    # 数据停在旧日期时，把「上次同步」胶囊换成可执行的提示。胶囊数不变，
-    # 不会碰到横屏 .rc-screen 的命名 grid 区域。
-    _sync_chip = (f"数据截至 {_dd} · 下拉同步" if _stale else
-                  f"上次同步 {esc(str(st.get('last_sync') or '—')[5:16])}")
-    chips = (chip(f"{st.get('days') or 0} 天数据") + chip(_sync_chip))
-    _h = page("TODAY · 今日", "今天该怎么练", "", body_html_all, chips,
+    chips = (chip(f"{m['chips']['days']} 天数据") + chip(m["chips"]["sync"]))
+    _hour = dt.datetime.now().hour
+    _greet = ("早上好" if 5 <= _hour < 12
+              else "下午好" if 12 <= _hour < 18 else "晚上好")
+    _h = page("TODAY · 今日", f"{_greet}，查看你的今日计划", "", body_html_all, chips,
               screen=True,
               foot=("数据在本机计算，离线也能查看，轨迹不会上传。"
                     "静息心率来自每天同步的记录，可能和设备里设置心率区间时用的数值不同。"))
     # 打开首页时自动拉一次佳明云（今天/昨天）。onResume 只补传本地数据，
     # 后台任务也只补传，两者都不拉佳明——所以跑完回来打开 App 看不到新活动，
     # 以前必须手动去「数据源」点同步。同步逻辑在 serve 的 /__sync/today。
-    return _h.replace("</body>", _AUTO_SYNC_JS + "</body>")
+    _scripts = _FOLD_JS + _AUTO_SYNC_JS
+    if any(k in HL.LAZY for k in enabled):
+        _scripts = _LAZY_JS + _scripts
+    return _h.replace("</body>", _scripts + "</body>")
 
 
 # 首页加载后静默同步一次。自包含（元素自己创建），不依赖页面结构。
@@ -1880,6 +2363,45 @@ def home_page() -> str:
 # 「要重新登录」是唯一必须打扰用户的情况——佳明 JWT 几小时过期，后台不能
 # 存密码，所以它必然会周期性发生。以前这里一律静默，表现就是「打开软件
 # 不自动更新，还得手拉」，而且完全看不出原因。
+# 折叠开关：没有 JS 时按钮隐藏、卡片全展开；有 JS 时按保存的 expanded 状态裁切。
+_FOLD_BOOT = '<script>document.documentElement.classList.add("rc-js")</script>'
+_FOLD_JS = """<script>(function(){
+  var btns=document.querySelectorAll('.rc-foldbtn');
+  if(!btns.length)return;
+  var timer=null;
+  function expanded(){
+    return Array.prototype.slice.call(document.querySelectorAll('.rc-fold.rc-open'))
+      .map(function(e){return e.getAttribute('data-key');});
+  }
+  function save(){
+    clearTimeout(timer);
+    timer=setTimeout(function(){
+      fetch('/__home-layout',{
+        method:'POST',credentials:'same-origin',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({expanded:expanded()})
+      }).catch(function(){});
+    },250);
+  }
+  Array.prototype.forEach.call(btns,function(b){
+    b.addEventListener('click',function(){
+      var fold=b.closest('.rc-fold');
+      if(!fold)return;
+      var open=fold.classList.contains('rc-open');
+      fold.classList.toggle('rc-open',!open);
+      fold.classList.toggle('rc-collapsed',open);
+      b.setAttribute('aria-expanded',open?'false':'true');
+      b.setAttribute('aria-label',open?'展开详情':'收起');
+      b.title=open?'展开详情':'收起';
+      var screen=document.querySelector('.rc-screen');
+      if(screen)screen.classList.toggle('rc-has-fold',
+        !!document.querySelector('.rc-fold.rc-collapsed'));
+      save();
+    });
+  });
+})();</script>"""
+
+
 _AUTO_SYNC_JS = """<script>(function(){
   function tip(html,ms){
     var m=document.getElementById('rc-auto');
@@ -1898,6 +2420,23 @@ _AUTO_SYNC_JS = """<script>(function(){
      .then(function(r){return r.json();})
      .then(function(d){
        if(!d)return;
+       // key 失效单独说：点进去换一张就好，别让人以为要去登录
+       // （佳明登录页强制人机校验，只配 key 的机器根本登不进去）。
+       if(d.need_key&&d.need_key.length){
+         var t2=tip('',0);
+         var a2=document.createElement('a');
+         a2.href='/garmin-api';a2.textContent='佳明 API 密钥失效了，点这里换一张';
+         a2.style.cssText='color:#7fd1ff;text-decoration:underline';
+         t2.appendChild(a2);
+         var x2=document.createElement('span');
+         x2.textContent='×';x2.setAttribute('role','button');
+         x2.setAttribute('aria-label','关闭提示');
+         x2.style.cssText='margin-left:10px;color:#8aa0b8;cursor:pointer;'
+           +'padding:0 2px;font-size:15px;line-height:1';
+         x2.onclick=function(){t2.remove();};
+         t2.appendChild(x2);
+         return;
+       }
        if(d.need_login&&d.need_login.length){
          // 必须点名数据源：只说「登录已过期」会被理解成 App 账号出问题。
          var names={garmin:'佳明',coros:'高驰',keep:'Keep'};
@@ -1925,59 +2464,80 @@ _AUTO_SYNC_JS = """<script>(function(){
 })();</script>"""
 
 
-def _verdict(score) -> str:
-    """结论条的一句话判断：先给答案，再给数字。"""
-    if score is None:
-        return "同步设备后查看训练建议"
+# 远程模块（AI / 小组）的懒加载：首页先渲染占位，脚本逐个换掉。
+# 每个请求独立失败、独立重试，一块慢或一块挂了都不影响其它块。
+_LAZY_JS = """<script>(function(){
+  function fail(el,e){
+    var w=el.querySelector('.rc-win');if(w)w.textContent='加载失败';
+    var b=el.querySelector('.sk');if(!b)return;
+    b.className='note';
+    b.textContent='加载失败（'+((e&&e.message)||e)+'）';
+    var a=document.createElement('a');
+    a.href='javascript:void(0)';
+    a.textContent=' 重试';
+    a.style.cssText='color:var(--brand-ink);text-decoration:underline';
+    a.onclick=function(){location.reload();};
+    b.appendChild(a);
+  }
+  function load(el){
+    var key=el.getAttribute('data-lazy');if(!key)return;
+    fetch('/__block/'+key,{credentials:'same-origin'})
+      .then(function(r){
+        if(!r.ok)throw new Error('HTTP '+r.status);
+        return r.text();
+      })
+      .then(function(h){
+        if(!h||!h.trim())throw new Error('空内容');
+        // 用 DOM 替换而不是 outerHTML：占位上的 rc-mod-<id> 要带到新节点上，
+        // 否则宽屏按模块排版的类名会在远程内容回来那一刻丢掉。
+        var t=document.createElement('template');
+        t.innerHTML=h.trim();
+        var node=t.content.firstElementChild;
+        if(node){
+          node.classList.add('rc-mod-'+key);
+          el.replaceWith(node);
+        }else{
+          el.outerHTML=h;
+        }
+      })
+      .catch(function(e){fail(el,e);});
+  }
+  var all=document.querySelectorAll('.rc-lazy[data-lazy]');
+  for(var i=0;i<all.length;i++)load(all[i]);
+})();</script>"""
+
+
+def _hero_tone(res: dict, score) -> str:
+    """hero 那颗状态点的颜色：优先用裁决的语气，退回去再按分数。"""
     try:
-        s = float(score)
-    except (TypeError, ValueError):
-        return "同步设备后查看训练建议"
-    if s >= 85:
-        return "今天可以按计划练"
-    if s >= 70:
-        return "可以练，别加量"
-    if s >= 55:
-        return "今天轻松活动就好"
-    return "今天先休息"
+        t = str(T.stance(res).get("tone") or "")
+    except Exception:      # noqa: BLE001 - 拿不到就按分数，不影响页面
+        t = ""
+    if t in ("ok", "warn", "bad"):
+        return t
+    if t == "run":         # 「可以练，别加量」不是警告，仍然算正常
+        return "ok"
+    return ("bad" if (score is not None and score < 50)
+            else "warn" if (score is not None and score < 70) else "ok")
+
+
+def _verdict(score, res: dict | None = None) -> str:
+    """结论条的一句话判断。口径在 `todayapi.verdict`，这里只转发。
+
+    一定要把 `res` 传下去：只给分数就会绕开「睡眠债/负荷/HRV」这些降级条件，
+    首页说「可以按计划练」而处方说「轻松有氧」。
+    """
+    return T.verdict(score, res)
 
 
 def _baseline_delta(hist: list, score) -> int | None:
-    """近 28 天恢复度中位数作基线，返回今天相对它的差。
-
-    每天都用「当天之前的历史」重算一次 readiness，口径和 derive() 一致；
-    样本不足就直接不给这个数，绝不编一个「+9」出来。
-    """
-    if score is None or len(hist) < 8:
-        return None
-    try:
-        from . import metrics as M
-
-        vals = []
-        for i in range(max(0, len(hist) - 28), len(hist)):
-            got = M.readiness(hist[i], hist[:i + 1]).get("score")
-            if got is not None:
-                vals.append(got)
-        if len(vals) < 5:
-            return None
-        base = sorted(vals)[len(vals) // 2]
-        return int(round(float(score) - base))
-    except Exception:
-        return None
+    """相对近 28 天基线的差。口径在 `todayapi.baseline_delta`。"""
+    return T.baseline_delta(hist, score)
 
 
 def _session(res: dict) -> str:
-    """今日处方：一句能直接执行的动作。
-
-    以前这里调 `brief.brief(res)`，但 brief 模块是「把一次活动压成推送
-    短消息」，既没有 `brief()` 也没有 `session` 字段；异常被吞掉后首页
-    永远显示「按恢复度安排」，结论条要的「今天怎么练」其实一直没接上。
-    """
-    s = (res.get("readiness") or {}).get("score")
-    if s is None:
-        return "先同步数据"
-    from .coach import pick_session
-    return pick_session(res)["type"]
+    """今日处方。口径在 `todayapi.session`（网页版调同一个）。"""
+    return T.session(res)
 
 
 def _mask_email(v) -> str:
@@ -2111,7 +2671,76 @@ def _plan_items_line(items: list[dict]) -> str:
         for x in items) or "—"
 
 
-def _today_plan_card(pl: dict) -> str:
+def _plan_row(pl: dict, day: str) -> dict:
+    """取某一天的课表行。本周那 7 行带着 done/acts，`today` 字段不一定齐。"""
+    for w in pl.get("week") or []:
+        if str(w.get("date") or "") == day:
+            return w
+    t = pl.get("today") or {}
+    return t if str(t.get("date") or "") == day else {}
+
+
+def _plan_state(row: dict) -> tuple[str, str]:
+    """这一天练完没有：(文案, 胶囊类)。空文案表示不用标。
+
+    口径直接用 `plan.annotate` 算出的 done/trained，首页和计划页调同一个
+    函数——两处各判一次的话，同一天会出现「首页已完成、计划页待完成」。
+    """
+    its = [x for x in (row.get("items") or []) if not x.get("rest")]
+    acts = row.get("acts") or []
+    if row.get("done"):
+        return "已完成", "ok"
+    if its and acts:
+        # 「已练」= 这门课开始了但没练够。**类型必须对得上**：课表是 6 km 跑步、
+        # 当天只骑了 4.2 km 通勤，那门课根本没开始，说「已练」会让人以为做了
+        # 一半（线上就是这么标的）。过去的日子算「未完成」，今天/将来算「待完成」。
+        # `partial=None`（记录里没类型）时沿用旧口径，宁可宽不要误判成没练。
+        if row.get("partial") is False:
+            return ("未完成", "bad") if row.get("missed") else ("待完成", "mute")
+        return "已练", "warn"
+    if its:
+        return "待完成", "mute"
+    if acts:
+        return "计划外", "mute"
+    return "", ""
+
+
+def _plan_progress(row: dict) -> str:
+    """计划 vs 实际：有距离报距离，只有时长报时长，都没有就不编。"""
+    def _f(v) -> float:
+        try:
+            return float(v or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    its = [x for x in (row.get("items") or []) if not x.get("rest")]
+    acts = row.get("acts") or []
+    pk = sum(_f(x.get("km")) for x in its)
+    pm = sum(_f(x.get("minutes")) for x in its)
+    # 「实际」只算**同类型**的活动：课表是跑步时把骑行里程算进来，会显示
+    # 「实际 4.20 km」，看着像完成了一半。别类活动在卡片末尾「另练了」单列。
+    from .sports import family, item_family
+
+    fams = {item_family(x) for x in its}
+    fams.discard("")
+    if fams:
+        acts = [a for a in acts
+                if family(a.get("sport_key") or a.get("type")) in fams]
+    # 活动记录有两种口径：日历那套给 km / minutes，本地库给 distance_m /
+    # duration_s。只认一种，另一种就永远显示不出「实际」。
+    ak = sum(_f(a.get("distance_m")) or _f(a.get("km")) * 1000
+             for a in acts) / 1000
+    am = sum(_f(a.get("duration_s")) or _f(a.get("minutes")) * 60
+             for a in acts) / 60
+    # 只报实际值：上面那行已经是计划值，再写一遍「计划 10 km」等于同一句说两次
+    if pk and ak:
+        return f"实际 {ak:.2f} km"
+    if pm and am:
+        return f"实际 {am:.0f} 分钟"
+    return ""
+
+
+def _today_plan_card(pl: dict, when: str = "今天") -> str:
     """今日课表卡片：**课表**只说计划，实际练了什么单列一行。
 
     这里有一条容易搞错的分界：日历里的 `activity` 是「已经做完的记录」，
@@ -2121,14 +2750,20 @@ def _today_plan_card(pl: dict) -> str:
 
     现在：没排课 → 标题就是「休息」；确实练过 → 底下加一行「今天练过：…」，
     数据仍可读，但不会被误当成课表。
+
+    `when` 是「这一卡说的是哪天」：正常是「今天」，课表快照过期时由调用方传
+    具体日期（「05/30」）——否则整页写着「今天休息」，而今天其实是半年后。
     """
     t = pl.get("today") or {}
     items = t.get("items") or []
     acts = t.get("acts") or []
-    # done 现在是「有计划且已完成」；trained 只表示「今天练过了」。
-    # 没排课但去骑了车，是 trained 而不是 done —— 不能算课表完成。
-    done = bool(t.get("done"))
+    # trained 只表示「今天练过了」；没排课但去骑了车，不能算课表完成。
+    # 状态文案统一走 `_plan_state`（和首页、本周 7 行同一个口径）。
     trained = bool(t.get("trained")) or bool(acts)
+    _st, _kind = _plan_state(t)
+    _st_html = f'<span class="pill {esc(_kind)}">{esc(_st)}</span>' if _st else ""
+    _prog = _plan_progress(t)
+    _prog_html = f'<div class="n">{esc(_prog)}</div>' if _prog else ""
 
     # 本地兜底（备赛课表 / 今日处方）不是佳明课表，必须写出来 —— 而且要写原因：
     # 只说「本地推算」，用户不知道该去重新登录还是该怪数据。
@@ -2139,15 +2774,21 @@ def _today_plan_card(pl: dict) -> str:
 
     if items:
         it = items[0]
+        # 副标题为空就别留一行空白（「12层×2」这种没有距离/时长的课会留个空 div）
+        _meta = _plan_meta(it)
+        _meta_html = f'<div class="n">{esc(_meta)}</div>' if _meta else ""
+
+        def _tail(x: dict) -> str:
+            m = _plan_meta(x)
+            return f' · {esc(m)}' if m else ""
+
         more = "".join(
-            f'<div class="n">另：{esc(x.get("name") or "训练")} · {esc(_plan_meta(x))}</div>'
+            f'<div class="n">另：{esc(x.get("name") or "训练")}{_tail(x)}</div>'
             for x in items[1:])
-        badge = ('<div class="n" style="color:var(--brand-ink)">今天已完成</div>'
-                 if done else "")
         # 计划里的课 + 实际做完了：把完成的记录也列出来，别只放一个小角标
         if acts:
             more += "".join(
-                f'<div class="n">另练了：{esc(_plan_name(a.get("name")))} · {esc(_plan_meta(a))}</div>'
+                f'<div class="n">另练了：{esc(_plan_name(a.get("name")))}{_tail(a)}</div>'
                 for a in acts[:2])
         # 本周完成度：一排小段（参考稿的做法）。超过 12 次就不画，
         # 十几段挤在 380px 里每段只剩几像素，反而看不出完成了几次。
@@ -2159,9 +2800,10 @@ def _today_plan_card(pl: dict) -> str:
                     f'{_wd} / {_wt} 次">' + "".join(
                         f'<i class="{"on" if i < _wd else ""}"></i>'
                         for i in range(_wt)) + "</div>")
-        return (f'<div class="plan-hero"><div class="t">{esc(_plan_name(it.get("name")))}</div>'
+        return (f'<div class="plan-hero"><div class="ph"><div class="t">'
+                f'{esc(_plan_name(it.get("name")))}</div>{_st_html}</div>'
                 + (f'<div class="d">{esc(it.get("detail"))}</div>' if it.get("detail") else "")
-                + f'<div class="n">{esc(_plan_meta(it))}</div>{wseg}{badge}{more}{local_tag}</div>')
+                + f'{_meta_html}{_prog_html}{wseg}{more}{local_tag}</div>')
 
     nxt = pl.get("next_date")
     if nxt:
@@ -2176,7 +2818,7 @@ def _today_plan_card(pl: dict) -> str:
     done_html = ""
     if acts:
         a = acts[0]
-        done_html = (f'<div class="n">今天练过：{esc(a.get("name") or "训练")}'
+        done_html = (f'<div class="n">{esc(when)}练过：{esc(a.get("name") or "训练")}'
                      f' · {esc(_plan_meta(a))}</div>')
         done_html += "".join(
             f'<div class="n">另：{esc(x.get("name"))} · {esc(_plan_meta(x))}</div>'
@@ -2184,23 +2826,56 @@ def _today_plan_card(pl: dict) -> str:
     elif trained:
         # 本地库有活动但日历没有记录（高驰的活动不进佳明日历）。
         # 这句说的是「练过了」，不是「完成了课表」。
-        done_html = '<div class="n">今天的活动已同步，可在历史页查看。</div>'
+        done_html = f'<div class="n">{esc(when)}的活动已同步，可在历史页查看。</div>'
 
-    return (f'<div class="plan-hero"><div class="t">今天休息</div>'
-            f'<div class="d">{tip}</div>{done_html}{local_tag}</div>')
+    return (f'<div class="plan-hero"><div class="ph"><div class="t">{esc(when)}休息</div>'
+            f'{_st_html}</div><div class="d">{tip}</div>{_prog_html}{done_html}'
+            f'{local_tag}</div>')
 
 
-def plan_page(qs: dict | None = None) -> str:
+def plan_model(qs: dict | None = None) -> dict:
+    """计划页的数据包：只做取数，不做排版。
+
+    这一页要三样东西：课表（`A.plan`，没有快照时会联网一次）、骑行 FTP
+    （步骤按它换成瓦数）、有没有连高驰（决定要不要显示导入入口）。
+    模板 `plan_page` 用 `m` 排版，不再自己调这三处——和今日页同一套分法。
+    """
+    from . import appapi as A
+    from .sports import profile
+
+    # `?d=YYYY-MM-DD` 只给快照/回看用：页面结构里「今天」落在哪一行会跟着
+    # 当天日期变，`tools/page_golden.py` 靠它把「今天」钉死，否则每天红一次。
+    _qs = qs or {}
+    _d = str((_qs.get("d") or [""])[0] if isinstance(_qs.get("d"), list)
+             else (_qs.get("d") or ""))[:10] or None
+    r = A.plan(False, date=_d)
+    # 快照可能是很久以前那次同步落下的（网页版尤其：计划走日历接口，
+    # 只有同步才会更新）。页面必须**如实说自己看的是哪一天**——否则
+    # 「周六 05/30」旁边挂一个「今天」，用户会以为日期错了。
+    _anchor = str((r.get("today") or {}).get("date") or "")
+    _today = _d or dt.date.today().isoformat()
+    return {
+        "ok": bool(r.get("ok")),
+        "error": str(r.get("error") or ""),
+        "plan": r,
+        "anchor": _anchor,
+        "today_iso": _today,
+        "stale": bool(_anchor and _anchor != _today),
+        "ftp": profile("bike").get("ftp_w") or None,
+        "coros": bool(A.data_source().get("coros")),
+    }
+
+
+def plan_page(qs: dict | None = None, web: bool = False) -> str:
     """训练计划二级页（属「今日」tab）：今日课表 + 本周 7 天 + 计划信息。
 
     数据来自佳明计划快照或本地教练建议；本地生成内容可预览后导入高驰。
     """
-    from . import appapi as A
-
-    r = A.plan(False)
-    if not r.get("ok"):
+    m = plan_model(qs)
+    r = m["plan"]
+    if not m["ok"]:
         body = ('<div class="card"><div class="empty"><b>还没读到训练计划</b>'
-                f'{esc(r.get("error") or "先回今日页下拉同步一次")}</div>'
+                f'{esc(m["error"] or "先回今日页下拉同步一次")}</div>'
                 '<div class="pager"><div class="btn primary" data-act="planRefresh">'
                 '重新读取</div></div></div>')
         return page("PLAN · 训练计划", "今天练什么", "查看已同步的课表和本机训练建议",
@@ -2212,7 +2887,8 @@ def plan_page(qs: dict | None = None) -> str:
                if r.get("week_planned") else f'本周 {7 - (r.get("rest_days_in_week") or 0)} 练')
         chips = (chip("佳明日历", "ok") +
                  chip(f'{r.get("start")} ~ {r.get("end")}') +
-                 chip(_wk))
+                 (chip(f'快照 {str(m.get("anchor") or "")[5:]}', "warn")
+                  if m.get("stale") else chip(_wk)))
     elif r.get("source") in ("raceplan", "coach"):
         # 没有佳明账号 / 日历没排课时的本地兜底：说清来源，别让人以为
         # 这是从手表里读出来的课表
@@ -2225,7 +2901,10 @@ def plan_page(qs: dict | None = None) -> str:
                  (chip(f'当前 {ph["label"]}') if ph.get("label") else "") +
                  (chip(f'每周约 {r["per_week"]} 次') if r.get("per_week") else ""))
 
-    today_iso = (r.get("today") or {}).get("date")
+    # 快照过期时**不要**给任何一行挂「今天」：那行是半年多前的日期，
+    # 旁边写个「今天」比不写更糟（用户会以为日期算错了）。横幅里已经说明
+    # 今天是哪一天、快照是哪一天。
+    today_iso = None if m.get("stale") else (r.get("today") or {}).get("date")
     rows = ""
     for d in r.get("week") or []:
         is_today = d["date"] == today_iso
@@ -2252,7 +2931,14 @@ def plan_page(qs: dict | None = None) -> str:
         _dd = str(d.get("date") or "")[5:].replace("-", "/")
         _is_future = str(d.get("date") or "") > str(today_iso or "")
         if is_today:
-            tag = '<span class="pill brand">今天</span>'
+            # 今天这一行以前永远只写「今天」，练完也看不出来；把状态并进同一个
+            # 胶囊（两个胶囊在 380px 里会挤成两行）。
+            _st, _kind = _plan_state(d)
+            if _st:
+                _k = "brand" if _kind == "mute" else _kind
+                tag = f'<span class="pill {esc(_k)}">今天 · {esc(_st)}</span>'
+            else:
+                tag = '<span class="pill brand">今天</span>'
         elif d.get("done"):
             tag = '<span class="pill ok">已完成</span>'
         elif d.get("missed"):
@@ -2273,6 +2959,8 @@ def plan_page(qs: dict | None = None) -> str:
                  + f'</span>{wb}{tag}</div>')
 
     src_label = "佳明日历" if r.get("source") == "calendar" else (r.get("name") or "教练计划")
+    # 下面这几个数都是**快照那一周**的（完成/休息/计划外），过期时不能叫「本周」
+    _wl = "那周" if m.get("stale") else "本周"
     info = ('<div class="card">'
             f'<div class="kvline"><span>来源</span><b>{esc(src_label)}</b></div>'
             + (f'<div class="kvline"><span>覆盖</span><b>{esc(r.get("start") or "—")}'
@@ -2282,9 +2970,9 @@ def plan_page(qs: dict | None = None) -> str:
                if r.get("note") else "")
             + (f'<div class="kvline"><span>当前阶段</span><b>{esc(ph.get("label"))}</b></div>'
                if ph.get("label") else "")
-            + f'<div class="kvline"><span>本周完成</span>'
+            + f'<div class="kvline"><span>{_wl}完成</span>'
               f'<b>{r.get("week_done") or 0} / {r.get("week_planned") or 0} 次</b></div>'
-            + f'<div class="kvline"><span>本周休息</span>'
+            + f'<div class="kvline"><span>{_wl}休息</span>'
               f'<b>{r.get("rest_days_in_week") or 0} 天</b></div>'
             + (f'<div class="kvline"><span>计划外训练</span>'
                f'<b>{r["week_extra"]} 天</b></div>' if r.get("week_extra") else "")
@@ -2298,8 +2986,7 @@ def plan_page(qs: dict | None = None) -> str:
                        f'<b>{esc(_plan_items_line(r.get("next_items") or []))}</b></div></div>')
 
     steps_html = ""
-    from .sports import profile
-    ftp = profile("bike").get("ftp_w")
+    ftp = m["ftp"]
     for item in (r.get("today") or {}).get("items") or []:
         for step in item.get("steps") or []:
             power = (f"{ftp * step['ftp_low']:.0f}–{ftp * step['ftp_high']:.0f} W" if ftp
@@ -2308,17 +2995,52 @@ def plan_page(qs: dict | None = None) -> str:
     steps_section = sec("骑行训练步骤", '<div class="card">' + steps_html + '</div>') if steps_html else ""
     # 只有连了高驰才显示这个入口：佳明用户点进去只会看到「请先授权高驰」
     import_link = ('<div class="pager"><a class="btn" href="/training">'
-                   '导入本地训练到高驰</a></div>'
-                   if A.data_source().get("coros") else "")
+                   '导入本地训练到高驰</a></div>' if m["coros"] else "")
     # 编辑入口放在「本周」标题右侧，而不是只留在页脚：计划页一进来最想改的就是
     # 这一周，让人滚到底才能编辑，等于没有入口。
-    body = (sec("今日", _today_plan_card(r)) + steps_section + import_link +
-            sec("本周", f'<div class="wk">{rows}</div>', more=("编辑课表", "/plan/edit")) +
+    # 快照过期：把「今天是哪一天」说清楚，并把刷新做成能点的东西。
+    # App 里刷新走 data-act="planRefresh"；网页版没有原生桥，改成表单提交到
+    # /app/plan/refresh（服务端跑 A.plan(True) 再跳回来）。
+    stale_note = ""
+    _when = "今天"
+    _today_hd, _week_hd = "今日", "本周"
+    if m.get("stale"):
+        _a = str(m.get("anchor") or "")[5:].replace("-", "/")
+        _t = str(m.get("today_iso") or "")[5:].replace("-", "/")
+        _when = _a or "当天"
+        # 标题必须跟着说清「这是哪一天 / 哪一周」。以前只在上面的横幅里说一次，
+        # 下面照样写「今日」「本周」——用户看到「今天休息」会当成今天，而
+        # 那份课表可能停在半年前（实测停在 05/30，当天已是 11/27）。
+        _today_hd = f"{_a} 那天" if _a else "那一天"
+        try:
+            _ad = dt.date.fromisoformat(str(m.get("anchor"))[:10])
+            _mon = _ad - dt.timedelta(days=_ad.weekday())
+            _sun = _mon + dt.timedelta(days=6)
+            _week_hd = (f"{_mon.month}/{_mon.day} – {_sun.month}/{_sun.day} 那周")
+        except (ValueError, TypeError):
+            _week_hd = "那一周"
+        _btn = ('<form method="post" action="/app/plan/refresh" style="display:inline">'
+                '<button class="btn primary" type="submit">刷新计划</button></form>'
+                if web else
+                '<div class="btn primary" data-act="planRefresh">刷新计划</div>')
+        # 文案要能照着做：以前写「要在有登录态的机器上刷新一次」，可网页端自己
+        # 就有这个按钮，说了等于没说。
+        stale_note = ('<div class="webbanner warn">课表停在 '
+                      f'<b>{_a}</b>，今天已经是 <b>{_t}</b>。'
+                      '点下面的「刷新计划」重新读一次佳明日历；'
+                      '如果提示未登录，先在「我的」里连上佳明。</div>'
+                      '<div class="pager">' + _btn + '</div>')
+    body = (stale_note +
+            sec(_today_hd, _today_plan_card(r, _when)) + steps_section + import_link +
+            sec(_week_hd, f'<div class="wk">{rows}</div>', more=("编辑课表", "/plan/edit")) +
             next_sec +
             sec("计划信息", info) +
             '<div class="pager"><a class="btn primary" href="/plan/edit">编辑本周课表</a>'
             '<a class="btn" href="/plan/draft">查看草稿</a>'
-            '<div class="btn" data-act="planRefresh">刷新计划</div></div>')
+            + ('<form method="post" action="/app/plan/refresh" style="display:inline">'
+               '<button class="btn" type="submit">刷新计划</button></form>'
+               if web else
+               '<div class="btn" data-act="planRefresh">刷新计划</div>') + '</div>')
     return page("PLAN · 训练计划", "今天练什么",
                 (r.get("name") or "平台课表"), body, chips,
                 back=("返回今日", "/"))
@@ -2605,17 +3327,629 @@ def sports_page(token: str, message: str = "") -> str:
     body = (f'<p class="note">{esc(message)}</p>' if message else '')
     body += (f'<form action="/__sports" method="post"><input type="hidden" name="token" value="{esc(token)}">'
              + sec("训练偏好", '<div class="card">' + select + '</div>') + ''.join(fields)
-             + '<div class="note">跑步与骑行共用睡眠、心率变异性（HRV）和体重数据。App 用各项目的最大心率估算训练负荷，骑行课表会参考阈值心率。'
-               '各心率区间的时长以设备记录为准。设置 FTP 后，App 会按当前数值计算历史骑行的强度系数（IF）和训练压力分数（TSS）。'
-               '每日汇总中的最大摄氧量（VO₂max）目前只有一个数值，供一般参考。</div>'
+             + f'<div class="note">{esc(S.NOTE)}</div>'
                '<div class="pager"><button class="btn primary" type="submit">保存运动设置</button></div></form>')
     return page("SPORTS · 运动设置", "运动设置", "可以分别设置跑步和骑行的参数", body, back=("返回我的", "/me"))
 
 
-def me_page() -> str:
-    """「我的」tab：数据源、低频动作、产物、关于。原本都在右上角 ⋮ 里。"""
+def nap_page(q: dict | None = None, back: str = "/") -> str:
+    """补录小睡（近 7 天）。
+
+    为什么要有这一页：佳明的小睡只在「设备长时间静止 + 不在常规睡眠时段 +
+    单次不超过 3 小时」时才记（官方口径，且官方自己也说手动触发更可靠），
+    午睡漏记非常常见。而睡眠债是「主睡眠 + 小睡」对动态需求算的——漏一段
+    就高估一截，直接把今日处方压低（用户看到的正是「数据很好却让我别上强度」）。
+
+    补录与佳明数据**二选一**（`manual.merge`：有佳明就信佳明），同一段小睡
+    不会算两遍。
+    """
+    import datetime as _dt
+
+    from . import manual as MAN
+    from .appapi import DB
+    from .store import Store
+
+    today = _dt.date.today()
+    try:
+        store = Store(DB)
+    except Exception:      # noqa: BLE001 - 读不到库就只显示手动那一列
+        store = None
+    rows = []
+    for i in range(7):
+        d = today - _dt.timedelta(days=i)
+        ds = d.isoformat()
+        row = {}
+        if store is not None:
+            try:
+                row = store.day(ds) or {}
+            except Exception:      # noqa: BLE001
+                row = {}
+        g = int(row.get("nap_min") or 0)
+        man = MAN.nap_of(ds)
+        lab = "今天" if i == 0 else ("昨天" if i == 1 else
+                                    "周" + "一二三四五六日"[d.weekday()])
+        bits = []
+        if g:
+            bits.append(f"佳明 {g} 分")
+        if man.get("minutes"):
+            bits.append(f"手动 {man['minutes']} 分")
+        txt = " · ".join(bits) or "没有记录"
+        btns = "".join(
+            f'<button class="btn" name="minutes" value="{v}" '
+            f'style="padding:5px 9px;font-size:13px">{v}′</button>'
+            for v in (15, 30, 60, 90))
+        undo = ""
+        if man.get("minutes"):
+            undo = ('<button class="btn" name="del" value="1" '
+                    'style="padding:5px 9px;font-size:13px">撤销</button>')
+        # 两行：上面「哪天 + 现在记了多少」，下面一排补录按钮。
+        # 挤成一行在 430px 宽的手机上会把第 4 个按钮顶出去（还带歪整页宽度）。
+        rows.append(
+            '<div style="padding:12px 0;border-bottom:1px solid var(--line)">'
+            '<div style="display:flex;align-items:baseline;gap:10px">'
+            f'<b style="min-width:42px">{esc(lab)}</b>'
+            f'<span class="note" style="font-size:12px">{esc(ds[5:])}</span>'
+            f'<span style="flex:1;text-align:right;font-size:14px">{esc(txt)}</span>'
+            '</div>'
+            f'<form method="post" action="/__nap/add" '
+            'style="display:flex;gap:6px;margin:8px 0 0;flex-wrap:wrap">'
+            f'<input type="hidden" name="date" value="{esc(ds)}">{btns}{undo}</form>'
+            '</div>')
+    if store is not None:
+        store.conn.close()
+    # 把「现在欠多少」摆在最上面：补一条看不到数字变化时，人会以为没生效
+    #（补到本来就够睡的那天，缺口确实一点都不会动——那不是 bug）。
+    _debt = None
+    try:
+        from .metrics import derive as _derive
+
+        # 上一步的 store 已经关了（逐行取完就 close），这里另开一个。
+        _st2 = Store(DB)
+        _debt = (_derive(_st2, today.isoformat()).get("sleep") or {}).get("debt_h")
+        _st2.conn.close()
+    except Exception:      # noqa: BLE001 - 算不出来就不显示这一句
+        _debt = None
+    _head = "近 7 天"
+    if _debt is not None:
+        _head += f" · 缺口 {_debt:g} h"
+    body = ('<p class="note">佳明只在「长时间静止、不在常规睡眠时段、单次不超过 3 小时」'
+            '时才记小睡，漏记很常见，补一条就行。补录和佳明数据二选一，不会重复累加；'
+            '补完睡眠债和恢复度会立刻按新的总量重算——但补到本来就够睡的那天，'
+            '缺口不会变，那是正常的。</p>'
+            + sec(_head, '<div class="card">' + "".join(rows) + '</div>'))
+    return page("NAP · 补录小睡", "补录小睡", "佳明漏记的午睡在这里补", body,
+                back=("返回今日", back))
+
+_HOME_LAYOUT_CSS = """
+.hmcard{padding:0 14px;position:relative}
+.hmrow{display:flex;align-items:center;gap:8px;padding:9px 0;
+  border-bottom:1px solid var(--line2)}
+.hmrow:last-child{border-bottom:0}
+/* 拖动手柄贴着行的左边缘：不抢正文宽度，又比整行拖拽更明确 */
+.hmdrag{flex:0 0 34px;align-self:stretch;min-height:44px;border:0;
+  border-radius:10px;background:transparent;color:var(--muted);
+  font-size:14px;line-height:1;cursor:grab;padding:0;
+  touch-action:none;-webkit-user-select:none;user-select:none;
+  display:flex;align-items:center;justify-content:center}
+.hmdrag span{letter-spacing:-2px;font-size:13px}
+.hmdrag:active{background:var(--brand-soft);color:var(--brand-ink);
+  cursor:grabbing}
+.hmrow.dragging{background:var(--surface-2);
+  box-shadow:0 12px 26px rgba(0,0,0,.38);border-radius:12px;
+  opacity:.92;position:relative;z-index:2}
+.hm-dragging,.hm-dragging *{cursor:grabbing!important;
+  -webkit-user-select:none!important;user-select:none!important}
+.hmon{display:flex;align-items:flex-start;gap:10px;flex:1;min-width:0;cursor:pointer}
+.hmon input{width:18px;height:18px;margin:2px 0 0;accent-color:var(--brand);
+  flex:0 0 auto}
+.hmtx{display:flex;flex-direction:column;min-width:0}
+.hmtx b{font-size:14px;color:var(--ink);line-height:1.3}
+.hmtag{font-size:10px;font-style:normal;font-weight:500;color:var(--brand-ink);
+  border:1px solid var(--line-brand);border-radius:999px;padding:0 6px;
+  margin-left:6px;vertical-align:1px;white-space:nowrap}
+.hmtx i{font-size:11px;font-style:normal;color:var(--muted);margin-top:2px;
+  line-height:1.35}
+.hmord{display:flex;gap:5px;flex:0 0 auto}
+/* 44px 是触控目标下限：箭头在手机上点不准，尤其它还要和滚动抢手势 */
+.hmbtn{min-width:44px;height:44px;border-radius:10px;border:1px solid var(--line);
+  background:var(--surface-2);color:var(--ink2);font-size:15px;line-height:1;
+  cursor:pointer}
+.hmbtn:active{background:var(--brand-soft);border-color:var(--line-brand)}
+.hmbtn:disabled{opacity:.28}
+.hmstat{font-size:11px;color:var(--faint);margin:10px 2px 0;min-height:16px}
+.hmstat.bad{color:var(--bad)}
+"""
+
+
+# 拖动排序 + 无刷新保存。所有改动都走 JSON POST，不再 form submit → 303，
+# 所以当前滚动位置不会跳回页首。↑↓ 保留给键盘/无障碍，也走同一套逻辑。
+_HOME_LAYOUT_JS = """<script>(function(){
+  var card=document.getElementById('hmcard');
+  var form=document.getElementById('hmform');
+  var stat=document.getElementById('hmstat');
+  if(!card||!form)return;
+  document.documentElement.classList.add('js');
+  var timer=null, busy=false, pending=false;
+  function rows(){return Array.prototype.slice.call(card.querySelectorAll('.hmrow'));}
+  function body(){
+    return {
+      order: rows().map(function(r){return r.getAttribute('data-key');}),
+      on: Array.prototype.slice.call(card.querySelectorAll('input[name=on]:checked'))
+            .map(function(i){return i.value;})
+    };
+  }
+  function say(t,bad){
+    if(!stat)return;
+    stat.textContent=t;
+    stat.className='hmstat'+(bad?' bad':'');
+  }
+  function refresh(){
+    var rs=rows(), last=rs.length-1;
+    rs.forEach(function(r,i){
+      var up=r.querySelector('button[name=move][value^="up:"]');
+      var down=r.querySelector('button[name=move][value^="down:"]');
+      if(up)up.disabled=(i===0);
+      if(down)down.disabled=(i===last);
+    });
+  }
+  function flush(){
+    if(busy){pending=true;return;}
+    var data=body();
+    if(!data.on.length){say('至少保留一个板块',true);return;}
+    busy=true;say('保存中…');
+    fetch('/__home-layout',{
+      method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(data)
+    }).then(function(r){return r.json();})
+      .then(function(j){
+        if(!j||!j.ok)throw new Error((j&&j.error)||'保存失败');
+        say('已保存');
+      })
+      .catch(function(e){say('保存失败：'+(e.message||e),true);})
+      .then(function(){
+        busy=false;
+        if(pending){pending=false;schedule();}
+      });
+  }
+  function schedule(){
+    say('未保存…');
+    clearTimeout(timer);
+    timer=setTimeout(flush,300);
+  }
+  card.addEventListener('change',function(e){
+    var t=e.target;
+    if(!t||t.name!=='on')return;
+    if(!card.querySelector('input[name=on]:checked')){
+      t.checked=true;say('至少保留一个板块',true);return;
+    }
+    refresh();schedule();
+  });
+  card.addEventListener('click',function(e){
+    var b=e.target.closest('button[name=move]');
+    if(!b||b.disabled)return;
+    e.preventDefault();
+    var row=b.closest('.hmrow');
+    if(!row)return;
+    var up=b.value.indexOf('up:')===0;
+    var sib=up?row.previousElementSibling:row.nextElementSibling;
+    if(!sib||!sib.classList.contains('hmrow'))return;
+    if(up)card.insertBefore(row,sib);
+    else card.insertBefore(row,sib.nextElementSibling);
+    refresh();schedule();
+    row.scrollIntoView({block:'nearest'});
+  });
+  /* 拖动：手柄上按下才启动，避免和勾选/滚动抢手势。拖动期间临时把被拖行
+     设为 pointer-events:none，elementFromPoint 才能看见它下面的行。 */
+  var drag=null,lastY=0,raf=0;
+  function tick(){
+    if(!drag)return;
+    if(lastY<80)window.scrollBy(0,-10);
+    else if(lastY>window.innerHeight-110)window.scrollBy(0,10);
+    raf=requestAnimationFrame(tick);
+  }
+  card.addEventListener('pointerdown',function(e){
+    var h=e.target.closest('.hmdrag');
+    if(!h)return;
+    var row=h.closest('.hmrow');
+    if(!row)return;
+    e.preventDefault();
+    drag={row:row,id:e.pointerId};
+    row.classList.add('dragging');
+    document.body.classList.add('hm-dragging');
+    lastY=e.clientY;
+    try{h.setPointerCapture(e.pointerId);}catch(_){}
+    raf=requestAnimationFrame(tick);
+  });
+  card.addEventListener('pointermove',function(e){
+    if(!drag||e.pointerId!==drag.id)return;
+    e.preventDefault();
+    lastY=e.clientY;
+    drag.row.style.pointerEvents='none';
+    var el=document.elementFromPoint(e.clientX,e.clientY);
+    drag.row.style.pointerEvents='';
+    var over=el&&el.closest?el.closest('.hmrow'):null;
+    if(!over||over===drag.row||!card.contains(over))return;
+    var r=over.getBoundingClientRect();
+    if(e.clientY<r.top+r.height/2)card.insertBefore(drag.row,over);
+    else card.insertBefore(drag.row,over.nextElementSibling);
+  });
+  function stop(){
+    if(!drag)return;
+    var row=drag.row;
+    drag=null;
+    row.classList.remove('dragging');
+    document.body.classList.remove('hm-dragging');
+    cancelAnimationFrame(raf);
+    refresh();schedule();
+  }
+  card.addEventListener('pointerup',stop);
+  card.addEventListener('pointercancel',stop);
+  window.addEventListener('pointerup',stop);
+  card.addEventListener('keydown',function(e){
+    var h=e.target.closest('.hmdrag');
+    if(!h)return;
+    if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;
+    e.preventDefault();
+    var row=h.closest('.hmrow');
+    var sib=e.key==='ArrowUp'?row.previousElementSibling:row.nextElementSibling;
+    if(!sib||!sib.classList.contains('hmrow'))return;
+    if(e.key==='ArrowUp')card.insertBefore(row,sib);
+    else card.insertBefore(row,sib.nextElementSibling);
+    refresh();schedule();
+    row.scrollIntoView({block:'nearest'});
+  });
+  form.addEventListener('submit',function(e){e.preventDefault();flush();});
+  var reset=document.getElementById('hmreset');
+  if(reset)reset.addEventListener('submit',function(e){
+    e.preventDefault();
+    fetch('/__home-layout',{
+      method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({reset:true})
+    }).then(function(r){return r.json();})
+      .then(function(j){
+        if(!j||!j.ok)throw new Error((j&&j.error)||'恢复失败');
+        location.reload();
+      }).catch(function(e){say('恢复失败：'+(e.message||e),true);});
+  });
+  refresh();
+})();</script>"""
+
+
+def home_layout_page(message: str = "") -> str:
+    """首页模块编辑页（属「我的」）：勾选显示哪些板块，拖动或 ↑↓ 调顺序。
+
+    有 JS 时拖动/箭头都只改 DOM 并 JSON 自动保存，不整页提交，所以位置不会
+    跳回页首；没有 JS 时仍回退到原来的表单提交 + 303。
+    """
+    from . import homelayout as HL
+
+    lay = HL.load()
+    off = set(lay.get("off") or ())
+    rows = []
+    order = lay["order"]
+    last = len(order) - 1
+    for i, key in enumerate(order):
+        name = HL.LABELS.get(key, key)
+        cat = HL.CATS.get(key, "")
+        desc = HL.DESCS.get(key, "")
+        if key in HL.LAZY:
+            desc += " · 联网加载"
+        on = "" if key in off else " checked"
+        # 边界按钮只加 disabled，不换成无名按钮：拖动后要能靠 JS 重新启用
+        up_dis = " disabled" if i == 0 else ""
+        down_dis = " disabled" if i == last else ""
+        rows.append(
+            f'<div class="hmrow" data-key="{esc(key)}">'
+            f'<button class="hmdrag" type="button" tabindex="0" '
+            f'aria-label="拖动排序，或用上下方向键移动 {esc(name)}" '
+            f'title="拖动排序"><span aria-hidden="true">⋮⋮</span></button>'
+            f'<label class="hmon">'
+            f'<input type="checkbox" name="on" value="{esc(key)}"{on}>'
+            f'<span class="hmtx"><b>{esc(name)}'
+            f'<em class="hmtag">{esc(cat)}</em></b>'
+            f'<i>{esc(desc)}</i></span>'
+            f'</label><span class="hmord">'
+            f'<button class="hmbtn" type="submit" name="move" '
+            f'value="up:{esc(key)}" aria-label="上移 {esc(name)}"{up_dis}>↑</button>'
+            f'<button class="hmbtn" type="submit" name="move" '
+            f'value="down:{esc(key)}" aria-label="下移 {esc(name)}"{down_dis}>↓</button>'
+            f'</span>'
+            # item 按当前顺序提交，服务端据此交换上下位置
+            f'<input type="hidden" name="item" value="{esc(key)}"></div>')
+    msg = f'<p class="note">{esc(message)}</p>' if message else ""
+    body = (
+        msg
+        + f'<form id="hmform" action="/__home-layout" method="post">'
+        + sec("显示板块",
+              '<div class="card hmcard" id="hmcard">' + "".join(rows) + '</div>'
+              '<div id="hmstat" class="hmstat" role="status" aria-live="polite">'
+              '拖动左侧手柄排序，或点 ↑ ↓；改动会自动保存</div>')
+        + '<div class="note">勾选要显示的板块。'
+          '首页每张卡右下角的箭头可展开/收起，状态会自动记住；'
+          '至少保留一个；关掉的板块只是不显示，不会删除数据。'
+          '标「联网加载」的板块会先出占位，再在后台取内容，'
+          '失败只影响那一块。</div>'
+          '<div class="pager"><button class="btn primary" type="submit">'
+          '保存布局</button></div></form>'
+        + '<form id="hmreset" action="/__home-layout" method="post" '
+          'style="margin-top:12px">'
+          '<input type="hidden" name="reset" value="1">'
+          '<button class="btn" type="submit">恢复默认布局</button></form>'
+        + _HOME_LAYOUT_JS)
+    return page("HOME · 首页模块", "首页模块",
+                "决定「今日」页显示哪些板块，以及先后顺序",
+                body, back=("返回我的", "/me"), css=_HOME_LAYOUT_CSS)
+
+
+_SKIN_CSS = """
+.theme-list{display:flex;flex-direction:column;gap:12px;margin-top:12px}
+.skinopt{display:flex;align-items:center;gap:14px;width:100%;text-align:left;
+  padding:15px 16px;border:1px solid var(--line);border-radius:18px;
+  background:var(--surface);color:var(--ink);font:inherit;cursor:pointer;
+  box-shadow:var(--shadow)}
+.skinopt.on{border-color:var(--line-brand);box-shadow:var(--e2)}
+.skinopt:active{background:var(--surface-2)}
+.skindots{display:flex;gap:5px;flex:0 0 auto}
+.skindots i{width:19px;height:19px;border-radius:50%;
+  border:1px solid var(--line-strong,var(--line));display:block}
+.skinmeta{flex:1;min-width:0}
+.skinmeta b{display:block;font-size:14px;line-height:1.3}
+.skinnow{font-size:10px;font-weight:600;color:var(--brand-ink);
+  border:1px solid var(--line-brand);border-radius:999px;padding:2px 7px;
+  white-space:nowrap}
+"""
+
+
+def theme_page(message: str = "") -> str:
+    """皮肤选择页：从主题注册表读取配色和名称。"""
+    from . import theme as T
+
+    cur = T.current()
+    opts = []
+    for t in T.THEMES:
+        on = t["id"] == cur
+        dots = "".join(f'<i style="background:{c}"></i>' for c in t["dots"])
+        badge = '<span class="skinnow">当前</span>' if on else ""
+        opts.append(
+            f'<form method="post" action="/__theme">'
+            f'<input type="hidden" name="theme" value="{esc(t["id"])}">'
+            f'<button class="skinopt{" on" if on else ""}" type="submit">'
+            f'<span class="skindots">{dots}</span>'
+            f'<span class="skinmeta"><b>{esc(t["name"])}</b></span>'
+            f'{badge}</button></form>')
+    msg = f'<p class="note">{esc(message)}</p>' if message else ""
+    body = (msg + '<p class="note">选一个界面配色，立即生效并记住。'
+            '只影响界面；导出的图片和视频配色不变。</p>'
+            '<div class="theme-list">' + "".join(opts) + '</div>')
+    return page("THEME · 皮肤", "皮肤", "选择界面配色", body,
+                back=("返回我的", "/me"), css=_SKIN_CSS)
+
+
+
+_STORAGE_JS = """
+<script>(function(){
+var btn=document.getElementById('storBtn'),dup=document.getElementById('storDupes');
+var planBtn=document.getElementById('storPlan');
+if(!btn||!dup||!planBtn)return;
+function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;
+  if(x!=null)e.textContent=x;return e;}
+var TAG={cache:'可再生',stale:'旧版本',keep:''};
+
+function load(dupes,quiet){
+  var box=document.getElementById('storRows');
+  var sub=document.getElementById('storSub');
+  var tot=document.getElementById('storTotal');
+  var hint=document.getElementById('storHint');
+  box.innerHTML='';hint.textContent='';
+  box.appendChild(el('div','stor-hint','正在统计…'));
+  sub.textContent=dupes?'按内容哈希比对，文件多时要十几秒':'只读文件大小，不打开内容';
+  fetch('/__storage/report'+(dupes?'?dupes=1':''),{cache:'no-store'})
+   .then(function(r){return r.json();})
+   .then(function(d){
+     if(!d||!d.ok){box.innerHTML='';
+       box.appendChild(el('div','stor-hint','读取失败：'+((d&&d.error)||'未知原因')));
+       return;}
+     tot.textContent=d.total_h;
+     box.innerHTML='';
+     (d.rows||[]).forEach(function(x){
+       var r=el('div','stor-row');
+       var n=el('div','n',x.label);
+       if(x.verdict!=='keep'&&TAG[x.verdict]){
+         n.appendChild(el('span','stor-tag '+x.verdict,TAG[x.verdict]));
+       }
+       r.appendChild(n);
+       r.appendChild(el('div','v',x.size_h));
+       r.appendChild(el('div','d',x.files+' 个文件 · '+x.note));
+       box.appendChild(r);
+     });
+     var tips=[];
+     if(d.updates&&d.updates.stale_count>0){
+       tips.push('安装包 '+d.updates.count+' 个，除最新外可清 '+d.updates.stale_h);
+     }
+     if(d.code&&d.code.count>1&&d.code.current){
+       tips.push('代码包 '+d.code.count+' 个版本，当前用 '+d.code.current
+         +'，其它 '+d.code.stale_h);
+     }
+     if(d.dupes){
+       var g=d.dupes.groups||[];
+       tips.push('重复文件 '+g.length+' 组，可省 '+d.dupes.wasted_h
+         +'（内容哈希相同）');
+       g.slice(0,5).forEach(function(x){
+         var r=el('div','stor-row');
+         r.appendChild(el('div','n','同内容 × '+x.count));
+         r.appendChild(el('div','v',x.size_h));
+         r.appendChild(el('div','d',x.paths.join('  ·  ')));
+         box.appendChild(r);
+       });
+     }
+     hint.textContent=tips.join('；');
+     sub.textContent='只读检查，不会删除任何文件';
+   })
+   .catch(function(e){
+     /* 清理面板会在点「检查可清理项」时顺手刷一次总量，那一次失败不该在
+        界面上留一条红字——真正要看的是下面那份清理清单。 */
+     if(quiet)return;
+     box.innerHTML='';
+     box.appendChild(el('div','stor-hint','出错：'+e));});
+}
+
+/* 清理：两步点击，不用 confirm —— WebView 里 confirm 没接 WebChromeClient
+   就是静默 false，用户会以为点了没反应。 */
+var armed=false,timer=null,plan=null,keepDays=30;
+function resetGo(){
+  armed=false;if(timer){clearTimeout(timer);timer=null;}
+  var go=document.getElementById('storGo');
+  if(go){go.classList.remove('armed');go.textContent='清理选中项';}
+}
+function loadPlan(){
+  var box=document.getElementById('storClean');
+  box.innerHTML='';
+  box.appendChild(el('div','stor-hint','正在核对可清理项…'));
+  fetch('/__storage/clean/plan?days='+keepDays,{cache:'no-store'})
+   .then(function(r){return r.json();})
+   .then(function(d){
+     if(!d||!d.ok){box.innerHTML='';
+       box.appendChild(el('div','stor-hint','读取失败：'+((d&&d.error)||'未知原因')));
+       return;}
+     plan=d;
+     box.innerHTML='';
+     // 保留天数只作用于「导出的成品」：相册里那份是用户自己存的，
+     // App 私有目录这份是导出时留下的原文件，按天数清最省心。
+     var drow=el('div','stor-days');
+     drow.appendChild(el('span',null,'导出成品保留'));
+     [['7','最近 7 天'],['30','最近 30 天'],['90','最近 90 天'],['0','全部']]
+       .forEach(function(kv){
+         var b=el('button','stor-chip'+(String(keepDays)===kv[0]?' on':''),kv[1]);
+         b.type='button';
+         b.onclick=function(){keepDays=kv[0];loadPlan();};
+         drow.appendChild(b);
+       });
+     box.appendChild(drow);
+     var wrap=el('div','stor-picks');
+     var any=false;
+     (d.parts_meta||[]).forEach(function(m){
+       var info=(d.parts||{})[m.key]||{files:0,bytes:0,size_h:'0 B'};
+       if(!info.files&&!info.blocked)return;
+       any=true;
+       var row=el('label','stor-pick');
+       var ck=document.createElement('input');
+       ck.type='checkbox';ck.className='ck';ck.setAttribute('data-k',m.key);
+       ck.checked=!info.blocked&&info.files>0;
+       if(info.blocked)ck.disabled=true;
+       row.appendChild(ck);
+       var t=el('div','t');
+       t.appendChild(el('b',null,m.label+' · '+info.files+' 项 · '+info.size_h));
+       t.appendChild(el('span',null,info.blocked?info.blocked:m.note));
+       row.appendChild(t);
+       wrap.appendChild(row);
+     });
+     if(!any){box.appendChild(el('div','stor-hint','没有可清理的内容'));return;}
+     box.appendChild(wrap);
+     var go=el('button','btn danger','清理选中项');
+     go.type='button';go.id='storGo';
+     var bar=el('div','stor-act');bar.appendChild(go);
+     box.appendChild(bar);
+     var tip=el('div','stor-hint','勾选的项目会被直接删除，不进系统回收站');
+     box.appendChild(tip);
+     go.onclick=function(){
+       var parts=[].slice.call(box.querySelectorAll('.stor-pick .ck'))
+         .filter(function(c){return c.checked;})
+         .map(function(c){return c.getAttribute('data-k');});
+       if(!parts.length){tip.textContent='没有选中项';return;}
+       if(!armed){
+         armed=true;go.classList.add('armed');
+         go.textContent='确认删除这 '+parts.length+' 项？再点一次';
+         tip.textContent='这一步不可恢复，再点一次才真的删。';
+         timer=setTimeout(resetGo,6000);
+         return;
+       }
+       if(timer){clearTimeout(timer);timer=null;}
+       go.disabled=true;go.textContent='清理中…';
+       fetch('/__storage/clean',{method:'POST',
+         headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({parts:parts,fingerprint:plan.fingerprint,
+                              days:keepDays,confirm:'delete'})})
+        .then(function(r){return r.json();})
+        .then(function(r){
+          if(!r||!r.ok){
+            tip.textContent='没清理成功：'+((r&&r.error)||'未知原因');
+            go.disabled=false;resetGo();
+            return;
+          }
+          box.innerHTML='';
+          var ok=el('div','stor-hint','已清理 '+r.removed+' 项，释放 '+r.freed_h);
+          box.appendChild(ok);
+          if((r.skipped||[]).length){
+            box.appendChild(el('div','stor-hint','跳过：'+r.skipped.join('；')));
+          }
+          load(false);
+        })
+        .catch(function(e){tip.textContent='出错：'+e;go.disabled=false;resetGo();});
+     };
+   })
+   .catch(function(e){box.innerHTML='';
+     box.appendChild(el('div','stor-hint','出错：'+e));});
+}
+
+btn.onclick=function(){load(false);};
+dup.onclick=function(){load(true);};
+planBtn.onclick=function(){resetGo();load(false,true);loadPlan();};
+load(false);   // 独立页：进来就开始统计（「我的」那边只剩一个入口）
+})();</script>
+"""
+
+
+def storage_page() -> str:
+    """存储占用：读体积 → 列可清理项 → 两步确认才真删。
+
+    为什么独立成一页、而不是塞在「我的」里：3GB 的目录要 stat 几千个文件，
+    铺在 tab 页上等于每次翻到那儿都卡一下；而且那块面板本身就把「我的」撑得
+    很长（2026-12-08 用户要求「收成一个按钮，进去再检索」）。现在「我的 →
+    数据与备份 → 存储清理」是一张普通卡片，进来才开始统计。
+
+    为什么不用 `confirm()`：这个页面跑在 WebView 里，没接
+    WebChromeClient 的话 `confirm` 直接返回 false，用户会以为按钮坏了。
+    改成「点一次变红、再点一次才删、6 秒不动自己复原」。
+    """
+    body = (
+        '<div class="card stor-card">'
+        '<div class="stor-top">'
+        '<div class="stor-total" id="storTotal">—</div>'
+        '<div class="stor-hint" id="storSub">正在统计…</div>'
+        '</div>'
+        '<div class="stor-rows" id="storRows"></div>'
+        '<div class="stor-act">'
+        '<button class="btn" id="storBtn" type="button">重新检查</button>'
+        '<button class="btn" id="storDupes" type="button">找重复文件</button>'
+        '<button class="btn" id="storPlan" type="button">检查可清理项</button>'
+        '</div>'
+        '<div id="storClean"></div>'
+        '<div class="stor-hint" id="storHint"></div>'
+        '</div>' + _STORAGE_JS
+    )
+    return page("STORAGE · 存储", "存储占用", "看看空间都被什么占了", body,
+                back=("返回我的", "/me"))
+
+
+def me_page(web: bool = False, group_row: str = "") -> str:
+    """「我的」tab：数据源、低频动作、产物、关于。原本都在右上角 ⋮ 里。
+
+    `web=True` 是网页版：**同一份页面**，只把「做不到的东西」换掉——
+    App 专属的本机动作（导出长图、导入文件、日历、诊断日志、账号卡片、
+    简洁模式、小米/华为体重）在网页上没有落点，就不出现；能落地的那些
+    （佳明 API、高驰登录、模型设置、地图底图、运动设置、隐私）改成 href
+    指向 /app 的页面。以前网页版是另写的一页，两边的条目和顺序都会各自漂。
+    """
     from . import appapi as A
 
+    # 数据源现状**两个端只有一份算法**：`status()` / `coros_status()` /
+    # `mi_status()` / `hw_status()` 读的都是 `HOME/data/` 下的文件
+    # （session.json / coros_auth.json / mi_auth.json …），而网页版渲染子进程
+    # 的 `GARMIN_HOME` 就是这个人，读到的和 App 完全一样。
+    # 以前这里是「父进程查服务器库 web_creds 再传进来」（web_state），
+    # 于是同一件事有两套判断，`web_state` 少传一项就显示错。
     st = A.status()
     cov = coverage()
     try:
@@ -2630,6 +3964,10 @@ def me_page() -> str:
         h = A.hw_status()
     except Exception:
         h = {}
+    try:
+        hh = A.hwhealth_status()
+    except Exception:
+        hh = {}
     try:
         from . import __version__ as VER
     except Exception:
@@ -2651,7 +3989,14 @@ def me_page() -> str:
     # 小米/华为只检查本地凭据文件在不在，刻意不联网验证。写「已登录」会被
     # 读成「凭据现在还有效」，于是同步报 401 时看着像 App 自相矛盾。
     m_ok = "已保存登录信息" if m.get("logged_in") else "未连接"
+    # 小米的票会轮换：换一次旧票立刻作废，所以「几天前换的票」才是它是否
+    # 还活着的线索。只写「已保存登录信息」等于说「应该还有效」，而同步那天
+    # 直接报失效时，用户会觉得 App 前后矛盾（2026-12-01 反馈）。
+    _m_age = m.get("age_days")
+    if m.get("logged_in") and isinstance(_m_age, int):
+        m_ok = "今天换过票" if _m_age <= 0 else f"{_m_age} 天前换票"
     h_ok = "已保存登录信息" if h.get("logged_in") else "未连接"
+    hh_ok = "已连接" if hh.get("logged_in") else "未连接"
     try:
         k_ok = "已保存登录" if A.keep_status().get("logged_in") else "未连接"
     except Exception:
@@ -2703,74 +4048,201 @@ def me_page() -> str:
     _acc_desc = ((_acc.get("label") or "已登录") if _acc.get("logged_in")
                  else "未登录 · 去登录")
 
-    sources = (row("G", "佳明 Garmin",
-                   f"{g} · {esc(_mask_email(st.get('email')) or '未设置账号')}"
-                   + (" · 可查看或更换账号" if g == "已保存登录" else ""),
-                   act="login:garmin") +
-               row("C", "高驰 COROS", c_sub,
-                   act="login:coros", tone="b") +
-               row("K", "Keep", k_sub, act="login:keep", tone="b") +
-               # 三个体重行并成一行：小米/华为的登录放进来源选择器的「登录账号」，
-               # 少两行，语义反而更清楚（都在说「体重数据从哪来」）。
-               row("W", "体重数据",
-                   f"小米 {m_ok} · 华为 {h_ok} · 当前来源 {esc(pref_label)}",
-                   act="bodySource", tone="a") +
-               # 开关自己带 data-act，点它不会顺带打开设置；点行的其它地方才进配置
-               row("◍", "AI 模型服务", ai_sub, act="aiSettings", tone="b", go=False,
-                   switch=("on" if ai_on else "off"), sw_act="aiToggle") +
-               # 简洁模式：把「先不用」的模块整个藏起来，而不是灰掉。
-               # 灰按钮只会让人去点它试试，然后发现没什么用。
-               row("◐", "简洁模式",
-                   ("已开启 · 教练页仅显示今日建议和体重" if _simple
-                    else "已关闭 · 教练页显示全部功能"),
-                   act="simpleToggle", tone="a", go=False,
-                   switch=("on" if _simple else "off"), sw_act="simpleToggle") +
-               # 账号是「这台机器连着谁」的一部分，和数据源同组；原来和小组
-               # 一起塞在「常用」网格里，语义上像两个工具。小组那项已删——
-               # 底部导航有独立的「小组」tab，页内再来一个等于两个入口。
-               row("◎", "账号", _acc_desc, href="/account", tone="a"))
+    # 佳明这一行进的是「怎么接佳明」的设置页：官方 API（长期、只读、不用密码）
+    # 和浏览器登录（旧路、两小时过期）都在那一页里选。以前这里直接拉起登录，
+    # 于是每次会话过期都得再点一次——现在默认走 API。
+    try:
+        from . import garmin_api as GAPI
+
+        _ga = GAPI.state()
+    except Exception:      # noqa: BLE001
+        _ga = {}
+    if _ga.get("has_key"):
+        _left = _ga.get("days_left")
+        if _left is None:
+            _g_tail = "官方 API 已配置"
+        elif _left < 0:
+            _g_tail = "官方 API 密钥已过期，去换一张"
+        elif _left <= 7:
+            _g_tail = f"官方 API 密钥还剩 {_left} 天，该换了"
+        else:
+            _g_tail = f"官方 API 已配置（••••{_ga.get('tail')} · 还剩 {_left} 天）"
+        _g_desc = _g_tail
+    else:
+        _g_desc = f"{g} · {esc(_mask_email(st.get('email')) or '未设置账号')}"
+
+    # 数据源四行 + 其余设置行分开构造：数据源收进一张折叠卡（页面顶端只占
+    # 一行），AI / 简洁模式 / 账号 / 语言留在外面——它们不是「跑步数据从哪来」，
+    # 混在一起才是这页变乱的原因。
+    if web:
+        # 网页版能做的三件事：佳明 API/密钥、高驰登录、模型设置。其余行都是
+        # 本机能力（Keep 登录、小米/华为体重、简洁模式、账号卡片），没有落点。
+        src_rows = (
+            row("", "佳明 Garmin", _g_desc, href="/app/garmin-api",
+                badge=brand_svg("garmin")) +
+            row("", "高驰 COROS", c_sub, href="/app/connect",
+                badge=brand_svg("coros")) +
+            # 体重：这一行说的是**数据源**（和 App 同一句话：小米/华为登没登、
+            # 当前用哪个），不是光报一个数。网页版的账密在服务器上，所以状态
+            # 由 webapp 算好传进来；数值只是附在后面。
+            row("", "体重数据",
+                f"小米 {m_ok} · 华为 {h_ok} · 当前来源 {esc(pref_label)}",
+                href="/app/body", badge=brand_svg(_body_brand(pref))) +
+            # 华为 Health Kit 没在服务器上配置好之前不进行：点进去只会是
+            # 「还没开通」，等于给用户一个死入口。配好 Client ID/Secret 后自动出现。
+            (row("", "华为健康",
+                 f"{hh_ok} · 仅运动记录（跑步/骑行/力量）",
+                 href="/app/huawei", badge=brand_svg("huawei"))
+             if hh.get("configured") else "")
+        )
+        src_keys = (("garmin", bool(_ga.get("has_key"))),
+                    ("coros", c.get("logged_in")),
+                    ("mi" if _body_brand(pref) == "mi" else "huawei",
+                     bool(m.get("logged_in") or h.get("logged_in"))),
+                    ("huawei_health", bool(hh.get("logged_in"))))
+        rest_rows = (
+            row("◍", "AI 模型服务", ai_sub,
+                href="/app/ai/settings", tone="b") +
+            # 账号卡片：网页版和 App 是同一份 `groupui.account_page`。
+            row("◎", "账号", "昵称、退出、注销", href="/app/account", tone="a") +
+            row("A", "Language / 语言",
+                "English" if I18N.is_en() else "中文",
+                href="/app/lang", tone="a"))
+    else:
+        src_rows = (row("", "佳明 Garmin", _g_desc, href="/garmin-api",
+                        badge=brand_svg("garmin")) +
+                    row("", "高驰 COROS", c_sub, act="login:coros",
+                        badge=brand_svg("coros")) +
+                    row("", "Keep", k_sub, act="login:keep",
+                        badge=brand_svg("keep")) +
+                    # 三个体重行并成一行：小米/华为的登录放进来源选择器的「登录账号」，
+                    # 少两行，语义反而更清楚（都在说「体重数据从哪来」）。
+                    row("", "体重数据",
+                        f"小米 {m_ok} · 华为 {h_ok} · 当前来源 {esc(pref_label)}",
+                        act="bodySource", badge=brand_svg(_body_brand(pref))))
+        src_keys = (("garmin", bool(_ga.get("has_key")) or bool(st.get("logged_in"))),
+                    ("coros", bool(c.get("logged_in"))),
+                    ("keep", bool(A.keep_status().get("logged_in"))),
+                    ("mi" if _body_brand(pref) == "mi" else "huawei",
+                     bool(m.get("logged_in") or h.get("logged_in"))))
+        rest_rows = (
+            # 开关自己带 data-act，点它不会顺带打开设置；点行的其它地方才进配置
+            row("◍", "AI 模型服务", ai_sub, act="aiSettings", tone="b", go=False,
+                switch=("on" if ai_on else "off"), sw_act="aiToggle") +
+            # 简洁模式：把「先不用」的模块整个藏起来，而不是灰掉。
+            # 灰按钮只会让人去点它试试，然后发现没什么用。
+            row("◐", "简洁模式",
+                ("已开启 · 教练页仅显示今日建议和体重" if _simple
+                 else "已关闭 · 教练页显示全部功能"),
+                act="simpleToggle", tone="a", go=False,
+                switch=("on" if _simple else "off"), sw_act="simpleToggle") +
+            # 账号是「这台机器连着谁」的一部分，和数据源同组。
+            row("◎", "账号", _acc_desc, href="/account", tone="a") +
+            row("A", "Language / 语言",
+                "English" if I18N.is_en() else "中文",
+                act="langPicker", tone="a"))
+    sources = _src_fold(src_rows, src_keys)
 
     # 「补全历史」已经完全没有按钮了：它由 App 在每次刷新后**后台**由近到远
     # 自动往前挪，进度写在标题栏小字。这里只做只读展示，不提供点击 ——
     # 以前那个入口点开只有一个弹窗、跑完也只说「跳过 N 天」，用户只会觉得没反应。
+    # 「跑完提醒」的状态：先算出来，下面的「常用」网格要用。
+    # 为什么需要这一项：后台每 15 分钟（JobScheduler 最小周期）才可能弹一次，
+    # 用户没法判断「是这轮还没跑、还是通知被系统关了」。点一下就有答案：
+    # 弹得出来 = 权限和渠道都通；弹不出来 = 直接告诉他该去哪开。
+    try:
+        _ns = A.notify_state()
+    except Exception:      # noqa: BLE001 - 读不到就按「未确认」显示，别让页面挂
+        _ns = {}
+    _allow = str(_ns.get("allowed") or "")
+    _bg = str(_ns.get("sync_at") or "")
+    if _allow == "1":
+        _n_tile = "已开启 · 15 分钟一轮"
+    elif _allow == "0":
+        _n_tile = "被系统关掉了"
+    else:
+        _n_tile = ("上次拉数据 " + _bg[5:16]) if _bg else "点一下发测试通知"
     # 常用动作走 2 列网格：每张卡固定 68px，和账号行一样高。
     # 说明文字一律控制在一行内（≤14 字），长文案改去别处说。
-    tool_tiles = acts_grid([
-        act("⇪", "导出今日看板", "生成长图", action="export"),
-        act("✂", "回放素材", f"{_clip_count()} 项照片和视频", action="clips"),
-        act("⌖", "地图底图",
-            "已设置 · 显示地图" if _map_on() else "未设置 · 仅显示轨迹",
-            action="amap"),
-        act("⚙", "运动设置", "心率区间与骑行 FTP", href="/sports"),
-        act("⇧", "导入到高驰", "预览训练课表", href="/training"),
-        act("▦", "日历提醒", "同步到系统日历", action="calendarSync"),
-    ])
-    # 数据与备份：导出/导入是「换手机保命」的两个动作，放同一排最显眼
-    data_tiles = acts_grid([
-        act("⇩", "导出数据", "打包历史与设置", action="dbExport"),
-        act("⇧", "导入数据", "先备份再覆盖", action="dbImport"),
-        act("◫", "导出文件", "查看图片和视频", href="/files"),
-        act("⭡", "检查更新", f"当前 v{VER}", action="update"),
-    ])
+    if web:
+        # 网页版能落地的六个动作：都有真实页面（_webify 会再把 /xxx 改写到 /app）。
+        # 「跑完提醒」单独一张卡（下面 webpush-slot 注入），不在网格里——
+        # 它要挂一段 JS，塞进网格会挤坏 68px 的固定高度。
+        # 只放**别处没有**的两项。以前这里还有「模型设置」「我的小组」
+        # 「隐私说明」——它们和上面的 AI 那一行、底部的小组 tab、关于里的
+        # 隐私链接完全重复，同一屏出现三次，用户不知道点哪个才是对的。
+        tool_tiles = acts_grid([
+            act("⌖", "地图底图",
+                "已设置 · 显示地图" if _map_on() else "未设置 · 只画轨迹",
+                href="/app/amap"),
+            act("⚙", "运动设置", "心率区间 / FTP", href="/app/sports"),
+            # 帮助页现在网页版也有了（`/app/help`，和 App 同一份 `guide.help_page`），
+            # 补回这张卡：网页版用户同样会遇到「不会用」，而它们多数是在电脑上。
+            act("?", "使用帮助", "常见问题", href="/app/help"),
+        ])
+        data_tiles = ""
+    else:
+        tool_tiles = acts_grid([
+            act("▤", "首页模块", "板块与顺序", href="/home-layout"),
+            act("▥", "训练计划", "今日课表与安排", href="/plan"),
+            act("⇪", "导出今日看板", "生成长图", action="export"),
+            act("✂", "回放素材", f"{_clip_count()} 项照片和视频", action="clips"),
+            act("⌖", "地图底图",
+                "已设置 · 显示地图" if _map_on() else "未设置 · 只画轨迹",
+                action="amap"),
+            act("⚙", "运动设置", "心率区间 / FTP", href="/sports"),
+            act("⇧", "导入到高驰", "预览训练课表", href="/training"),
+            act("▦", "日历提醒", "同步到日历", action="calendarSync"),
+            # 跑完提醒：点一下发一条测试通知，顺便告诉你通知到底开没开
+            act("◔", "跑完提醒", _n_tile, action="notifyTest"),
+            # 帮助与诊断放一起：都是「出问题/看不懂时去哪」。帮助在前——
+            # 大部分人是「不会用」而不是「有 bug」（2026-12-08 用户反馈）。
+            act("?", "使用帮助", "常见问题与下一步", href="/help"),
+            # 国产 ROM（尤其 ColorOS）的「插件」入口不一定列出普通 AppWidget，
+            # 这里直接请求桌面添加，绕过各家的卡片中心。网页没有「桌面」，
+            # 这个 data-act 在浏览器里没有落点，只给 App。
+            *([] if web else [act("▦", "桌面小组件", "把今日看板放到桌面",
+                                  action="widgetPin")]),
+            # 诊断日志从「关于」折叠里提上来：崩溃时能一键复制才有用，
+            # 藏在折叠里等于没有（用户复述不清时，这个按钮是唯一的证据来源）。
+            act("!", "诊断日志", "复制排查日志", action="diag"),
+        ])
+        # 数据与备份：导出/导入是「换手机保命」的两个动作，放同一排最显眼
+        data_tiles = acts_grid([
+            act("⇩", "导出数据", "打包历史与设置", action="dbExport"),
+            act("⇧", "导入数据", "先备份再覆盖", action="dbImport"),
+            act("◫", "导出文件", "查看图片和视频", href="/files"),
+            # 存储查询与清理：入口在这儿，真正统计放到 `/storage` 那一页去做
+            # （3GB 目录要 stat 几千个文件，不该塞在 tab 页里每次都算）。
+            act("▤", "存储清理", "旧安装包与导出图", href="/storage"),
+            act("⭡", "检查更新", f"当前 v{VER}", action="update"),
+        ])
     # 诊断日志单独一行、样式压低：它只在出问题时才需要，不该抢网格的位置，
     # 但也不能藏进二级菜单——崩溃时用户复述不清，能一键复制才有用。
-    diag_row = row("!", "诊断日志", "遇到问题时，可以复制日志帮助排查",
-                   act="diag", tone="a")
 
+    # 关于那段话两边不一样：App 是「数据只存本机」，网页是「存在你这台服务器」。
+    # 写反了就是在隐私说明里说假话，这条必须跟着平台走。
+    _about_txt = (
+        '数据保存在你使用的这台服务器上，可随时删除数据源或整份数据；'
+        '网页版自动同步、手机不进后台也能看到最新训练。'
+        '<a class="link-act" href="/app/privacy"> 隐私说明 →</a>'
+        if web else
+        '数据只存本机 App 私有目录，看板 / 图片 / 回放全本地生成；'
+        '无 CDN、远程字体与统计，卸载即清空。'
+        '<a class="link-act" href="/privacy"> 隐私说明 →</a>')
     about_inner = ('<div class="rc-about"><div class="rc-about-h">' +
              BR.badge_html(30) +
              f'<div><div class="lab">RunnerCoach · v{esc(VER)}</div>' +
              '<div class="note" style="margin-top:2px">跑步与骑行训练助手</div>'
              '</div></div>'
              '<div class="note" style="margin-top:8px;font-size:12px;line-height:1.65">'
-             '数据只存本机 App 私有目录，看板 / 图片 / 回放全本地生成；'
-             '无 CDN、远程字体与统计，卸载即清空。'
-             '<a class="link-act" href="/privacy"> 隐私说明 →</a>'
-             '</div></div>')
+             + _about_txt + '</div>'
+             # 应用备案号也放这儿：应用商店/通管局核查时看得到，用户也能自己验。
+             + beian_html("rc-beian", labels=True) + '</div>')
 
     # 三个数字没必要各发一张卡：它们是一句话的三个分句。
     # 原来 3 张 stat 卡约 110px，换一行 30px，且一眼能连起来读。
-    _ls = str(st.get("last_sync") or "")
+    _ls = str(st.get("last_sync") or st.get("last_sync_coros") or "")
     stat_line = (f'<div class="minirow">'
                  f'<span><b>{cov["days"]}</b> 天数据</span>'
                  f'<span><b>{cov["activities"]}</b> 条活动</span>'
@@ -2782,60 +4254,85 @@ def me_page() -> str:
     # 关于与诊断合成一块折叠：这两样都是「装完基本不再看」的东西，
     # 却原来各占一整块（logo + 两段说明 + 一行诊断），加起来接近半屏。
     # 默认收起时只留一行版本号——需要时点开，信息一条不少。
-    about = ('<details class="fold"><summary>关于与诊断 · v' + esc(VER) +
-             '<span class="fx">›</span></summary>' + about_inner +
-             '<div class="me-diag">' + diag_row + '</div></details>')
+    about = ('<details class="fold"><summary>关于 · v' + esc(VER) +
+             '<span class="fx">›</span></summary>' + about_inner + '</details>')
 
+    if web:
+        # 网页版独有的两块：
+        # - 数据源下面那排按钮：立即同步（POST /app/sync）+ 管理数据源。App 里
+        #   没有「手动同步」这个概念（它自己会在后台拉），所以只有 web 有。
+        # - 「跑完提醒」：`webpush-slot` 由 webapp 换成真实卡片（要挂一段 JS），
+        #   复用同一份页面又不用把网页脚本塞进 ui。
+        # 皮肤按钮两端都给：网页版有 `/app/theme`（同一份 `ui.theme_page`），
+        # 存的是这个人 `data/theme.json` —— 手机上换过的配色这里直接生效。
+        _sync_row = ('<div class="pager">'
+                     '<form method="post" action="/app/sync" style="display:inline">'
+                     '<button class="btn primary" type="submit">立即同步</button></form>'
+                     ' <a class="btn" href="/app/connect">管理数据源</a></div>')
+        _logout = ('<form method="post" action="/app/logout" style="display:inline">'
+                   '<button class="btn" type="submit">退出登录</button></form>')
+        _skin = ('<a class="hact" href="/app/theme" aria-label="选择皮肤" '
+                 'title="选择皮肤">' + ico("palette", 18) + '</a>')
+        body = ('<div class="me">' +
+                sources +
+                _sync_row +
+                sec("设置", rest_rows) +
+                # 训练小组：底部 tab 只有一格，而**一个用户可能同时在几个组**，
+                # 单组时那一格还会直接被送进组页（2026-11-28 用户报「我的小组
+                # 进不去、没有对应路径」）。网页版在这里再给一条明确的路，
+                # 指向「我的小组」列表页，加入/创建也在那一页。
+                (sec("训练小组", '<div class="card">' + group_row + '</div>')
+                 if group_row else "") +
+                sec("常用", tool_tiles) +
+                sec("跑完提醒", '<div class="card"><div id="webpush-slot"></div></div>') +
+                sec("训练数据", stat_line) +
+                sec("关于", about) +
+                '<div class="pager">' + _logout + '</div>' +
+                '</div>')
+        return page("ME · 我的", "我的", "账号、数据源与隐私", body,
+                    chip("网页版"), action=_skin,
+                    foot="训练数据保存在你使用的服务器上；可随时删除。")
     body = ('<div class="me">' +
-            sec("账号与数据", sources) +
+            sources +
+            sec("设置", rest_rows) +
             sec("常用", tool_tiles) +
             sec("数据与备份", data_tiles) +
             sec("本地数据", stat_line) +
             sec("关于", about) +
             '</div>')
-    return page("ME · 我的", "数据与设置", "管理账号、数据备份和隐私", body, chips)
+    _skin = ('<a class="hact" href="/theme" aria-label="选择皮肤" '
+             'title="选择皮肤">' + ico("palette", 18) + '</a>')
+    return page("ME · 我的", "数据与设置", "管理账号、数据备份和隐私", body,
+                chips, action=_skin)
 
 
-def privacy_page() -> str:
+def privacy_page(web: bool = False) -> str:
     """隐私说明：App 内可独立引用的一页。
 
-    内容与 docs/隐私说明.md 同口径。改这里记得同步那份，反之亦然 ——
-    公开分发时用户/审核看到的必须是同一套说法。
+    正文都在 `garmin_cn/privacytext.py`（App 一组、网页一组，因为**事实不同**：
+    App 说「不收集、无账号体系」，网页版有账号也有服务器，照抄就是假话）。
+    这里只负责渲染，改文案别改这里。
     """
-    def p(txt: str) -> str:
-        return f'<div class="card"><div class="note" style="line-height:1.85">{txt}</div></div>'
+    from . import privacytext as PT
 
-    collect = p(
-        "<b>不收集。</b>没有账号体系、没有遥测、没有崩溃上报。<br>"
-        "「诊断日志」只写在这台设备上，发不发由你决定。")
+    # 网页版换那一组正文；渲染代码仍然是这一份
+    _secs = PT.web_sections() if web else PT.sections()
+    _lede = PT.WEB_LEDE if web else PT.LEDE
+    _chip = PT.WEB_CHIP if web else PT.CHIP
 
-    where = p(
-        "每日数据、活动记录、体成分和回放素材清单都保存在 App 的本地数据库中，"
-        "卸载 App 后会清除这些数据。佳明、高驰的登录状态保存在 App 私有目录，"
-        "Android 版使用系统的 Keystore 保护密码。")
+    def _rich(txt: str) -> str:
+        # `**粗体**` 与换行：先转义再套标签，顺序反了就会把用户文本当 HTML
+        out = esc(txt)
+        bits = out.split("**")
+        out = "".join(f"<b>{x}</b>" if i % 2 else x for i, x in enumerate(bits))
+        return out.replace("\n", "<br>")
 
-    net = p(
-        "以下三类服务需要联网，由你选择使用。<br>"
-        "1. <b>官方接口</b>：佳明国区、高驰、小米健康云，用你自己的账号登录后同步；<br>"
-        "2. <b>AI 服务</b>（可选）：你填自己的 base_url 与 key，提问内容直连你选的服务商；<br>"
-        "3. <b>高德底图</b>（可选）：只请求地图瓦片，用于活动图与回放底图。<br>"
-        "没有中间服务器，任何数据都不经过本项目作者。")
-
-    share = p(
-        "活动图与轨迹回放<b>包含 GPS 轨迹</b>，起终点可能暴露住址。"
-        "生成前可以选择裁剪起点和终点，或隐藏整条轨迹。"
-        "导出文件只包含你选择保留的轨迹。")
-
-    never = p(
-        "不做代登录服务（佳明条款不允许把凭据交给第三方）；"
-        "不把任何数据托管到服务器；不转卖、不用于训练模型。")
-
-    body = (sec("收集哪些数据", collect) + sec("存在哪里", where) +
-            sec("什么时候会联网", net) + sec("分享前", share) +
-            sec("不会做的事", never))
-    return page("PRIVACY · 隐私", "隐私说明",
-                "数据保存在这台设备上，以下是联网和分享时的处理方式",
-                body, chip("本地优先"), back=("返回我的", "/me"))
+    cards = "".join(
+        sec(x["title"], '<div class="card"><div class="note" style="line-height:1.85">'
+                        + _rich(x["text"]) + "</div></div>")
+        for x in _secs)
+    return page("PRIVACY · 隐私", PT.TITLE, _lede, cards, chip(_chip),
+                back=("返回我的", "/app/me" if web else "/me"))
 
 
 def files_page(root: Path) -> str:

@@ -11,5 +11,6 @@
         android:layout_height="match_parent"
         android:adjustViewBounds="true"
         android:contentDescription="@string/widget_desc"
+        android:src="@mipmap/ic_launcher"
         android:scaleType="fitCenter" />
 </FrameLayout>

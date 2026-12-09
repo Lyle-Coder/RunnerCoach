@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import hmac
 import json
 import os
@@ -27,6 +28,7 @@ import re
 import secrets
 import socket
 import sys
+import threading
 import time
 from functools import partial
 from http.cookies import SimpleCookie
@@ -37,7 +39,9 @@ from urllib.parse import parse_qs, quote, urlencode, urlparse
 from . import history, ui
 
 SERVE_EXT = {".html", ".htm", ".png", ".jpg", ".jpeg", ".mp4", ".json", ".csv"}
-LIST_EXT = {".html", ".htm", ".png", ".mp4"}   # 手机上值得点开的；json/csv 只服务不列
+# 产物清单的口径只有一份，在 `outfiles.py`（旧 /files 页、SPA、删除接口共用）。
+# 这里保留这三个别名，是因为 `ui.files_page` 与历史调用点写的是 `serve._title`。
+from .outfiles import LIST_EXT, size_text as _size, title_of as _title  # noqa: E402,F401
 
 # 首页自动同步的节流（秒）。一次增量同步约 8 个请求、两秒，
 # 但每进一次首页都跑会白耗电，佳明那边也会觉得异常。
@@ -57,43 +61,6 @@ def _lan_ip() -> str:
         return "127.0.0.1"
     finally:
         s.close()
-
-
-def _size(n: int) -> str:
-    if n >= 1024 * 1024:
-        return f"{n / 1024 / 1024:.1f} MB"
-    return f"{max(1, n // 1024)} KB"
-
-
-def _title(name: str) -> tuple[str, str, str]:
-    """文件名 → (标题, 组, 类型)。同一天既有 PNG 又有 HTML 时靠标题区分用途。"""
-    stem, _, ext = name.rpartition(".")
-    ext = "." + ext.lower()
-    kind = "网页" if ext in (".html", ".htm") else ("视频" if ext == ".mp4" else "图片")
-
-    if name == "latest.html":
-        return "今天的看板", "今日", kind
-    if stem == "demo":
-        return "演示看板（仿真数据）", "今日", kind
-    if stem == "card":
-        return "最新每日看板", "今日", kind
-    if stem == "act":
-        return "最新活动图", "今日", kind
-    if stem.startswith("dashboard-"):
-        return f"看板 {stem[10:]}", "看板", kind
-    if stem.startswith("card-"):
-        tail = "" if ext == ".png" else " · 网页"
-        return f"每日看板 {stem[5:]}{tail}", "图", kind
-    if stem.startswith("act-"):
-        day = stem[4:].rsplit("-", 1)[0]
-        label = "活动图" if ext == ".png" else "活动详情"
-        return f"{label} {day}", "活动", kind
-    if stem.startswith("motion-"):
-        label = "回放视频" if ext == ".mp4" else "轨迹回放"
-        return f"{label} {stem[7:]}", "活动", kind
-    if stem.startswith("plan-"):
-        return f"105K 计划 {stem[5:]}", "计划", kind
-    return name, "其它", kind
 
 
 def _with_fix(doc: str, css: str) -> str:
@@ -169,6 +136,13 @@ def _plan_days_from_form(values: dict) -> list[dict]:
             item.update({"sport": "跑步", "sport_key": "running"})
         days.append({"date": date, "items": [item], "rest": False})
     return days
+
+
+def _int(v, default: int = 0) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
 
 
 class _Handler(SimpleHTTPRequestHandler):
@@ -256,9 +230,14 @@ class _Handler(SimpleHTTPRequestHandler):
                 # 时 last_sync 还是空的，但会话票据在，这时候更该试一次。
                 # Keep 只看本地登录态：last_sync_keep 可能是旧版本留下的残值，
                 # 用户从没登录过时不该因为它触发一次同步（更不该提示失效）。
+                # `garmin_api.usable()` 也算「配过源」：只配了 API key、
+                # 从没走浏览器登录的机器，否则会被判成没源、永远不自动同步。
+                from . import garmin_api as _GA3
+
                 if not (st.get_meta("last_sync") or st.get_meta("last_sync_coros")
                         or A.keep_status().get("logged_in")
-                        or A._garmin_session_ok() or A._coros_session_ok()):
+                        or A._garmin_session_ok() or A._coros_session_ok()
+                        or _GA3.usable()):
                     return self._json({"ok": True, "skip": "no-source"})
                 st.set_meta("auto_sync_at", time.strftime("%Y-%m-%d %H:%M:%S"))
             finally:
@@ -293,15 +272,25 @@ class _Handler(SimpleHTTPRequestHandler):
                 pass
         out = {"ok": True, "new": int(r.get("new") or 0),
                "sources": r.get("sources") or [], "failed": r.get("failed") or []}
+        # 密钥过期必须单独转达：它不走「去登录」那条引导（只配 key 的机器
+        # 登录不了），界面上对应的是「去换一张」。
+        _nk = [str(x) for x in (r.get("need_key") or []) if x]
+        if _nk:
+            out["need_key"] = _nk
         _nl = [str(x) for x in (r.get("need_login") or []) if x]
         if _nl:
             # 静默过太久是这次报障的根源：会话过期 → 什么都没发生 → 用户以为
             # 「自动同步失效」。现在把这件事交给界面说清楚，让人知道该去重连。
             #
-            # 但**同一条提示 6 小时内只给一次**：佳明 JWT 两小时就过期，
-            # 每次打开都弹会把首页变成告警栏。戳存 meta（不是 localStorage）——
-            # 本地服务每次启动换端口，localStorage 的 origin 跟着变，存不住。
-            # 手动下拉走原生 doSync，不经过这里，所以手动同步永远即时反馈。
+            # **24 小时内只提醒一次**（以前是 6 小时，用户一晚上被弹 3 次）。
+            # 窗口按时间算，不按「哪个源」算：源集合一变（比如 keep 也过期）
+            # 就重新计时，会变成另一种「越弹越勤」。
+            #
+            # 戳存 meta 而不是 localStorage——本地服务每次启动换端口，
+            # localStorage 的 origin 跟着变，存不住。
+            # **同步成功也不清戳**：清了就等于「每次 JWT 到期都提醒一次」，
+            # 而 JWT 只有两小时。清戳只发生在用户手动重连成功时
+            # （`appapi.garmin_adopt` → `_clear_login_nag`）。
             _who = ",".join(sorted(_nl))
             _now = time.time()
             try:
@@ -310,8 +299,7 @@ class _Handler(SimpleHTTPRequestHandler):
                     _raw = str(st3.get_meta("login_nag") or "")
                     _ts, _, _prev = _raw.partition("|")
                     try:
-                        _recent = (_prev == _who
-                                   and _now - float(_ts or 0) < 6 * 3600)
+                        _recent = _now - float(_ts or 0) < 24 * 3600
                     except ValueError:
                         _recent = False
                     if _recent:
@@ -324,20 +312,14 @@ class _Handler(SimpleHTTPRequestHandler):
                 pass
             if _nl:
                 out["need_login"] = _nl
-        else:
-            # 这次没有要重连的源：清戳，下次真过期时立刻提示。
-            try:
-                st4 = Store(A.DB)
-                try:
-                    st4.set_meta("login_nag", "")
-                finally:
-                    st4.conn.close()
-            except Exception:
-                pass
         return self._json(out)
 
     def _do_GET(self) -> None:
         u = urlparse(self.path)
+        if u.path == "/__ping":
+            # App 启动时先用它确认服务真的能应答，再让 WebView loadUrl。
+            # 只看 bind 成功不够：真机上偶发「先加载后 accept」，那一下就是黑屏。
+            return self._json({"ok": True})
         if u.path == "/__sync/today":
             return self._auto_sync()
         if u.path in self._AI_PAGES:
@@ -354,6 +336,20 @@ class _Handler(SimpleHTTPRequestHandler):
         token = getattr(self.server, "token", "")
         if token and not self._gate(u, token):
             return
+        # 2.1.12 起没有「新版界面」了。旧书签、外部链接、以前分享出去的
+        # `/next/...` 一律回首页，不留死链。
+        if u.path == "/next" or u.path.startswith("/next/"):
+            self.send_response(302)
+            self.send_header("Location", "/")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.close_connection = True
+            return
+        if u.path.startswith("/api/v1/"):
+            return self._native_api(u)
+        if u.path.startswith("/__block/"):
+            # 首页远程模块的懒加载片段（AI / 小组）。同源取回后原地替换占位。
+            return self._block(u.path[len("/__block/"):])
         # 五个 tab 的页面：同源、只读本地库，App 的 JS 桥照常挂在上面。
         # 放在 gate 之后，局域网带访问码的访问也受同一套保护。
         root = Path(self.directory)
@@ -362,11 +358,37 @@ class _Handler(SimpleHTTPRequestHandler):
             # output/_progress/<run>.json，这里只负责读和清理残留。
             return self._json(self._progress(root))
         if u.path == "/view":
+            # 某一天看板。新版 `/next/day/{date}` 只能看当天汇总，旧页有完整
+            # 图表与逐条明细——2.1.2 起先回旧页，等新版把图表补齐再切。
             return self._html(history.view_page(parse_qs(u.query)))
         if u.path in ("/history", "/history.html"):
-            return self._html(history.history_page(parse_qs(u.query)))
+            return self._html(cached_page(
+                "history?" + (u.query or ""),
+                lambda: history.history_page(parse_qs(u.query))))
         if u.path in ("/me", "/me.html"):
-            return self._html(ui.me_page())
+            # 2.1.12 起 `/me` 就是这一页本身（以前会 303 到 SPA 的我的页）。
+            return self._html(cached_page("me", ui.me_page))
+        if u.path in ("/connect", "/connect.html"):
+            # 新手引导首启页的主按钮指向这里（网页版有真正的 `/app/connect`，
+            # App 里没有单独一页，数据源就在「我的 → 账号与数据」）。没有这条
+            # 别名，App 里点「去连接数据源」是 404 —— 2026-12-08 用户报的就是它。
+            return self._see_other("/me")
+        if u.path in ("/help", "/help.html", "/app/help"):
+            from . import guide as _G
+
+            _G.record("help_view")
+            return self._html(_G.help_page())
+        if u.path in ("/theme", "/theme.html"):
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            msg = (parse_qs(u.query).get("msg") or [""])[0]
+            return self._html(ui.theme_page(msg))
+        if u.path in ("/storage", "/storage.html"):
+            # 存储占用：进页面才开始统计（`/__storage/*` 三个接口本来就只认
+            # 回环，页面同样只对本机有意义）。
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            return self._html(ui.storage_page())
         if u.path in ("/run", "/run.html"):
             return self._html(self._run_page(parse_qs(u.query)))
         # 训练小组：三个页面共用同一个页面令牌，写操作全部 POST + 303
@@ -393,7 +415,8 @@ class _Handler(SimpleHTTPRequestHandler):
             if len(seg) == 2 and seg[0].isdigit() and seg[1] == "bingo":
                 return self._html(groupui.bingo_page(tok, int(seg[0]), msg))
             if len(seg) == 2 and seg[0].isdigit() and seg[1] == "map":
-                return self._html(groupui.map_page(tok, int(seg[0]), msg))
+                return self._html(groupui.map_page(
+                    tok, int(seg[0]), msg, (q.get("w") or [None])[0]))
             if len(seg) == 2 and seg[0].isdigit() and seg[1] == "shirts":
                 return self._html(groupui.shirts_page(tok, int(seg[0]), msg))
             if len(seg) == 2 and seg[0].isdigit() and seg[1] == "settings":
@@ -442,14 +465,26 @@ class _Handler(SimpleHTTPRequestHandler):
                 return self._html(groupui.group_page(
                     tok, int(seg[0]), msg, _fn, _fc, (q.get("at") or [""])[0]))
             return self._json({"ok": False, "error": "没有这个页面"}, 404)
+        if u.path == "/nap":
+            return self._html(ui.nap_page(parse_qs(u.query)))
         if u.path == "/sports":
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
             if not getattr(self.server, "sports_token", ""):
                 self.server.sports_token = secrets.token_urlsafe(32)
             return self._html(ui.sports_page(self.server.sports_token))
+        if u.path in ("/home-layout", "/home-layout.html"):
+            # 只改本机界面偏好，和运动设置一样只许回环访问。
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            msg = (parse_qs(u.query).get("msg") or [""])[0]
+            return self._html(cached_page(
+                "home-layout?" + (u.query or ""),
+                lambda: ui.home_layout_page(msg)))
         if u.path in ("/plan", "/plan.html"):
-            return self._html(ui.plan_page(parse_qs(u.query)))
+            return self._html(cached_page(
+                "plan?" + (u.query or ""),
+                lambda: ui.plan_page(parse_qs(u.query))))
         if u.path in ("/plan/edit", "/plan/edit.html", "/plan/draft", "/plan/draft.html"):
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
@@ -459,6 +494,41 @@ class _Handler(SimpleHTTPRequestHandler):
             msg = (parse_qs(u.query).get("msg") or [""])[0]
             fn = ui.plan_draft_page if "/draft" in u.path else ui.plan_edit_page
             return self._html(fn(self.server.plan_token, msg))
+        if u.path == "/__storage/clean/plan":
+            # 只读：列出"将删什么"。执行是 POST，且要指纹一致。
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            from . import appapi as _A
+            from . import storage
+            try:
+                _d = (parse_qs(u.query).get("days") or ["30"])[0]
+                _days = max(0.0, min(3650.0, float(_d)))
+            except (TypeError, ValueError):
+                _days = storage.OUT_KEEP_DAYS
+            try:
+                r = storage.clean_plan(_A.HOME, out_days=_days)
+            except Exception as e:      # noqa: BLE001
+                return self._json({"ok": False,
+                                   "error": f"{type(e).__name__}: {e}"}, 500)
+            r["ok"] = True
+            r["parts_meta"] = [{"key": k, "label": lb, "note": nt}
+                               for k, lb, nt in storage.CLEAN_PARTS]
+            return self._json(r)
+        if u.path == "/__storage/report":
+            # 存储体检：**只读**。本机接口，不对外暴露（磁盘结构不该外泄）。
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            from . import appapi as _A
+            from . import storage
+            q = parse_qs(u.query)
+            want = (q.get("dupes") or ["0"])[0] in ("1", "true", "yes")
+            try:
+                r = storage.report(_A.HOME, with_dupes=want)
+            except Exception as e:      # noqa: BLE001
+                return self._json({"ok": False, "error": f"{type(e).__name__}: {e}"},
+                                  500)
+            r["ok"] = True
+            return self._json(r)
         if u.path in ("/training", "/__training/status"):
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
@@ -473,17 +543,24 @@ class _Handler(SimpleHTTPRequestHandler):
         if u.path in ("/privacy", "/privacy.html"):
             return self._html(ui.privacy_page())
         if u.path in ("/event", "/event.html"):
+            # 2.1.12：备赛页回旧版。`6e9c7b4` 曾把它整体交给 SPA，但真机对比
+            # 下来新版不如原来（用户明确要求放弃那一版）。
             from . import eventui
             return self._html(eventui.render_page(parse_qs(u.query)))
         if u.path in ("/event-doc", "/event-doc.html"):
             from . import eventui
             return self._html(eventui.render_doc_page(parse_qs(u.query)))
+        if u.path in ("/garmin-api", "/garmin-api.html"):
+            from . import garminapiui
+
+            return self._html(garminapiui.render(parse_qs(u.query)))
         if u.path in ("/posture", "/posture.html"):
             # 和 AI 页面同一条闸门：它会把照片发给模型服务商，只许本机打开
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "姿态评估只允许本机打开"}, 403)
+            # 2.1.12 起这一页就是普通页面（服务端渲染），不再有「新版」那一份。
             from . import postureui
-            return self._html(postureui.render())
+            return self._html(cached_page("posture", postureui.render))
         if u.path.startswith("/event-file/"):
             return self._event_file(u.path)
         if u.path.startswith("/basemap/"):
@@ -593,6 +670,20 @@ class _Handler(SimpleHTTPRequestHandler):
                 tmp = root / f".f_{i:05d}.tmp"
                 tmp.write_bytes(body)
                 os.replace(tmp, target)
+            elif u.path.startswith("/__hud"):
+                # HUD 图层（透明 PNG）：页面只画 12fps 的 HUD，视频帧由原生按
+                # **原片帧率**抽好、由编码器叠上去 —— 这样视频不会被 HUD 的
+                # 帧率带下去（2026-11-30 用户报「视频帧率不该降」）。
+                try:
+                    i = int((q.get("i") or ["0"])[0])
+                except ValueError:
+                    i = -1
+                if not 0 <= i <= 20000:
+                    return self._json({"ok": False, "error": "帧号越界"}, 400)
+                target = root / f"hud_{i:05d}.png"
+                tmp = root / f".hud_{i:05d}.tmp"
+                tmp.write_bytes(body)
+                os.replace(tmp, target)
             elif u.path.startswith("/__timeline"):
                 (root / "_timeline.json").write_bytes(body or b"[]")
             elif u.path.startswith("/__diag"):
@@ -690,137 +781,32 @@ class _Handler(SimpleHTTPRequestHandler):
             pass
 
     def _event_race(self, u) -> None:
-        """赛中打点：开始 / 到达 / 撤销 / 重置。
-
-        比赛当天最怕点错，所以「撤销」必须顺手；重置要二次确认（前端用 JS 拦一道）。
-        """
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 2048:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-
-        def one(k: str) -> str | None:
-            v = (qs.get(k) or [""])[0].strip()
-            return v or None
-
-        from . import event as E
-        err, okmsg = "", ""
-        act = one("act") or ""
-        try:
-            slug0 = one("slug")
-            st = E.set_race(slug0, act, idx=one("idx"))
-            if act == "pass":
-                t = (st.get("passed") or {}).get(str(int(one("idx") or 0)))
-                okmsg = ("已记录 %s 到达" % (t[11:16] if t else "")) if t else "已记录"
-            elif act == "unpass":
-                okmsg = "已撤销该点"
-            elif act == "start":
-                okmsg = "已开始，每到一个 CP 把那一行向左滑"
-            elif act == "reset":
-                okmsg = "赛况已清空"
-            elif act == "finish":
-                okmsg = "已记录完赛"
-        except ValueError as e:
-            err = str(e)
-        except Exception as e:
-            err = "保存失败：%s" % e
-        self._back(one("slug"), err=err, ok=okmsg, anchor="race")
+        """赛中打点：开始 / 到达 / 撤销 / 重置（业务在 eventact）。"""
+        return self._event_do("race", cap=4096)
 
     def _event_edit(self, u) -> None:
-        """赛事页的编辑表单：目标 / CP 表 / 补给参数。
-
-        统一走「表单 POST + 303 回 /event」，校验失败也用 303 带 err 参数回去——
-        手机上弹 JSON 报错等于没提示，回到页面上用一条黄色横条说清楚更好。
-        """
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 8192:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-
-        def one(k: str) -> str | None:
-            v = (qs.get(k) or [""])[0].strip()
-            return v or None
-
-        from . import event as E
-        slug = one("slug")
-        err = ""
-        try:
-            if u.path == "/__event/target":
-                # 表单已改成时/分/秒三个框；goal_h 留给旧页面与 CLI
-                _gh = one("goal_h")
-                if not _gh and (one("goal_hh") or one("goal_mm") or one("goal_ss")):
-                    try:
-                        _gh = str(float(one("goal_hh") or 0)
-                                  + float(one("goal_mm") or 0) / 60
-                                  + float(one("goal_ss") or 0) / 3600)
-                    except ValueError:
-                        raise ValueError("目标完赛要填数字") from None
-                E.set_target(slug, goal_h=_gh, status=one("status"),
-                             start_time=one("start_time"))
-            elif u.path == "/__event/fuel":
-                E.set_fuel(slug, carb_g_h=one("carb_g_h"), fluid_ml_h=one("fluid_ml_h"),
-                           sodium_mg_h=one("sodium_mg_h"), carry_ratio=one("carry_ratio"),
-                           carry_ml=one("carry_ml"), stop_min=one("stop_min"),
-                           dropbag_stop_min=one("dropbag_stop_min"))
-            else:
-                changes = {}
-                for key, val in qs.items():
-                    m = re.fullmatch(r"km_(\d+)", key)
-                    if m:
-                        changes.setdefault(m.group(1), {})["km"] = val[0]
-                    m = re.fullmatch(r"cut_(\d+)", key)
-                    if m:
-                        changes.setdefault(m.group(1), {})["cutoff"] = val[0]
-                E.set_cps(slug, changes)
-        except ValueError as e:
-            err = str(e)
-        except Exception as e:                       # 写盘失败也回到页面说清楚
-            err = "保存失败：%s" % e
-
-        # 保存成功要把人放回原来那一块（不然从页面底部提交，回到顶部像是没保存），
-        # 并且给一条绿条确认。错误仍然回同一块，红条就出现在出错的地方。
-        anchor = {"/__event/fuel": "fuel", "/__event/target": "adjust",
-                  "/__event/course": "adjust"}.get(u.path, "")
-        okmsg = ("已保存补给设置，并更新各段的建议用量" if u.path == "/__event/fuel"
-                 else "已保存检查点表，并更新预计到达时间和关门时间对比" if u.path == "/__event/course"
-                 else "已保存目标，并更新预计到达时间和补给安排")
-        self._back(slug, err=err, ok=okmsg, anchor=anchor)
+        """目标 / CP 表 / 补给参数：同一个入口，按路径分动作。"""
+        kind = {"/__event/fuel": "fuel", "/__event/target": "target"}.get(
+            u.path, "course")
+        return self._event_do(kind)
 
     def _event_file(self, path: str) -> None:
         """赛事目录里的附件（规程 PDF、海报、参赛号截图）。
 
-        单独一条路由而不是放开 `/data/`：`data/` 下有 session.json 与数据库，
-        白名单只放 `events/<slug>/` 这一层，扩展名再卡一遍。
+        单独一条路由而不是放开 `/data/`：`data/` 下有 session.json 与数据库。
+        **路径校验只有一份**（`eventact.attachment_path`），网页版调同一个，
+        否则两边白名单迟早在扩展名上漂。
         """
         from urllib.parse import unquote
-        from . import event as E
+        from . import appapi as _A
+        from . import eventact
 
         rel = unquote(path[len("/event-file/"):])
         if "/" not in rel:
             return self._json({"ok": False, "error": "路径不合法"}, 404)
         slug, fn = rel.split("/", 1)
-        if not re.fullmatch(r"[A-Za-z0-9._-]{1,60}", slug):
-            return self._json({"ok": False, "error": "路径不合法"}, 404)
-        if not re.fullmatch(r"[^/\\<>:*?\"|]{1,120}\.(pdf|png|jpe?g|txt|md|csv|gpx|ics|xlsx|docx)",
-                            fn, re.I):
-            return self._json({"ok": False, "error": "不允许读取"}, 404)
-        base = E._dir(slug).resolve()
-        try:
-            p = (base / fn).resolve()
-            p.relative_to(base)
-        except (ValueError, OSError):
-            return self._json({"ok": False, "error": "不存在"}, 404)
-        if not p.is_file():
+        p = eventact.attachment_path(_A.HOME, slug, fn)
+        if p is None:
             return self._json({"ok": False, "error": "不存在"}, 404)
         ext = p.suffix.lower()
         ctype = {".pdf": "application/pdf", ".png": "image/png",
@@ -837,13 +823,12 @@ class _Handler(SimpleHTTPRequestHandler):
     def _event_attach(self, u) -> None:
         """把手机里选中的文件（规程 PDF、参赛号截图）存进赛事目录。
 
-        文件名只保留 basename 并按白名单卡扩展名：这个目录会通过
-        `/event-file/` 对外提供下载，放进来什么就得保证能被安全地读走。
+        业务在 `eventact.act("attach", ..., blob)`（网页版调同一个）：
+        文件名清洗只有 `event.save_attachment` 一份，这里不重复造。
         """
         if not self._is_loopback():
             return self._json({"ok": False, "error": "只允许本机上传"}, 403)
         from urllib.parse import unquote
-        from . import event as E
 
         qs = parse_qs(u.query)
         name = unquote((qs.get("name") or [""])[0]).strip()
@@ -855,33 +840,10 @@ class _Handler(SimpleHTTPRequestHandler):
         # 请求体先读掉再校验：提前 return 而不读 body，会让 keep-alive 连接里
         # 残留一段未消费的数据，客户端读响应时会拿到 IncompleteRead（实测踩过）
         data = self.rfile.read(n) if 0 < n <= 20 * 1024 * 1024 else b""
-        if not name or not data:
-            return self._json({"ok": False, "error": "文件为空或超过 20 MB"}, 400)
-        if not slug:
-            # 不能回落到「下一场」：用户在看 105K 时「下一场」可能是 43K，
-            # 静默写错档案比报错难查得多
-            return self._json({"ok": False, "error": "缺少赛事参数"}, 400)
+        from . import eventact
 
-        ev = E.load_event(slug)
-        base = os.path.basename(name.replace("\\", "/"))
-        base = re.sub(r"[^\w.\-\u4e00-\u9fa5 ]+", "_", base).strip() or "附件"
-        ext = os.path.splitext(base)[1].lower()
-        if ext not in E.ATTACH_EXT:
-            return self._json({"ok": False, "error": "不支持这个文件类型：%s" % (ext or "无扩展名")}, 400)
-        stem = os.path.splitext(base)[0]
-        dst = E._dir(ev["slug"]) / base
-        k = 2
-        while dst.exists():                      # 重名不覆盖，加序号
-            dst = E._dir(ev["slug"]) / ("%s (%d)%s" % (stem, k, ext))
-            k += 1
-        try:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_bytes(data)
-        except OSError as e:
-            return self._json({"ok": False, "error": "写入失败：%s" % e}, 500)
-        return self._back(ev["slug"], anchor="docs",
-                          ok="已添加附件 %s（%s）"
-                             % (dst.name, E.human_size(dst.stat().st_size)))
+        return self._event_reply(
+            eventact.act("attach", {"slug": slug, "name": name}, blob=data))
 
     def _posture_assess(self, u) -> None:
         """一张照片 + 一个动作 → 判读 + 方案。返回 JSON，由页面自己插进 DOM。
@@ -972,45 +934,8 @@ class _Handler(SimpleHTTPRequestHandler):
         return self._json({"ok": True, "html": postureui.summary_html(clean)})
 
     def _event_doc(self, u) -> None:
-        """资料条目：加一条 / 删一条。"""
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 16 * 1024:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-
-        def one(k: str) -> str | None:
-            v = (qs.get(k) or [""])[0].strip()
-            return v or None
-
-        from . import event as E
-
-        slug = one("slug")
-        err, okmsg = "", ""
-        try:
-            if (one("act") or "add") == "edit":
-                idx = int(one("idx") or -1)
-                E.update_doc(slug, idx, title=one("title") or "",
-                             body=one("body") or "", url=one("url") or "")
-                okmsg = "已保存"
-            elif (one("act") or "add") == "del":
-                idx = int(one("idx") or -1)
-                if not E.del_doc(slug, idx):
-                    raise ValueError("这条资料已经不存在了")
-                okmsg = "已删除"
-            else:
-                kind = one("kind") or "misc"
-                E.add_doc(slug, kind, one("title") or "", one("body"), one("url"))
-                okmsg = "已加进资料"
-        except ValueError as e:
-            err = str(e)
-        except Exception as e:
-            err = "保存失败：%s" % e
-        self._back(slug, err=err, ok=okmsg, anchor="docs")
+        """资料条目：加一条 / 改一条 / 删一条（业务在 eventact）。"""
+        return self._event_do("doc", cap=16 * 1024)
 
     def _event_file_op(self, u) -> None:
         """附件的写操作（改名 / 删除）。
@@ -1020,134 +945,55 @@ class _Handler(SimpleHTTPRequestHandler):
         """
         if not self._is_loopback():
             return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 8 * 1024:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+        form = self._event_form(8 * 1024)
+        if form is None:
+            return None
+        from . import eventact
 
-        def one(k: str) -> str:
-            return ((qs.get(k) or [""])[0] or "").strip()
-
-        from . import event as E
-
-        slug = one("slug")
-        act = one("act")
-        err, okmsg = "", ""
-        try:
-            if act == "rename":
-                E.rename_file(slug, one("name"), one("new_name"))
-                okmsg = "已改名"
-            elif act == "del":
-                E.remove_file(slug, one("name"))
-                okmsg = "已删除附件"
-            else:
-                raise ValueError("不认识的操作")
-        except ValueError as e:
-            err = str(e)
-        except Exception as e:
-            err = ("改名失败：%s" % e) if act == "rename" else ("删除失败：%s" % e)
-        self._back(slug, err=err, ok=okmsg, anchor="docs")
+        return self._event_reply(eventact.act("file_op", form))
 
     def _event_trip(self, u) -> None:
-        """行程与住宿：增 / 删 / 补地址 / 改提前量 / 按类型关开提醒。
-
-        地址解析走高德 Web 服务，没 Key 或没认出来也照常存文字——
-        不能因为定位失败就把用户订好的酒店信息丢掉。
-        「已订」按 kind 提交：待办锚点是比赛日，不绑某条行程。
-        """
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 16 * 1024:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-
-        def one(k: str) -> str | None:
-            v = (qs.get(k) or [""])[0].strip()
-            return v or None
-
-        from . import event as E
-
-        slug = one("slug")
-        act = one("act") or "add"
-        err, okmsg = "", ""
-        try:
-            if act == "del":
-                if not E.trip_del(slug, int(one("idx") or -1)):
-                    raise ValueError("这条行程已经不存在了")
-                okmsg = "已删除这条行程"
-            elif act == "geo":
-                item = E.trip_geo(slug, int(one("idx") or -1), one("place") or "")
-                if not item:
-                    raise ValueError("这条行程已经不存在了")
-                okmsg = ("已定位，赛道图上会标出来" if item.get("lat") else
-                         "地址没定位到（写具体一点，或确认已配高德 Key）")
-            elif act == "rules":
-                E.set_booking_rules(slug, {k: one(k) for k in
-                                           ("flight", "train", "stay")})
-                okmsg = "已更新预订提醒时间"
-            elif act in ("book", "unbook"):
-                kind = one("kind") or ""
-                if not kind and one("idx"):
-                    # 旧页面缓存还会带 idx：按那条行程的类型还原
-                    try:
-                        _its = E.trip_manual(slug)
-                        _i = int(one("idx") or -1)
-                        if 0 <= _i < len(_its):
-                            kind = str(_its[_i].get("kind") or "")
-                    except (ValueError, TypeError):
-                        pass
-                if kind not in E.BOOKING_KINDS:
-                    raise ValueError("不知道是哪一类预订，刷新页面再试一次")
-                E.set_booking_done(slug, kind, done=(act == "book"))
-                okmsg = ("这一类已标为已订，不再提醒" if act == "book"
-                         else "这一类已恢复提醒")
-            else:
-                item = E.trip_add(slug, one("kind") or "other",
-                                  one("at") or "", one("label") or "",
-                                  one("place") or "", lead=one("lead"))
-                okmsg = "已加进行程"
-                if item.get("kind") in E.BOOKING_KINDS:
-                    okmsg += "，对应类型的预订提醒已自动关闭"
-                if one("place") and not item.get("lat"):
-                    okmsg += "；地址没定位到（写具体点，或确认已配高德 Key）"
-        except ValueError as e:
-            err = str(e)
-        except Exception as e:
-            err = "保存失败：%s" % e
-        self._back(slug, err=err, ok=okmsg, anchor="trip")
+        """行程与住宿：增 / 删 / 补地址 / 改提前量 / 按类型关开提醒。"""
+        return self._event_do("trip", cap=16 * 1024)
 
     def _event_remind(self, u) -> None:
-        """首页「临近」里的提醒开关。开关是首页的，所以回到 / 而不是 /event。"""
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        """首页「临近」里的提醒开关（回到 / 而不是 /event，由 eventact 说明）。"""
+        return self._event_do("remind", cap=4 * 1024)
+
+    def _event_form(self, cap: int) -> dict | None:
+        """读表单体并转成**单值** dict；为空/超限时自己回 400 并返回 None。"""
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
-        if n <= 0 or n > 4 * 1024:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
+        if n <= 0 or n > cap:
+            self._json({"ok": False, "error": "参数不合法"}, 400)
+            return None
         qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+        return {k: (v[0] if v else "") for k, v in qs.items()}
 
-        def one(k: str) -> str:
-            return ((qs.get(k) or [""])[0] or "").strip()
-
-        from . import event as E
-
-        try:
-            E.set_remind(one("slug"), one("at"), one("label"), one("on") == "1")
-        except Exception:
-            pass
+    def _redirect(self, loc: str) -> None:
         self.send_response(303)
-        self.send_header("Location", "/")
+        self.send_header("Location", loc)
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def _event_reply(self, r: dict) -> None:
+        """把 `eventact` 的回包翻成一个 303。两个端只有这一步不同。"""
+        if r.get("path") == "/":
+            return self._redirect("/")
+        return self._back(r.get("slug") or None, err=r.get("err") or "",
+                          ok=r.get("msg") or "", anchor=r.get("anchor") or "")
+
+    def _event_do(self, kind: str, cap: int = 8192) -> None:
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        form = self._event_form(cap)
+        if form is None:
+            return None
+        from . import eventact
+
+        return self._event_reply(eventact.act(kind, form))
 
     def _back(self, slug: str | None, err: str = "", ok: str = "",
               anchor: str = "") -> None:
@@ -1170,96 +1016,14 @@ class _Handler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def _event_delete(self, u) -> None:
-        """删除整场赛事（目录连同附件一起）。
-
-        不可逆，页面那侧有两步确认；这里只做服务端校验——确认是 UI 的礼貌，
-        真正的安全边界在这：非本机、slug 不合法、目录不在 EVENTS 下一层、
-        没有 event.json，全部拒绝。
-        """
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 4096:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-        slug = (qs.get("slug") or [""])[0].strip()
-        from . import event as E
-
-        try:
-            gone = E.delete_event(slug)
-        except ValueError as e:
-            return self._back(slug or None, err=str(e))
-        rest = E.list_events()
-        # 删完跳到剩下的最近一场；一场不剩就回 /event，那边会渲染「建第一场」
-        return self._back(rest[0]["slug"] if rest else None,
-                          ok="已删除「%s」" % gone["short"])
+        """删除整场赛事（目录连同附件）；不可逆，确认是 UI 的事。"""
+        return self._event_do("delete", cap=4096)
 
     def _event_ingest(self, u) -> None:
-        """新建赛事 / 粘贴规程导入 CP 表 / 沿用上一届。
-
-        三者都不弹 JSON：成功回到那一场并提示，失败回到导入区并说明原因——
-        手机上看到一个 JSON 等于没提示。
-        """
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 64 * 1024:          # 规程整段粘贴，比表单大得多
-            return self._json({"ok": False, "error": "内容为空或过大（上限 64 KB）"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-
-        def one(k: str) -> str | None:
-            v = (qs.get(k) or [""])[0].strip()
-            return v or None
-
-        from . import event as E
-        from . import ingest as I
-
-        slug = one("slug")
-        try:
-            if u.path == "/__event/new":
-                ev = E.new_event(one("name") or "", one("date") or "",
-                                 float(one("distance_km") or 0),
-                                 ascent_m=int(float(one("ascent_m") or 0)),
-                                 start_time=one("start_time") or "08:00",
-                                 priority=one("priority") or "C",
-                                 kind=one("kind") or "trail")
-                return self._back(ev["slug"], anchor="import",
-                                  ok="已建好「%s」，接着可以粘贴 CP 表" % ev["name"])
-            if u.path == "/__event/prev":
-                src = one("from")
-                if not src:
-                    raise ValueError("先选一场要沿用的赛事")
-                ev = E.load_event(slug)
-                draft = I.from_prev(src, ev)
-                r = I.apply(ev, draft, by="user")
-                if not r["ok"]:
-                    raise ValueError(r["error"])
-                return self._back(ev["slug"], anchor="import",
-                                  ok="已沿用 %d 段。核对改线后在「调整 → CP 表」改"
-                                     % r["n_segments"])
-            # /__event/import：粘贴规程文字
-            ev = E.load_event(slug)
-            draft = I.from_text(one("text") or "", ev)
-            if not draft["segments"]:
-                raise ValueError("没认出 CP 表：需要「CPn 地名 里程 关门」这样的行，"
-                                 "整段粘贴规程里的表格最稳")
-            r = I.apply(ev, draft, by="user")
-            if not r["ok"]:
-                bad = "；".join(i["msg"] for i in I.errors(r["issues"])[:2])
-                raise ValueError("数据没通过校验，未写入：" + bad)
-            return self._back(ev["slug"], anchor="import",
-                              ok="已导入 %d 个 CP。往下核对「赛况与余量」"
-                                 % r["n_segments"])
-        except ValueError as e:
-            return self._back(slug, err=str(e), anchor="import")
-        except Exception as e:
-            return self._back(slug, err="导入失败：%s" % e, anchor="import")
+        """新建 / 沿用上一届 / 粘贴规程导入 CP 表。"""
+        kind = {"/__event/new": "new", "/__event/prev": "prev"}.get(
+            u.path, "import")
+        return self._event_do(kind, cap=64 * 1024)
 
     def _event_cp_ocr(self, u) -> None:
         """CP 表截图 → 结构化 CP 行（走大模型视觉，校验不过不写盘）。
@@ -1327,32 +1091,8 @@ class _Handler(SimpleHTTPRequestHandler):
                            "km": r["segments"][-1]["km"]})
 
     def _event_gear(self, u) -> None:
-        """勾选一条强制装备（页面上的 checkbox 直接 POST 到这里）。
-
-        用表单 POST + 303 回跳，不写 JS：WebView 里少一层异步，
-        断网、脚本被拦也能用。body 只有 idx / done 两个字段。
-        """
-        if not self._is_loopback():
-            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n <= 0 or n > 4096:
-            return self._json({"ok": False, "error": "参数不合法"}, 400)
-        qs = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
-        try:
-            idx = int((qs.get("idx") or ["-1"])[0])
-        except ValueError:
-            idx = -1
-        done = (qs.get("done") or ["1"])[0] in ("1", "on", "true")
-        from . import event as E
-        ev = E.load_event((qs.get("slug") or [None])[0])
-        if idx < 0 or not E.set_gear(ev["slug"], idx, done):
-            return self._json({"ok": False, "error": "没有这一条"}, 404)
-        # 回到赛事页（PRG：Post/Redirect/Get，避免刷新重复提交）
-        g = E.gear_progress(ev["slug"])
-        self._back(ev["slug"], ok="装备 %d/%d" % (g["done"], g["total"]), anchor="gear")
+        """勾选一条强制装备（checkbox 直接 POST，不写 JS）。"""
+        return self._event_do("gear", cap=4096)
 
     def _event_gpx(self, u) -> None:
         """接收 App 从系统文件选择器 / 分享进来的 GPX，落到赛事目录并解析。
@@ -1393,12 +1133,147 @@ class _Handler(SimpleHTTPRequestHandler):
             "official_ascent": ev["ascent_m"], "ascent_off": off,
         })
 
-    def _files_delete(self) -> None:
-        """批量删除产物。只允许本机，且只认 output 一层的产物后缀。
+    def _block(self, key: str) -> None:
+        """首页远程模块片段。只允许本机：AI 会花钱，小组数据也不该给局域网看。"""
+        from . import homeblocks
 
-        校验全部放在服务端：页面上的勾选只是 UI，真正决定删什么的在这里。
-        三个拒绝条件 —— 非本机、带路径分隔符或 `..`、不是产物后缀 ——
-        保证最坏情况也只是删掉 output 里的一个 html/png/mp4。
+        fn = {
+            "ai_today": homeblocks.ai_today,
+            "ai_coach": homeblocks.ai_coach,
+            "group": homeblocks.group,
+        }.get(key)
+        if not fn:
+            return self._json({"ok": False, "error": "没有这个首页模块"}, 404)
+        if not self._is_loopback():
+            return self._html('<section class="rc-panel"><p class="note">'
+                              '这个模块只允许在本机 App 里查看。</p></section>')
+        try:
+            return self._html(fn())
+        except Exception as e:      # noqa: BLE001 - 一块可选内容不能拖垮首页
+            from . import diag
+
+            diag.log_exc(f"home.block.{key}", e)
+            return self._html('<section class="rc-panel"><p class="note">'
+                              '这一块暂时加载失败，其它内容不受影响。</p>'
+                              '</section>')
+
+    def _theme_post(self) -> None:
+        """切换皮肤：普通表单 POST，303 回皮肤页。"""
+        from . import theme as TH
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 1024:
+                raise ValueError("参数为空")
+            v = {k: x[0] for k, x in
+                 parse_qs(self.rfile.read(n).decode("utf-8"),
+                          keep_blank_values=True).items()}
+            TH.save(str(v.get("theme") or ""))
+        except (ValueError, OSError, UnicodeDecodeError) as e:
+            return self._see_other("/theme?msg=" + quote(f"没切换：{e}"))
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._see_other("/theme?msg=" + quote("已切换皮肤"))
+
+    def _home_layout_post(self) -> None:
+        """保存首页模块布局。
+
+        两条通道：
+        * `application/json`：设置页的拖动/箭头/勾选自动保存用，返回 JSON，
+          不导航，所以滚动位置不会跳回页首；
+        * 普通表单：没有 JS 时的兜底，仍走 303 PRG。
+        """
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        from . import homelayout as HL
+
+        is_json = "application/json" in (
+            self.headers.get("Content-Type") or "").lower()
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 8192:
+                raise ValueError("参数过大或为空")
+            raw = self.rfile.read(n)
+        except (ValueError, OSError):
+            if is_json:
+                return self._json({"ok": False, "error": "参数不合法"}, 400)
+            return self._see_other("/home-layout?msg=" + quote("参数不合法"))
+
+        if is_json:
+            try:
+                values = json.loads(raw.decode("utf-8") or "{}")
+                if not isinstance(values, dict):
+                    raise ValueError("body 必须是对象")
+            except (ValueError, UnicodeDecodeError) as e:
+                return self._json(
+                    {"ok": False, "error": f"参数不合法：{e}"}, 400)
+            if values.get("reset"):
+                HL.reset()
+                return self._json({"ok": True})
+            # 首页卡片只改「展开/收起」：不动顺序和开关
+            if "expanded" in values and not values.get("order") \
+                    and not values.get("on"):
+                HL.set_expanded(values.get("expanded") or [])
+                return self._json({"ok": True})
+            order = [str(x) for x in (values.get("order") or []) if x]
+            ons = {str(x) for x in (values.get("on") or []) if x}
+            move = str(values.get("move") or "")
+            if move:
+                direction, _, mid = move.partition(":")
+                if mid in order:
+                    i = order.index(mid)
+                    j = i - 1 if direction == "up" else i + 1
+                    if 0 <= j < len(order):
+                        order[i], order[j] = order[j], order[i]
+            if not ons:
+                return self._json(
+                    {"ok": False, "error": "至少保留一个板块"}, 400)
+            try:
+                # 以注册表全集算 off：调用方只传部分顺序时，没勾的模块也要关掉
+                _exp = values.get("expanded") if "expanded" in values else None
+                if _exp is None:
+                    HL.save(order, [k for k in HL.IDS if k not in ons])
+                else:
+                    HL.save(order, [k for k in HL.IDS if k not in ons], _exp)
+            except OSError as e:
+                return self._json(
+                    {"ok": False, "error": f"保存失败：{e}"}, 500)
+            return self._json({"ok": True})
+
+        try:
+            values = parse_qs(raw.decode("utf-8"), keep_blank_values=True)
+        except UnicodeDecodeError:
+            return self._see_other("/home-layout?msg=" + quote("参数不合法"))
+        if (values.get("reset") or [""])[0]:
+            HL.reset()
+            return self._see_other("/home-layout?msg=" + quote("已恢复默认布局"))
+        order = [str(x) for x in (values.get("item") or []) if x]
+        ons = {str(x) for x in (values.get("on") or []) if x}
+        move = (values.get("move") or [""])[0]
+        if move:
+            direction, _, mid = move.partition(":")
+            if mid in order:
+                i = order.index(mid)
+                j = i - 1 if direction == "up" else i + 1
+                if 0 <= j < len(order):
+                    order[i], order[j] = order[j], order[i]
+        if not ons:
+            return self._see_other(
+                "/home-layout?msg=" + quote("至少保留一个板块"))
+        try:
+            HL.save(order, [k for k in HL.IDS if k not in ons])
+        except OSError as e:
+            return self._see_other(
+                "/home-layout?msg=" + quote(f"保存失败：{e}"))
+        return self._see_other("/home-layout?msg=" + quote("已保存"))
+
+    def _files_delete(self) -> None:
+        """批量删除产物。只允许本机。
+
+        规则（能删哪些、怎么挡 `..`）在 `outfiles.delete_files` 一处，和列表用的
+        是同一套判断——否则会出现「列表里有、点了删不掉」或者更糟的反过来。
         """
         if not self._is_loopback():
             return self._json({"ok": False, "error": "只允许在本机删除"}, 403)
@@ -1410,37 +1285,106 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": False, "error": "请求过大"}, 413)
         try:
             payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
-            names = payload.get("names") or []
-            if not isinstance(names, list) or not names:
-                raise ValueError("names 必须是非空数组")
-        except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        except (ValueError, UnicodeDecodeError):
             return self._json({"ok": False, "error": "参数不合法"}, 400)
+        from . import outfiles as OF
 
-        root = Path(self.directory).resolve()
-        removed: list[str] = []
-        freed = 0
-        skipped: list[str] = []
-        for raw in names[:200]:
-            name = str(raw or "")
-            if (not name or name.startswith("_") or "/" in name
-                    or "\\" in name or ".." in name):
-                skipped.append(name)
-                continue
-            p = (root / name).resolve()
-            if p.parent != root or p.suffix.lower() not in LIST_EXT or not p.is_file():
-                skipped.append(name)
-                continue
-            try:
-                freed += p.stat().st_size
-                p.unlink()
-                removed.append(name)
-            except OSError:
-                skipped.append(name)
-        self._json({"ok": True, "removed": removed, "skipped": skipped,
-                    "freed": freed})
+        try:
+            out = OF.delete_files(self.directory, payload.get("names") or [])
+        except ValueError as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
+        return self._json(out)
 
     def do_POST(self) -> None:  # noqa: N802
         u = urlparse(self.path)
+        if u.path in ("/garmin-api", "/garmin-api.html"):
+            return self._garmin_api_post()
+        if u.path.startswith("/api/v1/"):
+            token = getattr(self.server, "token", "")
+            if token and not self._gate(u, token):
+                return
+            return self._native_post(u)
+        if u.path in ("/__guide/ack", "/__guide/done"):
+            # 引导状态：只认本机，且只写 data/guide.json 一个文件。
+            # 两种入口：**表单**（页面上的按钮，提交后 303 回原页；不依赖 JS）
+            # 和 JSON（老页面/脚本）。表单那条是 2026-12-08 之后的主力 ——
+            # 引导脚本曾经被塞进 `<style>` 里执行不到，`onclick` 全哑。
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            raw = b""
+            if 0 < n <= 8192:
+                raw = self.rfile.read(n)
+            ctype = str(self.headers.get("Content-Type") or "")
+            is_form = "x-www-form-urlencoded" in ctype
+            payload = {}
+            if raw:
+                try:
+                    if is_form:
+                        payload = {k: v[0] for k, v in
+                                   parse_qs(raw.decode("utf-8", "replace"),
+                                            keep_blank_values=True).items()}
+                    else:
+                        payload = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:      # noqa: BLE001
+                    payload = {}
+            from . import guide as _G
+
+            back = self._guide_back(payload.get("next"), payload.get("action"))
+            try:
+                if u.path.endswith("/ack"):
+                    key = str(payload.get("key") or "").strip()
+                    if not key.startswith("tip:"):
+                        return self._json({"ok": False, "error": "key 不合法"}, 400)
+                    _G.mark(key)
+                    _G.record("tip_ack")
+                else:
+                    how = str(payload.get("action") or "skip")
+                    _G.mark("onboard")
+                    _G.record("onboard_" + ("connect" if how == "connect" else "skip"))
+            except Exception as e:      # noqa: BLE001
+                return self._json({"ok": False,
+                                   "error": f"{type(e).__name__}: {e}"}, 500)
+            if is_form:
+                return self._see_other(back)
+            return self._json({"ok": True})
+        if u.path == "/__storage/clean":
+            # 真删。三重守卫：仅回环 / 必须带 confirm / 指纹要和刚算的一致
+            # （中间有新文件进来就拒删，避免拿旧清单删新东西）。
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n <= 0 or n > 64 * 1024:
+                return self._json({"ok": False, "error": "参数不合法"}, 400)
+            try:
+                payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception:
+                return self._json({"ok": False, "error": "参数不是合法 JSON"}, 400)
+            if str(payload.get("confirm") or "") != "delete":
+                return self._json({"ok": False, "error": "缺少确认"}, 400)
+            parts = payload.get("parts")
+            if not isinstance(parts, list):
+                return self._json({"ok": False, "error": "缺少清理项"}, 400)
+            from . import appapi as _A
+            from . import storage
+            try:
+                _days = float(payload.get("days", storage.OUT_KEEP_DAYS))
+            except (TypeError, ValueError):
+                _days = storage.OUT_KEEP_DAYS
+            try:
+                r = storage.clean_apply(_A.HOME, [str(x) for x in parts],
+                                        str(payload.get("fingerprint") or ""),
+                                        out_days=max(0.0, min(3650.0, _days)))
+            except Exception as e:      # noqa: BLE001
+                return self._json({"ok": False,
+                                   "error": f"{type(e).__name__}: {e}"}, 500)
+            return self._json(r)
         if u.path == "/__route/note":
             # 批注带 base64 照片，body 远大于通用上限，这里自己读
             return self._route_note_post()
@@ -1465,6 +1409,14 @@ class _Handler(SimpleHTTPRequestHandler):
                 return self._json(A.coros_workout_submit(str(values.get("preview_id") or ""), u.path.endswith("/check")))
             except (ValueError, OSError) as e:
                 return self._json({"ok": False, "error": str(e)}, 400)
+        if u.path == "/__home-layout":
+            return self._home_layout_post()
+        if u.path == "/__theme":
+            return self._theme_post()
+        if u.path == "/__nap/quick":
+            return self._nap_quick()
+        if u.path == "/__weight/quick":
+            return self._weight_quick()
         if u.path == "/__sports":
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
@@ -1484,14 +1436,18 @@ class _Handler(SimpleHTTPRequestHandler):
             self.send_header("Location", "/sports")
             self.end_headers()
             return
+        if u.path == "/__plan/quick":
+            return self._plan_quick()
         if u.path.startswith("/__plan/"):
             return self._plan_post(u)
         if u.path.startswith(("/__group/", "/__account/")):
             return self._group_post(u)
         if u.path.startswith("/__run/"):
             return self._run_post(u)
+        if u.path == "/__nap/add":
+            return self._nap_post(u)
         # 回放视频：动画页 `?export=1` 会自己逐帧 POST 上来，这里只负责收。
-        if u.path.startswith(("/__frame", "/__done", "/__timeline", "/__diag")):
+        if u.path.startswith(("/__frame", "/__hud", "/__done", "/__timeline", "/__diag")):
             return self._frame_post(u)
         if u.path == "/__event/gpx":
             return self._event_gpx(u)
@@ -1513,7 +1469,7 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._event_trip(u)
         if u.path == "/__event/attach":
             return self._event_attach(u)
-        if u.path == "/__event/file":
+        if u.path in ("/__event/file", "/__event/file_op"):
             return self._event_file_op(u)
         if u.path == "/__event/remind":
             return self._event_remind(u)
@@ -1585,7 +1541,8 @@ class _Handler(SimpleHTTPRequestHandler):
     # 白名单：结局底图。和字体同一个理由——只认文件名，不做路径拼接，
     # 免得 `../../` 在这条本地服务上读出用户目录。
     CONTENT_TYPES = {".webp": "image/webp", ".png": "image/png",
-                     ".jpg": "image/jpeg", ".woff2": "font/woff2"}
+                     ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                     ".svg": "image/svg+xml", ".woff2": "font/woff2"}
 
     def _content(self, name: str) -> None:
         """包内静态资源（结局底图、字体）。"""
@@ -1806,6 +1763,22 @@ class _Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
 
+    def _guide_back(self, nxt, action) -> str:
+        """引导表单提交后回哪一页。
+
+        模板里不写死页面（遮罩只在首页，提示条在任何 tab），所以优先用浏览器
+        带的 Referer；`next` 只认站内路径 —— 拿参数直接跳是开放重定向。
+        """
+        cand = str(nxt or "").strip()
+        if cand.startswith("//") or ":" in cand or "\\" in cand:
+            cand = ""
+        if not cand:
+            try:
+                cand = urlparse(str(self.headers.get("Referer") or "")).path
+            except ValueError:
+                cand = ""
+        return cand if cand.startswith("/") else "/"
+
     def _group_csv(self, gid: int) -> None:
         """本周每人一行，给组长导到表格里看。数据只出本机，不上传。"""
         from . import group as G
@@ -1852,7 +1825,9 @@ class _Handler(SimpleHTTPRequestHandler):
         store = Store(A.DB)
         client = None
         try:
-            client = A._client()
+            # revalidate=True：票据死了先续一次。否则这一轮补抓全是 401，
+            # 动态里就一片「无轨迹」——上报里程本身不需要佳明，但剪影需要。
+            client = A._client(revalidate=True)
         except Exception:      # noqa: BLE001 - 没客户端就不补抓，上报照常
             client = None
         try:
@@ -1925,6 +1900,132 @@ class _Handler(SimpleHTTPRequestHandler):
         if not evid:
             return {}, "本周还没同步到能核验的跑步记录，先按未核验记。"
         return evid, ""
+
+    def _nap_quick(self) -> None:
+        """首页小睡补录：JSON 写入，不跳 /nap 页。"""
+        import datetime as dt
+
+        from . import manual as MAN
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 2048:
+                raise ValueError("参数为空")
+            body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            if not isinstance(body, dict):
+                raise ValueError("body 必须是对象")
+        except (ValueError, OSError, UnicodeDecodeError) as e:
+            return self._json({"ok": False, "error": f"参数不合法：{e}"}, 400)
+        day = str(body.get("date") or dt.date.today().isoformat())[:10]
+        try:
+            dt.date.fromisoformat(day)
+        except ValueError:
+            day = dt.date.today().isoformat()
+        try:
+            if body.get("del"):
+                MAN.del_nap(day)
+            else:
+                minutes = float(body.get("minutes") or 0)
+                if not 0 < minutes <= 600:
+                    return self._json(
+                        {"ok": False, "error": "分钟数要在 1–600 之间"}, 400)
+                MAN.add_nap(day, minutes, body.get("time") or None)
+        except (OSError, ValueError) as e:
+            return self._json({"ok": False, "error": f"没记上：{e}"}, 500)
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._json({"ok": True, "date": day,
+                           "minutes": int(MAN.nap_of(day).get("minutes") or 0)})
+
+    def _weight_quick(self) -> None:
+        """首页手动记体重：写 body 表（source=manual），返回最新一条。"""
+        import datetime as dt
+
+        from . import body as B
+        from .appapi import DB
+        from .store import Store
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 2048:
+                raise ValueError("参数为空")
+            payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            if not isinstance(payload, dict):
+                raise ValueError("body 必须是对象")
+            kg = float(payload.get("kg") or 0)
+            if not 20 <= kg <= 300:
+                return self._json(
+                    {"ok": False, "error": "体重请在 20–300 kg 之间"}, 400)
+        except (ValueError, OSError, UnicodeDecodeError) as e:
+            return self._json({"ok": False, "error": f"参数不合法：{e}"}, 400)
+        today = dt.date.today().isoformat()
+        ts = dt.datetime.now().strftime("%H:%M")
+        try:
+            store = Store(DB)
+            try:
+                # 同一天手动改多次只留最后一次：否则日汇总会把手动条目做平均，
+                # 用户看到 66.6 保存后变成 66.7 这种“越改越奇怪”的结果。
+                store.conn.execute(
+                    "DELETE FROM body WHERE date=? AND source='manual'", (today,))
+                B.save(store, [{"date": today, "ts": ts, "weight_kg": round(kg, 2)}],
+                       "manual")
+                rows = B.selected_rows(store, days=60)
+                latest = rows[-1] if rows else {}
+            finally:
+                store.conn.close()
+        except Exception as e:      # noqa: BLE001
+            return self._json({"ok": False, "error": f"没存上：{e}"}, 500)
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._json({"ok": True,
+                           "weight_kg": latest.get("weight_kg"),
+                           "body_fat_pct": latest.get("body_fat_pct"),
+                           "date": today, "ts": ts})
+
+    def _nap_post(self, u) -> None:
+        """补录 / 撤销一条日间小睡，回跳补录页。
+
+        只允许回环：这一页在 App 里是本机页面，网页版走 `webapp` 的
+        `/app/nap/add`（会话鉴权），两条入口最终都调 `manual.add_nap`。
+        """
+        from . import manual as MAN
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 4096:
+                raise ValueError("参数为空")
+            v = {k: x[0] for k, x in
+                 parse_qs(self.rfile.read(n).decode("utf-8"),
+                          keep_blank_values=True).items()}
+        except (ValueError, OSError):
+            return self._see_other("/nap")
+        import datetime as _dt
+
+        date = (v.get("date") or "").strip() or _dt.date.today().isoformat()
+        try:
+            minutes = float(v.get("minutes") or 0)
+        except (TypeError, ValueError):
+            minutes = 0.0
+        try:
+            if (v.get("del") or "") == "1":
+                MAN.del_nap(date)
+            elif 0 < minutes <= 600:
+                MAN.add_nap(date, minutes, v.get("time") or None)
+        except OSError:
+            pass
+        # 补录完马上回「今日」看数字：不主动失效的话，页缓存（按数据文件
+        # mtime 判）和这里的写入是同一次操作，容易撞在 120 秒 TTL 里，
+        # 用户看到的是「补了没反应」。文件指纹已经包含 manual.json，
+        # 这里再兜一次，保证下一屏一定是新的。
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._see_other("/nap")
 
     def _group_post(self, u) -> None:
         """训练小组的写接口：登录、建组、加入、共享、上报、赛事、退出。"""
@@ -2237,6 +2338,59 @@ class _Handler(SimpleHTTPRequestHandler):
         sep = "&" if "?" in back else "?"
         return self._see_other(f"{back}{sep}msg=" + quote(msg or "") + frag)
 
+    def _plan_quick(self) -> None:
+        """首页「今天改休息/恢复课表」：只写 plan_overrides，不跳计划页。"""
+        import datetime as dt
+
+        from . import appapi as A
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 1024:
+                raise ValueError("参数为空")
+            body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            if not isinstance(body, dict):
+                raise ValueError("body 必须是对象")
+        except (ValueError, OSError, UnicodeDecodeError) as e:
+            return self._json({"ok": False, "error": f"参数不合法：{e}"}, 400)
+        today = dt.date.today().isoformat()
+        rest = bool(body.get("rest"))
+        try:
+            if rest:
+                out = A.plan_save(today, "", rest=True,
+                                  note="首页一键改为休息")
+            else:
+                out = A.plan_clear(today)
+        except Exception as e:      # noqa: BLE001
+            return self._json({"ok": False, "error": f"没保存：{e}"}, 500)
+        if not out.get("ok"):
+            return self._json({"ok": False,
+                               "error": out.get("error") or "没保存"}, 400)
+        title = "休息" if rest else "训练"
+        try:
+            pl = A.plan(False, fetch_missing=False) or {}
+            items = []
+            for w in pl.get("week") or []:
+                if str(w.get("date") or "") == today:
+                    items = [x for x in (w.get("items") or [])
+                             if not x.get("rest")]
+                    break
+            if not items:
+                tp = pl.get("today") or {}
+                if str(tp.get("date") or "") == today:
+                    items = [x for x in (tp.get("items") or [])
+                             if not x.get("rest")]
+            if items:
+                title = str(items[0].get("name") or title)
+        except Exception:      # noqa: BLE001
+            pass
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._json({"ok": True, "rest": rest, "date": today,
+                           "title": title})
+
     def _plan_post(self, u) -> None:
         """计划的写接口：保存 / 生成 / 确认 / 放弃 / 推送 / 撤销 / 开关。
 
@@ -2323,10 +2477,358 @@ class _Handler(SimpleHTTPRequestHandler):
         self.send_header("Location", f"{back}?msg={quote(msg)}")
         self.end_headers()
 
-    def _json(self, obj, code: int = 200) -> None:
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    def _native_api(self, u) -> None:
+        """`/api/v1/*`：内嵌 SPA 要的那几个接口，数据来自本机。"""
+        qs = parse_qs(u.query)
+        path = u.path.rstrip("/") or "/api/v1"
+
+        def one(key: str, default: str = "") -> str:
+            return (qs.get(key) or [default])[0]
+
+        try:
+            from . import native as N
+
+            if path == "/api/v1/today":
+                out = N.today(one("date") or None)
+                # 记「今天用户已经打开过首页」：早上的训练提醒据此决定要不要
+                # 弹——他已经看过了，再叫一遍就是噪音。放在返回之前，失败也
+                # 不影响这次请求（_mark_seen 自己吞异常）。
+                _mark_seen()
+                return self._json(out)
+            if path == "/api/v1/sync":
+                return self._json(N.sync_pull(_int(one("cursor")),
+                                              _int(one("window"), 35)))
+            if path == "/api/v1/ui":
+                # 只下发 CSS（见 garmin_cn/uipack.py）。没有就回空串，
+                # 前端不用判断 404 和「空样式」的区别。
+                from . import uipack
+
+                return self._json({"ok": True,
+                                   "version": uipack.current_version(),
+                                   "css": uipack.current_css()})
+            if path == "/api/v1/me":
+                # 「我的」页的全部状态（版本 / 覆盖 / 数据源 / AI / 两个开关）。
+                # 页面只排版，口径留在 native.me() 一处。
+                out = N.me()
+                out["user"] = {"id": 0, "nickname": "本机", "phone": ""}
+                return self._json(out)
+            if path == "/api/v1/event":
+                # 备赛页第一层：列表 / 概览 / 检查点余量 / 补给。只读本地。
+                return self._json(N.event_home(one("slug") or None))
+            if path == "/api/v1/event/track":
+                # 赛道轨迹（俯视图 + 剖面 + CP 对照）：慢块，页面自己带骨架屏。
+                return self._json(N.track_home(one("slug") or None))
+            if path == "/api/v1/account":
+                # 账号页：登录状态 + 昵称。只读本机配置（外加一次 /v1/me）。
+                return self._json(N.account_home())
+            if path == "/api/v1/posture":
+                # 体态评估页首屏：动作表 + 已评 + 方案 + 趋势。只读本地，秒回。
+                return self._json(N.posture_home())
+            if path == "/api/v1/ai":
+                # 教练页首屏：只读本地（开关 / 快捷食物 / 今日饮食）。秒回。
+                return self._json(N.ai_home())
+            if path == "/api/v1/ai/weight":
+                # 体重页的即时部分：折线与数字。读本地库，不联网。
+                return self._json(N.ai_weight_local(_int(one("days"), 60)))
+            if path == "/api/v1/ai/config":
+                # 模型服务设置（key 只回显前 4 位）。关掉 AI 也要能读，
+                # 否则设置页打不开、开关点不回来。
+                return self._json(N.ai_config())
+            if path == "/api/v1/ai/chat":
+                # 对话历史：服务端存着，切页面回来还接得上。读文件，不联网。
+                return self._json(N.ai_chat_history(_int(one("offset")),
+                                                    _int(one("limit"), 80)))
+            if path == "/api/v1/training":
+                return self._json(N.training())
+            if path == "/api/v1/privacy":
+                return self._json(N.privacy())
+            if path == "/api/v1/files":
+                # 产物清单（output 里的 html / png / mp4）。列什么、怎么命名、
+                # 删哪些，规则都在 `outfiles.py` 一处。
+                from . import outfiles as OF
+
+                return self._json({"ok": True,
+                                   "items": OF.list_files(self.directory)})
+            if path == "/api/v1/sports":
+                # 运动设置（心率 / FTP / 骑行模板）。只读配置，不碰网络。
+                return self._json(N.sports())
+            if path == "/api/v1/groups":
+                # 组是共享状态，只能在云端；本机用账号令牌代取一次，
+                # 形状映射在 `groupview`（和云端网页版同一份）。
+                return self._json(N.group_list())
+            if path.startswith("/api/v1/group/"):
+                # /api/v1/group/{gid}/board?range=week
+                seg = [x for x in path.split("/") if x]
+                try:
+                    gid = int(seg[3])
+                except (IndexError, ValueError):
+                    return self._json({"ok": False, "error": "路径里没有组号"}, 400)
+                if len(seg) < 5 or seg[4] != "board":
+                    return self._json({"ok": False, "error": "not_found"}, 404)
+                return self._json(N.group_board(
+                    gid, (parse_qs(u.query).get("range") or ["week"])[0]))
+            if path == "/api/v1/live":
+                # 实时推送要云端会话（SSE 走 Cookie），App 只有账号令牌。
+                # 这里明说「没有实时」，页面据此改成定时刷新，而不是每 3 秒
+                # 重连一次把电池耗掉（EventSource 的默认重连就是 3 秒）。
+                return self._json({"ok": False, "native": True, "poll": True,
+                                   "error": "原生版没有实时推送，改为定时刷新"}, 200)
+        except Exception as e:      # noqa: BLE001 - 接口坏了也要回 JSON，别断连
+            return self._json({"ok": False,
+                               "error": f"{type(e).__name__}: {e}"}, 503)
+        return self._json({"ok": False, "error": "not_found"}, 404)
+
+    def _garmin_api_post(self) -> None:
+        """保存 / 测试 / 清除佳明个人 API Key。
+
+        表单提交（不是 JSON）：这一页不需要 JS，普通 form + 303 回来就够，
+        省掉「WebView 里 fetch 失败就白屏」这类问题。
+        """
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机配置"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 8192:
+                raise ValueError("参数过大或为空")
+            form = parse_qs(self.rfile.read(n).decode("utf-8"))
+        except (ValueError, OSError) as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
+
+        from . import garmin_api as GA
+
+        act = (form.get("action") or ["save"])[0]
+        if act == "sync":
+            if not GA.usable():
+                return self._see_other(
+                    "/garmin-api?r=fail&msg=" + quote("先保存一张可用的 Key"))
+            try:
+                got = GA.sync(days=7)
+            except GA.ApiAuthError as e:
+                return self._see_other("/garmin-api?r=fail&msg=" + quote(str(e)))
+            except Exception as e:      # noqa: BLE001
+                return self._see_other(
+                    "/garmin-api?r=fail&msg=" + quote(f"{type(e).__name__}: {e}"))
+            msg = (f"拉了 {got.get('days')} 天、{got.get('activities')} 条活动"
+                   f"（{got.get('requests')} 次请求）")
+            return self._see_other("/garmin-api?r=ok&msg=" + quote(msg))
+        if act == "health":
+            # 逐端点体检：只读，问清日汇总/睡眠/HRV/电量各有没有、解析出什么。
+            # 同步只会说「成功」，拿不到时一声不响，这条是给用户（也给我）看的。
+            try:
+                txt = GA.health_text(GA.health())
+            except Exception as e:      # noqa: BLE001
+                txt = f"体检失败：{type(e).__name__}: {e}"[:160]
+            bad = any(k in txt for k in ("空", "错", "缺", "读不懂"))
+            return self._see_other(
+                ("/garmin-api?r=fail&msg=" if bad else "/garmin-api?r=ok&msg=")
+                + quote(txt))
+        if act == "repair":
+            # 补数：强制重拉最近 7 天（API 优先，缺的字段用会话补），
+            # 完事再体检一次，把「补齐没有」如实说出来。
+            from . import appapi as A
+
+            try:
+                rr = A.sync(days=7, force=True)
+            except Exception as e:      # noqa: BLE001
+                rr = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+            ok = bool(rr.get("ok"))
+            note = "已重拉最近 7 天" if ok else (
+                "重拉失败：" + str(rr.get("error") or "")[:80])
+            try:
+                note += "；" + GA.health_text(GA.health())
+            except Exception:      # noqa: BLE001 - 体检失败不影响「已重拉」这句
+                pass
+            return self._see_other(
+                ("/garmin-api?r=ok&msg=" if ok else "/garmin-api?r=fail&msg=")
+                + quote(note[:200]))
+        if act == "clear":
+            GA.clear()
+            return self._see_other("/garmin-api?r=saved")
+        key = (form.get("key") or [""])[0].strip()
+        try:
+            days = int((form.get("days") or ["0"])[0])
+        except ValueError:
+            days = 0
+        if key:
+            r = GA.save_key(key, days=days)
+            if not r.get("ok"):
+                return self._see_other(
+                    "/garmin-api?r=fail&msg=" + quote(str(r.get("error") or "")))
+        elif act == "test":
+            return self._see_other(
+                "/garmin-api?r=fail&msg=" + quote("先把 Key 粘进来"))
+        if act != "test":
+            return self._see_other("/garmin-api?r=saved")
+
+        p = GA.probe()
+        if p.get("ok"):
+            la = p.get("last_activity") or {}
+            msg = str(p.get("name") or "已连接")
+            if la:
+                msg += " · 最近一次：" + str(la.get("name") or "活动")
+                if la.get("date"):
+                    msg += "（" + str(la["date"]) + "）"
+            else:
+                msg += " · 还没有活动记录"
+            return self._see_other("/garmin-api?r=ok&msg=" + quote(msg))
+        return self._see_other(
+            "/garmin-api?r=fail&msg=" + quote(str(p.get("error") or "未知错误")))
+
+    def _see_other(self, location: str) -> None:
+        self.send_response(303)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.close_connection = True
+
+    def _native_post(self, u) -> None:
+        """写操作：`POST /api/v1/sync`（笔记 / 计划覆盖）、`POST /api/v1/plan/check`、
+        `POST /api/v1/sports`（运动设置）。
+
+        `plan/check` **不写盘**：它只是把草稿交给 `planedit.clean_day` 过一遍，
+        让编辑页在保存前就能说清「哪儿填错了」。放在这里而不是在 JS 里再写一套
+        上下限，是因为规则一分为二之后必然走样。
+
+        `/api/v1/sports` 同理：校验在 `sports.save_settings`，旧表单页
+        （`/__sports`）走的也是它。
+        """
+        path = u.path.rstrip("/")
+        account = path.startswith("/api/v1/account/")
+        ev_act = path.startswith("/api/v1/event/")
+        training = path.startswith("/api/v1/training/")
+        ai = path.startswith("/api/v1/ai/")
+        posture = path.startswith("/api/v1/posture/")
+        if not (training or ai or posture or account or ev_act) and path not in (
+                "/api/v1/sync", "/api/v1/plan/check", "/api/v1/sports",
+                "/api/v1/files/delete"):
+            return self._json({"ok": False, "error": "not_found"}, 404)
+        # 判读要带一张照片（base64）：上限单独放宽。客户端会先压到 1280px，
+        # 这里留 12 MB 是给「压缩失败、原图直传」留的余量，不是鼓励原图。
+        if path == "/api/v1/event/attach":
+            # 附件走 base64 上传：旧页允许 20 MB，编码后约 27 MB，
+            # 再留一点 JSON 与字段的余量。
+            cap = 40 * 1024 * 1024
+        elif path == "/api/v1/event/cp_ocr":
+            # 检查点表截图：客户端已压到 1280px，12 MB 是「压缩失败、原图直传」的余量
+            cap = 12 * 1024 * 1024
+        elif path == "/api/v1/event/gpx":
+            # GPX 是纯文本，42 km 的官方轨迹通常 1–3 MB；40 MB 是上限不是常态
+            cap = 40 * 1024 * 1024
+        elif posture:
+            cap = 12 * 1024 * 1024
+        else:
+            cap = 1024 * 1024
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= cap:
+                raise ValueError("请求体为空或过大")
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError("请求体必须是对象")
+        except (ValueError, OSError) as e:
+            return self._json({"ok": False, "error": str(e)}, 400)
+        try:
+            from . import native as N
+
+            if ai:
+                # AI 会花钱、会把健康数据发出去：和旧 /ai 页同一条闸门，只许本机。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "AI 接口只允许本机调用"}, 403)
+                act = path.rsplit("/", 1)[-1]
+                if act == "meal":
+                    out = N.ai_meal_add(body)
+                elif act == "quick":
+                    # 快捷食物的增删：热量由模型估（`nutrition.quick_estimate`），
+                    # 页面只传名字。会联网，所以和 AI 用同一道「只许本机」的闸。
+                    out = N.ai_quick_edit(body)
+                elif act == "chat":
+                    out = N.ai_chat(str(body.get("text") or ""))
+                elif act == "chat_clear":
+                    out = N.ai_chat_clear()
+                else:
+                    out = N.ai_action(act, body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if ev_act:
+                # 改目标 / 改状态都会写 events/<slug>/event.json，只许本机。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "赛事设置只允许在本机"}, 403)
+                out = N.event_action(path.rsplit("/", 1)[-1], body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if account:
+                # 登录 / 退出 / 注销都会改这台机器上的账号令牌，和小组同一条闸门：
+                # 只许本机。局域网访客不该能把主人的账号退掉。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "账号操作只允许在本机"}, 403)
+                out = N.account_action(path.rsplit("/", 1)[-1], body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if posture:
+                # 照片会发给用户自己配的模型服务商：和 AI 页同一条闸门，只许本机。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "体态判读只允许在本机操作"}, 403)
+                act = path.rsplit("/", 1)[-1]
+                if act == "assess":
+                    out = N.posture_assess(body)
+                elif act == "clear":
+                    out = N.posture_clear()
+                else:
+                    out = {"ok": False, "error": f"不支持的操作：{act}"}
+                return self._json(out, 200 if out.get("ok") else 400)
+            if training:
+                # 导入会拿本机的高驰凭据往用户账号里写课程，和 AI 页同一条闸门：
+                # 只许本机。局域网访客即便拿到访问码也不该能往里写。
+                if not self._is_loopback():
+                    return self._json(
+                        {"ok": False, "error": "导入高驰只允许在本机操作"}, 403)
+                out = N.training_action(path.rsplit("/", 1)[-1], body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if path == "/api/v1/files/delete":
+                from . import outfiles as OF
+
+                try:
+                    out = OF.delete_files(self.directory,
+                                          body.get("names") or [])
+                except ValueError as e:
+                    return self._json({"ok": False, "error": str(e)}, 400)
+                return self._json(out)
+            if path == "/api/v1/sports":
+                # 和云端 `api.handle_post` 取同一个位置：请求体是
+                # `{"values": {...}}`，不是裸的字段表
+                out = N.sports_save(body.get("values") or body)
+                return self._json(out, 200 if out.get("ok") else 400)
+            if path == "/api/v1/plan/check":
+                out = N.plan_check(str(body.get("date") or ""),
+                                   body.get("items") or [],
+                                   rest=bool(body.get("rest")),
+                                   note=str(body.get("note") or ""))
+                return self._json(out, 200 if out.get("ok") else 400)
+            return self._json(N.sync_push(body.get("ops") or [],
+                                          _int(body.get("cursor"))))
+        except Exception as e:      # noqa: BLE001
+            return self._json({"ok": False,
+                               "error": f"{type(e).__name__}: {e}"}, 503)
+
+    def _maybe_gzip(self, raw: bytes) -> tuple[bytes, bool]:
+        """按 Accept-Encoding 压一下。小于 1 KB 的不值得压。"""
+        if len(raw) <= 1024:
+            return raw, False
+        if "gzip" not in (self.headers.get("Accept-Encoding") or "").lower():
+            return raw, False
+        try:
+            return gzip.compress(raw, 6), True
+        except Exception:      # noqa: BLE001 - 压不了就发明文
+            return raw, False
+
+    def _send_body(self, body: bytes, ctype: str, code: int = 200) -> None:
+        body, gz = self._maybe_gzip(body)
         self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", ctype)
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -2335,17 +2837,16 @@ class _Handler(SimpleHTTPRequestHandler):
         except BrokenPipeError:
             pass
 
+    def _json(self, obj, code: int = 200) -> None:
+        self._send_body(json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                        "application/json; charset=utf-8", code)
+
     def _html(self, html: str, code: int = 200) -> None:
-        body = html.encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        try:
-            self.wfile.write(body)
-        except BrokenPipeError:
-            pass
+        # 旧页面每张 100–130 KB，其中 90 KB 是同一份内联 CSS，而 WebView 每次
+        # 都带 `Accept-Encoding: gzip`。压完首屏从 117 KB 降到 ~16 KB——弱网和
+        # 低端机上这部分是实打实的传输与内存拷贝。
+        self._send_body(html.encode("utf-8"),
+                        "text/html; charset=utf-8", code)
 
     def _csv(self, text: str, filename: str) -> None:
         """下载一个 CSV。带 BOM：Excel 直接打开中文不乱码。"""
@@ -2397,7 +2898,7 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def _send_index(self) -> None:
         # 首页不再是产物文件列表：改成「今日」概览，文件清单降级到 /files。
-        self._html(ui.home_page())
+        self._html(home_html())
 
     def end_headers(self) -> None:
         if self.path.rsplit(".", 1)[-1].lower() in ("html", "htm"):
@@ -2407,6 +2908,125 @@ class _Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         # 只记路径，不记查询串（里面可能带令牌）
         sys.stderr.write("  %s %s\n" % (self.address_string(), self.path.split("?")[0]))
+
+
+# 首页缓存的键：这些文件一改就重渲染。比 TTL 靠谱——同步完立刻能看到新数字，
+# 又不会每次切 tab 都把 30 天指标重算一遍。
+_HOME_CACHE: dict = {"key": None, "html": "", "at": 0.0}
+_RENDER_CACHE: dict[str, tuple] = {}
+_HOME_LOCK = threading.Lock()
+_HOME_TTL = 120.0
+_HOME_FILES = (
+    "data/garmin.db", "data/sync.db", "data/plan.json",
+    "data/plan_overrides.json", "data/coach_notes.json",
+    "data/posture.json", "data/event.json", "data/settings.json",
+    # 首页模块布局：改了顺序/显隐要立刻重新渲染，别让用户回到旧页面
+    "data/home_layout.json",
+    # 皮肤：切换后所有缓存页都要重新渲染
+    "data/theme.json",
+    # 引导状态：首启遮罩和页内提示都由它决定。不列进来的话，用户点了
+    # 「知道了」还会在缓存页上再看见一次（2026-12-08 实测）。
+    "data/guide.json",
+    # 这几份也直接决定页面内容：模型配置决定体态页 hero 走哪条分支，
+    # 饮食记录是首页营养行，行程规则决定赛事提醒显不显示。少一个就是
+    # 「改完配置回来看见旧页面」。
+    "data/llm_config.json", "data/meals.json", "data/quick_foods.json",
+    "data/trip_rules.json",
+    # 佳明 API key 决定「我的」那行的文案（配没配、还剩几天），少一个就是
+    # 「刚配完回去看还是未配置」。
+    "data/garmin_api.json",
+    # 手动补录的小睡/主睡眠：直接进睡眠债和恢复度，少一个就是
+    # 「补录完回来发现数字没变」（真机问过两次）。
+    "data/manual.json",
+)
+
+
+_SEEN = {"day": ""}
+
+
+def _mark_seen() -> None:
+    """记一笔「今天打开过首页」。
+
+    进程内缓存一天只写一次：首页是最高频的请求，每次都开一次 sqlite
+    连接去写同一个值不值得。跨进程（网页版另起进程）会各写一次，但写的
+    是同一个值，无害。
+    """
+    import datetime as _dt
+
+    day = _dt.date.today().isoformat()
+    if _SEEN["day"] == day:
+        return
+    try:
+        from . import appapi as A
+        from .store import Store
+
+        st = Store(A.DB)
+        try:
+            st.set_meta("app_seen_day", day)
+        finally:
+            st.conn.close()
+        _SEEN["day"] = day
+    except Exception:      # noqa: BLE001 - 记账失败绝不该影响首页
+        pass
+
+
+def _home_stamp(home: Path) -> tuple:
+    out = []
+    for rel in _HOME_FILES:
+        try:
+            st = (home / rel).stat()
+        except OSError:
+            out.append(None)
+            continue
+        out.append((st.st_mtime_ns, st.st_size))
+    return tuple(out)
+
+
+def cached_page(key: str, fn) -> str:
+    """按数据版本缓存任意一张服务端渲染的页面。
+
+    `key` 里要带上路径和查询串（`plan?week=2026-11-24` 与 `/plan` 是两张页）。
+    失效条件同 `home_html`：数据文件变了就重渲染，另外 120 秒兜底。
+    """
+    from . import appapi as A
+
+    now = time.time()
+    stamp = _home_stamp(A.HOME)
+    hit = _RENDER_CACHE.get(key)
+    if hit and hit[0] == stamp and now - hit[2] < _HOME_TTL:
+        return hit[1]
+    html = fn()
+    if len(_RENDER_CACHE) > 24:      # 查询串会造出很多键，别让它无限长
+        _RENDER_CACHE.clear()
+    _RENDER_CACHE[key] = (stamp, html, now)
+    return html
+
+
+def home_html() -> str:
+    """渲染「今日」，带一层按数据版本失效的缓存。
+
+    为什么要缓存：这张页 117 KB、要算 30 天指标，切一次 tab 就重来一遍。
+    真机上「今日 → 小组 → 今日」能明显看到重画。缓存的失效条件不是时间，
+    而是**数据文件有没有变**（mtime+size），所以同步完不会看到旧数字。
+    """
+    from . import appapi as A
+
+    stamp = _home_stamp(A.HOME)
+    now = time.time()
+    if (_HOME_CACHE["html"] and _HOME_CACHE["key"] == stamp
+            and now - _HOME_CACHE["at"] < _HOME_TTL):
+        return _HOME_CACHE["html"]
+    # 服务启动时会有一个线程预热这张页（见 run_server）。两个调用方同时
+    # 渲染就是白算两遍 30 天指标，所以未命中时排队，进门后再查一次缓存。
+    with _HOME_LOCK:
+        stamp = _home_stamp(A.HOME)
+        now = time.time()
+        if (_HOME_CACHE["html"] and _HOME_CACHE["key"] == stamp
+                and now - _HOME_CACHE["at"] < _HOME_TTL):
+            return _HOME_CACHE["html"]
+        html = ui.home_page()
+        _HOME_CACHE.update(key=stamp, html=html, at=now)
+    return html
 
 
 def run_server(root: Path, lan: bool = False, port: int = 8765,
@@ -2434,6 +3054,18 @@ def run_server(root: Path, lan: bool = False, port: int = 8765,
         return 3
     srv.token = token or ""  # type: ignore[attr-defined]
     srv.daemon_threads = True
+
+    # 首屏预热：从 loadUrl 到浏览器真的发出 `/` 请求，中间还要建进程、初始化
+    # 网络栈（真机上这是几百毫秒）。这段时间用来把首页算出来，请求到达时直接
+    # 读缓存——桌面 curl 看不出差别，但 Chaquopy 里编译 3000 行 ui.py 加算 30
+    # 天指标是秒级的，重叠掉就是首屏少等一秒。失败一律吞掉，不影响服务。
+    def _warm() -> None:
+        try:
+            home_html()
+        except Exception:      # noqa: BLE001 - 预热失败只是没省下时间
+            pass
+
+    threading.Thread(target=_warm, name="rc-home-warm", daemon=True).start()
 
     # 素材（远征字体 / 结局插画）后台补。放在服务起来之后：先让首屏能开，
     # 再慢慢下那 1.7 MB。失败也不影响任何页面（有兜底）。

@@ -45,6 +45,7 @@ import html
 import json
 import math
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -55,9 +56,13 @@ from .card import _find_browser
 from .exportspec import probe as _export_probe
 from .metrics import num
 from . import privacy as PV
-from . import interval as IV
-from . import easteregg as EG
+# 间歇切分与彩蛋判定都在内核里（纯函数，App 与服务端同一份）。
+from kernel import easteregg as EG
+from kernel import focus as FOC
+from kernel import interval as IV
 from . import hrzones as HRZ
+from . import exporttheme as _ET
+from . import theme as _TH
 from . import sports as SP
 
 # 画幅宽 1080：内容高度约 1830（桌面/手机实测一致），裁掉页面留白后
@@ -152,6 +157,13 @@ def theme_for(activity_type: str | None) -> dict:
     from .sports import family
     fallback = SPORTS["cycling"] if family(key) == "bike" else SPORTS["running"] if family(key) == "run" else SPORT_FALLBACK
     tag, acc, acc2, kind = SPORTS.get(key, fallback)
+    # 皮肤可以让活动图的主色对跟着走（圣诞是浆果红），没定义就保持运动类型色
+    from . import exporttheme as _ET
+    from . import theme as _TH
+
+    _ov = _ET.activity_accent(_TH.current())
+    if _ov.get("acc"):
+        acc, acc2 = _ov["acc"], _ov["acc2"]
     return {
         "key": key or "other",
         "tag": tag, "acc": acc, "acc2": acc2, "kind": kind,
@@ -287,14 +299,26 @@ def benefit(raw: dict) -> str:
 
 
 def _pace_series(run: list, win: int = 8) -> list:
-    """滚动窗口配速（秒/公里）：窗口内的耗时 ÷ 窗口内的位移。"""
+    """按**距离窗口**算配速（秒/公里）：窗口内的耗时 ÷ 窗口内的位移。
+
+    以前是固定 8 个采样点（≈8 秒）：GPS 每秒的里程本身有 ±3 m 抖动，8 秒只
+    走了 ~37 m，这点抖动直接变成 ±25 秒/公里的假尖峰——图上全是锯齿，而分圈
+    却清一色 5'22"（真机 2026-12-01 那张 12 km 就是被问到的）。按距离切窗口，
+    同样的抖动摊到 250 m 上就只剩 ±1 秒，曲线才反映真实起伏。
+    """
     out = []
+    if not run:
+        return out
+    meters = float(win) * 30.0        # win=8 → 240 m 左右
+    k = 0
     for i, p in enumerate(run):
-        j = max(0, i - win)
-        dt = (p.get("t") or 0) - (run[j].get("t") or 0)
-        dd = (p.get("dist") or 0) - (run[j].get("dist") or 0)
-        # 位移太小（原地/GPS 打点漂移）就不给值，宁可断线也不画假数据
-        out.append(dt / (dd / 1000.0) if dt > 2 and dd > 8 else None)
+        d_i = p.get("dist") or 0.0
+        while k < i and (d_i - (run[k].get("dist") or 0.0)) > meters:
+            k += 1
+        dd = d_i - (run[k].get("dist") or 0.0)
+        dt = (p.get("t") or 0) - (run[k].get("t") or 0)
+        # 位移太小（原地/GPS 打点漂移、起跑头几十米）就不给值，宁可断线也不画假数
+        out.append(dt / (dd / 1000.0) if dt >= 10 and dd >= 40 else None)
     return out
 
 
@@ -454,45 +478,79 @@ def _poi_pins(pins: list, xy, w: int, h: int) -> str:
 
 
 def _track_on_map(track: list, w: int, h: int, bm: dict, theme: dict | None = None,
-                  href: str | None = None, pins: list | None = None) -> str:
+                  href: str | None = None, pins: list | None = None,
+                  fluid: bool = False) -> str:
     """底图版轨迹：底图当背景，折线仍由我们画。
 
     取景是我们自己用 location+zoom 定的（见 basemap.fit），并且那张图是按
     「回缩后的画幅」取的（meta 的 w/h 是**图片**尺寸，不是卡片画幅），所以
     这里只有一个变换 p' = p*s + t：s 取 fit 定下的回缩比例（永远 ≤1，底图
     只缩不放），t 把轨迹外框的中心对到画幅中心，再夹住保证图四边盖满。
+    这套几何在 `basemap.frame` 一处（新页的接口也用同一份）。
     """
     from . import basemap as B
 
     th = theme or theme_for(None)
-    meta = bm["meta"]
-    iw, ih = meta["w"], meta["h"]
-    s = meta.get("s") or min(w / iw, h / ih)
-
-    pts0 = [B.to_px(p[0], p[1], meta) for p in track]
-    xs = [p[0] for p in pts0]
-    ys = [p[1] for p in pts0]
-    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-
-    # 统一用 p' = p*s + t 这一种变换，轨迹点和底图共用，绝不会两套算法打架。
-    # t 先按「bbox 中心对到画幅中心」算，再夹住，保证底图四边始终盖满画幅——
-    # 早前用 translate/scale/translate 三段串联，缩放锚点落在图像角上，
-    # 结果底图只覆盖画幅一角，四周露出卡片底色。
-    tx = min(0.0, max(w - iw * s, w / 2 - cx * s))
-    ty = min(0.0, max(h - ih * s, h / 2 - cy * s))
-    pts = [(x * s + tx, y * s + ty) for x, y in pts0]
-    tf = f"translate({tx:.2f},{ty:.2f}) scale({s:.4f})"
+    _xy, g = B.frame(track, bm["meta"], w, h)
+    pts = g["pts"]
+    iw, ih = g["w"], g["h"]
+    # 底图**不再是 SVG `<image>`，改成 CSS 背景层**。
+    # 原因：一批手机浏览器内核根本不加载 SVG 里的 `<image>`——不发请求、
+    # 不报错，服务端日志里干干净净（2026-11-27 网页足迹页踩过，现在活动图
+    # 又踩了一次）。CSS 背景图走普通的图片加载路径，这些内核都认。
+    # 定位公式就是原来那条 p' = p*s + t：背景尺寸 = 图片尺寸 × s，
+    # 背景位置 = (tx, ty)（CSS 的 background-position 从左上角起算，负值即偏出）。
+    # 底图文件名是「活动 + bounds」的 hash：图重生成后名字不变，而浏览器
+    # 缓存里可能正躺着一张坏图（当时生成失败 / 传输截断），同一个 URL 再也
+    # 不回源——表现就是「底图永远空白」（2026-11-28 用户报的正是这个）。
+    # 把版本号缀在 URL 上：图一变 URL 就变，一定重新下载。
+    # 版本号由上层给（`appapi` 取文件 mtime 塞进 `bm["ver"]`）；拿不到就退回
+    # 直接 stat 路径（App 内联图片那条路传的是真实路径）。
+    _ver = bm.get("ver")
+    if _ver is None:
+        try:
+            _ver = int(Path(str(bm.get("png") or "")).stat().st_mtime)
+        except (OSError, ValueError):
+            _ver = 0
+    _bh = (href if href else str(bm["png"]))
+    if _ver:
+        _bh += ("&" if "?" in _bh else "?") + f"v={int(_ver)}"
+    _ih = esc(_bh)
+    gs, gtx, gty = g["s"], g["tx"], g["ty"]
+    bw, bh = iw * gs, ih * gs
+    # `fluid=True`：跟着容器宽度缩放（备赛页那类自适应页面用）。
+    # 必须**底图也用百分比**：盒子一缩，px 尺寸就不跟着变，路网和轨迹会当场
+    # 错位（2026-11-28 用户报「地图超出画面、缩放有问题」——那次连盒子都是
+    # 720px 死宽，在 350px 的栏里右边被整块切掉）。
+    # 百分比语义：`background-position:p%` 里的 p 是「(盒 - 图) 的百分比」，
+    # 所以 p = tx / (w - bw)，与 px 版完全等价，缩放后依然对齐。
+    # SVG 用 `height:auto`（靠 viewBox 的固有比例定高），不用 `height:100%`：
+    # `aspect-ratio` 要 Chrome 88+，老 WebView 上撑不出高度，100% 会塌成 0。
+    if fluid:
+        _box = f'width:100%;aspect-ratio:{w}/{h}'
+        _bs = f"{bw / w * 100:.3f}% {bh / h * 100:.3f}%"
+        _bp = ("%.3f%% %.3f%%" % ((gtx / (w - bw) * 100) if (w - bw) else 0,
+                                  (gty / (h - bh) * 100) if (h - bh) else 0))
+    else:
+        _box = f"width:{w}px;height:{h}px"
+        _bs = f"{bw:.1f}px {bh:.1f}px"
+        _bp = f"{gtx:.1f}px {gty:.1f}px"
     d = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
-    # 有带起终点的标注时不再画默认的绿点/红方块：同一个位置两套标记会打架
-    def _xy(lat, lon):
-        px, py = B.to_px(lat, lon, meta)
-        return px * s + tx, py * s + ty
 
+    # 有带起终点的标注时不再画默认的绿点/红方块：同一个位置两套标记会打架
     has_se = bool(pins) and any(p.get("kind") in ("start", "end") for p in pins)
     marks = _poi_pins(pins, _xy, w, h) if has_se else _pins(pts)
     poi = "" if (has_se or not pins) else _poi_pins(pins, _xy, w, h)
     return f"""
-<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" xmlns="http://www.w3.org/2000/svg">
+<div style="position:relative;display:inline-block;{_box};
+     border-radius:10px;overflow:hidden;background:#0E131A;vertical-align:top">
+<div aria-hidden="true" style="position:absolute;inset:0;background-color:#0E131A;
+     background-image:url('{_ih}');background-repeat:no-repeat;
+     background-size:{_bs};
+     background-position:{_bp};
+     filter:brightness({MAP_BRIGHT}) contrast({MAP_CONTRAST}) saturate({MAP_SAT})"></div>
+<svg viewBox="0 0 {w} {h}" {'width="100%"' if fluid else f'width="{w}" height="{h}"'} style="position:relative;display:block;{'width:100%;height:auto' if fluid else f'width:{w}px;height:{h}px'}"
+     xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
   <defs>
     <clipPath id="trkclip"><rect x="0" y="0" width="{w}" height="{h}" rx="10"/></clipPath>
     <linearGradient id="mapVeil" x1="0" y1="0" x2="0" y2="1">
@@ -509,31 +567,61 @@ def _track_on_map(track: list, w: int, h: int, bm: dict, theme: dict | None = No
     {_map_filter()}
   </defs>
   <g clip-path="url(#trkclip)">
-    <g transform="{tf}">
-      <image href="{esc(href if href else bm['png'])}" x="0" y="0" width="{iw}" height="{ih}"
-             preserveAspectRatio="none" filter="url(#mapdim)"/>
-    </g>
     <rect x="0" y="0" width="{w}" height="{h}" fill="url(#mapVeil)"/>
-    <path d="{d}" fill="none" stroke="url(#mtrk)" stroke-width="9" stroke-linecap="round"
-          stroke-linejoin="round" opacity="0.45" filter="url(#mglow)"/>
-    <path d="{d}" fill="none" stroke="url(#mtrk)" stroke-width="3.2" stroke-linecap="round"
-          stroke-linejoin="round"/>
+    {_trail_svg(d, "mtrk", w=9, glow=0.45, cw=w, ch=h, pick="m")}
     {marks}{poi}
     <text x="{w - 10}" y="{h - 9}" text-anchor="end" class="src">高德地图</text>
   </g>
   <rect x="0.5" y="0.5" width="{w - 1}" height="{h - 1}" rx="10"
         fill="none" stroke="#2A3542" stroke-width="1"/>
-</svg>"""
+</svg></div>"""
+
+
+def _trail_svg(d: str, gid: str = "trk", *, w: float = 12,
+               glow: float = 0.28, cw: float = 0, ch: float = 0,
+               pick: str = "a") -> str:
+    """轨迹的画法：默认渐变细线 + 辉光；皮肤声明 candy 时换拐杖糖。
+
+    candy 用「红底 + 白虚线沿路径覆盖」，不用 pattern：pattern 按画布坐标
+    铺，斜纹会横穿路线、拐弯处断掉；dash 是沿路径算的，S 弯也均匀。
+    """
+    if _ET.activity_accent(_TH.current()).get("trail") == "candy":
+        # 斜条纹：手杖糖的纹路是绕在棍子上的，不是垂直的横杠。
+        # 做法是「斜纹 pattern 铺满画布 + 用轨迹当 mask」——条纹是斜的，
+        # 但只出现在轨迹里。dasharray 只能画垂直于路径的横条，做不出这个。
+        # pattern 本身按画布坐标铺，直接当 fill 会横穿整张图，所以要 mask。
+        band = max(8.0, w * 0.85)
+        half = band / 2
+        return (f'<defs>'
+                f'<pattern id="rcCandy{pick}" width="{band:.1f}" '
+                f'height="{band:.1f}" patternUnits="userSpaceOnUse" '
+                f'patternTransform="rotate(38)">'
+                f'<rect width="{band:.1f}" height="{band:.1f}" fill="#C8283C"/>'
+                f'<rect width="{half:.1f}" height="{band:.1f}" fill="#FFF6EE"/>'
+                f'</pattern>'
+                f'<mask id="rcTm{pick}">'
+                f'<path d="{d}" fill="none" stroke="#FFFFFF" stroke-width="{w}" '
+                f'stroke-linecap="round" stroke-linejoin="round"/></mask>'
+                f'</defs>'
+                f'<rect x="0" y="0" width="{cw or 800}" height="{ch or 400}" '
+                f'fill="url(#rcCandy{pick})" mask="url(#rcTm{pick})"/>')
+    return (f'<path d="{d}" fill="none" stroke="url(#{gid})" stroke-width="{w}" '
+            f'stroke-linecap="round" stroke-linejoin="round" opacity="{glow}" '
+            f'filter="url(#{("mglow" if gid == "mtrk" else "glow")})"/>'
+            f'<path d="{d}" fill="none" stroke="url(#{gid})" stroke-width="3.2" '
+            f'stroke-linecap="round" stroke-linejoin="round"/>')
 
 
 def track_svg(track: list, w: int, h: int, photo: str | None = None,
               basemap: dict | None = None, theme: dict | None = None,
-              href: str | None = None, pins: list | None = None) -> str:
+              href: str | None = None, pins: list | None = None,
+              fluid: bool = False) -> str:
     th = theme or theme_for(None)
     if basemap:
         # href 给的是「服务端能取到这张图」的 URL：WebView 里 file:// 会被拦，
         # 页面必须走同源的 /basemap/xxx.png
-        return _track_on_map(track, w, h, basemap, th, href=href, pins=pins)
+        return _track_on_map(track, w, h, basemap, th, href=href, pins=pins,
+                             fluid=fluid)
 
     # 有标注时把 POI 一起塞进取景范围：只按轨迹算 bbox 的话，城里的酒店
     # 常常被甩到画幅外，标不上。轨迹的像素点仍只取前 len(track) 个。
@@ -552,11 +640,15 @@ def track_svg(track: list, w: int, h: int, photo: str | None = None,
     d = "M " + " L ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
     bg = ""
     if photo:
-        bg = (f'<image href="{esc(photo)}" x="0" y="0" width="{w}" height="{h}" '
+        _ph = esc(photo)
+        bg = (f'<image href="{_ph}" xlink:href="{_ph}" x="0" y="0" '
+              f'width="{w}" height="{h}" '
               f'preserveAspectRatio="xMidYMid slice" opacity="0.55"/>'
               f'<rect x="0" y="0" width="{w}" height="{h}" fill="url(#photoVeil)"/>')
+    trail = _trail_svg(d, "trk", w=12, glow=0.28, cw=w, ch=h, pick="t")
     return f"""
-<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" xmlns="http://www.w3.org/2000/svg">
+<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}"
+     xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
   <defs>
     <linearGradient id="trk" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="{th['acc']}"/><stop offset="100%" stop-color="{th['acc2']}"/>
@@ -570,10 +662,7 @@ def track_svg(track: list, w: int, h: int, photo: str | None = None,
     </filter>
   </defs>
   {bg}
-  <path d="{d}" fill="none" stroke="url(#trk)" stroke-width="12" stroke-linecap="round"
-        stroke-linejoin="round" opacity="0.28" filter="url(#glow)"/>
-  <path d="{d}" fill="none" stroke="url(#trk)" stroke-width="3.4" stroke-linecap="round"
-        stroke-linejoin="round"/>
+  {trail}
   {marks}{poi}
 </svg>"""
 
@@ -967,7 +1056,11 @@ def zone_block(times: list[float], title: str, unit_label: str = "", *,
         return (f'<div class="zhead">{esc(title)}<span>{esc(unit_label)}</span></div>'
                 f'<div class="zempty">本次未记录分区时长</div>')
     total = sum(times)
-    colors = (["#778899"] + list(ZONE_COLORS)) if coros else ZONE_COLORS
+    from . import exporttheme as _ET
+    from . import theme as _TH
+
+    _zc = list(_ET.activity_accent(_TH.current()).get("zone") or ZONE_COLORS)
+    colors = (["#778899"] + _zc) if coros else _zc
     names = [f"Z{i + 1}" for i in range(len(times))] if coros else ZONE_NAMES
     if coros:
         descriptions = ["恢复", "有氧耐力", "有氧动力", "阈值", "无氧耐力", "无氧动力"]
@@ -1008,10 +1101,19 @@ def zone_block(times: list[float], title: str, unit_label: str = "", *,
             f'<span class="zval">0:00</span>'
             f'<span class="zpct">0%</span>'
             f'</div>')
+    # 本课重点：分区条回答「分布」，这一行回答「所以这课练的是什么」。
+    # 高驰是六区口径，Z1–Z5 语义与佳明不同，不套这套三分法。
+    foc = None if coros else FOC.of_times(times)
+    ftxt, fcolor = "", ""
+    if foc:
+        ftxt = (f'本课重点 · {esc(foc["label"])}'
+                f'<em>{esc(foc["range"])} · {foc["pct"] * 100:.0f}%</em>')
+        fcolor = FOC.colors()[foc["key"]]
     return f"""
 <div class="zblock{' zcoros' if coros else ''}">
   <div class="zhead">{esc(title)}<span>{esc(unit_label)}</span></div>
   <div class="zbar-stack">{''.join(bar)}</div>
+  {f'<div class="zfoc"><i style="background:{fcolor}"></i>{ftxt}</div>' if ftxt else ''}
   <div class="znote">{esc(_zone_note(times, coros))}</div>
   {''.join(rows)}
 </div>"""
@@ -1132,7 +1234,7 @@ def spark_svg(points: list, w: int, h: int, theme: dict | None = None,
 
 
 # ------------------------------------------------------------------ 分圈
-def group_laps(laps: list[dict], max_rows: int = 10) -> list[dict]:
+def group_laps(laps: list[dict], max_rows: int = 11) -> list[dict]:
     """圈数过多时按整数圈合并，避免 42km 的 42 行把版面撑爆。"""
     real = [l for l in laps if (l.get("pace_s") or 0) > 0]
     if len(real) <= max_rows:
@@ -1159,10 +1261,15 @@ def group_laps(laps: list[dict], max_rows: int = 10) -> list[dict]:
 
 
 def lap_rows(laps: list[dict], theme: dict | None = None,
-             egg: dict | None = None) -> str:
-    """分圈表。`egg` 命中时把每根条换成连续彩虹（判定见 easteregg.py）。"""
+             egg: dict | None = None, even: dict | None = None) -> str:
+    """分圈表。`egg` 命中换彩虹，`even` 命中换白紫星（判定见 easteregg.py）。
+
+    **不再合并圈**：10 圈以内一屏排得下，更多就向下堆叠（2026-12-01 用户要求）。
+    合并的代价是「圈号变成 3-4」、配速和心率被加权平均，看起来像分圈错了；
+    宁可让图变长一点，也要和佳明 App 的圈一一对应。
+    """
     th = theme or theme_for(None)
-    real = group_laps(laps)
+    real = [l for l in laps if (l.get("pace_s") or 0) > 0]
     if not real:
         return '<div class="empty">无分圈数据</div>'
     paces = [l["pace_s"] for l in real]
@@ -1176,22 +1283,49 @@ def lap_rows(laps: list[dict], theme: dict | None = None,
         s_idx = max(full, key=lambda x: x["pace_s"])
     total_dist = sum(l["dist_m"] for l in real)
     avg = sum(l["dur_s"] for l in real) * 1000 / total_dist if total_dist else None
-    span = (slow - fast) or 1
+    # 视觉量程要有**下限**：6 个 2 km 分段都在 5'22"~5'23" 时真实跨度只有 1 秒，
+    # 按 1 秒归一化就会把「差 1 秒」画成「差一倍」——柱子从 22% 跳到 100%，
+    # 用户看到的就是「配速明明差不多，柱子却长短不一」（2026-12-01 报的）。
+    # 取 3%（或 8 秒）作量程地板：1 秒的差异只剩一点点，柱子自然接近；
+    # 真有间歇（差 60 秒）时仍然拉满，对比照样看得出来。
+    span = max((slow - fast), max(8.0, fast * 0.03))
+    # 名义圈长：Garmin 自动计圈按 2.00 km 切，实际落库是 1999.4 / 2001.2 这种，
+    # 直接 %.2f 就会在表里出现「1.99 / 2.00」交替，看着像分圈错乱（用户报的）。
+    # 与名义值差 2% 以内就按名义值显示——数字更可信，配速仍用真实距离算。
+    _fd = sorted(l["dist_m"] for l in full if l.get("dist_m"))
+    nominal = _fd[len(_fd) // 2] if _fd else 0.0
     out = []
     for i, l in enumerate(real):
-        k = (l["pace_s"] - fast) / span           # 0=最快 1=最慢
+        k = min(1.0, max(0.0, (l["pace_s"] - fast) / span))   # 0=最快 1=最慢
         # 快 = 短条 + 冷色；慢 = 长条 + 暖色
-        width = 22 + k * 78
+        # 量程地板之后柱子不会再有 22% 那么空：给一个 40 的起点，
+        # 全表接近时是一排等长的「水平条」，而不是一片空槽。
+        width = 40 + k * 60
         # 彩蛋：不再按快慢配色，按「第几圈」沿色带走，越到后段越偏紫蓝。
         # 判定用的是原始圈（group_laps 合并过的行不再重判），所以超过 10 圈的
         # 活动合并成几行后，彩虹依然落在同一张表里。
-        color = EG.rainbow_bg(i, len(real)) if egg else _mix("#4FD6A6", "#E8843A", k)
-        dist = f"{l['dist_m'] / 1000:.2f}"
+        if even:
+            _lp = _ET.activity_accent(_TH.current()).get("lap")
+            color = (f"linear-gradient(90deg,{_lp[0]},{_lp[1]})" if _lp
+                     else EG.even_bg(i, len(real)))
+        elif egg:
+            _lp2 = _ET.activity_accent(_TH.current()).get("lap")
+            color = (f"linear-gradient(90deg,{_lp2[0]},{_lp2[1]})" if _lp2
+                     else EG.rainbow_bg(i, len(real)))
+        else:
+            _lap = _ET.activity_accent(_TH.current()).get("lap") or ("#4FD6A6", "#E8843A")
+            color = _mix(_lap[0], _lap[1], k)
+        _dm = l["dist_m"]
+        if nominal and not l.get("is_partial") and abs(_dm - nominal) <= nominal * 0.02:
+            _dm = nominal
+        dist = f"{_dm / 1000:.2f}"
         cad = f"{l['cad']:.0f}" if l.get("cad") else "—"
         hr = f"{l['hr_avg']:.0f}" if l.get("hr_avg") else "—"
         main = (f"{kmh(l['pace_s']):.1f}" if th["kind"] == "speed"
                 else pace_txt(l["pace_s"]))
         row_cls = "lrow"
+        if len(real) > 10:
+            row_cls += " tight"
         if l.get("is_partial"):
             row_cls += " partial"
         # 只加行底色和圈号颜色，**不动任何列宽**：改宽度会让整张表错位
@@ -1258,7 +1392,7 @@ def _reps_of(order: list[dict]) -> list[dict]:
 
 
 def interval_bands(iv: dict, theme: dict | None = None,
-                   egg: dict | None = None) -> str:
+                   egg: dict | None = None, climb: bool | None = None) -> str:
     """间歇版式（2~4 档通用）：上结构条，下逐档汇总。
 
     为什么统一成这一种
@@ -1279,7 +1413,8 @@ def interval_bands(iv: dict, theme: dict | None = None,
     # 爬楼/楼梯机：配速和距离全是 GPS 虚数（上行的位移被下行抵消），
     # 这张卡改看「爬升 / 时长 / 心率」。不切的话会显示 17'34"/km 这种
     # 根本不存在的配速，柱高也没有意义。
-    climb = any((b.get("name") == "爬升") for b in bands)
+    if climb is None:
+        climb = any((b.get("name") == "爬升") for b in bands)
 
     def main(pace: float | None) -> str:
         if not pace:
@@ -1367,8 +1502,12 @@ def interval_bands(iv: dict, theme: dict | None = None,
         else:
             color = BAND_COLORS[min(i, len(BAND_COLORS) - 1)]
         if b.get("rest"):
+            # 爬楼课的「恢复」是下楼：它不是慢跑，给配速（8'01"/km）会被读成
+            # 「我下楼怎么这么慢」。只报每组恢复多久。
+            if climb:
+                val, val_lab = dur_txt(b.get("recover_s")), "平均恢复"
             # 站桩恢复没有「配速」可言，给平均恢复时长；慢跑恢复给配速
-            if b.get("jog"):
+            elif b.get("jog"):
                 val, val_lab = main(b.get("pace_s")), "恢复配速"
             else:
                 val, val_lab = dur_txt(b.get("recover_s")), "平均恢复"
@@ -1410,11 +1549,71 @@ def _mix(c1: str, c2: str, k: float) -> str:
     return "#" + "".join(f"{round(a[i] + (b[i] - a[i]) * k):02x}" for i in range(3))
 
 
+# ------------------------------------------------------------------ 地形
+def terrain_card(row: dict, detail: dict, theme: dict) -> str:
+    """越野特征 + 每 5 km 衰减。两件事共用一条卡，平路长距离只出衰减那一半。"""
+    from kernel import terrain as T
+
+    info = T.summary(row, detail)
+    if not info:
+        return ""
+    km = (num(row.get("distance_m")) or 0) / 1000.0
+    trail = T.trail_like(row)
+    # 越野不做「衰减」：上下坡交替时 GAP 修正太粗，算出来常常是负的
+    # （下坡段拉快），叫「衰减」只会误导。越野看地形三项就够。
+    dec = info.get("decay") if (km >= 10 and not trail) else None
+    # 衰减超过 ±60% 基本都是「停了很久」而不是掉速，宁可空着也不给个吓人的数
+    if dec and abs(dec["pct"]) > 60:
+        dec = None
+    if not trail and not dec:
+        return ""
+
+    cells = []
+    if trail:
+        cells.append((f"{info['gain_km']:.0f}", "每公里爬升 m"))
+        cells.append((f"{info['descent']:.0f}" if info.get("descent") else "—",
+                      "累计下降 m"))
+        cells.append((f"{info['high']:.0f}" if info.get("high") is not None else "—",
+                      "最高点 m"))
+    grid = ("<div class=\"g\">" + "".join(
+        f'<div class="t"><b>{esc(v)}</b><span>{esc(k)}</span></div>'
+        for v, k in cells) + "</div>") if cells else ""
+
+    bars = ""
+    note = ""
+    if dec:
+        bl = [b for b in (info.get("blocks") or []) if b.get("gap")]
+        if bl:
+            gaps = [b["gap"] for b in bl]
+            lo, hi = min(gaps), max(gaps)
+            span = (hi - lo) or 1.0
+            items = "".join(
+                f'<i class="{"out" if b.get("outlier") else ""}" '
+                f'style="height:{18 + (hi - b["gap"]) / span * 66:.0f}%"></i>'
+                for b in bl)
+            bars = f'<div class="decb">{items}</div>'
+            note = (f'第 1 块 {pace_txt(dec["first"])} → 第 {dec["n"]} 块 '
+                    f'{pace_txt(dec["last"])}')
+    head = "越野特征" if trail else "后半程"
+    sub = (f'每 5 km {dec["per_block"]:+.1f}%' if dec
+           else ("GAP 已按爬升修正" if trail else ""))
+    return (f'<div class="card terr"><div class="ctitle">{esc(head)}'
+            f'<span>{esc(sub)}</span></div>{grid}{bars}'
+            + (f'<div class="dnote">{esc(note)}</div>' if note else "")
+            + '</div>')
+
+
 # ------------------------------------------------------------------ 组装
 def build_html(row: dict, detail: dict, photo: str | None = None,
                basemap: dict | None = None, title: str | None = None,
-               privacy: str = PV.MODE_NONE) -> str:
-    """组装活动图 HTML。`privacy` 是分享脱敏档位，默认原图，绝不改旧调用方行为。"""
+               privacy: str = PV.MODE_NONE, laps_pending: bool = False,
+               laps_login: bool = False) -> str:
+    """组装活动图 HTML。`privacy` 是分享脱敏档位，默认原图，绝不改旧调用方行为。
+
+    `laps_pending` 只影响分圈卡的副标题（「自动圈 N 圈 · 待佳明补全」）：
+    佳明对按组切的课是事后补分圈的，刚跑完那一刻只有 1 km 自动圈。
+    不传时行为与以前完全一致。
+    """
     mode = PV.normalize(privacy)
     row = {**row, **(detail.get("row_metrics") or {})}
     source_label = "COROS 高驰" if detail.get("source") == "coros" else "Garmin"
@@ -1506,6 +1705,15 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     # 可能是「未知」甚至历史版本写死的 False（真机删数据重拉后正好是这种），
     # 只在「缺键」时回填会漏掉后一种，导致 10-21 的 15×400 m 永远默认版式。
     # 高驰没有这个标记 —— 走「手动计圈结构」判定（interval.detect_coros）。
+    # 爬楼课的「名字」也要算进来：App 上手动计圈的爬楼课，佳明**不会**打
+    # hasIntensityIntervals 标记（用户没在表上执行结构化训练），于是间歇结构
+    # 切不出来，整张卡退回跑步版式——配速/步幅/每公里对爬楼全是没意义的数。
+    # 真机例子：「西安市 - W4 周四 12层×2」，12 个手动圈，raw 里没有标记。
+    # 所以名字像爬楼时，再用「手动计圈结构」判一次（detect_coros 那套）。
+    _hint_src = " ".join(str(x or "") for x in
+                         (row.get("name"), raw.get("activityName")))
+    _stair_hint = bool(re.search(r"爬楼|楼梯|跑楼|楼层|层[x×*]|\dstair|flights?",
+                                 _hint_src, re.I))
     bike_iv = None
     if SP.family(row.get("type")) == "bike":
         from .cycling import intervals
@@ -1516,9 +1724,18 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     else:
         detail = {**detail, "training": _resolve_training(detail, raw)}
         iv = IV.detect(detail)
+        if not iv:
+            # 佳明没打间歇标记，但这次是**手动计圈**：用户按 lap 就是在分组，
+            # 就该按间歇版式画（爬楼/变速课尤其明显：配速和步幅对它没意义）。
+            iv = IV.detect_manual(detail)
     # 彩蛋：只看这一张图要画的那种「圈」——间歇卡用强度组，普通卡用分圈。
     # 判定放在渲染之前，两条路径共用同一枚徽章。
-    egg = EG.evaluate(laps, iv)
+    # 自动圈（佳明还没补全按组分圈）上不判彩蛋：那几圈不是用户分的组，
+    # 「N 圈完美匀速」只会把「待佳明补全」的提示挤掉。
+    egg = EG.evaluate(laps, iv) if not laps_pending else None
+    # 「完美匀速」只在普通分圈卡上判：间歇课本来就该有快有慢，套「匀速」没意义。
+    even = (EG.evaluate_even(laps)
+            if (not iv and not egg and not laps_pending) else None)
     # 爬楼课：距离是楼层折算的，配速/步幅/每公里这些口径对它没有意义。
     # 判据是间歇结构首档叫「爬升」——不是靠活动名或运动类型猜。
     stair = False
@@ -1527,10 +1744,11 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
         # 而两段课同样需要逐组看配速/时间/距离，所以不再单独保留双栏。
         lap_title = "间歇结构"
         bands = iv.get("bands") or []
-        lap_html = interval_bands(iv, th, egg=egg)
         sets_total = sum(b["sets"] for b in bands if not b.get("rest"))
         work_b0 = next((b for b in bands if not b.get("rest")), {})
-        if work_b0.get("name") == "爬升" and th["is_run"]:
+        # 看「首档是不是叫爬升」，或者名字已经明说是爬楼（_stair_hint）。
+        # 后者是为手动计圈的爬楼课准备的：结构能切出来，但档名是「快/慢」。
+        if (work_b0.get("name") == "爬升" or _stair_hint) and th["is_run"]:
             # 「爬升课」= 以爬升区分工作与恢复的**往复**课（爬楼、楼梯机、跑坡重复）。
             # 只对跑步类生效：徒步（非 run）同样可能切出爬升结构，但它有真实配速，
             # 不该被套上爬楼版式。骑行不会走到这里（bike 分支里 iv 是 None）。
@@ -1551,9 +1769,22 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
                        f'{dur_txt(rest_b.get("recover_s"))}')
         else:
             lap_sub = f'{sets_total} 组快慢交替 · 速度差 {iv["ratio"]:.2f}×'
+        # 放在 stair 判完之后再画：爬楼时柱子的标签/高度、逐档汇总全改看
+        # 爬升与时长，而不是配速和 GPS 距离（那些数在往复路线上不存在）。
+        lap_html = interval_bands(iv, th, egg=egg, climb=stair)
     else:
-        if n_real > 10:
-            lap_title, lap_sub = "分段", f"每 {math.ceil(n_real / 10)} 圈合并"
+        # 12 而不是 10：10 公里跑者正好 11 圈，卡在阈值上会被合成「每 2 圈」，
+        # 和佳明 App 的每公里对不上（用户报「分圈配速和佳明不一样」，先从这里来）。
+        if laps_pending:
+            # 用户按组掐了表，但佳明还没把这节课的分圈补全（只有 1 km 自动圈）。
+            # 直说「这是自动圈、还在等佳明」比默默画成「每公里」好——否则
+            # 用户以为我们把他的分组弄丢了（2026-12-03 报的就是这个）。
+            lap_title = "分圈"
+            lap_sub = ("佳明登录已过期 · 去「我的」重登" if laps_login
+                       else f"自动圈 {n_real} 个 · 佳明待补全")
+        elif n_real > 10:
+            # 超过 10 圈不合并，直接向下堆叠；行距收窄（.tight）保证还能读
+            lap_title, lap_sub = "分圈", f"{n_real} 圈"
         elif n_real <= 1:
             # 单圈活动（骑行代步、短距离）按「每公里」标题会显得莫名其妙
             lap_title, lap_sub = "全程", "未分段"
@@ -1561,18 +1792,26 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
             lap_title, lap_sub = ("分圈" if SP.family(row.get("type")) == "bike" else "每公里"), f"{n_real} 圈"
         if is_coros and detail.get("lap_distance_m") != 1000 and n_real > 1:
             lap_title, lap_sub = "分圈", f"{n_real} 圈"
-        lap_html = lap_rows(laps, th, egg=egg)
+        lap_html = lap_rows(laps, th, egg=egg, even=even)
     if bike_iv:
         from .cycling import interval_html
         lap_title, lap_sub = "骑行功率间歇", f'{bike_iv["sets"]} 组 · 按功率区分工作与恢复'
         lap_html = interval_html(bike_iv)
     if egg:
         unit = "组" if egg["kind"] == "interval" else "圈"
-        lap_sub = (f'{lap_sub} · <em class="egg-sub">'
-                   f'{egg["sets"]} {unit}完美渐加速</em>')
-    head_cls = "head egg" if egg else "head"
-    lp_cls = "card lp egg" if egg else "card lp"
-    egg_badge = EG.badge_html(EG.badge_uid(row, title)) if egg else ""
+        # 副标题整句换掉，不再拼「10 圈 · 10 圈完美渐加速」那种重复
+        lap_sub = f'<em class="egg-sub">{egg["sets"]} {unit}完美渐加速</em>'
+    elif even:
+        lap_sub = f'<em class="egg-sub">{even["sets"]} 圈完美匀速跑</em>'
+    head_cls = "head egg" if (egg or even) else "head"
+    lp_cls = ("card lp egg egg-even" if even
+              else ("card lp egg" if egg else "card lp"))
+    if even:
+        egg_badge = EG.even_badge_html(EG.badge_uid(row, title))
+    elif egg:
+        egg_badge = EG.badge_html(EG.badge_uid(row, title))
+    else:
+        egg_badge = ""
     # 图上只用橙点标出被校准过的采样点，不再在页脚写「修正了多少点」——
     # 那是数据处理的中间量，看板上不需要（问起来反而要解释）。
     cad_avg = s.get("cad_avg")
@@ -1841,6 +2080,8 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     </div>
   </div>
 
+  {terrain_card(row, detail, th)}
+
   <div class="{lp_cls}">
     <div class="ctitle">{lap_title}<span>{lap_sub}</span></div>
     {lap_html}
@@ -2014,6 +2255,15 @@ body{width:var(--page-w);overflow:hidden;background:#0F1319;
    两卡并排时结构一致，也不会让负荷卡中间空出一大块 */
 /* 负荷卡的说明区：**一个字号打底**（16px），层级靠字重和颜色。
    原来参照 15px、TE 14px、漂移 19px 三档字号四行，读起来像三段不相干的话。 */
+.terr .g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px}
+.terr .g b{display:block;font-size:30px;font-weight:700;line-height:1.15;
+  letter-spacing:-.6px}
+.terr .g span{font-size:15px;color:#939FAD}
+.terr .decb{display:flex;align-items:flex-end;gap:7px;height:58px;margin-top:14px}
+.terr .decb i{flex:1 1 0;border-radius:4px 4px 1px 1px;min-width:6px;
+  background:linear-gradient(180deg,rgba(92,225,208,.95),rgba(92,225,208,.35))}
+.terr .decb i.out{background:#2A3543}
+.terr .dnote{font-size:15px;color:#8FA4BF;margin-top:9px}
 .ldnote{font-size:16px;color:#8FA4BF;margin-top:10px;line-height:1.45;
   font-variant-numeric:tabular-nums}
 .drift{font-size:16px;color:#8FA4BF;line-height:1.5;margin-top:auto;
@@ -2029,6 +2279,11 @@ body{width:var(--page-w);overflow:hidden;background:#0F1319;
 .zbar-stack i{display:block}
 /* 分区结论：一句分布事实，夹在条和明细之间。字号比明细大一档、颜色比灰字亮
    一档，让它是「读完条之后的一句话」而不是又一行数据。 */
+.zfoc{display:flex;align-items:center;gap:8px;font-size:19px;color:#EDF1F5;
+  font-weight:600;margin:9px 0 2px}
+.zfoc i{width:9px;height:9px;border-radius:2px;flex:none}
+.zfoc em{font-style:normal;font-weight:400;font-size:16px;color:#8FA4BF;
+  margin-left:auto}
 .znote{font-size:18px;color:#A9B8C9;margin-top:8px;line-height:1.4;
   font-variant-numeric:tabular-nums}
 .zrow{display:flex;align-items:center;gap:10px;margin-top:10px}
@@ -2053,6 +2308,8 @@ body{width:var(--page-w);overflow:hidden;background:#0F1319;
 /* 最快/最慢段：行底色 + 圈号提色。底部那行文字仍给精确值，
    这里只是让 12 行扫下来能一眼定位到哪一行。 */
 .lrow{padding:5px 0;border-radius:5px}
+/* 11 行（10 公里跑者）时压一点行距：画布高度固定，多一行会顶到页脚 */
+.lrow.tight{padding:2px 0}
 .lrow.fast{background:linear-gradient(90deg,rgba(79,214,166,.07),transparent 52%)}
 .lrow.slow{background:linear-gradient(90deg,rgba(232,132,58,.07),transparent 52%)}
 .lrow.fast .lid{color:#4FD6A6;font-weight:700}

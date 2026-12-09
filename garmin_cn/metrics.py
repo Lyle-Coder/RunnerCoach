@@ -115,8 +115,16 @@ def readiness(today: dict, history: list[dict],
     bb_high = num(today.get("bb_high"))
     bb = bb_now if bb_now is not None else bb_high
     if bb:
-        detail = (f"当前 {bb_now:.0f}%（日内最高 {bb_high:.0f}）" if bb_now is not None
-                  else f"最高 {bb:.0f}")
+        # 三个都要防 None：live 层能把 `bb_now` 写进 daily，而当天 summary 里的
+        # `bb_high` 可能还是空的（今天还没同步过）。只判 bb_now 就格式化 bb_high，
+        # 会抛 "unsupported format string passed to NoneType"，整页变成
+        # 「明明有数据却说读不到」。
+        if bb_now is not None and bb_high is not None:
+            detail = f"当前 {bb_now:.0f}%（日内最高 {bb_high:.0f}）"
+        elif bb_now is not None:
+            detail = f"当前 {bb_now:.0f}%"
+        else:
+            detail = f"最高 {bb:.0f}"
         parts.append(("身体电量", 0.15, clamp(bb), detail))
     elif num(today.get("recovery")) is not None:
         # 高驰没有身体电量，但「恢复程度」是同一个用途：现在还剩多少能量。
@@ -350,8 +358,9 @@ def flags(res: dict) -> list[dict]:
     try:
         from . import event as _ev
         _e = _ev.load_event()
-        _days = (dt.date.fromisoformat(_e["date"])
-                 - dt.date.fromisoformat(res["date"])).days
+        # 「距起跑还有几天」是**现在**的事，不能拿数据日期算：数据停在前几天
+        # 时会出现「赛事提醒：就是今天」和「强制装备：距起跑 3 天」同屏打架。
+        _days = (dt.date.fromisoformat(_e["date"]) - dt.date.today()).days
         _lead = int(_e.get("gear_due_days", 7))
         if 0 <= _days <= _lead:
             _g = _ev.gear_progress(_e["slug"])
@@ -359,10 +368,11 @@ def flags(res: dict) -> list[dict]:
                 _miss = "、".join(_g["missing"][:4])
                 if len(_g["missing"]) > 4:
                     _miss += " 等 %d 项" % len(_g["missing"])
+                _when = "今天起跑" if _days <= 0 else "距起跑 %d 天" % _days
                 out.insert(0, {
                     "level": "alert" if _days <= 3 else "warn",
-                    "text": '强制装备 %d/%d，距起跑 %d 天，还差：%s'
-                            % (_g["done"], _g["total"], _days, _miss),
+                    "text": '强制装备 %d/%d，%s，还差：%s'
+                            % (_g["done"], _g["total"], _when, _miss),
                 })
     except Exception:
         pass

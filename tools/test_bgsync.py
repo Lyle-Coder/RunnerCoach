@@ -52,12 +52,13 @@ class ManifestTest(unittest.TestCase):
 
 
 class KotlinTest(unittest.TestCase):
-    def test_period_is_half_hour(self):
-        # 原先是 6 小时。改成 30 分钟是为了「跑完不久收到一条」：佳明不给 Push，
-        # 只能自己按周期去问。改这个值要连 BgSync 的类注释一起改，
-        # 并且想清楚耗电——每轮真正打网络的闸门在 bg.py 的 BG_SYNC_GAP。
-        self.assertRegex(BGSYNC_KT, r"PERIOD_MS\s*=\s*30\s*\*\s*60\s*\*\s*1000L",
-                         "周期不是 30 分钟，改这里要连文档一起改")
+    def test_period_is_quarter_hour(self):
+        # 原先是 6 小时 → 30 分钟 → 现在 15 分钟（JobScheduler 的最小周期，
+        # 再短就只能常驻前台服务，耗电且会被国产 ROM 杀）。佳明不给 Push，
+        # 周期是「跑完多久收到」的物理下限；每轮真正打网络的闸门在
+        # bg.py 的 BG_SYNC_GAP（10 分钟），所以 15 分钟不会翻倍费流量。
+        self.assertRegex(BGSYNC_KT, r"PERIOD_MS\s*=\s*15\s*\*\s*60\s*\*\s*1000L",
+                         "周期不是 15 分钟，改这里要连 BgSync 的类注释一起改")
 
     def test_schedule_is_idempotent(self):
         self.assertIn("getPendingJob(JOB_PERIODIC)", BGSYNC_KT,
@@ -86,8 +87,25 @@ class PythonTest(unittest.TestCase):
     def test_api_whitelisted(self):
         from garmin_cn import appapi as A
 
-        for name in ("bg_catch_up", "bg_status"):
+        for name in ("bg_catch_up", "bg_status", "note_notify", "notify_state"):
             self.assertIn(name, A._API, f"{name} 没进 _API 白名单，App 调会报「没有这个接口」")
+
+    def test_run_notify_plumbing(self):
+        """跑完提醒：Kotlin 发得出去，Python 说得清状态。
+
+        线上踩过的坑：通知代码一直有，但「我的」页看不到通知开没开、也看不到
+        后台任务跑没跑，用户只能说「没有推送」，我们只能说「代码是通的」。
+        """
+        self.assertIn("fun emitRun(", NOTIFY_KT, "跑完提醒的入口没了")
+        self.assertIn("fun test(", NOTIFY_KT, "缺「发一条测试通知」的实现")
+        self.assertIn("fun statusText(", NOTIFY_KT, "缺通知状态文案")
+        self.assertIn('"notifyTest" ->', MAIN_KT, "我的页的测试按钮没人处理（data-act 没接）")
+        self.assertIn("note_notify", MAIN_KT, "Kotlin 没把通知权限回写给 Python")
+        self.assertIn("run_new", SYNCJOB_KT, "后台拉到新活动没交给通知")
+        self.assertIn("notify_state", (ROOT / "garmin_cn" / "ui.py").read_text(
+            encoding="utf-8"), "我的页没显示通知状态/测试入口")
+        self.assertIn('action="notifyTest"', (ROOT / "garmin_cn" / "ui.py").read_text(
+            encoding="utf-8"), "我的页没有「跑完提醒」卡片")
 
     def test_throttle(self):
         self.assertRegex(BG_PY, r"MIN_GAP\s*=\s*20\s*\*\s*60",
@@ -95,15 +113,22 @@ class PythonTest(unittest.TestCase):
         self.assertIn("force", BG_PY, "缺 force 就没法手动验证")
 
     def test_no_garmin_client(self):
-        # 这一版刻意不碰佳明账号：会话几小时就失效、又不存密码，
-        # 后台硬拉只会卡在 401。出现 _client( 说明有人把它加回来了。
-        self.assertNotIn("_client(", BG_PY,
-                         "catch_up 不该去佳明拉数据，见 bg.py 文件头")
+        # 后台可以**复用已有会话**去补抓活动明细（足迹格子是从明细里的轨迹
+        # 算出来的，不补就永远是空的），但绝不能拿邮箱密码去登录：后台没有
+        # 输入验证码的地方，密码登录在佳明这边也过不了。
+        # 所以这里只守「无参构造」这一条：出现 `_client(email` / 带密码的调用
+        # 就说明有人把密码登录加回后台了。
+        self.assertNotRegex(BG_PY, r"_client\([^)]*password",
+                            "后台不许用密码登录佳明，见 bg.py 文件头")
+        self.assertNotRegex(BG_PY, r"_client\([^)]*email",
+                            "后台不许用账号登录佳明，见 bg.py 文件头")
+        # 补抓失败必须静默：401/离线都只记 diag，不能让整轮上报失败
+        self.assertIn('diag.log_exc("bg.group_client"', BG_PY,
+                      "建客户端失败要静默兜住，否则整轮补传会挂")
 
     def test_no_account_is_quiet(self):
         self.assertIn("no_account", BG_PY,
                       "没登录要静默跳过，不能每轮往 diag.log 写一条")
-
     def test_failure_keeps_stamp(self):
         # 失败不写 KEY_AT：否则用户重登后要白等一个节流周期
         self.assertIn("KEY_AT", BG_PY)
@@ -179,6 +204,226 @@ class BehaviourTest(unittest.TestCase):
             import shutil
 
             shutil.rmtree(d, ignore_errors=True)
+
+
+class FootprintTest(unittest.TestCase):
+    """足迹上传链路：明细 → 格子 → 回填。
+
+    2026-11-27 线上实况：14 人的组里 8 人开着路线共享，只有 5 人在地图上有
+    格子；其中一位日汇总、动态都传了，但**一格都没有**。根因是
+    `explore.week_cell_meters()` 用 `INNER JOIN activity_detail` 取轨迹，
+    而 App 的同步从不抓明细——里程报了、榜上有名，地图上一片空白。
+    这组用例把这个顺序和回填节流钉死。
+    """
+
+    def setUp(self):
+        import tempfile
+
+        self.dir = tempfile.mkdtemp(prefix="rc-foot-")
+        import os
+
+        os.environ["GARMIN_HOME"] = self.dir
+        from garmin_cn.store import Store
+
+        self.store = Store(Path(self.dir) / "g.db")
+        # 本周两条跑步（没有明细）、上周一条
+        for aid, day in (("a1", "2026-11-26"), ("a2", "2026-11-25"),
+                         ("a3", "2026-11-19")):
+            self.store.conn.execute(
+                "INSERT INTO activities(activity_id,date,type,name,distance_m,duration_s)"
+                " VALUES(?,?,?,?,?,?)", (aid, day, "running", "t", 6000.0, 1800.0))
+        self.store.conn.commit()
+
+    def tearDown(self):
+        import shutil
+
+        try:
+            self.store.conn.close()
+        finally:
+            shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _run(self, client):
+        from garmin_cn import activity as ACT, group as G, explore as EX
+
+        order: list[str] = []
+        pushed: list[tuple] = []
+        track = [[34.20 + i * 0.002, 108.90 + i * 0.001] for i in range(12)]
+
+        def fake_api(store, aid, sport="", force=False):
+            order.append(f"detail:{aid}")
+            store.save_detail(str(aid), {"track": track, "series": {"points": []}})
+            return store.get_detail(str(aid))
+
+        old_api, old_push = ACT.ensure_api, G.push_cells
+        old_cells = EX.week_cell_meters
+
+        def fake_cells(store, day, *a, **k):
+            order.append("cells")
+            return old_cells(store, day, *a, **k)      # 真算，只是记一笔顺序
+
+        try:
+            ACT.ensure_api = fake_api
+            EX.week_cell_meters = fake_cells
+            G.push_cells = lambda gid, cells, meters=None, today=None: (
+                pushed.append(today) or {"ok": True})
+            r = G.push_my_cells(self.store, 1, "2026-11-27", client=client)
+        finally:
+            ACT.ensure_api, G.push_cells = old_api, old_push
+            EX.week_cell_meters = old_cells
+        return order, pushed, r
+
+    def test_detail_before_cells(self):
+        # 补抓必须在算格子之前——反了格子就永远落后一轮
+        from garmin_cn import group as G  # noqa: F401
+
+        order, _pushed, _r = self._run(client=object())
+        self.assertTrue(order, "什么都没做")
+        first_cells = order.index("cells")
+        self.assertIn("detail:a1", order[:first_cells],
+                      "算格子之前没补抓明细，地图上不会有这一周的痕迹")
+
+    def test_backfill_once_per_week(self):
+        from garmin_cn import group as G  # noqa: F401
+
+        _o1, p1, _r1 = self._run(client=object())
+        self.assertGreaterEqual(len(p1), 2, f"没有回填上周：{p1}")
+        # 同一周再跑一次：只推本周，不再回填
+        _o2, p2, _r2 = self._run(client=object())
+        self.assertEqual(len(p2), 1, f"回填没有节流，每轮都重推：{p2}")
+
+    def test_no_client_still_pushes(self):
+        # 没有客户端（没登录佳明）时不该崩：已经缓存过明细的照样推格子
+        _o, _p, r = self._run(client=None)
+        self.assertTrue(r.get("ok"), "没有客户端时直接失败了")
+
+
+class RunNotifyTest(unittest.TestCase):
+    """跑完提醒：判据是「库里有一条没通知过的刚跑完」，不是「这一轮新增几条」。
+
+    2026-11-27 用户实况：跑完 20 分钟，App 里数据已经是新的，通知一条没有。
+    原因是首页自动同步（`serve._auto_sync`）先把它写进了库，并且写了
+    `auto_sync_at`；后台这一轮被 10 分钟闸挡掉 / 或者拉到的时候 `new` 已是 0，
+    于是 `run_new` 永远为空。这条链一断，通知就永久丢了。
+    """
+
+    def setUp(self):
+        import os
+        import tempfile
+
+        self.dir = tempfile.mkdtemp(prefix="rc-run-")
+        os.environ["GARMIN_HOME"] = self.dir
+        from garmin_cn.store import Store
+
+        self.store = Store(Path(self.dir) / "g.db")
+        # **登录态必须自己 stub**：`catch_up` 没账号时会回 `skip: no_account`，
+        # 而这台机器上有没有账号令牌是另一回事。以前没 stub，结果开发机
+        # `data/account.json` 一过期，这组用例就整片变红（2026-11-29 遇到）。
+        # 需要「没登录」的用例自己在里面再 patch 一次。
+        from garmin_cn import account as _acc
+        from garmin_cn import group as _G
+
+        self._old_logged_in = _acc.logged_in
+        _acc.logged_in = lambda: True
+        # 组列表也要 stub：`account.groups()` 在没账号令牌时回
+        # `{"ok": false, "error": "还没登录"}`，_run 会据此直接返回错误，
+        # 跑完提醒就带不出来了。这里给一个空组列表，等价于「登录了但没进组」。
+        self._old_groups = _G.groups
+        _G.groups = lambda: {"ok": True, "groups": []}
+
+    def tearDown(self):
+        import shutil
+
+        from garmin_cn import account as _acc
+        from garmin_cn import group as _G
+
+        _acc.logged_in = self._old_logged_in
+        _G.groups = self._old_groups
+        try:
+            self.store.conn.close()
+        finally:
+            shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _add_run(self, aid: str, minutes_ago: int = 20):
+        import datetime as _dt
+        import time
+
+        end = time.time() - minutes_ago * 60
+        # 日期**必须跟当天走**：`_pending_run` 有「(今天 - 活动日期) > 1 天就不提醒」
+        # 这道卡，写死 2026-11-27 的用例在 11-29 之后会整片变红（2026-11-29 遇到）。
+        self.store.conn.execute(
+            "INSERT OR REPLACE INTO activities(activity_id,date,type,name,"
+            "distance_m,duration_s,start_ts) VALUES(?,?,?,?,?,?,?)",
+            (aid, _dt.date.today().isoformat(), "running", "晨跑", 8000.0, 2400.0,
+             end - 2400))
+        self.store.conn.commit()
+
+    def _catch(self, force: bool):
+        import datetime as _dt
+
+        from garmin_cn import bg as B
+
+        return B.catch_up(store=self.store, today=_dt.date.today().isoformat(),
+                          force=force)
+
+    def test_survives_page_sync(self):
+        # 首页刚同步过：后台这一轮会被 10 分钟闸挡掉，没有网络请求
+        import time
+
+        self.store.set_meta("auto_sync_at",
+                            time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()))
+        self._add_run("run1", minutes_ago=20)
+        r = self._catch(force=False)
+        run = r.get("run_new") or {}
+        self.assertEqual(run.get("aid"), "run1",
+                         f"首页同步过的跑步没被带出来，通知会永久丢失：{r}")
+        # 弹过一次就不再重复
+        r2 = self._catch(force=False)
+        self.assertFalse(r2.get("run_new"), f"同一条跑步重复提醒了：{r2}")
+
+    def test_nudge_does_not_eat_it(self):
+        # nudge（force）在 Kotlin 侧刻意不弹，所以它不能推进游标
+        self._add_run("run1", minutes_ago=20)
+        self._catch(force=True)
+        self.assertNotEqual(self.store.get_meta("notify_run"), "run1",
+                            "nudge 把游标吃掉了，周期任务就再也不会弹这条")
+        r = self._catch(force=False)
+        self.assertEqual((r.get("run_new") or {}).get("aid"), "run1",
+                         "nudge 之后周期性任务没补上这条提醒")
+
+    def test_old_run_is_not_notified(self):
+        # 半年前的跑步不该弹「刚跑完」：`_latest_run` 有 3 小时窗
+        self._add_run("old", minutes_ago=6 * 60)
+        r = self._catch(force=False)
+        self.assertFalse(r.get("run_new"), f"把几小时前的跑步当成刚跑完：{r}")
+
+    def test_no_start_ts_still_gated_by_date(self):
+        # 高驰/Keep 的记录没有 start_ts，3 小时窗会被跳过——必须再按日期卡一道，
+        # 否则升级后第一次跑就会把上周的跑步弹成「刚跑完」
+        import time
+
+        end = time.time() - 60
+        self.store.conn.execute(
+            "INSERT INTO activities(activity_id,date,type,name,distance_m,"
+            "duration_s,start_ts) VALUES(?,?,?,?,?,?,?)",
+            ("coros1", "2026-11-20", "running", "高驰跑步", 8000.0, 2400.0, 0))
+        self.store.conn.commit()
+        r = self._catch(force=False)
+        self.assertFalse(r.get("run_new"), f"上周的跑步被当成刚跑完：{r}")
+
+    def test_reported_even_when_groups_fail(self):
+        # 组 token 过期（拉不到组列表）不该把「我刚跑完」这条也吞掉
+        from garmin_cn import account, group as G
+
+        self._add_run("run1", minutes_ago=20)
+        old_in, old_grp = account.logged_in, G.groups
+        try:
+            account.logged_in = lambda: True
+            G.groups = lambda: {"ok": False, "error": "token 过期"}
+            r = self._catch(force=False)
+        finally:
+            account.logged_in, G.groups = old_in, old_grp
+        self.assertEqual((r.get("run_new") or {}).get("aid"), "run1",
+                         f"组同步失败时把跑完提醒一起丢了：{r}")
 
 
 if __name__ == "__main__":

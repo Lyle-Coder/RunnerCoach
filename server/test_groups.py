@@ -638,11 +638,30 @@ def main() -> int:
                 {"km": 35, "predict": _uid_b, "today": "2026-11-18"}, a)
     check("报目标时能同时投票", st == 200 and r.get("predict") == _uid_b, f"{st} {r}")
 
+    # 周内（今天是周三）不结算：2026-11-27 用户报「这周还没结束就显示猜中并加分」。
     st, r = req("GET", f"/v1/group/{gid}/season?today=2026-11-18", None, a)
     _rows = {p["user_id"]: p for p in r.get("people") or []}
-    check("预言结算：猜错的人不加分",
+    check("周内 season 标着 closed=False", r.get("closed") is False, str(r.get("closed")))
+    check("周内不发加分（半周里程不能当结论）",
+          all(float(p.get("bonus") or 0) == 0.0 for p in r.get("people") or []),
+          str({u: p.get("bonus") for u, p in _rows.items()}))
+    _w2 = req("GET", f"/v1/group/{gid}/week?today=2026-11-18", None, a)[1]
+    check("周内预言不判猜中（页面写『周结束后结算』）",
+          all(x.get("result") == "pending"
+              for x in (_w2.get("predict") or {}).get("rows") or []),
+          str(_w2.get("predict")))
+    check("周内让分赛也是 pending",
+          all(p.get("result") == "pending" for p in _w2.get("pairs") or []),
+          str(_w2.get("pairs")))
+
+    # 同一周结束后回看：这时候才结算，加分并进那一周的总分。
+    st, r = req("GET", f"/v1/group/{gid}/season?week=2026-11-16&today=2026-11-23",
+                None, a)
+    _rows = {p["user_id"]: p for p in r.get("people") or []}
+    check("周结束后 closed=True", r.get("closed") is True, str(r.get("closed")))
+    check("结算后：猜错的人不加分",
           float(_rows[_uid_a].get("bonus") or 0) == 0.0, str(_rows[_uid_a]))
-    check("预言结算：被猜却完成的人 +3",
+    check("结算后：被猜却完成的人 +3",
           float(_rows[_uid_b].get("bonus") or 0) == 3.0, str(_rows[_uid_b]))
     check("加分并进了总分（不是另开一栏）",
           float(_rows[_uid_b]["score"]) >= 3.0, str(_rows[_uid_b]["score"]))
@@ -885,6 +904,26 @@ def main() -> int:
                        "distance_m": 5000, "duration_s": 1500}], "today": _d0}, a)
         st, r = req("GET", f"/v1/group/{gid}/news?since={_base}", None, a)
         check("自己跑的不通知自己", len(r.get("acts") or []) == 1, str(r))
+
+        # 骑行不能说成「跑了」：jf 那种 130 km 的骑行被写成「今天跑了 130 km」
+        # （2026-11-28 用户报的）。按 (人, 日期, 类型) 各一条，文案带对动词。
+        req("POST", f"/v1/group/{gid}/acts",
+            {"acts": [{"sid": "cccc0000dddd0003", "date": _d0, "kind": "ride",
+                       "distance_m": 130300, "duration_s": 21900}], "today": _d0}, b)
+        st, r = req("GET", f"/v1/group/{gid}/news?since={_base}", None, a)
+        _ride = [x for x in (r.get("acts") or []) if x.get("kind") == "ride"]
+        _run = [x for x in (r.get("acts") or []) if x.get("kind") == "run"]
+        check("跑步和骑行各一条", len(_ride) == 1 and len(_run) == 1,
+              str(r.get("acts")))
+        check("骑行文案说「骑了」", _ride and "骑了" in _ride[0].get("text", "")
+              and "跑了" not in _ride[0].get("text", ""),
+              str(_ride[0].get("text") if _ride else ""))
+        check("骑行文案带类型和里程",
+              _ride and _ride[0].get("kind_name") == "骑行"
+              and "130.3" in _ride[0].get("text", ""),
+              str(_ride[0] if _ride else ""))
+        check("跑步文案仍说「跑了」",
+              _run and "跑了" in _run[0].get("text", ""), str(_run[0] if _run else ""))
     finally:
         groups._now = _orig_now
 
@@ -1339,6 +1378,65 @@ def main() -> int:
         _n = _c.execute("SELECT COUNT(*) n FROM group_cell WHERE group_id=?", (gid,)).fetchone()["n"]
     check("库里也确实没有残留", int(_n) == 0, str(_n))
 
+    # ---------------- 足迹累积（2026-11 起不再每周清零）
+    print("\n11d. 足迹累积与配色")
+    st, r = req("POST", f"/v1/group/{gid}/mapshare", {"on": True}, a)
+    _old, _new = ["1:1", "1:2"], ["1:1", "2:2"]
+    st, r = req("POST", f"/v1/group/{gid}/cells",
+                {"cells": _old, "meters": {_old[0]: 1000}, "today": "2026-11-11"}, a)
+    check("上周的格子写入成功", st == 200 and r.get("saved") == 2, f"{st} {r}")
+    st, r = req("POST", f"/v1/group/{gid}/cells",
+                {"cells": _new, "meters": {_new[0]: 300, _new[1]: 1200},
+                 "today": "2026-11-18"}, a)
+    check("本周的格子写入成功", st == 200 and r.get("saved") == 2, f"{st} {r}")
+
+    st, r = req("GET", f"/v1/group/{gid}/map?today=2026-11-18&weeks=1", None, a)
+    _c1 = set((r.get("people") or [{}])[0].get("cells") or [])
+    check("weeks=1 只看本周", st == 200 and _c1 == set(_new), f"{st} {sorted(_c1)}")
+    check("weeks=1 的分母是 1", int(r.get("hit_weeks") or 0) == 1, str(r.get("hit_weeks")))
+    # 开着共享却没有格子的人要单独计数：不然「我开了，图上没有我」只能靠猜
+    check("开着共享但没格子的人被数出来",
+          int(r.get("silent") or 0) >= 1, str(r.get("silent")))
+
+    st, r = req("GET", f"/v1/group/{gid}/map?today=2026-11-18&weeks=4", None, a)
+    _p = (r.get("people") or [{}])[0]
+    check("week=4 把上周也算进来", st == 200 and set(_p.get("cells") or []) == {"1:1", "1:2", "2:2"},
+          f"{st} {sorted(_p.get('cells') or [])}")
+    check("两周都跑过的格子里程相加",
+          int((_p.get("meters") or {}).get("1:1") or 0) == 1300, str(_p.get("meters")))
+    check("同格带 hits=2（两周都跑过）",
+          int((_p.get("hits") or {}).get("1:1") or 0) == 2, str(_p.get("hits")))
+    check("只跑过一周的格子 hits=1",
+          int((_p.get("hits") or {}).get("1:2") or 0) == 1, str(_p.get("hits")))
+    check("分母是窗口里真正有数据的周数", int(r.get("hit_weeks") or 0) == 2,
+          str(r.get("hit_weeks")))
+
+    # 再推一次本周不能把上周的删掉——以前这里会按 28 天裁，等于每周清零
+    req("POST", f"/v1/group/{gid}/cells", {"cells": _new, "today": "2026-11-18"}, a)
+    st, r = req("GET", f"/v1/group/{gid}/map?today=2026-11-18&weeks=4", None, a)
+    _after = set(((r.get("people") or [{}])[0]).get("cells") or [])
+    check("重新推送本周不会清掉上周", _after == {"1:1", "1:2", "2:2"}, str(sorted(_after)))
+
+    st, r = req("GET", f"/v1/group/{gid}/map?today=2026-11-18&weeks=999", None, a)
+    check("weeks 超上限时被夹到 52", st == 200 and int(r.get("weeks") or 0) == 52,
+          str(r.get("weeks")))
+    st, r = req("GET", f"/v1/group/{gid}/map?today=2026-11-18&weeks=abc", None, a)
+    check("weeks 不是数字时退回默认 12", st == 200 and int(r.get("weeks") or 0) == 12,
+          str(r.get("weeks")))
+
+    # 配色：14 人的组里颜色必须互不相同（线上就是有两个人拿到同一块蓝）
+    _mem = [{"user_id": 100 + i} for i in range(14)]
+    _cols = groups._member_colors(_mem)
+    check("14 个人颜色互不相同", len(set(_cols.values())) == 14, str(_cols))
+    check("同一批人重复算颜色不变（入组顺序稳定）",
+          groups._member_colors(_mem) == _cols, "")
+    _big = [{"user_id": 300 + i} for i in range(30)]
+    check("人数超过调色板也不撞色",
+          len(set(groups._member_colors(_big).values())) == 30, "")
+    check("前 10 个仍是老顺序（老组颜色不跳）",
+          [groups._member_colors(_mem)[100 + i] for i in range(3)]
+          == groups.MAP_COLORS[:3], str(groups.MAP_COLORS[:3]))
+
     # ---------------- 账号昵称
     print("\n12. 账号昵称")
     _nick_mail = "nick_user@test.local"
@@ -1382,7 +1480,7 @@ def main() -> int:
 
     st, r = req("POST", f"/v1/group/{gid}/joinmode", {"mode": "approve"}, a)
     st, r = req("POST", f"/v1/group/join", {"code": _code_now, "alias": "小六"}, _t6)
-    check("申请先挂起，不直接进组", st == 200 and r.get("pending") is True, f"{st} {r}")
+    check("申请进待审列表，等组长批准", st == 200 and r.get("pending") is True, f"{st} {r}")
     st, r = req("GET", f"/v1/group/{gid}", None, _t6)
     check("挂起期间看不到组（403）", st == 403, f"{st} {r}")
 
@@ -1481,6 +1579,137 @@ def main() -> int:
     _db.close()
     check("账号标识已清空（deleted-<id> 占位、revoked=1）",
           bool(_p) and _p[0][0] == 1 and _p[0][1] == "", str(_p))
+
+    # ---------------- 网页版同步后替用户进榜（report_from_home）
+    # `group_daily` 只有 App 的推送会写；网页用户（iPhone / 微信）没人推，
+    # 榜单就停在他最后一次用 App 的那天（2026-11-28 CocoTang 停在 11-21）。
+    print("\n4.9 网页版同步后替用户进榜")
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    import garmin_cn.group as _GP      # noqa: E402
+    from garmin_cn.store import Store  # noqa: E402
+
+    _home = Path(tempfile.mkdtemp(prefix="rc-home-", dir=str(TMP)))
+    (_home / "data").mkdir()
+    _today = dt.date.today().isoformat()
+    _st = Store(str(_home / "data" / "garmin.db"))
+    _st.upsert_activity({
+        "activity_id": "webtest-1", "date": _today,
+        "start_ts": _today + "T07:00:00", "type": "running", "name": "网页版同步",
+        "duration_s": 1800.0, "distance_m": 8000.0, "avg_hr": 140.0,
+        "max_hr": None, "calories": 500.0, "load": 40.0, "aerobic_te": None,
+        "anaerobic_te": None, "pace_s_km": 225.0, "ascent": 20.0,
+        "source": "coros", "raw": "{}",
+    })
+    _st.conn.commit()
+    _days = _GP.build_days(_st, None, 30)
+    _st.conn.close()
+    check("build_days 能从库里聚合出今天",
+          any(d.get("date") == _today and d.get("distance_m") == 8000 for d in _days),
+          str(_days[-1:])[:200])
+
+    _dbu = sqlite3.connect(os.environ["GROUPS_DB"])
+    _dbu.row_factory = sqlite3.Row
+    _uid = _dbu.execute("SELECT user_id FROM group_members WHERE alias='老李'"
+                        ).fetchone()["user_id"]
+    _dbu.close()
+    r = groups.report_from_home(_uid, _home)
+    check("report_from_home 写出日汇总", r.get("saved", 0) >= 1, str(r)[:200])
+    _dbu = sqlite3.connect(os.environ["GROUPS_DB"])
+    _row = _dbu.execute("SELECT distance_m, acts FROM group_daily"
+                        " WHERE user_id=? AND date=?", (_uid, _today)).fetchone()
+    _dbu.close()
+    check("榜单里有今天的 8 km", bool(_row) and _row[0] == 8000 and _row[1] == 1,
+          str(_row))
+    # 幂等：再跑一遍不会翻倍
+    groups.report_from_home(_uid, _home)
+    _dbu = sqlite3.connect(os.environ["GROUPS_DB"])
+    _row2 = _dbu.execute("SELECT distance_m FROM group_daily"
+                         " WHERE user_id=? AND date=?", (_uid, _today)).fetchone()
+    _dbu.close()
+    check("重复上报不叠加", _row2 and _row2[0] == 8000, str(_row2))
+    check("没有库的账号安静返回",
+          groups.report_from_home(_uid, _home / "nope").get("groups") == 0, "")
+
+    # 足迹格子：以前只有 App 的 push_my_cells() 会推，网页用户从来不推，
+    # 一起跑的路线在图上只剩一个人的颜色（2026-11-28 报的就是这个）。
+    # 现在 report_from_home 也要按「本周 + 前 3 周」把格子补上去。
+    _st3 = Store(str(_home / "data" / "garmin.db"))
+    _track = [[34.2000 + i * 0.0015, 108.9000 + i * 0.0015] for i in range(30)]
+    _st3.conn.execute(
+        "INSERT OR REPLACE INTO activity_detail(activity_id, payload)"
+        " VALUES(?,?)", ("webtest-1", json.dumps({"track": _track})))
+    _st3.conn.commit()
+    _st3.conn.close()
+    r2 = groups.report_from_home(_uid, _home)
+    check("report_from_home 也补足迹格子", r2.get("cells", 0) >= 1, str(r2)[:200])
+    _dbu = sqlite3.connect(os.environ["GROUPS_DB"])
+    _cnt = _dbu.execute("SELECT COUNT(*) FROM group_cell WHERE user_id=?",
+                        (_uid,)).fetchone()[0]
+    _dbu.close()
+    check("group_cell 里有格子了", _cnt >= 1, f"{_cnt} 格")
+
+    # tick 兜底：给「服务端真有库」的组员补榜单（不动格子）
+    _root = Path(tempfile.mkdtemp(prefix="rc-users-", dir=str(TMP)))
+    _h2 = _root / str(_uid) / "data"
+    _h2.mkdir(parents=True)
+    _st4 = Store(str(_h2 / "garmin.db"))
+    _st4.upsert_activity({
+        "activity_id": "webtest-2", "date": _today,
+        "start_ts": _today + "T08:00:00", "type": "running", "name": "兜底",
+        "duration_s": 600.0, "distance_m": 2000.0, "avg_hr": None,
+        "max_hr": None, "calories": None, "load": None, "aerobic_te": None,
+        "anaerobic_te": None, "pace_s_km": 300.0, "ascent": 0.0,
+        "source": "coros", "raw": "{}",
+    })
+    _st4.conn.commit()
+    _st4.conn.close()
+    _pm = groups.push_members(_root)
+    check("push_members 扫到 1 个账号", _pm.get("homes") == 1, str(_pm))
+    # 只补榜单：不该因为兜底就把格子写一遍（cells=False）
+    _dbu = sqlite3.connect(os.environ["GROUPS_DB"])
+    _cn2 = _dbu.execute("SELECT COUNT(*) FROM group_cell WHERE user_id=?",
+                        (_uid,)).fetchone()[0]
+    _dbu.close()
+    check("兜底不动格子", _cn2 == _cnt, f"{_cn2} vs {_cnt}")
+
+    # ---------------- 分片里程 & merge 只增不减
+    # 图例的公里数必须**只算这一片**：按 `meters` 全量求和会让每片都写同一个
+    # 总里程（西安 254.9km、安康也 254.9km，2026-11-28 用户报的就是这个）。
+    print("\n4.95 分片里程与 merge 语义")
+    import webgroup as WG2
+
+    _pp = [{"user_id": 1, "alias": "甲", "color": "#5EA0FF", "is_me": True,
+            "cells": ["1:1", "1:2"], "meters": {"1:1": 5000, "1:2": 3000,
+                                                "9:9": 90000}},
+           {"user_id": 2, "alias": "乙", "color": "#3FA76A", "is_me": False,
+            "cells": ["1:1"], "meters": {"1:1": 2000}}]
+    _sh = {"1:1", "1:2"}             # 只含 1:x 的片
+    _sub = [dict(p, cells=[c for c in p["cells"] if c in _sh]) for p in _pp]
+    _sub = [p for p in _sub if p["cells"]]
+    _km1 = sum(_sub[0]["meters"].get(c, 0) for c in _sub[0]["cells"]) / 1000.0
+    check("分片里程只算本片（9:9 的 90km 不算进来）",
+          abs(_km1 - 8.0) < 0.001, str(_km1))
+    # 网页版的实现也必须按 cells 求和，不能按 meters 全量（见 _shard_cards）
+    _wgs = (Path(__file__).resolve().parent / "webgroup.py").read_text(
+        encoding="utf-8")
+    check("_shard_cards 按本片格子求和",
+          "sum(float(mm.get(c) or 0) for c in p[\"cells\"])" in _wgs, "")
+
+    # merge：服务端替用户推格子时只增不减
+    _mcells = ["2:2", "2:3", "2:4"]
+    groups.api_cells({"user_id": _uid}, 1,
+                     {"today": _today, "cells": _mcells,
+                      "meters": {c: 1000 for c in _mcells}})
+    groups.api_cells({"user_id": _uid}, 1,
+                     {"today": _today, "cells": ["2:2"], "meters": {"2:2": 3000},
+                      "merge": True})
+    _dbu = sqlite3.connect(os.environ["GROUPS_DB"])
+    _rows = dict(_dbu.execute("SELECT cell, meters FROM group_cell"
+                              " WHERE group_id=1 AND user_id=? AND cell LIKE '2:%'",
+                              (_uid,)).fetchall())
+    _dbu.close()
+    check("merge 保留旧格子", set(_rows) == set(_mcells), str(_rows))
+    check("merge 取较大里程", _rows.get("2:2") == 3000, str(_rows))
 
     # ---------------- 汇总
     print(f"\n通过 {ok} 项，失败 {fail} 项")
