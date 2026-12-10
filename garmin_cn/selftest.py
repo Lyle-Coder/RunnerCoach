@@ -7703,11 +7703,11 @@ def run() -> int:
         "三张数值卡没固定高度"
     _ads = re.findall(r'<span class="ad">([^<]*)</span>', _me)
     # 2 列网格原本要求偶数（单数会让最后一行只挂一张卡）。10 → 12 → 14 → 15
-    # → 16 → 17：「跑完提醒」「诊断日志」「首页模块」「训练计划」「使用帮助」
-    # 「存储清理」「桌面小组件」先后进来。17 是奇数，2 列时最后一行只挂
-    # 「检查更新」一张——可接受（它本来就是文末收尾动作），不再为凑偶数砍入口。
-    # 语言开关走账号行，不占网格。
-    assert len(_ads) in (16, 17) and all(len(a) <= 14 for a in _ads), \
+    # → 16 → 17 → 18：「跑完提醒」「诊断日志」「首页模块」「训练计划」
+    # 「使用帮助」「存储清理」「桌面小组件」「路线规划」先后进来。奇数时
+    # 2 列的最后一行只挂「检查更新」一张——可接受（它本来就是文末收尾动作），
+    # 不再为凑偶数砍入口。语言开关走账号行，不占网格。
+    assert len(_ads) in (16, 17, 18) and all(len(a) <= 14 for a in _ads), \
         f"网格卡数量或说明长度不对：{_ads}"
     assert any("日历" in a for a in _ads), "「我的」页没有日历提醒入口"
     assert any("桌面" in a for a in _ads), "「我的」页没有桌面小组件入口"
@@ -8742,6 +8742,42 @@ def run() -> int:
     _wsync = (ROOT / "server/web_sync.py").read_text(encoding="utf-8")
     assert "_prefetch_details" in _wsync, \
         "同步时不缓存活动明细，登录态一过期活动图就打不开"
+
+    # ---- 路线规划：共享路网 + 常驻规划进程 + GPX 出口 -------------------
+    for _f in ("garmin_cn/routing/graph.py", "garmin_cn/routing/planner.py",
+               "garmin_cn/routing/shape.py", "garmin_cn/routing/dem.py",
+               "garmin_cn/routing/export.py", "garmin_cn/routing/service.py",
+               "garmin_cn/routing/client.py", "garmin_cn/routing/paths.py",
+               "garmin_cn/routeui.py", "server/route_worker.py",
+               "server/route_svc.py"):
+        assert (ROOT / _f).is_file(), f"路线规划缺 {_f}（代码包要带上）"
+    assert '"/app/route"' in _wapp and "def _route_page" in _wapp, \
+        "网页版没有路线页（我的→路线规划会 404）"
+    assert 'kind == "route"' in _wrender, "渲染子进程不认识 route"
+    assert '"/v1/route/plan"' in (ROOT / "server/app.py").read_text(
+        encoding="utf-8"), "App 侧没有路线接口"
+    assert 'u.path in ("/route", "/route.html")' in (
+        ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8"), \
+        "App 本地服务没有 /route（入口点了没反应）"
+    # 安全惩罚只能作用于「两点怎么走」，不能作用于「挑哪个折返点」：
+    # 一旦后者被加权，30 km 环会直接搜不出解（2026-12-10 实测）。
+    _plsrc = (ROOT / "garmin_cn/routing/planner.py").read_text(encoding="utf-8")
+    _sd = _plsrc[_plsrc.index("def _shortest_distances"):]
+    _sd = _sd[:_sd.index("def build_loop")]
+    assert "safe=False" in _sd, \
+        "找折返点时带了国道/熟路惩罚，长距离环会搜不出解"
+    assert "MAIN_FACTOR" in _plsrc and "road_class" in _plsrc, \
+        "主干道没进检索代价（会把人带上国道）"
+    # 底图必须内联：省流代理会掐掉子资源，页面里出现第二个请求就是空白地图
+    _rui = (ROOT / "garmin_cn/routeui.py").read_text(encoding="utf-8")
+    assert "data:image/jpeg;base64" in _rui and "_inline_map" in _rui, \
+        "路线页底图没内联，手机上会是一块深色"
+    assert "/basemap/" not in _rui.split("def _inline_map")[1].split("def _map_svg")[1][:400], \
+        "路线页又回去用 /basemap/ 子资源了"
+    # 我的页两处入口都要有（网页版 / App），只加一处 = 另一端进不去
+    _uisrc = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert _uisrc.count('"路线规划"') >= 2, \
+        "「我的」页只加了一个入口（网页版或 App 少一个）"
 
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
     # 只在显式配了 RC_RELAY_USER 时生效；密码只在这条链路上临时传递。

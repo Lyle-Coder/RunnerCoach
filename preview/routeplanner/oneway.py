@@ -12,10 +12,15 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 import time
 import urllib.request
+from pathlib import Path
 
 from graph import haversine
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+from garmin_cn.routing.export import apply_dem  # noqa: E402
 
 HOME = (34.12325, 108.83159)
 DEST_100 = (34.24, 107.88)          # 家西侧约 100km，走小路，避开国道/高速
@@ -82,7 +87,7 @@ def build_oneway(g, target_km=100.0, dest=DEST_100):
     taxi_min = taxi["duration"] / 60.0
     fee = round(8.0 + 2.0 * taxi_km + 0.3 * taxi_min, 1)
 
-    return {
+    r = {
         "target_km": target_km,
         "label": f"{target_km:g} km",
         "distance_km": round(dist_km, 2),
@@ -109,3 +114,5 @@ def build_oneway(g, target_km=100.0, dest=DEST_100):
             "fee": fee,
         },
     }
+    # 单程也要有爬升：以前这里写死 0，卡片上「99.68 km / 0 m」看着像 bug。
+    return apply_dem(r)

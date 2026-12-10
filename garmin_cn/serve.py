@@ -481,6 +481,16 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._html(cached_page(
                 "home-layout?" + (u.query or ""),
                 lambda: ui.home_layout_page(msg)))
+        if u.path in ("/route", "/route.html"):
+            # 路线规划：页面和网页版同一份（`routeui.render`）。规划本身走
+            # `routing.client`——手机上没有共享路网，它会落到云端接口。
+            q = parse_qs(u.query)
+            tok = (q.get("gpx") or [""])[0]
+            if tok:
+                return self._route_gpx(str(tok))
+            from . import routeui as R
+
+            return self._html(R.render(q))
         if u.path in ("/plan", "/plan.html"):
             return self._html(cached_page(
                 "plan?" + (u.query or ""),
@@ -1662,6 +1672,25 @@ class _Handler(SimpleHTTPRequestHandler):
         back = f"/run?gid={gid}" if gid else "/groups"
         sep = "&" if "?" in back else "?"
         return self._see_other(back + (sep + "msg=" + quote(msg) if msg else ""))
+
+    def _route_gpx(self, token: str) -> None:
+        """路线的 GPX 下载。手机上没有文件，代理到云端取一份。"""
+        from .routing import client as RC
+
+        data = RC.gpx(token)
+        if not data:
+            return self._json({"ok": False, "error": "这条 GPX 已经过期"}, 404)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/gpx+xml")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Disposition",
+                         f'attachment; filename="route-{token}.gpx"')
+        self.send_header("Cache-Control", "private, max-age=600")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except BrokenPipeError:
+            pass
 
     def _note_img(self, gid: int, rid: int, nid: int) -> None:
         """批注照片。本地代理到云端，鉴权仍在云端做（组内成员才给）。"""

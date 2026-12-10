@@ -710,6 +710,19 @@ def api_device(row: sqlite3.Row | None, body: dict) -> dict:
     return {"ok": True, "token": token, "balance": balance / 1e6}
 
 
+def api_route_plan(row: sqlite3.Row, body: dict) -> dict:
+    """路线规划（App / 脚本用）。
+
+    鉴权只决定「以谁的身份检索」——共享路网上一人一份偏好，`user` 传的是
+    用户 id 的字符串形式，规划进程靠它给「我跑过的边」打折。
+    """
+    import route_svc
+
+    payload = dict(body or {})
+    payload["user"] = str(row["user_id"])
+    return route_svc.plan(payload)
+
+
 def api_me(row: sqlite3.Row) -> dict:
     now = int(time.time())
     month_start = now - now % 2_592_000
@@ -1821,6 +1834,9 @@ class Handler(BaseHTTPRequestHandler):
                 except Gate:
                     row = None
                 return self._json(api_device(row, body))
+            if self.path == "/v1/route/plan":
+                row = _auth(self.headers)
+                return self._json(api_route_plan(row, body))
             if self.path == "/v1/me/nickname":
                 return self._json(api_set_nickname(_auth(self.headers), body))
             if self.path == "/v1/web/session":
@@ -2228,6 +2244,13 @@ def main() -> int:
         webapp.start_worker()
     except Exception as e:      # noqa: BLE001 - 网页版坏了不能让整个网关起不来
         print(f"  ！网页版模块未启用：{type(e).__name__}: {e}")
+    try:
+        import route_svc
+        r = route_svc.start_worker()
+        print(f"  路线规划 {r.get('addr')}" if r.get("ok")
+              else f"  ！路线规划未启用：{r.get('error')}")
+    except Exception as e:      # noqa: BLE001 - 同上，规划坏了不该挡登录
+        print(f"  ！路线规划未启用：{type(e).__name__}: {e}")
     srv = _Server((HOST, PORT), Handler)
     srv.daemon_threads = True
     if TLS_CERT:

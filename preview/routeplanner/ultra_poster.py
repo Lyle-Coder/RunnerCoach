@@ -25,15 +25,14 @@ from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 SEG_COLORS = ["#4da3ff", "#ffb454", "#6ee7a8", "#c084fc", "#ff7a7a"]
 SEG_NAMES = ["家 → 天子峪", "天子峪 → 抱龙峪", "抱龙峪 → 库峪",
              "库峪 → 沣峪口", "沣峪口 → 家"]
-CPS = [
-    ("起点 · 家", 0.0, "出发，带足 2L 水"),
-    ("CP1 · 天子峪口", 20.91, "村口小卖部（白天）"),
-    ("CP2 · 抱龙峪口", 24.91, "无补给，可接山泉"),
-    ("CP3 · 库峪口", 44.99, "村口，可补水"),
-    ("CP4 · 中途自设", 62.60, "无补给，需自带"),
-    ("CP5 · 沣峪口", 80.25, "镇区，补给充足"),
-    ("终点 · 家", 100.53, "关门"),
-]
+# 补给说明按沟口写死（这几条是真实的村口/镇区），里程全部由分段算出来
+NOTES = {
+    "家": "出发，带足 2L 水",
+    "天子峪": "村口小卖部（白天）",
+    "抱龙峪": "无补给，可接山泉",
+    "库峪": "村口，可补水",
+    "沣峪口": "镇区，补给充足",
+}
 ZOOM = 13
 SS = 2                      # 超采样倍数，画完再缩回去做抗锯齿
 FONT_BD = "C:/Windows/Fonts/msyhbd.ttc"
@@ -164,18 +163,30 @@ def build():
         acc += lap["distance_km"]
     total = acc
 
+    segs = []
+    for k, (start, km, asc) in enumerate(marks):
+        segs.append({"name": SEG_NAMES[k] if k < len(SEG_NAMES) else f"第 {k+1} 段",
+                     "km": km, "asc": asc,
+                     "grade": asc / (km * 1000.0) * 100,
+                     "color": SEG_COLORS[k % len(SEG_COLORS)]})
+
+    # CP 从分段边界推：一个沟口一个，加起终点。里程/爬升都跟着数据走，
+    # 不再写死（以前换一版路网，表里的 20.91/24.91 就全错了）。
+    raw_cps = [("起点 · 家", 0.0, NOTES["家"])]
+    acc = 0.0
+    for k, sg in enumerate(segs[:-1]):
+        acc += sg["km"]
+        to = sg["name"].split("→")[-1].strip()
+        raw_cps.append((f"CP{k + 1} · {to}", round(acc, 2), NOTES.get(to, "")))
+    raw_cps.append(("终点 · 家", round(total, 2), "关门"))
+
     cps = []
-    for name, d, note in CPS:
+    for name, d, note in raw_cps:
         i = _locate(r, d * 1000.0)
         la, lo = coords[i]
         g = _wgs84_to_gcj02(lo, la)
         cps.append({"name": name, "km": d, "note": note,
                     "g": [g[0], g[1]], "ele": elev[i]})
-
-    segs = []
-    for k, (start, km, asc) in enumerate(marks):
-        segs.append({"name": SEG_NAMES[k], "km": km, "asc": asc,
-                     "grade": asc / (km * 1000.0) * 100, "color": SEG_COLORS[k]})
 
     prof, step, cum = [], max(1, len(coords) // 420), 0.0
     for i in range(len(coords)):
@@ -192,7 +203,16 @@ def build():
 
     payload = {"total_km": total, "ascent": r["ascent_m"], "segs": segs,
                "cps": cps, "profile": prof}
-    html = TEMPLATE.replace("__DATA__", json.dumps(payload, ensure_ascii=False))
+    dup = max(0.0, (1 - 1.0 / max(1e-6, r.get("rho") or 1.0)) * 100)
+    gap = max(cps[i + 1]["km"] - cps[i]["km"] for i in range(len(cps) - 1))
+    foot = (
+        f"路线只走已有路网（历史 GPX + 两步路浅山路网），累计重复 {dup:.0f}%，"
+        "集中在东西向山前公路。<br>"
+        f"CP 是沟口/村口，<b>没有赛事补给</b>：最长一段 {gap:.1f} km 无补给，需自带。<br>"
+        "爬升由 SRTM 30 m DEM 沿路线逐点采样重算；原 GPS 气压高程虚高约 38%，"
+        "旧版的 5602 m 就是这么来的。")
+    html = TEMPLATE.replace("__FOOT__", foot)
+    html = html.replace("__DATA__", json.dumps(payload, ensure_ascii=False))
     html = html.replace("__MAP__", "data:image/png;base64," + b64)
     out = HERE / "ultra-poster.html"
     out.write_text(html, encoding="utf-8")
@@ -202,7 +222,7 @@ def build():
 
 TEMPLATE = r"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<title>百公里路线 · 100.5km / 5602m</title>
+<title>秦岭北麓 · 百公里大环</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{width:1200px;background:#0d1117;color:#e6edf3;
@@ -275,11 +295,7 @@ tr:last-child td{border-bottom:none}
     </div>
   </div>
 
-  <div class="foot">
-    路线只走已有路网（历史 GPX + 本机导入的两步路浅山路网），累计重复约 25%，集中在东西向山前公路。<br>
-    CP 是沟口/村口，<b>没有赛事补给</b>：CP4→CP5 之间 17.6 km、CP5→终点 20.3 km 都无补给，需自带。<br>
-    高程由路网边爬升累加估算，实际爬升通常低 10–20%（外部 GPX 高程噪声）。
-  </div>
+  <div class="foot">__FOOT__</div>
 </div>
 <script>
 var D = __DATA__;

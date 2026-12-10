@@ -23,7 +23,10 @@ from graph import load_graph, haversine  # noqa: E402
 from planner import _path_from_prev  # noqa: E402
 from visualize import make_route  # noqa: E402
 
-GRAPH = HERE / "route_graph_plus.json"
+sys.path.insert(0, str(HERE.parent.parent))
+from garmin_cn.routing.export import apply_dem  # noqa: E402
+
+GRAPH = HERE.parent.parent / "data" / "routes" / "network.json"
 
 # (名字, 参考坐标, 该段使用的爬升惩罚 μ)
 WAYPOINTS = {
@@ -97,6 +100,9 @@ def build_ultra(g=None):
 
     r = make_route(g, home, TARGET_KM, laps, total, used, rho,
                    "ultra_loop", set(), flatten=False)
+    # 海拔必须和线上同一套：边上的 ascent 是 GPS 气压累加的（虚高 38%），
+    # 沿路线逐点采 DEM 才算得出能兑现的数字。
+    r = apply_dem(r)
     r["label"] = "100 km · 爬升"
     r["gpx_pct"] = 0.0
     r["other_pct"] = 100.0

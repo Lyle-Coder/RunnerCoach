@@ -20,7 +20,10 @@ from graph import haversine, load_graph  # noqa: E402
 from planner import build_loop  # noqa: E402
 from visualize import _oriented, make_route  # noqa: E402
 
-PLUS = HERE / "route_graph_plus.json"
+sys.path.insert(0, str(HERE.parent.parent))
+from garmin_cn.routing.export import apply_dem  # noqa: E402
+
+PLUS = HERE.parent.parent / "data" / "routes" / "network.json"
 HOME = (34.12325, 108.83159)
 START = (34.004045, 108.875313)
 TARGET_KM, TARGET_ASC = 20.0, 900.0
@@ -68,6 +71,8 @@ def build_climb():
 
     r = make_route(g, start, TARGET_KM, [p], p.length_m,
                    set(p.edges), 1.0, "climb_loop", set())
+    r = apply_dem(r)                       # 和线上同源：DEM 采样重算
+    ascent = round(r["ascent_m"])
     r["label"] = "20 km · 爬升课"
     r["kind"] = "climb_taxi"
     r["gpx_pct"] = 0.0

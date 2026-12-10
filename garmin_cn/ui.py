@@ -4279,6 +4279,9 @@ def me_page(web: bool = False, group_row: str = "") -> str:
             act("⌖", "地图底图",
                 "已设置 · 显示地图" if _map_on() else "未设置 · 只画轨迹",
                 href="/app/amap"),
+            # 路线规划：和 App 同一页（`routeui.render`），规划本身在服务器上算，
+            # 手机上走云端接口。放在「地图底图」旁边，因为这两个都是「去哪跑」。
+            act("◈", "路线规划", "按距离生成闭环", href="/app/route"),
             act("⚙", "运动设置", "心率区间 / FTP", href="/app/sports"),
             # 帮助页现在网页版也有了（`/app/help`，和 App 同一份 `guide.help_page`），
             # 补回这张卡：网页版用户同样会遇到「不会用」，而它们多数是在电脑上。
@@ -4287,6 +4290,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         data_tiles = ""
     else:
         tool_tiles = acts_grid([
+            act("◈", "路线规划", "按距离生成闭环", href="/route"),
             act("▤", "首页模块", "板块与顺序", href="/home-layout"),
             act("▥", "训练计划", "今日课表与安排", href="/plan"),
             act("⇪", "导出今日看板", "生成长图", action="export"),

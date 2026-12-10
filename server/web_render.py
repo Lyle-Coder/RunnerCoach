@@ -112,6 +112,12 @@ def main() -> int:
         from garmin_cn import hwhealthui
 
         html = hwhealthui.render(qs, web=True)
+    elif kind == "route":
+        # 路线规划：规划在常驻进程里算，这一页只画。web=True 只影响文案与
+        # 表单落点（`?gpx=` 下载在两侧分别是 `/app/route` 与 `/route`）。
+        from garmin_cn import routeui
+
+        html = routeui.render(qs, web=True)
     elif kind == "me-web":
         # 「我的」页：和 App 同一份 `ui.me_page(web=True)`。网页做不了的那些
         # 本机动作（导出长图、导入文件、日历、账号卡片）不出现，能落地的改成

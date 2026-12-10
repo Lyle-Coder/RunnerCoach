@@ -3201,7 +3201,8 @@ def _basemap(handler, me, name: str) -> None:
 
 
 def _send_file(handler, path, ctype: str,
-               cache: str = "private, max-age=3600") -> None:
+               cache: str = "private, max-age=3600",
+               filename: str = "") -> None:
     """发送静态文件，支持 `Range` 与 `ETag`。
 
     回放里的素材视频必须能分段取：浏览器要拖进度条时只发 `bytes=0-`，
@@ -3257,6 +3258,10 @@ def _send_file(handler, path, ctype: str,
     handler.send_header("Accept-Ranges", "bytes")
     handler.send_header("ETag", etag)
     handler.send_header("Cache-Control", cache)
+    if filename:
+        handler.send_header(
+            "Content-Disposition",
+            "attachment; filename=\"%s\"" % filename)
     if code == 206:
         handler.send_header("Content-Range",
                             "bytes %d-%d/%d" % (start, end, size))
@@ -5357,6 +5362,8 @@ def handle_get(handler) -> None:
             str(r.get("error") or "授权失败，请重试")))
     if path == "/app/lang":
         return _lang_page(handler, me, qs)
+    if path == "/app/route":
+        return _route_page(handler, me, qs)
     if path == "/app/plan":
         return _send_html(handler, _shell(_render(int(me["user_id"]), "plan", qs),
                                           "/app", _banner(int(me["user_id"]))))
@@ -5425,6 +5432,28 @@ def handle_get(handler) -> None:
     if path == "/app/connect":
         return _connect_page(handler, me, qs)
     _send_html(handler, _error_page("这个页面不存在", 404), 404)
+
+
+def _route_page(handler, me, qs) -> None:
+    """路线规划页（服务端渲染）。
+
+    规划本身在常驻进程里做，这一页只负责把参数递过去、把结果画出来。
+    页面里的 `?gpx=<token>` 是同一入口的下载分支——不用再开一条路由，
+    相对链接在 App 和网页里都能落到自己这一侧。
+    """
+    tok = str((qs.get("gpx") or [""])[0] or "").strip()
+    if tok:
+        import route_svc
+
+        path = route_svc.gpx_file(tok)
+        if path is None:
+            return _send_html(
+                handler, _error_page("这条 GPX 已经过期，回上一页重新生成", 404), 404)
+        return _send_file(handler, path, "application/gpx+xml",
+                          cache="private, max-age=600",
+                          filename=f"route-{tok}.gpx")
+    html = _render(int(me["user_id"]), "route", qs)
+    return _send_html(handler, _shell(html, "/app/me"))
 
 
 def _flat(form: dict) -> dict:

@@ -1,0 +1,445 @@
+# -*- coding: utf-8 -*-
+"""路线规划页：给起点和距离，出一条「能真的去跑」的路线。
+
+为什么不是地图拖点
+------------------
+拖点要一个前端框架 + 瓦片服务，而这一页在 App 的 WebView 里也要能开
+（那里的省流代理会掐掉图片子资源）。所以地图是**服务端画好的 SVG**：
+底图用高德的静态图接口（`basemap`，和活动图同一套取景），上面叠分段折线；
+没配 Key 或取图失败就退化成纯线稿——形状仍然在，只是没有路网。
+
+三种部署共用这一份
+------------------
+服务器网页版、本地脚本、Android App 都调 `routing.client.plan()`，
+由它决定走常驻进程、本机引擎还是云端。页面不知道也不关心谁在算。
+"""
+from __future__ import annotations
+
+import base64
+
+from . import basemap as BM
+from .routing import client
+from .ui import esc, page
+
+MAP_W, MAP_H = 720, 400
+PROF_H = 132
+PALETTE = ("#4C9AFF", "#F97362", "#54D6A0", "#C2A8FF", "#F5B44C", "#58C7D6")
+PRESETS = (5, 10, 15, 21.1, 30, 42.2, 50, 70)
+
+CSS = """
+.rt-status{display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+  font-size:12px;color:var(--muted);margin:0 0 12px}
+.rt-form{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;align-items:end}
+.rt-form label{display:block;font-size:11px;letter-spacing:.6px;color:var(--faint);
+  margin:0 0 4px}
+.rt-form input{width:100%;box-sizing:border-box;min-height:42px;padding:0 10px;
+  border-radius:10px;border:1px solid var(--line-strong);background:var(--surface-2);
+  color:var(--ink);font-size:14px;font-variant-numeric:tabular-nums}
+.rt-form .rt-go{grid-column:1/-1}
+.rt-chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
+.rt-chips a{padding:7px 12px;border-radius:999px;border:1px solid var(--line-strong);
+  color:var(--ink-3);text-decoration:none;font-size:13px;
+  font-variant-numeric:tabular-nums}
+.rt-chips a.on{border-color:var(--line-brand);color:var(--brand-ink);
+  background:var(--brand-soft);font-weight:600}
+.rt-hero{display:grid;grid-template-columns:auto repeat(4,minmax(64px,1fr));
+  gap:10px 14px;align-items:end;padding:14px 16px;border-radius:14px;
+  background:var(--surface-2);border:1px solid var(--line);margin:0 0 12px}
+.rt-hero .big{font-size:30px;font-weight:700;letter-spacing:-.5px;
+  font-variant-numeric:tabular-nums}
+.rt-hero .unit{font-size:12px;color:var(--faint);margin-left:2px}
+.rt-hero .side{display:flex;flex-direction:column;gap:2px}
+.rt-hero .side b{font-size:15px;font-variant-numeric:tabular-nums}
+.rt-hero .side span{font-size:11px;color:var(--faint)}
+.rt-map{width:100%;height:auto;border-radius:14px;display:block;
+  background-color:#0E1621;border:1px solid var(--line)}
+.rt-prof{width:100%;height:auto;display:block;margin-top:10px}
+.rt-usage{display:flex;height:8px;border-radius:6px;overflow:hidden;
+  margin:10px 0 6px;background:var(--surface-3,#1b2430)}
+.rt-usage i{display:block;height:100%}
+.rt-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:11.5px;color:var(--muted)}
+.rt-legend i{display:inline-block;width:8px;height:8px;border-radius:2px;
+  margin-right:4px;vertical-align:middle}
+.rt-table{width:100%;border-collapse:collapse;font-size:12.5px;
+  table-layout:fixed;font-variant-numeric:tabular-nums}
+.rt-table th:first-child,.rt-table td:first-child{width:52%}
+.rt-table th:not(:first-child),.rt-table td:not(:first-child){width:24%}
+.rt-table th,.rt-table td{overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
+.rt-table th{text-align:left;font-weight:600;color:var(--faint);font-size:11px;
+  padding:0 0 6px;border-bottom:1px solid var(--line)}
+.rt-table td{padding:7px 0;border-bottom:1px solid var(--line);color:var(--ink-3)}
+.rt-table td b{color:var(--ink)}
+.rt-table .r{text-align:right}
+.rt-sw{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:7px;
+  vertical-align:middle}
+.rt-warn{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;
+  line-height:1.6;color:var(--warn);background:var(--warn-soft,#2a2113);
+  border:1px solid var(--warn-line,#4a3a1a);border-radius:12px;padding:10px 12px;
+  margin:10px 0 0}
+.rt-empty{color:var(--muted);font-size:13px;line-height:1.7;padding:14px 0}
+@media (max-width:520px){
+  .rt-form{grid-template-columns:1fr 1fr}
+  .rt-form>div:nth-of-type(3){grid-column:1/-1}
+  .rt-form .rt-go{grid-column:1/-1}
+  .rt-hero{grid-template-columns:auto 1fr}
+  .rt-hero .big{font-size:26px}
+}
+"""
+
+
+def _one(qs, key, default=""):
+    v = qs.get(key)
+    if isinstance(v, (list, tuple)):
+        return (v[0] if v else default) or default
+    return (v if v is not None else default) or default
+
+
+def _num(qs, key, default=None, cap=400.0):
+    raw = str(_one(qs, key, "")).strip()
+    if not raw:
+        return default
+    try:
+        v = float(raw)
+    except ValueError:
+        return default
+    return v if 0 < v <= cap else default
+
+
+# ---------------------------------------------------------------- 地图
+
+def _inline_map(path) -> str:
+    """底图 → data URI。优先转 JPEG：静态地图是照片底色，PNG 二百多 KB，
+    转 JPEG(q=72) 只要几十 KB，页面体积差三倍。转不了就原样内联 PNG。
+    """
+    raw = path.read_bytes()
+    try:
+        import io
+
+        from PIL import Image
+
+        buf = io.BytesIO()
+        im = Image.open(io.BytesIO(raw)).convert("RGB")
+        # 高德的静态图按 2048 px 返回（给 2 倍屏用的），直接内联是 360 KB。
+        # 画到 720 宽的画幅上再存 1080 宽就够清楚，体积只剩三分之一。
+        if im.width > 1080:
+            im = im.resize((1080, max(1, round(im.height * 1080 / im.width))),
+                           Image.LANCZOS)
+        im.save(buf, format="JPEG", quality=76, optimize=True)
+        if buf.tell() < len(raw):
+            return ("data:image/jpeg;base64,"
+                    + base64.b64encode(buf.getvalue()).decode("ascii"))
+    except Exception:            # noqa: BLE001 - 没装 PIL 或图坏了，走 PNG
+        pass
+    if len(raw) > 400_000:
+        return f"/basemap/{path.name}"
+    return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+
+
+def _map_svg(route: dict, token: str) -> str:
+    coords = route.get("coords") or []
+    if len(coords) < 2:
+        return ""
+    W, H = MAP_W, MAP_H
+    bm = None
+    if BM.available():
+        try:
+            bm = BM.ensure(coords, W, H, ident=f"route{token}", timeout=8)
+        except Exception:        # noqa: BLE001 - 取图失败就退化，不该整页挂
+            bm = None
+
+    if bm:
+        at, geo = BM.frame(coords, bm["meta"], W, H)
+        iw, ih, s = geo["w"], geo["h"], geo["s"]
+        tx, ty = geo["tx"], geo["ty"]
+
+        def _pos(off, box, img):
+            d = box - img
+            if d >= -0.01:
+                return 0.0
+            return max(0.0, min(1.0, off / d)) * 100.0
+
+        # **内联**，不发第二个请求：夸克/QQ/UC 的省流代理会把 `/basemap/*.png`
+        # 交给自己的代理，要么请求不到源站、要么 200 也画成破图（服务端日志
+        # 干干净净，页面上整块空白）。组页 11-27 已经为此改成内联。
+        try:
+            src = _inline_map(bm["png"])
+        except OSError:
+            src = f"/basemap/{bm['png'].name}"
+        bg = ("background-image:linear-gradient(#0A142455,#0A142455),"
+              f"url('{src}');"
+              f"background-size:100% 100%,{iw * s / W * 100:.3f}% "
+              f"{ih * s / H * 100:.3f}%;"
+              f"background-position:0 0,{_pos(tx, W, iw * s):.3f}% "
+              f"{_pos(ty, H, ih * s):.3f}%;"
+              "background-repeat:no-repeat;")
+    else:
+        lats = [p[0] for p in coords]
+        lons = [p[1] for p in coords]
+        la0, la1 = min(lats), max(lats)
+        lo0, lo1 = min(lons), max(lons)
+        dlat, dlon = (la1 - la0) or 1e-4, (lo1 - lo0) or 1e-4
+
+        def at(lat, lon):
+            return ((lon - lo0) / dlon * (W - 40) + 20,
+                    (1 - (lat - la0) / dlat) * (H - 40) + 20)
+
+        bg = "background-color:#0E1621;"
+
+    parts = [f'<svg class="rt-map" viewBox="0 0 {W} {H}" style="{bg}" '
+             'xmlns="http://www.w3.org/2000/svg" role="img" '
+             'aria-label="规划路线">']
+    # 先描白边再画本色：几条线并排时本色会被对方的描边吃掉
+    for i, lap in enumerate(route.get("laps") or []):
+        seg = coords[lap["start"]:lap["end"] + 1]
+        if len(seg) < 2:
+            continue
+        pts = " ".join("%.1f,%.1f" % at(p[0], p[1]) for p in seg)
+        parts.append(f'<polyline points="{pts}" fill="none" stroke="#0B1220" '
+                     f'stroke-width="7.5" stroke-opacity=".85" '
+                     'stroke-linejoin="round" stroke-linecap="round"/>')
+        parts.append(f'<polyline points="{pts}" fill="none" '
+                     f'stroke="{PALETTE[i % len(PALETTE)]}" stroke-width="4.2" '
+                     'stroke-linejoin="round" stroke-linecap="round"/>')
+    # 起点：实心圆 + 白圈；终点与起点重合（闭环）时只画一个
+    sx, sy = at(coords[0][0], coords[0][1])
+    parts.append(f'<circle cx="{sx:.1f}" cy="{sy:.1f}" r="7" fill="#F0883E" '
+                 'stroke="#0B1220" stroke-width="2"/>')
+    if route.get("kind") != "familiar_loop":
+        ex, ey = at(coords[-1][0], coords[-1][1])
+        parts.append(f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="5" fill="#E6EDF3" '
+                     'stroke="#0B1220" stroke-width="2"/>')
+    parts.append(f'<text x="{W - 10}" y="{H - 9}" text-anchor="end" '
+                 'font-size="10" fill="#8FA3B8" opacity=".75">高德地图</text>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+# ---------------------------------------------------------------- 海拔
+
+def _profile_svg(route: dict) -> str:
+    elev = route.get("elev") or []
+    if len(elev) < 3:
+        return ""
+    W, H = MAP_W, PROF_H
+    padl, padr, padt, padb = 34, 10, 8, 16
+    # 显示用的平滑：DEM 在 50 m 采样下平路会有 ±1 m 的量化锯齿，原样画出来
+    # 像一条噪声带；窗口 3 点足够压掉锯齿而不动真实的坡形。
+    elev = [sum(elev[max(0, i - 1):i + 2]) / len(elev[max(0, i - 1):i + 2])
+            for i in range(len(elev))]
+    lo, hi = min(elev), max(elev)
+    span = max(30.0, hi - lo)
+    n = len(elev)
+
+    def xy(i, v):
+        x = padl + i / (n - 1) * (W - padl - padr)
+        y = padt + (1 - (v - lo) / span) * (H - padt - padb)
+        return x, y
+
+    line = " ".join("%.1f,%.1f" % xy(i, v) for i, v in enumerate(elev))
+    area = (f"{padl:.1f},{H - padb:.1f} " + line +
+            f" {W - padr:.1f},{H - padb:.1f}")
+    total = route.get("distance_km") or 0
+    out = [f'<svg class="rt-prof" viewBox="0 0 {W} {H}" '
+           'xmlns="http://www.w3.org/2000/svg" role="img" '
+           'aria-label="海拔剖面">',
+           '<defs><linearGradient id="rtfill" x1="0" y1="0" x2="0" y2="1">'
+           '<stop offset="0%" stop-color="#4C9AFF" stop-opacity=".38"/>'
+           '<stop offset="100%" stop-color="#4C9AFF" stop-opacity=".04"/>'
+           '</linearGradient></defs>',
+           f'<polygon points="{area}" fill="url(#rtfill)"/>',
+           f'<polyline points="{line}" fill="none" stroke="#4C9AFF" '
+           'stroke-width="1.8" stroke-linejoin="round"/>']
+    # 分段竖线 + 段号：多段折返时一眼看出「在哪掉头」
+    base_y = H - padb
+    laps = route.get("laps") or []
+    for i, lap in enumerate(laps):
+        if i == 0:
+            continue
+        x, _ = xy(lap["start"], elev[lap["start"]])
+        out.append(f'<line x1="{x:.1f}" y1="{padt}" x2="{x:.1f}" y2="{base_y}" '
+                   'stroke="#8FA3B8" stroke-width="1" stroke-dasharray="3 4" '
+                   'opacity=".55"/>')
+    out.append(f'<text x="{padl - 6}" y="{padt + 9}" text-anchor="end" '
+               'font-size="10" fill="#8FA3B8">%d</text>' % round(hi))
+    out.append(f'<text x="{padl - 6}" y="{base_y}" text-anchor="end" '
+               'font-size="10" fill="#8FA3B8">%d</text>' % round(lo))
+    out.append(f'<text x="{padl}" y="{H - 4}" font-size="10" fill="#8FA3B8">'
+               '0</text>')
+    out.append(f'<text x="{W - padr}" y="{H - 4}" text-anchor="end" '
+               f'font-size="10" fill="#8FA3B8">{total:.1f} km</text>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+# ---------------------------------------------------------------- 结果
+
+def _result_html(route: dict, token: str) -> str:
+    total = route.get("distance_km") or 0
+    asc = route.get("ascent_m") or 0
+    laps = route.get("laps") or []
+    kind = route.get("kind") or ""
+    shape = "一条闭环" if kind == "familiar_loop" else f"{len(laps)} 段折返"
+    rho = route.get("rho") or 1.0
+    target = route.get("target_km") or 0
+    dev = (total - target) / target * 100 if target else 0
+
+    hero = (f'<div class="rt-hero"><div><span class="big">{total:.1f}</span>'
+            f'<span class="unit">km</span></div>'
+            f'<div class="side"><b>+{asc} m</b><span>累计爬升</span></div>'
+            f'<div class="side"><b>{shape}</b><span>形态 · 目标 {target:g} km'
+            f'（{dev:+.1f}%）</span></div>'
+            f'<div class="side"><b>{rho:.2f}</b><span>重复度 ρ</span></div>'
+            + (f'<div class="side"><b>{route.get("unique_km") or total:.1f} km</b>'
+               '<span>唯一路段</span></div>' if rho > 1.01 else "")
+            + '</div>')
+
+    usage = route.get("usage") or {}
+    own = usage.get("own_km") or 0
+    other = usage.get("other_km") or 0
+    ext = usage.get("ext_km") or 0
+    main = usage.get("main_km") or 0
+    span_km = max(0.1, own + other + ext + main)
+    bars = "".join(
+        f'<i style="width:{v / span_km * 100:.2f}%;background:{c}"></i>'
+        for v, c in ((own, "#4C9AFF"), (other, "#54D6A0"),
+                     (ext, "#C2A8FF"), (main, "#F0883E")) if v > 0)
+    legend = ('<div class="rt-legend">'
+              f'<span><i style="background:#4C9AFF"></i>跑过的路 {own:.1f} km</span>')
+    if other > 0.05:
+        legend += f'<span><i style="background:#54D6A0"></i>别人跑过的 {other:.1f} km</span>'
+    if ext > 0.05:
+        legend += f'<span><i style="background:#C2A8FF"></i>外部路网 {ext:.1f} km</span>'
+    if main > 0.05:
+        names = "、".join(f'{r["name"]} {r["km"]:.1f} km'
+                         for r in usage.get("roads") or []) or "主干道"
+        legend += f'<span><i style="background:#F0883E"></i>{esc(names)}</span>'
+    legend += "</div>"
+
+    warn = ""
+    if main > 0.05:
+        warn = ('<div class="rt-warn"><span>⚠</span><span>'
+                f'有 {main:.1f} km 在城市主干道/国道上（{esc(names)}）。'
+                '高速与 G 国道已经排除了，剩下的通常是出门必经段，'
+                '跑的时候靠左侧、别戴耳机。</span></div>')
+    dem_note = ""
+    if route.get("dem_error"):
+        dem_note = ('<div class="rt-warn"><span>⚠</span><span>'
+                    '地形数据没取到，上面这个爬升是估算值。</span></div>')
+    elif route.get("dem_miss"):
+        dem_note = ('<div class="rt-warn"><span>⚠</span><span>'
+                    f'有 {route["dem_miss"]} 个点没拿到地形高程，爬升可能偏低。</span></div>')
+
+    # 分段表
+    rows = []
+    for i, lap in enumerate(laps):
+        col = PALETTE[i % len(PALETTE)]
+        rows.append(f'<tr><td><i class="rt-sw" style="background:{col}"></i>'
+                    f'<b>第 {i + 1} 段</b></td>'
+                    f'<td class="r"><b>{lap["distance_km"]:.2f}</b> km</td>'
+                    f'<td class="r">+{lap["ascent_m"]} m</td></tr>')
+    laps_tbl = ('<table class="rt-table"><thead><tr><th>分段</th>'
+                '<th class="r">距离</th><th class="r">爬升</th></tr></thead>'
+                f'<tbody>{"".join(rows)}</tbody></table>')
+
+    cps = route.get("cps") or []
+    crows = "".join(
+        f'<tr><td>{esc(c["name"])}</td><td class="r">{c["km"]:.1f} km</td>'
+        f'<td class="r">+{c["asc"]} m</td></tr>' for c in cps)
+    cp_tbl = ('<table class="rt-table"><thead><tr><th>CP</th>'
+              '<th class="r">里程</th><th class="r">累计爬升</th></tr></thead>'
+              f'<tbody>{crows}</tbody></table>')
+
+    gpx = ""
+    if route.get("gpx"):
+        gpx = (f'<a class="btn primary full" style="margin-top:12px" '
+               f'href="?gpx={esc(token)}">下载 GPX · 导到手表</a>')
+    elif route.get("gpx_error"):
+        gpx = f'<div class="note">GPX 没写出来：{esc(route["gpx_error"][:80])}</div>'
+
+    start = route.get("start") or {}
+    note = route.get("note") or ""
+    tip = (f'<div class="note">起点吸附 {start.get("snap_m", 0)} m · '
+           f'{esc(note)}</div>')
+
+    return (hero +
+            f'<div class="card" style="margin-top:12px">'
+            f'{_map_svg(route, token)}'
+            f'{_profile_svg(route)}'
+            f'<div class="rt-usage">{bars}</div>{legend}{warn}{dem_note}{tip}'
+            '</div>'
+            f'<div class="sec"><div class="sec-head"><h2>分段</h2></div>'
+            f'<div class="card">{laps_tbl}</div></div>'
+            f'<div class="sec"><div class="sec-head"><h2>补给点 CP</h2></div>'
+            f'<div class="card">{cp_tbl}'
+            '<div class="note">CP 按每 10 km 落在路线上，是「该补水了」的提醒，'
+            '不是真实补给站。</div></div></div>' + gpx)
+
+
+def _form_html(start: str, km, asc, status: dict) -> str:
+    st = ""
+    if status.get("ok"):
+        if status.get("mode") == "cloud":
+            st = ('<div class="rt-status"><span class="chip">云端规划</span>'
+                  '<span>路线在服务器端计算</span></div>')
+        else:
+            st = ('<div class="rt-status"><span class="chip ok">共享路网</span>'
+                  f'<span>{status.get("total_km")} km · '
+                  f'{status.get("edges")} 条边 · 更新 '
+                  f'{esc(str(status.get("updated") or ""))}</span></div>')
+    elif status.get("error"):
+        st = (f'<div class="rt-warn"><span>⚠</span><span>'
+              f'{esc(str(status["error"]))}</span></div>')
+
+    chips = ""
+    cur = f"{km:g}" if isinstance(km, float) else ""
+    for p in PRESETS:
+        on = " on" if cur and abs(float(cur) - p) < 0.05 else ""
+        chips += (f'<a class="{on.strip()}" href="?start='
+                  f'{esc(start)}&km={p:g}">{p:g} km</a>')
+
+    return (st +
+            '<form class="rt-form" method="get">'
+            '<div><label>起点</label>'
+            f'<input name="start" value="{esc(start)}" placeholder="家 或 34.04,108.88">'
+            '</div>'
+            '<div><label>距离 km</label>'
+            f'<input name="km" inputmode="decimal" value="{esc(cur)}" '
+            'placeholder="30"></div>'
+            '<div><label>目标爬升 m（可选）</label>'
+            f'<input name="asc" inputmode="numeric" '
+            f'value="{esc(str(asc) if asc else "")}" placeholder="留空">'
+            '</div>'
+            '<div class="rt-go"><button class="btn primary full" type="submit">'
+            '生成路线</button></div></form>'
+            f'<div class="rt-chips">{chips}</div>')
+
+
+def render(qs: dict, web: bool = False) -> str:
+    start = str(_one(qs, "start", "家")).strip() or "家"
+    km = _num(qs, "km", None, cap=200.0)
+    asc = _num(qs, "asc", None, cap=6000.0)
+
+    body = _form_html(start, km, asc, client.status())
+
+    if km is None:
+        body += ('<div class="rt-empty">给一个距离，就能得到一条从起点出发、'
+                 '尽量少重复的路线。<br>路线只会走「有人跑过」的路段；'
+                 '城市快速路和 G 国道会被避开，绕不开的会单独标出来。</div>')
+    else:
+        payload = {"start": start, "km": km}
+        if asc:
+            payload["asc"] = asc
+        got = client.plan(payload)
+        if not got.get("ok"):
+            body += (f'<div class="rt-warn" style="margin-top:14px"><span>⚠</span>'
+                     f'<span>{esc(str(got.get("error") or "没规划出路线"))}</span></div>')
+        else:
+            route = got.get("route") or {}
+            body += ('<div class="sec">' +
+                     _result_html(route, str(got.get("token") or "x")) +
+                     '</div>')
+
+    return page("ROUTE · 路线规划", "路线规划",
+                "从家或任意起点出发，按距离挑一条尽量不重复的路。",
+                body, css=CSS, back=None)

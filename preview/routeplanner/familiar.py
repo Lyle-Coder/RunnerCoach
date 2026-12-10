@@ -1,5 +1,9 @@
 """只用「跑过的路段」生成样例，按「段数最少」优先。
 
+2026-12-10 第三次：**和线上同一套引擎**。以前这里读 `route_graph_full.json`、
+自己算高程，于是演示页和 App 里的规划差着一截（尤其爬升）。现在直接读共享
+路网 `data/routes/network.json`，用 `garmin_cn.routing` 的 DEM 出口校一遍。
+
 为什么：骨架边是 OSRM 车行图，实际落在国道/主干道上，用户从不去那里跑。
 2026-12-10 拉取了 2024-04 起的完整历史（1163 条活动），经验图 511.8km、2418 环。
 
@@ -33,7 +37,10 @@ from planner import (Path as RoutePath, _path_from_prev, build_loop,  # noqa: E4
                      dijkstra)
 from visualize import make_route, write_data  # noqa: E402
 
-SKEL = HERE / "route_graph_full.json"
+sys.path.insert(0, str(HERE.parent.parent))
+from garmin_cn.routing.export import apply_dem  # noqa: E402
+
+SKEL = HERE.parent.parent / "data" / "routes" / "network.json"
 TARGETS = [3, 5, 8, 10, 15, 21.1, 30, 42.2, 50, 70, 100]
 GPX_MAX_ID = 1_000_000
 
@@ -45,8 +52,9 @@ LOOP_TOL = 0.12                           # 单环允许偏离目标 12%
 def familiar_graph(g: Graph) -> Graph:
     s = Graph(home=g.home)
     s.nodes = dict(g.nodes)
-    s.edges = {k: e for k, e in g.edges.items()
-               if max(k[0][0], k[1][0]) < GPX_MAX_ID}
+    # 共享路网里「实跑过」= 有 owner；外部导入（两步路 GPX）没有 owner。
+    # 别再按节点 id 判断：两张图都用 50 m 网格键，量级一样，判不出来。
+    s.edges = {k: e for k, e in g.edges.items() if e.owners}
     return s
 
 
@@ -223,9 +231,9 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True):
         if not laps:
             return
         total = sum(p.length_m for p in laps)
-        # 硬窗口：偏离目标超过 12% 就不算候选。
-        # 否则「单段最长只有 43.3km」会硬顶 50km，交出一条差 13.5% 的路线。
-        if abs(total - target_m) / target_m > 0.12:
+        # 硬窗口：偏离目标超过 8% 就不算候选。口径跟线上保持一致
+        # （`routing/shape.HARD_WINDOW`）——12% 会让 50km 交出一条 44km。
+        if abs(total - target_m) / target_m > 0.08:
             return
         rho = 1.0 if kind == "familiar_loop" else _rho_of(laps, g)
         sc = plan_score(total, target_m, len(laps), rho)
@@ -257,7 +265,10 @@ def main():
     print("经验图:", fam.stats())
     home = min(fam.nodes, key=lambda n: haversine(
         fam.home[0], fam.home[1], fam.nodes[n][0], fam.nodes[n][1]))
-    dist, prev = dijkstra(fam, home)
+    # 选点用纯几何距离，走路用带权树（主干道 ×25 会把「半程点」整体带偏）
+    from planner import _shortest_distances
+    dist = _shortest_distances(fam, home)
+    _, prev = dijkstra(fam, home)
     reach = max(v for n, v in dist.items() if n != home) / 1000.0
     print(f"家出发最远单程 {reach:.1f} km（单段折返上限 {2*reach:.1f} km）")
 
@@ -283,6 +294,7 @@ def main():
 
         used = set(k for p in laps for k in p.edges)
         r = make_route(fam, home, target, laps, total, used, rho, kind, set())
+        r = apply_dem(r)                  # 和线上同源
         r["gpx_pct"] = 100.0
         r["other_pct"] = 0.0
         r["unique_km"] = round(r["distance_km"] / max(1.0, rho), 2)
