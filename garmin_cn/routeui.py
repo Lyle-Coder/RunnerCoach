@@ -234,7 +234,10 @@ def _map_svg(route: dict, token: str) -> str:
     _, yh = at(lat0 + 0.01, lon0)
     anchor = [round(lat0, 6), round(lon0, 6), round(sx, 1), round(sy, 1),
               round(0.01 / max(1e-6, xl - sx), 9), round(0.01 / max(1e-6, sy - yh), 9)]
-    parts.insert(1, ' data-anchor="%s"' % json.dumps(anchor))
+    # 必须拼进**开标签内部**：以前用 parts.insert(1, ...) 插在 `<svg …>` 结束符
+    # 之后，那个属性就变成了 SVG 里的一段文本节点，`getAttribute('data-anchor')`
+    # 永远是 null → 拖点那段 JS 直接 return，橙色圆点拖不动（2026-12-11 实测）。
+    parts[0] = (parts[0][:-1] + ' data-anchor="%s">' % json.dumps(anchor))
     parts.append(f'<text x="{W - 10}" y="{H - 9}" text-anchor="end" '
                  'font-size="10" fill="#8FA3B8" opacity=".75">高德地图</text>')
     parts.append("</svg>")

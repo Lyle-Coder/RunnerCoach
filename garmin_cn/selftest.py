@@ -8794,6 +8794,11 @@ def run() -> int:
         "空距离没有明确提示，点了「生成路线」会像没反应"
     assert "function go()" in _rui and "noKm()" in _rui, \
         "提交前没有校验距离（空 km 提交等于原地重画）"
+    # data-anchor 必须拼进 `<svg …>` **开标签内部**。以前用 parts.insert(1, …)
+    # 插在结束符之后，属性变文本节点、getAttribute 恒为 null，拖点 JS 直接 return
+    # ——橙色圆点拖不动（提示里却写着「拖动圆点微调」）。
+    assert "data-anchor" in _rui and "parts[0] = (parts[0][:-1]" in _rui, \
+        "data-anchor 又插到 <svg> 标签外面了，圆点会拖不动"
 
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
     # 只在显式配了 RC_RELAY_USER 时生效；密码只在这条链路上临时传递。
