@@ -69,9 +69,8 @@ def to_gpx(route: dict, name: str, cps: list[dict]) -> str:
         out.append(f'    <name>{c["name"]}</name>')
         out.append(f'    <desc>{c["km"]:.1f} km · 累计爬升 {c["asc"]} m</desc>')
         out.append('  </wpt>')
-    # 高程是「由路段爬升累加」的示意值，基准 400 m 会在长下坡后压到负海拔
-    # （子午峪 20 km 环实测 -109 m）。手表会照着这个数报高度，所以整体平移到
-    # 关中盆地的合理区间：最低不低于 350 m。
+    # 高程已经是 DEM 实测值（见 `apply_dem`），不再需要平移。留一个兜底：
+    # 旧调用方传进来的示意剖面可能落到负海拔，手表会照抄这个数。
     elev = route.get("elev") or []
     low = min(elev) if elev else 0.0
     lift = (350.0 - low) if low < 350.0 else 0.0
@@ -88,6 +87,44 @@ def to_gpx(route: dict, name: str, cps: list[dict]) -> str:
     out.append('  </trk>')
     out.append('</gpx>')
     return "\n".join(out)
+
+
+def apply_dem(route: dict) -> dict:
+    """用 DEM 逐点采样替换示意高程，并据此重算累计爬升。
+
+    为什么必须替换：`make_route` 的 elev 是「边爬升累加」的示意值，一条
+    30 km 的平路环能累出 292 m，但把它导成 GPX 再解析只剩 34 m —— 因为
+    示意剖面没有真实地形，解析器按坡度一过滤就抹平了。规划页和手表必须
+    用同一套数，否则用户第一眼就会发现两个数字打架。
+    """
+    from dem import DEM, ascent_of
+
+    coords = route.get("coords") or []
+    if not coords:
+        return route
+    dem = DEM()
+    ele, miss = [], 0
+    for lat, lon in coords:
+        h = dem.height(lat, lon)
+        if h is None:
+            miss += 1
+            h = ele[-1] if ele else 400.0
+        ele.append(round(h, 1))
+    route["elev"] = ele
+    # 逐段算，总和取各段之和：否则「总计」和下面每段的数字对不上，
+    # 用户一眼就看出矛盾。smooth=2 是 250 m 窗口，再大就把真实的塬坡抹平
+    # （实测 smooth=3 时 30 km 的平路环只剩 11 m）。
+    total_up = total_down = 0.0
+    for lap in route.get("laps") or []:
+        seg = ele[lap["start"]:lap["end"] + 1]
+        up, down = ascent_of(seg, smooth=2, min_gain=0.8)
+        lap["ascent_m"] = round(up)
+        total_up += up
+        total_down += down
+    route["ascent_m"] = round(total_up)
+    route["descent_m"] = round(total_down)
+    route["dem_miss"] = miss
+    return route
 
 
 def make_cps(route: dict, every_km: float = 10.0) -> list[dict]:
@@ -144,6 +181,7 @@ def cmd_plan(args):
         print("这个起点附近找不到合适的路线"); return 2
     used = set(k for x in laps for k in x.edges)
     r = make_route(g, node, args.km, laps, total, used, rho, kind, set())
+    r = apply_dem(r)
     print(f"→ {r['distance_km']:.2f} km · 爬升 {r['ascent_m']} m · "
           f"{'闭环' if kind == 'familiar_loop' else f'{len(laps)} 段折返'} · "
           f"ρ={rho:.2f}  ({time.time()-t0:.1f}s)")
