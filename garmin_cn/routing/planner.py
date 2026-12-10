@@ -55,6 +55,20 @@ OTHER_FACTOR = 0.86      # 别人跑过的边（共享池里有 owner 但不是�
 MAIN_FACTOR = 25.0       # 高速/快速路/G 国道：重罚而非禁止，否则可能整条无解
 
 
+def _mine(owners, me) -> bool:
+    """这条边算不算「我跑过」。
+
+    `me` 可以是单个身份，也可以是一组。为什么要一组：路网是用别名 `me`
+    引导出来的（`pool.bootstrap`），而线上每个请求带的是真实 user_id，
+    两者不相等——只比一个的话「我跑过的边」会永远是 0，熟路折扣完全失效。
+    """
+    if not owners:
+        return False
+    if isinstance(me, str):
+        return me in owners
+    return any(x in owners for x in me)
+
+
 def edge_w(g, e, me=None, safe=True) -> float:
     """边的检索代价。**只影响选路，不影响里程统计**。
 
@@ -70,9 +84,10 @@ def edge_w(g, e, me=None, safe=True) -> float:
     if safe and getattr(e, "road_class", "") == "main":
         return e.length_m * MAIN_FACTOR
     if me:
-        if me in (getattr(e, "owners", None) or ()):
+        owners = getattr(e, "owners", None) or ()
+        if _mine(owners, me):
             return e.length_m * OWN_FACTOR
-        if getattr(e, "owners", None):
+        if owners:
             return e.length_m * OTHER_FACTOR
     return e.length_m
 

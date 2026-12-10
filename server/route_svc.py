@@ -22,8 +22,22 @@ import time
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent
-# 共享路网在**部署根**的 data/routes（`server/` 的上一级），不在 server/data
-ROUTES = APP_DIR.parent / "data" / "routes"
+
+
+def routes_root() -> Path:
+    """共享路网目录。**两个候选都试**，因为部署布局有兩種：
+
+    - 仓库里：`server/route_svc.py` → 上一级 `data/routes`；
+    - 线上：文件被装到 `/opt/runnercoach/route_svc.py`（和 app.py 同级）
+      → 同目录下 `data/routes`。
+
+    写死一种就会在另一种布局上报「没有 route.addr」，而进程明明起来了
+    （2026-12-10 部署时就是这么踩的）。
+    """
+    for p in (APP_DIR / "data" / "routes", APP_DIR.parent / "data" / "routes"):
+        if p.is_dir():
+            return p
+    return APP_DIR / "data" / "routes"
 SOCK_TIMEOUT = 45
 CACHE_TTL = 45.0
 MAX_PARALLEL = 2
@@ -39,7 +53,7 @@ def addr_file() -> Path:
     env = (os.environ.get("RC_ROUTE_ADDR") or "").strip()
     if env:
         return Path(env)
-    return ROUTES / "route.addr"
+    return routes_root() / "route.addr"
 
 
 def _connect(timeout: float):
@@ -127,7 +141,7 @@ def gpx_file(token: str) -> Path | None:
 
     if not re.fullmatch(r"[0-9A-Za-z._-]{1,64}", token or ""):
         return None
-    p = ROUTES / "export" / f"{token}.gpx"
+    p = routes_root() / "export" / f"{token}.gpx"
     return p if p.is_file() else None
 
 

@@ -24,6 +24,12 @@ def apply_dem(route: dict, dem: DEM | None = None) -> dict:
     if not coords:
         return route
     dem = dem or DEM()
+    if not dem.available:
+        # 没有 PIL 就没法解 Terrarium 瓦片。此时**保留按边的累加值**——
+        # 那些边的 ascent 已经是 DEM 校正过的（recalc_dem.py），只是剖面
+        # 拿不到逐点海拔。总比把爬升清零好。
+        route["dem_error"] = "没有 PIL，剖面用路段累加值"
+        return route
     ele, miss = [], 0
     for lat, lon in coords:
         h = dem.height(lat, lon)

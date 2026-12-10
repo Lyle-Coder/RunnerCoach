@@ -31,7 +31,10 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from PIL import Image
+try:                          # PIL 是可选的：服务器上可能没装（实测 Debian 没有）
+    from PIL import Image
+except Exception:             # noqa: BLE001
+    Image = None
 
 from .paths import routes_dir
 
@@ -43,6 +46,11 @@ UA = {"User-Agent": "RunnerCoach/1.0 (+https://runnercoach.cn)"}
 class DEM:
     """按经纬度取高程（双线性插值），瓦片落盘缓存。"""
 
+    @property
+    def available(self) -> bool:
+        """能不能取高程。没装 PIL 就取不了——调用方据此决定是否回退。"""
+        return Image is not None
+
     def __init__(self, zoom: int = 13, cache: Path | None = None):
         self.z = zoom
         self.cache = Path(cache or (routes_dir() / "dem"))
@@ -53,6 +61,8 @@ class DEM:
 
     # ---------- 瓦片 ----------
     def _tile(self, tx: int, ty: int):
+        if Image is None:
+            return None
         hit = self._tiles.get((tx, ty), "miss")
         if hit != "miss":
             return hit

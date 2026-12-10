@@ -25,7 +25,7 @@ from pathlib import Path
 from .export import apply_dem, make_cps, write_gpx
 from .graph import Graph, haversine, load_graph
 from .paths import routes_dir
-from .planner import dijkstra
+from .planner import _mine, dijkstra
 from .shape import build_route, pick_plan
 
 CACHE_TTL = 30 * 60           # 路网文件变了就重载；顺手 30 分钟一次兜底
@@ -115,7 +115,7 @@ def _usage(g: Graph, used, me: str, names: dict) -> dict:
             roads[nm] = roads.get(nm, 0.0) + d
         elif not e.owners:
             ext += d
-        elif me in e.owners:
+        elif _mine(e.owners, me):
             own += d
         else:
             other += d
@@ -139,7 +139,10 @@ def plan(payload: dict) -> dict:
     if not (0.5 <= km <= MAX_KM):
         return {"ok": False, "error": f"距离要在 0.5–{MAX_KM:g} km 之间"}
 
-    me = str(payload.get("user") or "me")
+    # 身份用一组：真实 user_id + 引导路网时用的别名 `me`。
+    # 只传一个的话，线上所有边都会被当「别人跑过的」（实测 10 km 那条
+    # own_km=0），熟路折扣等于没开。
+    me = [str(payload.get("user") or "me"), "me"]
     g.me = me
 
     if raw_start in ("", "home", "家"):

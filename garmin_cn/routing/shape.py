@@ -22,6 +22,10 @@ from .planner import _path_from_prev, build_loop
 SEG_W, LEN_W, REP_W = 1.6, 2.5, 0.55     # 段数 / 长度误差 / 重复度
 LOOP_SEEDS = (1, 2, 3, 5, 8, 13)
 LOOP_TOL = 0.12                           # 单环允许偏离目标 12%
+# 单环搜索只在「可能真的存在」的尺度上做。经验路网里无重复闭环最大约 31 km，
+# 42 km 以上必然无解；而一次搜索是 6 个种子 × 最多 40 个折返点 × 2 次 Dijkstra
+# = 最多 480 次最短路，在服务器上要 40 秒（实测）。超过这个尺度直接走折返。
+LOOP_MAX_M = 35_000.0
 # 偏离目标超过这个比例就出局。12% 太松：50 km 会交出一条 44 km 的「单段折返」，
 # 只因为少切一段（段数在评分里权重最高）。8% 让「44 vs 2×25」这种选择翻过来，
 # 同时 42.2→43.0（2%）、21.1→21.5（1.9%）这些本来就贴的候选不受影响。
@@ -52,11 +56,13 @@ def rho_of(laps, g) -> float:
 
 def loop_candidates(g, home, target_m, want=1):
     """单环：两条边不相交路径拼成的闭环，ρ=1。"""
+    if target_m > LOOP_MAX_M:
+        return []
     out = []
     for seed in LOOP_SEEDS:
         try:
             found = build_loop(g, home, target_m, 0.0, tol_dist=0.2,
-                               max_b=80, seed=seed)
+                               max_b=40, seed=seed)
         except Exception:          # noqa: BLE001 - 单次搜索失败不该整页挂掉
             continue
         for p in found:
