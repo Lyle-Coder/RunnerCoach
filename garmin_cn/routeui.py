@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import base64
+import json
 
 from . import basemap as BM
 from .ui import esc, page
@@ -85,6 +86,11 @@ CSS = """
   border:1px solid var(--warn-line,#4a3a1a);border-radius:12px;padding:10px 12px;
   margin:10px 0 0}
 .rt-empty{color:var(--muted);font-size:13px;line-height:1.7;padding:14px 0}
+.rt-hint{font-size:12px;color:var(--muted);margin:8px 0 0;min-height:16px}
+.rt-loc{display:flex;gap:8px;margin-top:8px}
+.rt-loc .btn{flex:1}
+#rt-start{cursor:grab}
+#rt-start:active{cursor:grabbing}
 @media (max-width:520px){
   .rt-form{grid-template-columns:1fr 1fr}
   .rt-form>div:nth-of-type(3){grid-column:1/-1}
@@ -208,14 +214,21 @@ def _map_svg(route: dict, token: str) -> str:
         parts.append(f'<polyline points="{pts}" fill="none" '
                      f'stroke="{PALETTE[i % len(PALETTE)]}" stroke-width="4.2" '
                      'stroke-linejoin="round" stroke-linecap="round"/>')
-    # 起点：实心圆 + 白圈；终点与起点重合（闭环）时只画一个
+    # 起点：实心圆 + 白圈；终点与起点重合（闭环）时只画一个。
+    # `id` 给前端拖拽用：拖动它就是在改起点。
     sx, sy = at(coords[0][0], coords[0][1])
-    parts.append(f'<circle cx="{sx:.1f}" cy="{sy:.1f}" r="7" fill="#F0883E" '
-                 'stroke="#0B1220" stroke-width="2"/>')
+    parts.append(f'<circle id="rt-start" cx="{sx:.1f}" cy="{sy:.1f}" r="8" '
+                 'fill="#F0883E" stroke="#0B1220" stroke-width="2"/>')
     if route.get("kind") != "familiar_loop":
         ex, ey = at(coords[-1][0], coords[-1][1])
         parts.append(f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="5" fill="#E6EDF3" '
                      'stroke="#0B1220" stroke-width="2"/>')
+    lat0, lon0 = coords[0]
+    xl, _ = at(lat0, lon0 + 0.01)
+    _, yh = at(lat0 + 0.01, lon0)
+    anchor = [round(lat0, 6), round(lon0, 6), round(sx, 1), round(sy, 1),
+              round(0.01 / max(1e-6, xl - sx), 9), round(0.01 / max(1e-6, sy - yh), 9)]
+    parts.insert(1, ' data-anchor="%s"' % json.dumps(anchor))
     parts.append(f'<text x="{W - 10}" y="{H - 9}" text-anchor="end" '
                  'font-size="10" fill="#8FA3B8" opacity=".75">高德地图</text>')
     parts.append("</svg>")
@@ -366,8 +379,9 @@ def _result_html(route: dict, token: str) -> str:
 
     start = route.get("start") or {}
     note = route.get("note") or ""
+    took = (route.get("engine") or {}).get("elapsed_s")
     tip = (f'<div class="note">起点吸附 {start.get("snap_m", 0)} m · '
-           f'{esc(note)}</div>')
+           f'{esc(note)}' + (f' · 用时 {took:g}s' if took else "") + '</div>')
 
     return (hero +
             f'<div class="card" style="margin-top:12px">'
@@ -406,7 +420,8 @@ def _form_html(start: str, km, asc, status: dict) -> str:
                   f'{esc(start)}&km={p:g}">{p:g} km</a>')
 
     return (st +
-            '<form class="rt-form" method="get">'
+            '<form class="rt-form" method="get" id="rt-form" '
+            'onsubmit="return rtGo(this)">'
             '<div><label>起点</label>'
             f'<input name="start" value="{esc(start)}" placeholder="家 或 34.04,108.88">'
             '</div>'
@@ -419,7 +434,91 @@ def _form_html(start: str, km, asc, status: dict) -> str:
             '</div>'
             '<div class="rt-go"><button class="btn primary full" type="submit">'
             '生成路线</button></div></form>'
-            f'<div class="rt-chips">{chips}</div>')
+            f'<div class="rt-chips">{chips}</div>'
+            '<div class="rt-loc">'
+            '<button class="btn" type="button" id="rt-loc">用我的位置</button>'
+            '</div>'
+            '<div class="rt-hint" id="rt-hint">'
+            '起点可以填「家」或「纬度,经度」；也可以用定位，或生成后拖动地图上的橙色圆点微调。'
+            '</div>')
+
+
+JS = """<script>
+function rtGo(f){
+  var b = f.querySelector('button[type=submit]');
+  if (b) { b.disabled = true; b.textContent = '规划中…'; }
+  var h = document.getElementById('rt-hint');
+  if (h) h.textContent = '正在算路线，约 3–5 秒…';
+  return true;
+}
+(function(){
+  var hint = document.getElementById('rt-hint');
+  function say(t){ if (hint) hint.textContent = t; }
+  var form = document.getElementById('rt-form');
+  var input = form && form.querySelector('[name=start]');
+  var loc = document.getElementById('rt-loc');
+  function go(){
+    if (!form) return;
+    var b = form.querySelector('button[type=submit]');
+    if (b) { b.disabled = true; b.textContent = '规划中…'; }
+    say('正在算路线，约 3–5 秒…');
+    form.submit();
+  }
+  if (loc && input) {
+    loc.addEventListener('click', function(){
+      if (!navigator.geolocation) {
+        say('这个环境拿不到定位：直接填「纬度,经度」，或先生成一条再拖圆点');
+        return;
+      }
+      loc.disabled = true; loc.textContent = '定位中…';
+      navigator.geolocation.getCurrentPosition(function(p){
+        input.value = p.coords.latitude.toFixed(5) + ',' +
+                      p.coords.longitude.toFixed(5);
+        go();
+      }, function(err){
+        loc.disabled = false; loc.textContent = '用我的位置';
+        say('拿不到定位（' + ((err && err.message) || '被拒绝') +
+            '）：可以直接填坐标，或先生成一条再拖地图上的圆点');
+      }, {enableHighAccuracy: true, timeout: 8000, maximumAge: 60000});
+    });
+  }
+  var svg = document.querySelector('.rt-map');
+  var dot = svg && svg.querySelector('#rt-start');
+  if (!svg || !dot || !form || !input) return;
+  var a = null;
+  try { a = JSON.parse(svg.getAttribute('data-anchor')); } catch (e) { return; }
+  if (!a || a.length < 6) return;
+  var W = 720, H = 400, drag = false, pt = null;
+  function toSvg(e){
+    var r = svg.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width * W,
+            (e.clientY - r.top) / r.height * H];
+  }
+  function place(e){
+    var p = toSvg(e);
+    var x = Math.max(4, Math.min(W - 4, p[0]));
+    var y = Math.max(4, Math.min(H - 4, p[1]));
+    dot.setAttribute('cx', x); dot.setAttribute('cy', y);
+    /* a = [lat0, lon0, x0, y0, 度/px(x), 度/px(y)]：局部线性换算 */
+    pt = [a[0] + (a[3] - y) * a[5], a[1] + (x - a[2]) * a[4]];
+  }
+  dot.addEventListener('pointerdown', function(e){
+    drag = true;
+    try { dot.setPointerCapture(e.pointerId); } catch (e2) {}
+    e.preventDefault();
+    say('拖到想出发的位置，松手就会按新起点重算');
+  });
+  svg.addEventListener('pointermove', function(e){ if (drag) place(e); });
+  svg.addEventListener('pointerup', function(e){
+    if (!drag) return;
+    drag = false; place(e);
+    if (!pt) return;
+    input.value = pt[0].toFixed(5) + ',' + pt[1].toFixed(5);
+    go();
+  });
+  svg.addEventListener('pointercancel', function(){ drag = false; });
+})();
+</script>"""
 
 
 def render(qs: dict, web: bool = False) -> str:
@@ -457,4 +556,4 @@ def render(qs: dict, web: bool = False) -> str:
 
     return page("ROUTE · 路线规划", "路线规划",
                 "从家或任意起点出发，按距离挑一条尽量不重复的路。",
-                body, css=CSS, back=None)
+                body + JS, css=CSS, back=None)

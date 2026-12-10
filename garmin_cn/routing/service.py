@@ -82,6 +82,50 @@ def status() -> dict:
             "home": list(g.home)}
 
 
+TREE_TTL = 600.0          # 最短路树缓存 10 分钟
+
+
+def _trees(g: Graph, node, me):
+    """每个起点缓存一次 (几何距离, 带权最短路树)。
+
+    为什么要缓存：一次 Dijkstra 在服务器上 0.7 秒（3.8 万条边、纯 Python），
+    而「从家出发」这类请求会反复打同一个起点。缓存命中时整条规划从 4 秒降到
+    1 秒出头——「点了没反应」有一半是这里白等出来的。
+
+    键里必须带 `me`：带权树的权重取决于「谁在查」（熟路 ×0.62），换个身份
+    就得重算，否则第二个人会拿到第一个人的路线。
+    """
+    store = getattr(g, "_trees", None)
+    if store is None:
+        store = {}
+        g._trees = store
+    key = (node, tuple(me) if isinstance(me, (list, tuple)) else me)
+    hit = store.get(key)
+    if hit and time.time() - hit[0] < TREE_TTL:
+        return hit[1], hit[2]
+    dist_geo, _ = dijkstra(g, node, safe=False)
+    _, prev = dijkstra(g, node)
+    if len(store) > 6:                    # 别让缓存无限长
+        store.clear()
+    store[key] = (time.time(), dist_geo, prev)
+    return dist_geo, prev
+
+
+def familiar(g: Graph) -> Graph:
+    """只含「有人跑过」的边的子图，给单环搜索用（缓存在图对象上）。
+
+    节点表**共享**（不是拷贝）：3.4 万个节点的字典拷一份要几十毫秒，
+    而边对象本来就共享，索引到同一批对象就行。
+    """
+    sub = getattr(g, "_fam", None)
+    if sub is None:
+        sub = Graph(home=g.home, me=g.me)
+        sub.nodes = g.nodes
+        sub.edges = {k: e for k, e in g.edges.items() if e.owners}
+        g._fam = sub
+    return sub
+
+
 def near_node(g: Graph, lat: float, lon: float):
     node = min(g.nodes, key=lambda n: haversine(lat, lon, g.nodes[n][0],
                                                 g.nodes[n][1]))
@@ -162,9 +206,9 @@ def plan(payload: dict) -> dict:
     # - `prev` 用来真正走路，带安全/熟路权重（国道 ×25、熟路 ×0.62）。
     # 之前只用一棵带权树：主干道被 ×25 后，「离起点 15 km」的候选点会整体
     # 偏近，42/50/70 km 直接搜不出解（2026-12-10 演示脚本撞出来的）。
-    dist_geo, _ = dijkstra(g, node, safe=False)
-    _, prev = dijkstra(g, node)
-    laps, kind, total, rho = pick_plan(g, node, dist_geo, prev, km * 1000.0)
+    dist_geo, prev = _trees(g, node, me)
+    laps, kind, total, rho = pick_plan(g, node, dist_geo, prev, km * 1000.0,
+                                       loop_graph=familiar(g))
     if not laps:
         return {"ok": False,
                 "error": ("这个起点附近凑不出 %.0f km 的路线，"

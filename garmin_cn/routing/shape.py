@@ -20,7 +20,7 @@ from .planner import Path as RoutePath
 from .planner import _path_from_prev, build_loop
 
 SEG_W, LEN_W, REP_W = 1.6, 2.5, 0.55     # 段数 / 长度误差 / 重复度
-LOOP_SEEDS = (1, 2, 3, 5, 8, 13)
+LOOP_SEEDS = (1, 2, 3)
 LOOP_TOL = 0.12                           # 单环允许偏离目标 12%
 # 单环搜索只在「可能真的存在」的尺度上做。经验路网里无重复闭环最大约 31 km，
 # 42 km 以上必然无解；而一次搜索是 6 个种子 × 最多 40 个折返点 × 2 次 Dijkstra
@@ -180,8 +180,13 @@ def compose_dp(g, dist, prev, home, target_m, unit=100.0):
     return seq or None
 
 
-def pick_plan(g, home, dist, prev, target_m, want_loop=True):
-    """返回 (laps, kind, total_m, rho)：单环 > 单折返 > 多段折返。"""
+def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None):
+    """返回 (laps, kind, total_m, rho)：单环 > 单折返 > 多段折返。
+
+    `loop_graph` 只给单环搜索用：传「跑过的路」子图能把最短路次数不变、
+    每次代价降到 1/4（3.8 万边 → 8 千边，服务器单环搜索 3.6s → 0.9s）。
+    找到的边在全图上同样有效（边对象是共享的），后面走路仍用全图。
+    """
     best = None
 
     def offer(laps, kind):
@@ -197,7 +202,7 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True):
             best = (sc, laps, kind, total, rho)
 
     if want_loop:
-        for p in loop_candidates(g, home, target_m):
+        for p in loop_candidates(loop_graph or g, home, target_m):
             offer([p], "familiar_loop")
         if best is not None and best[0] < 0.55:      # 单环已经很贴，不必再算折返
             return best[1:]
