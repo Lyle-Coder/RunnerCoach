@@ -3699,8 +3699,10 @@ _SKIN_CSS = """
 .skinnow{font-size:10px;font-weight:600;color:var(--brand-ink);
   border:1px solid var(--line-brand);border-radius:999px;padding:2px 7px;
   white-space:nowrap;
-  /* 角标放到预览块右上角：在文字流里会把标题挤成两截，浮在预览上反而清楚 */
-  position:absolute;right:10px;top:50%;transform:translateY(-50%);z-index:3;
+  /* 角标放到预览块右上角：在文字流里会把标题挤成两截，浮在预览上反而清楚。
+     注意：绝不能再被下面的 .skindots,.skinmeta,.skinnow 共用规则改回 relative，
+     否则角标回到 flex 流里，压住标题并把它折成两行。 */
+  position:absolute;right:10px;top:8px;z-index:3;
   background:rgba(8,10,14,.42);
   -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 /* 右侧整块预览：与卡片同高、贴右边缘，向左渐隐融进卡片。
@@ -3708,7 +3710,7 @@ _SKIN_CSS = """
    否则文字会被压到预览底下。 */
 .skinopt{position:relative;overflow:hidden}
 .skingap{flex:0 0 54%;height:1px}
-.skindots,.skinmeta,.skinnow{position:relative;z-index:1}
+.skindots,.skinmeta{position:relative;z-index:1}
 .skinpeek{position:absolute;top:0;right:0;bottom:0;width:54%;
   pointer-events:none;overflow:hidden;
   -webkit-mask-image:linear-gradient(to right,rgba(0,0,0,0) 2%,#000 70%);
