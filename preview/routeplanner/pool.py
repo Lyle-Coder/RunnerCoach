@@ -115,7 +115,8 @@ class Pool:
                 descent_m=e["descent_m"], count=e.get("count", 1),
                 surface=e.get("surface", "road"),
                 owners=list(e.get("owners") or []),
-                src=e.get("src") or "gpx")
+                src=e.get("src") or "gpx",
+                road_class=e.get("road_class") or "")
         self.g = g
         self.meta = (json.loads(self.meta_path.read_text(encoding="utf-8"))
                      if self.meta_path.exists() else {})
@@ -133,7 +134,8 @@ class Pool:
                  "ascent_m": round(e.ascent_m, 2),
                  "descent_m": round(e.descent_m, 2),
                  "count": e.count, "surface": e.surface,
-                 "owners": e.owners, "src": e.src}
+                 "owners": e.owners, "src": e.src,
+                 "road_class": getattr(e, "road_class", "")}
                 for e in g.edges.values()
             ],
         }

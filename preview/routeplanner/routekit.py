@@ -187,6 +187,36 @@ def cmd_plan(args):
           f"ρ={rho:.2f}  ({time.time()-t0:.1f}s)")
     for k, lap in enumerate(r["laps"], 1):
         print(f"   段{k}  {lap['distance_km']:6.2f} km  +{lap['ascent_m']:4d} m")
+    # 安全口径要在输出里直说：用户最关心的就是「有没有把我带上国道」
+    # 四类必须互斥，否则「熟路」会把主干道也算进去，出现负数
+    main_km = own_km = other_km = ext_km = 0.0
+    for k in used:
+        e = g.edges[k]
+        d = e.length_m / 1000.0
+        if getattr(e, "road_class", "") == "main":
+            main_km += d
+        elif not e.owners:
+            ext_km += d
+        elif args.user in e.owners:
+            own_km += d
+        else:
+            other_km += d
+    print(f"   熟路 {own_km:.1f} · 他人 {other_km:.1f} · 外部 {ext_km:.1f}"
+          f" · 主干道 {main_km:.1f} km")
+    if main_km > 0.05:
+        names = {}
+        f = POOL_DIR / "mainroads_edges.json"
+        if f.exists():
+            names = json.loads(f.read_text(encoding="utf-8"))
+        road_km: dict[str, float] = {}
+        for k in used:
+            e = g.edges[k]
+            if getattr(e, "road_class", "") != "main":
+                continue
+            nm = names.get(f"{k[0][0]},{k[0][1]}|{k[1][0]},{k[1][1]}", "未命名")
+            road_km[nm] = road_km.get(nm, 0.0) + e.length_m / 1000.0
+        top = sorted(road_km.items(), key=lambda x: -x[1])[:3]
+        print("   其中 " + " · ".join(f"{n} {v:.1f}km" for n, v in top))
 
     cps = make_cps(r)
     tag = f"{args.start.replace(',', '-')}-{args.km:g}km"

@@ -53,9 +53,10 @@ class Path:
 
 OWN_FACTOR = 0.62        # 自己跑过的边
 OTHER_FACTOR = 0.86      # 别人跑过的边（共享池里有 owner 但不是自己）
+MAIN_FACTOR = 25.0       # 高速/快速路/G 国道：重罚而非禁止，否则可能整条无解
 
 
-def edge_w(g, e, me=None) -> float:
+def edge_w(g, e, me=None, safe=True) -> float:
     """边的检索代价。**只影响选路，不影响里程统计**。
 
     共享路网里同一张图要服务所有人，所以「优先我自己跑过的」不能靠拆图，
@@ -66,6 +67,9 @@ def edge_w(g, e, me=None) -> float:
     缩放，候选点会整体偏掉（实测 30 km 环直接搜不出解）。所以默认不加权，
     只有在「已经有一批候选、要按熟路重排」时才打开。
     """
+    # 安全优先：主干道不享受任何熟路折扣——跑过也不代表适合再跑一次
+    if safe and getattr(e, "road_class", "") == "main":
+        return e.length_m * MAIN_FACTOR
     if me:
         if me in (getattr(e, "owners", None) or ()):
             return e.length_m * OWN_FACTOR
@@ -101,7 +105,8 @@ def _path_from_prev(g, s, t, prev):
     return Path(nodes, edges, length, asc, desc)
 
 
-def dijkstra(g: Graph, s, banned=frozenset(), target=None, me=None):
+def dijkstra(g: Graph, s, banned=frozenset(), target=None, me=None,
+             safe=True):
     """最短路径树。banned 为禁止使用的边集。返回 (dist, prev)。"""
     dist = {s: 0.0}
     prev = {}
@@ -116,7 +121,7 @@ def dijkstra(g: Graph, s, banned=frozenset(), target=None, me=None):
             key = tuple(sorted((u, v)))
             if key in banned:
                 continue
-            nd = d + edge_w(g, e, me)
+            nd = d + edge_w(g, e, me, safe)
             if nd < dist.get(v, float("inf")):
                 dist[v] = nd
                 prev[v] = (u, e, key)
@@ -180,7 +185,14 @@ def search_paths(g, s, t, dist_m, asc_m, tol_dist=0.2, tol_asc=0.6,
 
 
 def _shortest_distances(g, s, banned=frozenset()):
-    d, _ = dijkstra(g, s, banned)
+    """找折返点用的**纯几何**距离。
+
+    这里绝不能带安全惩罚：`build_loop` 拿它挑「离起点 dist/2 的折返点」，
+    一旦距离被国道惩罚放大，候选点会整体偏近，最后一条都凑不够目标长度
+    （实测：给主干道 ×8 后，家附近 30 km 环直接搜不出解）。
+    安全只作用于「两点之间怎么走」，不作用于「挑哪个点」。
+    """
+    d, _ = dijkstra(g, s, banned, safe=False)
     return d
 
 

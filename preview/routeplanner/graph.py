@@ -52,6 +52,8 @@ class Edge:
     # 检索时自己的边打折，别人的次之，外部导入的不打折。
     owners: list = field(default_factory=list)
     src: str = "gpx"          # gpx=实跑轨迹 / ext=外部导入（两步路、赛事 GPX）
+    # "main" = 高速/快速路/G 国道。检索时重罚，见 planner.MAIN_FACTOR。
+    road_class: str = ""
 
 
 @dataclass
@@ -247,7 +249,8 @@ def save_graph(g: Graph, path: Path):
              "ascent_m": round(e.ascent_m, 2),
              "descent_m": round(e.descent_m, 2),
              "count": e.count, "surface": e.surface,
-             "owners": e.owners, "src": e.src}
+             "owners": e.owners, "src": e.src,
+             "road_class": getattr(e, "road_class", "")}
             for e in g.edges.values()
         ],
         "used_tracks": getattr(g, "stats_used", 0),
@@ -265,7 +268,8 @@ def load_graph(path: Path) -> Graph:
                             ascent_m=e["ascent_m"], descent_m=e["descent_m"],
                             count=e["count"], surface=e.get("surface", "road"),
                             owners=list(e.get("owners") or []),
-                            src=e.get("src") or "gpx")
+                            src=e.get("src") or "gpx",
+                            road_class=e.get("road_class") or "")
     return g
 
 
