@@ -424,6 +424,24 @@ class GarminCNAuth:
         try:
             profile = client.profile()
         except SessionExpired as e:
+            # 单个接口 403 不等于票失效：`socialProfile` 会被网关当风控挡掉
+            # （2026-12-10 线上：同一张票打 settings 通、打 activities 也通，
+            # 只有它 403），照旧判 expired 就会「登录→403→再登录」死循环。
+            # 再问一个轻量接口，两个都拒才算真的过期。
+            verdict = "unknown"        # denied=都拒 / alive=还能用 / unknown=没验成
+            try:
+                alt = client.user_settings()
+                verdict = "alive" if alt is not None else "unknown"
+            except SessionExpired:
+                verdict = "denied"
+            except Exception:      # noqa: BLE001 - 网络问题不下结论
+                verdict = "unknown"
+            if verdict == "alive":
+                self.last_verify = f"数据接口部分拒绝，会话仍可用：{e}"
+                return "unknown", None
+            if verdict == "unknown":
+                self.last_verify = f"数据接口拒绝访问，二次校验没做成：{e}"
+                return "unknown", None
             self.last_verify = f"数据接口拒绝访问：{e}"
             return "expired", None
         except Exception as e:

@@ -1688,6 +1688,24 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         )
     }
 
+    /**
+     * 浏览器登录做完了、但数据接口仍拒绝。
+     *
+     * 不自动重开登录页——那会变成死循环。先把「可能是佳明侧」这条信息
+     * 摆出来，让用户自己决定要不要再登一次。
+     */
+    private fun showLoginFailed(why: String) {
+        LangDialog(this)
+            .setTitle("佳明登录没生效")
+            .setMessage("$why\n\n" +
+                "先用手机浏览器打开 connect.garmin.cn：\n" +
+                "· 浏览器能正常进 → 再登一次多半就好了\n" +
+                "· 浏览器也报错 → 是佳明侧的问题，过一会儿再试")
+            .setPositiveButton("再试一次") { _, _ -> openGarminWebLogin() }
+            .setNegativeButton("知道了", null)
+            .show()
+    }
+
     private fun finishGarminWebLogin(cookies: String) {
         val card = showLoginCard("正在校验佳明登录", "来自应用内浏览器")
         thread {
@@ -1698,8 +1716,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     toast("登录成功")
                     doSync()
                 } else {
-                    askGarminLogin(err = r.optString("error")
-                        .ifBlank { "登录态没通过校验" })
+                    // 失败后**不能**自动再开登录页：adopt 已经拿数据接口验过一遍，
+                    // 这次失败说明这张票佳明侧不认（风控 / SSO 会话被清）。
+                    // 以前这里直接 askGarminLogin()，于是「登录→403→登录」自己
+                    // 转起来，用户看到的就是一直报 403 加循环登录。
+                    showLoginFailed(r.optString("error").ifBlank { "登录态没通过校验" })
                 }
             }
         }

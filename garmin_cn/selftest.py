@@ -8020,7 +8020,7 @@ def run() -> int:
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
     # 每次发版要同步改这里（本次 2.1.67 → 239：修静默续签把旧 JWT 当新票）。
-    assert 'versionCode = 240' in (
+    assert 'versionCode = 241' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。
@@ -8051,6 +8051,27 @@ def run() -> int:
         "登录页没识别佳明错误页，会卡在 Laces Came Undone"
     assert _lgs.index("clearGarminCookies()") < _lgs.index("browser.loadUrl(SIGNIN)"), \
         "清 Cookie 排在了加载登录页之后，等于没清"
+    # 2026-12-10 第二轮：静默续签无效 → 403 → 弹登录 → 又 403，自己转成死循环。
+    # 四个抓手缺一不可：
+    #   ① 登录页带 rememberMe，否则 SSO 会话空闲一小时就作废，第二天必重登；
+    #   ② hasSession 命中后要等一会儿再回传，CAS 的 302 中途会先写临时票；
+    #   ③ 导出的 Cookie 按实际来源域标注，CASTGC 跟错域续期就拿不到 SSO 会话；
+    #   ④ adopt 失败**不能**自动再开登录页，那正是死循环本身。
+    assert "rememberMe=true" in _lgs, "登录 URL 又丢了 rememberMe，SSO 会话活不过一小时"
+    assert "finishPending" in _lgs, "登录回传又变成立刻交票，会抓到 302 中途的临时票"
+    assert '.put("domain", host)' in _lgs, \
+        "Cookie 域又写死成 connect.garmin.cn，CASTGC 会跟错域"
+    _main = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt")
+    _mgs = _main.read_text(encoding="utf-8")
+    assert "showLoginFailed(" in _mgs, "adopt 失败没有独立提示，会又走回自动弹登录"
+    _fail_block = _mgs[_mgs.index("showLoginFailed(r.optString(\"error\")"):]
+    _fail_block = _fail_block[:_fail_block.index("}")]
+    assert "askGarminLogin" not in _fail_block, \
+        "adopt 失败又自动弹登录页了，这就是「登录→403→登录」死循环"
+    # verify 不能被单个接口的 403 判成会话过期：socialProfile 会被网关风控挡掉。
+    _asrc = (ROOT / "garmin_cn/auth.py").read_text(encoding="utf-8")
+    assert "client.user_settings()" in _asrc, \
+        "验票没有第二个接口兜底，单接口 403 就会把人踢回登录"
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
     # 请求都没发**；9 秒后撤开屏就是黑屏。比较前必须先确认当前 URL 是本机页。
