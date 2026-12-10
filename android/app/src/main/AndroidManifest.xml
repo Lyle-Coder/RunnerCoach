@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 路线页的「定位」：只用来取当前坐标当起点，不在后台采集 -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- 系统日历提醒：把「该订了」和已确定的行程写成日历事件，由系统日历
          负责到点通知。两个都是危险权限，用户点「日历提醒」时才申请。 -->

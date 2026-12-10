@@ -165,6 +165,10 @@ class MainActivity : Activity() {
     /** 附件要落到哪一场：按钮上带着 slug，不回落到「下一场」 */
     private var pendingAttachSlug: String? = null
     // 页面里 <input type=file> 的回调，选完照片要把 Uri 交回去，否则 WebView 一直等
+    /** 网页 geolocation 的挂起回调：系统授权框回来之后再答复它。 */
+    private var geoCallback: android.webkit.GeolocationPermissions.Callback? = null
+    private var geoOrigin: String? = null
+
     private var pendingFileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
 
     private val api: PyObject by lazy { Python.getInstance().getModule("garmin_cn.appapi") }
@@ -239,6 +243,9 @@ class MainActivity : Activity() {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.textZoom = 100
+            // 路线页要用 navigator.geolocation 取起点。WebView 默认关着它，
+            // 而且真正弹系统授权框的是下面 onGeolocationPermissionsShowPrompt。
+            settings.setGeolocationEnabled(true)
             // 关掉 WebView 自己的越界发光，否则到顶继续下拉会先弹一下再被接管
             overScrollMode = View.OVER_SCROLL_NEVER
             // 页面里的 data-aid 行点一下就出该活动的图；桥只挂在本机页面上
@@ -265,6 +272,31 @@ class MainActivity : Activity() {
                         pendingFileCallback = null
                         toast("打不开相册：" + (t.message ?: t.javaClass.simpleName))
                         false
+                    }
+                }
+
+                // 路线页的「定位」按钮：网页里的 geolocation 最终由这里决定给不给。
+                // 以前没这个回调，WebView 一律拒，页面只能显示「拿不到定位」。
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String?,
+                    cb: android.webkit.GeolocationPermissions.Callback?
+                ) {
+                    if (cb == null) return
+                    val fine = android.Manifest.permission.ACCESS_FINE_LOCATION
+                    if (checkSelfPermission(fine) == PackageManager.PERMISSION_GRANTED) {
+                        cb.invoke(origin, true, false)
+                        return
+                    }
+                    geoCallback = cb
+                    geoOrigin = origin
+                    try {
+                        requestPermissions(
+                            arrayOf(fine,
+                                android.Manifest.permission.ACCESS_COARSE_LOCATION),
+                            REQ_GEO)
+                    } catch (t: Throwable) {
+                        geoCallback = null
+                        cb.invoke(origin, false, false)
                     }
                 }
             }
@@ -5240,6 +5272,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             WebView(this).apply {
                 settings.javaScriptEnabled = true
                 settings.textZoom = 100
+            // 路线页要用 navigator.geolocation 取起点。WebView 默认关着它，
+            // 而且真正弹系统授权框的是下面 onGeolocationPermissionsShowPrompt。
+            settings.setGeolocationEnabled(true)
                 // 离屏也必须挂进窗口才会真正渲染；软件层避免取不到内容
                 setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 translationY = 8000f
@@ -5626,6 +5661,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             settings.loadWithOverviewMode = false
             // 系统字体缩放会撑破固定版心（主 WebView 也是这么设的）。
             settings.textZoom = 100
+            // 路线页要用 navigator.geolocation 取起点。WebView 默认关着它，
+            // 而且真正弹系统授权框的是下面 onGeolocationPermissionsShowPrompt。
+            settings.setGeolocationEnabled(true)
             // 100% 时 1 CSS px = 1dp = density 个物理像素；降到 100/density
             // 就约等于 1 CSS px = 1 物理像素。探针还会实测并二次校正。
             setInitialScale((100.0 * k / density).roundToInt().coerceIn(10, 100))
@@ -6689,6 +6727,16 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_GEO) {
+            // 网页还在等这个回调；无论允许与否都要回话，否则它一直挂着。
+            val ok = grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            geoCallback?.invoke(geoOrigin, ok, false)
+            geoCallback = null
+            geoOrigin = null
+            if (!ok) toast("没给定位权限：可以直接填坐标，或生成后拖地图上的圆点")
+            return
+        }
         if (requestCode != REQ_CALENDAR) return
         if (grantResults.isNotEmpty() &&
             grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
@@ -6790,6 +6838,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
          *  （1.3.0 实测：点「传附件」弹出「正在识别 CP 表…」）。 */
         const val REQ_ATTACH = 1009
         const val REQ_FILE_CHOOSER = 1007
+        const val REQ_GEO = 1011   // 1008 已被 REQ_CALENDAR 占用
         /** 系统日历读写权限申请 */
         const val REQ_CALENDAR = 1008
         /** 通知权限（Android 13+）。没授权时通知会被系统静默丢弃，不报错。 */

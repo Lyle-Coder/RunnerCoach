@@ -485,6 +485,17 @@ class _Handler(SimpleHTTPRequestHandler):
             # 路线规划：页面和网页版同一份（`routeui.render`）。规划本身走
             # `routing.client`——手机上没有共享路网，它会落到云端接口。
             q = parse_qs(u.query)
+            pin = (q.get("sethome") or [""])[0]
+            if pin:
+                from .routing import prefs as RP
+                pt = RP.parse_point(pin)
+                if pt:
+                    RP.set_home(*pt)
+                back = "/route?start=" + quote("家")
+                km = (q.get("km") or [""])[0]
+                if km:
+                    back += "&km=" + quote(km)
+                return self._see_other(back)
             tok = (q.get("gpx") or [""])[0]
             if tok:
                 return self._route_gpx(str(tok))

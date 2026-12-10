@@ -5441,6 +5441,28 @@ def _route_page(handler, me, qs) -> None:
     页面里的 `?gpx=<token>` 是同一入口的下载分支——不用再开一条路由，
     相对链接在 App 和网页里都能落到自己这一侧。
     """
+    # 「设为家」：把这次吸附出来的起点写成这个用户的家。写文件放在父进程
+    # 做——渲染子进程只读页面，写偏好不该塞进渲染里（何况它还要重定向）。
+    pin = str((qs.get("sethome") or [""])[0] or "").strip()
+    if pin:
+        try:
+            lat, lon = (float(x) for x in pin.split(",", 1))
+        except ValueError:
+            lat = lon = 0.0
+        if (-90 <= lat <= 90 and -180 <= lon <= 180) and not (lat == 0 and lon == 0):
+            d = _home(int(me["user_id"])) / "data"
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "route_home.json").write_text(
+                    json.dumps({"lat": round(lat, 6), "lon": round(lon, 6)},
+                               ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+        back = "/app/route?start=" + urllib.parse.quote("家")
+        km = str((qs.get("km") or [""])[0] or "").strip()
+        if km:
+            back += "&km=" + urllib.parse.quote(km)
+        return _redirect(handler, back)
     tok = str((qs.get("gpx") or [""])[0] or "").strip()
     if tok:
         import route_svc

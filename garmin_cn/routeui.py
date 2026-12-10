@@ -19,6 +19,7 @@ import base64
 import json
 
 from . import basemap as BM
+from .routing import prefs
 from .ui import esc, page
 
 # 代码包是覆盖式的：老包里可能只有这一页、没有 `routing/` 子包（2026-12-11
@@ -87,8 +88,13 @@ CSS = """
   margin:10px 0 0}
 .rt-empty{color:var(--muted);font-size:13px;line-height:1.7;padding:14px 0}
 .rt-hint{font-size:12px;color:var(--muted);margin:8px 0 0;min-height:16px}
-.rt-loc{display:flex;gap:8px;margin-top:8px}
-.rt-loc .btn{flex:1}
+.rt-inline{display:flex;gap:6px}
+.rt-inline input{flex:1;min-width:0}
+.rt-mini{flex:0 0 auto;min-height:42px;padding:0 12px;font-size:13px}
+.rt-home{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;
+  font-size:12px;color:var(--muted);margin:6px 0 0}
+.rt-home a{color:var(--brand-ink);text-decoration:none}
+.rt-home b{color:var(--ink-3);font-weight:600;font-variant-numeric:tabular-nums}
 #rt-start{cursor:grab}
 #rt-start:active{cursor:grabbing}
 @media (max-width:520px){
@@ -380,8 +386,17 @@ def _result_html(route: dict, token: str) -> str:
     start = route.get("start") or {}
     note = route.get("note") or ""
     took = (route.get("engine") or {}).get("elapsed_s")
-    tip = (f'<div class="note">起点吸附 {start.get("snap_m", 0)} m · '
-           f'{esc(note)}' + (f' · 用时 {took:g}s' if took else "") + '</div>')
+    # 起点是用户给的那个点吸附到路网上的结果。把它原样报出来，并给一个
+    # 「设为家」——这是「家」第一次有确定位置的时刻，顺手就能记住。
+    pin = ""
+    if start.get("lat") is not None:
+        pin = ('<span> · 起点 <b>%.5f, %.5f</b>（吸附 %s m）</span>'
+               '<a href="?sethome=%.6f,%.6f&km=%g">设为家</a>'
+               % (start["lat"], start["lon"], start.get("snap_m", 0),
+                  start["lat"], start["lon"], total))
+    tip = (f'<div class="rt-home" style="margin-top:8px">'
+           f'<span>{esc(note)}</span>' + pin +
+           (f'<span>· 用时 {took:g}s</span>' if took else "") + '</div>')
 
     return (hero +
             f'<div class="card" style="margin-top:12px">'
@@ -397,7 +412,7 @@ def _result_html(route: dict, token: str) -> str:
             '不是真实补给站。</div></div></div>' + gpx)
 
 
-def _form_html(start: str, km, asc, status: dict) -> str:
+def _form_html(start: str, km, asc, status: dict, home=None) -> str:
     st = ""
     if status.get("ok"):
         if status.get("mode") == "cloud":
@@ -412,6 +427,16 @@ def _form_html(start: str, km, asc, status: dict) -> str:
         st = (f'<div class="rt-warn"><span>⚠</span><span>'
               f'{esc(str(status["error"]))}</span></div>')
 
+    # 「家」到底在哪：存过就报出来，没存过就说明白（别让它是个魔法字符串）。
+    # 服务器端路网也有一个 home，但那是**建图那个人**的家，只作兜底。
+    if home:
+        home_line = ('<div class="rt-home"><span>家 = <b>%.5f, %.5f</b></span>'
+                     '<span>（点结果里的「设为家」可以改）</span></div>'
+                     % (home[0], home[1]))
+    else:
+        home_line = ('<div class="rt-home"><span>家 = <b>未设置</b></span>'
+                     '<span>先用服务器上的落点，生成后在结果里点「设为家」</span></div>')
+
     chips = ""
     cur = f"{km:g}" if isinstance(km, float) else ""
     for p in PRESETS:
@@ -423,8 +448,10 @@ def _form_html(start: str, km, asc, status: dict) -> str:
             '<form class="rt-form" method="get" id="rt-form" '
             'onsubmit="return rtGo(this)">'
             '<div><label>起点</label>'
+            '<div class="rt-inline">'
             f'<input name="start" value="{esc(start)}" placeholder="家 或 34.04,108.88">'
-            '</div>'
+            '<button class="btn rt-mini" type="button" id="rt-loc">定位</button>'
+            '</div></div>'
             '<div><label>距离 km</label>'
             f'<input name="km" inputmode="decimal" value="{esc(cur)}" '
             'placeholder="30"></div>'
@@ -435,11 +462,10 @@ def _form_html(start: str, km, asc, status: dict) -> str:
             '<div class="rt-go"><button class="btn primary full" type="submit">'
             '生成路线</button></div></form>'
             f'<div class="rt-chips">{chips}</div>'
-            '<div class="rt-loc">'
-            '<button class="btn" type="button" id="rt-loc">用我的位置</button>'
-            '</div>'
+            f'{home_line}'
             '<div class="rt-hint" id="rt-hint">'
-            '起点可以填「家」或「纬度,经度」；也可以用定位，或生成后拖动地图上的橙色圆点微调。'
+            '「家」按你保存的位置算；没设过就先用服务器上的那个点。'
+            '也可以直接填「纬度,经度」，或生成后拖动地图上的橙色圆点微调。'
             '</div>')
 
 
@@ -522,16 +548,22 @@ function rtGo(f){
 
 
 def render(qs: dict, web: bool = False) -> str:
-    start = str(_one(qs, "start", "家")).strip() or "家"
+    start = str(_one(qs, "start", "")).strip()
     km = _num(qs, "km", None, cap=200.0)
     asc = _num(qs, "asc", None, cap=6000.0)
+    home = prefs.home_point()
+    # 输入框里显示「家」这个词，但真正送出去的是坐标：后端（云端）不知道
+    # 这台机器的家在哪，只有坐标是确定的。
+    send = start or "家"
+    if send in ("家", "home") and home:
+        send = "%.6f,%.6f" % home
 
     if client is None:
         st = {"ok": False,
               "error": "这一版还没有路线引擎（缺 routing 模块），更新到最新版本后再试"}
     else:
         st = client.status()
-    body = _form_html(start, km, asc, st)
+    body = _form_html(start or "家", km, asc, st, home)
 
     if km is None:
         body += ('<div class="rt-empty">给一个距离，就能得到一条从起点出发、'
@@ -541,7 +573,7 @@ def render(qs: dict, web: bool = False) -> str:
         body += ('<div class="rt-warn" style="margin-top:14px"><span>⚠</span>'
                  '<span>这一版还没有路线引擎，更新到最新版本后再试。</span></div>')
     else:
-        payload = {"start": start, "km": km}
+        payload = {"start": send, "km": km}
         if asc:
             payload["asc"] = asc
         got = client.plan(payload)
