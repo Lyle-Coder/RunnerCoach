@@ -42,6 +42,7 @@ class GarminLoginActivity : Activity() {
     private lateinit var browser: WebView
     private lateinit var address: TextView
     private var completed = false
+    private var retried = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,11 +89,27 @@ class GarminLoginActivity : Activity() {
 
                 override fun onPageFinished(view: WebView, url: String) {
                     val uri = Uri.parse(url)
-                    if (isGarminPage(uri)) {
-                        address.text = "佳明账号登录 · ${uri.host}"
-                        // 换票成功那一刻 JWT_WEB 就落进 CookieManager 了，
-                        // 不必等某个具体页面渲染完。
-                        if (hasSession()) finishWithCookies()
+                    if (!isGarminPage(uri)) return
+                    address.text = "佳明账号登录 · ${uri.host}"
+                    // 换票成功那一刻 JWT_WEB 就落进 CookieManager 了，
+                    // 不必等某个具体页面渲染完。
+                    if (hasSession()) {
+                        finishWithCookies()
+                        return
+                    }
+                    // 佳明的 "Looks Like Our Laces Came Undone" 是它自己的
+                    // 错误页。旧 SSO Cookie 半死不活时会被重定向到这里，
+                    // 表现是「登录页根本打不开」。清一次旧 Cookie 再试，
+                    // 只重试一次，避免把真正的服务故障刷成死循环。
+                    view.evaluateJavascript(
+                        "(document.body && document.body.innerText.indexOf('Laces Came Undone')>=0) ? '1' : '0'"
+                    ) { res ->
+                        if (!completed && !retried && res == "\"1\"") {
+                            retried = true
+                            clearGarminCookies()
+                            address.text = "登录页异常，已清除旧登录态，正在重试…"
+                            view.postDelayed({ view.loadUrl(SIGNIN) }, 300)
+                        }
                     }
                 }
 
@@ -107,6 +124,9 @@ class GarminLoginActivity : Activity() {
         }
         layout.addView(browser, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         setContentView(layout)
+        // 手动登录页必须是干净起点：上一次登录留下的 SSO/JWT Cookie
+        // 如果已经半失效，佳明会直接回错误页，而不是登录表单。
+        clearGarminCookies()
         browser.loadUrl(SIGNIN)
     }
 
@@ -122,6 +142,30 @@ class GarminLoginActivity : Activity() {
         // 出了佳明域名就不该再走了（比如邮箱里点进来的外链）
         address.text = "请在佳明页面里完成登录"
         return true
+    }
+
+    /** 清掉 WebView 里的 .garmin.cn Cookie，回到真正的登录页。 */
+    private fun clearGarminCookies() {
+        val cm = CookieManager.getInstance()
+        val names = HashSet<String>()
+        for (url in listOf("https://connect.garmin.cn", "https://sso.garmin.cn")) {
+            val raw = cm.getCookie(url) ?: continue
+            for (part in raw.split(";")) {
+                val n = part.substringBefore("=").trim()
+                if (n.isNotEmpty()) names.add(n)
+            }
+        }
+        names.addAll(listOf(
+            "JWT_WEB", "SESSIONID", "CASTGC", "GARMIN-SSO", "GARMIN-SSO-GUID",
+            "session", "SESSION", "connect-csrf-token"
+        ))
+        for (n in names) {
+            for (url in listOf("https://connect.garmin.cn", "https://sso.garmin.cn")) {
+                cm.setCookie(url, "$n=; Max-Age=0; path=/")
+                cm.setCookie(url, "$n=; Max-Age=0; path=/; domain=.garmin.cn")
+            }
+        }
+        cm.flush()
     }
 
     private fun hasSession(): Boolean {

@@ -7996,7 +7996,7 @@ def run() -> int:
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
     # 每次发版要同步改这里（本次 2.1.67 → 239：修静默续签把旧 JWT 当新票）。
-    assert 'versionCode = 239' in (
+    assert 'versionCode = 240' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。
@@ -8017,6 +8017,16 @@ def run() -> int:
         "静默续签没摘旧 JWT_WEB，会把过期票当新票"
     assert "v != oldJwt" in _sgs, \
         "hasJwt 没和旧票比较，登录页第一帧就会误判成功"
+    # 2026-12-10：佳明 "Laces Came Undone" 错误页多半是旧 SSO Cookie 半失效。
+    # 手动登录页必须是干净起点，并在错误页上清一次 Cookie 重试。
+    _login = (ROOT / "android/app/src/main/java/mm/runnercoach/app/GarminLoginActivity.kt")
+    _lgs = _login.read_text(encoding="utf-8")
+    assert "private fun clearGarminCookies()" in _lgs, \
+        "登录页没有清旧 Cookie 的兜底"
+    assert "Laces Came Undone" in _lgs, \
+        "登录页没识别佳明错误页，会卡在 Laces Came Undone"
+    assert _lgs.index("clearGarminCookies()") < _lgs.index("browser.loadUrl(SIGNIN)"), \
+        "清 Cookie 排在了加载登录页之后，等于没清"
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
     # 请求都没发**；9 秒后撤开屏就是黑屏。比较前必须先确认当前 URL 是本机页。
