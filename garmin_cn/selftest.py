@@ -8778,6 +8778,13 @@ def run() -> int:
     _uisrc = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
     assert _uisrc.count('"路线规划"') >= 2, \
         "「我的」页只加了一个入口（网页版或 App 少一个）"
+    # 代码包必须**递归**收模块：`garmin_cn/routing/` 是子包，只 glob 顶层
+    # 会在真机上报 ModuleNotFoundError（2026-12-11 已踩），而且页面还得能降级。
+    _pc = (ROOT / "tools/publish_code.py").read_text(encoding="utf-8")
+    assert 'rglob("*.py")' in _pc and 'relative_to(SRC)' in _pc, \
+        "发布脚本只收顶层模块，子包（routing）不会进代码包"
+    assert "from .routing import client" in _rui and "client = None" in _rui, \
+        "routeui 没有「缺 routing 子包」的降级，老代码包会让整页报错"
 
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
     # 只在显式配了 RC_RELAY_USER 时生效；密码只在这条链路上临时传递。

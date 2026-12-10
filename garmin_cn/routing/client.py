@@ -76,49 +76,25 @@ def _via_local(payload: dict, act: str) -> dict | None:
     return service.status() if act == "status" else service.plan(payload)
 
 
-def _platform() -> tuple[str, str]:
-    try:
-        from .. import llm
+def _cloud_plan(payload: dict) -> dict:
+    """走云端接口。**复用 `account.request`**，别再手写 urllib：
 
-        cfg = llm.load_config()
-    except Exception:        # noqa: BLE001
-        return "", ""
-    return (str(cfg.get("platform_base") or "").rstrip("/"),
-            str(cfg.get("platform_token") or ""))
+    - 令牌在 `account.token()`（和群组/账号同一套），不是 llm 的 platform_token；
+    - 自签证书要先经 `tlstrust.install()` 才连得上（App 直连 IP 时）；
+    - 未登录时它给的是「还没登录」而不是一串 URLError。
 
+    以前这里自己拼 Authorization + llm 的令牌，App 上必然 401。
+    """
+    from .. import account
 
-def _via_cloud(payload: dict, act: str) -> dict:
-    import urllib.error
-    import urllib.request
-
-    base, token = _platform()
-    if not base:
-        return {"ok": False, "error": "没有可用的路线服务：既没有本机路网，也没配平台地址"}
-    if act == "status":
-        return {"ok": True, "mode": "cloud", "total_km": None,
-                "note": "路线在服务器端计算"}
     body = dict(payload)
     body.setdefault("user", "me")
-    req = urllib.request.Request(
-        f"{base}/v1/route/plan",
-        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json",
-                 "User-Agent": "RunnerCoach/route",
-                 **({"Authorization": f"Bearer {token}",
-                     "X-Platform-Token": token} if token else {})})
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            return json.loads(r.read().decode("utf-8", "replace"))
-    except urllib.error.HTTPError as e:
-        try:
-            data = json.loads(e.read().decode("utf-8", "replace"))
-            if isinstance(data, dict) and data.get("error"):
-                return {"ok": False, "error": str(data["error"])}
-        except Exception:    # noqa: BLE001
-            pass
-        return {"ok": False, "error": f"路线服务返回 HTTP {e.code}"}
-    except Exception as e:   # noqa: BLE001 - 断网/超时都要给人话
-        return {"ok": False, "error": f"连不上路线服务：{type(e).__name__}"}
+    ok, data = account.request("POST", "/v1/route/plan", body, timeout=TIMEOUT)
+    if not ok:
+        return {"ok": False,
+                "error": str(data.get("error") or "路线服务没有响应"),
+                "need_login": bool(data.get("need_login"))}
+    return data if isinstance(data, dict) else {"ok": False, "error": "路线服务返回格式不对"}
 
 
 def status() -> dict:
@@ -126,7 +102,8 @@ def status() -> dict:
         got = fn({}, "status")
         if got:
             return got
-    return _via_cloud({}, "status")
+    return {"ok": True, "mode": "cloud", "total_km": None,
+            "note": "路线在服务器端计算"}
 
 
 def plan(payload: dict) -> dict:
@@ -134,7 +111,7 @@ def plan(payload: dict) -> dict:
         got = fn(payload, "plan")
         if got:
             return got
-    return _via_cloud(payload, "plan")
+    return _cloud_plan(payload)
 
 
 def gpx(token: str) -> bytes | None:
@@ -152,13 +129,20 @@ def gpx(token: str) -> bytes | None:
             return local.read_bytes()
         except OSError:
             pass
-    base, _token = _platform()
-    if not base:
-        return None
+    # 手机上：走 account 那套（自带令牌与自签证书信任）
     try:
-        with urllib.request.urlopen(
-                f"{base}/v1/route/gpx/{token}",
-                timeout=20) as r:
+        from .. import account, tlstrust
+
+        tlstrust.install()
+        base = account._base()
+        tok = account.token()
+        if not base:
+            return None
+        req = urllib.request.Request(f"{base}/v1/route/gpx/{token}")
+        if tok:
+            req.add_header("Authorization", f"Bearer {tok}")
+            req.add_header("X-Platform-Token", tok)
+        with urllib.request.urlopen(req, timeout=20) as r:
             return r.read()
     except Exception:        # noqa: BLE001 - 断网/404 都当没有
         return None

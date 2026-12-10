@@ -18,8 +18,15 @@ from __future__ import annotations
 import base64
 
 from . import basemap as BM
-from .routing import client
 from .ui import esc, page
+
+# 代码包是覆盖式的：老包里可能只有这一页、没有 `routing/` 子包（2026-12-11
+# 真机上就是这么炸的——页面能打开、一算路线就 ModuleNotFoundError）。
+# 这里兜住：缺引擎时页面照样能开，只说「这一版还没有路线引擎」。
+try:
+    from .routing import client
+except Exception:                 # noqa: BLE001
+    client = None
 
 MAP_W, MAP_H = 720, 400
 PROF_H = 132
@@ -420,12 +427,20 @@ def render(qs: dict, web: bool = False) -> str:
     km = _num(qs, "km", None, cap=200.0)
     asc = _num(qs, "asc", None, cap=6000.0)
 
-    body = _form_html(start, km, asc, client.status())
+    if client is None:
+        st = {"ok": False,
+              "error": "这一版还没有路线引擎（缺 routing 模块），更新到最新版本后再试"}
+    else:
+        st = client.status()
+    body = _form_html(start, km, asc, st)
 
     if km is None:
         body += ('<div class="rt-empty">给一个距离，就能得到一条从起点出发、'
                  '尽量少重复的路线。<br>路线只会走「有人跑过」的路段；'
                  '城市快速路和 G 国道会被避开，绕不开的会单独标出来。</div>')
+    elif client is None:
+        body += ('<div class="rt-warn" style="margin-top:14px"><span>⚠</span>'
+                 '<span>这一版还没有路线引擎，更新到最新版本后再试。</span></div>')
     else:
         payload = {"start": start, "km": km}
         if asc:

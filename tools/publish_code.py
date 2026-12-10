@@ -105,9 +105,16 @@ def main(argv=None) -> int:
     # codepack.py 永不进包：它是「装载器」，必须始终来自 APK。
     # 否则一个坏包会把装载逻辑自己换掉，下一次连回退的能力都没有。
     ALWAYS_LOCAL = {"codepack.py"}
-    files = sorted(p for p in SRC.glob("*.py") if p.name not in ALWAYS_LOCAL)
+    # **必须递归**：`garmin_cn/routing/` 是子包，只 glob("*.py") 会漏掉它，
+    # 线上就变成「ModuleNotFoundError: No module named 'garmin_cn.routing'」——
+    # 页面明明是新版、引擎却不在包里（2026-12-11 真机撞到）。
+    files = sorted(p for p in SRC.rglob("*.py")
+                   if p.name not in ALWAYS_LOCAL and "__pycache__" not in p.parts)
     if only:
-        files = [p for p in files if p.stem in only]
+        # 按文件名筛（和以前一样）：`--only routeui,routing` 里 routing 是子包，
+        # 命中它目录下的任何一个文件都算带上。
+        files = [p for p in files
+                 if p.stem in only or p.parent.name in only]
     if not files:
         print("× 没有要发布的模块")
         return 2
@@ -131,7 +138,8 @@ def main(argv=None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for p in files:
-            z.write(p, f"garmin_cn/{p.name}")
+            # 子包要带上相对路径；as_posix 保证 Windows 上也用 `/`
+            z.write(p, "garmin_cn/" + p.relative_to(SRC).as_posix())
         if a.probe:
             z.writestr("garmin_cn/_packprobe.py",
                        f'"""发布验证用的探针：这个文件只存在于代码包里。"""\n'
