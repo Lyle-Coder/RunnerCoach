@@ -1368,6 +1368,137 @@ REST_COLOR = "#3C4956"
 # 再多三行数字就挤不下，退化为纯结构条 + 逐档汇总。
 MAX_LABEL_COLS = 16
 
+# 爬楼降级解析：拿不到佳明的按组分圈时，用序列高程自己切往复。
+# 阈值取「一趟 12 层约 40 m」的一半，既不会被气压噪声触发，也不会漏掉
+# 只爬了 6 层的短趟。
+STAIR_MIN_GAIN_M = 15.0
+STAIR_MIN_SETS = 3
+STAIR_SMOOTH = 5
+
+
+def _stair_series_iv(detail: dict) -> dict | None:
+    """佳明还没补按组分圈时，用 `series.points` 的高程自己切「上楼—下楼」。
+
+    为什么需要这一条
+    ----------------
+    佳明对爬楼课是**事后**补分圈的：刚跑完只给 1 km 自动圈，过一阵才换成
+    上/下楼的短圈。补的时候如果续签被拒（403 /userprofile-service/socialProfile），
+    这节课就永远停在自动圈，卡片只能写「自动圈 9 个 · 佳明待补全」——
+    用户看到的是自己的分组「丢了」。
+
+    其实逐点高程一直有：12 层一趟约 40 m，往复结构在 ele 序列里一眼可辨。
+    实测四条历史课（12层×2 / ×3 / 楼梯4趟），这里切出的每组爬升 45–49 m，
+    与佳明事后补全的 43–48 m 吻合，组数也对得上。
+
+    只在「名字像爬楼 + 分圈还是自动圈」时才调用，避免把普通起伏当间歇。
+    """
+    pts = [p for p in ((detail.get("series") or {}).get("points") or [])
+           if p.get("t") is not None and p.get("ele") is not None]
+    if len(pts) < 40:
+        return None
+    t = [float(p["t"]) for p in pts]
+    n = len(pts)
+    w = STAIR_SMOOTH
+    ele: list[float] = []
+    for i in range(n):
+        a, b = max(0, i - w), min(n, i + w + 1)
+        ele.append(sum(float(pts[j]["ele"]) for j in range(a, b)) / (b - a))
+
+    # 局部极值（窗口内最高/最低），再合并相邻同类点
+    ext: list[tuple[int, float, bool]] = []      # (idx, ele, 是否峰)
+    for i in range(2, n - 2):
+        a, b = max(0, i - w), min(n, i + w + 1)
+        seg = ele[a:b]
+        if ele[i] >= max(seg) and ele[i] > min(seg):
+            ext.append((i, ele[i], True))
+        elif ele[i] <= min(seg) and ele[i] < max(seg):
+            ext.append((i, ele[i], False))
+    merged: list[tuple[int, float, bool]] = []
+    for i, v, peak in ext:
+        if merged and merged[-1][2] == peak:
+            if (peak and v >= merged[-1][1]) or (not peak and v <= merged[-1][1]):
+                merged[-1] = (i, v, peak)
+        else:
+            merged.append((i, v, peak))
+
+    # 折成段，丢掉幅度不足的；丢完可能连续同类，再合并一次保证「上-下」交替
+    raw: list[dict] = []
+    for (i0, v0, _), (i1, v1, _) in zip(merged, merged[1:]):
+        if abs(v1 - v0) < STAIR_MIN_GAIN_M:
+            continue
+        dur = t[i1] - t[i0]
+        if dur < 10:
+            continue
+        raw.append({"i0": i0, "i1": i1, "up": v1 > v0,
+                    "gain": abs(v1 - v0), "dur": dur})
+    segs: list[dict] = []
+    for s in raw:
+        if segs and segs[-1]["up"] == s["up"]:
+            if s["gain"] > segs[-1]["gain"]:
+                segs[-1] = s
+        else:
+            segs.append(s)
+    ups = [s for s in segs if s["up"]]
+    if len(ups) < STAIR_MIN_SETS:
+        return None
+    # 每趟高度要稳：爬楼是同一段楼梯来回，组间差太大说明是山路起伏
+    gs = sorted(s["gain"] for s in ups)
+    med = gs[len(gs) // 2]
+    if med < 20 or (gs[-1] - gs[0]) > max(12.0, med * 0.55):
+        return None
+
+    def _mk(s: dict, up: bool) -> dict:
+        d0 = float(pts[s["i0"]].get("dist") or 0)
+        d1 = float(pts[s["i1"]].get("dist") or 0)
+        hrs = [float(pts[j].get("hr") or 0) for j in range(s["i0"], s["i1"] + 1)
+               if pts[j].get("hr")]
+        return {
+            "t0": t[s["i0"]],
+            "dist_m": max(0.0, d1 - d0),
+            "dur_s": s["dur"],
+            "spd": max(0.05, max(0.0, d1 - d0) / max(1.0, s["dur"])),
+            "ele_gain": s["gain"] if up else 0.0,
+            "hr_avg": round(sum(hrs) / len(hrs)) if hrs else None,
+            "cad": None,
+            "gain_raw": s["gain"],
+            "rest": not up,
+        }
+
+    order = [_mk(s, s["up"]) for s in segs]
+    work = [o for o in order if not o["rest"]]
+    rest = [o for o in order if o["rest"]]
+    if not rest:
+        return None
+
+    def _band(label: str, picked: list[dict], is_rest: bool) -> dict:
+        dist = sum(o["dist_m"] for o in picked)
+        dur = sum(o["dur_s"] for o in picked)
+        hrs = [o["hr_avg"] for o in picked if o.get("hr_avg")]
+        return {
+            "label": label, "name": label, "sets": len(picked),
+            "dist_m": round(dist, 1), "dur_s": round(dur, 1),
+            "spd": dist / dur if dur else 0.0,
+            "pace_s": round(dur / (dist / 1000)) if dist > 50 else None,
+            "recover_s": round(dur / max(1, len(picked))),
+            "rest": is_rest, "jog": False,
+            "hr_avg": round(sum(hrs) / len(hrs)) if hrs else None,
+            "cad": None,
+            "gain_m": round(sum(o["ele_gain"] for o in picked), 1),
+            "segs": picked,
+        }
+
+    return {
+        "source": "series:stairs",
+        "mode": "stair-series",
+        "sets": len(work),
+        "ratio": 1.0,
+        "slow_share": 0.0,
+        "forced": True,
+        "bands": [_band("爬升", work, False), _band("恢复", rest, True)],
+        "order": order,
+    }
+
+
 
 def _reps_of(order: list[dict]) -> list[dict]:
     """把时序段折成「组」：一跑 + 紧随其后的恢复算一组（无恢复时一段一组）。
@@ -1728,6 +1859,12 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
             # 佳明没打间歇标记，但这次是**手动计圈**：用户按 lap 就是在分组，
             # 就该按间歇版式画（爬楼/变速课尤其明显：配速和步幅对它没意义）。
             iv = IV.detect_manual(detail)
+        if not iv and _stair_hint and IV.auto_laps(detail.get("laps") or [],
+                                                   detail.get("lap_distance_m")):
+            # 爬楼课刚跑完，佳明只给 1 km 自动圈（按组分圈是事后才补的）。
+            # 补的时候如果续签被拒，这节课就永远停在自动圈——用逐点高程
+            # 自己切「上楼—下楼」，至少能把组数和每趟爬升还给用户。
+            iv = _stair_series_iv(detail)
     # 彩蛋：只看这一张图要画的那种「圈」——间歇卡用强度组，普通卡用分圈。
     # 判定放在渲染之前，两条路径共用同一枚徽章。
     # 自动圈（佳明还没补全按组分圈）上不判彩蛋：那几圈不是用户分的组，
@@ -1758,7 +1895,11 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
             # 没有轨迹（楼梯机）时照旧降级——它本来就该走这套版式。
             _span = _track_span_m(track)
             stair = _span <= 2000
-            lap_sub = (f'{sets_total} 组爬升 · 累计 +{work_b0.get("gain_m") or 0:.0f} m')
+            # 本地解析出来的要标一下：用户会和佳明 App 对照，不给来源会以为
+            # 是佳明补全的分圈，数字差一两米就变成「你们算错了」。
+            _src = "本地解析" if iv.get("mode") == "stair-series" else ""
+            lap_sub = (f'{sets_total} 组爬升 · 累计 +{work_b0.get("gain_m") or 0:.0f} m'
+                       + (f' · {_src}' if _src else ''))
         elif len(bands) > 2:
             lap_sub = f'{len(bands)} 档强度 · {sets_total} 组'
         elif any(b.get("rest") for b in bands):

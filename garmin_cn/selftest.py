@@ -6225,6 +6225,30 @@ def run() -> int:
     _ac_src = (ROOT / "garmin_cn/actcard.py").read_text(encoding="utf-8")
     assert '"—" if is_coros else benefit(raw)' not in _ac_src, \
         "高驰的「主要益处」又变回固定的「—」了"
+    # 爬楼降级解析：佳明刚跑完只给 1 km 自动圈（按组分圈是事后补的），补的时候
+    # 如果续签被拒（403 /userprofile-service/socialProfile）就永远停在自动圈。
+    # 这时必须能用逐点高程自己切「上楼—下楼」，否则用户看到的是分组丢了。
+    assert "def _stair_series_iv(" in _ac_src, "爬楼降级解析不见了"
+    assert "_stair_hint and IV.auto_laps(" in _ac_src, \
+        "降级解析没挂在「名字像爬楼 + 分圈还是自动圈」这个条件上"
+    from garmin_cn import actcard as _AC3
+    _t, _ele, _pts = 0.0, 420.0, []
+    for _i in range(14):                       # 先下楼 20 m 到起点
+        _t += 5
+        _ele -= 20.0 / 14
+        _pts.append({"t": _t, "ele": _ele, "dist": _t * 1.2, "hr": 120})
+    for _k in range(3):                        # 3 趟 40 m 上楼
+        for _i in range(14):
+            _t += 5
+            _ele += 40.0 / 14
+            _pts.append({"t": _t, "ele": _ele, "dist": _t * 1.2, "hr": 150})
+        for _i in range(14):
+            _t += 5
+            _ele -= 40.0 / 14
+            _pts.append({"t": _t, "ele": _ele, "dist": _t * 1.2, "hr": 120})
+    _siv = _AC3._stair_series_iv({"series": {"points": _pts}})
+    assert _siv and _siv["sets"] == 3, "逐点高程切不出 3 趟上楼"
+    assert _siv["bands"][0]["gain_m"] > 60, "降级解析的累计爬升不对"
     # 出图前那次刷新必须是「快速失败」：默认 30 秒 × 3 次重试会让离线时
     # 打开完整看板卡近两分钟，宁可 8 秒拿不到就退回库里的值。
     from garmin_cn import live as _L
