@@ -454,10 +454,10 @@ def _form_html(start: str, km, asc, status: dict, home=None) -> str:
             '</div></div>'
             '<div><label>距离 km</label>'
             f'<input name="km" inputmode="decimal" value="{esc(cur)}" '
-            'placeholder="30"></div>'
+            'placeholder="如 30" required></div>'
             '<div><label>目标爬升 m（可选）</label>'
             f'<input name="asc" inputmode="numeric" '
-            f'value="{esc(str(asc) if asc else "")}" placeholder="留空">'
+            f'value="{esc(str(asc) if asc else "")}" placeholder="不填也行">'
             '</div>'
             '<div class="rt-go"><button class="btn primary full" type="submit">'
             '生成路线</button></div></form>'
@@ -470,26 +470,47 @@ def _form_html(start: str, km, asc, status: dict, home=None) -> str:
 
 
 JS = """<script>
-function rtGo(f){
-  var b = f.querySelector('button[type=submit]');
-  if (b) { b.disabled = true; b.textContent = '规划中…'; }
-  var h = document.getElementById('rt-hint');
-  if (h) h.textContent = '正在算路线，约 3–5 秒…';
-  return true;
-}
 (function(){
   var hint = document.getElementById('rt-hint');
   function say(t){ if (hint) hint.textContent = t; }
   var form = document.getElementById('rt-form');
-  var input = form && form.querySelector('[name=start]');
-  var loc = document.getElementById('rt-loc');
-  function go(){
-    if (!form) return;
-    var b = form.querySelector('button[type=submit]');
-    if (b) { b.disabled = true; b.textContent = '规划中…'; }
-    say('正在算路线，约 3–5 秒…');
-    form.submit();
+  if (!form) return;
+  var input = form.querySelector('[name=start]');
+  var kmIn = form.querySelector('[name=km]');
+  var btn = form.querySelector('button[type=submit]');
+  function busy(on){
+    if (!btn) return;
+    btn.disabled = on;
+    btn.textContent = on ? '规划中…' : '生成路线';
   }
+  function kmOf(){
+    var v = String((kmIn && kmIn.value) || '').replace(/[^0-9.]/g, '');
+    var n = parseFloat(v);
+    return n > 0 ? n : 0;
+  }
+  /* 没距离就不提交：服务端拿到空 km 只会把同一页原样再画一遍，
+     按钮闪一下、页面不动，看起来就是「点了没反应」。先把话说清楚。 */
+  function noKm(){
+    busy(false);
+    say('还差一个距离：填个 30（公里）再点「生成路线」');
+    if (kmIn) { try { kmIn.focus(); } catch(e){} }
+    return false;
+  }
+  function go(){
+    if (!kmOf()) return noKm();
+    busy(true);
+    say('正在算路线，约 3–5 秒…');
+    /* 导航要是被拦（WebView 冷启动偶发、离线），按钮别一直转着 */
+    setTimeout(function(){ busy(false); }, 25000);
+    try { form.submit(); } catch (e) {
+      var q = '?start=' + encodeURIComponent(input ? input.value : '家') +
+              '&km=' + encodeURIComponent(kmIn ? kmIn.value : '');
+      location.href = q;
+    }
+    return false;
+  }
+  window.rtGo = function(){ return go(); };
+  var loc = document.getElementById('rt-loc');
   if (loc && input) {
     loc.addEventListener('click', function(){
       if (!navigator.geolocation) {
@@ -500,9 +521,15 @@ function rtGo(f){
       navigator.geolocation.getCurrentPosition(function(p){
         input.value = p.coords.latitude.toFixed(5) + ',' +
                       p.coords.longitude.toFixed(5);
+        loc.disabled = false; loc.textContent = '定位';
+        if (!kmOf()) {           /* 起点有了，距离还没填：别假装在算 */
+          say('已拿到定位，再填一个距离（比如 30）就能生成');
+          if (kmIn) { try { kmIn.focus(); } catch(e2){} }
+          return;
+        }
         go();
       }, function(err){
-        loc.disabled = false; loc.textContent = '用我的位置';
+        loc.disabled = false; loc.textContent = '定位';
         say('拿不到定位（' + ((err && err.message) || '被拒绝') +
             '）：可以直接填坐标，或先生成一条再拖地图上的圆点');
       }, {enableHighAccuracy: true, timeout: 8000, maximumAge: 60000});
@@ -510,7 +537,7 @@ function rtGo(f){
   }
   var svg = document.querySelector('.rt-map');
   var dot = svg && svg.querySelector('#rt-start');
-  if (!svg || !dot || !form || !input) return;
+  if (!svg || !dot || !input) return;
   var a = null;
   try { a = JSON.parse(svg.getAttribute('data-anchor')); } catch (e) { return; }
   if (!a || a.length < 6) return;
@@ -566,6 +593,12 @@ def render(qs: dict, web: bool = False) -> str:
     body = _form_html(start or "家", km, asc, st, home)
 
     if km is None:
+        # 起点已经填了（十有八九是刚点的「定位」）却没给距离：页面会跟刚才
+        # 一模一样，看着像「点了没反应」。所以这里要明说差什么。
+        if start and start not in ("家", "home"):
+            body += ('<div class="rt-warn" style="margin-top:14px"><span>⚠</span>'
+                     '<span>起点已就位（%s），但还差一个距离——'
+                     '填 30（公里）再点「生成路线」。</span></div>' % esc(start))
         body += ('<div class="rt-empty">给一个距离，就能得到一条从起点出发、'
                  '尽量少重复的路线。<br>路线只会走「有人跑过」的路段；'
                  '城市快速路和 G 国道会被避开，绕不开的会单独标出来。</div>')

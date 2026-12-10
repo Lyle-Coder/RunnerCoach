@@ -8785,6 +8785,15 @@ def run() -> int:
         "发布脚本只收顶层模块，子包（routing）不会进代码包"
     assert "from .routing import client" in _rui and "client = None" in _rui, \
         "routeui 没有「缺 routing 子包」的降级，老代码包会让整页报错"
+    # 点「定位」只填了起点、没填距离时，以前照样提交：服务端把同一页原样
+    # 再画一遍，按钮闪一下页面不动 → 用户报「有了定位还是没反应」（2026-12-11）。
+    # 三处都要挡住：前端拦提交 + 输入框 required + 服务端把「差什么」写出来。
+    assert 'name="km" inputmode="decimal" value="{esc(cur)}"' in _rui and \
+        "required></div>" in _rui, "距离输入框没有 required（空距离会静默重画页面）"
+    assert "还差一个距离" in _rui and "起点已就位" in _rui, \
+        "空距离没有明确提示，点了「生成路线」会像没反应"
+    assert "function go()" in _rui and "noKm()" in _rui, \
+        "提交前没有校验距离（空 km 提交等于原地重画）"
 
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
     # 只在显式配了 RC_RELAY_USER 时生效；密码只在这条链路上临时传递。
