@@ -7904,6 +7904,15 @@ def run() -> int:
             and "白紫" in _thpage and "白底荧光绿" in _thpage and "深空彩虹" in _thpage \
             and "白底彩虹" in _thpage and "圣诞夜" in _thpage \
             and "当前" in _thpage, "皮肤选择页缺选项"
+        # 当前角标必须绝对定位在预览块右上角：一旦被共用规则改回 relative，
+        # 它就回到 flex 流里挤住标题，把「白橙」折成两行并盖住前一个字。
+        _skin_css = U._SKIN_CSS
+        _now_rule = re.search(r"\.skinnow\{(.*?)\}", _skin_css, re.S)
+        assert _now_rule and "position:absolute" in _now_rule.group(1) \
+            and "top:8px" in _now_rule.group(1), \
+            "当前角标不在预览块右上角，会盖住皮肤名"
+        assert not re.search(r"[.][\w-]+(?:,[.][\w-]+)*,[.]skinnow\{position:relative",
+                             _skin_css), "共用规则把当前角标改回 relative，压住标题"
         _mepage = U.me_page()
         assert 'href="/theme"' in _mepage and "选择皮肤" in _mepage, \
             "我的页右上角没有皮肤入口"
@@ -7986,8 +7995,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.65 → 237：佳明静默续签走隐藏 WebView）。
-    assert 'versionCode = 238' in (
+    # 每次发版要同步改这里（本次 2.1.67 → 239：修静默续签把旧 JWT 当新票）。
+    assert 'versionCode = 239' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。
@@ -7998,8 +8007,16 @@ def run() -> int:
                  ).read_text(encoding="utf-8")
     assert "SilentGarmin.maybeRenew(this)" in _main_src, \
         "onResume 没挂静默续签：佳明票过期后只能人工重登"
-    assert (ROOT / "android/app/src/main/java/mm/runnercoach/app/SilentGarmin.kt").is_file(), \
-        "SilentGarmin.kt 不见了"
+    _sg = (ROOT / "android/app/src/main/java/mm/runnercoach/app/SilentGarmin.kt")
+    assert _sg.is_file(), "SilentGarmin.kt 不见了"
+    _sgs = _sg.read_text(encoding="utf-8")
+    # 2026-12-10 事故：静默续签先把 session.json 里的旧 JWT_WEB 灌进 WebView，
+    # 登录页第一帧 `onPageFinished` 就看到旧票、立刻 adopt，CAS 根本没换票。
+    # 必须先摘旧票，并且只认「和旧值不同」的新票。
+    assert "oldJwt = jwtValue()" in _sgs and "expireJwt(cm)" in _sgs, \
+        "静默续签没摘旧 JWT_WEB，会把过期票当新票"
+    assert "v != oldJwt" in _sgs, \
+        "hasJwt 没和旧票比较，登录页第一帧就会误判成功"
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
     # 请求都没发**；9 秒后撤开屏就是黑屏。比较前必须先确认当前 URL 是本机页。

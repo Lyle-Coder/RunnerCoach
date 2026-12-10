@@ -45,6 +45,7 @@ object SilentGarmin {
 
     @Volatile private var running = false
     @Volatile private var lastAt = 0L
+    @Volatile private var oldJwt = ""
 
     /**
      * 值不值得刷一次：先问 Python 本地还有没有会话（它读 session.json），
@@ -67,6 +68,10 @@ object SilentGarmin {
 
         // WebView 的 CookieManager 和 session.json 是两套存储：先把本地那份灌进去，
         // 否则从浏览器导入过会话的用户，隐藏 WebView 里是空的。
+        //
+        // **必须顺手把旧的 JWT_WEB 摘掉**：旧票虽然已经过期，Cookie 还在 jar 里；
+        // 如果带着它打开登录页，`onPageFinished` 第一帧就会看到 JWT_WEB 并
+        // 立刻 adopt 旧票，CAS 根本没机会换票。用户看到的就是「每天都要重登」。
         try {
             val cm = CookieManager.getInstance()
             cm.setAcceptCookie(true)
@@ -78,6 +83,8 @@ object SilentGarmin {
                 if (name.isEmpty() || value.isEmpty()) continue
                 cm.setCookie("https://$domain", "$name=$value; domain=$domain; path=/; secure")
             }
+            oldJwt = jwtValue()
+            expireJwt(cm)
             cm.flush()
         } catch (t: Throwable) {
             Log.w(TAG, "seed cookies failed", t)
@@ -92,6 +99,26 @@ object SilentGarmin {
                 Log.w(TAG, "start failed", t)
                 running = false
             }
+        }
+    }
+
+    /** 当前 jar 里的 JWT_WEB 值；没有就是空串。不写日志，避免把票打进 logcat。 */
+    private fun jwtValue(): String = try {
+        val raw = CookieManager.getInstance().getCookie("https://connect.garmin.cn") ?: ""
+        raw.split(";").firstOrNull { it.trim().startsWith("JWT_WEB=") }
+            ?.substringAfter("=")?.trim() ?: ""
+    } catch (t: Throwable) {
+        ""
+    }
+
+    /** 摘掉旧 JWT，让 `hasJwt` 只认 CAS 这次新发的票。 */
+    private fun expireJwt(cm: CookieManager) {
+        for ((url, domain) in listOf(
+            "https://connect.garmin.cn" to "connect.garmin.cn",
+            "https://connect.garmin.cn" to ".garmin.cn",
+            "https://sso.garmin.cn" to "sso.garmin.cn"
+        )) {
+            cm.setCookie(url, "JWT_WEB=; Max-Age=0; path=/; domain=$domain; secure")
         }
     }
 
@@ -149,7 +176,8 @@ object SilentGarmin {
         web.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
                 // 换票成功那一刻 JWT_WEB 就已经在 CookieManager 里了，
-                // 不必等某个具体页面渲染完。
+                // 不必等某个具体页面渲染完。必须和旧票比较：旧票已经在
+                // maybeRenew 里摘掉，但 CookieManager 偶尔会保留同名旧值。
                 if (!done && hasJwt()) finish(true)
             }
         }
@@ -158,8 +186,8 @@ object SilentGarmin {
     }
 
     private fun hasJwt(): Boolean = try {
-        val raw = CookieManager.getInstance().getCookie("https://connect.garmin.cn") ?: ""
-        raw.split(";").any { it.trim().startsWith("JWT_WEB=") }
+        val v = jwtValue()
+        v.isNotEmpty() && v != oldJwt
     } catch (t: Throwable) {
         false
     }
