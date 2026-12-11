@@ -517,6 +517,15 @@ def plan(payload: dict) -> dict:
         route["seg_note"] = (f"这条是靠 {len(laps)} 段折返硬拼出来的，"
                              f"唯一路段只有 {route['unique_km']:.0f} km——"
                              "起点周围的路网不够大。换到家附近或导入更多轨迹会好很多。")
+    # 给了单程（ρ=1）但爬升不贴：把折返版的数据也报出来，让用户自己取舍
+    if (plan.kind == "point_to_point" and asc > 0 and plan.alt_asc_m
+            and abs(plan.alt_asc_m - asc) < abs((route.get("ascent_m") or 0) - asc) * 0.8):
+        route["alt_note"] = (
+            f"这条是单程不回头（{route['distance_km']:.1f} km、ρ=1），"
+            f"代价是爬升 {route.get('ascent_m')} m。折返版能爬到 "
+            f"{plan.alt_asc_m:.0f} m（更贴目标），但要把 {route['unique_km']:.0f} km "
+            "原路跑两遍——想换就把「怎么去」改成「只跑闭环」。")
+
     # 想打车却没给单程：说清是「单程的爬升差太远」，别让人以为开关没生效
     if (mode == "auto" and km >= 40 and asc > 0 and plan.p2p_asc_m > 0
             and plan.kind != "point_to_point"):

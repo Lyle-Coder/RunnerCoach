@@ -59,6 +59,7 @@ class Plan:
     relaxed: bool = False
     note: str = ""
     p2p_asc_m: float = 0.0        # 单程方案能到多少爬升（没选它时好解释为什么）
+    alt_asc_m: float = 0.0        # 折返版能爬多少（选了单程时用来说明代价）
 
     def __iter__(self):
         return iter((self.laps, self.kind, self.total_m, self.rho))
@@ -252,30 +253,34 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
         return Plan([], "familiar_outback", 0.0, 1.0)
 
     # 爬升是**目标**，所以先按爬升筛一档再谈别的：给了 900 m 就不该交一条
-    # 30 m 的平路环（段数权重再高，也不能把「想练爬坡」变成「想少拐弯」）。
+    # 长距离/长爬升的单程优先：ρ=1 vs 折返的 ρ=2。
+    # **先看能不能不重复，再看爬升贴不贴**：把 50 km 原路跑两遍比爬升差几百米
+    # 难受得多（2026-12-11 用户第二次提「还是在跑往返」）。差多少交给页面文案说，
+    # 由用户决定要不要改用折返（`alt_asc_m` 就是给那条文案用的）。
+    # 注意顺序：爬升档筛选会把单程滤掉（单程往往比折返更陡），所以必须在它之前。
     pool = cands
-    if asc_t > 0:
+    p2p = [c for c in cands if c[2] == "point_to_point"]
+    if p2p and (target_m >= P2P_KM * 1000 or mode == "point"):
+        pool = p2p
+    elif asc_t > 0:
         band = [c for c in cands if 0.65 * asc_t <= c[5] <= 1.40 * asc_t]
         if not band:                       # 够不到就取最接近的（最陡那几条）
             top = max(c[5] for c in cands)
             band = [c for c in cands if c[5] >= top * 0.90]
         pool = band
 
-    # 长距离的单程优先：ρ=1 vs 折返的 ρ=2。但单程爬升和目标差太远时不算数——
-    # 不然「100 km 想跑 5000 m」会硬塞一条 10500 m 的山路。
-    p2p = [c for c in pool if c[2] == "point_to_point"]
-    if p2p and (target_m >= P2P_KM * 1000 or mode == "point"):
-        if asc_t <= 0 or min(abs(c[5] - asc_t) for c in p2p) <= 0.45 * max(
-                ASC_MIN, asc_t):
-            pool = p2p
     best = min(pool, key=lambda c: c[0])
     max_asc = max(c[5] for c in cands)      # 只统计「合格」候选，否则报的数是虚的
     p2p_all = [c for c in cands if c[2] == "point_to_point"]
     p2p_asc = (min(p2p_all, key=lambda c: abs(c[5] - asc_t))[5]
                if p2p_all else 0.0)
+    # 另一条路的参照值：折返版能爬多少（单程被选中时，用来解释爬升代价）
+    alt = [c for c in cands if c[2] != "point_to_point"]
+    alt_asc = min((c[5] for c in alt), key=lambda v: abs(v - asc_t)) if alt else 0.0
     sc, laps, kind, total, rho, asc, taxi = best
     return Plan(laps, kind, total, rho, asc, taxi, max_asc,
-                relaxed=window > HARD_WINDOW, p2p_asc_m=p2p_asc)
+                relaxed=window > HARD_WINDOW, p2p_asc_m=p2p_asc,
+                alt_asc_m=alt_asc)
 
 
 

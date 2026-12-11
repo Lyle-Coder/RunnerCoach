@@ -466,6 +466,9 @@ def _result_html(route: dict, token: str) -> str:
     if route.get("p2p_note"):
         len_note += ('<div class="rt-warn"><span>⚠</span><span>'
                      f'{esc(route["p2p_note"])}</span></div>')
+    if route.get("alt_note"):
+        len_note += ('<div class="rt-warn"><span>⚠</span><span>'
+                     f'{esc(route["alt_note"])}</span></div>')
     if route.get("auto_note"):
         len_note += ('<div class="rt-warn"><span>⚠</span><span>'
                      f'{esc(route["auto_note"])}</span></div>')
