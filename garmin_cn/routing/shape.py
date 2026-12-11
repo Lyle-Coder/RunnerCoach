@@ -58,6 +58,7 @@ class Plan:
     max_asc_m: float = 0.0        # 同长度档里能凑到的最大爬升（用来解释「差多少」）
     relaxed: bool = False
     note: str = ""
+    p2p_asc_m: float = 0.0        # 单程方案能到多少爬升（没选它时好解释为什么）
 
     def __iter__(self):
         return iter((self.laps, self.kind, self.total_m, self.rho))
@@ -268,9 +269,12 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
             pool = p2p
     best = min(pool, key=lambda c: c[0])
     max_asc = max(c[5] for c in cands)      # 只统计「合格」候选，否则报的数是虚的
+    p2p_all = [c for c in cands if c[2] == "point_to_point"]
+    p2p_asc = (min(p2p_all, key=lambda c: abs(c[5] - asc_t))[5]
+               if p2p_all else 0.0)
     sc, laps, kind, total, rho, asc, taxi = best
     return Plan(laps, kind, total, rho, asc, taxi, max_asc,
-                relaxed=window > HARD_WINDOW)
+                relaxed=window > HARD_WINDOW, p2p_asc_m=p2p_asc)
 
 
 

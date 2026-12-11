@@ -56,6 +56,7 @@ class DEM:
         self.cache = Path(cache or (routes_dir() / "dem"))
         self.cache.mkdir(parents=True, exist_ok=True)
         self._tiles: dict[tuple[int, int], Image.Image | None] = {}
+        self._pix: dict[tuple[int, int], object] = {}
         self.downloaded = 0
         self.missing = 0
 
@@ -96,10 +97,16 @@ class DEM:
 
     # ---------- 采样 ----------
     def _px(self, ix: int, iy: int) -> float | None:
-        im = self._tile(ix // 256, iy // 256)
-        if im is None:
-            return None
-        r, g, b = im.getpixel((ix % 256, iy % 256))
+        key = (ix // 256, iy // 256)
+        acc = self._pix.get(key)
+        if acc is None:
+            im = self._tile(key[0], key[1])
+            if im is None:
+                return None
+            # 缓存 PixelAccess：`getpixel` 每次都内部调 load()，逐点采样时
+            # 这一步能占到整条规划耗时的七成（一条 100 km 要几万个点）。
+            acc = self._pix[key] = im.load()
+        r, g, b = acc[ix % 256, iy % 256]
         return (r * 256 + g + b / 256.0) - 32768.0
 
     def height(self, lat: float, lon: float) -> float | None:

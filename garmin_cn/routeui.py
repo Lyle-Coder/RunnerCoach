@@ -398,6 +398,9 @@ def _result_html(route: dict, token: str) -> str:
     if route.get("seg_note"):
         len_note += ('<div class="rt-warn"><span>⚠</span><span>'
                      f'{esc(route["seg_note"])}</span></div>')
+    if route.get("p2p_note"):
+        len_note += ('<div class="rt-warn"><span>⚠</span><span>'
+                     f'{esc(route["p2p_note"])}</span></div>')
 
     # 分段表
     rows = []

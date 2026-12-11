@@ -194,6 +194,18 @@ def _asc_note(want: float, got: float, best: float, km: float) -> str:
             f"{got - want:.0f} m（爬升只会多不会少；想更平就缩短距离或换个起点）。")
 
 
+_DEM = {"obj": None}
+
+
+def _dem():
+    """一个进程一份 DEM：瓦片解码一次就够，别每个请求重读一遍 PNG。"""
+    if _DEM["obj"] is None:
+        from .dem import DEM
+        d = DEM()
+        _DEM["obj"] = d if d.available else False
+    return _DEM["obj"] or None
+
+
 def _dem_probe(g: Graph):
     """给选路阶段用的「这条路真实爬升多少」——按 DEM 采样，和出图同一套数。
 
@@ -203,18 +215,18 @@ def _dem_probe(g: Graph):
     返回 None，调用方自然退回边累加。
     """
     try:
-        from .dem import DEM, ascent_of
+        from .dem import ascent_of
     except Exception:        # noqa: BLE001
         return None
-    dem = DEM()
-    if not dem.available:
+    dem = _dem()
+    if dem is None:
         return None
 
     def probe(laps) -> float | None:
         up = 0.0
         for p in laps:
             pts = [g.nodes[n] for n in p.nodes]
-            prof = dem.profile(pts, step_m=50.0)
+            prof = dem.profile(pts, step_m=100.0)   # 100 m 足够排序，50 m 白花一倍时间
             if len(prof) < 2:
                 return None
             u, _ = ascent_of(prof, smooth=2, min_gain=0.8)
@@ -320,6 +332,12 @@ def plan(payload: dict) -> dict:
         route["seg_note"] = (f"这条是靠 {len(laps)} 段折返硬拼出来的，"
                              f"唯一路段只有 {route['unique_km']:.0f} km——"
                              "起点周围的路网不够大。换到家附近或导入更多轨迹会好很多。")
+    # 想打车却没给单程：说清是「单程的爬升差太远」，别让人以为开关没生效
+    if (mode == "auto" and km >= 40 and asc > 0 and plan.p2p_asc_m > 0
+            and plan.kind != "point_to_point"):
+        route["p2p_note"] = (f"单程（打车回）方案在 {km:g} km 上只有 "
+                             f"{plan.p2p_asc_m:.0f} m 爬升，和你填的 {asc:.0f} m 差太多，"
+                             "所以这次给了折返。想要单程就把目标爬升调低一点。")
 
     route["cps"] = make_cps(route)
     # 随机串而不是「时间戳+余数」：GPX 下载口不登录也能拿（token 就是凭证），
