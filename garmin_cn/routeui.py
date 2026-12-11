@@ -601,7 +601,7 @@ def _form_html(start: str, km, asc, status: dict, home=None,
             '</div>'
             '<div class="rt-go"><label for="rt-mode">怎么去</label>'
             f'<select class="rt-sel" name="mode" id="rt-mode" '
-            'onchange="rtGo()">{opts}</select>'
+            f'onchange="rtGo()">{opts}</select>'
             '<button class="btn primary full" type="submit" '
             'style="margin-top:10px">生成路线</button></div></form>'
             f'<div class="rt-chips">{chips}</div>'
