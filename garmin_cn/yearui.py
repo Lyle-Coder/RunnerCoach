@@ -156,10 +156,10 @@ body{overflow-x:hidden}
 .stat3 b{display:block;font-size:16px;letter-spacing:-.3px;
   font-variant-numeric:tabular-nums}
 .stat3 small{font-size:9.5px;color:var(--ink-3)}
-.wrapdeck{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));
-  gap:16px;padding:20px}
-.wrapdeck .slot{width:250px;height:444px}
-.wrapdeck .frame{transform:scale(.694)}
+.wrapdeck{display:grid;grid-template-columns:repeat(3,360px);gap:18px;
+  padding:18px;justify-content:center}
+.wrapdeck .slot{width:360px;height:640px}
+.wrapdeck .frame{transform:none}
 @media (max-width:420px){
   .deck{padding:10px 12px}
 }
