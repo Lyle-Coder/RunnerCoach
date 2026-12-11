@@ -3574,7 +3574,14 @@ def _upload_post(handler, me, kind: str, query: str) -> None:
         if not 0 < n <= 8 * 1024 * 1024:
             return _json(handler, {"ok": False,
                                    "error": "文件为空或超过 8 MB"}, 400)
-        blob = handler.rfile.read(n)
+        blob = b""
+        left = n
+        while left > 0:
+            chunk = handler.rfile.read(min(1 << 20, left))
+            if not chunk:
+                break
+            blob += chunk
+            left -= len(chunk)
         import base64
 
         import route_svc

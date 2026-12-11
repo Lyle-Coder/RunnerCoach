@@ -8850,6 +8850,28 @@ def run() -> int:
         "网页版没有导入页"
     assert 'act == "import"' in (ROOT / "server/route_worker.py").read_text(
         encoding="utf-8"), "规划进程不接 import（导入会落在网关进程的临时图上）"
+    # 导入的两条硬要求（2026-12-11 用户报「Broken pipe」+「怎么跳浏览器」）：
+    # ① App 里必须留在站内，不能指向 https 外链（WebView 交给外部浏览器，
+    #    既没登录态也看着像跑出去了）；
+    # ② 规划进程的请求读取要分帧：GPX base64 后上 MB，靠 readline 收一行会在
+    #    1 MB 处截断，对端 sendall 直接 Broken pipe。
+    _imp_srv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    _imp_wrk = (ROOT / "server/route_worker.py").read_text(encoding="utf-8")
+    _imp_rsvc = (ROOT / "server/route_svc.py").read_text(encoding="utf-8")
+    _imp_api = (ROOT / "server/app.py").read_text(encoding="utf-8")
+    assert "/route/import" in _imp_srv and "_route_import_post" in _imp_srv, \
+        "App 里没有本机导入页/上传口（会被甩到外部浏览器）"
+    assert "data-post=" in _rui and "runnercoach.cn/app/route/import" not in _rui, \
+        "导入入口又写死成外链了（App 内应走 /route/import）"
+    assert "BYTES " in _imp_wrk and "def _body" in _imp_wrk, \
+        "规划进程还是 readline 收一条请求（大 GPX 会 Broken pipe）"
+    assert "BYTES " in _imp_rsvc, "网关侧没按分帧发大请求（导入必失败）"
+    _imp_post = _imp_api.split("def do_POST")[-1]
+    assert _imp_post.index('"/v1/route/import"') < _imp_post.index(
+        "body = self._read_body()"), \
+        "云端导入在 _read_body 之后读 body（流已空，且 row 未定义）"
+    assert "api_route_import(_auth(" in _imp_api, \
+        "云端导入没做鉴权（row 会是 NameError）"
     # 熟路子图里闭不上环时，要用全图的「去程走树 + 回程另找一条」兜底：
     # 这是把导入的城市路网真正用起来的那一步（不然 OSM 白导）。
     assert "def loop_candidates_tree" in _shp and "def local_graph" in _shp, \

@@ -605,7 +605,10 @@ def _form_html(start: str, km, asc, status: dict, home=None,
     opts = "".join(f'<option value="{v}"{" selected" if v == mode else ""}>'
                    f'{label}</option>' for v, label in modes)
 
-    imp = "/app/route/import" if web else "https://runnercoach.cn/app/route/import"
+    # App 里也必须留在站内（`/route/import` 由本机小服务提供）：写成
+    # `https://runnercoach.cn/...` 会被 WebView 交给外部浏览器，用户看到的是
+    # 浏览器地址栏，且没有登录态（2026-12-11 反馈）。
+    imp = "/app/route/import" if web else "/route/import"
     return (st +
             '<form class="rt-form" method="get" id="rt-form" '
             'onsubmit="return rtGo(this)">'
@@ -746,19 +749,37 @@ IMPORT_JS = """<script>
   var f = document.getElementById('rt-gpx');
   var hint = document.getElementById('rt-imp');
   if (!f || !hint) return;
+  var url = f.getAttribute('data-post') || '/app/upload/route-gpx';
   function say(t){ hint.textContent = t; }
   f.addEventListener('change', function(){
     var file = f.files && f.files[0];
     if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      say('这个文件 ' + Math.round(file.size / 1048576) + ' MB，超过 8 MB 上限：'
+          + '先用两步路/佳明把轨迹裁一段再导。');
+      f.value = '';
+      return;
+    }
     say('正在读取 ' + file.name + '（' + Math.round(file.size / 1024) + ' KB）…');
     var r = new FileReader();
     r.onload = function(){
       say('正在合并进共享路网，可能要几秒…');
-      fetch('/app/upload/route-gpx?name=' + encodeURIComponent(file.name), {
+      fetch(url + '?name=' + encodeURIComponent(file.name), {
         method: 'POST', credentials: 'same-origin',
         headers: {'Content-Type': 'application/gpx+xml'},
         body: r.result
-      }).then(function(x){ return x.json(); }).then(function(o){
+      }).then(function(x){
+        // 不直接 x.json()：会话过期时服务端回的是登录页 HTML，
+        // json() 只会抛「Unexpected token <」，看不出真正原因。
+        return x.text().then(function(t){
+          try { return JSON.parse(t); }
+          catch (e) {
+            throw new Error('服务返回的不是 JSON（HTTP ' + x.status + '）'
+                            + (x.status === 401 || x.status === 403
+                               ? '，可能需要重新登录' : ''));
+          }
+        });
+      }).then(function(o){
         if (!o.ok) { say('导入失败：' + (o.error || '未知原因')); return; }
         var s = o.stats || {};
         say('导入成功：新增 ' + (s.new_edges || 0) + ' 段 / ' +
@@ -776,8 +797,14 @@ IMPORT_JS = """<script>
 </script>"""
 
 
-def import_page(msg: str = "") -> str:
-    """导入 GPX 补路网。合并落在规划进程里（`act=import`），这页只管传文件。"""
+def import_page(msg: str = "", post_url: str = "/app/upload/route-gpx",
+                back=None) -> str:
+    """导入 GPX 补路网。合并落在规划进程里（`act=import`），这页只管传文件。
+
+    `post_url` 两种部署不一样：网页版传 `/app/upload/route-gpx`（服务端直接
+    合并），App 传 `/route/import`（本机小服务收下、转给云端）。以前 App 里
+    这个入口写死成 `https://runnercoach.cn/...`，一点就跳外部浏览器。
+    """
     note = ""
     if msg:
         note = (f'<div class="rt-warn"><span>⚠</span><span>{esc(msg)}</span></div>')
@@ -789,7 +816,8 @@ def import_page(msg: str = "") -> str:
         '<div class="rt-home"><span>两步路、佳明、悦跑圈导出的 .gpx 都行，'
         '单文件 8 MB 以内；一个文件里有多条轨迹也可以。</span></div>'
         f'{note}'
-        '<input type="file" id="rt-gpx" accept=".gpx,application/gpx+xml" '
+        f'<input type="file" id="rt-gpx" accept=".gpx,application/gpx+xml" '
+        f'data-post="{esc(post_url)}" '
         'style="position:absolute;left:-9999px;width:1px;height:1px">'
         '<label class="btn primary full" for="rt-gpx" '
         'style="margin-top:12px">选择 GPX 文件</label>'
@@ -806,7 +834,7 @@ def import_page(msg: str = "") -> str:
     )
     return page("ROUTE · 导入 GPX", "导入 GPX 补路网",
                 "别人的轨迹也能让规划多一条路，只补缺口不覆盖。",
-                body, css=CSS, back=("路线规划", "/app/route"))
+                body, css=CSS, back=back or ("路线规划", "/app/route"))
 
 
 def render(qs: dict, web: bool = False) -> str:

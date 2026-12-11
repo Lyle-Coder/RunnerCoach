@@ -502,6 +502,14 @@ class _Handler(SimpleHTTPRequestHandler):
             from . import routeui as R
 
             return self._html(R.render(q))
+        if u.path in ("/route/import", "/route/import.html"):
+            # App 内的导入页：**本机渲染**，不跳外部浏览器。文件由本机小服务
+            # 收下（同源 POST），再走 `routing.client.import_gpx` 转给云端合并。
+            from . import routeui as R
+
+            return self._html(R.import_page(
+                msg=(parse_qs(u.query).get("msg") or [""])[0],
+                post_url="/route/import", back=("路线规划", "/route")))
         if u.path in ("/plan", "/plan.html"):
             return self._html(cached_page(
                 "plan?" + (u.query or ""),
@@ -1318,6 +1326,8 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         u = urlparse(self.path)
+        if u.path in ("/route/import", "/route/import.html"):
+            return self._route_import_post()
         if u.path in ("/garmin-api", "/garmin-api.html"):
             return self._garmin_api_post()
         if u.path.startswith("/api/v1/"):
@@ -1683,6 +1693,38 @@ class _Handler(SimpleHTTPRequestHandler):
         back = f"/run?gid={gid}" if gid else "/groups"
         sep = "&" if "?" in back else "?"
         return self._see_other(back + (sep + "msg=" + quote(msg) if msg else ""))
+
+    def _route_import_post(self) -> None:
+        """App 内导入 GPX：本机收原始字节，转给云端合并。
+
+        为什么不在页面上直接 POST 云端：手机会话令牌在 `account` 里，页面拿
+        不到也不该拿到；另外自签证书的信任只在进程内装过。走本机这一跳，
+        鉴权和 TLS 都用现成的那套，页面只跟同源打交道。
+        """
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if not 0 < n <= 8 * 1024 * 1024:
+            return self._json({"ok": False,
+                               "error": "文件为空或超过 8 MB"}, 400)
+        blob = b""
+        left = n
+        while left > 0:
+            chunk = self.rfile.read(min(1 << 20, left))
+            if not chunk:
+                break
+            blob += chunk
+            left -= len(chunk)
+        from .routing import client as RC
+
+        try:
+            out = RC.import_gpx(blob)
+        except Exception as e:          # noqa: BLE001 - 网络异常要回话，不能 500 白屏
+            out = {"ok": False, "error": f"导入失败：{type(e).__name__}: {e}"}
+        return self._json(out, 200 if out.get("ok") else 400)
 
     def _route_gpx(self, token: str) -> None:
         """路线的 GPX 下载。手机上没有文件，代理到云端取一份。"""

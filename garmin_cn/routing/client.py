@@ -39,6 +39,18 @@ def _sock_path() -> Path | None:
     return alt if alt.exists() else None
 
 
+def _encode(req: dict) -> bytes:
+    """小请求一行 JSON，大请求分帧（`BYTES <n>` + 正文）。
+
+    GPX 导入 base64 后动辄上 MB，一行会被对端 `readline` 的上限截断，剩下的
+    字节还堵在缓冲里，对方关连接时 `sendall` 就报 `Broken pipe`。
+    """
+    body = json.dumps(req, ensure_ascii=False).encode("utf-8")
+    if len(body) > 256 * 1024:
+        return b"BYTES %d\n" % len(body) + body
+    return body + b"\n"
+
+
 def _via_socket(payload: dict, act: str) -> dict | None:
     path = _sock_path()
     if path is None:
@@ -47,8 +59,7 @@ def _via_socket(payload: dict, act: str) -> dict | None:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(TIMEOUT)
             s.connect(str(path))
-            s.sendall((json.dumps({"act": act, "payload": payload},
-                                  ensure_ascii=False) + "\n").encode("utf-8"))
+            s.sendall(_encode({"act": act, "payload": payload}))
             buf = b""
             while True:
                 chunk = s.recv(65536)
@@ -115,14 +126,23 @@ def plan(payload: dict) -> dict:
 
 
 def import_gpx(data: bytes) -> dict:
-    """把一份 GPX 并进共享路网。手机上没有路网文件，只能走云端。"""
+    """把一份 GPX 并进共享路网。
+
+    三种形态都覆盖：服务器网页版走本机常驻进程（图在那边），开发机直接
+    调引擎，手机没有路网文件只能走云端。先本机、后云端，和 `plan` 同序。
+     """
     import base64
 
+    got = _via_socket({"gpx": base64.b64encode(data).decode("ascii"),
+                       "user": "me"}, "import")
+    if got:
+        return got
     from .. import account
 
+    # 8 MB 的 GPX base64 后 ~11 MB，手机上行慢，60 秒不够（会报超时）
     ok, got = account.request("POST", "/v1/route/import",
                               {"gpx": base64.b64encode(data).decode("ascii")},
-                              timeout=60)
+                              timeout=180)
     if not ok:
         return {"ok": False,
                 "error": str(got.get("error") or "路线服务没有响应")}

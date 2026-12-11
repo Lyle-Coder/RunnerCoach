@@ -95,10 +95,46 @@ def _handle(req: dict) -> dict:
     return {"ok": False, "error": f"不支持的动作：{act}"}
 
 
+MAX_REQUEST = 24 * 1024 * 1024     # 导入 GPX 时 base64 会到 10 MB 量级
+
+
 class _Handler(socketserver.StreamRequestHandler):
+    def _body(self) -> bytes:
+        """读一条请求。两种写法：
+
+        - 老写法：一行 JSON（小请求，比如一次规划）；
+        - 分帧：`BYTES <n>\\n` + n 字节 JSON。
+
+        为什么要分帧：`readline` 有上限，超过就只读到前半截，剩下的字节还堵在
+        内核缓冲里；这边已经把截断的 JSON 当坏请求处理完并关连接，对端
+        `sendall` 就会拿到 **Broken pipe**（2026-12-11 用户导 GPX 报的就是这个，
+        文件约 1 MB 时必现）。分帧后长度先到、字节随后，多大都能收全。
+        """
+        head = self.rfile.readline(1 << 20)
+        if not head:
+            return b""
+        if head.startswith(b"BYTES "):
+            try:
+                n = int(head[6:].strip())
+            except ValueError:
+                return b""
+            if not 0 <= n <= MAX_REQUEST:
+                return b""
+            chunks = []
+            left = n
+            while left > 0:
+                got = self.rfile.read(min(1 << 20, left))
+                if not got:
+                    break
+                chunks.append(got)
+                left -= len(got)
+            return b"".join(chunks)
+        # 老写法：.readline 已经把这一行读全了（上限 1 MB，够所有规划请求）
+        return head
+
     def handle(self):
         try:
-            raw = self.rfile.readline(1 << 20)
+            raw = self._body()
         except OSError:
             return
         if not raw:

@@ -1834,6 +1834,33 @@ class Handler(BaseHTTPRequestHandler):
             if _mp == "/api" or _mp.startswith("/api/"):
                 import api
                 return api.handle_post(self)
+            if _mp == "/v1/route/import":
+                # GPX 走 base64，比通用 4 MB 上限大：单独读，最多 12 MB
+                # （≈8 MB 的 .gpx）。**必须排在 `_read_body()` 之前**——那个
+                # 函数只吃 JSON 且读完就没了，再读一次只能拿到空字节。
+                # 旧代码在下面又调了一次 `_read_body()`，还引用了没赋值的
+                # `row`（NameError → 500），App 导入从来没成功过。
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    n = 0
+                if not 0 < n <= 12 * 1024 * 1024:
+                    return self._json({"ok": False,
+                                       "error": "文件为空或超过 8 MB"}, 400)
+                raw_body = b""
+                left = n
+                while left > 0:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    raw_body += chunk
+                    left -= len(chunk)
+                try:
+                    payload = json.loads(raw_body.decode("utf-8") or "{}")
+                except Exception:          # noqa: BLE001
+                    payload = {}
+                return self._json(api_route_import(_auth(self.headers),
+                                                   payload or {}))
             body = self._read_body()
             ip = self.headers.get("X-Forwarded-For", "").split(",")[0].strip() \
                 or self.client_address[0]
@@ -1850,9 +1877,6 @@ class Handler(BaseHTTPRequestHandler):
                 except Gate:
                     row = None
                 return self._json(api_device(row, body))
-            if self.path == "/v1/route/import":
-                body = self._read_body() or {}
-                return self._json(api_route_import(row, body))
             if self.path == "/v1/route/plan":
                 row = _auth(self.headers)
                 return self._json(api_route_plan(row, body))

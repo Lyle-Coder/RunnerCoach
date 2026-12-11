@@ -80,13 +80,26 @@ def _connect(timeout: float):
     raise FileNotFoundError("没有 route.addr")
 
 
+def _encode(req: dict) -> bytes:
+    """把请求编成字节。大请求分帧，小请求保持一行 JSON。
+
+    分帧的由来：导入 GPX 时 base64 后动辄上 MB，老协议靠 `readline` 收一行，
+    超过 1 MB 就只收到前半截，规划进程把截断的 JSON 当坏请求处理完就关连接，
+    这边的 `sendall` 立刻 `Broken pipe`（用户上报的「导入失败：路线服务连接失败：
+    [Errno 32] Broken pipe」）。`BYTES <n>` 先把长度告诉对方，就不会截断了。
+    """
+    body = json.dumps(req, ensure_ascii=False).encode("utf-8")
+    if len(body) > 256 * 1024:
+        return b"BYTES %d\n" % len(body) + body
+    return body + b"\n"
+
+
 def raw(act: str, payload: dict | None = None,
         timeout: float = SOCK_TIMEOUT) -> dict:
     try:
         s = _connect(timeout)
         with s:
-            s.sendall((json.dumps({"act": act, "payload": payload or {}},
-                                  ensure_ascii=False) + "\n").encode("utf-8"))
+            s.sendall(_encode({"act": act, "payload": payload or {}}))
             buf = b""
             while True:
                 chunk = s.recv(65536)
@@ -111,8 +124,11 @@ def status() -> dict:
 
 
 def plan(payload: dict) -> dict:
+    # `mode` 必须进 key：不然先按「自动」算过一条打车方案，紧接着切到
+    # 「只跑闭环」会直接命中缓存，等于开关没生效（2026-12-11 实测撞到）。
     key = (str(payload.get("user") or ""), str(payload.get("start") or ""),
-           str(payload.get("km") or ""), str(payload.get("asc") or ""))
+           str(payload.get("km") or ""), str(payload.get("asc") or ""),
+           str(payload.get("mode") or ""))
     now = time.time()
     with _lock:
         got = _cache.get(key)
