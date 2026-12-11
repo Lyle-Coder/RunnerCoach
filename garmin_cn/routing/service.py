@@ -255,7 +255,7 @@ def _hill(g: Graph) -> dict:
     return h
 
 
-def _trailheads(g: Graph, dist, limit: int = 3) -> list:
+def _trailheads(g: Graph, dist, limit: int = 2) -> list:
     """打车能到的「山脚」：路网距离 6–35 km、爬升势最高的几个点，彼此隔 4 km。"""
     hill = _hill(g)
     cands = []
@@ -290,7 +290,7 @@ def _taxi_both(g: Graph, a, b) -> dict:
 
 
 def _best_trailhead(g: Graph, home_node, km: float, asc: float, me,
-                    include_home: bool = True):
+                    include_home: bool = True, limit: int = 2):
     """打车出去：在山脚各规划一条，挑「爬升/里程最贴 + 车费可接受」的那个。
 
     候选里**一定有家自己**：5 km 想跑个轻松课，没人愿意打车 16 km 去爬山；
@@ -298,7 +298,7 @@ def _best_trailhead(g: Graph, home_node, km: float, asc: float, me,
     """
     dist0, _ = _trees(g, home_node, me)
     best = None
-    cands = ([home_node] if include_home else []) + _trailheads(g, dist0)
+    cands = ([home_node] if include_home else []) + _trailheads(g, dist0, limit)
     for n in cands:
         d2, p2 = _trees(g, n, me)
         p = pick_plan(g, n, d2, p2, km * 1000.0, loop_graph=familiar(g),
@@ -315,6 +315,9 @@ def _best_trailhead(g: Graph, home_node, km: float, asc: float, me,
             sc += 0.03 * (taxi["time_s"] / 600.0 + taxi["fee"] / 50.0)
         if best is None or sc < best[0]:
             best = (sc, n, p, taxi)
+        # 家自己就够爬升了：不用再挨个试山脚（每个要多一次最短路 + DEM）
+        if n == home_node and (asc <= 0 or p.asc_m >= asc * 0.75):
+            return best
     return best
 
 
@@ -448,7 +451,7 @@ def plan(payload: dict) -> dict:
             and (route.get("ascent_m") or 0) < asc * 0.7):
         try:
             best = _best_trailhead(g, home_node, km, asc, me,
-                                   include_home=False)
+                                   include_home=False, limit=1)
         except Exception:            # noqa: BLE001 - 建议算不出来不该影响主结果
             best = None
         if best:
