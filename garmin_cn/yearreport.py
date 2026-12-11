@@ -663,17 +663,6 @@ def _body_stats(store, year: int, f: Facts) -> None:
         "weight_days": len(weight),
         "vo2_days": len(vo2),
     }
-    if rhr:
-        out["rhr_start"] = rhr[0][1]
-        out["rhr_end"] = rhr[-1][1]
-        out["rhr_delta"] = round(rhr[-1][1] - rhr[0][1], 1)
-    if weight:
-        out["weight_start"] = round(weight[0][1], 1)
-        out["weight_end"] = round(weight[-1][1], 1)
-        out["weight_delta"] = round(weight[-1][1] - weight[0][1], 1)
-    if vo2:
-        out["vo2_start"] = vo2[0][1]
-        out["vo2_end"] = vo2[-1][1]
     # 月度三条线（睡眠/静息心率/HRV），身体屏画 sparkline 用
     by_month: dict[int, dict] = {}
     for r in q:
@@ -691,6 +680,22 @@ def _body_stats(store, year: int, f: Facts) -> None:
          "rhr": round(statistics.mean(v["rhr"]), 1) if v["rhr"] else None,
          "hrv": round(statistics.mean(v["hrv"]), 1) if v["hrv"] else None}
         for m, v in sorted(by_month.items())]
+
+    if rhr:
+        # **首尾用月均，不用单日**：单日静息心率受前一天强度、睡眠、酒精影响
+        # 能差 5–8 次，拿 1 月 1 日和 12 月 10 日两点相减，会得出「全年 -6」
+        # 这种吓人又不真实的结论（实际月均是 51 → 50）。
+        rms = [m["rhr"] for m in out["monthly"] if m["rhr"]]
+        out["rhr_start"] = round(rms[0]) if rms else rhr[0][1]
+        out["rhr_end"] = round(rms[-1]) if rms else rhr[-1][1]
+        out["rhr_delta"] = out["rhr_end"] - out["rhr_start"]
+    if weight:
+        out["weight_start"] = round(weight[0][1], 1)
+        out["weight_end"] = round(weight[-1][1], 1)
+        out["weight_delta"] = round(weight[-1][1] - weight[0][1], 1)
+    if vo2:
+        out["vo2_start"] = vo2[0][1]
+        out["vo2_end"] = vo2[-1][1]
     # 门槛：睡眠/HRV ≥120 天、体重 ≥60 天。分享图默认不显示体重绝对值。
     out["ok"] = bool(out["sleep_days"] >= 120 or out["hrv_days"] >= 90)
     out["weight_ok"] = out["weight_days"] >= 60

@@ -76,6 +76,101 @@ def _md(date: str) -> str:
         return date or ""
 
 
+# 底图 data URI 的进程内缓存：一页要渲染两屏、`?all=1` 还要再截一遍，
+# 每次都读 PNG + 缩放 + 编码纯属浪费（一张 768×546 压一次约 120 ms）。
+_BM_URI: dict[str, tuple[str, dict]] = {}
+_BM_MAX_W = 900          # 分享卡 288 CSS × 3 ≈ 864 物理像素，900 才不糊
+
+
+def _bm_layer(track, w: int, h: int, ident: str) -> tuple[str, object, float]:
+    """一张「地图底图」层 + 经纬度→画幅坐标的映射 + 1 km 折合的像素数。
+
+    返回 `(div 的 HTML, at(lat, lon) 函数, km_px)`；拿不到时返回
+    `("", None, 0.0)`，调用方回落到纯矢量画法（没配高德 Key、断网、离线
+    装机都会走到这条）。
+
+    为什么用 div 背景而不是 `<image>`：省流代理会掐图片子资源，SVG 里的
+    `<image>` 在那种网络下就是一块空白；CSS 背景 + data URI 才稳。几何上
+    底图只有一个「缩放 + 平移」，跟 `basemap.frame()` 给的一致，所以 div
+    的位置用百分比表达，跟着画面等比缩放，格子/轨迹不会跟路网错开。
+    """
+    try:
+        from . import basemap
+
+        # 6 秒：这是页面渲染路径，底图取不到就回落矢量，不能把整页拖住
+        got = basemap.ensure(track, w, h, ident, timeout=6)
+        if not got:
+            return "", None, 0.0
+        png, meta = got["png"], got["meta"]
+        at, geom = basemap.frame(track, meta, w, h)
+    except Exception:          # noqa: BLE001 - 底图是氛围，失败不影响主图
+        return "", None, 0.0
+
+    try:
+        st = png.stat()
+        ck = f"{png.name}:{int(st.st_mtime)}:{st.st_size}"
+    except OSError:
+        return "", None, 0.0
+    hit = _BM_URI.get(ck)
+    if hit:
+        uri, g = hit
+    else:
+        try:
+            from PIL import Image
+            import base64
+            import io
+
+            im = Image.open(png).convert("RGB")
+            tw = min(_BM_MAX_W, im.width)
+            if tw < im.width:
+                im = im.resize((tw, max(1, round(im.height * tw / im.width))),
+                               Image.LANCZOS)
+            # WebP 优先：同画质比 JPEG 小 40%，两张底图能把整页压在 230 KB；
+            # 老浏览器/精简版 PIL 不支持就退 JPEG，最后还能退原始 PNG。
+            uri = ""
+            for fmt, q in (("WEBP", 80), ("JPEG", 86)):
+                try:
+                    buf = io.BytesIO()
+                    if fmt == "WEBP":
+                        im.save(buf, fmt, quality=q, method=6)
+                    else:
+                        im.save(buf, fmt, quality=q, optimize=True)
+                    uri = (f"data:image/{fmt.lower()};base64,"
+                           + base64.b64encode(buf.getvalue()).decode("ascii"))
+                    break
+                except Exception:      # noqa: BLE001 - 换下一种编码
+                    continue
+            if not uri:
+                raise ValueError("no encoder")
+        except Exception:      # noqa: BLE001 - App 里可能没有 PIL，原样内联
+            try:
+                import base64
+
+                uri = ("data:image/png;base64,"
+                       + base64.b64encode(png.read_bytes()).decode("ascii"))
+            except OSError:
+                return "", None, 0.0
+        g = {"s": geom["s"], "tx": geom["tx"], "ty": geom["ty"],
+             "w": geom["w"], "h": geom["h"]}
+        if len(_BM_URI) > 24:
+            _BM_URI.clear()
+        _BM_URI[ck] = (uri, g)
+
+    s, tx, ty = g["s"], g["tx"], g["ty"]
+    iw, ih = g["w"], g["h"]
+    # 百分比定位：容器等比缩放时，底图跟前景 SVG 用同一个「缩放 + 平移」
+    style = (f"width:{iw * s / w * 100:.2f}%;height:{ih * s / h * 100:.2f}%;"
+             f"left:{tx / w * 100:.2f}%;top:{ty / h * 100:.2f}%;"
+             f"background-image:url('{uri}')")
+    try:
+        mid_lat = sum(float(p[0]) for p in track) / len(track)
+        km_px = 1000.0 * 2 ** int(meta["zoom"]) * float(meta["s"]) \
+            / (156543.03392 * math.cos(math.radians(mid_lat)))
+    except Exception:          # noqa: BLE001
+        km_px = 0.0
+    return f'<div class="bm" style="{style}"></div>', at, km_px
+
+
 def status(year: int, today: dt.date | None = None) -> str:
     """full / preview / locked。预览 12/20 起，1/1 解锁完整版。"""
     today = today or dt.date.today()
@@ -130,6 +225,7 @@ body{overflow-x:hidden}
   -webkit-background-clip:text;-webkit-text-fill-color:transparent}
 .grow{flex:1;min-height:8px}
 .mid{margin:auto 0;width:100%}
+.bodylines{flex:1;display:flex;flex-direction:column;justify-content:space-evenly;margin:0}
 .foot{font-size:10.5px;color:var(--ink-3);line-height:1.6}
 .four{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);
   border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:16px}
@@ -170,7 +266,7 @@ body{overflow-x:hidden}
 .share .area{height:80px}
 .share .bars{height:60px}
 .share .spark{margin-top:8px}
-.share .spark svg{height:26px}
+.share .spark svg{height:64px}
 .share .note{font-size:10.5px;margin-top:8px;padding-left:8px}
 .share .chips{margin-top:8px}
 .share .kwev{margin-top:6px}
@@ -184,6 +280,21 @@ body{overflow-x:hidden}
 .row b{font-size:17px;font-variant-numeric:tabular-nums;letter-spacing:-.3px}
 .row span{color:var(--ink-3);font-size:10.5px}
 .hero-track{width:100%;height:178px;display:block;margin-top:10px}
+/* 地图底图：只当氛围。上下用 mask 渐隐，避免和图上的数字抢注意力，
+   也顺手解决「图片上下边缘被卡片圆角切一刀」的硬边。 */
+.mapbox{position:relative;width:100%;margin-top:12px;overflow:hidden;
+  border-radius:8px;background:rgba(255,255,255,.015)}
+.mapbox svg{position:absolute;inset:0;width:100%;height:100%}
+.bm{position:absolute;background-size:100% 100%;background-repeat:no-repeat;
+  opacity:.5;filter:grayscale(.55) brightness(.55) contrast(1.04) saturate(.45);
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,.85) 10%,
+    #000 55%,rgba(0,0,0,.55) 84%,transparent 100%);
+  mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,.85) 10%,
+    #000 55%,rgba(0,0,0,.55) 84%,transparent 100%)}
+.mapbox.tall{aspect-ratio:332/270}
+.mapbox.hero{aspect-ratio:320/162}
+.share .mapbox.tall{width:80%;margin-left:auto;margin-right:auto}
+.share .mapbox.hero{width:88%;margin-left:auto;margin-right:auto}
 .bars{display:flex;align-items:flex-end;gap:3px;height:88px;margin-top:14px}
 .bars i{flex:1;background:var(--soft2);border-radius:2px 2px 0 0;
   min-height:2px}
@@ -209,12 +320,15 @@ body{overflow-x:hidden}
   left:50%;top:44%;transform:translate(-50%,-50%);pointer-events:none}
 .spark{display:grid;grid-template-columns:44px 1fr 34px;align-items:center;gap:8px;
   font-size:10px;color:var(--ink-3);margin-top:12px}
-.spark svg{width:100%;height:34px;display:block}
+.spark svg{width:100%;height:96px;display:block}
 .spark b{font-size:12px;color:var(--ink-2);text-align:right;
   font-variant-numeric:tabular-nums}
 .area{width:100%;height:118px;display:block;margin-top:10px}
 .axis{display:flex;justify-content:space-between;font-size:9.5px;color:var(--ink-3);
   margin-top:2px;letter-spacing:.2px}
+.sparkaxis{display:flex;justify-content:space-between;
+  padding:0 40px 0 52px;margin-top:6px;font-size:9.5px;
+  color:var(--ink-3);letter-spacing:.2px}
 .ringrow{display:flex;align-items:center;gap:14px;margin-top:8px}
 .ringrow svg{flex:0 0 176px;width:176px;height:176px;margin-left:-6px}
 .ringleg{display:grid;gap:10px}
@@ -417,39 +531,60 @@ def _map(f, mode) -> str:
         return '<p class="lead">今年没有带 GPS 的跑步轨迹。</p>'
     from . import explore
 
+    W, H = 332, 270
     lat0, lon0, lat1, lon1 = f.map_bbox
     mid = (lat0 + lat1) / 2
-    dx = max(0.01, (lon1 - lon0) * 111.32 * math.cos(math.radians(mid)))
-    dy = max(0.01, (lat1 - lat0) * 111.32)
-    # px / km，等比；留 10 px 边
-    k = min((332 - 22) / dx, (236 - 18) / dy)
-    ox = (332 - dx * k) / 2
-    oy = (236 - dy * k) / 2
-    cell = max(3.0, 1.0 * k)          # 画成 1 km 的块，500 m 太碎会看不见
-    bg = "".join(
-        f'<circle cx="{x}" cy="{y}" r="0.8"/>'
-        for x in range(10, 315, 16) for y in range(10, 205, 16))
-    rects = []
+    centers = []
     for c in f.map_cells:
         try:
-            la, lo = explore.cell_center(c)
+            centers.append([list(explore.cell_center(c))])
         except Exception:        # noqa: BLE001
             continue
-        x = ox + (lo - lon0) * 111.32 * math.cos(math.radians(mid)) * k
-        y = oy + (lat1 - la) * 111.32 * k
-        rects.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{cell:.1f}" '
-                     f'height="{cell:.1f}" rx="0.8"/>')
+    track = [p[0] for p in centers]
+    bm, at, km_px = (_bm_layer(track, W, H, f"yrmap{f.year}")
+                     if track else ("", None, 0.0))
+
+    if at is not None:
+        # 有底图：格子的位置直接走底图投影，和路网严丝合缝
+        # 画成 1 km 的块：500 m 的统计格在这个缩放下只有 2 px，散着看像
+        # 点阵碎片；合并成 1 km 才连成「跑过的片区」（统计仍按 500 m）。
+        cell = max(3.0, km_px) if km_px else 4.0
+        w0 = cell + 0.25
+        pts = []
+        for la, lo in track:
+            x, y = at(la, lo)
+            pts.append(f'<rect x="{x - w0 / 2:.1f}" y="{y - w0 / 2:.1f}" '
+                       f'width="{w0:.1f}" height="{w0:.1f}" rx="0.6"/>')
+        bg = ""
+    else:
+        # 没底图：退回等比自绘
+        dx = max(0.01, (lon1 - lon0) * 111.32 * math.cos(math.radians(mid)))
+        dy = max(0.01, (lat1 - lat0) * 111.32)
+        k = min((W - 22) / dx, (H - 18) / dy)
+        ox = (W - dx * k) / 2
+        oy = (H - dy * k) / 2
+        cell = max(3.0, 1.0 * k)
+        bg = "".join(
+            f'<circle cx="{x}" cy="{y}" r="0.8"/>'
+            for x in range(10, W - 17, 16) for y in range(10, H - 31, 16))
+        pts = []
+        for la, lo in track:
+            x = ox + (lo - lon0) * 111.32 * math.cos(math.radians(mid)) * k
+            y = oy + (lat1 - la) * 111.32 * k
+            pts.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{cell:.1f}" '
+                       f'height="{cell:.1f}" rx="0.8"/>')
+
     return (f'<div class="big">{f.cells}<span class="u">格</span></div>'
             f'<p class="lead">约 {f.map_km2:.0f} km²，被你跑过了。'
             + (f'<br>另外 {f.map_far} 格在别的城市。'
                if getattr(f, "map_far", 0) else '')
             + '</p>'
-            '<svg viewBox="0 0 332 250" width="100%" height="232" '
-            'aria-hidden="true">'
+            f'<div class="mapbox tall">{bm}'
+            f'<svg viewBox="0 0 {W} {H}" aria-hidden="true">'
             f'<g fill="rgba(255,255,255,.05)">{bg}</g>'
-            f'<g fill="var(--acc)" fill-opacity=".55">{"".join(rects)}</g>'
-            '<rect x="8" y="6" width="304" height="198" rx="4" fill="none" '
-            'stroke="rgba(255,255,255,.06)"/></svg>'
+            f'<g fill="var(--acc)" fill-opacity=".42">{"".join(pts)}</g>'
+            f'<rect x="8" y="6" width="{W - 28}" height="{H - 38}" rx="4" '
+            'fill="none" stroke="rgba(255,255,255,.06)"/></svg></div>'
             '<div class="grow"></div>'
             '<div class="mini">1 km 视觉聚合 · 500 m 统计 · 只算跑步轨迹</div>')
 
@@ -460,19 +595,28 @@ def _bigday(f, mode) -> str:
         return '<p class="lead">今年没有特别长的一天。</p>'
     tr = bd.get("track") or []
     prof = bd.get("profile") or []
+    TW, TH = 320, 162
+    bm, at, _ = _bm_layer(tr, TW, TH, f"yrbig{f.year}") if len(tr) >= 3 \
+        else ("", None, 0.0)
     track_svg = ""
     if len(tr) >= 3:
-        lats = [p[0] for p in tr]
-        lons = [p[1] for p in tr]
-        la0, la1 = min(lats), max(lats)
-        lo0, lo1 = min(lons), max(lons)
-        dla, dlo = max(1e-6, la1 - la0), max(1e-6, lo1 - lo0)
-        pts = " ".join(f"{(p[1]-lo0)/dlo*300+10:.1f},{(la1-p[0])/dla*130+10:.1f}"
-                       for p in tr)
-        track_svg = ('<svg class="hero-track" viewBox="0 0 320 150" '
-                     'aria-hidden="true"><polyline points="' + pts + '" '
-                     'fill="none" stroke="var(--acc)" stroke-width="1.7" '
-                     'stroke-linejoin="round" opacity=".9"/></svg>')
+        if at is not None:
+            # 有底图就走真实投影：轨迹要跟路网对得上，不能再按 bbox 拉满
+            pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in (at(p[0], p[1]) for p in tr))
+        else:
+            lats = [p[0] for p in tr]
+            lons = [p[1] for p in tr]
+            la0, la1 = min(lats), max(lats)
+            lo0, lo1 = min(lons), max(lons)
+            dla, dlo = max(1e-6, la1 - la0), max(1e-6, lo1 - lo0)
+            pts = " ".join(
+                f"{(p[1]-lo0)/dlo*(TW-20)+10:.1f},{(la1-p[0])/dla*(TH-20)+10:.1f}"
+                for p in tr)
+        track_svg = (f'<div class="mapbox hero">{bm}'
+                     f'<svg viewBox="0 0 {TW} {TH}" aria-hidden="true">'
+                     f'<polyline points="{pts}" fill="none" stroke="var(--acc)" '
+                     'stroke-width="1.9" stroke-linejoin="round" opacity=".95" '
+                     'vector-effect="non-scaling-stroke"/></svg></div>')
     prof_svg = ""
     if len(prof) >= 3:
         xs = [p[0] for p in prof]
@@ -480,11 +624,11 @@ def _bigday(f, mode) -> str:
         x1 = max(1e-6, max(xs))
         y0, y1 = min(ys), max(ys)
         dy = max(1.0, y1 - y0)
-        pp = " ".join(f"{x/x1*300+10:.1f},{(y1-y)/dy*50+72:.1f}"
+        pp = " ".join(f"{x/x1*300+10:.1f},{(y1-y)/dy*44+48:.1f}"
                       for x, y in prof)
-        prof_svg = ('<svg viewBox="0 0 320 130" width="100%" height="104" '
+        prof_svg = ('<svg viewBox="0 0 320 96" width="100%" height="86" '
                     'aria-hidden="true">'
-                    '<line x1="10" y1="122" x2="310" y2="122" '
+                    '<line x1="10" y1="90" x2="310" y2="90" '
                     'stroke="rgba(255,255,255,.08)"/>'
                     f'<polyline points="{pp}" fill="none" stroke="var(--acc2)" '
                     'stroke-width="1.6"/></svg>')
@@ -613,7 +757,13 @@ def _body(f, mode) -> str:
     rhr = (f'{b.get("rhr_start")} → <b>{b.get("rhr_end")}</b> 次/分'
            if b.get("rhr_end") else "-")
     delta = b.get("rhr_delta")
-    dl = f'{delta:+.0f}' if isinstance(delta, (int, float)) else "-"
+    # 月均差 1 次在内就是测量噪声，写「全年 -1」反而像在硬凑变化
+    if not isinstance(delta, (int, float)):
+        dl = "-"
+    elif abs(delta) <= 1:
+        dl = "基本持平"
+    else:
+        dl = f"全年 {delta:+.0f}"
 
     def spark(key: str, color: str) -> str:
         pts = [(m["m"], m[key]) for m in (b.get("monthly") or [])
@@ -623,14 +773,21 @@ def _body(f, mode) -> str:
         vs = [v for _, v in pts]
         lo, hi = min(vs), max(vs)
         rng = max(0.001, hi - lo)
+        # 40 高的画布：上下各留 6 格，曲线拉满中段。12 个月都在时这条线
+        # 才是「全年」——以前只有后半年，左半边整片空白。
         xy = [(i / (len(pts) - 1) * 120,
-               23 - (v - lo) / rng * 20) for i, (_, v) in enumerate(pts)]
+               34 - (v - lo) / rng * 28) for i, (_, v) in enumerate(pts)]
         line = " ".join(f"{x:.1f},{y:.1f}" for x, y in xy)
-        return (f'<svg viewBox="0 0 120 26" preserveAspectRatio="none">'
+        # 末端用竖杠而不是圆点：`preserveAspectRatio="none"` 会把圆拉成椭圆，
+        # `non-scaling-stroke` 下竖杠始终是竖的，看起来像「最新值」的刻度。
+        return (f'<svg viewBox="0 0 120 40" preserveAspectRatio="none">'
                 f'<polyline points="{line}" fill="none" stroke="{color}" '
-                'stroke-width="1.6" stroke-linecap="round"/>'
-                f'<circle cx="{xy[-1][0]:.1f}" cy="{xy[-1][1]:.1f}" r="2" '
-                f'fill="{color}"/></svg>')
+                'stroke-width="1.6" stroke-linecap="round" '
+                'vector-effect="non-scaling-stroke"/>'
+                f'<line x1="{xy[-1][0]:.1f}" y1="{xy[-1][1] - 3:.1f}" '
+                f'x2="{xy[-1][0]:.1f}" y2="{xy[-1][1] + 3:.1f}" '
+                f'stroke="{color}" stroke-width="2" '
+                'vector-effect="non-scaling-stroke"/></svg>')
 
     rows = (
         f'<div class="spark"><span>睡眠</span>{spark("sleep", "var(--acc)")}'
@@ -644,14 +801,17 @@ def _body(f, mode) -> str:
         weight = (f'<div class="row"><b>{b.get("weight_delta"):+.1f} kg</b>'
                   '<span>体重变化（仅自己可见）</span></div>')
     return (f'<div class="big">{b.get("sleep_avg"):.1f}<span class="u">睡眠得分</span></div>'
-            f'<p class="lead">静息心率 {rhr}，全年 {dl}。<br>'
+            f'<p class="lead">静息心率 {rhr}，{dl}。<br>'
             f'HRV 平均 {b.get("hrv_avg"):.0f}。</p>'
-            f'<div class="mid">{rows}</div>'
+            f'<div class="mid bodylines">{rows}</div>'
+            f'<div class="sparkaxis"><span>1 月</span><span>6 月</span>'
+            '<span>12 月</span></div>'
             f'<div class="mini">月度均值 · 睡眠 {b.get("sleep_days")} 天 · '
             f'HRV {b.get("hrv_days")} 天</div>'
             f'{weight}'
             '<div class="grow"></div>'
-            '<div class="note">只画变化，不评判；绝对值默认不分享。</div>')
+            f'<div class="note">全年 {b.get("sleep_days") or 0} 天有记录；'
+            '只画变化，不评判。</div>')
 
 
 def _habit(f, mode) -> str:

@@ -193,7 +193,10 @@ def _calendar(d: dict) -> str:
             badges += f'<i class="bstr">{_icon("dumbbell", 12)}</i>'
         if meta.get("bike"):
             badges += f'<i class="bbike">{_icon("bike", 12)}</i>'
-        if float(meta.get("ascent") or 0) >= 100:
+        # 门槛从 100 降到 50：一天只有 79 m 爬升时格子是空的，而这一天的
+        # 爬升明明进了周合计（用户对着 858 m 找不到它的出处，2026-12-11 反馈）。
+        # 50 以下基本都是短距离碎跑的气压噪声，不值一个徽章。
+        if float(meta.get("ascent") or 0) >= 50:
             badges += f'<i class="basc">+{float(meta["ascent"]):.0f}</i>'
         if int(meta.get("pain") or 0) > 0:
             badges += f'<i class="bpain">{int(meta["pain"])}</i>'

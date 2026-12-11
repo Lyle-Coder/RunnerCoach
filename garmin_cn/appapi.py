@@ -2451,12 +2451,16 @@ def sync_range(start: str, end: str | None = None,
                email: str | None = None, password: str | None = None,
                with_body: bool = True, force: bool = False,
                activity_pages: int | None = None,
-               bulk: bool = False) -> dict:
+               bulk: bool = False, deep: bool = False) -> dict:
     """按日期区间补历史数据（App「拉取更多历史」用）。
 
     `start` / `end` 是 YYYY-MM-DD，end 默认今天。一次最多 3 年，
     防止误点一次发几百个请求；活动列表按 60 条一页自动翻到区间起点。
     返回结构与 `sync()` 一致，额外带 `start` / `end` / `activity_pages`。
+
+    `deep=True` 时分析窗口之外的老日期也拉睡眠 / HRV（请求翻倍）。
+    「补全年」——为了让年报/身体趋势有整年数据——必须带它，否则 120 天
+    以前只有日汇总，年报的身体屏就只剩后半年一条线。
     """
     try:
         s = dt.date.fromisoformat(str(start))
@@ -2474,7 +2478,7 @@ def sync_range(start: str, end: str | None = None,
     out = sync(days=days, email=email, password=password,
                with_body=with_body, progress=None, force=force,
                end=e.isoformat(), activity_pages=pages, bulk=bulk,
-               incremental=False)
+               incremental=False, deep=deep)
     if out.get("ok"):
         out["start"] = s.isoformat()
         out["end"] = e.isoformat()
@@ -3162,8 +3166,11 @@ def monthly_data(month: str | None = None, types: str = "run") -> dict:
         raw = raw if isinstance(raw, dict) else {}
         cell = day_meta.setdefault(day, {"focus": None, "strength": 0,
                                          "bike": 0, "ascent": 0.0})
-        cell["ascent"] += float(r.get("ascent") or 0)
         fam = _fam(r.get("type"))
+        # 爬升只记跑步：月合计（_magg(picked)）本来就只算跑步，日格子把骑行
+        # 也算进来，日历上的数字加总就永远比顶部大（2026-12-12 统一口径）。
+        if fam == "run":
+            cell["ascent"] += float(r.get("ascent") or 0)
         # family() 对力量课返回原样的 "strength_training"（它只归并跑/骑/游），
         # 写成 == "strength" 会让 💪 徽章永远不出现。
         if fam.startswith("strength") or fam in ("indoor_cardio", "yoga"):
@@ -3435,8 +3442,11 @@ def week_data(day: str | None = None, types: str = "run") -> dict:
             raw = raw if isinstance(raw, dict) else {}
             cell = days.setdefault(key, {"focus": None, "strength": 0,
                                          "bike": 0, "ascent": 0.0})
-            cell["ascent"] += float(r.get("ascent") or 0)
             fam = _fam(r.get("type"))
+            # 爬升只记跑步：顶部的「累计爬升」也只加跑步，日卡片把骑行的
+            # 算进来就会对不上账（用户会拿日历上的数字去加总，2026-12-11）。
+            if fam == "run":
+                cell["ascent"] += float(r.get("ascent") or 0)
             if fam.startswith("strength") or fam in ("indoor_cardio", "yoga"):
                 cell["strength"] += 1
             elif fam == "bike":
@@ -3966,9 +3976,13 @@ def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
                 "reason": "no_garmin"}
 
     start, end, nxt, done = _backfill_segment(cur, floor, span_days)
+    # 今年 / 去年这两段要「深补」：年报与身体趋势按整年出图，只拉日汇总
+    # 会让 120 天以前的睡眠、HRV 永远是空（用户看到的就是「只有半年数据」）。
+    # 更早的年份只服务历史对比，不值得为它们把请求翻倍。
+    deep = start.year >= today.year - 1
     out = sync_range(start.isoformat(), end.isoformat(),
                      with_body=False, force=False, activity_pages=BACKFILL_PAGES,
-                     bulk=True)
+                     bulk=True, deep=deep)
     if not out.get("ok"):
         return {"ok": False, "done": False, "ran": True,
                 "start": start.isoformat(), "end": cur.isoformat(),

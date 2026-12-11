@@ -319,7 +319,9 @@ def _calendar(d: dict) -> str:
         if meta.get("bike"):
             badges += (f'<i class="bbike" title="骑行">{_icon("bike", 12)}'
                        + (f"×{meta['bike']}" if meta["bike"] > 1 else "") + "</i>")
-        if float(meta.get("ascent") or 0) >= 100:
+        # 门槛和日徽章口径同周报：≥50 m 就画。100 m 会让 79 m 这种日子
+        # 在月历上完全空白，而它的爬升明明进了月度合计。
+        if float(meta.get("ascent") or 0) >= 50:
             badges += f'<i class="basc">+{float(meta["ascent"]):.0f}</i>'
         # 疼痛角标：跑完录的 1–5 分，只显示最高分。红色小标签比图标更省地方，
         # 也一眼能看出「这天不舒服」。

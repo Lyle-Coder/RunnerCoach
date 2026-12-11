@@ -128,6 +128,12 @@ def parse_bb(payload: Any, tz_hours: int = 8) -> dict:
 #
 # 窗口取 120 天：恢复度用近 7 天、ACWR 用 28 天、CTL/TSB 衰减到 90 天左右，
 # 留 30 天余量。
+#
+# **但年报要看全年**：以前只有这一条路，补过历史的人前半年睡眠全空，
+# 年报的「身体」屏只剩一条半年的线（用户原话：「好像只有半年数据」）。
+# 现在 `sync(deep=True)` 关掉这个降级，补 1–8 月这种「为了年报」的区间
+# 必须带 deep，否则拉回来的仍只有日汇总。已经降级过的老日子要一次性
+# 回填走 `tools/restore_backfill.py`（`_settled()` 认它稳定，普通同步不回头）。
 LIGHT_AFTER_DAYS = 120
 
 # 增量同步最多回看几天。今天的看板/结论只用最近几周，更早的日期数据不会再变，
@@ -316,13 +322,17 @@ class SyncService:
 
     def sync(self, days: int = 30, end: str | None = None, extras: bool = False,
              progress=None, force: bool = False, activity_pages: int = 1,
-             bulk: bool = False, incremental: bool = True) -> dict:
+             bulk: bool = False, incremental: bool = True,
+             deep: bool = False) -> dict:
         """同步最近 N 天（或截止到 `end` 往前 N 天）。
 
         增量是默认行为：**已经稳定的一天不会再拉一遍**。判定标准是
         「库里已有这天的数据，且上次同步发生在这天之后」——过去的日汇总、
         睡眠、HRV 不会变，重复拉只浪费时间。只有今天和数据不全的日子会重拉。
         首装/补历史用 `force=True` 全量重拉。
+
+        `deep=True` 连分析窗口（`LIGHT_AFTER_DAYS`）之外的日期也拉睡眠 / HRV。
+        年报、身体趋势这类「全年」口径必须用它；日常同步与省请求的补历史不带。
         """
         end = end or dt.date.today().isoformat()
         dates = daterange(end, days)
@@ -330,6 +340,12 @@ class SyncService:
 
         if force:
             todo = list(dates)
+        elif deep:
+            # 深补只补「真缺恢复数据」的日子：`_settled()` 只看日汇总那三个
+            # 字段，补历史时被降级成 light 的老日子它照样判稳定，于是睡眠
+            # 空缺永远补不上。这里把它们翻出来重拉，已经有睡眠的不重复请求。
+            todo = [d for d in dates
+                    if d >= today or not self._settled(d) or self._lack_restore(d)]
         else:
             todo = [d for d in dates if d >= today or not self._settled(d)]
             # 增量只看最近 10 天：更早的空洞（那天没戴表、当时没拉到）每次
@@ -345,9 +361,10 @@ class SyncService:
 
         # HRV 有区间接口：30 段逐日拉 = 30 次请求，一次区间 = 1 次。
         # 先把整段拿下来，逐日回填时直接用；接口口径不符就回落到逐日。
-        # 补历史时：分析窗口之外的日期只拉日汇总（1 次请求/天）
+        # 补历史时：分析窗口之外的日期只拉日汇总（1 次请求/天）；
+        # `deep=True` 关掉这个降级——年报要全年睡眠与 HRV。
         cutoff = (dt.date.today() - dt.timedelta(days=LIGHT_AFTER_DAYS)).isoformat()
-        light_from = cutoff if bulk else None
+        light_from = cutoff if (bulk and not deep) else None
 
         hrv_map: dict[str, dict] = {}
         hrv_days = [d for d in todo if not light_from or d >= light_from]
@@ -418,6 +435,24 @@ class SyncService:
         # 一条数据都没有：多半那天没戴表。7 天内再试（数据可能晚到），更早的
         # 就是没有——以前它被当成「没同步过」，每次打开都重拉一遍，白花请求。
         return date < (dt.date.today() - dt.timedelta(days=7)).isoformat()
+
+    def _lack_restore(self, date: str) -> bool:
+        """这天有日汇总、却没有睡眠分 —— 深补要回头拉它。
+
+        只有 `deep=True` 会问：补历史时 120 天以前的日期被降级成 light，
+        只写日汇总，睡眠/HRV 整段留空；`_settled()` 看到日汇总就认为稳定，
+        普通同步再也不会回来看一眼。年报要整年的身体曲线，得靠这个把它们
+        捞回来。已经有睡眠分的不算缺，重复跑是幂等的。
+        """
+        try:
+            row = self.store.day(date)
+        except Exception:        # noqa: BLE001
+            return False
+        if not row:
+            return False
+        has_day = any(row.get(k) is not None
+                      for k in ("steps", "resting_hr", "calories_total"))
+        return bool(has_day) and row.get("sleep_score") is None
 
     def _hrv_range(self, start: str, end: str) -> dict[str, dict]:
         """一次请求取整段 HRV，返回 {日期: 当日 HRV 对象}。
