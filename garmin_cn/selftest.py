@@ -8799,6 +8799,24 @@ def run() -> int:
     # ——橙色圆点拖不动（提示里却写着「拖动圆点微调」）。
     assert "data-anchor" in _rui and "parts[0] = (parts[0][:-1]" in _rui, \
         "data-anchor 又插到 <svg> 标签外面了，圆点会拖不动"
+    # 爬升目标必须真的进算法。以前 `asc` 只在页面显示，一路上被忽略：
+    # 填 3200 m 出来 +31 m（2026-12-11 用户当场质疑「不受爬升约束」）。
+    _svc = (ROOT / "garmin_cn/routing/service.py").read_text(encoding="utf-8")
+    _shp = (ROOT / "garmin_cn/routing/shape.py").read_text(encoding="utf-8")
+    assert 'payload.get("asc")' in _svc and "asc_t=asc" in _svc, \
+        "asc 没传进选路（填了目标爬升也不会生效）"
+    assert "ASC_W" in _shp and "0.65 * asc_t" in _shp, \
+        "选路没有按目标爬升筛候选"
+    assert "_dem_probe" in _svc and "asc_probe=probe" in _svc, \
+        "选路用边累加值估爬升（平路区会被噪声放大十倍，挑出假山）"
+    assert "asc_note" in _svc and "asc_note" in _rui, \
+        "爬升没达标时页面不解释（填 3200 出来 +31 会被当成 bug）"
+    # 长距离默认「跑出去打车回」：单程 + 打车回，不再把 50 km 原路跑两遍
+    assert "P2P_KM" in _shp and "point_to_point" in _shp, \
+        "没有单程（打车回）方案，100 km 只能折返"
+    assert 'name="taxi"' in _rui and "mode" in _rui, "页面没有「打车回」开关"
+    assert "RELAX_WINDOW" in _svc and "reach" in _svc, \
+        "凑不到目标距离时直接报错，没有「最接近 + 差多少」的退让"
 
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
     # 只在显式配了 RC_RELAY_USER 时生效；密码只在这条链路上临时传递。

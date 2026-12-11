@@ -16,10 +16,22 @@
 """
 from __future__ import annotations
 
+import math
+from dataclasses import dataclass
+
+from .graph import haversine
 from .planner import Path as RoutePath
 from .planner import _path_from_prev, build_loop
 
 SEG_W, LEN_W, REP_W = 1.6, 2.5, 0.55     # 段数 / 长度误差 / 重复度
+ASC_W = 1.4                              # 爬升误差（只在给了目标爬升时生效）
+ASC_MIN = 200.0                          # 爬升误差的分母下限：小目标别被放大成主角
+TAXI_W = 0.22                            # 打车接驳的时间/费用代价（只在单程方案里加）
+# 超过这个距离默认给「单程 + 打车回」：同一条路原路跑两遍（ρ=2）比打车回去更糟，
+# 100 km 折返等于把 50 km 跑两次。短距离仍以闭环为先（打车不划算）。
+P2P_KM = 40.0
+TAXI_SPEED = 30 * 1000 / 3600.0          # 市区含红灯，按 30 km/h 估
+TAXI_FEE = 2.5                           # 元/km
 LOOP_SEEDS = (1, 2, 3)
 LOOP_TOL = 0.12                           # 单环允许偏离目标 12%
 # 单环搜索只在「可能真的存在」的尺度上做。经验路网里无重复闭环最大约 31 km，
@@ -30,7 +42,26 @@ LOOP_MAX_M = 35_000.0
 # 只因为少切一段（段数在评分里权重最高）。8% 让「44 vs 2×25」这种选择翻过来，
 # 同时 42.2→43.0（2%）、21.1→21.5（1.9%）这些本来就贴的候选不受影响。
 HARD_WINDOW = 0.08
+RELAX_WINDOW = 0.25                       # 实在凑不到时的退让档（会明说差多少）
 BASE_ELE = 400.0                          # 剖面基准海拔（真实海拔由 DEM 补）
+
+
+@dataclass
+class Plan:
+    """选路结果。仍然支持 `laps, kind, total, rho = pick_plan(...)` 解包。"""
+    laps: list
+    kind: str
+    total_m: float
+    rho: float
+    asc_m: float = 0.0
+    taxi: dict | None = None
+    max_asc_m: float = 0.0        # 同长度档里能凑到的最大爬升（用来解释「差多少」）
+    relaxed: bool = False
+    note: str = ""
+
+    def __iter__(self):
+        return iter((self.laps, self.kind, self.total_m, self.rho))
+
 
 
 def round_trip(b: RoutePath) -> RoutePath:
@@ -41,11 +72,23 @@ def round_trip(b: RoutePath) -> RoutePath:
                      b.ascent_m + b.descent_m, b.descent_m + b.ascent_m)
 
 
-def plan_score(total_m: float, target_m: float, segs: int, rho: float) -> float:
-    """段数优先的统一评分：多切一段 = 长度差 6.4% 的代价。"""
-    return (SEG_W * (segs - 1)
-            + LEN_W * abs(total_m - target_m) / max(1.0, target_m)
-            + REP_W * max(0.0, rho - 1.0))
+def plan_score(total_m: float, target_m: float, segs: int, rho: float,
+               asc_m: float | None = None, asc_t: float = 0.0,
+               taxi: dict | None = None) -> float:
+    """段数优先的统一评分：多切一段 = 长度差 6.4% 的代价。
+
+    给了目标爬升（`asc_t`）才把爬升算进去——不填的时候它就是 0 权重，
+    行为和以前完全一样。爬升误差的分母取 max(200, 目标)，否则 30 km 爬 60 m
+    这种小目标会把「差不多」放大成致命误差。
+    """
+    s = (SEG_W * (segs - 1)
+         + LEN_W * abs(total_m - target_m) / max(1.0, target_m)
+         + REP_W * max(0.0, rho - 1.0))
+    if asc_t > 0:
+        s += ASC_W * abs((asc_m or 0.0) - asc_t) / max(ASC_MIN, asc_t)
+    if taxi:
+        s += TAXI_W * (taxi.get("time_s", 0) / 600.0 + taxi.get("fee", 0) / 50.0)
+    return s
 
 
 def rho_of(laps, g) -> float:
@@ -55,7 +98,11 @@ def rho_of(laps, g) -> float:
 
 
 def loop_candidates(g, home, target_m, want=1):
-    """单环：两条边不相交路径拼成的闭环，ρ=1。"""
+    """单环：两条边不相交路径拼成的闭环，ρ=1。
+
+    `want` 越大搜得越彻底：给了目标爬升就要几种不同走法的环来挑（坡度全看
+    地形，同一个里程下爬升能差几倍），不给就只求最快拿到一条。
+    """
     if target_m > LOOP_MAX_M:
         return []
     out = []
@@ -75,22 +122,156 @@ def loop_candidates(g, home, target_m, want=1):
     return out
 
 
-def outback_candidate(g, home, dist, prev, target_m):
-    """单段折返：挑「离起点半程」最接近的点，原路往返（ρ=2）。"""
+def outback_candidates(g, home, dist, prev, target_m, limit=1):
+    """单段折返的候选：离起点「半程」最近的若干个点（不同方向各来几个）。
+
+    只要一条时取最近的那个；要多样时按方向铺开——同一个里程，往北多是平路、
+    往南进山爬升差好几倍，选爬升必须靠这个方向差。
+    """
     half = target_m / 2.0
-    best = None
-    for n, d in dist.items():
-        if n == home or not (half * 0.80 <= d <= half * 1.12):
+    cands = sorted((abs(d - half), n) for n, d in dist.items()
+                   if n != home and half * 0.80 <= d <= half * 1.12)
+    out = []
+    for _, n in cands:
+        p = _path_from_prev(g, home, n, prev)
+        if not p or len(p.edges) < 6:
             continue
-        key = abs(d - half)
-        if best is None or key < best[0]:
-            best = (key, n, d)
-    if not best:
-        return None
-    p = _path_from_prev(g, home, best[1], prev)
-    if not p or len(p.edges) < 6:
-        return None
-    return round_trip(p)
+        out.append(round_trip(p))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def outback_candidate(g, home, dist, prev, target_m):
+    got = outback_candidates(g, home, dist, prev, target_m, limit=1)
+    return got[0] if got else None
+
+
+def oneway_candidates(g, home, dist, prev, target_m, limit=18):
+    """单程候选：终点落在目标里程附近，方向尽量铺开。
+
+    这是「跑出去打车回」的跑步段。`dist` 是纯几何距离（不带熟路打折），
+    所以它能当「这条线大概多长」用；真实路径由带权树 `prev` 给出。
+    """
+    lo, hi = target_m * 0.78, target_m * 1.18
+    cands = sorted((abs(d - target_m), n) for n, d in dist.items()
+                   if n != home and lo <= d <= hi)
+    if not cands:
+        return []
+    la0, lo0 = g.nodes[home][0], g.nodes[home][1]
+    per_sector: dict[int, int] = {}
+    out = []
+    for _, n in cands[:1200]:
+        la, lo = g.nodes[n][0], g.nodes[n][1]
+        # 8 个方位各取最多 3 条：同一方向上的候选差别只有几十米，多选没意义
+        sector = int((math.degrees(math.atan2(lo - lo0, la - la0)) + 180) // 45)
+        if per_sector.get(sector, 0) >= 3:
+            continue
+        p = _path_from_prev(g, home, n, prev)
+        if not p or len(p.edges) < 20:
+            continue
+        out.append(p)
+        per_sector[sector] = per_sector.get(sector, 0) + 1
+        if len(out) >= limit:
+            break
+    return out
+
+
+def taxi_leg(g, a, b) -> dict:
+    """打车接驳的估算：市区路网按直线 ×1.35、30 km/h、¥2.5/km。
+
+    没有真实车行矩阵（那要多一份 OSM 车网），所以页面必须标明是估算。
+    """
+    d = haversine(g.nodes[a][0], g.nodes[a][1], g.nodes[b][0], g.nodes[b][1]) * 1.35
+    return {"dist_m": round(d), "time_s": round(d / TAXI_SPEED),
+            "fee": round(d / 1000.0 * TAXI_FEE, 0), "source": "approx",
+            "from": [round(g.nodes[a][0], 5), round(g.nodes[a][1], 5)],
+            "to": [round(g.nodes[b][0], 5), round(g.nodes[b][1], 5)]}
+
+
+def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
+              asc_t: float = 0.0, mode: str = "auto",
+              window: float = HARD_WINDOW, asc_probe=None):
+    """返回 Plan：单程(打车回) > 单环 > 单折返 > 多段折返。
+
+    四条硬规矩：
+    - 长度偏离超过 `window` 一律出局（宁可给不给，也不交一条差 30% 的路线）;
+    - 给了 `asc_t` 才把爬升算进评分，同一长度里挑最贴目标爬升的那条；
+    - `asc_probe` 给了就用它评估候选爬升（服务层传 DEM 采样）——边上累加的
+      ascent 在平路区会被 30 m 网格噪声放大十倍，拿它挑爬坡会挑到「假山」;
+    - `mode="auto"` 且 `target_m >= P2P_KM` 时，有合格单程就优先单程——把
+      50 km 原路跑两遍换来的 ρ=2 不如打车回去，这是产品口径，不是优化结果。
+    """
+    allow_oneway = mode != "loop"
+    cands = []            # (score, laps, kind, total, rho, asc, taxi)
+
+    def asc_of(laps):
+        if asc_probe is not None:
+            try:
+                got = asc_probe(laps)
+                if got is not None:
+                    return got
+            except Exception:      # noqa: BLE001 - 采不到就退回边累加
+                pass
+        return sum(p.ascent_m for p in laps)
+
+    def consider(laps, kind, taxi=None):
+        if not laps:
+            return
+        total = sum(p.length_m for p in laps)
+        if target_m > 0 and abs(total - target_m) / target_m > window:
+            return
+        rho = 1.0 if kind in ("familiar_loop", "point_to_point") else rho_of(laps, g)
+        asc = asc_of(laps) if asc_t > 0 else sum(p.ascent_m for p in laps)
+        sc = plan_score(total, target_m, len(laps), rho, asc, asc_t, taxi)
+        cands.append((sc, laps, kind, total, rho, asc, taxi))
+
+    # ① 单程 + 打车回（长距离默认走这条）
+    if allow_oneway and target_m >= P2P_KM * 1000:
+        for p in oneway_candidates(g, home, dist, prev, target_m):
+            consider([p], "point_to_point", taxi_leg(g, home, p.nodes[-1]))
+    # ② 单环
+    if want_loop:
+        want = 6 if asc_t > 0 else 1
+        for p in loop_candidates(loop_graph or g, home, target_m, want=want):
+            consider([p], "familiar_loop")
+
+    # ③ 单段折返（给爬升时多看几个方向）
+    for p in outback_candidates(g, home, dist, prev, target_m,
+                                limit=16 if asc_t > 0 else 1):
+        consider([p], "familiar_outback")
+
+    # ④ 多段折返
+    seq = compose_dp(g, dist, prev, home, target_m)
+    if seq:
+        consider(seq, "familiar_outback")
+
+    if not cands:
+        return Plan([], "familiar_outback", 0.0, 1.0)
+
+    # 爬升是**目标**，所以先按爬升筛一档再谈别的：给了 900 m 就不该交一条
+    # 30 m 的平路环（段数权重再高，也不能把「想练爬坡」变成「想少拐弯」）。
+    pool = cands
+    if asc_t > 0:
+        band = [c for c in cands if 0.65 * asc_t <= c[5] <= 1.40 * asc_t]
+        if not band:                       # 够不到就取最接近的（最陡那几条）
+            top = max(c[5] for c in cands)
+            band = [c for c in cands if c[5] >= top * 0.90]
+        pool = band
+
+    # 长距离的单程优先：ρ=1 vs 折返的 ρ=2。但单程爬升和目标差太远时不算数——
+    # 不然「100 km 想跑 5000 m」会硬塞一条 10500 m 的山路。
+    p2p = [c for c in pool if c[2] == "point_to_point"]
+    if p2p and target_m >= P2P_KM * 1000:
+        if asc_t <= 0 or min(abs(c[5] - asc_t) for c in p2p) <= 0.45 * max(
+                ASC_MIN, asc_t):
+            pool = p2p
+    best = min(pool, key=lambda c: c[0])
+    max_asc = max(c[5] for c in cands)      # 只统计「合格」候选，否则报的数是虚的
+    sc, laps, kind, total, rho, asc, taxi = best
+    return Plan(laps, kind, total, rho, asc, taxi, max_asc,
+                relaxed=window > HARD_WINDOW)
+
 
 
 def _bucket_reps(dist, prev, home, target_m, unit=100.0, per_bucket=4):
@@ -180,46 +361,6 @@ def compose_dp(g, dist, prev, home, target_m, unit=100.0):
     return seq or None
 
 
-def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None):
-    """返回 (laps, kind, total_m, rho)：单环 > 单折返 > 多段折返。
-
-    `loop_graph` 只给单环搜索用：传「跑过的路」子图能把最短路次数不变、
-    每次代价降到 1/4（3.8 万边 → 8 千边，服务器单环搜索 3.6s → 0.9s）。
-    找到的边在全图上同样有效（边对象是共享的），后面走路仍用全图。
-    """
-    best = None
-
-    def offer(laps, kind):
-        nonlocal best
-        if not laps:
-            return
-        total = sum(p.length_m for p in laps)
-        if abs(total - target_m) / target_m > HARD_WINDOW:
-            return
-        rho = 1.0 if kind == "familiar_loop" else rho_of(laps, g)
-        sc = plan_score(total, target_m, len(laps), rho)
-        if best is None or sc < best[0]:
-            best = (sc, laps, kind, total, rho)
-
-    if want_loop:
-        for p in loop_candidates(loop_graph or g, home, target_m):
-            offer([p], "familiar_loop")
-        if best is not None and best[0] < 0.55:      # 单环已经很贴，不必再算折返
-            return best[1:]
-
-    rt = outback_candidate(g, home, dist, prev, target_m)
-    if rt:
-        offer([rt], "familiar_outback")
-
-    seq = compose_dp(g, dist, prev, home, target_m)
-    if seq:
-        offer(seq, "familiar_outback")
-
-    if best is None:
-        return [], "familiar_outback", 0.0, 1.0
-    return best[1:]
-
-
 # ---------- 组装 ----------
 
 def oriented(path, g):
@@ -279,6 +420,9 @@ def build_route(g, home, target_km, laps, total_m, rho, kind,
 
     if kind == "familiar_loop":
         note = "全部为跑过的路段 · 一条闭环，无重复"
+    elif kind == "point_to_point":
+        note = ("全部为跑过的路段 · 单程不回头，到终点打车回起点"
+                "（同一条路只跑一遍）")
     elif len(laps) == 1:
         note = f"全部为跑过的路段 · 1 段折返（原路往返，不换路）· ρ={rho:.2f}"
     else:
@@ -296,6 +440,6 @@ def build_route(g, home, target_km, laps, total_m, rho, kind,
                    for n in nodes],
         "elev": [round(v, 1) for v in elev],
         "kind": kind,
-        "turns": 0 if kind == "familiar_loop" else len(laps),
+        "turns": 0 if kind in ("familiar_loop", "point_to_point") else len(laps),
         "note": note,
     }
