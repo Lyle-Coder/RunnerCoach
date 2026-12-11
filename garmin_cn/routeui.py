@@ -466,6 +466,9 @@ def _result_html(route: dict, token: str) -> str:
     if route.get("p2p_note"):
         len_note += ('<div class="rt-warn"><span>⚠</span><span>'
                      f'{esc(route["p2p_note"])}</span></div>')
+    if route.get("auto_note"):
+        len_note += ('<div class="rt-warn"><span>⚠</span><span>'
+                     f'{esc(route["auto_note"])}</span></div>')
     # 城里爬升不够 → 直接给一条「打车到山脚」的可点方案
     hint = route.get("trail_hint")
     if hint:
@@ -576,7 +579,7 @@ def _form_html(start: str, km, asc, status: dict, home=None,
 
     # 打车方式：以前只有一个「跑出去打车回」开关，家在城市里的人想练爬升
     # （要打车去山脚）根本没有入口，于是直接勾了也没用。
-    modes = (("auto", "自动（长距离给打车）"),
+    modes = (("auto", "自动（该打车就打车）"),
              ("loop", "只跑闭环 / 折返，不坐车"),
              ("point", "跑出去 · 打车回"),
              ("taxi", "打车去山脚 · 跑完打车回"))

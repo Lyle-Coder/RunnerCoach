@@ -439,6 +439,8 @@ def plan(payload: dict) -> dict:
     home_node = node
     probe = _dem_probe(g) if asc > 0 else None
     taxi = None
+    trail_best = None
+    auto_taxi = None
     if mode == "taxi":
         # 打车出去：家在这头、山在那头，先在城里凑不出爬升，就换个起点跑。
         best = _best_trailhead(g, node, km, asc, me)
@@ -465,6 +467,21 @@ def plan(payload: dict) -> dict:
                     "error": ("这个起点附近凑不出 %.0f km 的路线（路网从这儿最远只通到 "
                               "%.1f km，折返最多 %.0f km）。换个起点，或者把距离改小。"
                               % (km, reach / 1000, reach * 2 / 1000))}
+        # `auto` 的「自动」要真的自动：城里爬升差目标太远时，直接换成
+        # 「打车去山脚」。只给一条链接等于把决定推回给用户（2026-12-11 报过
+        # 「既没打车，也没遵守约束算爬升」——20 km 想要 2000 m，城里只有 31 m）。
+        if mode == "auto" and asc > 0 and plan.asc_m < asc * 0.7:
+            home_asc = plan.asc_m
+            trail_best = _best_trailhead(g, node, km, asc, me)
+            if trail_best:
+                _sc, tnode, tplan, ttaxi = trail_best
+                if (ttaxi and tplan.asc_m > plan.asc_m * 1.3
+                        and abs(tplan.asc_m - asc) < abs(plan.asc_m - asc)):
+                    node, off = tnode, 0.0
+                    plan, taxi = tplan, ttaxi
+                    dist_geo, prev = _trees(g, node, me)
+                    auto_taxi = {"home_asc": round(home_asc),
+                                 "asc": round(tplan.asc_m)}
     laps, kind, total, rho = plan
     used = set(k for p in laps for k in p.edges)
     route = build_route(g, node, km, laps, total, rho, kind)
@@ -490,6 +507,10 @@ def plan(payload: dict) -> dict:
 
     route["asc_note"] = _asc_note(asc, route.get("ascent_m") or 0,
                                   plan.max_asc_m, route["distance_km"])
+    if auto_taxi:
+        route["auto_note"] = (f"起点这儿的 {km:g} km 只有 {auto_taxi['home_asc']} m 爬升，"
+                              f"按目标自动改成「打车去山脚」：那边这条是 "
+                              f"{route['ascent_m']} m。不想要就选「只跑闭环」。")
     # 段数太多 = 同一小片路来回刷。能交但要说清，不然用户拿到「9 段折返」
     # 只会觉得算法在瞎凑（4 段以上就要提醒）。
     if len(laps) >= 4:
@@ -508,11 +529,13 @@ def plan(payload: dict) -> dict:
     # 打车模式却选回了家（附近没有中等坡度的山脚）时也给——那是最需要指路的时刻。
     if ((mode != "taxi" or taxi is None) and asc > 0
             and (route.get("ascent_m") or 0) < asc * 0.7):
-        try:
-            best = _best_trailhead(g, home_node, km, asc, me,
-                                   include_home=False, limit=1)
-        except Exception:            # noqa: BLE001 - 建议算不出来不该影响主结果
-            best = None
+        best = trail_best
+        if not best or not best[3]:
+            try:
+                best = _best_trailhead(g, home_node, km, asc, me,
+                                       include_home=False, limit=1)
+            except Exception:        # noqa: BLE001 - 建议算不出来不该影响主结果
+                best = None
         if best:
             _, tn, tp, ttaxi = best
             if tp.asc_m > (route.get("ascent_m") or 0) * 1.3 and ttaxi:
