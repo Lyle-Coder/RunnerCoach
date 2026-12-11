@@ -8929,6 +8929,30 @@ def run() -> int:
         assert _spec["label"] in _yrdoc.read_text(encoding="utf-8"), \
             f"美术规约里没有关键词「{_spec['label']}」"
 
+    # 年报页面：必须是 12 屏、每屏可保存、徽章母题齐全、解锁时间正确
+    _yui = ROOT / "garmin_cn/yearui.py"
+    _yar = ROOT / "garmin_cn/yearart.py"
+    assert _yui.is_file() and _yar.is_file(), "年报缺页面或徽章模块"
+    from garmin_cn import yearart as _YA
+    from garmin_cn import yearui as _YU
+    _demo = _Y.Facts(year=2026, days=345, activities=10, runs=10,
+                     long25=12, longest={"km": 42.0})
+    _kind = {"primary": {"id": "long", "label": "长距离型", "accent": "cyan",
+                         "evidence": "24 次 ≥25 km"},
+             "secondary": []}
+    assert len(_YU._screens(_demo, _kind)) == 12, "年报不是 12 屏"
+    for _kid in _Y.KW:
+        assert _kid in _YA.MOTIF and _kid in _YA.ACCENT, \
+            f"徽章缺母题/颜色：{_kid}"
+    import datetime as _dt
+    assert _YU.status(2026, _dt.date(2026, 12, 19)) == "locked", "12/20 之前不应解锁"
+    assert _YU.status(2026, _dt.date(2026, 12, 20)) == "preview", "12/20 应开预览"
+    assert _YU.status(2026, _dt.date(2027, 1, 1)) == "full", "1/1 应解锁完整版"
+    assert "render_card" in _yui.read_text(encoding="utf-8"), "没有单屏保存"
+    _ysrv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert '"/year"' in _ysrv and "/year/card/" in _ysrv, \
+        "本地服务没有 /year 或分享卡路由"
+
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
     # 只在显式配了 RC_RELAY_USER 时生效；密码只在这条链路上临时传递。
     _wsapp = (ROOT / "server/webapp.py").read_text(encoding="utf-8")

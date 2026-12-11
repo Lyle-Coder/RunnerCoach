@@ -1197,8 +1197,12 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
 {_EXPORT_PROBE}</body></html>"""
 
 
-def shoot(html_path: Path, png_path: Path, browser: str | None = None) -> Path:
-    """调浏览器无头截一张固定尺寸的 PNG。"""
+def shoot(html_path: Path, png_path: Path, browser: str | None = None,
+          w: int | None = None, h: int | None = None) -> Path:
+    """调浏览器无头截一张固定尺寸的 PNG。
+
+    `w`/`h` 只给年报卡用（1080×1350）；不传就沿用一图流的默认画幅。
+    """
     browser = browser or _find_browser()
     if not browser:
         raise RuntimeError("找不到 Chrome / Edge，无法生成图片")
@@ -1212,7 +1216,7 @@ def shoot(html_path: Path, png_path: Path, browser: str | None = None) -> Path:
         "--hide-scrollbars",
         "--force-device-scale-factor=1",
         "--default-background-color=00000000",
-        f"--window-size={W},{H}",
+        f"--window-size={w or W},{h or H}",
         f"--screenshot={png_path}",
         html_path.resolve().as_uri(),
     ]

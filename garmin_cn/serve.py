@@ -481,6 +481,45 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._html(cached_page(
                 "home-layout?" + (u.query or ""),
                 lambda: ui.home_layout_page(msg)))
+        if u.path in ("/year", "/year.html"):
+            # 年报：本地渲染，数据全部来自本机库。`?force=1` 只给开发预览
+            # （正式口径是 12/20 预览、1/1 解锁）。
+            from . import appapi as _A
+            from . import yearui
+            from .store import Store
+
+            q = parse_qs(u.query)
+            try:
+                year = int((q.get("year") or [str(dt.date.today().year)])[0])
+            except ValueError:
+                year = dt.date.today().year
+            force = (q.get("force") or [""])[0] == "1"
+            alls = (q.get("all") or [""])[0] == "1"
+            return self._html(yearui.render(Store(_A.DB), year,
+                                           force=force, all_screens=alls))
+        if u.path.startswith("/year/card/"):
+            # 单屏分享卡：1080×1350 PNG，按需生成并落盘缓存
+            from . import appapi as _A
+            from . import yearui
+            from .store import Store
+
+            m = re.fullmatch(r"/year/card/(\d{1,2})\.png", u.path)
+            if not m:
+                return self._json({"ok": False, "error": "没有这一屏"}, 404)
+            idx = int(m.group(1))
+            q = parse_qs(u.query)
+            try:
+                year = int((q.get("year") or [str(dt.date.today().year)])[0])
+            except ValueError:
+                year = dt.date.today().year
+            out = _A.DB.parent / "year" / f"{year}-{idx}.png"
+            if not out.exists():
+                try:
+                    yearui.render_card(Store(_A.DB), year, idx, out)
+                except Exception as e:      # noqa: BLE001
+                    return self._json({"ok": False,
+                                       "error": f"生成失败：{e}"}, 500)
+            return self._send_body(out.read_bytes(), "image/png")
         if u.path in ("/route", "/route.html"):
             # 路线规划：页面和网页版同一份（`routeui.render`）。规划本身走
             # `routing.client`——手机上没有共享路网，它会落到云端接口。

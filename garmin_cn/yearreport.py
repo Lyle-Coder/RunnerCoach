@@ -13,6 +13,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
+import math
 import statistics
 from dataclasses import dataclass, field
 
@@ -100,6 +102,24 @@ class Facts:
     weekly_cv: float = 0.0
     weeks: int = 0
     trail: int = 0
+    # ---- 明细层（series / track / weather / daily）----
+    coverage: dict = field(default_factory=dict)
+    zones: dict = field(default_factory=dict)       # easy/thr/it 时间占比
+    cells: int = 0                                  # 今年跑过的主片区 500 m 格
+    map_cells: list = field(default_factory=list)   # 主片区的格子 id（i:j）
+    map_other: int = 0                              # 主片区之外还有几片
+    map_far: int = 0                                # 主片区里离家 30 km 外的格子
+    map_km2: float = 0.0                            # 主片区覆盖面积
+    map_bbox: list = field(default_factory=list)    # [lat0, lon0, lat1, lon1]
+    big_day: dict = field(default_factory=dict)     # 轨迹 + 海拔剖面
+    weather: dict = field(default_factory=dict)     # 最热/最冷/低温天数
+    start_hours: list = field(default_factory=list) # 24 小时出发分布
+    earliest: str = ""                              # 最早出发时刻
+    latest: str = ""                                # 最晚出发时刻
+    weekday: list = field(default_factory=list)     # 周一..周日次数
+    load_weekly: list = field(default_factory=list) # 周 km / load / CTL
+    body: dict = field(default_factory=dict)        # 睡眠/HRV/RHR/体重
+    first_year: int = 0
     note: str = ""
 
     def as_dict(self) -> dict:
@@ -115,6 +135,11 @@ def collect(store, year: int, today: dt.date | None = None) -> Facts:
     f = Facts(year=year, days=max(0, (last - start).days + 1))
     if last < start:
         return f
+    try:
+        row = store.conn.execute("SELECT MIN(date) d FROM activities").fetchone()
+        f.first_year = int(str(row["d"])[:4]) if row and row["d"] else year
+    except Exception:            # noqa: BLE001
+        f.first_year = year
 
     rows = [dict(r) for r in store.activities(start.isoformat(), end.isoformat())]
     f.activities = len(rows)
@@ -145,6 +170,9 @@ def collect(store, year: int, today: dt.date | None = None) -> Facts:
         months[d.month]["km"] += _num(r.get("distance_m")) / 1000.0
     f.monthly = [months[m] for m in range(1, 13)
                  if months[m]["count"] or m <= last.month]
+    # 当月是「到今天」的残月，不能拿去比「最闲的一个月」
+    if f.monthly and f.monthly[-1]["month"] == last.month and last.day < 28:
+        f.monthly[-1]["partial"] = True
 
     if runs:
         lo = max(runs, key=lambda r: _num(r.get("distance_m")))
@@ -222,6 +250,8 @@ def collect(store, year: int, today: dt.date | None = None) -> Facts:
     f.same_day = bool(f.longest.get("id") and
                       f.longest.get("id") == f.climb_max.get("id"))
     f.first_marathon = _first_marathon(store, runs, year)
+    _scan_details(store, year, f, rows)
+    _body_stats(store, year, f)
     return f
 
 
@@ -357,6 +387,309 @@ def keywords(f: Facts) -> dict:
     return {"primary": {"id": primary_id, "label": KW[primary_id]["label"],
                         "accent": KW[primary_id]["accent"], "evidence": primary_ev},
             "secondary": picked}
+
+
+def _thin(seq: list, n: int = 160) -> list:
+    """抽稀到 n 个点，保留首尾。年报是示意，不需要 600 个点。"""
+    if len(seq) <= n:
+        return list(seq)
+    step = len(seq) / float(n)
+    out = [seq[int(i * step)] for i in range(n)]
+    out.append(seq[-1])
+    return out
+
+
+def _zone(hr: float, lthr: float, hrmax: float) -> str | None:
+    """与 trainload 同一套切点：LTHR 89% 以下轻松、89–100% 阈值、以上间歇。"""
+    base = lthr if lthr > 0 else (hrmax * 0.90 if hrmax else 0)
+    if not hr or hr <= 0 or not base:
+        return None
+    r = hr / base
+    if r < 0.89:
+        return "easy"
+    if r <= 1.005:
+        return "thr"
+    return "it"
+
+
+def _scan_details(store, year: int, f: Facts, rows: list) -> None:
+    """过一遍全年明细：心率分区、地图格子、大日子轨迹、天气、出发习惯。
+
+    这些都在 `activity_detail` 里（series.points / track / weather），
+    2026 年实测 550/550 都有 series 与 weather，444/550 有 GPS 轨迹
+    （室内跑步没有）。所以年报不需要只做「汇总层」，强度、剖面、天气都能出。
+    """
+    from . import explore
+
+    def prof() -> tuple[float, float]:
+        try:
+            from . import sports
+
+            p = (sports.config().get("sport_profiles", {})
+                 .get("run", {}))
+            return float(p.get("lthr") or 0), float(p.get("max_hr") or 0)
+        except Exception:        # noqa: BLE001 - 没配运动档案就跳过强度
+            return 0.0, 0.0
+
+    lthr, hrmax = prof()
+    cov = {"activities": len(rows), "detail": 0, "series": 0,
+           "track": 0, "weather": 0, "daily": 0}
+    zone = {"easy": 0.0, "thr": 0.0, "it": 0.0}
+    cells: set[str] = set()
+    lats: list[float] = []
+    lons: list[float] = []
+    temps: list[tuple[float, str]] = []
+    big_id = str(f.longest.get("id") or "")
+    big_payload = None
+    hour = [0] * 24
+    wday = [0] * 7
+    starts: list[tuple[int, str]] = []
+
+    # 出发时段用 activities.start_ts（明细里没有本地时区信息）
+    for r in rows:
+        ts = str(r.get("start_ts") or "")
+        try:
+            t = dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        hour[t.hour] += 1
+        wday[t.weekday()] += 1
+        starts.append((t.hour * 60 + t.minute, t.strftime("%H:%M")))
+    f.start_hours = hour
+    f.weekday = wday
+    if starts:
+        f.earliest = min(starts)[1]
+        f.latest = max(starts)[1]
+
+    q = store.conn.execute(
+        "SELECT a.activity_id, a.type, d.payload"
+        " FROM activities a LEFT JOIN activity_detail d"
+        "   ON d.activity_id = a.activity_id"
+        " WHERE a.date BETWEEN ? AND ?",
+        (f"{year}-01-01", f"{year}-12-31"))
+    for r in q:
+        if not r["payload"]:
+            continue
+        cov["detail"] += 1
+        try:
+            p = json.loads(r["payload"])
+        except ValueError:
+            continue
+        pts = ((p.get("series") or {}).get("points") or [])
+        if pts:
+            cov["series"] += 1
+        tr = p.get("track") or []
+        if tr:
+            cov["track"] += 1
+        if p.get("weather"):
+            cov["weather"] += 1
+
+        if not is_run({"type": r["type"]}):
+            continue
+
+        # 心率分区：按相邻点时间加权；断档 >30 s 跳过（暂停/信号丢）
+        if pts and (lthr or hrmax):
+            for a, b in zip(pts, pts[1:]):
+                try:
+                    gap = float(b.get("t") or 0) - float(a.get("t") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if gap <= 0 or gap > 30:
+                    continue
+                z = _zone(float(a.get("hr") or 0), lthr, hrmax)
+                if z:
+                    zone[z] += gap
+
+        # 探索格子（只算跑步轨迹）
+        for pt in tr:
+            try:
+                lat, lon = float(pt[0]), float(pt[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            cells.add(explore.cell_of(lat, lon))
+            lats.append(lat)
+            lons.append(lon)
+
+        w = p.get("weather") or {}
+        temp = w.get("temp_c")
+        if temp is not None:
+            try:
+                temps.append((float(temp), str(r["activity_id"])))
+            except (TypeError, ValueError):
+                pass
+
+        if big_id and str(r["activity_id"]) == big_id:
+            big_payload = p
+
+    total = sum(zone.values())
+    if total >= 600:
+        f.zones = {k: round(v / total, 3) for k, v in zone.items()}
+    # 图上的格子要**分片**：2026 跨了西安、陇南、云南、北京……全画进去
+    # 取景要装 1400 km，每格不到一个像素，等于什么都没有。取最大的一片，
+    # 其余只报「还去过 N 片」。
+    groups = explore.cluster_cells(sorted(cells), step=0.5) if cells else []
+    main = groups[0] if groups else []
+    f.map_other = max(0, len(groups) - 1)
+    if main:
+        pts = [explore.cell_center(c) for c in main]
+        # 主片区可能沿走廊连到邻市（西安→铜川 100 km），全画进去格子会小到
+        # 看不见。以格子中位数为中心，只留 30 km 内，其余的单独报数量。
+        mla = statistics.median(a for a, _ in pts)
+        mlo = statistics.median(b for _, b in pts)
+
+        def near(a, b):
+            dy = (a - mla) * 111.32
+            dx = (b - mlo) * 111.32 * math.cos(math.radians(mla))
+            return (dx * dx + dy * dy) ** 0.5 <= 30.0
+
+        local = [c for c in main
+                 if near(*explore.cell_center(c))]
+        f.map_far = len(main) - len(local)
+        f.map_cells = local or main
+        f.cells = len(f.map_cells)
+        lp = [explore.cell_center(c) for c in f.map_cells]
+        f.map_bbox = [round(min(a for a, _ in lp), 3),
+                      round(min(b for _, b in lp), 3),
+                      round(max(a for a, _ in lp), 3),
+                      round(max(b for _, b in lp), 3)]
+        side = explore.CELL_M / explore.M_PER_DEG * 111.32
+        f.map_km2 = round(len(f.map_cells) * side * side
+                          * math.cos(math.radians(mla)), 1)
+    f.coverage = cov
+
+    if temps:
+        hot = max(temps, key=lambda x: x[0])
+        cold = min(temps, key=lambda x: x[0])
+        f.weather = {
+            "hot": {"temp": round(hot[0], 1), "date": _date_of(store, hot[1])},
+            "cold": {"temp": round(cold[0], 1), "date": _date_of(store, cold[1])},
+            "freeze_days": sum(1 for t, _ in temps if t <= 0),
+            "hot_days": sum(1 for t, _ in temps if t >= 30),
+            "days": len(temps),
+        }
+
+    if big_payload:
+        pts = ((big_payload.get("series") or {}).get("points") or [])
+        prof_pts = []
+        for pt in _thin(pts, 180):
+            try:
+                prof_pts.append([round(float(pt.get("dist") or 0) / 1000.0, 2),
+                                 round(float(pt.get("ele") or 0))])
+            except (TypeError, ValueError):
+                continue
+        f.big_day = {
+            "id": big_id, "date": f.longest.get("date"),
+            "km": f.longest.get("km"), "hours": f.longest.get("hours"),
+            "ascent": f.longest.get("ascent"),
+            "name": f.longest.get("name") or "",
+            "same_day": f.same_day,
+            "track": [[round(a, 5), round(b, 5)] for a, b in _thin(
+                [(pt[0], pt[1]) for pt in (big_payload.get("track") or [])
+                 if len(pt) >= 2], 160)],
+            "profile": prof_pts,
+        }
+
+    # 周里程 / 周负荷 / CTL（42 天指数）
+    daily_load: dict[str, float] = {}
+    weekly: dict[tuple, dict] = {}
+    for r in rows:
+        d = _d(r.get("date"))
+        if not d:
+            continue
+        key = d.isocalendar()[:2]
+        w = weekly.setdefault(key, {"start": d.isoformat(), "km": 0.0, "load": 0.0})
+        if d.isoformat() < w["start"]:
+            w["start"] = d.isoformat()
+        if is_run(r):
+            w["km"] += _num(r.get("distance_m")) / 1000.0
+        load = _num(r.get("load"))
+        w["load"] += load
+        daily_load[d.isoformat()] = daily_load.get(d.isoformat(), 0.0) + load
+    ctl = 0.0
+    cur = dt.date(year, 1, 1)
+    last = max([_d(r.get("date")) or cur for r in rows] or [cur])
+    rows_out = []
+    while cur <= last:
+        ctl += (daily_load.get(cur.isoformat(), 0.0) - ctl) / 42.0
+        wk = weekly.get(cur.isocalendar()[:2])
+        if wk is not None and (not rows_out or rows_out[-1]["start"] != wk["start"]):
+            pass
+        cur += dt.timedelta(days=1)
+    for key in sorted(weekly):
+        wk = weekly[key]
+        # 用该周最后一天的 CTL 近似：结算到周起点再滚 7 天
+        d0 = _d(wk["start"])
+        c = 0.0
+        if d0:
+            dd = dt.date(year, 1, 1)
+            while dd <= d0 + dt.timedelta(days=6) and dd <= last:
+                c += (daily_load.get(dd.isoformat(), 0.0) - c) / 42.0
+                dd += dt.timedelta(days=1)
+        rows_out.append({"start": wk["start"], "km": round(wk["km"], 1),
+                         "load": round(wk["load"]), "ctl": round(c, 1)})
+    f.load_weekly = rows_out
+
+
+def _date_of(store, aid: str) -> str:
+    try:
+        row = store.conn.execute(
+            "SELECT date FROM activities WHERE activity_id=?", (aid,)).fetchone()
+        return str(row["date"]) if row else ""
+    except Exception:            # noqa: BLE001
+        return ""
+
+
+def _body_stats(store, year: int, f: Facts) -> None:
+    """身体账本。样本不够就标 ok=False，页面整屏跳过，不拿 5 天数据画趋势。"""
+    q = store.conn.execute(
+        "SELECT date, sleep_score, resting_hr, hrv_night, weight_kg,"
+        "       body_fat_pct, vo2max FROM daily"
+        " WHERE date BETWEEN ? AND ? ORDER BY date",
+        (f"{year}-01-01", f"{year}-12-31")).fetchall()
+    f.coverage["daily"] = len(q)
+    sleep = [r["sleep_score"] for r in q if r["sleep_score"]]
+    rhr = [(r["date"], r["resting_hr"]) for r in q if r["resting_hr"]]
+    hrv = [r["hrv_night"] for r in q if r["hrv_night"]]
+    weight = [(r["date"], r["weight_kg"]) for r in q if r["weight_kg"]]
+    vo2 = [(r["date"], r["vo2max"]) for r in q if r["vo2max"]]
+    out = {
+        "sleep_avg": round(statistics.mean(sleep), 1) if sleep else 0,
+        "sleep_days": len(sleep),
+        "hrv_avg": round(statistics.mean(hrv), 1) if hrv else 0,
+        "hrv_days": len(hrv),
+        "rhr_days": len(rhr),
+        "weight_days": len(weight),
+        "vo2_days": len(vo2),
+    }
+    if rhr:
+        out["rhr_start"] = rhr[0][1]
+        out["rhr_end"] = rhr[-1][1]
+        out["rhr_delta"] = round(rhr[-1][1] - rhr[0][1], 1)
+    if weight:
+        out["weight_start"] = round(weight[0][1], 1)
+        out["weight_end"] = round(weight[-1][1], 1)
+        out["weight_delta"] = round(weight[-1][1] - weight[0][1], 1)
+    if vo2:
+        out["vo2_start"] = vo2[0][1]
+        out["vo2_end"] = vo2[-1][1]
+    # 门槛：睡眠/HRV ≥120 天、体重 ≥60 天。分享图默认不显示体重绝对值。
+    out["ok"] = bool(out["sleep_days"] >= 120 or out["hrv_days"] >= 90)
+    out["weight_ok"] = out["weight_days"] >= 60
+    f.body = out
+
+
+def missing_details(store, year: int) -> list[dict]:
+    """这一年里缺明细（没有 series.points）的活动。
+
+    年报的强度、地图、大日子都依赖明细；新装/换机时库里只有活动摘要，
+    必须先补。`tools/year_backfill.py` 按这个清单逐条抓，带限速。
+    """
+    out = []
+    for r in store.activities(f"{year}-01-01", f"{year}-12-31"):
+        det = store.get_detail(str(r.get("activity_id") or "")) or {}
+        if not (det.get("series") or {}).get("points"):
+            out.append(dict(r))
+    return out
 
 
 def build(store, year: int, today: dt.date | None = None) -> dict:
