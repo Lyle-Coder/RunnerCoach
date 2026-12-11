@@ -81,6 +81,7 @@ class Facts:
     all_km: float = 0.0
     ascent: float = 0.0
     hours: float = 0.0
+    run_hours: float = 0.0
     active_days: int = 0
     run_days: int = 0
     monthly: list = field(default_factory=list)
@@ -151,6 +152,7 @@ def collect(store, year: int, today: dt.date | None = None) -> Facts:
     f.run_km = sum(_num(r.get("distance_m")) for r in runs) / 1000.0
     f.ascent = sum(_num(r.get("ascent")) for r in runs)
     f.hours = sum(_num(r.get("duration_s")) for r in rows) / 3600.0
+    f.run_hours = sum(_num(r.get("duration_s")) for r in runs) / 3600.0
     f.active_days = len({r.get("date") for r in rows if r.get("date")})
     run_days = sorted({r.get("date") for r in runs if r.get("date")})
     f.run_days = len(run_days)
@@ -672,6 +674,23 @@ def _body_stats(store, year: int, f: Facts) -> None:
     if vo2:
         out["vo2_start"] = vo2[0][1]
         out["vo2_end"] = vo2[-1][1]
+    # 月度三条线（睡眠/静息心率/HRV），身体屏画 sparkline 用
+    by_month: dict[int, dict] = {}
+    for r in q:
+        m = int(str(r["date"])[5:7])
+        b = by_month.setdefault(m, {"sleep": [], "rhr": [], "hrv": []})
+        if r["sleep_score"]:
+            b["sleep"].append(r["sleep_score"])
+        if r["resting_hr"]:
+            b["rhr"].append(r["resting_hr"])
+        if r["hrv_night"]:
+            b["hrv"].append(r["hrv_night"])
+    out["monthly"] = [
+        {"m": m,
+         "sleep": round(statistics.mean(v["sleep"]), 1) if v["sleep"] else None,
+         "rhr": round(statistics.mean(v["rhr"]), 1) if v["rhr"] else None,
+         "hrv": round(statistics.mean(v["hrv"]), 1) if v["hrv"] else None}
+        for m, v in sorted(by_month.items())]
     # 门槛：睡眠/HRV ≥120 天、体重 ≥60 天。分享图默认不显示体重绝对值。
     out["ok"] = bool(out["sleep_days"] >= 120 or out["hrv_days"] >= 90)
     out["weight_ok"] = out["weight_days"] >= 60

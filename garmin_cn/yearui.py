@@ -19,6 +19,29 @@ from . import yearart, yearreport
 W, H = 360, 640          # 故事屏逻辑尺寸（×3 = 1080×1920）
 SW, SH = 360, 450        # 分享卡逻辑尺寸（×3 = 1080×1350）
 
+# 12 屏各自的「章节色」。底色不再是同一条深蓝，每屏有一个主色 + 一个辅色，
+# 只染背景光晕和图表，正文仍是 --ink；这是「丰富」和「花」之间的界线。
+THEMES = {
+    0:  {"acc": "#9CC6FF", "acc2": "#22D3EE", "bg1": "#0B1730", "bg2": "#070B12"},
+    1:  {"acc": "#22D3EE", "acc2": "#9CC6FF", "bg1": "#081A23", "bg2": "#070B12"},
+    2:  {"acc": "#F5A524", "acc2": "#FF7A59", "bg1": "#1B1206", "bg2": "#0A0805"},
+    3:  {"acc": "#3FD39A", "acc2": "#22D3EE", "bg1": "#061812", "bg2": "#070B12"},
+    4:  {"acc": "#FF8A5B", "acc2": "#F5A524", "bg1": "#1C0F08", "bg2": "#0A0806"},
+    5:  {"acc": "#F2555A", "acc2": "#FF8A5B", "bg1": "#1B0A0E", "bg2": "#0A0709"},
+    6:  {"acc": "#3FD39A", "acc2": "#F5A524", "bg1": "#07160F", "bg2": "#070B12"},
+    7:  {"acc": "#5EA0FF", "acc2": "#8B7CF6", "bg1": "#0A1124", "bg2": "#070B12"},
+    8:  {"acc": "#8B7CF6", "acc2": "#9CC6FF", "bg1": "#100D22", "bg2": "#070B12"},
+    9:  {"acc": "#E9C46A", "acc2": "#FF7A59", "bg1": "#1A1408", "bg2": "#0A0805"},
+    10: {"acc": "#8B7CF6", "acc2": "#22D3EE", "bg1": "#130F24", "bg2": "#070B12"},
+    11: {"acc": "#E9C46A", "acc2": "#9CC6FF", "bg1": "#171307", "bg2": "#070B12"},
+}
+
+
+def _rgba(hex_color: str, a: float) -> str:
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return f"rgba({r},{g},{b},{a})"
+
 
 def esc(v) -> str:
     return html.escape(str(v if v is not None else ""), quote=True)
@@ -82,13 +105,16 @@ body{overflow-x:hidden}
 .frame{position:absolute;left:0;top:0;width:360px;height:640px;
   transform-origin:top left}
 .scr{position:relative;width:360px;height:640px;padding:30px 24px 64px;
-  background:radial-gradient(120% 90% at 80% 0%, #0F1A2B 0%, var(--surface) 52%, var(--bg) 100%);
+  background:
+    radial-gradient(120% 86% at 82% -8%, var(--soft) 0%, transparent 58%),
+    radial-gradient(90% 60% at -10% 108%, var(--soft2) 0%, transparent 62%),
+    linear-gradient(180deg, var(--bg1) 0%, var(--bg2) 100%);
   border:1px solid var(--line);border-radius:22px;overflow:hidden;
   display:flex;flex-direction:column}
 .scr.share{height:450px;padding:26px 24px 22px}
 .idx{position:absolute;right:18px;top:16px;font-size:10px;color:var(--ink-3);
   letter-spacing:.8px}
-.kick{font-size:10.5px;letter-spacing:1.6px;color:var(--ink-3);
+.kick{font-size:10.5px;letter-spacing:1.6px;color:var(--acc);opacity:.82;
   text-transform:uppercase}
 .big{font-size:56px;font-weight:700;letter-spacing:-1.5px;line-height:1;
   font-variant-numeric:tabular-nums;margin-top:10px}
@@ -96,19 +122,25 @@ body{overflow-x:hidden}
   letter-spacing:0}
 .lead{font-size:13px;line-height:1.7;color:var(--ink-2);margin:12px 0 0}
 .lead b{color:var(--ink);font-weight:600}
-.tag{align-self:flex-start;font-size:11px;color:var(--brand-ink);
-  background:rgba(37,99,235,.14);border:1px solid rgba(96,165,250,.24);
+.tag{align-self:flex-start;font-size:11px;color:var(--acc);
+  background:var(--soft);border:1px solid var(--soft);
   padding:4px 9px;border-radius:999px}
 .year{font-size:86px;font-weight:750;letter-spacing:-4px;line-height:.92;
   margin-top:16px;background:linear-gradient(180deg,#EAF2FF,#7FA7D8);
   -webkit-background-clip:text;-webkit-text-fill-color:transparent}
 .grow{flex:1;min-height:8px}
+.mid{margin:auto 0;width:100%}
 .foot{font-size:10.5px;color:var(--ink-3);line-height:1.6}
 .four{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);
   border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:16px}
 .four div{background:var(--surface);padding:13px 12px}
 .four b{display:block;font-size:23px;letter-spacing:-.5px;
   font-variant-numeric:tabular-nums}
+.four div:first-child b{color:var(--acc)}
+.split{display:flex;height:6px;border-radius:3px;overflow:hidden;
+  background:var(--soft);margin-top:12px}
+.split i{display:block;height:100%}
+.split i:first-child{background:var(--acc)}
 .four small{color:var(--ink-3);font-size:10.5px}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .chips span{font-size:11px;color:var(--ink-2);border:1px solid var(--line-strong);
@@ -121,6 +153,29 @@ body{overflow-x:hidden}
   border:1px solid var(--line-strong);border-radius:999px;padding:6px 12px}
 .save:active{background:var(--surface-2)}
 .share .save,.share .foot,.share .idx{display:none}
+/* 分享卡只有 450 高（1080×1350 ÷3），比故事屏矮 190：图表和留白要收紧，
+   否则第 6/7/8/10/12 屏会溢出被裁。 */
+.share{padding:20px 20px 14px}
+.share .big{font-size:46px;margin-top:6px}
+.share .lead{font-size:12px;margin-top:8px;line-height:1.6}
+.share .mini{display:none}
+.share .stat3{margin-top:9px}
+.share .stat3 div{padding:7px 8px}
+.share .stat3 b{font-size:14px}
+.share .pbrow{padding:7px 0}
+.share .pbrow .t b{font-size:15px}
+.share .ringrow svg{flex:0 0 142px;width:142px;height:142px}
+.share .ringleg b{font-size:18px}
+.share .clockwrap svg{width:176px;height:176px}
+.share .area{height:80px}
+.share .bars{height:60px}
+.share .spark{margin-top:8px}
+.share .spark svg{height:26px}
+.share .note{font-size:10.5px;margin-top:8px;padding-left:8px}
+.share .chips{margin-top:8px}
+.share .kwev{margin-top:6px}
+.share .kwbig{font-size:34px}
+.share .halo{width:170px;height:170px;top:40%}
 .wm{position:absolute;right:18px;top:16px;font-size:9.5px;color:var(--ink-3);
   letter-spacing:.4px}
 .row{display:flex;align-items:baseline;justify-content:space-between;gap:10px;
@@ -128,12 +183,12 @@ body{overflow-x:hidden}
 .row:last-child{border-bottom:0}
 .row b{font-size:17px;font-variant-numeric:tabular-nums;letter-spacing:-.3px}
 .row span{color:var(--ink-3);font-size:10.5px}
-.hero-track{width:100%;height:150px;display:block;margin-top:10px}
+.hero-track{width:100%;height:178px;display:block;margin-top:10px}
 .bars{display:flex;align-items:flex-end;gap:3px;height:88px;margin-top:14px}
-.bars i{flex:1;background:rgba(156,198,255,.28);border-radius:2px 2px 0 0;
+.bars i{flex:1;background:var(--soft2);border-radius:2px 2px 0 0;
   min-height:2px}
-.bars i.hot{background:var(--cyan)}
-.bars i.cur{background:var(--brand-ink)}
+.bars i.hot{background:var(--acc)}
+.bars i.cur{background:var(--acc)}
 .map{display:grid;grid-template-columns:repeat(60,1fr);gap:1px;margin-top:14px}
 .map i{aspect-ratio:1;background:rgba(255,255,255,.05);border-radius:.5px}
 .map i.on{background:rgba(34,211,238,.55)}
@@ -144,11 +199,51 @@ body{overflow-x:hidden}
   color:var(--ink-3)}
 .legt b{color:var(--ink-2);font-weight:600}
 .sw{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:5px}
+.scr.mapscr{padding:22px 14px 54px}
+.scr.dayscr{padding:24px 18px 54px}
+.scr.summaryscr{padding:30px 26px 64px}
+.wm-year{position:absolute;right:-8px;bottom:-16px;font-size:118px;font-weight:800;
+  letter-spacing:-6px;color:var(--acc);opacity:.055;line-height:1;pointer-events:none}
+.halo{position:absolute;width:220px;height:220px;border-radius:50%;
+  background:radial-gradient(circle,var(--soft) 0%,transparent 68%);
+  left:50%;top:44%;transform:translate(-50%,-50%);pointer-events:none}
+.spark{display:grid;grid-template-columns:44px 1fr 34px;align-items:center;gap:8px;
+  font-size:10px;color:var(--ink-3);margin-top:12px}
+.spark svg{width:100%;height:34px;display:block}
+.spark b{font-size:12px;color:var(--ink-2);text-align:right;
+  font-variant-numeric:tabular-nums}
+.area{width:100%;height:118px;display:block;margin-top:10px}
+.axis{display:flex;justify-content:space-between;font-size:9.5px;color:var(--ink-3);
+  margin-top:2px;letter-spacing:.2px}
+.ringrow{display:flex;align-items:center;gap:14px;margin-top:8px}
+.ringrow svg{flex:0 0 176px;width:176px;height:176px;margin-left:-6px}
+.ringleg{display:grid;gap:10px}
+.ringleg div{font-size:10.5px;color:var(--ink-3)}
+.ringleg b{display:block;font-size:22px;color:var(--ink);letter-spacing:-.3px;
+  font-variant-numeric:tabular-nums}
+.clockwrap{display:flex;justify-content:center;margin-top:4px}
+.clockwrap svg{width:236px;height:236px}
+.pbrow{position:relative;display:flex;justify-content:space-between;
+  align-items:flex-end;padding:13px 0;border-bottom:1px solid var(--line)}
+.pbrow .fill{position:absolute;left:0;bottom:0;height:100%;
+  background:linear-gradient(90deg,var(--soft),transparent);border-radius:2px}
+.pbrow .d{position:relative;font-size:11px;color:var(--ink-2)}
+.pbrow .d small{display:block;font-size:9.5px;color:var(--ink-3);margin-top:2px}
+.pbrow .t{position:relative;text-align:right}
+.pbrow .t b{font-size:17px;letter-spacing:-.3px;font-variant-numeric:tabular-nums}
+.pbrow .t small{display:block;font-size:9.5px;color:var(--ink-3)}
+.cover-ring{position:absolute;right:-70px;top:38px;width:230px;height:230px;
+  border-radius:50%;border:1px solid var(--soft);
+  box-shadow:inset 0 0 0 28px transparent;pointer-events:none}
+.cover-ring:after{content:"";position:absolute;inset:34px;border-radius:50%;
+  border:1px dashed rgba(255,255,255,.06)}
+.summaryscr .big,.summaryscr .lead,.summaryscr .chips,.summaryscr .row{
+  position:relative;z-index:1}
 .kwbig{font-size:40px;font-weight:700;letter-spacing:-1px;line-height:1.1;
   margin-top:6px}
 .kwev{font-size:12px;color:var(--ink-3);margin-top:8px;line-height:1.7}
 .hours{display:flex;align-items:flex-end;gap:2px;height:44px;margin-top:12px}
-.hours i{flex:1;background:rgba(156,198,255,.3);border-radius:1px;min-height:1px}
+.hours i{flex:1;background:var(--soft2);border-radius:1px;min-height:1px}
 .center{display:flex;align-items:center;gap:16px}
 .stat3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1px;background:var(--line);
   border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:14px}
@@ -206,14 +301,21 @@ def _slot(inner: str, mode: str) -> str:
 
 
 def _scr(idx: int, kick: str, inner: str, mode: str, save: bool) -> str:
+    th = THEMES.get(idx, THEMES[0])
+    style = (f'--acc:{th["acc"]};--acc2:{th["acc2"]};'
+             f'--soft:{_rgba(th["acc"], .16)};'
+             f'--soft2:{_rgba(th["acc2"], .10)};'
+             f'--bg1:{th["bg1"]};--bg2:{th["bg2"]}')
     cls = "scr share" if mode == "share" else "scr"
+    if mode != "share":
+        cls += {3: " mapscr", 4: " dayscr", 11: " summaryscr"}.get(idx, "")
     if mode == "share":
         tag = '<span class="wm">2026 · RunnerCoach</span>'
     else:
         tag = f'<span class="idx">{idx + 1:02d} / 12</span>'
     btn = (f'<a class="save" href="/year/card/{idx}.png" download>'
            '保存这一屏</a>') if (save and mode != "share") else ""
-    return (f'<div class="{cls}">{tag}'
+    return (f'<div class="{cls}" style="{style}">{tag}'
             f'<div class="kick">{esc(kick)}</div>{inner}{btn}</div>')
 
 
@@ -233,7 +335,8 @@ def _cover(f, mode) -> str:
     else:
         lead = ('从第一公里，到今年的最后一次收操。<br>'
                 '这一年的数字，都在后面。')
-    return (f'<span class="tag">你的第 {nth} 个跑步年</span>{pv}'
+    return ('<div class="cover-ring"></div>'
+            f'<span class="tag">你的第 {nth} 个跑步年</span>{pv}'
             f'<div class="year">{f.year}</div>'
             f'<p class="lead">{lead}</p>'
             '<div class="grow"></div>'
@@ -255,7 +358,12 @@ def _totals(f, mode) -> str:
             f'<div><b>{f.hours:.0f}</b><small>小时</small></div>'
             f'<div><b>{f.ascent:,.0f}</b><small>累计爬升 m</small></div>'
             f'<div><b>{f.active_days}</b><small>活跃天数</small></div>'
-            '</div><div class="grow"></div>'
+            '</div>'
+            f'<div class="split"><i style="width:{f.run_km/max(1,f.all_km)*100:.1f}%">'
+            '</i><i style="width:100%"></i></div>'
+            f'<div class="mini">跑步 {_km(f.run_km)} km · 其他 '
+            f'{_km(max(0, f.all_km - f.run_km))} km</div>'
+            '<div class="grow"></div>'
             '<div class="mini">含越野 / 跑步机 / 场地跑</div>')
 
 
@@ -266,19 +374,42 @@ def _rhythm(f, mode) -> str:
     peak = max(ms, key=lambda m: m["km"])
     full = [m for m in ms if not m.get("partial")] or ms
     calm = min(full, key=lambda m: m["km"])
-    mx = max(1.0, max(m["km"] for m in ms))
-    bars = "".join(
-        f'<i class="{"hot" if m is peak else ""}" '
-        f'style="height:{max(2, m["km"] / mx * 88):.0f}px" '
-        f'title="{m["month"]} 月 {m["km"]:.0f} km"></i>' for m in f.monthly)
+    vals = [m["km"] for m in ms]
+    mx = max(1.0, max(vals))
+    W, H = 312.0, 92.0
+    step = W / max(1, len(vals) - 1)
+    pts = [(i * step, H - v / mx * H * 0.94) for i, v in enumerate(vals)]
+    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+    area = f"M0,{H} L" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts) + f" L{W},{H} Z"
+    pi = vals.index(peak["km"])
+    px, py = pts[pi]
     return (f'<div class="big">{peak["km"]:.0f}<span class="u">km · {peak["month"]} 月</span></div>'
             f'<p class="lead">最拼的一个月。'
             + ('（到今天）' if peak.get("partial") else '')
             + f'<br>{calm["month"]} 月最少，只有 {calm["km"]:.0f} km。</p>'
-            f'<div class="bars">{bars}</div>'
-            f'<div class="mini">1 月 → 12 月 · 每月跑步里程</div>'
+            '<div class="mid">'
+            '<svg class="area" viewBox="0 0 312 100" preserveAspectRatio="none" '
+            'aria-hidden="true">'
+            '<defs><linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0" stop-color="var(--acc)" stop-opacity=".42"/>'
+            '<stop offset="1" stop-color="var(--acc)" stop-opacity="0"/>'
+            '</linearGradient></defs>'
+            f'<path d="{area}" fill="url(#areaFill)"/>'
+            f'<polyline points="{line}" fill="none" stroke="var(--acc)" '
+            'stroke-width="2" stroke-linejoin="round"/>'
+            f'<circle cx="{px:.1f}" cy="{py:.1f}" r="3.2" fill="var(--acc)"/>'
+            f'<circle cx="{px:.1f}" cy="{py:.1f}" r="7" fill="var(--acc)" '
+            'opacity=".18"/></svg>'
+            '<div class="axis"><span>1 月</span><span>4 月</span><span>7 月</span>'
+            '<span>10 月</span><span>12 月</span></div></div>'
+            f'<div class="stat3">'
+            f'<div><b>{peak["km"]:.0f}</b><small>{peak["month"]} 月最忙</small></div>'
+            f'<div><b>{calm["km"]:.0f}</b><small>{calm["month"]} 月最闲</small></div>'
+            f'<div><b>{f.run_km/max(1,f.weeks):.0f}</b><small>周均 km</small></div></div>'
+            f'<div class="mini">活跃 {f.active_days} 天 · 连续 {f.weeks} 周有记录</div>'
             '<div class="grow"></div>'
-            f'<div class="note">活跃 {f.active_days} 天，连续 {f.weeks} 周有记录。</div>')
+            f'<div class="note">全年周均 {f.run_km/max(1,f.weeks):.0f} km，'
+            f'最长一周跑了 {max((w["km"] for w in f.load_weekly), default=0):.0f} km。</div>')
 
 
 def _map(f, mode) -> str:
@@ -291,9 +422,9 @@ def _map(f, mode) -> str:
     dx = max(0.01, (lon1 - lon0) * 111.32 * math.cos(math.radians(mid)))
     dy = max(0.01, (lat1 - lat0) * 111.32)
     # px / km，等比；留 10 px 边
-    k = min((320 - 20) / dx, (206 - 16) / dy)
-    ox = (320 - dx * k) / 2
-    oy = (206 - dy * k) / 2
+    k = min((332 - 22) / dx, (236 - 18) / dy)
+    ox = (332 - dx * k) / 2
+    oy = (236 - dy * k) / 2
     cell = max(3.0, 1.0 * k)          # 画成 1 km 的块，500 m 太碎会看不见
     bg = "".join(
         f'<circle cx="{x}" cy="{y}" r="0.8"/>'
@@ -313,10 +444,10 @@ def _map(f, mode) -> str:
             + (f'<br>另外 {f.map_far} 格在别的城市。'
                if getattr(f, "map_far", 0) else '')
             + '</p>'
-            '<svg viewBox="0 0 320 210" width="100%" height="196" '
+            '<svg viewBox="0 0 332 250" width="100%" height="232" '
             'aria-hidden="true">'
             f'<g fill="rgba(255,255,255,.05)">{bg}</g>'
-            f'<g fill="rgba(34,211,238,.55)">{"".join(rects)}</g>'
+            f'<g fill="var(--acc)" fill-opacity=".55">{"".join(rects)}</g>'
             '<rect x="8" y="6" width="304" height="198" rx="4" fill="none" '
             'stroke="rgba(255,255,255,.06)"/></svg>'
             '<div class="grow"></div>'
@@ -340,7 +471,7 @@ def _bigday(f, mode) -> str:
                        for p in tr)
         track_svg = ('<svg class="hero-track" viewBox="0 0 320 150" '
                      'aria-hidden="true"><polyline points="' + pts + '" '
-                     'fill="none" stroke="var(--brand-ink)" stroke-width="1.6" '
+                     'fill="none" stroke="var(--acc)" stroke-width="1.7" '
                      'stroke-linejoin="round" opacity=".9"/></svg>')
     prof_svg = ""
     if len(prof) >= 3:
@@ -351,11 +482,11 @@ def _bigday(f, mode) -> str:
         dy = max(1.0, y1 - y0)
         pp = " ".join(f"{x/x1*300+10:.1f},{(y1-y)/dy*50+72:.1f}"
                       for x, y in prof)
-        prof_svg = ('<svg viewBox="0 0 320 130" width="100%" height="96" '
+        prof_svg = ('<svg viewBox="0 0 320 130" width="100%" height="104" '
                     'aria-hidden="true">'
                     '<line x1="10" y1="122" x2="310" y2="122" '
                     'stroke="rgba(255,255,255,.08)"/>'
-                    f'<polyline points="{pp}" fill="none" stroke="var(--cyan)" '
+                    f'<polyline points="{pp}" fill="none" stroke="var(--acc2)" '
                     'stroke-width="1.6"/></svg>')
     return (f'<div class="big">{bd["km"]:.1f}<span class="u">km</span></div>'
             f'<p class="lead">{_md(bd["date"])} · {_dur((bd.get("hours") or 0)*3600)}'
@@ -374,14 +505,22 @@ def _speed(f, mode) -> str:
     rows = ""
     for p in f.pb:
         src = "官方" if p.get("source") == "official" else "自测"
-        rows += (f'<div class="row"><b>{_dur(p["sec"])}</b>'
-                 f'<span>{names.get(p["distance"], p["distance"])} · '
-                 f'{_pace(p["pace"])}/km · {src}</span></div>')
+        w = max(0.0, min(1.0, (360 - p["pace"]) / 160.0)) * 100
+        rows += (f'<div class="pbrow"><span class="fill" style="width:{w:.0f}%">'
+                 '</span>'
+                 f'<div class="d">{names.get(p["distance"], p["distance"])}'
+                 f'<small>{src}</small></div>'
+                 f'<div class="t"><b>{_dur(p["sec"])}</b>'
+                 f'<small>{_pace(p["pace"])}/km</small></div></div>')
     return (f'<div class="big">{len(f.pb)}<span class="u">个距离</span></div>'
             '<p class="lead">四张成绩单。<br>官方成绩优先，自测标明来源。</p>'
-            f'<div style="margin-top:12px">{rows}</div>'
+            f'<div class="mid"><div>{rows}</div>'
+            f'<div class="stat3">'
+            f'<div><b>{f.pb_improved}</b><small>比去年快的距离</small></div>'
+            f'<div><b>{_pace(min(p["pace"] for p in f.pb))}</b><small>最快配速</small></div>'
+            f'<div><b>{f.quality}</b><small>次高强度</small></div></div></div>'
             '<div class="grow"></div>'
-            '<div class="mini">距离误差 ≤2%、配速 2:30–10:00 才算数</div>')
+            '<div class="mini">条形长度＝配速相对 3:20–6:00 的位置</div>')
 
 
 def _intensity(f, mode) -> str:
@@ -391,20 +530,31 @@ def _intensity(f, mode) -> str:
     easy = z.get("easy", 0)
     thr = z.get("thr", 0)
     it = z.get("it", 0)
+    C = 2 * math.pi * 52
+    segs = (("轻松", easy, "var(--ok)"), ("阈值", thr, "var(--warn)"),
+            ("间歇", it, "var(--bad)"))
+    arcs, off = "", 0.0
+    for _, v, color in segs:
+        arcs += (f'<circle cx="66" cy="66" r="52" fill="none" stroke="{color}" '
+                 f'stroke-width="13" stroke-dasharray="{v*C:.1f} {C:.1f}" '
+                 f'stroke-dashoffset="{-off*C:.1f}" '
+                 'transform="rotate(-90 66 66)"/>')
+        off += v
+    leg = "".join(
+        f'<div><b>{v*100:.0f}%</b>{name}</div>' for name, v, _ in segs)
     return (f'<div class="big">{easy*100:.0f}<span class="u">% 轻松跑</span></div>'
             f'<p class="lead">大部分时间你都在慢慢跑。<br>'
             f'阈值和间歇加起来只有 {(thr+it)*100:.0f}%。</p>'
-            '<div class="zbar">'
-            f'<i style="width:{easy*100:.1f}%;background:var(--ok)"></i>'
-            f'<i style="width:{thr*100:.1f}%;background:var(--warn)"></i>'
-            f'<i style="width:{it*100:.1f}%;background:var(--bad)"></i></div>'
-            '<div class="legt">'
-            f'<span><i class="sw" style="background:var(--ok)"></i>'
-            f'<b>{easy*100:.0f}%</b> 轻松</span>'
-            f'<span><i class="sw" style="background:var(--warn)"></i>'
-            f'<b>{thr*100:.0f}%</b> 阈值</span>'
-            f'<span><i class="sw" style="background:var(--bad)"></i>'
-            f'<b>{it*100:.0f}%</b> 间歇</span></div>'
+            '<div class="mid"><div class="ringrow">'
+            '<svg viewBox="0 0 132 132" aria-hidden="true">'
+            '<circle cx="66" cy="66" r="52" fill="none" stroke="var(--soft)" '
+            'stroke-width="13"/>'
+            f'{arcs}</svg>'
+            f'<div class="ringleg">{leg}</div></div>'
+            f'<div class="stat3">'
+            f'<div><b>{f.run_hours*easy:.0f}h</b><small>轻松</small></div>'
+            f'<div><b>{f.run_hours*thr:.0f}h</b><small>阈值</small></div>'
+            f'<div><b>{f.run_hours*it:.0f}h</b><small>间歇</small></div></div></div>'
             '<div class="grow"></div>'
             '<div class="mini">按逐点心率与 LTHR 划分，全年所有跑步采样</div>')
 
@@ -414,24 +564,43 @@ def _load(f, mode) -> str:
     if len(ws) < 4:
         return '<p class="lead">训练负荷数据不足。</p>'
     peak = max(ws, key=lambda w: w["load"])
-    top = sorted(ws, key=lambda w: w["load"], reverse=True)[:1]
     ctl = [w["ctl"] for w in ws]
     mx = max(1.0, max(ctl))
-    pts = " ".join(f"{i/(len(ctl)-1)*300+10:.1f},{(1-v/mx)*100+10:.1f}"
-                   for i, v in enumerate(ctl))
-    kmx = max(1.0, max(w["km"] for w in ws))
+    pos = [(10 + i / max(1, len(ctl) - 1) * 300, 10 + (1 - v / mx) * 96)
+           for i, v in enumerate(ctl)]
+    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in pos)
+    area = (f"M{pos[0][0]:.1f},106 L"
+            + " L".join(f"{x:.1f},{y:.1f}" for x, y in pos)
+            + f" L{pos[-1][0]:.1f},106 Z")
+    ms = [m for m in f.monthly if m.get("count")]
+    kmx = max(1.0, max((m["km"] for m in ms), default=1))
+    pkm = max(ms, key=lambda m: m["km"]) if ms else None
     bars = "".join(
-        f'<i class="{"hot" if w is peak else ""}" '
-        f'style="height:{max(1,w["km"]/kmx*86):.0f}px"></i>' for w in ws)
+        f'<i class="{"hot" if (pkm and m is pkm) else ""}" '
+        f'style="height:{max(2, m["km"]/kmx*86):.0f}px" '
+        f'title="{m["month"]} 月 {m["km"]:.0f} km"></i>' for m in ms)
+    wk_avg = f.run_km / max(1, f.weeks)
     return (f'<div class="big">{peak["ctl"]:.0f}<span class="u">CTL · {peak["start"][5:]} 周</span></div>'
             f'<p class="lead">全年最高负荷出现在这一周，'
             f'{peak["km"]:.0f} km、{peak["load"]} 负荷。</p>'
-            '<svg viewBox="0 0 320 120" width="100%" height="86" aria-hidden="true">'
-            f'<polyline points="{pts}" fill="none" stroke="var(--brand-ink)" '
+            '<div class="mid">'
+            '<svg viewBox="0 0 320 116" width="100%" height="96" aria-hidden="true">'
+            '<defs><linearGradient id="loadFill" x1="0" y1="0" x2="0" y2="1">'
+            '<stop offset="0" stop-color="var(--acc)" stop-opacity=".34"/>'
+            '<stop offset="1" stop-color="var(--acc)" stop-opacity="0"/>'
+            '</linearGradient></defs>'
+            f'<path d="{area}" fill="url(#loadFill)"/>'
+            f'<polyline points="{line}" fill="none" stroke="var(--acc)" '
             'stroke-width="1.8"/></svg>'
             f'<div class="bars" style="height:86px">{bars}</div>'
+            '<div class="axis"><span>1 月</span><span>6 月</span>'
+            '<span>12 月</span></div>'
+            f'<div class="stat3">'
+            f'<div><b>{peak["km"]:.0f}</b><small>峰值周 km</small></div>'
+            f'<div><b>{wk_avg:.0f}</b><small>周均 km</small></div>'
+            f'<div><b>{len(ws)}</b><small>训练周数</small></div></div></div>'
             '<div class="grow"></div>'
-            f'<div class="mini">线是 CTL（42 天），柱是周里程 · 共 {len(ws)} 周</div>')
+            '<div class="mini">线是 CTL（42 天），柱是月里程</div>')
 
 
 def _body(f, mode) -> str:
@@ -445,40 +614,84 @@ def _body(f, mode) -> str:
            if b.get("rhr_end") else "-")
     delta = b.get("rhr_delta")
     dl = f'{delta:+.0f}' if isinstance(delta, (int, float)) else "-"
+
+    def spark(key: str, color: str) -> str:
+        pts = [(m["m"], m[key]) for m in (b.get("monthly") or [])
+               if m.get(key) is not None]
+        if len(pts) < 2:
+            return ""
+        vs = [v for _, v in pts]
+        lo, hi = min(vs), max(vs)
+        rng = max(0.001, hi - lo)
+        xy = [(i / (len(pts) - 1) * 120,
+               23 - (v - lo) / rng * 20) for i, (_, v) in enumerate(pts)]
+        line = " ".join(f"{x:.1f},{y:.1f}" for x, y in xy)
+        return (f'<svg viewBox="0 0 120 26" preserveAspectRatio="none">'
+                f'<polyline points="{line}" fill="none" stroke="{color}" '
+                'stroke-width="1.6" stroke-linecap="round"/>'
+                f'<circle cx="{xy[-1][0]:.1f}" cy="{xy[-1][1]:.1f}" r="2" '
+                f'fill="{color}"/></svg>')
+
+    rows = (
+        f'<div class="spark"><span>睡眠</span>{spark("sleep", "var(--acc)")}'
+        f'<b>{b.get("sleep_avg"):.0f}</b></div>'
+        f'<div class="spark"><span>静息心率</span>'
+        f'{spark("rhr", "var(--acc2)")}<b>{b.get("rhr_end") or "-"}</b></div>'
+        f'<div class="spark"><span>HRV</span>{spark("hrv", "var(--ok)")}'
+        f'<b>{b.get("hrv_avg"):.0f}</b></div>')
     weight = ""
     if b.get("weight_ok"):
         weight = (f'<div class="row"><b>{b.get("weight_delta"):+.1f} kg</b>'
                   '<span>体重变化（仅自己可见）</span></div>')
-    else:
-        weight = ""
     return (f'<div class="big">{b.get("sleep_avg"):.1f}<span class="u">睡眠得分</span></div>'
             f'<p class="lead">静息心率 {rhr}，全年 {dl}。<br>'
             f'HRV 平均 {b.get("hrv_avg"):.0f}。</p>'
-            '<div style="margin-top:10px">'
-            f'<div class="row"><b>{b.get("rhr_days")} 天</b><span>静息心率记录</span></div>'
-            f'<div class="row"><b>{b.get("sleep_days")} 天</b><span>睡眠记录</span></div>'
-            f'{weight}</div>'
+            f'<div class="mid">{rows}</div>'
+            f'<div class="mini">月度均值 · 睡眠 {b.get("sleep_days")} 天 · '
+            f'HRV {b.get("hrv_days")} 天</div>'
+            f'{weight}'
             '<div class="grow"></div>'
-            '<div class="mini">只画变化，不评判；绝对值默认不分享</div>')
+            '<div class="note">只画变化，不评判；绝对值默认不分享。</div>')
 
 
 def _habit(f, mode) -> str:
     hours = f.start_hours or [0] * 24
     mx = max(1, max(hours))
-    bars = "".join(
-        f'<i style="height:{max(1, h/mx*44):.0f}px" title="{i} 点 {h} 次"></i>'
-        for i, h in enumerate(hours))
+    peak_h = max(range(24), key=lambda i: hours[i]) if any(hours) else 0
+    spokes = ""
+    for i, h in enumerate(hours):
+        a = math.radians(i * 15 - 90)
+        r1 = 34.0
+        r2 = 34.0 + (h / mx) * 54.0
+        x1, y1 = 100 + math.cos(a) * r1, 100 + math.sin(a) * r1
+        x2, y2 = 100 + math.cos(a) * r2, 100 + math.sin(a) * r2
+        op = .28 + .62 * (h / mx)
+        spokes += (f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" '
+                   f'y2="{y2:.1f}" stroke="var(--acc)" stroke-width="3" '
+                   f'stroke-linecap="round" opacity="{op:.2f}"/>')
     w = f.weather or {}
     hot = w.get("hot") or {}
     cold = w.get("cold") or {}
-    peak_h = max(range(24), key=lambda i: hours[i]) if any(hours) else 0
+    wd = ""
+    if any(f.weekday):
+        wd = f' 周{"一二三四五六日"[f.weekday.index(max(f.weekday))]}出门最多。'
     return (f'<div class="big">{peak_h}<span class="u">点 · 最常出发</span></div>'
             f'<p class="lead">最早 {esc(f.earliest or "-")}，最晚 {esc(f.latest or "-")}。'
-            f'<br>周末跑了 {f.weekend_km*100:.0f}% 的里程。'
-            + (f' 周{"一二三四五六日"[f.weekday.index(max(f.weekday))]}出门最多。'
-               if any(f.weekday) else '') + '</p>'
-            f'<div class="hours">{bars}</div>'
-            '<div class="mini">0 点 → 23 点 · 出发次数</div>'
+            f'<br>周末跑了 {f.weekend_km*100:.0f}% 的里程。{wd}</p>'
+            '<div class="mid"><div class="clockwrap"><svg viewBox="0 0 200 200" aria-hidden="true">'
+            '<circle cx="100" cy="100" r="88" fill="none" '
+            'stroke="var(--soft)" stroke-dasharray="2 6"/>'
+            '<circle cx="100" cy="100" r="34" fill="var(--surface-2)" '
+            'stroke="var(--soft)"/>'
+            f'{spokes}'
+            f'<text x="100" y="104" text-anchor="middle" font-size="26" '
+            f'font-weight="700" fill="var(--ink)">{peak_h}</text>'
+            '<text x="100" y="120" text-anchor="middle" font-size="9" '
+            'fill="var(--ink-3)">点</text></svg></div>'
+            f'<div class="stat3">'
+            f'<div><b>{esc(f.earliest or "-")}</b><small>最早出发</small></div>'
+            f'<div><b>{esc(f.latest or "-")}</b><small>最晚出发</small></div>'
+            f'<div><b>{f.weekend_km*100:.0f}%</b><small>周末里程</small></div></div></div>'
             '<div class="grow"></div>'
             f'<div class="note">跑步时最热 {hot.get("temp", "-")}°C'
             f'（{_md(hot.get("date", ""))}），最冷 {cold.get("temp", "-")}°C'
@@ -492,9 +705,10 @@ def _keyword(f, kw, mode) -> str:
                     for s in secs)
     wk = f.run_km / max(1, f.weeks)
     active = f.active_days / max(1, f.days) * 100
-    return ('<div class="grow"></div>'
+    return ('<div class="halo"></div>'
+            '<div class="grow"></div>'
             f'<div class="center" style="margin-top:4px">'
-            f'{yearart.badge(p["id"], 76)}'
+            f'{yearart.badge(p["id"], 96)}'
             f'<div><div class="kwbig">{esc(p["label"])}</div></div></div>'
             f'<div class="kwev">{esc(p["evidence"])}</div>'
             f'<div class="chips">{chips}</div>'
@@ -509,7 +723,8 @@ def _keyword(f, kw, mode) -> str:
 
 def _summary(f, kw, mode) -> str:
     p = kw["primary"]
-    return (f'<div class="big">{_km(f.run_km)}<span class="u">km</span></div>'
+    return (f'<div class="wm-year">{f.year}</div>'
+            f'<div class="big">{_km(f.run_km)}<span class="u">km</span></div>'
             f'<p class="lead">{f.runs} 次 · {f.hours:.0f} 小时 · '
             f'+{f.ascent:,.0f} m<br>你的 {f.year} 年，是这样跑完的。</p>'
             f'<div class="chips"><span>{esc(p["label"])}</span>'
