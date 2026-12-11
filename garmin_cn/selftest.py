@@ -8850,6 +8850,15 @@ def run() -> int:
         "网页版没有导入页"
     assert 'act == "import"' in (ROOT / "server/route_worker.py").read_text(
         encoding="utf-8"), "规划进程不接 import（导入会落在网关进程的临时图上）"
+    # 熟路子图里闭不上环时，要用全图的「去程走树 + 回程另找一条」兜底：
+    # 这是把导入的城市路网真正用起来的那一步（不然 OSM 白导）。
+    assert "def loop_candidates_tree" in _shp and "def local_graph" in _shp, \
+        "没有「局部图 + 树式环搜索」的兜底"
+    assert "loop_candidates_tree(" in _shp.split("def pick_plan")[1][:4000], \
+        "pick_plan 没用上树式环搜索（导入的路网不会参与闭环）"
+    _osm = ROOT / "tools/fetch_osm.py"
+    assert _osm.is_file() and 'src="osm"' in _osm.read_text(encoding="utf-8"), \
+        "没有 OSM 路网抓取工具（城市路网补不进来）"
     assert "RELAX_WINDOW" in _svc and "reach" in _svc, \
         "凑不到目标距离时直接报错，没有「最接近 + 差多少」的退让"
 

@@ -19,9 +19,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .graph import haversine
+from .graph import Graph, haversine
 from .planner import Path as RoutePath
-from .planner import _path_from_prev, build_loop
+from .planner import _path_from_prev, build_loop, shortest_path
 
 SEG_W, LEN_W, REP_W = 1.6, 2.5, 0.9      # 段数 / 长度误差 / 重复度（越少原路越好）
 ASC_W = 1.4                              # 爬升误差（只在给了目标爬升时生效）
@@ -135,6 +135,68 @@ def loop_candidates(g, home, target_m, want=1):
     return out
 
 
+def local_graph(g, dist, radius_m):
+    """只保留「离起点 radius 内」的子图，给环路搜索用。
+
+    全图 8 万条边时 `build_loop` 每个候选点要跑两次最短路（各 2 s），一次
+    搜索 40 个点就是 80 次——直接超时。而 L 公里的环不会跑到 L/2 以外太多，
+    切出局部图之后单次最短路降到 0.5 s 以下。边对象共享，不复制。
+    """
+    nodes = {n for n, d in dist.items() if d <= radius_m}
+    sub = Graph(home=g.home, me=g.me)
+    sub.nodes = {n: g.nodes[n] for n in nodes}
+    sub.edges = {k: e for k, e in g.edges.items()
+                 if k[0] in nodes and k[1] in nodes}
+    return sub
+
+
+def loop_candidates_tree(g, sub, home, dist, prev, target_m, want=1, max_b=8,
+                         tol=LOOP_TOL):
+    """用现成的最短路树当「去程」，只给「回程」跑一次最短路。
+
+    和 `build_loop` 的区别：那边每个候选点算两次最短路；这里去程直接从
+    `prev` 还原（免费），回程在局部图 `sub` 上跑。候选点按方位铺开，避免
+    全挤在同一条走廊上（那会得到「原路+末端小绕」的假环）。
+    """
+    half = target_m / 2.0
+    pool = {}
+    for n, d in dist.items():
+        if n == home or not (0.62 * half <= d <= 1.45 * half):
+            continue
+        la, lo = g.nodes[n]
+        la0, lo0 = g.nodes[home]
+        sec = int((math.degrees(math.atan2(lo - lo0, la - la0)) + 180) // 45) % 8
+        k = abs(d - half)
+        if sec not in pool or k < pool[sec][0]:
+            pool[sec] = (k, n)
+    cands = sorted(pool.values())[:max_b]
+    hla, hlo = g.nodes[home]
+    stem = 600.0                    # 家门口 600 m 内的路必然会重复走
+    out = []
+    for _, b in cands:
+        p1 = _path_from_prev(g, home, b, prev)
+        if not p1 or len(p1.edges) < 4:
+            continue
+        # **只封「离家较远」的边**：整条 P1 全封等于要求回程不从家门口走，
+        # 那永远无解（用户报「明明有环却给折返」就是这么来的）。
+        ban = set()
+        for e in p1.edges:
+            ed = g.edges[e]
+            da = haversine(hla, hlo, g.nodes[ed.a][0], g.nodes[ed.a][1])
+            db = haversine(hla, hlo, g.nodes[ed.b][0], g.nodes[ed.b][1])
+            if min(da, db) > stem:
+                ban.add(e)
+        p2 = shortest_path(sub, home, b, banned=ban)
+        if not p2:
+            continue
+        loop = p1.concat(p2.reverse())
+        loop.ascent_m = p1.ascent_m + p2.descent_m
+        if abs(loop.length_m - target_m) <= target_m * tol:
+            out.append(loop)
+    out.sort(key=lambda p: abs(p.length_m - target_m))
+    return out[:want] if want else out
+
+
 def outback_candidates(g, home, dist, prev, target_m, limit=1):
     """单段折返的候选：离起点「半程」最近的若干个点（不同方向各来几个）。
 
@@ -142,14 +204,20 @@ def outback_candidates(g, home, dist, prev, target_m, limit=1):
     往南进山爬升差好几倍，选爬升必须靠这个方向差。
     """
     half = target_m / 2.0
+    # 几何距离和**实际往返长度**不是一回事：带权最短路会绕开主干道，
+    # 20 km 的直线距离可能对应 24 km 的路（导入 OSM 后尤其明显）。
+    # 所以几何窗口放宽，再用真实长度卡目标。
     cands = sorted((abs(d - half), n) for n, d in dist.items()
-                   if n != home and half * 0.80 <= d <= half * 1.12)
+                   if n != home and half * 0.55 <= d <= half * 1.50)
     out = []
-    for _, n in cands:
+    for _, n in cands[:3000]:
         p = _path_from_prev(g, home, n, prev)
         if not p or len(p.edges) < 6:
             continue
-        out.append(round_trip(p))
+        rt = round_trip(p)
+        if abs(rt.length_m - target_m) > target_m * LOOP_TOL:
+            continue
+        out.append(rt)
         if len(out) >= limit:
             break
     return out
@@ -232,7 +300,10 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
         if not laps:
             return
         total = sum(p.length_m for p in laps)
-        if target_m > 0 and abs(total - target_m) / target_m > window:
+        # 环（不重复）放宽到 25%：宁可多跑几公里，也别让人把同一条路跑两遍。
+        # 评分里 LEN_W 会继续偏向更贴目标的那个，所以放宽不等于乱来。
+        lim = max(window, 0.25) if kind == "familiar_loop" else window
+        if target_m > 0 and abs(total - target_m) / target_m > lim:
             return
         rho = 1.0 if kind in ("familiar_loop", "point_to_point") else rho_of(laps, g)
         asc = asc_of(laps) if asc_t > 0 else sum(p.ascent_m for p in laps)
@@ -247,8 +318,24 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
     # ② 单环
     if want_loop:
         want = 6 if asc_t > 0 else 1
-        for p in loop_candidates(loop_graph or g, home, target_m, want=want):
+        got = loop_candidates(loop_graph or g, home, target_m, want=want)
+        for p in got:
             consider([p], "familiar_loop")
+        if not got and dist and prev:
+            # 熟路子图里闭不上（只有单走廊）→ 换全图再试一次：去程用现成的树，
+            # 回程在「目标半径内的子图」上跑一条不同的路。这是把新导入的
+            # 城市路网用起来的关键一步。
+            try:
+                sub = local_graph(g, dist, target_m * 0.58)
+                for tol in (LOOP_TOL, 0.25):
+                    got2 = loop_candidates_tree(g, sub, home, dist, prev,
+                                                target_m, want=1, tol=tol)
+                    if got2:
+                        for p in got2:
+                            consider([p], "familiar_loop")
+                        break
+            except Exception:      # noqa: BLE001 - 闭不上就不闭
+                pass
 
     # ③ 单段折返（给爬升时多看几个方向）
     for p in outback_candidates(g, home, dist, prev, target_m,
@@ -270,8 +357,14 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
     # 由用户决定要不要改用折返（`alt_asc_m` 就是给那条文案用的）。
     # 注意顺序：爬升档筛选会把单程滤掉（单程往往比折返更陡），所以必须在它之前。
     pool = cands
+    loops = [c for c in cands if c[2] == "familiar_loop"]
     p2p = [c for c in cands if c[2] == "point_to_point"]
-    if p2p and (target_m >= P2P_KM * 1000 or mode == "point"):
+    # 顺序：环（够贴）> 单程 > 爬升档。环最省事（不用打车、真不重复），
+    # 但长度误差超过 15% 就不硬塞——宁可给单程，也别让人多跑 10 km。
+    if loops and min(abs(c[3] - target_m) / target_m for c in loops) <= 0.15:
+        pool = [c for c in loops
+                if abs(c[3] - target_m) / target_m <= 0.15]
+    elif p2p and (target_m >= P2P_KM * 1000 or mode == "point"):
         pool = p2p
     elif asc_t > 0:
         band = [c for c in cands if 0.65 * asc_t <= c[5] <= 1.40 * asc_t]

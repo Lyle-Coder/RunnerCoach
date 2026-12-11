@@ -492,6 +492,11 @@ def plan(payload: dict) -> dict:
                       "lon": round(g.nodes[node][1], 6),
                       "snap_m": round(off)}
     route["usage"] = _usage(g, used, me, _road_names())
+    # 导入 OSM 之后「全部为跑过的路段」就不成立了：按实际用量改写这句
+    _ext_km = route["usage"].get("ext_km") or 0
+    if _ext_km > 1.0 and route.get("note"):
+        route["note"] = route["note"].replace(
+            "全部为跑过的路段", f"含 {_ext_km:.0f} km 外部路网（没跑过的路）")
     route["engine"] = {"edges": len(used), "elapsed_s": round(time.time() - t0, 2)}
     route["mode"] = mode
     route["asc_target"] = round(asc) if asc else 0
@@ -535,6 +540,14 @@ def plan(payload: dict) -> dict:
         route["seg_note"] = (f"这条是靠 {len(laps)} 段折返硬拼出来的，"
                              f"唯一路段只有 {route['unique_km']:.0f} km——"
                              "起点周围的路网不够大。换到家附近或导入更多轨迹会好很多。")
+    # 环比目标长一截（闭环的代价）：说清楚，别让人以为算法算错了
+    if (kind == "familiar_loop" and km > 0
+            and abs(route["distance_km"] - km) / km > 0.10):
+        route["loop_long_note"] = (
+            f"为了给你一条真闭环，实际是 {route['distance_km']:.1f} km"
+            f"（目标 {km:g} km，多 {route['distance_km'] - km:+.1f}）。"
+            "这块路网到这个里程只有这几种闭合方式，不想多跑就选「只跑折返」。")
+
     # 给了单程（ρ=1）但爬升不贴：把折返版的数据也报出来，让用户自己取舍
     if (plan.kind == "point_to_point" and asc > 0 and plan.alt_asc_m
             and abs(plan.alt_asc_m - asc) < abs((route.get("ascent_m") or 0) - asc) * 0.8):
