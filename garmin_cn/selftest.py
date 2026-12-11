@@ -8748,6 +8748,7 @@ def run() -> int:
                "garmin_cn/routing/shape.py", "garmin_cn/routing/dem.py",
                "garmin_cn/routing/export.py", "garmin_cn/routing/service.py",
                "garmin_cn/routing/client.py", "garmin_cn/routing/paths.py",
+               "garmin_cn/routing/importgpx.py",
                "garmin_cn/routeui.py", "server/route_worker.py",
                "server/route_svc.py"):
         assert (ROOT / _f).is_file(), f"路线规划缺 {_f}（代码包要带上）"
@@ -8837,6 +8838,18 @@ def run() -> int:
         "打车去山脚没接进 plan()"
     assert "trail_hint" in _svc and "trail_hint" in _rui, \
         "城里爬升不够时不给「打车去山脚」的入口"
+    # GPX 导入：入口 → 上传 → 规划进程合并。三段缺一段，用户就只能在
+    # 已有路网里绕（越野时这段就是「新路进不来」）。
+    _imp = (ROOT / "garmin_cn/routing/importgpx.py").read_text(encoding="utf-8")
+    assert "def merge_bytes" in _imp and 'src="ext"' in _imp, \
+        "没有 GPX 合并逻辑（导入的路段必须标 ext、不改老边）"
+    assert "def import_gpx" in _svc and "os.replace" in _svc, \
+        "service 里没有 GPX 落盘（要原子替换，规划进程正在读）"
+    assert "import_page" in _rui and "route-gpx" in _rui, "路线页没有导入 GPX 的入口"
+    assert "/app/route/import" in _wapp and 'kind == "route_import"' in _wrender, \
+        "网页版没有导入页"
+    assert 'act == "import"' in (ROOT / "server/route_worker.py").read_text(
+        encoding="utf-8"), "规划进程不接 import（导入会落在网关进程的临时图上）"
     assert "RELAX_WINDOW" in _svc and "reach" in _svc, \
         "凑不到目标距离时直接报错，没有「最接近 + 差多少」的退让"
 

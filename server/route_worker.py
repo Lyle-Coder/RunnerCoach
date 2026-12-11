@@ -79,6 +79,17 @@ def _handle(req: dict) -> dict:
     if act == "plan":
         with _lock:
             return routing.plan(req.get("payload") or {})
+    if act == "import":
+        # 导入要落在**这个进程**的图上：它才是常驻持有 network.json 的那份。
+        # 网关把 GPX 原文（base64）递进来，这里合并 + 落盘，然后自己重载。
+        import base64
+        payload = req.get("payload") or {}
+        try:
+            blob = base64.b64decode(payload.get("gpx") or "")
+        except Exception:            # noqa: BLE001
+            return {"ok": False, "error": "GPX 内容传坏了"}
+        with _lock:
+            return routing.import_gpx(blob, str(payload.get("user") or "ext"))
     if act == "ping":
         return {"ok": True, "pid": os.getpid(), "at": _started["at"]}
     return {"ok": False, "error": f"不支持的动作：{act}"}

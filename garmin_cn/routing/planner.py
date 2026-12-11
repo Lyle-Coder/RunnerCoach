@@ -211,7 +211,7 @@ def _shortest_distances(g, s, banned=frozenset()):
 
 
 def build_loop(g, s, dist_m, asc_m, tol_dist=0.25, tol_asc=0.6,
-               max_b=48, seed=11):
+               max_b=48, seed=11, banned=frozenset()):
     """闭环构造：折返点 + 两条边不相交路径。
 
     用 Dijkstra（而非标签搜索）保证可达；P2 在删去 P1 的图上搜。
@@ -235,10 +235,10 @@ def build_loop(g, s, dist_m, asc_m, tol_dist=0.25, tol_asc=0.6,
     rng = random.Random(seed)
     out = []
     for _, b in cands[:max_b]:
-        p1 = shortest_path(g, s, b)
+        p1 = shortest_path(g, s, b, banned=banned)
         if not p1 or len(p1.edges) < 2:
             continue
-        p2 = shortest_path(g, s, b, banned=set(p1.edges))
+        p2 = shortest_path(g, s, b, banned=set(p1.edges) | set(banned))
         if not p2:
             continue
         # 两条路径拼环：P1(S→B) + reverse(P2(S→B))

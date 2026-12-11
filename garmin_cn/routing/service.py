@@ -17,13 +17,14 @@ HTTP 主进程里等于每个请求重来一遍，放在子进程里又会把「
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import threading
 import time
 from pathlib import Path
 
 from .export import apply_dem, make_cps, write_gpx
-from .graph import Graph, haversine, load_graph
+from .graph import Graph, haversine, load_graph, save_graph
 from .paths import routes_dir
 from .planner import _mine, dijkstra
 from .shape import RELAX_WINDOW, build_route, pick_plan, taxi_leg
@@ -130,6 +131,64 @@ def near_node(g: Graph, lat: float, lon: float):
     node = min(g.nodes, key=lambda n: haversine(lat, lon, g.nodes[n][0],
                                                 g.nodes[n][1]))
     return node, haversine(lat, lon, g.nodes[node][0], g.nodes[node][1])
+
+
+def import_gpx(data: bytes, user: str = "ext") -> dict:
+    """把一份 GPX 并进共享路网并落盘。
+
+    只补缺口、不覆盖已有边（实跑轨迹更可信）。落盘用「写临时文件再 replace」：
+    规划进程和网关是两个进程，正在读文件的读者不能看到半截 JSON。
+    """
+    from . import importgpx
+
+    g = network()
+    if g is None:
+        return {"ok": False, "error": "服务器上还没有共享路网"}
+    if not importgpx.looks_like_gpx(data):
+        return {"ok": False, "error": "这不像 GPX 文件（要 .gpx，不是 .kml/.fit）"}
+    try:
+        stats = importgpx.merge_bytes(g, data)
+    except Exception as e:            # noqa: BLE001 - 坏文件不该把接口打挂
+        return {"ok": False, "error": f"解析失败：{type(e).__name__}: {e}"}
+    if not stats.get("new_edges"):
+        return {"ok": True, "stats": stats,
+                "note": "这条轨迹的路网已经全有了（%d 条重复），没有新增"
+                        % stats.get("dup_edges", 0)}
+
+    path = _net_path()
+    tmp = path.with_suffix(".importing.json")
+    save_graph(g, tmp)
+    os.replace(tmp, path)
+    with _lock:
+        _net.update(graph=None, mtime=0.0, path=None)   # 本进程下次重载
+
+    # meta：记账，让「谁贡献了多少」查得到
+    mp = routes_dir() / "meta.json"
+    try:
+        meta = json.loads(mp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    hist = list(meta.get("history") or [])
+    hist.append({"v": int(meta.get("version") or 0) + 1,
+                 "at": time.strftime("%Y-%m-%d %H:%M"),
+                 "note": f"import gpx by {user}", "edges": len(g.edges),
+                 "new_edges": stats["new_edges"]})
+    meta.update(version=int(meta.get("version") or 0) + 1,
+                updated=time.strftime("%Y-%m-%d %H:%M"),
+                home=list(g.home), history=hist[-40:])
+    contrib = dict(meta.get("contributors") or {})
+    row = dict(contrib.get(user) or {})
+    row["edges"] = int(row.get("edges") or 0) + stats["new_edges"]
+    row.setdefault("joined", time.strftime("%Y-%m-%d"))
+    contrib[user] = row
+    meta["contributors"] = contrib
+    try:
+        mp.write_text(json.dumps(meta, ensure_ascii=False, indent=1) + "\n",
+                      encoding="utf-8")
+    except OSError:
+        pass
+    return {"ok": True, "stats": stats,
+            "total_km": round(sum(e.length_m for e in g.edges.values()) / 1000, 1)}
 
 
 def _road_names() -> dict:

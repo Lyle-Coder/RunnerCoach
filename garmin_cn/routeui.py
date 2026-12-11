@@ -177,10 +177,20 @@ def _map_svg(route: dict, token: str) -> str:
     if len(coords) < 2:
         return ""
     W, H = MAP_W, MAP_H
+    # 打车那一段也要画出来：不画就成了「起点凭空出现在山里」，
+    # 用户会以为路线算错了（2026-12-11 直接问「没有绘制打车路线」）。
+    legs = []
+    taxi = route.get("taxi") or {}
+    for key in ("out", "back"):
+        lg = (taxi.get("legs") or {}).get(key)
+        if lg and lg.get("from") and lg.get("to"):
+            legs.append(lg)
+    extra = [p for lg in legs for p in (lg["from"], lg["to"])]
     bm = None
     if BM.available():
         try:
-            bm = BM.ensure(coords, W, H, ident=f"route{token}", timeout=8)
+            bm = BM.ensure(coords, W, H, ident=f"route{token}",
+                           timeout=8, extra=extra or None)
         except Exception:        # noqa: BLE001 - 取图失败就退化，不该整页挂
             bm = None
 
@@ -210,8 +220,10 @@ def _map_svg(route: dict, token: str) -> str:
               f"{_pos(ty, H, ih * s):.3f}%;"
               "background-repeat:no-repeat;")
     else:
-        lats = [p[0] for p in coords]
-        lons = [p[1] for p in coords]
+        # 没有底图时，画幅要连着打车段一起框：否则虚线端点跑到画布外
+        allp = coords + [[p[0], p[1]] for p in extra]
+        lats = [p[0] for p in allp]
+        lons = [p[1] for p in allp]
         la0, la1 = min(lats), max(lats)
         lo0, lo1 = min(lons), max(lons)
         dlat, dlon = (la1 - la0) or 1e-4, (lo1 - lo0) or 1e-4
@@ -230,6 +242,27 @@ def _map_svg(route: dict, token: str) -> str:
              'preserveAspectRatio="none" '
              'xmlns="http://www.w3.org/2000/svg" role="img" '
              'aria-label="规划路线">']
+    # 打车段（虚线）先画，压在跑步线下面：它是接驳，不是跑的路。
+    # 「跑出去打车回」只有一段（终点→家），「打车去山脚」来回是同一段，画一次。
+    seen_legs = set()
+    for lg in legs:
+        a, b = tuple(lg["from"]), tuple(lg["to"])
+        if (a, b) in seen_legs or (b, a) in seen_legs:
+            continue
+        seen_legs.add((a, b))
+        x1, y1 = at(a[0], a[1])
+        x2, y2 = at(b[0], b[1])
+        parts.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
+                     'stroke="#0B1220" stroke-width="6" stroke-opacity=".75" '
+                     'stroke-dasharray="9 7" stroke-linecap="round"/>')
+        parts.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
+                     'stroke="#9BACC2" stroke-width="2.6" stroke-opacity=".95" '
+                     'stroke-dasharray="9 7" stroke-linecap="round"/>')
+        if ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5 > 70:
+            mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+            parts.append(f'<text x="{mx:.1f}" y="{my - 7:.1f}" text-anchor="middle" '
+                         'font-size="11" fill="#C9D6E4" stroke="#0B1220" '
+                         'stroke-width="3" paint-order="stroke">打车</text>')
     # 先描白边再画本色：几条线并排时本色会被对方的描边吃掉
     for i, lap in enumerate(route.get("laps") or []):
         seg = coords[lap["start"]:lap["end"] + 1]
@@ -397,6 +430,11 @@ def _result_html(route: dict, token: str) -> str:
                          for r in usage.get("roads") or []) or "主干道"
         legend += f'<span><i style="background:#F0883E"></i>{esc(names)}</span>'
     legend += "</div>"
+    _tx = route.get("taxi") or {}
+    if any(_tx.get("legs", {}).values()):
+        legend = legend.replace("</div>",
+            '<span><i style="background:none;border-top:2px dashed #9BACC2;'
+            'height:0;border-radius:0"></i>打车（估算）</span></div>')
 
     warn = ""
     if main > 0.05:
@@ -502,7 +540,7 @@ def _result_html(route: dict, token: str) -> str:
 
 
 def _form_html(start: str, km, asc, status: dict, home=None,
-               mode: str = "auto") -> str:
+               mode: str = "auto", web: bool = False) -> str:
     st = ""
     if status.get("ok"):
         if status.get("mode") == "cloud":
@@ -545,6 +583,7 @@ def _form_html(start: str, km, asc, status: dict, home=None,
     opts = "".join(f'<option value="{v}"{" selected" if v == mode else ""}>'
                    f'{label}</option>' for v, label in modes)
 
+    imp = "/app/route/import" if web else "https://runnercoach.cn/app/route/import"
     return (st +
             '<form class="rt-form" method="get" id="rt-form" '
             'onsubmit="return rtGo(this)">'
@@ -561,11 +600,14 @@ def _form_html(start: str, km, asc, status: dict, home=None,
             f'value="{esc(str(asc) if asc else "")}" placeholder="不填也行">'
             '</div>'
             '<div class="rt-go"><label for="rt-mode">怎么去</label>'
-            f'<select class="rt-sel" name="mode" id="rt-mode">{opts}</select>'
+            f'<select class="rt-sel" name="mode" id="rt-mode" '
+            'onchange="rtGo()">{opts}</select>'
             '<button class="btn primary full" type="submit" '
             'style="margin-top:10px">生成路线</button></div></form>'
             f'<div class="rt-chips">{chips}</div>'
             f'{home_line}'
+            f'<div class="rt-home"><a href="{imp}">导入 GPX 补路网</a>'
+            '<span>别人的轨迹也能让规划多一条路（只补缺口）</span></div>'
             '<div class="rt-hint" id="rt-hint">'
             '「家」按你保存的位置算；没设过就先用服务器上的那个点。'
             '也可以直接填「纬度,经度」，或生成后拖动地图上的橙色圆点微调。'
@@ -677,6 +719,74 @@ JS = """<script>
 </script>"""
 
 
+IMPORT_JS = """<script>
+(function(){
+  var f = document.getElementById('rt-gpx');
+  var hint = document.getElementById('rt-imp');
+  if (!f || !hint) return;
+  function say(t){ hint.textContent = t; }
+  f.addEventListener('change', function(){
+    var file = f.files && f.files[0];
+    if (!file) return;
+    say('正在读取 ' + file.name + '（' + Math.round(file.size / 1024) + ' KB）…');
+    var r = new FileReader();
+    r.onload = function(){
+      say('正在合并进共享路网，可能要几秒…');
+      fetch('/app/upload/route-gpx?name=' + encodeURIComponent(file.name), {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/gpx+xml'},
+        body: r.result
+      }).then(function(x){ return x.json(); }).then(function(o){
+        if (!o.ok) { say('导入失败：' + (o.error || '未知原因')); return; }
+        var s = o.stats || {};
+        say('导入成功：新增 ' + (s.new_edges || 0) + ' 段 / ' +
+            (s.new_km || 0) + ' km，重复 ' + (s.dup_edges || 0) + ' 段。' +
+            '路网现在 ' + (o.total_km || 0) + ' km。' + (o.note || ''));
+        f.value = '';
+      }).catch(function(e){
+        say('导入失败：' + (e && e.message ? e.message : e));
+      });
+    };
+    r.onerror = function(){ say('读文件失败，换个文件试试'); };
+    r.readAsArrayBuffer(file);
+  });
+})();
+</script>"""
+
+
+def import_page(msg: str = "") -> str:
+    """导入 GPX 补路网。合并落在规划进程里（`act=import`），这页只管传文件。"""
+    note = ""
+    if msg:
+        note = (f'<div class="rt-warn"><span>⚠</span><span>{esc(msg)}</span></div>')
+    body = (
+        '<div class="card">'
+        '<div class="rt-home"><span>把一份 GPX 并进<b>共享路网</b>：'
+        '只补缺口，已有的路一概不动；导入的路段算「外部路网」，'
+        '检索时不当作你跑过的（不打熟路折扣）。</span></div>'
+        '<div class="rt-home"><span>两步路、佳明、悦跑圈导出的 .gpx 都行，'
+        '单文件 8 MB 以内；一个文件里有多条轨迹也可以。</span></div>'
+        f'{note}'
+        '<input type="file" id="rt-gpx" accept=".gpx,application/gpx+xml" '
+        'style="position:absolute;left:-9999px;width:1px;height:1px">'
+        '<label class="btn primary full" for="rt-gpx" '
+        'style="margin-top:12px">选择 GPX 文件</label>'
+        '<div class="rt-hint" id="rt-imp">选好文件就会自动开始导入。</div>'
+        '</div>'
+        '<div class="sec"><div class="sec-head"><h2>导入之后</h2></div>'
+        '<div class="card"><div class="rt-empty">'
+        '· 路网变大的那一刻起，新的规划就能走这些路（不用重启，下一次规划自动重载）；<br>'
+        '· 想让它算「你跑过的」，还是得自己跑一遍或者用活动同步——'
+        '导入只补覆盖，不改归属；<br>'
+        '· 版权：文件由你自己提供，这里只做几何合并，不判断来源。'
+        '</div></div></div>'
+        + IMPORT_JS
+    )
+    return page("ROUTE · 导入 GPX", "导入 GPX 补路网",
+                "别人的轨迹也能让规划多一条路，只补缺口不覆盖。",
+                body, css=CSS, back=("路线规划", "/app/route"))
+
+
 def render(qs: dict, web: bool = False) -> str:
     start = str(_one(qs, "start", "")).strip()
     km = _num(qs, "km", None, cap=200.0)
@@ -701,7 +811,7 @@ def render(qs: dict, web: bool = False) -> str:
               "error": "这一版还没有路线引擎（缺 routing 模块），更新到最新版本后再试"}
     else:
         st = client.status()
-    body = _form_html(start or "家", km, asc, st, home, mode=mode)
+    body = _form_html(start or "家", km, asc, st, home, mode=mode, web=web)
 
     if km is None:
         # 起点已经填了（十有八九是刚点的「定位」）却没给距离：页面会跟刚才

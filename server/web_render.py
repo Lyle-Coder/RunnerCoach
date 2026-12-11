@@ -118,6 +118,11 @@ def main() -> int:
         from garmin_cn import routeui
 
         html = routeui.render(qs, web=True)
+    elif kind == "route_import":
+        # 导入 GPX 补路网：纯表单页，真正的合并落在规划进程里（`act=import`）。
+        from garmin_cn import routeui
+
+        html = routeui.import_page(msg=(qs.get("msg") or [""])[0])
     elif kind == "me-web":
         # 「我的」页：和 App 同一份 `ui.me_page(web=True)`。网页做不了的那些
         # 本机动作（导出长图、导入文件、日历、账号卡片）不出现，能落地的改成

@@ -23,7 +23,7 @@ from .graph import haversine
 from .planner import Path as RoutePath
 from .planner import _path_from_prev, build_loop
 
-SEG_W, LEN_W, REP_W = 1.6, 2.5, 0.55     # 段数 / 长度误差 / 重复度
+SEG_W, LEN_W, REP_W = 1.6, 2.5, 0.9      # 段数 / 长度误差 / 重复度（越少原路越好）
 ASC_W = 1.4                              # 爬升误差（只在给了目标爬升时生效）
 ASC_MIN = 200.0                          # 爬升误差的分母下限：小目标别被放大成主角
 TAXI_W = 0.22                            # 打车接驳的时间/费用代价（只在单程方案里加）
@@ -227,10 +227,11 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
         sc = plan_score(total, target_m, len(laps), rho, asc, asc_t, taxi)
         cands.append((sc, laps, kind, total, rho, asc, taxi))
 
-    # ① 单程 + 打车回（长距离默认走这条）
-    if allow_oneway and target_m >= P2P_KM * 1000:
+    # ① 单程 + 打车回：长距离默认走这条，`point` 模式则任何距离都优先
+    if allow_oneway and (target_m >= P2P_KM * 1000 or mode == "point"):
         for p in oneway_candidates(g, home, dist, prev, target_m):
-            consider([p], "point_to_point", taxi_leg(g, home, p.nodes[-1]))
+            t = taxi_leg(g, home, p.nodes[-1])
+            consider([p], "point_to_point", dict(t, legs={"out": t}))
     # ② 单环
     if want_loop:
         want = 6 if asc_t > 0 else 1
@@ -263,7 +264,7 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
     # 长距离的单程优先：ρ=1 vs 折返的 ρ=2。但单程爬升和目标差太远时不算数——
     # 不然「100 km 想跑 5000 m」会硬塞一条 10500 m 的山路。
     p2p = [c for c in pool if c[2] == "point_to_point"]
-    if p2p and target_m >= P2P_KM * 1000:
+    if p2p and (target_m >= P2P_KM * 1000 or mode == "point"):
         if asc_t <= 0 or min(abs(c[5] - asc_t) for c in p2p) <= 0.45 * max(
                 ASC_MIN, asc_t):
             pool = p2p

@@ -114,6 +114,21 @@ def plan(payload: dict) -> dict:
     return _cloud_plan(payload)
 
 
+def import_gpx(data: bytes) -> dict:
+    """把一份 GPX 并进共享路网。手机上没有路网文件，只能走云端。"""
+    import base64
+
+    from .. import account
+
+    ok, got = account.request("POST", "/v1/route/import",
+                              {"gpx": base64.b64encode(data).decode("ascii")},
+                              timeout=60)
+    if not ok:
+        return {"ok": False,
+                "error": str(got.get("error") or "路线服务没有响应")}
+    return got if isinstance(got, dict) else {"ok": False, "error": "返回格式不对"}
+
+
 def gpx(token: str) -> bytes | None:
     """取一条已生成路线的 GPX。本机有就读盘，没有就去云端（App 走这条）。"""
     import re

@@ -16,6 +16,6 @@
 from __future__ import annotations
 
 from .paths import routes_dir
-from .service import network, plan, status
+from .service import import_gpx, network, plan, status
 
-__all__ = ["plan", "status", "network", "routes_dir"]
+__all__ = ["plan", "status", "import_gpx", "network", "routes_dir"]

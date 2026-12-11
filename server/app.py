@@ -723,6 +723,22 @@ def api_route_plan(row: sqlite3.Row, body: dict) -> dict:
     return route_svc.plan(payload)
 
 
+def api_route_import(row: sqlite3.Row, body: dict) -> dict:
+    """把 GPX 并进共享路网（App / 网页共用）。只在规划进程里改图。"""
+    import base64
+
+    import route_svc
+
+    try:
+        blob = base64.b64decode((body or {}).get("gpx") or "")
+    except Exception:            # noqa: BLE001
+        return {"ok": False, "error": "GPX 内容传坏了"}
+    if not 0 < len(blob) <= 8 * 1024 * 1024:
+        return {"ok": False, "error": "文件为空或超过 8 MB"}
+    return route_svc.raw("import", {"gpx": base64.b64encode(blob).decode("ascii"),
+                                    "user": str(row["user_id"])}, timeout=90)
+
+
 def api_me(row: sqlite3.Row) -> dict:
     now = int(time.time())
     month_start = now - now % 2_592_000
@@ -1834,6 +1850,9 @@ class Handler(BaseHTTPRequestHandler):
                 except Gate:
                     row = None
                 return self._json(api_device(row, body))
+            if self.path == "/v1/route/import":
+                body = self._read_body() or {}
+                return self._json(api_route_import(row, body))
             if self.path == "/v1/route/plan":
                 row = _auth(self.headers)
                 return self._json(api_route_plan(row, body))

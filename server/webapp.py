@@ -3564,6 +3564,25 @@ def _upload_post(handler, me, kind: str, query: str) -> None:
         v = q.get(k)
         return str((v[0] if v else "") or "").strip()
 
+    if kind == "route-gpx":
+        # GPX 补路网：8 MB 上限，整份读进内存（一份轨迹通常几十 KB）。
+        # 合并落在规划进程里——只有它常驻持有 network.json。
+        try:
+            n = int(handler.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if not 0 < n <= 8 * 1024 * 1024:
+            return _json(handler, {"ok": False,
+                                   "error": "文件为空或超过 8 MB"}, 400)
+        blob = handler.rfile.read(n)
+        import base64
+
+        import route_svc
+
+        out = route_svc.raw("import",
+                            {"gpx": base64.b64encode(blob).decode("ascii"),
+                             "user": str(uid)}, timeout=90)
+        return _json(handler, out, 200 if out.get("ok") else 400)
     if kind not in ("event-file", "clip"):
         return _json(handler, {"ok": False, "error": f"不认识的上传类型：{kind}"}, 404)
     try:
@@ -5364,6 +5383,10 @@ def handle_get(handler) -> None:
         return _lang_page(handler, me, qs)
     if path == "/app/route":
         return _route_page(handler, me, qs)
+    if path == "/app/route/import":
+        msg = str((qs.get("msg") or [""])[0] or "")
+        html = _render(int(me["user_id"]), "route_import", {"msg": [msg]})
+        return _send_html(handler, _shell(html, "/app/me"))
     if path == "/app/plan":
         return _send_html(handler, _shell(_render(int(me["user_id"]), "plan", qs),
                                           "/app", _banner(int(me["user_id"]))))
