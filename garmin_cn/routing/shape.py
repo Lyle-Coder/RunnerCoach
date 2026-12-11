@@ -26,6 +26,7 @@ from .planner import _path_from_prev, build_loop, shortest_path
 SEG_W, LEN_W, REP_W = 1.6, 2.5, 0.9      # 段数 / 长度误差 / 重复度（越少原路越好）
 ASC_W = 1.4                              # 爬升误差（只在给了目标爬升时生效）
 ASC_MIN = 200.0                          # 爬升误差的分母下限：小目标别被放大成主角
+ASC_CAP_W = 0.5                          # 只给「上限」时，越平越好（按占上限的比例计）
 TAXI_W = 0.22                            # 打车接驳的时间/费用代价（只在单程方案里加）
 # 超过这个距离默认给「单程 + 打车回」：同一条路原路跑两遍（ρ=2）比打车回去更糟，
 # 100 km 折返等于把 50 km 跑两次。短距离仍以闭环为先（打车不划算）。
@@ -60,6 +61,9 @@ class Plan:
     note: str = ""
     p2p_asc_m: float = 0.0        # 单程方案能到多少爬升（没选它时好解释为什么）
     alt_asc_m: float = 0.0        # 折返版能爬多少（选了单程时用来说明代价）
+    asc_max_m: float = 0.0        # 用户给的上限
+    min_asc_m: float = 0.0        # 同里程档里最平的一条能到多少（解释「上限做不到」）
+    over_cap: bool = False        # 所有候选都超过上限
 
     def __iter__(self):
         return iter((self.laps, self.kind, self.total_m, self.rho))
@@ -76,18 +80,22 @@ def round_trip(b: RoutePath) -> RoutePath:
 
 def plan_score(total_m: float, target_m: float, segs: int, rho: float,
                asc_m: float | None = None, asc_t: float = 0.0,
-               taxi: dict | None = None) -> float:
+               taxi: dict | None = None, asc_max: float = 0.0) -> float:
     """段数优先的统一评分：多切一段 = 长度差 6.4% 的代价。
 
-    给了目标爬升（`asc_t`）才把爬升算进去——不填的时候它就是 0 权重，
-    行为和以前完全一样。爬升误差的分母取 max(200, 目标)，否则 30 km 爬 60 m
-    这种小目标会把「差不多」放大成致命误差。
+    爬升有两种用法，互斥：
+    - `asc_t`：**目标值**，越接近越好（误差分母取 max(200, 目标)）；
+    - `asc_max`：**上限**，爬升越低越好（按占上限的比例轻微计分）。
+      只给上限时绝不能沿用「最接近目标」那套——目标在上限里等于 0，
+      按误差算会把最陡的当成最接近，正好和用户的诉求相反。
     """
     s = (SEG_W * (segs - 1)
          + LEN_W * abs(total_m - target_m) / max(1.0, target_m)
          + REP_W * max(0.0, rho - 1.0))
     if asc_t > 0:
         s += ASC_W * abs((asc_m or 0.0) - asc_t) / max(ASC_MIN, asc_t)
+    elif asc_max > 0:
+        s += ASC_CAP_W * (asc_m or 0.0) / max(1.0, asc_max)
     if taxi:
         s += TAXI_W * (taxi.get("time_s", 0) / 600.0 + taxi.get("fee", 0) / 50.0)
     return s
@@ -272,12 +280,15 @@ def taxi_leg(g, a, b) -> dict:
 
 def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
               asc_t: float = 0.0, mode: str = "auto",
-              window: float = HARD_WINDOW, asc_probe=None):
-    """返回 Plan：单程(打车回) > 单环 > 单折返 > 多段折返。
+              window: float = HARD_WINDOW, asc_probe=None,
+              asc_max: float = 0.0):
+    """返回 Plan：单环 > 单程(打车回) > 单折返 > 多段折返。
 
-    四条硬规矩：
+    五条硬规矩：
     - 长度偏离超过 `window` 一律出局（宁可给不给，也不交一条差 30% 的路线）;
-    - 给了 `asc_t` 才把爬升算进评分，同一长度里挑最贴目标爬升的那条；
+    - `asc_max` 是**硬上限**：超过的候选直接出局（留 2% 给 DEM 采样误差）。
+      一条都不满足时交最平的那条，并标 `over_cap` 让页面说清「做不到」；
+    - 给了 `asc_t` 才按「接近目标」计分；
     - `asc_probe` 给了就用它评估候选爬升（服务层传 DEM 采样）——边上累加的
       ascent 在平路区会被 30 m 网格噪声放大十倍，拿它挑爬坡会挑到「假山」;
     - `mode="auto"` 且 `target_m >= P2P_KM` 时，有合格单程就优先单程——把
@@ -306,8 +317,9 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
         if target_m > 0 and abs(total - target_m) / target_m > lim:
             return
         rho = 1.0 if kind in ("familiar_loop", "point_to_point") else rho_of(laps, g)
-        asc = asc_of(laps) if asc_t > 0 else sum(p.ascent_m for p in laps)
-        sc = plan_score(total, target_m, len(laps), rho, asc, asc_t, taxi)
+        asc = (asc_of(laps) if (asc_t > 0 or asc_max > 0)
+               else sum(p.ascent_m for p in laps))
+        sc = plan_score(total, target_m, len(laps), rho, asc, asc_t, taxi, asc_max)
         cands.append((sc, laps, kind, total, rho, asc, taxi))
 
     # ① 单程 + 打车回：长距离默认走这条，`point` 模式则任何距离都优先
@@ -315,9 +327,9 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
         for p in oneway_candidates(g, home, dist, prev, target_m):
             t = taxi_leg(g, home, p.nodes[-1])
             consider([p], "point_to_point", dict(t, legs={"out": t}))
-    # ② 单环
+    # ② 单环（给了爬升条件就多要几条来比，否则最快拿到一条就够）
     if want_loop:
-        want = 6 if asc_t > 0 else 1
+        want = 6 if (asc_t > 0 or asc_max > 0) else 1
         got = loop_candidates(loop_graph or g, home, target_m, want=want)
         for p in got:
             consider([p], "familiar_loop")
@@ -337,9 +349,9 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
             except Exception:      # noqa: BLE001 - 闭不上就不闭
                 pass
 
-    # ③ 单段折返（给爬升时多看几个方向）
+    # ③ 单段折返（给爬升条件时多看几个方向）
     for p in outback_candidates(g, home, dist, prev, target_m,
-                                limit=16 if asc_t > 0 else 1):
+                                limit=16 if (asc_t > 0 or asc_max > 0) else 1):
         consider([p], "familiar_outback")
 
     # ④ 多段折返
@@ -357,8 +369,28 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
     # 由用户决定要不要改用折返（`alt_asc_m` 就是给那条文案用的）。
     # 注意顺序：爬升档筛选会把单程滤掉（单程往往比折返更陡），所以必须在它之前。
     pool = cands
-    loops = [c for c in cands if c[2] == "familiar_loop"]
-    p2p = [c for c in cands if c[2] == "point_to_point"]
+    over_cap = False
+    if asc_max > 0:
+        # 上限当硬约束（2% 容差给 DEM 采样误差）。一条都没有时**取最平的**，
+        # 而不是像以前那样取「最陡的 90% 档」——那正好把「想要爬升少」办成
+        # 了「给一条爬升最多的」（2026-12-11 用户报的就是这个）。
+        fits = [c for c in cands if c[5] <= asc_max * 1.02]
+        if fits:
+            pool = fits
+        else:
+            over_cap = True
+            # 上限做不到时优 **不重复** 而不是再省几百米爬升：
+            # mode=loop 只从环里挑；其它模式优先环/单程，实在没有才折返。
+            if mode == "loop":
+                near = [c for c in cands if c[2] == "familiar_loop"] or cands
+            else:
+                near = [c for c in cands
+                        if c[2] in ("familiar_loop", "point_to_point")] or cands
+            flat = min(c[5] for c in near)
+            pool = [c for c in near if c[5] <= max(flat * 1.05, flat + 5)]
+
+    loops = [c for c in pool if c[2] == "familiar_loop"]
+    p2p = [c for c in pool if c[2] == "point_to_point"]
     # 顺序：环（够贴）> 单程 > 爬升档。环最省事（不用打车、真不重复），
     # 但长度误差超过 15% 就不硬塞——宁可给单程，也别让人多跑 10 km。
     if loops and min(abs(c[3] - target_m) / target_m for c in loops) <= 0.15:
@@ -367,14 +399,17 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
     elif p2p and (target_m >= P2P_KM * 1000 or mode == "point"):
         pool = p2p
     elif asc_t > 0:
-        band = [c for c in cands if 0.65 * asc_t <= c[5] <= 1.40 * asc_t]
-        if not band:                       # 够不到就取最接近的（最陡那几条）
-            top = max(c[5] for c in cands)
-            band = [c for c in cands if c[5] >= top * 0.90]
+        band = [c for c in pool if 0.65 * asc_t <= c[5] <= 1.40 * asc_t]
+        if not band:
+            # 够不到目标就取**最接近**的（不是最陡的）：目标 200 m 而这一带
+            # 全在 400 m 以上时，最接近的是 400 多，不是 900。
+            gap = min(abs(c[5] - asc_t) for c in pool)
+            band = [c for c in pool if abs(c[5] - asc_t) <= gap + ASC_MIN]
         pool = band
 
     best = min(pool, key=lambda c: c[0])
     max_asc = max(c[5] for c in cands)      # 只统计「合格」候选，否则报的数是虚的
+    min_asc = min(c[5] for c in cands)
     p2p_all = [c for c in cands if c[2] == "point_to_point"]
     p2p_asc = (min(p2p_all, key=lambda c: abs(c[5] - asc_t))[5]
                if p2p_all else 0.0)
@@ -384,7 +419,8 @@ def pick_plan(g, home, dist, prev, target_m, want_loop=True, loop_graph=None,
     sc, laps, kind, total, rho, asc, taxi = best
     return Plan(laps, kind, total, rho, asc, taxi, max_asc,
                 relaxed=window > HARD_WINDOW, p2p_asc_m=p2p_asc,
-                alt_asc_m=alt_asc)
+                alt_asc_m=alt_asc, asc_max_m=asc_max, min_asc_m=min_asc,
+                over_cap=over_cap)
 
 
 

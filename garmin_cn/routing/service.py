@@ -409,6 +409,18 @@ def plan(payload: dict) -> dict:
         asc = 0.0
     if asc > 20000:
         return {"ok": False, "error": "目标爬升太大了（上限 20000 m）"}
+    # `asc_max`：爬升**上限**。和 `asc`（目标值）是两种语义：
+    # 目标是「尽量接近」，上限是「超过就不要」。用户想跑平路环线时只会给
+    # 上限，老代码把没给目标当成 0，于是按「最接近 0」算成了最陡的那条。
+    try:
+        asc_max = max(0.0, float(payload.get("asc_max") or 0))
+    except (TypeError, ValueError):
+        asc_max = 0.0
+    if asc_max > 20000:
+        return {"ok": False, "error": "爬升上限太大了（上限 20000 m）"}
+    if asc and asc_max and asc_max < asc:
+        # 两个都填但互相矛盾：以上限为准，别给一条注定超标的
+        asc = 0.0
     mode = str(payload.get("mode") or "auto").strip().lower()
     if mode not in ("auto", "loop", "taxi", "point"):
         mode = "auto"
@@ -438,7 +450,7 @@ def plan(payload: dict) -> dict:
     # 偏近，42/50/70 km 直接搜不出解（2026-12-10 演示脚本撞出来的）。
     dist_geo, prev = _trees(g, node, me)
     home_node = node
-    probe = _dem_probe(g) if asc > 0 else None
+    probe = _dem_probe(g) if (asc > 0 or asc_max > 0) else None
     taxi = None
     trail_best = None
     auto_taxi = None
@@ -457,11 +469,12 @@ def plan(payload: dict) -> dict:
         # 而不是一句「凑不出」把人堵死（100 km 在某些起点就是这么被拒的）。
         plan = pick_plan(g, node, dist_geo, prev, km * 1000.0,
                          loop_graph=familiar(g), asc_t=asc, mode=mode,
-                         asc_probe=probe)
+                         asc_probe=probe, asc_max=asc_max)
         if not plan.laps:
             plan = pick_plan(g, node, dist_geo, prev, km * 1000.0,
                              loop_graph=familiar(g), asc_t=asc, mode=mode,
-                             window=RELAX_WINDOW, asc_probe=probe)
+                             window=RELAX_WINDOW, asc_probe=probe,
+                             asc_max=asc_max)
         if not plan.laps:
             reach = max(dist_geo.values()) if dist_geo else 0.0
             return {"ok": False,
@@ -500,6 +513,7 @@ def plan(payload: dict) -> dict:
     route["engine"] = {"edges": len(used), "elapsed_s": round(time.time() - t0, 2)}
     route["mode"] = mode
     route["asc_target"] = round(asc) if asc else 0
+    route["asc_max"] = round(asc_max) if asc_max else 0
     route["taxi"] = taxi or plan.taxi
     route["relaxed"] = plan.relaxed
     route["from_home"] = {"lat": round(g.nodes[home_node][0], 6),
@@ -513,6 +527,19 @@ def plan(payload: dict) -> dict:
 
     route["asc_note"] = _asc_note(asc, route.get("ascent_m") or 0,
                                   plan.max_asc_m, route["distance_km"])
+    # 上限做不到时说清「最平是多少」——用户要的是「少爬」，不是「没路」。
+    # 这条和 asc_note 不重叠：asc_note 只在给了目标值时出现。
+    if asc_max > 0:
+        got = route.get("ascent_m") or 0
+        if got > asc_max * 1.02:
+            kind_txt = ("能闭合的环里最平的一条" if route.get("kind") == "familiar_loop"
+                        else "最平的一条")
+            route["asc_cap_note"] = (
+                f"这一带 {km:g} km 没有爬升 ≤{asc_max:.0f} m 的路线：{kind_txt}也有 "
+                f"{got:.0f} m（多 {got - asc_max:+.0f}）。要么把距离改短、把起点挪到"
+                "平一点的地方，要么接受这个爬升。")
+        elif got > 0:
+            route["asc_cap_note"] = ""
     if auto_taxi:
         route["auto_note"] = (f"起点这儿的 {km:g} km 只有 {auto_taxi['home_asc']} m 爬升，"
                               f"按目标自动改成「打车去山脚」：那边这条是 "

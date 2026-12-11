@@ -8826,6 +8826,16 @@ def run() -> int:
         "选路用边累加值估爬升（平路区会被噪声放大十倍，挑出假山）"
     assert "asc_note" in _svc and "asc_note" in _rui, \
         "爬升没达标时页面不解释（填 3200 出来 +31 会被当成 bug）"
+    # 爬升上限：和「目标」是两种语义。只给上限时必须是「越平越好」，
+    # 而且超上限要如实说做不到——不能悄悄交一条最陡的（2026-12-11 反馈）。
+    assert "asc_max" in _shp.split("def pick_plan")[1][:900], \
+        "pick_plan 不接 asc_max（爬升上限没进选路）"
+    assert "over_cap" in _shp and "ASC_CAP_W" in _shp, \
+        "上限做不到时没有标记/没有「越平越好」的评分"
+    assert 'payload.get("asc_max")' in _svc and "asc_max=asc_max" in _svc, \
+        "asc_max 没从请求传进选路"
+    assert 'name="ascmax"' in _rui and "asc_cap_note" in _rui, \
+        "页面没有爬升上限输入 / 超限不说明"
     # 长距离默认「跑出去打车回」：单程 + 打车回，不再把 50 km 原路跑两遍
     assert "P2P_KM" in _shp and "point_to_point" in _shp, \
         "没有单程（打车回）方案，100 km 只能折返"

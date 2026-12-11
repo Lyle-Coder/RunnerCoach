@@ -45,6 +45,10 @@ CSS = """
   border-radius:10px;border:1px solid var(--line-strong);background:var(--surface-2);
   color:var(--ink);font-size:14px;font-variant-numeric:tabular-nums}
 .rt-form .rt-go{grid-column:1/-1}
+/* 爬升两个参数（目标/上限）单独占一整行：并排两个输入在窄屏才放得下，
+   挤在 1/3 格里每个都只剩 50 px，没法填。 */
+.rt-form .rt-asc{grid-column:1/-1}
+.rt-asc input{flex:1 1 0;min-width:0}
 .rt-chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
 .rt-chips a{padding:7px 12px;border-radius:999px;border:1px solid var(--line-strong);
   color:var(--ink-3);text-decoration:none;font-size:13px;
@@ -373,9 +377,14 @@ def _result_html(route: dict, token: str) -> str:
     target = route.get("target_km") or 0
     dev = (total - target) / target * 100 if target else 0
     asc_t = route.get("asc_target") or 0
-    # 爬升那格：填了目标就把「目标多少 / 差多少」一起说清，别只甩一个实际值
+    asc_cap = route.get("asc_max") or 0
+    # 爬升那格：填了目标就报「差多少」，填了上限就报「上限多少」——
+    # 两者语义不同，不能让只看数字的人猜。
     if asc_t:
         asc_sub = f'目标 {asc_t} m · {asc - asc_t:+d}'
+    elif asc_cap:
+        ok = asc <= asc_cap * 1.02
+        asc_sub = (f'上限 {asc_cap} m · ' + ('达标' if ok else f'超 {asc - asc_cap:+d}'))
     else:
         asc_sub = "累计爬升"
 
@@ -463,6 +472,9 @@ def _result_html(route: dict, token: str) -> str:
     if route.get("seg_note"):
         len_note += ('<div class="rt-warn"><span>⚠</span><span>'
                      f'{esc(route["seg_note"])}</span></div>')
+    if route.get("asc_cap_note"):
+        len_note += ('<div class="rt-warn"><span>⚠</span><span>'
+                     f'{esc(route["asc_cap_note"])}</span></div>')
     if route.get("p2p_note"):
         len_note += ('<div class="rt-warn"><span>⚠</span><span>'
                      f'{esc(route["p2p_note"])}</span></div>')
@@ -484,6 +496,12 @@ def _result_html(route: dict, token: str) -> str:
         _st = route.get("start") or {}
         _q = (f"?start={_st.get('lat', 0):.5f},{_st.get('lon', 0):.5f}"
               f"&km={_la['km']:g}&mode=loop")
+        # 带上爬升上限：点这个链接是想「少爬、不回头」，换了距离把约束丢掉
+        # 就等于没点。
+        if route.get("asc_max"):
+            _q += f"&ascmax={route['asc_max']:g}"
+        if route.get("asc_target"):
+            _q += f"&asc={route['asc_target']:g}"
         len_note += (f'<a class="rt-go-out" href="{_q}">'
                      f'<b>改跑 {_la["km"]:g} km 的环 →</b> 这条能闭合、不回头'
                      f'（爬升约 {_la["asc"]} m）</a>')
@@ -562,7 +580,7 @@ def _result_html(route: dict, token: str) -> str:
 
 
 def _form_html(start: str, km, asc, status: dict, home=None,
-               mode: str = "auto", web: bool = False) -> str:
+               mode: str = "auto", web: bool = False, asc_max=None) -> str:
     st = ""
     if status.get("ok"):
         if status.get("mode") == "cloud":
@@ -590,6 +608,7 @@ def _form_html(start: str, km, asc, status: dict, home=None,
     chips = ""
     cur = f"{km:g}" if isinstance(km, float) else ""
     tail = ("&asc=" + f"{asc:g}") if asc else ""
+    tail += ("&ascmax=" + f"{asc_max:g}") if asc_max else ""
     tail += "&mode=" + mode
     for p in PRESETS:
         on = " on" if cur and abs(float(cur) - p) < 0.05 else ""
@@ -620,10 +639,17 @@ def _form_html(start: str, km, asc, status: dict, home=None,
             '<div><label>距离 km</label>'
             f'<input name="km" inputmode="decimal" value="{esc(cur)}" '
             'placeholder="如 30" required></div>'
-            '<div><label>目标爬升 m（可选）</label>'
+            # 两个爬升参数语义不同，必须分开填：
+            # 「目标」是尽量接近（想练爬坡），「上限」是超过就不要（想要平路）。
+            # 以前只有一个「目标」，用户填个小数字想表达上限，算法反而给了
+            # 爬升最多的那条（2026-12-11 反馈）。
+            '<div class="rt-asc"><label>爬升 m（可选，二者选一）</label>'
+            '<div class="rt-inline">'
             f'<input name="asc" inputmode="numeric" '
-            f'value="{esc(str(asc) if asc else "")}" placeholder="不填也行">'
-            '</div>'
+            f'value="{esc(str(asc) if asc else "")}" placeholder="目标，如 900">'
+            f'<input name="ascmax" inputmode="numeric" '
+            f'value="{esc(f"{asc_max:g}" if asc_max else "")}" placeholder="上限，如 300">'
+            '</div></div>'
             '<div class="rt-go"><label for="rt-mode">怎么去</label>'
             f'<select class="rt-sel" name="mode" id="rt-mode" '
             f'onchange="rtGo()">{opts}</select>'
@@ -841,6 +867,9 @@ def render(qs: dict, web: bool = False) -> str:
     start = str(_one(qs, "start", "")).strip()
     km = _num(qs, "km", None, cap=200.0)
     asc = _num(qs, "asc", None, cap=6000.0)
+    asc_max = _num(qs, "ascmax", None, cap=6000.0)
+    if asc and asc_max and asc_max < asc:
+        asc = None            # 两个都填但互相矛盾：让上限说了算
     # 怎么去：auto（默认）/ loop（不坐车）/ point（跑出去打车回）/ taxi（打车去山脚）
     mode = str(_one(qs, "mode", "")).strip().lower()
     if mode not in ("auto", "loop", "point", "taxi"):
@@ -861,7 +890,8 @@ def render(qs: dict, web: bool = False) -> str:
               "error": "这一版还没有路线引擎（缺 routing 模块），更新到最新版本后再试"}
     else:
         st = client.status()
-    body = _form_html(start or "家", km, asc, st, home, mode=mode, web=web)
+    body = _form_html(start or "家", km, asc, st, home, mode=mode,
+                      web=web, asc_max=asc_max)
 
     if km is None:
         # 起点已经填了（十有八九是刚点的「定位」）却没给距离：页面会跟刚才
@@ -880,6 +910,8 @@ def render(qs: dict, web: bool = False) -> str:
         payload = {"start": send, "km": km, "mode": mode}
         if asc:
             payload["asc"] = asc
+        if asc_max:
+            payload["asc_max"] = asc_max
         got = client.plan(payload)
         if not got.get("ok"):
             body += (f'<div class="rt-warn" style="margin-top:14px"><span>⚠</span>'
