@@ -80,6 +80,36 @@ def available() -> bool:
     return key() is not None
 
 
+def _png_size(data: bytes) -> tuple[int, int] | None:
+    """PNG 头里的像素尺寸（不依赖 PIL，App 里可能没装）。"""
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        return None
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+
+
+def _real_size(meta: dict, data: bytes, w: int, h: int) -> dict:
+    """按**实际返回的像素**校正 meta——图幅一旦和 meta 对不上，整条轨迹会
+    按比例偏移（看起来像「定位漂移」，其实是底图被缩过）。
+
+    正常情况下（请求 size × scale=2）这里什么也不改；只有接口偷偷缩图时
+    才把 w/h/s 拉回真实值，宁可图糊一点也不能错位。
+    """
+    sz = _png_size(data)
+    if not sz:
+        return meta
+    pw, ph = sz
+    mw, mh = meta["w"], meta["h"]
+    if abs(pw - 2 * mw) <= 2 and abs(ph - 2 * mh) <= 2:
+        return meta                       # 2 倍图，尺寸照旧
+    if abs(pw - mw) <= 2 and abs(ph - mh) <= 2:
+        return meta                       # 没给 2 倍图，逻辑尺寸不变
+    lw, lh = max(1, pw // 2), max(1, ph // 2)
+    out = dict(meta, w=lw, h=lh)
+    out["s"] = round(max(meta.get("s") or 0.0, w / lw, h / lh), 4)
+    out["clamped"] = True
+    return out
+
+
 # ------------------------------------------------------------------ 坐标纠偏
 _A = 6378245.0
 _EE = 0.00669342162296594323
@@ -213,8 +243,13 @@ def _gcj(track: list[list[float]]) -> list[tuple[float, float]]:
 
 
 MAX_ZOOM = 17
-REV = 4          # 取景/坐标版本，变了就让 ensure() 把老缓存重取一遍
+# 高德静态图的 size 上限（个人认证 1024×1024）。超了它**不报错**，而是把
+# 宽高截到 1024 再回图；我们还按请求尺寸算缩放，底图就被整体缩小，
+# 轨迹看着「偏了」（2026-12-11 用户报「底图缩放有问题，像定位漂移」）。
+MAX_SIZE = 1024
+REV = 5          # 取景/坐标版本，变了就让 ensure() 把老缓存重取一遍
                  # rev4：默认改为 WGS→GCJ 纠偏（此前按「已是 GCJ」处理，整条轨迹偏西）
+                 # rev5：图幅封顶 1024，超了就退一档 zoom（rev4 的大画幅图是错的）
 
 
 def _span(track: list, z: int) -> tuple[float, float]:
@@ -266,8 +301,20 @@ def fit(track: list[list[float]], w: int, h: int, pad: float = 18.0,
 
     bw, bh = _span(allp, z)
     s = max(min(need_w / bw, need_h / bh, 1.0), 0.5)
-    # 底图要按「回缩后的画幅」取，才能整张贴满卡片：s<1 时取更大的图再缩小
-    iw, ih = math.ceil(w / s), math.ceil(h / s)
+    # 底图要按「回缩后的画幅」取，才能整张贴满卡片：s<1 时取更大的图再缩小。
+    # 但 **图幅不能超过接口上限**：超了高德只回 1024 宽的图、尺寸参数形同虚设，
+    # 而这里仍按请求尺寸算 s，底图就会被整体缩水（轨迹和路网错开）。
+    # 处理顺序：先把 s 顶到「图幅刚好 1024」，再看轨迹还装不装得下；
+    # 装不下才退一档 zoom（图会比理想的小一圈，但绝不会错位）。
+    s = max(s, w / MAX_SIZE, h / MAX_SIZE)
+    if s > min(w / bw, h / bh, 1.0) + 1e-6:
+        z = max(4, z - 1)
+        bw, bh = _span(allp, z)
+        s = max(min(need_w / bw, need_h / bh, 1.0), 0.5)
+        s = max(s, w / MAX_SIZE, h / MAX_SIZE)
+    iw = min(MAX_SIZE, math.ceil(w / s))
+    ih = min(MAX_SIZE, math.ceil(h / s))
+    s = max(s, w / iw, h / ih)      # 取整之后再确认一次「缩完还盖满画幅」
     return {"fit": "fixed", "rev": REV, "center": [round(cx, 6), round(cy, 6)],
             "zoom": z, "w": iw, "h": ih, "s": round(s, 4),
             "frame": [w, h], "pad": pad}
@@ -506,6 +553,7 @@ def ensure(track: list[list[float]], w: int, h: int, ident: str = "act",
     # 高德出错时返回 JSON 而不是图片，这里挡一下别把 JSON 当 PNG 存下来
     if not data.startswith(b"\x89PNG"):
         return None
+    meta = _real_size(meta, data, w, h)
     CACHE.mkdir(parents=True, exist_ok=True)
     cache.write_bytes(data)
     meta_f.write_text(json.dumps(meta, ensure_ascii=False, indent=1) + "\n", "utf-8")

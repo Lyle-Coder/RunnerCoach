@@ -8774,6 +8774,20 @@ def run() -> int:
         "路线页底图没内联，手机上会是一块深色"
     assert "/basemap/" not in _rui.split("def _inline_map")[1].split("def _map_svg")[1][:400], \
         "路线页又回去用 /basemap/ 子资源了"
+    # 底图图幅不能超过高德静态图的 1024 上限：超了它只回 1024 宽的图，
+    # 页面却按请求尺寸算缩放 → 底图整体缩水，轨迹看着「漂移」（用户报过）。
+    from garmin_cn import basemap as _bm
+    assert _bm.MAX_SIZE <= 1024 and _bm.REV >= 5, \
+        "底图图幅没封顶 / 取景版本没抬（老缓存是错的画幅）"
+    _wide = [[34.05 + i * 0.05 / 20, 108.60 + i * 0.02 / 20] for i in range(21)]
+    for _tr in (_wide, [[34.05 + i * 0.01 / 20, 108.60 + i * 0.01 / 20]
+                        for i in range(21)]):
+        _m = _bm.fit(_tr, 720, 400)
+        assert _m["w"] <= _bm.MAX_SIZE and _m["h"] <= _bm.MAX_SIZE, \
+            f"取景画幅 {_m['w']}x{_m['h']} 超过 1024，高德会偷偷缩图导致错位"
+        _bw, _bh = _bm._span(_tr, _m["zoom"])
+        assert _bw * _m["s"] <= 721 and _bh * _m["s"] <= 401, \
+            "封顶以后轨迹被裁到画幅外了（宁可退一档 zoom）"
     # 我的页两处入口都要有（网页版 / App），只加一处 = 另一端进不去
     _uisrc = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
     assert _uisrc.count('"路线规划"') >= 2, \
