@@ -8828,7 +8828,15 @@ def run() -> int:
     # 长距离默认「跑出去打车回」：单程 + 打车回，不再把 50 km 原路跑两遍
     assert "P2P_KM" in _shp and "point_to_point" in _shp, \
         "没有单程（打车回）方案，100 km 只能折返"
-    assert 'name="taxi"' in _rui and "mode" in _rui, "页面没有「打车回」开关"
+    assert 'name="mode"' in _rui and "打车去山脚" in _rui, "页面没有「怎么去」选择（打车方案没入口）"
+    # 打车出去有两种：跑出去打车回（终点在外），打车到山脚跑完再打车回。
+    # 后者是「家修在平原、想练爬升」唯一的解，不能只有前者。
+    assert "_best_trailhead" in _svc and "_trailheads" in _svc, \
+        "没有「打车到山脚」的选点逻辑"
+    assert 'mode == "taxi"' in _svc and '"to_trailhead"' in _svc, \
+        "打车去山脚没接进 plan()"
+    assert "trail_hint" in _svc and "trail_hint" in _rui, \
+        "城里爬升不够时不给「打车去山脚」的入口"
     assert "RELAX_WINDOW" in _svc and "reach" in _svc, \
         "凑不到目标距离时直接报错，没有「最接近 + 差多少」的退让"
 

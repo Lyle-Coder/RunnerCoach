@@ -26,7 +26,7 @@ from .export import apply_dem, make_cps, write_gpx
 from .graph import Graph, haversine, load_graph
 from .paths import routes_dir
 from .planner import _mine, dijkstra
-from .shape import RELAX_WINDOW, build_route, pick_plan
+from .shape import RELAX_WINDOW, build_route, pick_plan, taxi_leg
 
 CACHE_TTL = 30 * 60           # 路网文件变了就重载；顺手 30 分钟一次兜底
 MAX_KM = 200.0
@@ -235,12 +235,99 @@ def _dem_probe(g: Graph):
     return probe
 
 
+def _hill(g: Graph) -> dict:
+    """每个节点周围的「爬升势」：相邻非主干道边的 ascent 之和。
+
+    只用来挑「打车去哪儿跑」的候选山脚——真要算爬升还得看 DEM（选路阶段
+    会再采一遍）。这里要的是「山味儿」，粗一点没关系，但必须便宜。
+    """
+    h = getattr(g, "_hill", None)
+    if h is None:
+        h = {}
+        for k, e in g.edges.items():
+            d = getattr(e, "ascent_m", 0.0) or 0.0
+            if d <= 0 or getattr(e, "road_class", "") == "main":
+                continue
+            a, b = k
+            h[a] = h.get(a, 0.0) + d
+            h[b] = h.get(b, 0.0) + d
+        g._hill = h
+    return h
+
+
+def _trailheads(g: Graph, dist, limit: int = 3) -> list:
+    """打车能到的「山脚」：路网距离 6–35 km、爬升势最高的几个点，彼此隔 4 km。"""
+    hill = _hill(g)
+    cands = []
+    for n in g.nodes:
+        d = dist.get(n)
+        if d is None or not (6000.0 <= d <= 35000.0):
+            continue
+        v = hill.get(n, 0.0)
+        if v > 0:
+            cands.append((v, d, n))
+    cands.sort(key=lambda x: -x[0])
+    out = []
+    for _, _, n in cands:
+        la, lo = g.nodes[n]
+        if any(haversine(la, lo, g.nodes[m][0], g.nodes[m][1]) < 4000 for m in out):
+            continue
+        out.append(n)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _taxi_both(g: Graph, a, b) -> dict:
+    """往返两段车：家 → 山脚、山脚 → 家。"""
+    out = taxi_leg(g, a, b)
+    back = taxi_leg(g, b, a)
+    return {"dist_m": out["dist_m"] + back["dist_m"],
+            "time_s": out["time_s"] + back["time_s"],
+            "fee": out["fee"] + back["fee"],
+            "legs": {"out": out, "back": back},
+            "source": "approx", "mode": "to_trailhead"}
+
+
+def _best_trailhead(g: Graph, home_node, km: float, asc: float, me,
+                    include_home: bool = True):
+    """打车出去：在山脚各规划一条，挑「爬升/里程最贴 + 车费可接受」的那个。
+
+    候选里**一定有家自己**：5 km 想跑个轻松课，没人愿意打车 16 km 去爬山；
+    车费只是并列时的取舍（0.03），不能盖过「爬升是否达标」。
+    """
+    dist0, _ = _trees(g, home_node, me)
+    best = None
+    cands = ([home_node] if include_home else []) + _trailheads(g, dist0)
+    for n in cands:
+        d2, p2 = _trees(g, n, me)
+        p = pick_plan(g, n, d2, p2, km * 1000.0, loop_graph=familiar(g),
+                      asc_t=asc, mode="loop",
+                      asc_probe=_dem_probe(g) if asc > 0 else None)
+        if not p.laps:
+            continue
+        # 选到家自己就没有「打车」这回事了，别在页面上报「打车 0 km / ¥0」
+        taxi = _taxi_both(g, home_node, n) if n != home_node else None
+        sc = abs(p.total_m - km * 1000.0) / max(1.0, km * 1000.0)
+        if asc > 0:
+            sc += 1.2 * abs(p.asc_m - asc) / max(200.0, asc)
+        if taxi:
+            sc += 0.03 * (taxi["time_s"] / 600.0 + taxi["fee"] / 50.0)
+        if best is None or sc < best[0]:
+            best = (sc, n, p, taxi)
+    return best
+
+
 def plan(payload: dict) -> dict:
     """一次规划。payload: {start, km, asc?, mode?, user?, name?}。
 
-    `mode`: `auto`（默认，长距离给单程 + 打车回）/ `loop`（只跑闭环，不打车）。
+    `mode` 四种走法：
+    - `auto`（默认）：长距离（≥40 km）优先「跑出去打车回」；
+    - `loop`：只跑闭环/折返，不坐车；
+    - `point`：强制「跑出去 · 打车回」；
+    - `taxi`：**打车去山脚**，在那边跑完再打车回——家修在平原、要练爬升只能这样。
     `asc` 是**目标**爬升，不是硬约束——附近没那样的坡时如实报「最多只有多少」，
-    不要装作收到了（以前这个参数一路被忽略，页面上填 3200 出来 +31，纯摆设）。
+    并且给一条「打车去山脚」的可点方案（`trail_hint`）。
     """
     g = network()
     if g is None:
@@ -260,7 +347,7 @@ def plan(payload: dict) -> dict:
     if asc > 20000:
         return {"ok": False, "error": "目标爬升太大了（上限 20000 m）"}
     mode = str(payload.get("mode") or "auto").strip().lower()
-    if mode not in ("auto", "loop"):
+    if mode not in ("auto", "loop", "taxi", "point"):
         mode = "auto"
 
     # 身份用一组：真实 user_id + 引导路网时用的别名 `me`。
@@ -287,22 +374,35 @@ def plan(payload: dict) -> dict:
     # 之前只用一棵带权树：主干道被 ×25 后，「离起点 15 km」的候选点会整体
     # 偏近，42/50/70 km 直接搜不出解（2026-12-10 演示脚本撞出来的）。
     dist_geo, prev = _trees(g, node, me)
-    # 先按 8% 硬窗口找；找不到再退让到 25%，交出一条「差多少」说得清的路线，
-    # 而不是一句「凑不出」把人堵死（100 km 在某些起点就是这么被拒的）。
+    home_node = node
     probe = _dem_probe(g) if asc > 0 else None
-    plan = pick_plan(g, node, dist_geo, prev, km * 1000.0,
-                     loop_graph=familiar(g), asc_t=asc, mode=mode,
-                     asc_probe=probe)
-    if not plan.laps:
+    taxi = None
+    if mode == "taxi":
+        # 打车出去：家在这头、山在那头，先在城里凑不出爬升，就换个起点跑。
+        best = _best_trailhead(g, node, km, asc, me)
+        if best is None:
+            return {"ok": False,
+                    "error": ("35 km 内没找到适合打车过去跑的山脚。"
+                              "换个距离，或者直接把起点填成想去的那个地方。")}
+        score, tnode, plan, taxi = best
+        node, off = tnode, 0.0
+        dist_geo, prev = _trees(g, node, me)
+    else:
+        # 先按 8% 硬窗口找；找不到再退让到 25%，交出一条「差多少」说得清的路线，
+        # 而不是一句「凑不出」把人堵死（100 km 在某些起点就是这么被拒的）。
         plan = pick_plan(g, node, dist_geo, prev, km * 1000.0,
                          loop_graph=familiar(g), asc_t=asc, mode=mode,
-                         window=RELAX_WINDOW, asc_probe=probe)
-    if not plan.laps:
-        reach = max(dist_geo.values()) if dist_geo else 0.0
-        return {"ok": False,
-                "error": ("这个起点附近凑不出 %.0f km 的路线（路网从这儿最远只通到 "
-                          "%.1f km，折返最多 %.0f km）。换个起点，或者把距离改小。"
-                          % (km, reach / 1000, reach * 2 / 1000))}
+                         asc_probe=probe)
+        if not plan.laps:
+            plan = pick_plan(g, node, dist_geo, prev, km * 1000.0,
+                             loop_graph=familiar(g), asc_t=asc, mode=mode,
+                             window=RELAX_WINDOW, asc_probe=probe)
+        if not plan.laps:
+            reach = max(dist_geo.values()) if dist_geo else 0.0
+            return {"ok": False,
+                    "error": ("这个起点附近凑不出 %.0f km 的路线（路网从这儿最远只通到 "
+                              "%.1f km，折返最多 %.0f km）。换个起点，或者把距离改小。"
+                              % (km, reach / 1000, reach * 2 / 1000))}
     laps, kind, total, rho = plan
     used = set(k for p in laps for k in p.edges)
     route = build_route(g, node, km, laps, total, rho, kind)
@@ -315,8 +415,10 @@ def plan(payload: dict) -> dict:
     route["engine"] = {"edges": len(used), "elapsed_s": round(time.time() - t0, 2)}
     route["mode"] = mode
     route["asc_target"] = round(asc) if asc else 0
-    route["taxi"] = plan.taxi
+    route["taxi"] = taxi or plan.taxi
     route["relaxed"] = plan.relaxed
+    route["from_home"] = {"lat": round(g.nodes[home_node][0], 6),
+                          "lon": round(g.nodes[home_node][1], 6)}
 
     # DEM 采样：规划页和 GPX 必须同一套数，所以放在这里、只有一处。
     try:
@@ -338,6 +440,29 @@ def plan(payload: dict) -> dict:
         route["p2p_note"] = (f"单程（打车回）方案在 {km:g} km 上只有 "
                              f"{plan.p2p_asc_m:.0f} m 爬升，和你填的 {asc:.0f} m 差太多，"
                              "所以这次给了折返。想要单程就把目标爬升调低一点。")
+
+    # 城里爬升够不到目标时，主动算一个「打车到山脚」的方案给链接。
+    # 家修在平原上的人（西安、北京…）要练爬升只能这样，不给提示等于没解。
+    # 打车模式却选回了家（附近没有中等坡度的山脚）时也给——那是最需要指路的时刻。
+    if ((mode != "taxi" or taxi is None) and asc > 0
+            and (route.get("ascent_m") or 0) < asc * 0.7):
+        try:
+            best = _best_trailhead(g, home_node, km, asc, me,
+                                   include_home=False)
+        except Exception:            # noqa: BLE001 - 建议算不出来不该影响主结果
+            best = None
+        if best:
+            _, tn, tp, ttaxi = best
+            if tp.asc_m > (route.get("ascent_m") or 0) * 1.3 and ttaxi:
+                route["trail_hint"] = {
+                    "lat": round(g.nodes[tn][0], 5),
+                    "lon": round(g.nodes[tn][1], 5),
+                    "km": round(tp.total_m / 1000.0, 1),
+                    "asc": round(tp.asc_m),
+                    "dist_km": round(ttaxi["dist_m"] / 2000.0),  # 单程
+                    "fee": round(ttaxi["fee"] / 2),
+                    "minutes": round(ttaxi["time_s"] / 120.0),
+                }
 
     route["cps"] = make_cps(route)
     # 随机串而不是「时间戳+余数」：GPX 下载口不登录也能拿（token 就是凭证），

@@ -87,6 +87,11 @@ CSS = """
   border:1px solid var(--warn-line,#4a3a1a);border-radius:12px;padding:10px 12px;
   margin:10px 0 0}
 .rt-empty{color:var(--muted);font-size:13px;line-height:1.7;padding:14px 0}
+.rt-go-out{display:block;text-decoration:none;margin:10px 0 0;padding:12px 14px;
+  border-radius:12px;background:var(--brand-soft,#16273f);
+  border:1px solid var(--line-brand,#2f4a6d);color:var(--ink-3);font-size:13px;
+  line-height:1.6}
+.rt-go-out b{color:var(--brand-ink,#7fb2ff)}
 .rt-hint{font-size:12px;color:var(--muted);margin:8px 0 0;min-height:16px}
 .rt-inline{display:flex;gap:6px}
 .rt-inline input{flex:1;min-width:0}
@@ -96,6 +101,13 @@ CSS = """
 .rt-check input{width:16px;height:16px;min-height:0;margin:0;flex:0 0 auto;
   accent-color:var(--brand-ink)}
 .rt-check label{margin:0;font-size:12.5px;letter-spacing:0;color:var(--muted)}
+.rt-sel{width:100%;min-height:42px;padding:0 10px;border-radius:10px;
+  border:1px solid var(--line-strong);background:var(--surface-2);
+  color:var(--ink);font-size:14px;appearance:none;
+  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),
+    linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+  background-position:calc(100% - 18px) 19px,calc(100% - 13px) 19px;
+  background-size:5px 5px,5px 5px;background-repeat:no-repeat}
 .rt-home{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;
   font-size:12px;color:var(--muted);margin:6px 0 0}
 .rt-home a{color:var(--brand-ink);text-decoration:none}
@@ -344,15 +356,25 @@ def _result_html(route: dict, token: str) -> str:
                '<span>唯一路段</span></div>' if rho > 1.01 else "")
             + '</div>')
 
-    # 打车回：单程方案的另一半是「怎么回去」，不给这段信息等于没闭环
+    # 打车：单程方案是「到终点打车回」，打车去山脚是「家↔山脚两段」
     taxi = route.get("taxi") or None
     taxi_html = ""
     if taxi:
         mins = int(round((taxi.get("time_s") or 0) / 60.0))
-        taxi_html = (f'<div class="rt-home" style="margin-top:8px"><span>'
-                     f'到终点后打车回起点：约 <b>{taxi.get("dist_m", 0) / 1000:.0f} km</b>'
-                     f' · <b>{mins} 分钟</b> · <b>¥{taxi.get("fee", 0):.0f}</b>'
-                     '（按直线 ×1.35、30 km/h 估算，不是实时打车价）</span></div>')
+        d_km = (taxi.get("dist_m") or 0) / 1000.0
+        fee = taxi.get("fee") or 0
+        if taxi.get("mode") == "to_trailhead":
+            taxi_html = (f'<div class="rt-home" style="margin-top:8px"><span>'
+                         f'打车到起点（家 → 山脚）单程约 <b>{d_km / 2:.0f} km</b>'
+                         f' · <b>{mins // 2} 分钟</b> · <b>¥{fee / 2:.0f}</b>；'
+                         f'跑完再打车回，来回 <b>{d_km:.0f} km</b> · '
+                         f'<b>{mins} 分钟</b> · <b>¥{fee:.0f}</b>'
+                         '（按直线 ×1.35、30 km/h 估算，不是实时打车价）</span></div>')
+        else:
+            taxi_html = (f'<div class="rt-home" style="margin-top:8px"><span>'
+                         f'到终点后打车回起点：约 <b>{d_km:.0f} km</b>'
+                         f' · <b>{mins} 分钟</b> · <b>¥{fee:.0f}</b>'
+                         '（按直线 ×1.35、30 km/h 估算，不是实时打车价）</span></div>')
 
     usage = route.get("usage") or {}
     own = usage.get("own_km") or 0
@@ -406,6 +428,18 @@ def _result_html(route: dict, token: str) -> str:
     if route.get("p2p_note"):
         len_note += ('<div class="rt-warn"><span>⚠</span><span>'
                      f'{esc(route["p2p_note"])}</span></div>')
+    # 城里爬升不够 → 直接给一条「打车到山脚」的可点方案
+    hint = route.get("trail_hint")
+    if hint:
+        q = (f"?start={hint['lat']:.5f},{hint['lon']:.5f}"
+             f"&km={route.get('target_km') or 0:g}&mode=taxi")
+        if route.get("asc_target"):
+            q += f"&asc={route['asc_target']}"
+        len_note += (
+            f'<a class="rt-go-out" href="{q}">'
+            f'<b>打车去山脚跑 →</b> 那边 {hint["km"]:g} km 能爬 {hint["asc"]} m'
+            f'（打车约 {hint["dist_km"]} km / {hint["minutes"]} 分钟 / ¥{hint["fee"]:.0f}）'
+            '</a>')
 
     # 分段表
     rows = []
@@ -439,12 +473,15 @@ def _result_html(route: dict, token: str) -> str:
     took = (route.get("engine") or {}).get("elapsed_s")
     # 起点是用户给的那个点吸附到路网上的结果。把它原样报出来，并给一个
     # 「设为家」——这是「家」第一次有确定位置的时刻，顺手就能记住。
+    # 「打车去山脚」模式下起点是程序挑的山脚，不是家，别给「设为家」。
+    trailhead = bool(taxi and taxi.get("mode") == "to_trailhead")
     pin = ""
     if start.get("lat") is not None:
         pin = ('<span> · 起点 <b>%.5f, %.5f</b>（吸附 %s m）</span>'
-               '<a href="?sethome=%.6f,%.6f&km=%g">设为家</a>'
-               % (start["lat"], start["lon"], start.get("snap_m", 0),
-                  start["lat"], start["lon"], total))
+               % (start["lat"], start["lon"], start.get("snap_m", 0)))
+        if not trailhead:
+            pin += ('<a href="?sethome=%.6f,%.6f&km=%g">设为家</a>'
+                    % (start["lat"], start["lon"], total))
     tip = (f'<div class="rt-home" style="margin-top:8px">'
            f'<span>{esc(note)}</span>' + pin +
            (f'<span>· 用时 {took:g}s</span>' if took else "") + '</div>')
@@ -464,7 +501,8 @@ def _result_html(route: dict, token: str) -> str:
             '不是真实补给站。</div></div></div>' + gpx)
 
 
-def _form_html(start: str, km, asc, status: dict, home=None, taxi: bool = True) -> str:
+def _form_html(start: str, km, asc, status: dict, home=None,
+               mode: str = "auto") -> str:
     st = ""
     if status.get("ok"):
         if status.get("mode") == "cloud":
@@ -492,11 +530,20 @@ def _form_html(start: str, km, asc, status: dict, home=None, taxi: bool = True) 
     chips = ""
     cur = f"{km:g}" if isinstance(km, float) else ""
     tail = ("&asc=" + f"{asc:g}") if asc else ""
-    tail += "&taxi=" + ("1" if taxi else "0")
+    tail += "&mode=" + mode
     for p in PRESETS:
         on = " on" if cur and abs(float(cur) - p) < 0.05 else ""
         chips += (f'<a class="{on.strip()}" href="?start='
                   f'{esc(start)}&km={p:g}{tail}">{p:g} km</a>')
+
+    # 打车方式：以前只有一个「跑出去打车回」开关，家在城市里的人想练爬升
+    # （要打车去山脚）根本没有入口，于是直接勾了也没用。
+    modes = (("auto", "自动（长距离给打车）"),
+             ("loop", "只跑闭环 / 折返，不坐车"),
+             ("point", "跑出去 · 打车回"),
+             ("taxi", "打车去山脚 · 跑完打车回"))
+    opts = "".join(f'<option value="{v}"{" selected" if v == mode else ""}>'
+                   f'{label}</option>' for v, label in modes)
 
     return (st +
             '<form class="rt-form" method="get" id="rt-form" '
@@ -513,15 +560,10 @@ def _form_html(start: str, km, asc, status: dict, home=None, taxi: bool = True) 
             f'<input name="asc" inputmode="numeric" '
             f'value="{esc(str(asc) if asc else "")}" placeholder="不填也行">'
             '</div>'
-            # 单程开关：隐藏域先给 0，勾上时再送一个 1（浏览器只送勾上的值，
-            # 光靠一个 checkbox 分不清「没勾」和「没这个字段」）
-            '<div class="rt-go"><div class="rt-check"><input type="hidden" '
-            'name="taxi" value="0"><input type="checkbox" name="taxi" value="1" '
-            f'id="rt-taxi"{" checked" if taxi else ""}>'
-            '<label for="rt-taxi">跑出去打车回（单程，40 km 以上默认；'
-            '不想打车就取消勾选）</label></div>'
-            '<button class="btn primary full" type="submit">'
-            '生成路线</button></div></form>'
+            '<div class="rt-go"><label for="rt-mode">怎么去</label>'
+            f'<select class="rt-sel" name="mode" id="rt-mode">{opts}</select>'
+            '<button class="btn primary full" type="submit" '
+            'style="margin-top:10px">生成路线</button></div></form>'
             f'<div class="rt-chips">{chips}</div>'
             f'{home_line}'
             '<div class="rt-hint" id="rt-hint">'
@@ -639,14 +681,14 @@ def render(qs: dict, web: bool = False) -> str:
     start = str(_one(qs, "start", "")).strip()
     km = _num(qs, "km", None, cap=200.0)
     asc = _num(qs, "asc", None, cap=6000.0)
-    # 「打车回」默认开：checkbox 只送勾上的值，所以隐藏域先给 0。
-    # 带了参数但没有 1 = 用户取消勾选；一个参数都没有 = 第一次进页面。
-    _taxi = qs.get("taxi") or []
-    if isinstance(_taxi, str):
-        _taxi = [_taxi]
-    taxi = ("1" in _taxi) or (not _taxi)
-    # 允许单程就交给后端判断（它按 40 km 划线；短距离仍会回到闭环）
-    mode = "auto" if taxi else "loop"
+    # 怎么去：auto（默认）/ loop（不坐车）/ point（跑出去打车回）/ taxi（打车去山脚）
+    mode = str(_one(qs, "mode", "")).strip().lower()
+    if mode not in ("auto", "loop", "point", "taxi"):
+        # 老链接还在用 `taxi=1/0`（上一版的复选框），兼容一下
+        _t = qs.get("taxi") or []
+        if isinstance(_t, str):
+            _t = [_t]
+        mode = "loop" if ("0" in _t and "1" not in _t) else "auto"
     home = prefs.home_point()
     # 输入框里显示「家」这个词，但真正送出去的是坐标：后端（云端）不知道
     # 这台机器的家在哪，只有坐标是确定的。
@@ -659,7 +701,7 @@ def render(qs: dict, web: bool = False) -> str:
               "error": "这一版还没有路线引擎（缺 routing 模块），更新到最新版本后再试"}
     else:
         st = client.status()
-    body = _form_html(start or "家", km, asc, st, home, taxi=taxi)
+    body = _form_html(start or "家", km, asc, st, home, mode=mode)
 
     if km is None:
         # 起点已经填了（十有八九是刚点的「定位」）却没给距离：页面会跟刚才
