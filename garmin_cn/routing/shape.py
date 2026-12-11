@@ -104,22 +104,31 @@ def loop_candidates(g, home, target_m, want=1):
 
     `want` 越大搜得越彻底：给了目标爬升就要几种不同走法的环来挑（坡度全看
     地形，同一个里程下爬升能差几倍），不给就只求最快拿到一条。
+
+    **目标里程要抖三档**：`build_loop` 的折返点依赖 `dist/2`，目标差 500 m
+    就可能从「有环」变成「无环」（实测 30.5 km 有 4 条、31.0 km 一条都没有）。
+    所以 1.0 / 0.94 / 1.06 各试一遍，命中就停。
     """
     if target_m > LOOP_MAX_M:
         return []
+    # 大环只试一个种子：一次 build_loop 0.5 s，9 次就是 4.5 s，用户等不起
+    seeds = LOOP_SEEDS if target_m <= 25_000 else (1,)
     out = []
-    for seed in LOOP_SEEDS:
-        try:
-            found = build_loop(g, home, target_m, 0.0, tol_dist=0.2,
-                               max_b=40, seed=seed)
-        except Exception:          # noqa: BLE001 - 单次搜索失败不该整页挂掉
-            continue
-        for p in found:
-            if len(p.edges) < 8:
+    for tgt in (target_m, target_m * 0.94, target_m * 1.06):
+        for seed in seeds:
+            try:
+                found = build_loop(g, home, tgt, 0.0, tol_dist=0.2,
+                                   max_b=40, seed=seed)
+            except Exception:      # noqa: BLE001 - 单次搜索失败不该整页挂掉
                 continue
-            if abs(p.length_m - target_m) / target_m <= LOOP_TOL:
-                out.append(p)
-        if len(out) >= want:
+            for p in found:
+                if len(p.edges) < 8:
+                    continue
+                if abs(p.length_m - target_m) / target_m <= LOOP_TOL:
+                    out.append(p)
+            if len(out) >= want:
+                break
+        if out:
             break
     return out
 

@@ -27,7 +27,8 @@ from .export import apply_dem, make_cps, write_gpx
 from .graph import Graph, haversine, load_graph, save_graph
 from .paths import routes_dir
 from .planner import _mine, dijkstra
-from .shape import RELAX_WINDOW, build_route, pick_plan, taxi_leg
+from .shape import (RELAX_WINDOW, build_route, loop_candidates, pick_plan,
+                    taxi_leg)
 
 CACHE_TTL = 30 * 60           # 路网文件变了就重载；顺手 30 分钟一次兜底
 MAX_KM = 200.0
@@ -511,6 +512,23 @@ def plan(payload: dict) -> dict:
         route["auto_note"] = (f"起点这儿的 {km:g} km 只有 {auto_taxi['home_asc']} m 爬升，"
                               f"按目标自动改成「打车去山脚」：那边这条是 "
                               f"{route['ascent_m']} m。不想要就选「只跑闭环」。")
+    # 没能给环（长距离必然如此）：把「这块路网最长的环是多少」算出来给用户看，
+    # 再给一个一键切过去的入口。光说「没有」用户不信——他觉得地图上到处都是路。
+    if kind != "familiar_loop" and km >= 32:
+        try:
+            got = loop_candidates(familiar(g), node, 30_500.0, want=1)
+        except Exception:            # noqa: BLE001
+            got = None
+        if got:
+            best_loop = min(got, key=lambda p: abs(p.length_m - 30_500.0))
+            route["loop_alt"] = {
+                "km": round(best_loop.length_m / 1000.0, 1),
+                "asc": round(best_loop.ascent_m),
+            }
+            route["loop_note"] = (
+                f"这块路网从这儿出发，能闭合的最长环是 {route['loop_alt']['km']:g} km"
+                f"（再多就没有可绕回来的岔路了）。"
+                f"{km:g} km 只能单程打车或折返——想跑环就点下面那条。")
     # 段数太多 = 同一小片路来回刷。能交但要说清，不然用户拿到「9 段折返」
     # 只会觉得算法在瞎凑（4 段以上就要提醒）。
     if len(laps) >= 4:

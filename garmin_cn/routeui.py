@@ -472,6 +472,19 @@ def _result_html(route: dict, token: str) -> str:
     if route.get("auto_note"):
         len_note += ('<div class="rt-warn"><span>⚠</span><span>'
                      f'{esc(route["auto_note"])}</span></div>')
+    # 长距离没能给环 → 说明「最长环有多长」，并给一键切过去的链接
+    if route.get("loop_note"):
+        len_note += ('<div class="rt-warn"><span>⚠</span><span>'
+                     f'{esc(route["loop_note"])}</span></div>')
+    _la = route.get("loop_alt")
+    if _la:
+        _st = route.get("start") or {}
+        _q = (f"?start={_st.get('lat', 0):.5f},{_st.get('lon', 0):.5f}"
+              f"&km={_la['km']:g}&mode=loop")
+        len_note += (f'<a class="rt-go-out" href="{_q}">'
+                     f'<b>改跑 {_la["km"]:g} km 的环 →</b> 这条能闭合、不回头'
+                     f'（爬升约 {_la["asc"]} m）</a>')
+
     # 城里爬升不够 → 直接给一条「打车到山脚」的可点方案
     hint = route.get("trail_hint")
     if hint:
