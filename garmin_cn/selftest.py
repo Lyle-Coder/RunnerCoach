@@ -8894,6 +8894,41 @@ def run() -> int:
     assert "RELAX_WINDOW" in _svc and "reach" in _svc, \
         "凑不到目标距离时直接报错，没有「最接近 + 差多少」的退让"
 
+    # ---- 年报：数据层 + 关键词规则（本地功能，未上线）----------------------
+    _yrp = ROOT / "garmin_cn/yearreport.py"
+    _yrdoc = ROOT / "docs/年报美术与动效规约.md"
+    assert _yrp.is_file() and _yrdoc.is_file(), "年报缺数据层或美术规约"
+    _yr = _yrp.read_text(encoding="utf-8")
+    assert "def build" in _yr and "def keywords" in _yr, "年报缺 build/keywords"
+    assert "MIN_ACTIVITIES" in _yr and "PACE_MIN" in _yr, \
+        "年报没有最少活动门槛或 PB 配速过滤（会把间歇当成 5 km）"
+    from garmin_cn import yearreport as _Y
+    _f = _Y.Facts(year=2026, days=365, activities=120, runs=120,
+                  active_days=100, long25=15, long30=9,
+                  longest={"km": 46.0})
+    assert _Y.keywords(_f)["primary"]["id"] == "long", "长距离型判定失效"
+    _f2 = _Y.Facts(year=2026, days=365, activities=80, runs=80,
+                   first_marathon=True, long25=20, longest={"km": 42.5})
+    assert _Y.keywords(_f2)["primary"]["id"] == "first_marathon", \
+        "首马年没有优先于风格标签"
+    _f3 = _Y.Facts(year=2026, days=365, activities=90, runs=90,
+                   active_days=80, night=0.6, morning=0.6)
+    _k3 = _Y.keywords(_f3)
+    assert _k3["primary"]["id"] == "night", "夜跑/晨跑判定顺序不对"
+    assert all(x["id"] != "morning" for x in _k3["secondary"]), \
+        "夜跑和晨跑同时出现在副标签（互斥没生效）"
+    _f4 = _Y.Facts(year=2026, days=365, activities=2, runs=2, active_days=2)
+    assert _Y.keywords(_f4)["primary"]["id"] == "start", "没有任何特征时没有兜底"
+    # PB 过滤：112 s/km 的「5 km」是脏数据，必须被丢掉
+    _rows = [{"type": "running", "distance_m": 5000, "duration_s": 560},
+             {"type": "running", "distance_m": 5050, "duration_s": 1110}]
+    _bp = _Y._best_paces(_rows)
+    assert abs(_bp.get(5.0, 0) - 219.8) < 3, f"PB 过滤没拦住脏数据：{_bp}"
+    # 美术规约必须覆盖全部 11 个关键词，否则徽章会缺一套
+    for _kid, _spec in _Y.KW.items():
+        assert _spec["label"] in _yrdoc.read_text(encoding="utf-8"), \
+            f"美术规约里没有关键词「{_spec['label']}」"
+
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
     # 只在显式配了 RC_RELAY_USER 时生效；密码只在这条链路上临时传递。
     _wsapp = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
