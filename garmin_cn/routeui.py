@@ -60,7 +60,7 @@ CSS = """
 .rt-hero .side{display:flex;flex-direction:column;gap:2px}
 .rt-hero .side b{font-size:15px;font-variant-numeric:tabular-nums}
 .rt-hero .side span{font-size:11px;color:var(--faint)}
-.rt-map{width:100%;height:auto;border-radius:14px;display:block;
+.rt-map{width:100%;height:auto;aspect-ratio:720/400;border-radius:14px;display:block;
   background-color:#0E1621;border:1px solid var(--line)}
 .rt-prof{width:100%;height:auto;display:block;margin-top:10px}
 .rt-usage{display:flex;height:8px;border-radius:6px;overflow:hidden;
@@ -210,7 +210,12 @@ def _map_svg(route: dict, token: str) -> str:
 
         bg = "background-color:#0E1621;"
 
+    # `preserveAspectRatio="none"`：底图是 CSS 背景（永远铺满元素盒），
+    # 折线是 SVG 内容（默认按 viewBox 等比缩放 + 留白）。盒子比例一旦不是
+    # 720:400（某些 WebView 对 `height:auto` 的算高不一样），两者就会错开——
+    # 表现成「底图缩放有问题、轨迹像漂移」。强制两边同一套拉伸，永不分离。
     parts = [f'<svg class="rt-map" viewBox="0 0 {W} {H}" style="{bg}" '
+             'preserveAspectRatio="none" '
              'xmlns="http://www.w3.org/2000/svg" role="img" '
              'aria-label="规划路线">']
     # 先描白边再画本色：几条线并排时本色会被对方的描边吃掉
