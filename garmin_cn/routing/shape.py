@@ -114,7 +114,9 @@ def loop_candidates(g, home, target_m, want=1):
     # 大环只试一个种子：一次 build_loop 0.5 s，9 次就是 4.5 s，用户等不起
     seeds = LOOP_SEEDS if target_m <= 25_000 else (1,)
     out = []
-    for tgt in (target_m, target_m * 0.94, target_m * 1.06):
+    tgts = (target_m, target_m * 0.94, target_m * 1.06) if target_m <= 25_000 \
+        else (target_m, target_m * 0.94)      # 大环多试一档就是 +0.5 s
+    for tgt in tgts:
         for seed in seeds:
             try:
                 found = build_loop(g, home, tgt, 0.0, tol_dist=0.2,

@@ -514,7 +514,7 @@ def plan(payload: dict) -> dict:
                               f"{route['ascent_m']} m。不想要就选「只跑闭环」。")
     # 没能给环（长距离必然如此）：把「这块路网最长的环是多少」算出来给用户看，
     # 再给一个一键切过去的入口。光说「没有」用户不信——他觉得地图上到处都是路。
-    if kind != "familiar_loop" and km >= 32:
+    if kind != "familiar_loop" and km >= 33:
         try:
             got = loop_candidates(familiar(g), node, 30_500.0, want=1)
         except Exception:            # noqa: BLE001
