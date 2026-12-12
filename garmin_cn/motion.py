@@ -1379,7 +1379,7 @@ function hrAtT(t) {
 // 画一条迷你折线：t0..t1 之间每 SPARK_STEP 秒取一个点，fn 返回数值。
 // 取不到值的地方留 null 并把线断开——以前是直接跳过这个点再均匀摊开，
 // 时间轴会跟着缩，断档（信号丢失几分钟）看着就像心率凭空跳过去。
-function drawSpark(x, y, w, h, t0, t1, fn, color, med) {
+function drawSpark(x, y, w, h, t0, t1, fn, color, med, minSpan) {
   const n = Math.max(2, Math.round((t1 - t0) / SPARK_STEP) + 1);
   const vals = [];
   for (let i = 0; i < n; i++) {
@@ -1408,8 +1408,13 @@ function drawSpark(x, y, w, h, t0, t1, fn, color, med) {
   const pick = (p) => finite[Math.min(finite.length - 1,
     Math.max(0, Math.round(p * (finite.length - 1))))];
   let mn = pick(0.05), mx = pick(0.95);
-  if (mx - mn < 0.001) { mn -= 1; mx += 1; }
-  const pad = (mx - mn) * 0.14; mn -= pad; mx += pad;
+  // 窗口内几乎不变时（心率 135–149 这种），自适应 y 轴会把 1–2 bpm 的抖动
+  // 放大成满幅锯齿，250 px 宽 360 个点挤在一起就像一串珠子。给一个最小跨度，
+  // 让小幅波动只占画布一部分，看起来才是一条线。
+  const span = Math.max(mx - mn, minSpan || 1);
+  const mid = (mx + mn) / 2;
+  mn = mid - span / 2; mx = mid + span / 2;
+  const pad = span * 0.08; mn -= pad; mx += pad;
   ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(x, y + h - .5); ctx.lineTo(x + w, y + h - .5); ctx.stroke();
   ctx.beginPath();
@@ -1425,9 +1430,9 @@ function drawSpark(x, y, w, h, t0, t1, fn, color, med) {
     lastX = px2; lastY = py2; any = true;
   }
   if (!any) return;
-  ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  ctx.strokeStyle = color; ctx.globalAlpha = .32; ctx.lineWidth = 9; ctx.stroke();
-  ctx.globalAlpha = 1; ctx.lineWidth = 3; ctx.stroke();
+  ctx.lineWidth = 2.4; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.strokeStyle = color; ctx.globalAlpha = .28; ctx.lineWidth = 7; ctx.stroke();
+  ctx.globalAlpha = 1; ctx.lineWidth = 2.4; ctx.stroke();
   ctx.beginPath(); ctx.arc(lastX, lastY, 5.5, 0, 7);
   ctx.fillStyle = '#fff'; ctx.fill();
   ctx.beginPath(); ctx.arc(lastX, lastY, 11, 0, 7);
@@ -1895,7 +1900,7 @@ function drawHud(hd, rt) {
   ctx.fillText(paceU, 78 + paceW + 8, 322);
   drawSpark(286, 252, 250, 74, t0, rt,
     (t) => { const p = paceRaw(t); return D.is_bike ? (p ? 3600 / p : null) : p; },
-    '#E9EFF6', 5);
+    '#E9EFF6', 5, 60);
 
   // 心率（同窗口）+ 走势
   ctx.font = '400 18px ' + F; ctx.fillStyle = '#788696';
@@ -1905,7 +1910,7 @@ function drawHud(hd, rt) {
   const hrW = ctx.measureText(hrS).width;
   ctx.font = '600 20px ' + F; ctx.fillStyle = '#8494A3';
   ctx.fillText('bpm', 78 + hrW + 8, 420);
-  drawSpark(286, 352, 250, 68, t0, rt, hrAtT, '#FF7A6B');
+  drawSpark(286, 352, 250, 68, t0, rt, hrAtT, '#FF7A6B', 0, 30);
 
   // 距离 · 用时同一行（原来里程是大字、用时在三格里，读起来是三件事）
   ctx.font = '700 27px ' + F; ctx.fillStyle = '#B6C3D0';
