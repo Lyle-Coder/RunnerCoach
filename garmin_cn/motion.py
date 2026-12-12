@@ -721,7 +721,8 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
         "root": str(ROOT),
         "t": rt["t"], "x": [round(p[0], 1) for p in pts],
         "y": [round(p[1], 1) for p in pts],
-        "d": rt["d"], "hr": rt["hr"], "seg": rt["seg"], "hs": rt.get("hs"),
+        "d": rt["d"], "hr": rt["hr"], "seg": rt["seg"],
+        "hs": rt.get("hs"), "ds": rt.get("ds"),
         "dur": int(s["duration_s"]), "dist": round(s["distance_m"], 1),
         "hr_avg": s.get("hr_avg"), "hr_max": s.get("hr_max"),
         "play": float(duration),
@@ -1321,10 +1322,23 @@ function paceAt(rt) {
 // 直接暴露成一个尖峰（30 秒的孤立加速在 30 分钟图上就是一根针）；
 // 90 秒能把这种针压成一个小包，又不至于把配速段抹平。
 const PACE_RAW_WIN = 90;
+// 距离优先走 5 秒网格（`D.ds`，和心率同一套）：轨迹点是抽稀过的，
+// 4 小时的 35 km 活动只剩 61 个点、间隔中位 148 秒，用它算配速就是台阶。
+function distAtT(t) {
+  const g = D.ds;
+  if (!g || !g.v || !g.v.length) return paceDist(t);
+  const x = Math.max(0, Math.min(t / g.step, g.v.length - 1));
+  const i = Math.floor(x), f = x - i;
+  const a = g.v[i], b2 = g.v[Math.min(i + 1, g.v.length - 1)];
+  if (a == null && b2 == null) return paceDist(t);
+  if (a == null) return b2;
+  if (b2 == null) return a;
+  return a + (b2 - a) * f;
+}
 function paceRaw(t) {
   const b = Math.min(Math.max(t, 0), D.dur);
   const a = Math.max(b - PACE_RAW_WIN, 0);
-  const dt = b - a, dd = paceDist(b) - paceDist(a);
+  const dt = b - a, dd = distAtT(b) - distAtT(a);
   // 几乎没动（等灯 / 暂停）时 dt/dd 会算出几十分钟一公里，画出来就是
   // 一根戳破天际的尖峰。宁可不画，让曲线在这里断开。
   if (dt <= 0 || dd < 2) return null;

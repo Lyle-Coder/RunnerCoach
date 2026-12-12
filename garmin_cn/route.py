@@ -230,6 +230,49 @@ def hr_grid(points: list[dict], step: int = GRID_S) -> dict | None:
     return {"t0": t0, "step": step, "v": vals} if seen else None
 
 
+def dist_grid(points: list[dict], step: int = GRID_S) -> dict | None:
+    """累计距离按固定步长重采样，给回放的配速曲线用。
+
+    和心率同一个道理：`_synth_route` 的轨迹点是从**抽稀过的 track** 来的，
+    4 小时的 35 km 活动只剩 61 个点、间隔中位 148 秒。配速 = 距离差 / 时间差，
+    在这种点距上算出来就是一级一级的台阶（用户看到的「折线台阶」）。
+    1 Hz 序列里本来就有每秒的累计距离，压成 5 秒网格就平了。
+
+    距离单调递增，插值填满不会失真；起点之前留 None。
+    """
+    pts = [p for p in (points or []) if p.get("t") is not None]
+    if len(pts) < 2:
+        return None
+    t0 = float(pts[0]["t"])
+    t1 = float(pts[-1]["t"])
+    if t1 <= t0:
+        return None
+    n = int((t1 - t0) // step) + 1
+    vals: list[float | None] = [None] * n
+    last = 0.0
+    for p in pts:
+        try:
+            d = float(p.get("dist") or 0.0)
+            i = int(round((float(p["t"]) - t0) / step))
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= i < n):
+            continue
+        last = max(last, d)          # 距离必须单调，回退点丢掉
+        vals[i] = round(last, 1)
+    if all(v is None for v in vals):
+        return None
+    # 空格插值：相邻两个有值的格子之间线性补（距离本来就连续）
+    known = [(i, v) for i, v in enumerate(vals) if v is not None]
+    for (i1, v1), (i2, v2) in zip(known, known[1:]):
+        if i2 - i1 <= 1:
+            continue
+        for k in range(i1 + 1, i2):
+            f = (k - i1) / (i2 - i1)
+            vals[k] = round(v1 + (v2 - v1) * f, 1)
+    return {"t0": t0, "step": step, "v": vals}
+
+
 def points(rt: dict) -> list[dict]:
     """展开成对象数组，给照片匹配之类的消费者用。"""
     return [{"t": rt["t"][i], "lat": rt["lat"][i], "lon": rt["lon"][i],

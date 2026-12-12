@@ -525,6 +525,9 @@ def fetch(client, activity_id: int | str, *, with_track: bool = True, sport: str
         # 心率另存一份 5 秒网格：series 抽稀到 600 点后，4.5 小时的活动
         # 就是 27 秒一格，视频 HUD 的走势图只能画出台阶。这份只有十几 KB。
         "hrgrid": route_mod.hr_grid(points),
+        # 距离也存一份网格：回放的配速曲线要在 5 秒粒度上算，而轨迹点被
+        # 抽稀成 2 分钟一个，直接用它会画出台阶。
+        "dgrid": route_mod.dist_grid(points),
         "track": build_track(details) if with_track else [],
         "route": route_mod.build(details) if with_track else {},
         "weather": weather,
@@ -650,6 +653,9 @@ def fetch_api(activity_id: int | str, *, sport: str = "",
         # 心率另存一份 5 秒网格：series 抽稀到 600 点后，4.5 小时的活动
         # 就是 27 秒一格，视频 HUD 的走势图只能画出台阶。这份只有十几 KB。
         "hrgrid": route_mod.hr_grid(points),
+        # 距离也存一份网格：回放的配速曲线要在 5 秒粒度上算，而轨迹点被
+        # 抽稀成 2 分钟一个，直接用它会画出台阶。
+        "dgrid": route_mod.dist_grid(points),
         "track": build_track(details) if with_track else [],
         "route": route_mod.build(details) if with_track else {},
         "weather": None,

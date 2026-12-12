@@ -5385,13 +5385,69 @@ def _synth_route(detail: dict) -> dict:
             hs = {"step": int(grid.get("step") or 5), "v": gv}
     if hs is None:
         hs = _grid_from_points(pts, t0, step=5)
+    # 距离网格：配速曲线要 5 秒粒度，而轨迹点只有 61 个（间隔中位 148 秒），
+    # 直接用 d/t 算出来是一级级台阶。和心率同一套逻辑，只是换成累计距离。
+    ds = None
+    dg = detail.get("dgrid") or {}
+    if dg.get("v"):
+        try:
+            _st2 = max(1, int(dg.get("step") or 5))
+            off2 = int(round((float(dg.get("t0") or 0) - t0) / _st2))
+        except (TypeError, ValueError):
+            off2 = 0
+        if off2 > 0:
+            dv = list(dg["v"])[off2:]
+        elif off2 < 0:
+            dv = [None] * (-off2) + list(dg["v"])
+        else:
+            dv = list(dg["v"])
+        if any(v is not None for v in dv):
+            ds = {"step": _st2, "v": dv}
+    if ds is None:
+        ds = _dist_grid_from_points(pts, t0, step=5)
     return {"t0": int(t0 * 1000), "n": len(track), "t": ts,
             "lat": [round(a, 6) for a, _ in track],
             "lon": [round(b, 6) for _, b in track],
             # 里程也用缩放后的值：卡片上显示的公里数要跟 Garmin 一致
             "d": [round(x * scale, 1) for x in dist],
             "hr": hrs, "v": vs, "seg": [0] * len(track), "drift": 0.0,
-            "hs": hs}
+            "hs": hs, "ds": ds}
+
+
+def _dist_grid_from_points(pts: list[dict], t0: float,
+                           step: int = 5) -> dict | None:
+    """老明细没有 `dgrid` 时的兜底：用 series 的累计里程铺 5 秒网格。
+
+    密度受 series 限制（600 点，长活动 20–30 秒一格），但比 61 个轨迹点
+    好一个量级，配速曲线不会再是一级一级的台阶。
+    """
+    if len(pts) < 2:
+        return None
+    t1 = float(pts[-1].get("t") or 0)
+    if t1 <= t0:
+        return None
+    n = int((t1 - t0) // step) + 1
+    vals: list[float | None] = [None] * n
+    last = 0.0
+    for p in pts:
+        try:
+            d = float(p.get("dist") or 0.0)
+            i = int(round((float(p.get("t") or 0) - t0) / step))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= i < n:
+            last = max(last, d)
+            vals[i] = round(last, 1)
+    if all(v is None for v in vals):
+        return None
+    known = [(i, v) for i, v in enumerate(vals) if v is not None]
+    for (i1, v1), (i2, v2) in zip(known, known[1:]):
+        if i2 - i1 <= 1:
+            continue
+        for k in range(i1 + 1, i2):
+            f = (k - i1) / (i2 - i1)
+            vals[k] = round(v1 + (v2 - v1) * f, 1)
+    return {"step": step, "v": vals}
 
 
 def _grid_from_points(pts: list[dict], t0: float, step: int = 5) -> dict | None:
@@ -5765,7 +5821,8 @@ def motion_html(activity_id: str, fps: int = 24, duration: int = 30,
         # 600 点抽稀序列凑，长活动就是 27 秒一格、全是台阶。这里顺手重抓一次
         # ——只在「第一次给这条活动出视频」时多一次请求，之后直接命中缓存。
         # 抓不到（离线 / 没登录）就继续用旧的，不阻断出片。
-        if not (detail.get("hrgrid") or {}).get("v"):
+        if (not (detail.get("hrgrid") or {}).get("v")
+                or not (detail.get("dgrid") or {}).get("v")):
             try:
                 from . import activity as _ACT
 
