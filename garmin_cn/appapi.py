@@ -5363,12 +5363,61 @@ def _synth_route(detail: dict) -> dict:
     # 这里原来直接给秒，照片和素材全部被判成「不在活动时段」丢掉——
     # 手机上「加了素材但回放里没有」就是这个原因（桌面路径走 route.build，
     # 那边的 t0 本来就是毫秒，只有这条合成路径漏了换算）。
+    # 心率网格：优先用明细里那份 5 秒网格（`hrgrid`，从 1 Hz 原始序列生成），
+    # 没有就退回 series 抽稀点。视频 HUD 的走势图靠它画「窗口内每个采样点」——
+    # series 是 600 点（4.5 小时 ≈ 27 秒一格），直接画出来全是台阶。
+    hs = None
+    grid = detail.get("hrgrid") or {}
+    if grid.get("v"):
+        try:
+            off = int(round(float(grid.get("t0") or 0) - t0))
+        except (TypeError, ValueError):
+            off = 0
+        if off > 0:
+            gv = list(grid["v"])[off:]           # 网格起点比序列晚，裁掉前面
+        elif off < 0:
+            gv = [None] * (-off) + list(grid["v"])
+        else:
+            gv = list(grid["v"])
+        if any(v is not None for v in gv):
+            hs = {"step": int(grid.get("step") or 5), "v": gv}
+    if hs is None:
+        hs = _grid_from_points(pts, t0, step=5)
     return {"t0": int(t0 * 1000), "n": len(track), "t": ts,
             "lat": [round(a, 6) for a, _ in track],
             "lon": [round(b, 6) for _, b in track],
             # 里程也用缩放后的值：卡片上显示的公里数要跟 Garmin 一致
             "d": [round(x * scale, 1) for x in dist],
-            "hr": hrs, "v": vs, "seg": [0] * len(track), "drift": 0.0}
+            "hr": hrs, "v": vs, "seg": [0] * len(track), "drift": 0.0,
+            "hs": hs}
+
+
+def _grid_from_points(pts: list[dict], t0: float, step: int = 5) -> dict | None:
+    """老明细没有 `hrgrid` 时的兜底：用抽稀后的 series 点铺一张同样的网格。
+
+    密度受 series 限制（长活动仍是 20–30 秒一格），但至少时间轴正确、
+    缺测处留空，不会再把两个相隔十分钟的点连成一条斜线。
+    """
+    if len(pts) < 2:
+        return None
+    t1 = float(pts[-1].get("t") or 0)
+    if t1 <= t0:
+        return None
+    n = int((t1 - t0) // step) + 1
+    vals: list[float | None] = [None] * n
+    seen = False
+    for p in pts:
+        h = p.get("hr")
+        if not h:
+            continue
+        try:
+            i = int(round((float(p.get("t") or 0) - t0) / step))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= i < n:
+            vals[i] = round(float(h), 1)
+            seen = True
+    return {"step": step, "v": vals} if seen else None
 
 
 def _activity_for_clip(store, clip_item: dict) -> str:
@@ -5697,6 +5746,20 @@ def motion_html(activity_id: str, fps: int = 24, duration: int = 30,
         if not detail:
             return {"ok": False, "need_login": True,
                     "error": "这条活动的明细还没缓存，先出一次图或同步一次"}
+        # 老明细没有心率网格（`hrgrid` 是 2026-12-12 才加的）：走势图只能拿
+        # 600 点抽稀序列凑，长活动就是 27 秒一格、全是台阶。这里顺手重抓一次
+        # ——只在「第一次给这条活动出视频」时多一次请求，之后直接命中缓存。
+        # 抓不到（离线 / 没登录）就继续用旧的，不阻断出片。
+        if not (detail.get("hrgrid") or {}).get("v"):
+            try:
+                from . import activity as _ACT
+
+                client = _client()
+                fresh = _ACT.ensure(store, client, aid, force=True)
+                if (fresh or {}).get("hrgrid"):
+                    detail = fresh
+            except Exception:      # noqa: BLE001 - 补数据失败不影响出片
+                pass
         from . import privacy as PV
 
         mode = PV.normalize(privacy)

@@ -522,6 +522,9 @@ def fetch(client, activity_id: int | str, *, with_track: bool = True, sport: str
         "adapter_version": 3,
         **({"cycling": analyze(points, profile("bike").get("ftp_w"))} if family(sport) == "bike" else {}),
         "series": {"points": _thin(points, SERIES_POINTS)},
+        # 心率另存一份 5 秒网格：series 抽稀到 600 点后，4.5 小时的活动
+        # 就是 27 秒一格，视频 HUD 的走势图只能画出台阶。这份只有十几 KB。
+        "hrgrid": route_mod.hr_grid(points),
         "track": build_track(details) if with_track else [],
         "route": route_mod.build(details) if with_track else {},
         "weather": weather,
@@ -644,6 +647,9 @@ def fetch_api(activity_id: int | str, *, sport: str = "",
         **({"cycling": analyze(points, profile("bike").get("ftp_w"))}
            if family(sport) == "bike" else {}),
         "series": {"points": _thin(points, SERIES_POINTS)},
+        # 心率另存一份 5 秒网格：series 抽稀到 600 点后，4.5 小时的活动
+        # 就是 27 秒一格，视频 HUD 的走势图只能画出台阶。这份只有十几 KB。
+        "hrgrid": route_mod.hr_grid(points),
         "track": build_track(details) if with_track else [],
         "route": route_mod.build(details) if with_track else {},
         "weather": None,

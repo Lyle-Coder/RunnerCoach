@@ -721,7 +721,7 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
         "root": str(ROOT),
         "t": rt["t"], "x": [round(p[0], 1) for p in pts],
         "y": [round(p[1], 1) for p in pts],
-        "d": rt["d"], "hr": rt["hr"], "seg": rt["seg"],
+        "d": rt["d"], "hr": rt["hr"], "seg": rt["seg"], "hs": rt.get("hs"),
         "dur": int(s["duration_s"]), "dist": round(s["distance_m"], 1),
         "hr_avg": s.get("hr_avg"), "hr_max": s.get("hr_max"),
         "play": float(duration),
@@ -1317,11 +1317,20 @@ function paceAt(rt) {
 }
 // 走势图专用：窗口原始配速，**不碰 lastPace**。paceAt 是给当前数字用的
 // 平滑值，若在折线里一帧调用 40 次会把平滑状态带跑，主数字会慢慢漂。
+// 曲线用 90 秒窗口（主数字 15 秒）：5 秒取一个点，窗口越短 GPS 抖动越
+// 直接暴露成一个尖峰（30 秒的孤立加速在 30 分钟图上就是一根针）；
+// 90 秒能把这种针压成一个小包，又不至于把配速段抹平。
+const PACE_RAW_WIN = 90;
 function paceRaw(t) {
   const b = Math.min(Math.max(t, 0), D.dur);
-  const a = Math.max(b - PACE_WIN, 0);
-  const dd = paceDist(b) - paceDist(a);
-  return (b - a > 0 && dd > 1) ? (b - a) / dd * 1000 : null;
+  const a = Math.max(b - PACE_RAW_WIN, 0);
+  const dt = b - a, dd = paceDist(b) - paceDist(a);
+  // 几乎没动（等灯 / 暂停）时 dt/dd 会算出几十分钟一公里，画出来就是
+  // 一根戳破天际的尖峰。宁可不画，让曲线在这里断开。
+  if (dt <= 0 || dd < 2) return null;
+  const p = dt / dd * 1000;
+  if (!isFinite(p) || p <= 0 || p > 1500) return null;
+  return p;
 }
 
 // ---- 左上角迷你走势图（配速/心率）：最近 30 分钟，随播放头滚动。
@@ -1330,7 +1339,11 @@ function paceRaw(t) {
 // 不足 30 分钟时从 0 开始累积，跑得越久窗口越长，到 30 分钟后开始滑动。
 // 数据都从 T/DIST/HR 现值插值得来，不另存一份历史：seek 到任意秒都能立刻
 // 反算窗口，导出逐帧渲染也不会因为「状态没走到」而画错。
-const SPARK_WIN = 1800, SPARK_N = 60;   // 窗口 30min，60 采样点（约 30s 一格）
+const SPARK_WIN = 1800;                 // 窗口 30min
+// 窗口内**每个采样点都画**：以前固定 60 点（30 秒一格），心率一波动就变成
+// 折线锯齿，看着像「突然跳一下」。心率网格是 5 秒一格，30 分钟正好 360 点，
+// 250 px 宽的图上一像素不到 1.5 个点，既连续又不糊。
+const SPARK_STEP = 5;
 const KM_MARKS = (() => {
   const out = [];
   for (let km = 1; km * 1000 <= DIST[N - 1]; km++) {
@@ -1341,6 +1354,19 @@ const KM_MARKS = (() => {
   return out;
 })();
 function hrAtT(t) {
+  // 优先用 5 秒网格的 1 Hz 心率序列（`D.hs`）：轨迹点被 GPS 抽稀成 9 秒一个，
+  // 直接在上面取值会让曲线只剩十几个点、还要跨过取不到心率的空洞。
+  // 网格是瞬时的（每格一个采样值），不做平滑——HUD 要的是真实心率，不是趋势。
+  const g = D.hs;
+  if (g && g.v && g.v.length) {
+    const x = Math.max(0, t / g.step);
+    const i = Math.floor(x), f = x - i;
+    const a = g.v[i], b2 = g.v[Math.min(i + 1, g.v.length - 1)];
+    if (a == null && b2 == null) return null;
+    if (a == null) return b2;
+    if (b2 == null) return a;
+    return a + (b2 - a) * f;
+  }
   let k = 0;
   while (k + 1 < N && T[k + 1] <= t) k++;
   const a = HR[k], b2 = HR[Math.min(k + 1, N - 1)];
@@ -1350,30 +1376,55 @@ function hrAtT(t) {
   const f = Math.min(1, Math.max(0, (t - T[k]) / (T[k + 1] - T[k])));
   return a + (b2 - a) * f;
 }
-// 画一条迷你折线：t0..t1 之间取 SPARK_N 点，fn 返回数值（null 跳过）。
-function drawSpark(x, y, w, h, t0, t1, fn, color) {
+// 画一条迷你折线：t0..t1 之间每 SPARK_STEP 秒取一个点，fn 返回数值。
+// 取不到值的地方留 null 并把线断开——以前是直接跳过这个点再均匀摊开，
+// 时间轴会跟着缩，断档（信号丢失几分钟）看着就像心率凭空跳过去。
+function drawSpark(x, y, w, h, t0, t1, fn, color, med) {
+  const n = Math.max(2, Math.round((t1 - t0) / SPARK_STEP) + 1);
   const vals = [];
-  for (let i = 0; i < SPARK_N; i++) {
-    const t = t0 + (t1 - t0) * i / (SPARK_N - 1);
+  for (let i = 0; i < n; i++) {
+    const t = t0 + (t1 - t0) * i / (n - 1);
     const v = fn(t);
-    if (v != null && isFinite(v)) vals.push(v);
+    vals.push(v != null && isFinite(v) ? v : null);
   }
-  if (vals.length < 2) return;
-  let mn = Infinity, mx = -Infinity;
-  for (const v of vals) { if (v < mn) mn = v; if (v > mx) mx = v; }
+  // 配速曲线过 11 点中值（55 秒）：GPS 在楼间抖一下就是一个单点尖峰，
+  // 中值只吃掉孤立点，台阶（真的加速/减速）留着。心率不滤，要的是瞬时。
+  if (med) {
+    const src = vals.slice();
+    for (let i = 0; i < n; i++) {
+      const win = [];
+      for (let j = i - med; j <= i + med; j++) {
+        if (j >= 0 && j < n && src[j] != null) win.push(src[j]);
+      }
+      if (win.length) { win.sort((a, b) => a - b); vals[i] = win[win.length >> 1]; }
+    }
+  }
+  // y 轴取 5%–95% 分位，不取极值：跑完停下那几秒的配速会飙到 20 分/公里，
+  // 一个点就能把整条曲线压成一条贴着底的直线（心率同理，起跑第一秒也偏低）。
+  const finite = [];
+  for (const v of vals) if (v != null) finite.push(v);
+  if (finite.length < 2) return;
+  finite.sort((a, b) => a - b);
+  const pick = (p) => finite[Math.min(finite.length - 1,
+    Math.max(0, Math.round(p * (finite.length - 1))))];
+  let mn = pick(0.05), mx = pick(0.95);
   if (mx - mn < 0.001) { mn -= 1; mx += 1; }
   const pad = (mx - mn) * 0.14; mn -= pad; mx += pad;
   ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(x, y + h - .5); ctx.lineTo(x + w, y + h - .5); ctx.stroke();
   ctx.beginPath();
-  let started = false, lastX = x, lastY = y + h / 2;
-  for (let i = 0; i < vals.length; i++) {
-    const px2 = x + w * i / (vals.length - 1);
-    const py2 = y + h - (vals[i] - mn) / (mx - mn) * h;
+  let started = false, lastX = x, lastY = y + h / 2, any = false;
+  for (let i = 0; i < n; i++) {
+    const v = vals[i];
+    if (v == null) { started = false; continue; }
+    const px2 = x + w * i / (n - 1);
+    const cv = Math.min(mx, Math.max(mn, v));      // 超出的贴边，不撑坏比例
+    const py2 = y + h - (cv - mn) / (mx - mn) * h;
     if (!started) { ctx.moveTo(px2, py2); started = true; }
     else ctx.lineTo(px2, py2);
-    lastX = px2; lastY = py2;
+    lastX = px2; lastY = py2; any = true;
   }
+  if (!any) return;
   ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   ctx.strokeStyle = color; ctx.globalAlpha = .32; ctx.lineWidth = 9; ctx.stroke();
   ctx.globalAlpha = 1; ctx.lineWidth = 3; ctx.stroke();
@@ -1844,7 +1895,7 @@ function drawHud(hd, rt) {
   ctx.fillText(paceU, 78 + paceW + 8, 322);
   drawSpark(286, 252, 250, 74, t0, rt,
     (t) => { const p = paceRaw(t); return D.is_bike ? (p ? 3600 / p : null) : p; },
-    '#E9EFF6');
+    '#E9EFF6', 5);
 
   // 心率（同窗口）+ 走势
   ctx.font = '400 18px ' + F; ctx.fillStyle = '#788696';

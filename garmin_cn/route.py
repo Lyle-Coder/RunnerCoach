@@ -32,6 +32,9 @@ from .metrics import num
 
 # 采样中断超过这个秒数就断线：GPS 丢失期间不能画一条直线穿过建筑
 GAP_S = 12.0
+# 心率网格步长（秒）：1 Hz 原始序列压到这个密度存进 payload，给视频 HUD
+# 的走势图画「窗口内每个采样点」用。5 秒是心率传感器自身的响应量级。
+GRID_S = 5
 # haversine 用的地球半径（IUGG 平均半径，米）
 EARTH_R = 6371008.8
 
@@ -158,6 +161,29 @@ def build(details: dict, *, gap_s: float = GAP_S) -> dict:
     spds = [round(x, 2) if x is not None else None for x in
             _smooth([s if s is not None else 0.0 for s in spds], 5)]
 
+    # 1 Hz 心率序列按 5 秒网格重采样，给视频 HUD 的走势图用。
+    #
+    # 为什么要单独存一份：`hr` 是**挂到 GPS 点上的**，而 GPS 点被抽稀成 9 秒
+    # 一个（4.5 小时的活动只剩 1178 点），于是 30 分钟窗口里只有 11 个点——
+    # 走势图只能把这 11 个点连成折线，加上 26% 的点取不到心率（GPS 与心率
+    # 采样错开），看起来就是「心率突然跳一下」。
+    #
+    # 心率本身是 1 Hz 的。整段 1 Hz 存下来 4.5 小时要 1.6 万个值，而 5 秒
+    # 一格（心率传感器响应本来就在 5–10 秒量级）既够密又只有 3 千个值。
+    # `null` 是「那一刻真没测到」，前端会断开曲线，不再拉一条直线穿过去。
+    grid: dict | None = None
+    if t0 is not None and t_rel and k_hr:
+        dur_s = max(1, t_rel[-1])
+        n = int(dur_s // GRID_S) + 1
+        vals: list[float | None] = [None] * n
+        for ms, v in zip(k_hr, v_hr):
+            if v is None:
+                continue
+            i = int(round((ms - t0) / 1000.0 / GRID_S))
+            if 0 <= i < n:
+                vals[i] = round(float(v), 1)
+        grid = {"step": GRID_S, "v": vals}
+
     return {
         "t0": t0,
         "n": len(t_rel),
@@ -169,7 +195,39 @@ def build(details: dict, *, gap_s: float = GAP_S) -> dict:
         "v": spds,
         "seg": segs,
         "drift": round(drift, 4),
+        "hs": grid,
     }
+
+
+def hr_grid(points: list[dict], step: int = GRID_S) -> dict | None:
+    """把 1 Hz 心率序列压成固定步长网格，给视频 HUD 的走势图用。
+
+    缓存里的 `series.points` 被抽稀到 600 点（4.5 小时的活动 ≈ 27 秒一格），
+    走势图只能在这 27 秒的台阶上连线，看起来就是「心率突然跳一下」。
+    心率本身是 1 Hz 的，这里按 5 秒重采样单独存一份：既够密（30 分钟窗口
+    360 个点），又只有十几 KB（600 点版本反而占 40 KB）。
+
+    返回 `{"t0": 绝对秒, "step": 步长, "v": [心率或 None]}`；没有心率返回 None。
+    """
+    pts = [p for p in (points or []) if p.get("t") is not None]
+    if len(pts) < 2:
+        return None
+    t0 = float(pts[0]["t"])
+    t1 = float(pts[-1]["t"])
+    if t1 <= t0:
+        return None
+    n = int((t1 - t0) // step) + 1
+    vals: list[float | None] = [None] * n
+    seen = False
+    for p in pts:
+        h = p.get("hr")
+        if not h:
+            continue
+        i = int(round((float(p["t"]) - t0) / step))
+        if 0 <= i < n:
+            vals[i] = round(float(h), 1)
+            seen = True
+    return {"t0": t0, "step": step, "v": vals} if seen else None
 
 
 def points(rt: dict) -> list[dict]:
