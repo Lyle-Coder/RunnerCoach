@@ -5370,7 +5370,9 @@ def _synth_route(detail: dict) -> dict:
     grid = detail.get("hrgrid") or {}
     if grid.get("v"):
         try:
-            off = int(round(float(grid.get("t0") or 0) - t0))
+            # off 是**格数**不是秒：网格下标单位是 step 秒
+            _st = max(1, int(grid.get("step") or 5))
+            off = int(round((float(grid.get("t0") or 0) - t0) / _st))
         except (TypeError, ValueError):
             off = 0
         if off > 0:
@@ -5395,9 +5397,13 @@ def _synth_route(detail: dict) -> dict:
 def _grid_from_points(pts: list[dict], t0: float, step: int = 5) -> dict | None:
     """老明细没有 `hrgrid` 时的兜底：用抽稀后的 series 点铺一张同样的网格。
 
-    密度受 series 限制（长活动仍是 20–30 秒一格），但至少时间轴正确、
-    缺测处留空，不会再把两个相隔十分钟的点连成一条斜线。
+    密度受 series 限制（长活动仍是 20–30 秒一格）。**相邻有效点之间要插值填满**：
+    只把真实点写进去、中间留 null 的话，8 分钟窗口里只有 20 来个孤立的点，
+    曲线看着是一串珠子，当前心率还会因为落在空格上显示成「—」（真机上就是
+    这个现象）。间隔超过 `GAP_FILL_S` 的当作真断档（信号丢了 / 停表），
+    仍然留空、曲线断开，不拉直线穿过去。
     """
+    GAP_FILL_S = 90          # 超过 90 秒没采样就是真断档，不插值
     if len(pts) < 2:
         return None
     t1 = float(pts[-1].get("t") or 0)
@@ -5405,7 +5411,7 @@ def _grid_from_points(pts: list[dict], t0: float, step: int = 5) -> dict | None:
         return None
     n = int((t1 - t0) // step) + 1
     vals: list[float | None] = [None] * n
-    seen = False
+    known: list[tuple[int, float]] = []
     for p in pts:
         h = p.get("hr")
         if not h:
@@ -5416,8 +5422,17 @@ def _grid_from_points(pts: list[dict], t0: float, step: int = 5) -> dict | None:
             continue
         if 0 <= i < n:
             vals[i] = round(float(h), 1)
-            seen = True
-    return {"step": step, "v": vals} if seen else None
+            known.append((i, round(float(h), 1)))
+    if not known:
+        return None
+    gap_max = max(2, int(GAP_FILL_S / step))
+    for (i1, v1), (i2, v2) in zip(known, known[1:]):
+        if i2 - i1 <= 1 or i2 - i1 > gap_max:
+            continue
+        for k in range(i1 + 1, i2):
+            f = (k - i1) / (i2 - i1)
+            vals[k] = round(v1 + (v2 - v1) * f, 1)
+    return {"step": step, "v": vals}
 
 
 def _activity_for_clip(store, clip_item: dict) -> str:
