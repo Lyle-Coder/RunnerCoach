@@ -33,22 +33,17 @@ from pathlib import Path
 # 每个 tab 第一次进入时说的话。只讲「这一页是干什么的 + 下一步点什么」，
 # 不解释概念 —— 概念交给「怎么算的」折叠。
 TIPS = {
-    "TODAY": ("只看一个数就够：顶部那个恢复度。",
-              "比近 7 天平均高，今天可以上强度；低就先睡一觉。", "去看恢复度怎么算", "/help"),
-    "COACH": ("教练页会结合恢复度和负荷给建议。",
-              "关掉 AI 也能用：这一页的数据都来自你自己的记录。", "看建议怎么来的", "/help"),
-    # 链接写 `/groups`（App 的真实路由）：网页版 `_webify` 会把它改写成 `/w`。
-    # 以前写的 `/group` 两边都不存在，是个死链。
-    "GROUP": ("小组页先把本周目标设了。",
-              "一个人的榜单看不出什么，设完目标顺手邀请一位队友。", "去设本周目标", "/groups"),
-    "HISTORY": ("这里按天看每一次训练。",
-                "右上角筛选可以按月收紧；点任意一条进详情，能出图。", "打开最近一次", "/history"),
-    # 文案要两端都成立：网页版没有「存储占用」（那是本机目录的事），
-    # 也不能说「点右上角换配色」——网页版的调色板按钮现在有了（/app/theme），
-    # 所以链接给 /theme，两边都能落地。
-    "ME": ("账号、数据源、皮肤都在这一页。",
-           "换配色点右上角；手机 App 里还能清旧安装包和导出的图。",
-           "去换配色", "/theme"),
+    "TODAY": ("每天先看顶部恢复度",
+              "状态好就按计划练，偏低时可以适当减量或休息。", "了解计算方式", "/help"),
+    "COACH": ("结合恢复度与负荷给出建议",
+              "未开启 AI 时也会依据你的训练记录提供参考。", "了解建议来源", "/help"),
+    "GROUP": ("先定一个本周目标",
+              "设好目标后可以邀请跑友入组，一起记录每周进度。", "去设置目标", "/groups"),
+    "HISTORY": ("按周、月、年回顾每次训练",
+                "可切换时间维度或运动类型，点击任意记录查看详情与分享图。", "查看使用帮助", "/help"),
+    "ME": ("设备连接、数据备份与外观都在这里",
+           "点击右上角图标可切换界面皮肤，也可以管理本地缓存。",
+           "去切换皮肤", "/theme"),
 }
 
 FLAG_NAME = "guide.json"
@@ -147,15 +142,15 @@ def overlay_html(connect: str = "/connect") -> str:
     return (
         '<div class="gd-mask" id="gdMask">'
         '<div class="gd-card">'
-        '<div class="gd-k">第一次用 · 大约三分钟</div>'
-        '<div class="gd-h">先用三分钟，把它跑起来</div>'
-        '<div class="gd-p">连通一个数据源，后面每天自动更新。</div>'
-        '<div class="gd-step"><i>1</i><div><b>连接你的手表</b>'
-        '<span>佳明 / 高驰 / 小米秤，授权一次就行</span></div></div>'
-        '<div class="gd-step"><i>2</i><div><b>每天只看一个数</b>'
-        '<span>今日页顶部的恢复度，决定今天怎么练</span></div></div>'
-        '<div class="gd-step"><i>3</i><div><b>跑完自动出一张图</b>'
-        '<span>长图带轨迹和配速，直接发群里</span></div></div>'
+        '<div class="gd-k">欢迎使用 RunnerCoach</div>'
+        '<div class="gd-h">三步开启你的训练记录</div>'
+        '<div class="gd-p">连接常用设备后，每日数据与分析会自动同步更新。</div>'
+        '<div class="gd-step"><i>1</i><div><b>连接手表或体脂秤</b>'
+        '<span>支持佳明、高驰、华为健康与小米体脂秤，授权一次即可</span></div></div>'
+        '<div class="gd-step"><i>2</i><div><b>每天一眼看懂状态</b>'
+        '<span>结合睡眠、HRV 与近期负荷，给出当日训练建议</span></div></div>'
+        '<div class="gd-step"><i>3</i><div><b>跑完自动生成分享图</b>'
+        '<span>含路线轨迹、配速曲线与分圈数据，保存即可分享</span></div></div>'
         '<form method="post" action="/__guide/done">'
         '<input type="hidden" name="action" value="connect">'
         f'<input type="hidden" name="next" value="{connect}">'
@@ -168,36 +163,40 @@ def overlay_html(connect: str = "/connect") -> str:
 
 
 GD_CSS = """
-.gd-tip{margin:0 0 12px;padding:11px 13px;border-radius:14px;
+.gd-tip{margin:0 0 12px;padding:12px 14px 4px;border-radius:14px;
   background:var(--brand-soft);border:1px solid var(--line-brand)}
-.gd-tip-t{font-size:14px;font-weight:500;line-height:1.45}
-.gd-tip-s{font-size:11px;color:var(--ink2);line-height:1.55;margin-top:3px}
+.gd-tip-t{font-size:14px;font-weight:600;line-height:1.45;color:var(--ink)}
+.gd-tip-s{font-size:12px;color:var(--ink-2);line-height:1.55;margin-top:3px}
 .gd-tip-a{display:flex;justify-content:space-between;align-items:center;
-  gap:10px;margin-top:9px}
-.gd-tip-a a{font-size:11px;color:var(--brand-ink);text-decoration:none}
-.gd-tip-a button{font:inherit;font-size:11px;color:var(--ink3);background:none;
-  border:0;padding:2px 0;cursor:pointer}
+  gap:10px;margin-top:2px}
+.gd-tip-a a{display:inline-flex;align-items:center;min-height:44px;
+  font-size:12px;font-weight:600;color:var(--brand-ink);text-decoration:none}
+.gd-tip-a button{display:inline-flex;align-items:center;min-height:44px;
+  font:inherit;font-size:12px;color:var(--ink-3);background:none;
+  border:0;padding:0 4px;cursor:pointer}
 .gd-mask{position:fixed;inset:0;z-index:60;display:flex;align-items:center;
-  justify-content:center;padding:20px;background:rgba(6,10,18,.72);
-  backdrop-filter:blur(3px)}
-.gd-card{width:100%;max-width:330px;border-radius:22px;padding:24px 20px 16px;
+  justify-content:center;padding:20px;background:rgba(6,10,18,.74);
+  backdrop-filter:blur(6px)}
+.gd-card{width:100%;max-width:340px;border-radius:18px;padding:24px 20px 14px;
   background:var(--surface);border:1px solid var(--line-strong);
-  box-shadow:0 30px 60px -30px rgba(0,0,0,.9)}
-.gd-k{font-size:11px;color:var(--ink3);margin-bottom:12px}
-.gd-h{font-size:20px;font-weight:600;line-height:1.35}
-.gd-p{font-size:12px;color:var(--ink2);line-height:1.6;margin:6px 0 18px}
-.gd-step{display:flex;gap:11px;margin-bottom:14px}
-.gd-step i{flex:none;width:20px;height:20px;border-radius:50%;
+  box-shadow:var(--e2)}
+.gd-k{font-size:11px;font-weight:600;letter-spacing:.6px;color:var(--brand-ink);margin-bottom:10px}
+.gd-h{font-size:20px;font-weight:600;line-height:1.35;color:var(--ink)}
+.gd-p{font-size:12px;color:var(--ink-2);line-height:1.6;margin:6px 0 18px}
+.gd-step{display:flex;gap:12px;margin-bottom:14px;align-items:flex-start}
+.gd-step i{flex:none;width:22px;height:22px;border-radius:50%;margin-top:1px;
   background:var(--brand-soft);color:var(--brand-ink);font-style:normal;
-  font-size:11px;display:flex;align-items:center;justify-content:center}
-.gd-step b{display:block;font-size:14px;font-weight:500;line-height:1.4}
-.gd-step span{display:block;font-size:11px;color:var(--ink3);line-height:1.55}
-.gd-go{display:block;width:100%;margin:20px 0 0;padding:12px;border-radius:14px;
-  border:0;font:inherit;font-size:14px;font-weight:500;cursor:pointer;
+  font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.gd-step b{display:block;font-size:14px;font-weight:600;line-height:1.4;color:var(--ink)}
+.gd-step span{display:block;font-size:12px;color:var(--ink-3);line-height:1.5;margin-top:2px}
+.gd-go{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;
+  margin:18px 0 0;padding:0 16px;border-radius:14px;
+  border:0;font:inherit;font-size:14px;font-weight:600;cursor:pointer;
   text-align:center;text-decoration:none;
   background:var(--brand);color:var(--ink-inv)}
-.gd-skip{display:block;width:100%;margin-top:4px;padding:11px;background:none;
-  border:0;color:var(--ink3);font:inherit;font-size:11px;cursor:pointer}
+.gd-skip{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;
+  margin-top:4px;padding:0 12px;background:none;
+  border:0;color:var(--ink-3);font:inherit;font-size:12px;cursor:pointer}
 .gd-card form{margin:0}
 .gd-tip-a form{margin:0}
 """
@@ -213,49 +212,47 @@ def help_page() -> str:
 
     rows = [
         ("数据从哪来？",
-         '两种情况：<b>有手表</b>就去「我的 → 账号与数据」授权佳明或高驰，'
-         '授权一次，之后每天自动拉；<b>没有手表</b>也能用 —— 活动可以手动'
-         '补录，体重可以在「我的」里连小米秤。'),
+         '<b>使用运动手表</b>可在「我的」页面授权连接佳明、高驰或华为健康，'
+         '授权一次后每天自动同步；<b>没有手表</b>也可手动记录饮食与午睡，'
+         '或连接小米体脂秤同步体重。'),
         ("恢复度是怎么算的？",
-         '拿你最近 7 天的负荷和更长期的基线比：睡得够、负荷不高，分数就高。'
-         '点分数下面那个「怎么算的」能看到当天用到的几个原始值。'
-         '它不是医疗建议，只用来决定今天要不要上强度。'),
-        ("跑完怎么出图？",
-         '今日页右上角是出图入口；也可以从「历史」点进某一次训练，用那一页的'
-         '分享按钮。出的是竖版长图，带轨迹、配速曲线和分圈，存到相册后直接发。'),
+         '结合睡眠、HRV、静息心率与近期训练负荷，对照你近 28 天的个人基线综合打分。'
+         '点击分数下方的「怎么算的」可查看当日分项明细。分数仅作训练强度参考，不作为医疗建议。'),
+        ("跑完怎么生成分享图？",
+         '从「历史」或今日页最近活动点进任意一次训练，即可生成带轨迹、配速曲线与分圈的分享长图；'
+         '也可以在「我的 → 导出今日看板」保存每日训练看板。'),
         ("小组怎么玩？",
-         '「小组」页先设本周目标，再邀请队友。所有人的周跑量按让分规则折算成'
-         '同一把尺子 —— 跑量少的人也能赢，具体规则在小组页的「玩法说明」里。'),
-        ("太占空间了怎么办？",
-         '「我的 → 数据与备份 → 存储清理」可以清掉旧安装包、旧代码包、导出'
-         '中间件和超过保留期的导出图。那一页进去才开始统计（几千个文件，不该'
-         '在 tab 页上每次都算）；清之前会列清单，两次点击才真删。'),
-        ("界面能换吗？",
-         '「我的 → 皮肤」里有 10 套配色；右上角可以切换中英文。'
-         '这些都是本机设置，不影响数据。'),
+         '在「小组」页创建或加入训练小组，设好本周目标即可参与周榜与荣誉评选。'
+         '榜单按综合表现与目标完成度计分，跑量不同也能同场比拼。'),
+        ("占空间较多怎么办？",
+         '前往「我的 → 数据与备份 → 存储清理」，可清理过期的导出图、临时缓存与历史更新文件。'
+         '扫描完成后会列出明细，二次确认才会删除，不影响已同步的训练数据。'),
+        ("界面皮肤和语言能换吗？",
+         '点击「我的」右上角调色板图标可切换 10 套界面配色；在「我的 → 设置」中可切换中英文，'
+         '更改即时生效，不影响已有数据。'),
     ]
     body = ['<div class="gd-help">']
     for q, a in rows:
         body.append(f'<details><summary>{q}</summary><div>{a}</div></details>')
     body.append('</div>')
     return ui.page(
-        "HELP · 帮助", "帮助", "常见问题与下一步",
+        "HELP · 帮助", "使用帮助", "常见问题与上手指南",
         "".join(body) + GD_JS,
         back=("返回我的", "/me"),
         css=GD_CSS + HELP_CSS,
-        foot="还有没解决的？在「我的」页最下面能看到版本号，反馈时带上它。",
+        foot="仍有疑问可在「我的 → 关于」查看版本号并反馈。",
     )
 
 
 HELP_CSS = """
-.gd-help details{border-bottom:1px solid var(--line);padding:13px 0}
-.gd-help summary{list-style:none;cursor:pointer;font-size:14px;
-  font-weight:500;display:flex;justify-content:space-between;align-items:center}
+.gd-help details{border-bottom:1px solid var(--line);padding:4px 0}
+.gd-help summary{list-style:none;cursor:pointer;font-size:14px;min-height:44px;
+  font-weight:600;display:flex;justify-content:space-between;align-items:center}
 .gd-help summary::-webkit-details-marker{display:none}
-.gd-help summary::after{content:"+";color:var(--ink3);font-size:16px;
+.gd-help summary::after{content:"+";color:var(--ink-3);font-size:16px;
   font-weight:400;margin-left:10px}
 .gd-help details[open] summary::after{content:"–"}
-.gd-help details div{font-size:12px;color:var(--ink2);line-height:1.7;
-  padding-top:8px}
+.gd-help details div{font-size:12px;color:var(--ink-2);line-height:1.7;
+  padding:2px 0 12px}
 .gd-help details div b{color:var(--ink)}
 """

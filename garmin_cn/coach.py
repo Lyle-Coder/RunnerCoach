@@ -172,7 +172,7 @@ def pick_session(res: dict) -> dict:
             done_txt += f" / {done_km:.2f} km"
         done_txt += "，安排接下来的训练时把这段也算进去。"
     if all_min - done_min >= 5:
-        done_txt += f"另外还有 {all_min - done_min:.0f} 分钟其他运动。这些运动计入总负荷，当前项目的课表进度单独计算。"
+        done_txt += f"另外还完成了 {all_min - done_min:.0f} 分钟其他运动（计入总负荷）。"
 
     parts = {p["name"]: p for p in (res["readiness"].get("parts") or [])}
     hrv_score = (parts.get("HRV") or {}).get("score")
@@ -221,11 +221,11 @@ def pick_session(res: dict) -> dict:
 
     if s < 60 or tsb < -25:
         tail = f"原计划是 {race['abbr']}，" if race and not race.get("is_rest") else (
-            f"佳明原计划是 {plan_text}，" if plan_text else "")
+            f"原计划是 {plan_text}，" if plan_text else "")
         return {
             "type": "完全休息 / 主动恢复", "duration": "20–30 分钟", "intensity": "Z1",
-            "why": "今天先留点时间恢复。想活动一下的话，可以散步、滚泡沫轴，或者活动一下髋和脚踝。"
-                   + (f"{tail}可以改天练，或者降低强度。" if tail else "")
+            "why": "今天先留足时间恢复，想活动的话可以散步、滚泡沫轴，或做些髋踝放松。"
+                   + (f"{tail}建议改期或降低强度。" if tail else "")
                    + (done_txt or ""),
             "source": "raceplan" if race else "",
         }
@@ -233,25 +233,26 @@ def pick_session(res: dict) -> dict:
     # 本地备赛课表优先：它就是执行卡和看板上「以此为准」的那一份，
     # 佳明教练计划只当参考（被暂停时那份快照会整周全标休息，直接采信就错了）。
     if race and race.get("is_rest"):
+        tip = str(race.get("tip") or "").strip().rstrip("。.")
         return {
             "type": "按计划休息", "duration": "0–20 分钟", "intensity": "Z1",
-            "why": f"备赛第 {race['week']} 周（{race['phase']}期），今天按课表休息。恢复度 {s}，不用临时加课。"
-                   + (f"{race['tip']}。" if race.get("tip") else "想活动的话，可以花 10–15 分钟做做关节活动或滚泡沫轴。")
+            "why": f"备赛第 {race['week']} 周（{race['phase']}期），今天按课表休息。恢复度 {s}，无需临时加课。"
+                   + (f"{tip}。" if tip else "想活动的话，可以花 10–15 分钟做关节放松或滚泡沫轴。")
                    + (done_txt or ""),
             "source": "raceplan",
         }
 
     if race and race.get("is_race"):
-        detail = (race.get("note") or race.get("tip") or "").strip()
+        detail = (race.get("note") or race.get("tip") or "").strip().rstrip("。.")
         return {
             "type": f"{race.get('abbr') or '比赛'} · 比赛日",
             "duration": (race.get("sub") or (f"{int(race['minutes'])} 分钟" if race.get("minutes") else "—")),
             "intensity": "比赛强度",
-            "why": "今天比赛，赛前把热身做好就行。"
-                   + (f"计划里还有这条提醒：{detail}。" if detail else "")
-                   + (f"恢复度 {s}" + (f"、HRV 分项 {hrv_score}" if hrv_score else "")
-                      + "。赛前按原计划准备。" if s >= 75 else
-                      f"恢复度 {s} 偏低，起跑放慢一点，目标也可以调得保守些。"),
+            "why": "今天是比赛日，做好充分热身即可。"
+                   + (f"备赛提醒：{detail}。" if detail else "")
+                   + (f"当前恢复度 {s}" + (f"、HRV {hrv_score} 分" if hrv_score else "")
+                      + "，按既定策略起跑。" if s >= 75 else
+                      f"当前恢复度 {s} 偏低，建议前半程适当放慢，稳妥完赛。"),
             "source": "raceplan",
         }
 
@@ -260,7 +261,7 @@ def pick_session(res: dict) -> dict:
         kind_cn = race.get("title") or ""
         mins = int(race.get("minutes") or 0)
         hr = (race.get("hr") or "").strip()
-        detail = (race.get("note") or race.get("tip") or "").strip()
+        detail = (race.get("note") or race.get("tip") or "").strip().rstrip("。.")
         head = f"{abbr}" + (f" · {kind_cn}" if kind_cn and kind_cn not in abbr else "")
         # 状态一般时不动配速要求，只把量往下收一档，并在依据里写清楚为什么
         dur_txt = f"{mins} 分钟" if mins else (race.get("dur") or "—")
@@ -318,11 +319,11 @@ def pick_session(res: dict) -> dict:
         result["why"] += done_txt
         return result
     if soft_flag:
-        extra = (soft_why + "。") if soft_why else ""
-        plan_hint = f"原计划是 {plan_text}，今天可以练轻松一点。" if plan_text else ""
+        extra = (soft_why + "，") if soft_why else ""
+        plan_hint = f"原计划是 {plan_text}，今天建议适当减量。" if plan_text else ""
         return {
             "type": "轻松有氧", "duration": "30–50 分钟", "intensity": "Z1–Z2",
-            "why": "今天轻松练就好。保持能正常说话的强度，心率别超过 Z2 上限，也先别加量。" + extra + plan_hint,
+            "why": f"{extra}今天轻松练就好，保持能正常对话的强度，心率控制在 Z2 以内，先别加量。{plan_hint}",
         }
     if s < 88:
         return {
@@ -351,12 +352,12 @@ def blocks(res: dict) -> list[dict]:
     if "HRV" in parts:
         out.append({
             "title": "HRV",
-            "text": f"{parts['HRV']['detail']}，自主神经状态{'在基线上' if parts['HRV']['score'] >= 95 else ('略偏紧' if parts['HRV']['score'] >= 70 else '偏紧')}。",
+            "text": f"{parts['HRV']['detail']}，恢复状态{'正常' if parts['HRV']['score'] >= 95 else ('略有疲劳' if parts['HRV']['score'] >= 70 else '偏疲劳')}。",
         })
     if "静息心率" in parts:
         out.append({
             "title": "静息心率",
-            "text": f"{parts['静息心率']['detail']}，{'不高于' if parts['静息心率']['score'] >= 99 else '高出'}个人基线。",
+            "text": f"{parts['静息心率']['detail']}，{'处于平时正常范围' if parts['静息心率']['score'] >= 99 else '略高于个人基线'}。",
         })
 
     sl = res["sleep"]
@@ -365,7 +366,7 @@ def blocks(res: dict) -> list[dict]:
         _sc = (sl.get("score_est") if sl.get("score_est") is not None
                else sl.get("score"))
         if _sc is not None:
-            text += (f"，{'估算' if sl.get('score_est') is not None else '评分'} "
+            text += (f"，{'估算分' if sl.get('score_est') is not None else '评分'} "
                      f"{_sc:.0f}")
         if sl["debt_h"] and sl["debt_h"] > 0:
             text += f"；近 7 天累计缺口 {sl['debt_h']} 小时"

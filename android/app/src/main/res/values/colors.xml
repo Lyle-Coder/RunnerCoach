@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- arknights 色板，与 garmin_cn/theme.py 的 _PALETTES[ARKNIGHTS] 一一对应。
-         原生侧改色只改这里，别在 Kotlin 里再写一遍十六进制。 -->
-    <color name="bg">#080D11</color>
-    <color name="surface">#0B1217</color>
-    <color name="surface2">#131F27</color>
-    <!-- 28% 的钢青，用作 1dp 描边/分隔 -->
-    <color name="line">#477ECDE0</color>
-    <color name="ink">#EAF2F6</color>
-    <color name="ink2">#9DB4C0</color>
-    <color name="muted">#6E8C9A</color>
-    <color name="brand">#1B8399</color>
-    <color name="brand_ink">#6FE0EF</color>
+    <!-- 原生侧默认色板（启动图/对话框底色）。皮肤自己的顶带与底栏颜色不在这里，
+         由 garmin_cn/theme.py 的 native_* 运行时下发，别把某个皮肤的色值写死在这。 -->
+    <color name="bg">#070B12</color>
+    <color name="surface">#0E1624</color>
+    <color name="surface2">#141F32</color>
+    <!-- 发丝线：白透明，与 design.py --line 对齐 -->
+    <color name="line">#14FFFFFF</color>
+    <color name="ink">#EDF3FA</color>
+    <color name="ink2">#AFC0D6</color>
+    <color name="muted">#8296AE</color>
+    <color name="brand">#2563EB</color>
+    <color name="brand_ink">#9CC6FF</color>
 
     <color name="ic_launcher_bg">#0F1B2A</color>
 </resources>

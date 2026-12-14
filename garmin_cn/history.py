@@ -159,15 +159,14 @@ def _month_bars(months: list[dict], hot: str = "", link: str = "") -> str:
         km = float(m.get("km") or 0)
         x = i * (bw + gap)
         cur = bool(today_hint) and str(m.get("key") or "") == today_hint
-        show_lab = (not dense) or i == 0 or (i + 1) % 5 == 0 or i == n - 1
+        show_lab = (not dense) or i == 0 or ((i + 1) % 5 == 0 and (n - 1 - i) >= 3) or i == n - 1
         lab = (f'<text x="{x + bw / 2:.0f}" y="{H - 12}" text-anchor="middle" '
-               f'font-size="11" fill="#7C8FA8">{_esc(m.get("label") or "")}</text>'
+               f'font-size="11" fill="var(--ink-3,#8296AE)">{_esc(m.get("label") or "")}</text>'
                if show_lab else "")
         if km <= 0:
             # 没跑的日子画一个基线点，不再画 6px 的「假柱」。
-            # 以前零值和「跑了 0.4 km」长得一样，扫一眼分不出哪天没跑。
             bars.append(f'<circle cx="{x + bw / 2:.0f}" cy="{H - pad_b - 2.5:.0f}" '
-                        f'r="2" fill="#7689A2" opacity=".55"/>' + lab)
+                        f'r="2" fill="var(--ink-3,#8296AE)" opacity=".55"/>' + lab)
             if link and not dense:
                 hit = (f'<rect x="{x:.0f}" y="{pad_t - 12:.0f}" width="{bw:.0f}" '
                        f'height="{H - pad_b - pad_t + 12:.0f}" fill="transparent" '
@@ -181,14 +180,10 @@ def _month_bars(months: list[dict], hot: str = "", link: str = "") -> str:
             f'<rect x="{x:.0f}" y="{y:.0f}" width="{bw:.0f}" height="{h:.0f}" rx="4" '
             f'fill="url(#mb)" opacity="{1 if cur else 0.44}"/>'
             + (f'<text x="{x + bw / 2:.0f}" y="{y - 7:.0f}" text-anchor="middle" '
-               f'font-size="11" fill="{"var(--brand-ink)" if cur else "var(--ink-3)"}">{km:.0f}</text>'
+               f'font-size="11" fill="{"var(--brand-ink,#9CC6FF)" if cur else "var(--ink-3,#8296AE)"}">{km:.0f}</text>'
                if not dense else "")
             + lab)
         if link and not dense:
-            # 柱子够粗（≤14 根）时才做成可点：30 根柱只有 9px 宽，
-            # 手指根本点不准，宁可让下面的周期行去承担这个交互。
-            # 再铺一层整列透明热区：没跑的月份柱子只有 6px 高，
-            # 光靠它当点击目标，等于让人去点一根头发丝。
             hit = (f'<rect x="{x:.0f}" y="{pad_t - 12:.0f}" width="{bw:.0f}" '
                    f'height="{H - pad_b - pad_t + 12:.0f}" fill="transparent" '
                    f'pointer-events="all"/>')
@@ -199,7 +194,8 @@ def _month_bars(months: list[dict], hot: str = "", link: str = "") -> str:
             f'xmlns="http://www.w3.org/2000/svg" '
             f'style="display:block;max-width:520px;margin:0 auto">'
             f'<defs><linearGradient id="mb" x1="0" y1="1" x2="0" y2="0">'
-            f'<stop offset="0" stop-color="var(--brand)"/><stop offset="1" stop-color="var(--cyan)"/>'
+            f'<stop offset="0" stop-color="var(--brand,#2563EB)"/>'
+            f'<stop offset="1" stop-color="var(--blue,#5EA0FF)"/>'
             f'</linearGradient></defs>{"".join(bars)}</svg>')
 
 
@@ -265,7 +261,8 @@ def _bucket_rows(items: list[dict], mode: str, kind: str, sel: str = "") -> str:
     _maxkm = max([float(b.get("km") or 0) for b in items] or [0.0]) or 1.0
     _today = dt.date.today()
     if mode == "week":
-        _cur_key = (_today - dt.timedelta(days=_today.weekday())).isoformat()
+        iso = _today.isocalendar()
+        _cur_key = f"{iso.year}-W{iso.week:02d}"
     elif mode == "month":
         _cur_key = _today.strftime("%Y-%m")
     else:
@@ -376,8 +373,8 @@ def history_page(qs: dict) -> str:
 
     # 「多少次」「累计多少公里」在下面的概览里已经写着——页头再来一遍，
     # 读者会以为上下两个数不一样。页头只留「从哪天开始」和「数据在哪」。
-    _first = (stats.get("range") or {}).get("first") or "—"
-    chips = (ui.chip(f"since {_first}" if I18N.is_en() else f"{_first} 起", "ok") +
+    _first = str((stats.get("range") or {}).get("first") or "").strip()
+    chips = ((ui.chip(f"since {_first}" if I18N.is_en() else f"{_first} 起", "ok") if _first else "") +
              ui.chip("本机 · 离线可用"))
 
     # ---- 页首：三个数和一张柱状图
@@ -576,7 +573,7 @@ def history_page(qs: dict) -> str:
         rows = "".join(
             ui.row("▶", f"{i.get('date')} {i.get('start')} · {i.get('name')}",
                    f"{i.get('dist', 0):.2f} km · {i.get('metric_text') or i.get('pace')} · "
-                   f"时长 {i.get('dur')} · 心率 {i.get('hr') or '—'} · 查看活动图",
+                   f"时长 {i.get('dur')} · 心率 {i.get('hr') or '—'}",
                    aid=str(i.get("id") or ""), tone="b", bg=_art(i))
             for i in items)
         if not rows:
@@ -610,8 +607,9 @@ def history_page(qs: dict) -> str:
         pager += '</div>'
 
         # 柱子可点：点哪个月就切到「按月」并选中它，省得先去按月再翻。
-        chart = chart_card(f"近 12 个月{volume_name}（km） · 点击柱子查看对应月份", months,
+        chart = chart_card(f"近 12 个月{volume_name}（km）", months,
                            hot=str((stats.get("month") or {}).get("key") or ""),
+                           foot='<div class="note" style="margin-top:6px">点击柱子查看对应月份</div>',
                            link="/history?mode=month&type=" + kind + "&sel={key}")
         detail = (ui.sec("活动", chart + rows + pager +
                          '<div class="note" style="margin-top:8px">'
@@ -632,12 +630,11 @@ def history_page(qs: dict) -> str:
         _d2 = _dt.date.fromisoformat(str(cov.get("act_first") or "")[:10])
         if (_d2 - _d1).days >= 90:
             gap_note = ('<div class="note" style="margin-top:-2px">'
-                        f'日汇总覆盖 {cov.get("first")} 起（{cov.get("days")} 天），'
-                        f'活动明细从 {cov.get("act_first")} 起。'
-                        "明细由后台翻页补，刷新几次会继续往前挪。</div>")
+                        f'每日体征已同步至 {cov.get("first")}（共 {cov.get("days")} 天），'
+                        f'活动明细从 {cov.get("act_first")} 起；更早的记录会在后台陆续补齐。</div>')
     except (TypeError, ValueError):
         gap_note = ""
 
     body = ui.sec("概览", hero + gap_note) + grouping + detail
     return ui.page("HISTORY · 历史", "历史数据",
-                   "查看活动记录，以及每周、每月和每年的运动统计", body, chips)
+                   "按周、月、年回顾你的训练与里程", body, chips)

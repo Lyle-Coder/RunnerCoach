@@ -38,42 +38,41 @@ PRESETS = (5, 10, 15, 21.1, 30, 42.2, 50, 70)
 CSS = """
 .rt-status{display:flex;flex-wrap:wrap;gap:8px;align-items:center;
   font-size:12px;color:var(--muted);margin:0 0 12px}
-.rt-form{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;align-items:end}
+.rt-form{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end}
 .rt-form label{display:block;font-size:11px;letter-spacing:.6px;color:var(--faint);
   margin:0 0 4px}
-.rt-form input{width:100%;box-sizing:border-box;min-height:42px;padding:0 10px;
+.rt-form input{width:100%;box-sizing:border-box;min-height:44px;padding:0 10px;
   border-radius:10px;border:1px solid var(--line-strong);background:var(--surface-2);
   color:var(--ink);font-size:14px;font-variant-numeric:tabular-nums}
 .rt-form .rt-go{grid-column:1/-1}
-/* 爬升两个参数（目标/上限）单独占一整行：并排两个输入在窄屏才放得下，
-   挤在 1/3 格里每个都只剩 50 px，没法填。 */
 .rt-form .rt-asc{grid-column:1/-1}
 .rt-asc input{flex:1 1 0;min-width:0}
-.rt-chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0}
-.rt-chips a{padding:7px 12px;border-radius:999px;border:1px solid var(--line-strong);
-  color:var(--ink-3);text-decoration:none;font-size:13px;
-  font-variant-numeric:tabular-nums}
+.rt-chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+.rt-chips a{display:inline-flex;align-items:center;min-height:40px;padding:0 13px;
+  border-radius:999px;border:1px solid var(--line-strong);background:var(--surface-2);
+  color:var(--ink-2);text-decoration:none;font-size:12px;
+  font-variant-numeric:tabular-nums;transition:opacity .14s}
 .rt-chips a.on{border-color:var(--line-brand);color:var(--brand-ink);
   background:var(--brand-soft);font-weight:600}
 .rt-hero{display:grid;grid-template-columns:auto repeat(4,minmax(64px,1fr));
   gap:10px 14px;align-items:end;padding:14px 16px;border-radius:14px;
   background:var(--surface-2);border:1px solid var(--line);margin:0 0 12px}
-.rt-hero .big{font-size:30px;font-weight:700;letter-spacing:-.5px;
+.rt-hero .big{font-size:32px;font-weight:600;letter-spacing:-.5px;
   font-variant-numeric:tabular-nums}
 .rt-hero .unit{font-size:12px;color:var(--faint);margin-left:2px}
 .rt-hero .side{display:flex;flex-direction:column;gap:2px}
 .rt-hero .side b{font-size:15px;font-variant-numeric:tabular-nums}
 .rt-hero .side span{font-size:11px;color:var(--faint)}
 .rt-map{width:100%;height:auto;aspect-ratio:720/400;border-radius:14px;display:block;
-  background-color:#0E1621;border:1px solid var(--line)}
+  background-color:var(--surface-2);border:1px solid var(--line)}
 .rt-prof{width:100%;height:auto;display:block;margin-top:10px}
 .rt-usage{display:flex;height:8px;border-radius:6px;overflow:hidden;
-  margin:10px 0 6px;background:var(--surface-3,#1b2430)}
+  margin:10px 0 6px;background:var(--surface-3)}
 .rt-usage i{display:block;height:100%}
-.rt-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:11.5px;color:var(--muted)}
+.rt-legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--muted)}
 .rt-legend i{display:inline-block;width:8px;height:8px;border-radius:2px;
   margin-right:4px;vertical-align:middle}
-.rt-table{width:100%;border-collapse:collapse;font-size:12.5px;
+.rt-table{width:100%;border-collapse:collapse;font-size:12px;
   table-layout:fixed;font-variant-numeric:tabular-nums}
 .rt-table th:first-child,.rt-table td:first-child{width:52%}
 .rt-table th:not(:first-child),.rt-table td:not(:first-child){width:24%}
@@ -81,31 +80,31 @@ CSS = """
   white-space:nowrap}
 .rt-table th{text-align:left;font-weight:600;color:var(--faint);font-size:11px;
   padding:0 0 6px;border-bottom:1px solid var(--line)}
-.rt-table td{padding:7px 0;border-bottom:1px solid var(--line);color:var(--ink-3)}
+.rt-table td{padding:7px 0;border-bottom:1px solid var(--line);color:var(--ink-2)}
 .rt-table td b{color:var(--ink)}
 .rt-table .r{text-align:right}
 .rt-sw{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:7px;
   vertical-align:middle}
-.rt-warn{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;
-  line-height:1.6;color:var(--warn);background:var(--warn-soft,#2a2113);
-  border:1px solid var(--warn-line,#4a3a1a);border-radius:12px;padding:10px 12px;
+.rt-warn{display:flex;gap:8px;align-items:flex-start;font-size:12px;
+  line-height:1.6;color:var(--warn);background:var(--warn-soft);
+  border:1px solid var(--warn-line);border-radius:14px;padding:10px 12px;
   margin:10px 0 0}
-.rt-empty{color:var(--muted);font-size:13px;line-height:1.7;padding:14px 0}
+.rt-empty{color:var(--muted);font-size:14px;line-height:1.7;padding:14px 0}
 .rt-go-out{display:block;text-decoration:none;margin:10px 0 0;padding:12px 14px;
-  border-radius:12px;background:var(--brand-soft,#16273f);
-  border:1px solid var(--line-brand,#2f4a6d);color:var(--ink-3);font-size:13px;
+  border-radius:14px;background:var(--brand-soft);
+  border:1px solid var(--line-brand);color:var(--ink-2);font-size:14px;
   line-height:1.6}
-.rt-go-out b{color:var(--brand-ink,#7fb2ff)}
+.rt-go-out b{color:var(--brand-ink)}
 .rt-hint{font-size:12px;color:var(--muted);margin:8px 0 0;min-height:16px}
 .rt-inline{display:flex;gap:6px}
 .rt-inline input{flex:1;min-width:0}
-.rt-mini{flex:0 0 auto;min-height:42px;padding:0 12px;font-size:13px}
-.rt-check{display:flex;align-items:center;gap:8px;font-size:12.5px;
+.rt-mini{flex:0 0 auto;min-height:44px;padding:0 12px;font-size:12px}
+.rt-check{display:flex;align-items:center;gap:8px;font-size:12px;
   color:var(--muted);margin:0 0 10px;line-height:1.4}
 .rt-check input{width:16px;height:16px;min-height:0;margin:0;flex:0 0 auto;
   accent-color:var(--brand-ink)}
-.rt-check label{margin:0;font-size:12.5px;letter-spacing:0;color:var(--muted)}
-.rt-sel{width:100%;min-height:42px;padding:0 10px;border-radius:10px;
+.rt-check label{margin:0;font-size:12px;letter-spacing:0;color:var(--muted)}
+.rt-sel{width:100%;min-height:44px;padding:0 10px;border-radius:10px;
   border:1px solid var(--line-strong);background:var(--surface-2);
   color:var(--ink);font-size:14px;appearance:none;
   background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),
@@ -113,17 +112,18 @@ CSS = """
   background-position:calc(100% - 18px) 19px,calc(100% - 13px) 19px;
   background-size:5px 5px,5px 5px;background-repeat:no-repeat}
 .rt-home{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;
-  font-size:12px;color:var(--muted);margin:6px 0 0}
+  font-size:12px;color:var(--muted);margin:8px 0 0}
 .rt-home a{color:var(--brand-ink);text-decoration:none}
-.rt-home b{color:var(--ink-3);font-weight:600;font-variant-numeric:tabular-nums}
+.rt-home b{color:var(--ink-2);font-weight:600;font-variant-numeric:tabular-nums}
 #rt-start{cursor:grab}
 #rt-start:active{cursor:grabbing}
 @media (max-width:520px){
   .rt-form{grid-template-columns:1fr 1fr}
   .rt-form>div:nth-of-type(3){grid-column:1/-1}
   .rt-form .rt-go{grid-column:1/-1}
-  .rt-hero{grid-template-columns:auto 1fr}
-  .rt-hero .big{font-size:26px}
+  .rt-hero{grid-template-columns:1fr 1fr}
+  .rt-hero>div:first-child{grid-column:1/-1}
+  .rt-hero .big{font-size:24px}
 }
 """
 
@@ -349,13 +349,13 @@ def _profile_svg(route: dict) -> str:
                    'stroke="#8FA3B8" stroke-width="1" stroke-dasharray="3 4" '
                    'opacity=".55"/>')
     out.append(f'<text x="{padl - 6}" y="{padt + 9}" text-anchor="end" '
-               'font-size="10" fill="#8FA3B8">%d</text>' % round(hi))
+               'font-size="11" fill="var(--ink-3,#8296AE)">%d</text>' % round(hi))
     out.append(f'<text x="{padl - 6}" y="{base_y}" text-anchor="end" '
-               'font-size="10" fill="#8FA3B8">%d</text>' % round(lo))
-    out.append(f'<text x="{padl}" y="{H - 4}" font-size="10" fill="#8FA3B8">'
+               'font-size="11" fill="var(--ink-3,#8296AE)">%d</text>' % round(lo))
+    out.append(f'<text x="{padl}" y="{H - 4}" font-size="11" fill="var(--ink-3,#8296AE)">'
                '0</text>')
     out.append(f'<text x="{W - padr}" y="{H - 4}" text-anchor="end" '
-               f'font-size="10" fill="#8FA3B8">{total:.1f} km</text>')
+               f'font-size="11" fill="var(--ink-3,#8296AE)">{total:.1f} km</text>')
     out.append("</svg>")
     return "".join(out)
 
@@ -393,9 +393,9 @@ def _result_html(route: dict, token: str) -> str:
             f'<div class="side"><b>+{asc} m</b><span>{asc_sub}</span></div>'
             f'<div class="side"><b>{shape}</b><span>形态 · 目标 {target:g} km'
             f'（{dev:+.1f}%）</span></div>'
-            f'<div class="side"><b>{rho:.2f}</b><span>重复度 ρ</span></div>'
+            f'<div class="side"><b>{rho:.2f}</b><span>路线重复度</span></div>'
             + (f'<div class="side"><b>{route.get("unique_km") or total:.1f} km</b>'
-               '<span>唯一路段</span></div>' if rho > 1.01 else "")
+               '<span>不重复路段</span></div>' if rho > 1.01 else "")
             + '</div>')
 
     # 打车：单程方案是「到终点打车回」，打车去山脚是「家↔山脚两段」
@@ -411,12 +411,12 @@ def _result_html(route: dict, token: str) -> str:
                          f' · <b>{mins // 2} 分钟</b> · <b>¥{fee / 2:.0f}</b>；'
                          f'跑完再打车回，来回 <b>{d_km:.0f} km</b> · '
                          f'<b>{mins} 分钟</b> · <b>¥{fee:.0f}</b>'
-                         '（按直线 ×1.35、30 km/h 估算，不是实时打车价）</span></div>')
+                         '（按常规路况估算，实际费用与耗时以叫车软件为准）</span></div>')
         else:
             taxi_html = (f'<div class="rt-home" style="margin-top:8px"><span>'
                          f'到终点后打车回起点：约 <b>{d_km:.0f} km</b>'
                          f' · <b>{mins} 分钟</b> · <b>¥{fee:.0f}</b>'
-                         '（按直线 ×1.35、30 km/h 估算，不是实时打车价）</span></div>')
+                         '（按常规路况估算，实际费用与耗时以叫车软件为准）</span></div>')
 
     usage = route.get("usage") or {}
     own = usage.get("own_km") or 0
@@ -589,21 +589,19 @@ def _form_html(start: str, km, asc, status: dict, home=None,
         else:
             st = ('<div class="rt-status"><span class="chip ok">共享路网</span>'
                   f'<span>{status.get("total_km")} km · '
-                  f'{status.get("edges")} 条边 · 更新 '
+                  f'{status.get("edges")} 段路 · 更新于 '
                   f'{esc(str(status.get("updated") or ""))}</span></div>')
     elif status.get("error"):
         st = (f'<div class="rt-warn"><span>⚠</span><span>'
               f'{esc(str(status["error"]))}</span></div>')
 
-    # 「家」到底在哪：存过就报出来，没存过就说明白（别让它是个魔法字符串）。
-    # 服务器端路网也有一个 home，但那是**建图那个人**的家，只作兜底。
     if home:
-        home_line = ('<div class="rt-home"><span>家 = <b>%.5f, %.5f</b></span>'
-                     '<span>（点结果里的「设为家」可以改）</span></div>'
+        home_line = ('<div class="rt-home"><span>常用起点（家）：<b>%.5f, %.5f</b></span>'
+                     '<span>（生成路线后可点击「设为家」修改）</span></div>'
                      % (home[0], home[1]))
     else:
-        home_line = ('<div class="rt-home"><span>家 = <b>未设置</b></span>'
-                     '<span>先用服务器上的落点，生成后在结果里点「设为家」</span></div>')
+        home_line = ('<div class="rt-home"><span>常用起点（家）：<b>未设置</b></span>'
+                     '<span>暂用默认起点，生成后可在结果下方设为家</span></div>')
 
     chips = ""
     cur = f"{km:g}" if isinstance(km, float) else ""
@@ -615,12 +613,10 @@ def _form_html(start: str, km, asc, status: dict, home=None,
         chips += (f'<a class="{on.strip()}" href="?start='
                   f'{esc(start)}&km={p:g}{tail}">{p:g} km</a>')
 
-    # 打车方式：以前只有一个「跑出去打车回」开关，家在城市里的人想练爬升
-    # （要打车去山脚）根本没有入口，于是直接勾了也没用。
-    modes = (("auto", "自动（该打车就打车）"),
-             ("loop", "只跑闭环 / 折返，不坐车"),
-             ("point", "跑出去 · 打车回"),
-             ("taxi", "打车去山脚 · 跑完打车回"))
+    modes = (("auto", "自动规划（按距离决定是否打车）"),
+             ("loop", "纯跑步（闭环 / 折返，不打车）"),
+             ("point", "单程跑出 · 打车返回"),
+             ("taxi", "打车到山脚 · 跑完打车回"))
     opts = "".join(f'<option value="{v}"{" selected" if v == mode else ""}>'
                    f'{label}</option>' for v, label in modes)
 
@@ -657,11 +653,10 @@ def _form_html(start: str, km, asc, status: dict, home=None,
             'style="margin-top:10px">生成路线</button></div></form>'
             f'<div class="rt-chips">{chips}</div>'
             f'{home_line}'
-            f'<div class="rt-home"><a href="{imp}">导入 GPX 补路网</a>'
-            '<span>别人的轨迹也能让规划多一条路（只补缺口）</span></div>'
+            f'<div class="rt-home"><a href="{imp}">导入 GPX 补充路网</a>'
+            '<span>导入他人轨迹可扩充可选路段，不覆盖已有路线</span></div>'
             '<div class="rt-hint" id="rt-hint">'
-            '「家」按你保存的位置算；没设过就先用服务器上的那个点。'
-            '也可以直接填「纬度,经度」，或生成后拖动地图上的橙色圆点微调。'
+            '起点可直接填「纬度,经度」，生成后也能拖动地图上的橙色圆点微调。'
             '</div>')
 
 
@@ -836,30 +831,28 @@ def import_page(msg: str = "", post_url: str = "/app/upload/route-gpx",
         note = (f'<div class="rt-warn"><span>⚠</span><span>{esc(msg)}</span></div>')
     body = (
         '<div class="card">'
-        '<div class="rt-home"><span>把一份 GPX 并进<b>共享路网</b>：'
-        '只补缺口，已有的路一概不动；导入的路段算「外部路网」，'
-        '检索时不当作你跑过的（不打熟路折扣）。</span></div>'
-        '<div class="rt-home"><span>两步路、佳明、悦跑圈导出的 .gpx 都行，'
-        '单文件 8 MB 以内；一个文件里有多条轨迹也可以。</span></div>'
+        '<div class="rt-home"><span>把一份 GPX 并入<b>共享路网</b>：'
+        '仅补充缺失路段，不会覆盖已有路网；导入路段归为「外部路网」，规划时仍会优先选用你跑过的熟路。</span></div>'
+        '<div class="rt-home"><span>支持两步路、佳明、悦跑圈导出的 .gpx 文件，'
+        '单文件不超过 8 MB，可包含多条轨迹。</span></div>'
         f'{note}'
         f'<input type="file" id="rt-gpx" accept=".gpx,application/gpx+xml" '
         f'data-post="{esc(post_url)}" '
         'style="position:absolute;left:-9999px;width:1px;height:1px">'
         '<label class="btn primary full" for="rt-gpx" '
         'style="margin-top:12px">选择 GPX 文件</label>'
-        '<div class="rt-hint" id="rt-imp">选好文件就会自动开始导入。</div>'
+        '<div class="rt-hint" id="rt-imp">选择文件后将自动开始导入。</div>'
         '</div>'
-        '<div class="sec"><div class="sec-head"><h2>导入之后</h2></div>'
+        '<div class="sec"><div class="sec-head"><h2>说明</h2></div>'
         '<div class="card"><div class="rt-empty">'
-        '· 路网变大的那一刻起，新的规划就能走这些路（不用重启，下一次规划自动重载）；<br>'
-        '· 想让它算「你跑过的」，还是得自己跑一遍或者用活动同步——'
-        '导入只补覆盖，不改归属；<br>'
-        '· 版权：文件由你自己提供，这里只做几何合并，不判断来源。'
+        '· 导入后立即生效，下次路线规划即可使用新增路段；<br>'
+        '· 导入仅扩充路网覆盖范围，不会计入个人跑步记录；<br>'
+        '· 请确保轨迹文件来源合法，系统仅提取路线形状用于路网补全。'
         '</div></div></div>'
         + IMPORT_JS
     )
-    return page("ROUTE · 导入 GPX", "导入 GPX 补路网",
-                "别人的轨迹也能让规划多一条路，只补缺口不覆盖。",
+    return page("ROUTE · 导入 GPX", "导入 GPX 补充路网",
+                "导入轨迹扩充可选路段，仅补缺口不覆盖已有路线",
                 body, css=CSS, back=back or ("路线规划", "/app/route"))
 
 
@@ -887,7 +880,7 @@ def render(qs: dict, web: bool = False) -> str:
 
     if client is None:
         st = {"ok": False,
-              "error": "这一版还没有路线引擎（缺 routing 模块），更新到最新版本后再试"}
+              "error": "当前版本暂未包含路线规划组件，请更新到最新版本后再试"}
     else:
         st = client.status()
     body = _form_html(start or "家", km, asc, st, home, mode=mode,

@@ -30,42 +30,42 @@ CSS = D.TOKENS + D.ALIASES + """
    类名统一 c- 前缀：这里的 hero 是「一句结论 + 一个动作」，和首页那张
    多格 hero 语义不同，混用会让两页互相牵连。 */
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
 body{margin:0;color:var(--ink);background:
-  radial-gradient(760px 420px at 82% -6%, rgba(59,130,246,.13), transparent 62%),
+  radial-gradient(760px 420px at 82% -6%, var(--brand-soft), transparent 62%),
   var(--bg);
-  background-attachment:fixed;
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
   -webkit-font-smoothing:antialiased;line-height:1.6;font-size:var(--fs-body);
   padding-bottom:env(safe-area-inset-bottom)}
 .wrap{max-width:720px;margin:0 auto;padding:20px 16px 32px}
 
 /* ---- 页头：kicker → h1 → 导语 → 胶囊（§4.11 第一段） ---- */
-.top{position:relative;margin-bottom:20px;padding-right:44px}
-.kicker{font-size:11px;font-weight:600;letter-spacing:2px;color:var(--brand-ink)}
-.top h1{margin:4px 0 0;font-size:24px;line-height:1.25;font-weight:600;letter-spacing:.2px}
+.top{position:relative;margin-bottom:20px;padding-right:52px}
+.kicker{font-size:11px;font-weight:600;letter-spacing:2px;color:var(--cyan)}
+.top h1{margin:4px 0 0;font-size:24px;line-height:1.25;font-weight:600;letter-spacing:-.4px}
 .lede{margin:6px 0 0;max-width:30em;font-size:14px;color:var(--ink-2)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
-.chip{font-size:11px;padding:4px 9px;border-radius:var(--r-pill);
+.chip{font-size:11px;padding:4px 10px;border-radius:var(--r-pill);
   border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2)}
 .chip:empty{display:none}
-.gear{position:absolute;right:0;top:0;width:36px;height:36px;border-radius:10px;
+.gear{position:absolute;right:0;top:0;width:44px;height:44px;border-radius:var(--r-2);
   border:1px solid var(--line);background:var(--surface-2);
-  display:flex;align-items:center;justify-content:center;font-size:15px;
-  color:var(--ink-2);cursor:pointer}
+  display:flex;align-items:center;justify-content:center;font-size:16px;
+  color:var(--ink-2);cursor:pointer;transition:opacity .14s}
+.gear:active{background:var(--brand-soft);border-color:var(--line-brand)}
 
-/* ---- 段控：44 高，选中用 surface-3 + 品牌描边 ---- */
-/* 五格分开，不套外框：外框的顶边会和选中项那道 1px 描边叠在一起，
-   看起来像「顶部框线画歪了」（2026-11-26 用户截图指出）。体态页也是这套。 */
+/* ---- 段控：44 高，与全站 .seg 统一风格 ---- */
 .tabs{display:flex;gap:4px;margin-bottom:20px}
-.tabs button{flex:1;height:44px;border:1px solid transparent;border-radius:var(--r-1);
-  background:var(--surface-2);color:var(--ink-3);font:inherit;font-size:14px;
-  font-weight:500;cursor:pointer;transition:.12s}
-.tabs button.on{background:var(--surface-3);border-color:var(--line-brand);
-  color:var(--brand-ink)}
+.tabs button{flex:1;height:44px;border:1px solid var(--line);border-radius:var(--r-1);
+  background:var(--surface);color:var(--ink-2);font:inherit;font-size:14px;
+  font-weight:500;cursor:pointer;transition:opacity .14s,transform .14s}
+.tabs button:active{transform:scale(.98)}
+.tabs button.on{background:var(--brand-soft);border-color:var(--line-brand);
+  color:var(--ink);font-weight:600}
 
 /* ---- 卡片 ---- */
-.card{background:var(--surface);border:1px solid var(--line);
-  border-radius:var(--r-3);padding:16px}
+.card{position:relative;overflow:hidden;background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-3);padding:16px;box-shadow:var(--e1)}
 .card+.card{margin-top:12px}
 
 /* ---- ① hero：本页唯一发光 ---- */
@@ -98,12 +98,12 @@ body{margin:0;color:var(--ink);background:
 .c-sub{font-size:12px;color:var(--ink-3);margin:14px 0 8px}
 
 /* ---- 按钮 ---- */
-.btn{border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2);
-  border-radius:var(--r-1);padding:9px 14px;font-size:14px;font-family:inherit;
-  cursor:pointer;white-space:nowrap}
-.btn:active{opacity:.82}
-.btn.primary{background:var(--brand);border-color:transparent;color:#04121F;
-  font-weight:600}
+.btn{border:1px solid var(--line-strong);background:var(--surface-2);color:var(--ink);
+  border-radius:var(--r-1);padding:9px 14px;font-size:14px;font-weight:500;font-family:inherit;
+  cursor:pointer;white-space:nowrap;transition:opacity .14s,transform .14s}
+.btn:active{opacity:.82;transform:scale(.98)}
+.btn.primary{background:var(--brand);border-color:transparent;color:var(--ink-inv);
+  font-weight:600;box-shadow:0 1px 0 rgba(255,255,255,.18) inset}
 .btn.sm{padding:7px 12px;font-size:12px;min-height:44px}
 .btn.wide{display:block;width:100%;text-align:center;margin-top:14px}
 .btn:disabled{opacity:.5}
@@ -131,14 +131,15 @@ svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
 .kv .k{font-size:11px;color:var(--ink-3);margin-top:2px}
 
 /* ---- 骨架屏 / 错误 / 空态 ---- */
-.skel{height:14px;border-radius:6px;background:linear-gradient(90deg,#16202F 25%,#22304A 37%,#16202F 63%);
+.skel{height:14px;border-radius:6px;background:linear-gradient(90deg,var(--surface-2) 25%,var(--surface-3) 37%,var(--surface-2) 63%);
   background-size:400% 100%;animation:sh 1.2s ease infinite;margin-bottom:9px}
 @keyframes sh{0%{background-position:100% 50%}100%{background-position:0 50%}}
 .empty{text-align:center;padding:22px 10px;color:var(--ink-3);font-size:14px;line-height:1.7}
 .empty b{display:block;color:var(--ink);font-size:15px;font-weight:600;margin-bottom:6px}
 .err{border-left:3px solid var(--bad);background:var(--bad-soft);border-radius:10px;
   padding:12px 14px;font-size:14px;color:var(--ink-2);line-height:1.65}
-.err b{display:block;margin-bottom:4px}
+.err.info{border-left-color:var(--brand);background:var(--brand-soft)}
+.err b{display:block;margin-bottom:4px;color:var(--ink)}
 .det{margin-top:8px;font-size:12px;color:var(--ink-3)}
 .det summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
 .quote{font-size:12px;color:var(--ink-3);background:var(--surface-2);border-radius:10px;
@@ -148,7 +149,7 @@ svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
 .chat{display:flex;flex-direction:column;gap:10px;min-height:40vh}
 .msg{max-width:86%;padding:10px 13px;border-radius:14px;font-size:14px;
   line-height:1.65;white-space:pre-wrap;word-break:break-word}
-.msg.u{align-self:flex-end;background:var(--brand);color:#F2F8FF;
+.msg.u{align-self:flex-end;background:var(--brand);color:var(--ink-inv);
   border-bottom-right-radius:5px}
 .msg.a{align-self:flex-start;background:var(--surface);border:1px solid var(--line);
   border-bottom-left-radius:5px}
@@ -180,9 +181,9 @@ svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
 .composer textarea{flex:1;border:0;outline:0;resize:none;font-family:inherit;
   font-size:14px;line-height:1.5;max-height:110px;background:transparent;
   color:var(--ink);padding:6px 0}
-.composer .send{width:34px;height:34px;border-radius:10px;border:0;
-  background:var(--brand);color:#04121F;font-size:15px;flex:0 0 auto;cursor:pointer}
-.composer .send:disabled{background:#243246}
+.composer .send{width:36px;height:36px;border-radius:10px;border:0;
+  background:var(--brand);color:var(--ink-inv);font-size:15px;font-weight:600;flex:0 0 auto;cursor:pointer}
+.composer .send:disabled{background:var(--surface-3);color:var(--ink-3)}
 
 /* ---- 设置抽屉 ---- */
 .sheet{position:fixed;inset:0;background:rgba(3,6,11,.62);display:none;z-index:40}
@@ -272,7 +273,7 @@ details.adv[open] summary{margin-bottom:8px}
   border:1px solid var(--line);background:var(--surface-2);color:var(--ink);
   font:inherit;font-size:14px}
 .dhead{display:block;font-size:16px;font-weight:600;line-height:1.45;margin:2px 0 0}
-.sk{border-radius:10px;background:linear-gradient(90deg,#16202F 25%,#22304A 37%,#16202F 63%);
+.sk{border-radius:10px;background:linear-gradient(90deg,var(--surface-2) 25%,var(--surface-3) 37%,var(--surface-2) 63%);
   background-size:400% 100%;animation:sh 1.2s ease infinite}
 .foot{text-align:center;font-size:11px;color:var(--ink-3);line-height:1.7;margin-top:24px}
 """
@@ -297,7 +298,7 @@ BODY = """
     <div class="panel-hd"><h2>模型服务</h2>
       <button class="panel-x" id="sheetX" type="button" aria-label="关闭">×</button>
     </div>
-    <div class="hint" id="setHint">填自己的 API Key 直连（例如 DeepSeek，充值走它自己的后台）。</div>
+    <div class="hint" id="setHint">填写自己的 API 密钥（如 DeepSeek），费用由对应服务商结算。</div>
 
     <div class="seg" id="aiSeg">
       <button data-on="1">开启 AI</button>
@@ -326,14 +327,17 @@ BODY = """
       <input class="f" id="apiKey" type="password" placeholder="sk-…" autocapitalize="off" spellcheck="false">
       <div class="note" id="keyNote">密钥保存在本机，用于连接你选择的服务。当前密钥：<span id="keyHint">无</span></div>
 
-      <label class="f">身份验证方式</label>
-      <select class="f" id="authStyle">
-        <option value="">自动识别（推荐）</option>
-        <option value="bearer">Authorization: Bearer</option>
-        <option value="x-api-key">x-api-key</option>
-        <option value="both">同时使用两种验证方式</option>
-      </select>
-      <div class="note" id="authNote">选择自动识别时，App 会尝试这两种验证方式，并记住这个服务地址可用的方式。</div>
+      <details class="adv">
+        <summary>高级选项 · 鉴权方式（默认自动识别）</summary>
+        <label class="f">鉴权方式</label>
+        <select class="f" id="authStyle">
+          <option value="">自动识别（推荐）</option>
+          <option value="bearer">Authorization: Bearer</option>
+          <option value="x-api-key">x-api-key</option>
+          <option value="both">同时使用两种方式</option>
+        </select>
+        <div class="note" id="authNote">默认自动识别并记住可用的鉴权方式，一般无需手动修改。</div>
+      </details>
     </div>
 
     <div id="platBox" style="display:none">
@@ -371,14 +375,14 @@ BODY = """
           <button class="btn" data-pay="20">¥ 20</button>
           <button class="btn" data-pay="50">¥ 50</button>
         </div>
-        <div class="note" id="payNote">在线支付由服务端开通，未开通时点金额会明确提示；期间可先用兑换码充值。</div>
+        <div class="note" id="payNote">暂未开通在线支付时，可先使用兑换码充值。</div>
 
         <label class="f">使用兑换码</label>
         <div class="row2">
           <input class="f" id="codeInput" placeholder="RC-XXXX-XXXX" autocapitalize="characters" spellcheck="false">
           <button class="btn primary" id="redeemBtn">兑换</button>
         </div>
-        <div class="note" id="redeemNote">兑换码由服务端生成，一次一用。</div>
+        <div class="note" id="redeemNote">每个兑换码仅限使用一次。</div>
 
         <div class="act">
           <button class="btn" id="balBtn">刷新余额</button>
@@ -388,21 +392,21 @@ BODY = """
       </div>
 
       <details class="adv">
-        <summary>高级 · 服务地址与设备令牌（一般不用管）</summary>
-        <div class="note"><label><input type="checkbox" id="platCustom" style="vertical-align:middle"> 使用自定义服务地址（自建网关 / 内网直连）</label></div>
+        <summary>高级设置 · 自定义服务地址（默认无需修改）</summary>
+        <div class="note"><label><input type="checkbox" id="platCustom" style="vertical-align:middle"> 使用自定义服务地址</label></div>
         <div id="platCustomBox" style="display:none">
-          <input class="f" id="platBase" placeholder="https://你的域名 或 http://内网IP:8300" autocapitalize="off" spellcheck="false">
-          <div class="note">可粘贴带 ?sharecode= 的完整分享链接；取消勾选即恢复官方服务。</div>
+          <input class="f" id="platBase" placeholder="https://你的域名" autocapitalize="off" spellcheck="false">
+          <div class="note">支持粘贴带分享码的完整链接；取消勾选即恢复默认官方服务。</div>
         </div>
         <input class="f" id="platToken" type="password" placeholder="登录后自动获取，也可手动粘贴" autocapitalize="off" spellcheck="false">
-        <div class="note">令牌只是登录态，余额在账号上。换设备登录会自动覆盖。</div>
+        <div class="note">凭证仅代表本机登录状态，账户余额随账号保存。</div>
       </details>
     </div>
 
     <div class="act" id="chatAct">
       <button class="btn" id="clearChatBtn">清空对话历史</button>
     </div>
-    <div class="note">历史只存在本机；清空后不可恢复。导出数据包会把它一起带走。</div>
+    <div class="note">对话记录仅保存在本机，清空后无法恢复；备份数据时会自动包含。</div>
 
     <div class="act" id="mainAct">
       <button class="btn" id="testBtn">测试连接</button>
@@ -523,15 +527,15 @@ async function api(action, body) {
   } catch (e) {
     /* 旧版这里直接抛异常，按钮会永远停在「发送中…」且没有任何提示 */
     return {ok: false, kind: 'net',
-            error: '连不上本机服务（App 内部桥接未就绪或网络异常）', detail: String(e)};
+            error: '暂时连接不上服务，请稍后重试或重启应用。', detail: String(e)};
   }
   let j;
   try { j = await r.json(); }
   catch (e) {
     const denied = r.status === 403;
     j = {ok: false, kind: denied ? 'auth' : 'error',
-         error: denied ? '平台访问凭证无效（分享链接不完整），请升级到最新版 App'
-                       : '服务返回的不是 JSON（HTTP ' + r.status + '）'};
+         error: denied ? '登录凭证已失效，请重新登录或更新到最新版本。'
+                       : '服务响应异常（状态码 ' + r.status + '），请稍后重试。'};
   }
   if (!j.ok && !j.kind) j.kind = 'error';
   return j;
@@ -540,20 +544,20 @@ async function api(action, body) {
 /* 错误要给出下一步动作，而不是只报一句红字 */
 function errBox(j, retry) {
   const map = {
-    config: ['还没配置模型服务', '打开右上角的设置，填写 API 密钥或选择平台额度。', 'gap'],
-    auth:   ['密钥无效', '请检查 API 密钥是否复制完整，或重新登录平台后再试。', 'gap'],
-    quota:  ['额度不足', '上游账户余额用完了。去供应商后台充值，或用兑换码加平台额度。', 'gap'],
-    rate:   ['请求太频繁', '等 30 秒再试。连续失败先确认账户额度。', 'retry'],
-    net:    ['网络到不了', '检查手机网络；平台额度还需要电脑开机且隧道客户端在运行。', 'retry'],
-    data:   ['数据读不到', '先在 App 里同步一次，或确认今天有数据。', 'gap'],
-    /* 算不出来 ≠ 没数据：这类是程序或本地库的问题，别让人去重新同步 */
-    bug:    ['出了个程序问题', '已经记进「我的 → 诊断日志」。点「重新生成」再试一次；还不行就把那条日志发我。', 'retry'],
-    upstream: ['模型服务报错', '这多半是上游临时故障，稍后重试。', 'retry'],
-    pay_off: ['在线支付未开通', '用兑换码充值，或联系管理员开通微信支付。', 'gap'],
-    request: ['请求被拒绝', '换一个模型试试，或检查模型名是否写错。', 'retry']
+    off:    ['AI 教练已关闭', '开启后每天生成训练建议与解读。', 'gap'],
+    config: ['尚未配置模型服务', '点击右上角设置图标，填写 API 密钥或启用平台额度。', 'gap'],
+    auth:   ['密钥验证失败', '请检查 API 密钥是否完整，或重新登录后再试。', 'gap'],
+    quota:  ['额度不足', '账户余额已用完，请充值或使用兑换码补充额度。', 'gap'],
+    rate:   ['请求过于频繁', '请等待约 30 秒后重试。', 'retry'],
+    net:    ['网络连接异常', '请检查网络连接后重试。', 'retry'],
+    data:   ['暂无训练数据', '先同步一次设备数据后再试。', 'gap'],
+    bug:    ['生成时遇到异常', '详情已记入「我的 → 诊断日志」。可点击重试，若持续出现可在反馈时附上日志。', 'retry'],
+    upstream: ['模型服务暂时不可用', '可能是服务商临时波动，请稍后重试。', 'retry'],
+    pay_off: ['暂未开通在线支付', '目前可先使用兑换码充值。', 'gap'],
+    request: ['请求参数有误', '请检查模型名称是否正确，或切换其他模型重试。', 'retry']
   };
-  const m = map[j.kind] || ['出错了', '', 'retry'];
-  const d = el('div', 'err');
+  const m = map[j.kind] || ['暂时无法完成', '', 'retry'];
+  const d = el('div', j.kind === 'off' ? 'err info' : 'err');
   d.appendChild(el('b', null, esc(m[0])));
   // 后端错误文案和标题常常是同一句（如「还没配置模型服务」）：
   // 标题已经说了，再重复一行只会把错误卡撑高，不提供新信息。
@@ -671,11 +675,11 @@ function buildMeal(home) {
   panel.appendChild(listBox);
   const addRow = el('div', 'qadd');
   const iname = el('input');
-  iname.placeholder = '加一个常吃的，比如 半碗面'; iname.maxLength = 20;
-  const addBtn = el('button', 'btn primary sm', '加');
+  iname.placeholder = '添加常吃食物，如：半碗面'; iname.maxLength = 20;
+  const addBtn = el('button', 'btn primary sm', '添加');
   addRow.appendChild(iname); addRow.appendChild(addBtn);
   panel.appendChild(addRow);
-  const ptip = el('div', 'note', '热量由模型按常见份量估，加进来就固定；之后一点即记。');
+  const ptip = el('div', 'note', '系统会按常见份量自动估算一次热量并保存，之后轻点即可记录。');
   panel.appendChild(ptip);
   const pacts = el('div', 'mfoot');
   const resetBtn = el('button', 'btn sm', '恢复默认');
@@ -727,9 +731,9 @@ function buildMeal(home) {
   if (hasGC) mrow.style.display = 'none';   // App 里由「拍照 / 描述」唤起原生菜单
   const mpicBtn = el('button', 'btn sm', '拍照 / 选图');
   const mtext = el('input');
-  mtext.placeholder = '或写一句：一碗牛肉面，两个鸡蛋';
+  mtext.placeholder = '描述吃了什么，如：一碗牛肉面';
   mtext.maxLength = 120;
-  const mestBtn = el('button', 'btn primary sm', '估');
+  const mestBtn = el('button', 'btn primary sm', '估算');
   mrow.appendChild(mpicBtn); mrow.appendChild(mtext); mrow.appendChild(mestBtn);
   card.appendChild(mrow);
   const mbusy = el('div', 'note', '');
@@ -740,7 +744,7 @@ function buildMeal(home) {
      网页上不再写第二套「保存」语义，按「记下」走的还是 `submit()`。 */
   function mealEst(blob, text) {
     mbusy.hidden = false;
-    mbusy.textContent = blob ? '在看图，通常 5–15 秒…' : '让模型按描述估一下…';
+    mbusy.textContent = blob ? '正在识别食物，约需 5–15 秒…' : '正在估算热量…';
     mpicBtn.disabled = true; mestBtn.disabled = true;
     const opt = {method: 'POST'};
     if (blob) {
@@ -754,12 +758,12 @@ function buildMeal(home) {
     return fetch('/__meal/est' + q, opt).then(r => r.json()).then(j => {
       mpicBtn.disabled = false; mestBtn.disabled = false;
       if (!j || !j.ok) {
-        mbusy.textContent = (j && j.error) || '没估出来';
+        mbusy.textContent = (j && j.error) || '估算失败，请稍后重试';
         return;
       }
       const items = (j.items || []).filter(x => x && x.name);
       if (!items.length) {
-        mbusy.textContent = '没认出食物。补一句份量再试，比如「一碗牛肉面，两个鸡蛋」。';
+        mbusy.textContent = '未能识别出食物，可补充份量后再试，例如「一碗牛肉面，两个鸡蛋」。';
         return;
       }
       picked.clear();
@@ -771,11 +775,11 @@ function buildMeal(home) {
         picked.set(it.name, {name: it.name, kcal: kc, protein_g: it.protein_g || 0});
       });
       syncBar();
-      mbusy.textContent = '模型估了 ' + items.length + ' 项 · ' + Math.round(kcal) + ' kcal'
-        + (j.note ? '（' + j.note + '）' : '') + '，核对后按「记下」。';
+      mbusy.textContent = '已识别 ' + items.length + ' 项 · 约 ' + Math.round(kcal) + ' kcal'
+        + (j.note ? '（' + j.note + '）' : '') + '，确认后点击「记下」。';
     }).catch(e => {
       mpicBtn.disabled = false; mestBtn.disabled = false;
-      mbusy.textContent = '没成功：' + ((e && e.message) || e);
+      mbusy.textContent = '识别失败：' + ((e && e.message) || '请稍后重试');
     });
   }
 
@@ -862,29 +866,37 @@ function buildMeal(home) {
     const open = panel.style.display !== 'none';
     panel.style.display = open ? 'none' : '';
     editBtn.textContent = open ? '编辑快捷食物' : '收起';
-    if (!open) { drawPanel(); ptip.textContent = '热量由模型按常见份量估，加进来就固定；之后一点即记。'; }
+    if (!open) { drawPanel(); ptip.textContent = '系统会按常见份量自动估算一次热量并保存，之后轻点即可记录。'; }
   };
   doneBtn.onclick = () => {
     panel.style.display = 'none';
     editBtn.textContent = '编辑快捷食物';
   };
+  let resetArm = 0;
   resetBtn.onclick = () => {
-    if (!confirm('恢复成内置的八样？你现在这份会被替换。')) return;
+    if (Date.now() > resetArm) {
+      resetArm = Date.now() + 4000;
+      resetBtn.textContent = '再点一次确认恢复';
+      ptip.textContent = '将恢复为默认的 8 项快捷食物，当前自定义列表会被覆盖。';
+      setTimeout(() => { if (Date.now() > resetArm) resetBtn.textContent = '恢复默认'; }, 4200);
+      return;
+    }
+    resetArm = 0;
+    resetBtn.textContent = '恢复默认';
     quickSend({action: 'reset'});
   };
 
   function addFlow() {
     const name = (iname.value || '').trim();
     if (!name || addBtn.disabled) return;
-    addBtn.disabled = true; addBtn.textContent = '估…';
-    ptip.textContent = '让模型估一下热量…';
+    addBtn.disabled = true; addBtn.textContent = '估算中…';
+    ptip.textContent = '正在估算热量…';
     quickSend({action: 'add', name: name}).then(ok => {
-      addBtn.disabled = false; addBtn.textContent = '加';
+      addBtn.disabled = false; addBtn.textContent = '添加';
       if (!ok) return;
       iname.value = '';
       const a = (home.quick || [])[0] || {};
-      ptip.textContent = '已加：' + (a.name || name) + ' ' + (a.kcal || '') + ' kcal'
-        + '（模型按常见份量估，可删掉重加）';
+      ptip.textContent = '已添加：' + (a.name || name) + '（约 ' + (a.kcal || '') + ' kcal）';
     });
   }
   addBtn.onclick = addFlow;
@@ -980,9 +992,13 @@ function buildAdvice(home) {
 
   function paint(j) {
     body.replaceChildren();
-    meta.textContent = (j.cached ? '缓存 · ' : '') + (j.model || '')
-      + (j.elapsed ? ' · ' + j.elapsed + 's' : '');
-    body.appendChild(el('b', 'dhead', esc(j.headline || '今日建议')));
+    meta.textContent = [j.cached ? '已缓存' : '', j.model || '',
+      j.elapsed ? j.elapsed + 's' : ''].filter(Boolean).join(' · ');
+    if (j.headline) {
+      body.appendChild(el('b', 'dhead', esc(j.headline)));
+    } else if (!j.focus && !(j.dos || []).length) {
+      body.appendChild(el('div', 'note', '暂未生成今日建议，可点击下方重新生成。'));
+    }
     if (j.focus) body.appendChild(el('div', 'focus', esc(j.focus)));
     if ((j.dos || []).length) {
       const ul = el('ul', 'list');
@@ -1079,7 +1095,7 @@ async function analyzeLast(btn, box) {
                 c.duration_min ? c.duration_min + ' 分钟' : ''].filter(Boolean);
   if (bits.length) box.appendChild(el('div', 'note', esc(bits.join(' · '))));
   if (j.summary) box.appendChild(el('p', 'focus', esc(j.summary)));
-  const rows = [['good', '✓', 'ic yes'], ['improve', '×', 'ic no']];
+  const rows = [['good', '✓', 'ic yes'], ['improve', '↑', 'ic warn']];
   rows.forEach(([key, mark, cls]) => {
     const its = j[key] || [];
     if (!its.length) return;
@@ -1267,7 +1283,7 @@ async function viewWeight(force) {
   /* ③ 吃法：目标四格 + 一句话。 */
   if (j.nutrition || (j.target && j.target.target_kcal)) {
     const c3 = el('div', 'card');
-    c3.appendChild(el('div', 'c-lvl3', '吃法'));
+    c3.appendChild(el('div', 'c-lvl3', '饮食建议'));
     if (j.nutrition) c3.appendChild(el('div', 'c-why', esc(j.nutrition)));
     const t = j.target || {};
     if (t.target_kcal) {
@@ -1459,9 +1475,8 @@ function fillSheet(c) {
   $('#authStyle').value = c.auth_style || '';
   const _authLabel = {bearer: 'Authorization: Bearer', 'x-api-key': 'x-api-key', both: '同时使用两种验证方式'};
   $('#authNote').textContent = c.auth_style
-    ? ('已固定用 ' + (_authLabel[c.auth_style] || c.auth_style) + '（连接失败时需要手动更换验证方式）')
-    : ('自动识别，上次可用的验证方式为 ' + (_authLabel[c.auth_effective] || 'Bearer')
-       + (c.session_on ? '。已自动添加 x-opencode-session 会话信息' : ''));
+    ? ('已固定使用 ' + (_authLabel[c.auth_style] || c.auth_style) + '（若连接失败可切换其他方式）')
+    : ('自动识别（当前使用 ' + (_authLabel[c.auth_effective] || 'Bearer') + '）');
   /* 官方服务地址出厂内置，界面上不再让用户填；只有勾了「自定义」才显示输入框 */
   const auto = c.platform_auto !== false;
   const cb = $('#platCustom');
@@ -1570,7 +1585,7 @@ async function sendSms() {
   let left = 60;
   btn.disabled = true;
   const t = setInterval(() => {
-    btn.textContent = left > 0 ? left + 's' : '发验证码';
+    btn.textContent = left > 0 ? left + 's' : '重新发送';
     if (left-- <= 0) { clearInterval(t); btn.disabled = false; }
   }, 1000);
 }
@@ -1651,10 +1666,10 @@ function refreshSub() {
   const c = STATE.config;
   const s = $('#sub');
   if (!c) { s.textContent = ''; return; }
-  if (c.ai_enabled === false) { s.textContent = 'AI 已关闭 · 点右上角设置可重新打开'; return; }
-  if (!c.configured) { s.textContent = '还没配置模型服务 · 点右上角设置'; return; }
-  const mode = c.mode === 'platform' ? '平台额度' : '自己的 API 密钥';
-  s.textContent = mode + ' · ' + (c.model || '') + ' · ' + (c.provider_label || '');
+  if (c.ai_enabled === false) { s.textContent = 'AI 已关闭 · 点击右上角设置开启'; return; }
+  if (!c.configured) { s.textContent = '尚未配置模型服务 · 点击右上角设置'; return; }
+  const mode = c.mode === 'platform' ? '平台额度' : '自配 API 密钥';
+  s.textContent = [mode, c.model || '', c.provider_label || ''].filter(Boolean).join(' · ');
 }
 
 function switchTab(t) {
@@ -1692,7 +1707,7 @@ if (clearBtn) clearBtn.onclick = async () => {
   if (Date.now() > clearArm) {
     clearArm = Date.now() + 4000;
     clearBtn.textContent = '再点一次确认清空';
-    clearBtn.style.color = '#E06A5F';
+    clearBtn.style.color = 'var(--bad)';
     if (msg) msg.textContent = '清空后聊天记录不可恢复（导出包里的那份还在）';
     setTimeout(() => {
       if (Date.now() > clearArm) {

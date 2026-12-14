@@ -449,7 +449,7 @@ def _slot(inner: str, mode: str) -> str:
             + inner + '</div></div>')
 
 
-def _scr(idx: int, kick: str, inner: str, mode: str, save: bool) -> str:
+def _scr(idx: int, kick: str, inner: str, mode: str, save: bool, year: int = 2026) -> str:
     th = THEMES.get(idx, THEMES[0])
     style = (f'--acc:{th["acc"]};--acc2:{th["acc2"]};'
              f'--soft:{_rgba(th["acc"], .16)};'
@@ -459,7 +459,7 @@ def _scr(idx: int, kick: str, inner: str, mode: str, save: bool) -> str:
     if mode != "share":
         cls += {3: " mapscr", 4: " dayscr", 11: " summaryscr"}.get(idx, "")
     if mode == "share":
-        tag = '<span class="wm">2026 · RunnerCoach</span>'
+        tag = f'<span class="wm">{year} · RunnerCoach</span>'
     else:
         tag = f'<span class="idx">{idx + 1:02d} / 12</span>'
     btn = (f'<a class="save" href="/year/card/{idx}.png" download>'
@@ -692,7 +692,7 @@ def _speed(f, mode) -> str:
                  f'<div class="t"><b>{_dur(p["sec"])}</b>'
                  f'<small>{_pace(p["pace"])}/km</small></div></div>')
     return (f'<div class="big">{len(f.pb)}<span class="u">个距离</span></div>'
-            '<p class="lead">四张成绩单。<br>官方成绩优先，自测标明来源。</p>'
+            f'<p class="lead">{len(f.pb)} 份成绩单。<br>官方成绩优先，自测标明来源。</p>'
             f'<div class="mid"><div>{rows}</div>'
             f'<div class="stat3">'
             f'<div><b>{f.pb_improved}</b><small>比去年快的距离</small></div>'
@@ -912,8 +912,7 @@ def _keyword(f, kw, mode) -> str:
             f'<div><b>{wk:.0f}</b><small>周均 km</small></div>'
             f'<div><b>{active:.0f}%</b><small>出勤率</small></div></div>'
             '<div class="grow"></div>'
-            '<div class="note">标签由规则给出，每一项都能回指数据；'
-            '不做玄学测试。</div>')
+            '<div class="note">关键词均来自全年真实训练数据。</div>')
 
 
 def _summary(f, kw, mode) -> str:
@@ -931,13 +930,13 @@ def _summary(f, kw, mode) -> str:
             f'<div class="row"><b>{(f.longest or {}).get("km", 0)} km</b>'
             '<span>单次最长</span></div></div>'
             '<div class="grow"></div>'
-            '<div class="note">2027，继续跑。</div>')
+            f'<div class="note">{f.year + 1}，继续跑。</div>')
 
 
 def _screens(f, kw, mode="story"):
     """返回 12 屏 (idx, kicker, inner) 列表。一屏一个主角。"""
     return [
-        (0, "ROUTE · 2026", _cover(f, mode)),
+        (0, f"ROUTE · {f.year}", _cover(f, mode)),
         (1, "总量", _totals(f, mode)),
         (2, "节奏", _rhythm(f, mode)),
         (3, "地图", _map(f, mode)),
@@ -976,7 +975,7 @@ def render(store, year: int, today: dt.date | None = None,
     f, kw = rep["facts"], rep["keywords"]
     obj = yearreport.Facts(**f)
     obj.preview = (st == "preview") or (force and st == "locked")
-    body = "".join(_slot(_scr(i, k, inner, "story", True), "story")
+    body = "".join(_slot(_scr(i, k, inner, "story", True, obj.year), "story")
                    for i, k, inner in _screens(obj, kw, "story"))
     cls = "wrapdeck" if all_screens else "deck"
     return _shell(body, f"{year} 年报", cls=cls)
@@ -993,7 +992,7 @@ def share_html(store, year: int, idx: int, today: dt.date | None = None,
     obj.preview = (status(year, today) == "preview")
     for i, k, inner in _screens(obj, kw, "share"):
         if i == idx:
-            screen = _scr(i, k, inner, "share", False)
+            screen = _scr(i, k, inner, "share", False, obj.year)
             return (
                 '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
                 f'<title>{year} 年报 · {idx}</title><style>{CSS}'

@@ -16,19 +16,19 @@
 TOKENS = """
 :root{
   /* 底色：4 级。页面底不用纯黑，留一点蓝，屏幕上才有层次 */
-  --bg:#070B12; --surface:#0D141F; --surface-2:#111B29; --surface-3:#16233A;
+  --bg:#070B12; --surface:#0E1624; --surface-2:#141F32; --surface-3:#1B2A43;
   /* 发丝线：**白色透明，不用蓝**。蓝色描边会让整页像线框图 */
-  --line:rgba(255,255,255,.065); --line-brand:rgba(96,165,250,.22);
+  --line:rgba(255,255,255,.075); --line-brand:rgba(96,165,250,.28);
   /* 比 --line 再实一档的白：开关槽、输入框底这类「需要摸得到」的控件 */
-  --line-strong:rgba(255,255,255,.12);
+  --line-strong:rgba(255,255,255,.15);
   /* 文字：3 级。ink-3 也要过 4.5:1，暗屏下才读得清 */
-  --ink:#E9F0F8; --ink-2:#A6B8CD; --ink-3:#7A8DA4; --ink-inv:#F2F7FF;
+  --ink:#EDF3FA; --ink-2:#AFC0D6; --ink-3:#8296AE; --ink-inv:#F4F8FF;
   /* 品牌 / 语义：主色只做关键动作、当前选中、数据强调，不做大面积背景 */
-  --brand:#2563EB; --brand-soft:rgba(37,99,235,.12); --brand-ink:#9CC6FF;
+  --brand:#2563EB; --brand-soft:rgba(37,99,235,.15); --brand-ink:#9CC6FF;
   --cyan:#22D3EE; --cyan-soft:rgba(34,211,238,.13);
-  --ok:#3FD39A; --ok-soft:rgba(63,211,154,.10);
-  --warn:#F5A524; --warn-soft:rgba(245,165,36,.10);
-  --bad:#F2555A;  --bad-soft:rgba(242,85,90,.10);
+  --ok:#3FD39A; --ok-soft:rgba(63,211,154,.12);
+  --warn:#F5A524; --warn-soft:rgba(245,165,36,.12);
+  --bad:#F2555A;  --bad-soft:rgba(242,85,90,.12);
   /* 语义色描边：比实色轻、比 soft 实，跟着皮肤一起换 */
   --ok-line:rgba(63,211,154,.28); --warn-line:rgba(245,165,36,.28);
   --bad-line:rgba(242,85,90,.28); --cyan-line:rgba(34,211,238,.30);
@@ -46,9 +46,9 @@ TOKENS = """
   --sp-6:24px; --sp-8:32px;
   /* 圆角：4 档，按组件分，不再「一张卡一个值」 */
   --r-1:10px; --r-2:14px; --r-3:18px; --r-pill:999px;
-  /* 阴影：e1 普通卡（黑影 + 发丝线），e2 hero（品牌描边 + 蓝影，一页一处） */
-  --e1:0 1px 0 rgba(255,255,255,.03), 0 6px 18px -12px rgba(0,0,0,.9);
-  --e2:0 0 0 1px rgba(96,165,250,.20), 0 20px 44px -28px rgba(37,99,235,.45);
+  /* 阴影：e1 普通卡（顶部细微高光 + 柔和黑影），e2 hero（品牌描边 + 蓝影，一页一处） */
+  --e1:0 1px 0 rgba(255,255,255,.05) inset, 0 8px 24px -14px rgba(0,0,0,.85);
+  --e2:0 1px 0 rgba(147,197,253,.14) inset, 0 0 0 1px rgba(96,165,250,.26), 0 20px 44px -26px rgba(37,99,235,.48);
 }
 """
 
@@ -60,6 +60,7 @@ ALIASES = """
   --surface2:var(--surface-2);
   --line2:var(--line);
   --ink2:var(--ink-2);
+  --ink3:var(--ink-3);
   --muted:var(--ink-2);
   --faint:var(--ink-3);
   --amber:var(--warn); --amber-soft:var(--warn-soft);
