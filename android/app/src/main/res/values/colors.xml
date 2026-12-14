@@ -5,7 +5,7 @@
     <color name="bg">#070B12</color>
     <color name="surface">#0E1624</color>
     <color name="surface2">#141F32</color>
-    <!-- 发丝线：白透明，与 design.py --line 对齐 -->
+    <!-- 发丝线：白透明，与 design.py 的 line 变量一致 -->
     <color name="line">#14FFFFFF</color>
     <color name="ink">#EDF3FA</color>
     <color name="ink2">#AFC0D6</color>
