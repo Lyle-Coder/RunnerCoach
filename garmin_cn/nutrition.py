@@ -29,6 +29,7 @@ import os as _os
 import re
 from pathlib import Path
 
+from . import i18n as I18N
 from .metrics import num
 
 GOALS = {
@@ -109,7 +110,7 @@ QUICK_MAX = 20
 QUICK_PROMPT = (
     "你在给跑步爱好者估算「一次常吃份量」的热量。用户只给食物名字，可能带份量"
     "（比如「米饭 一碗」「半碗面」）。按最常见的份量估：一碗米饭约 150g、"
-    "一个鸡蛋约 50g、一盒酸奶约 100g。只输出一个 JSON 对象，不要解释、不要代码块："
+    "一个鸡蛋约 50g、一盒酸奶约 100g。只输出一个 JSON 对象，不要解释、不要代码块（note 用简短一句）："
     '{"kcal": 整数, "protein_g": 数字(一位小数), "note": "份量假设，15 字以内"}'
 )
 
@@ -163,7 +164,7 @@ def quick_estimate(name: str) -> dict:
     nm = str(name or "").strip()[:20]
     if not nm:
         raise ValueError("先写食物名字")
-    msg = [{"role": "system", "content": QUICK_PROMPT},
+    msg = [{"role": "system", "content": QUICK_PROMPT + I18N.ai_rule()},
            {"role": "user", "content": nm}]
     r = llm.chat(msg, temperature=0.2, max_tokens=240)
     obj = _json_obj(r.get("text") or "")
@@ -233,7 +234,7 @@ def add_meals(date: str, items: list[dict], clock: str | None = None) -> dict:
 
 # ---------------------------------------------------------------- 拍照识热量
 MEAL_PROMPT = """你是运动营养师。看照片识别食物，估算**整份**的份量与营养。
-只返回 JSON 对象本身，不要解释、不要写思考过程、不要英文、不要 markdown 围栏：
+只返回 JSON 对象本身，不要解释、不要写思考过程、不要额外说话、不要 markdown 围栏：
 {"items":[{"name":"米饭","grams":200,"kcal":232,"protein_g":4.8,"carb_g":51.6,"fat_g":0.6}],"note":"可选的一句提醒"}
 规则：
 - 按照片里实际可见的份量估，拿不准取常见中位数；
@@ -312,6 +313,9 @@ def estimate_meal(image_b64: str, mime: str = "image/jpeg",
         system = MEAL_PROMPT + (
             "\n注意：这次没有照片，只有文字描述。"
             "按描述里的食物逐项估，不要因为没图就返回空 items，也不要要求用户补图。")
+    if I18N.is_en():
+        system += ("\nLanguage: write food names and the note in English. "
+                   "Keep grams and nutrition numbers unchanged.")
 
     msg = [
         {"role": "system", "content": system},
@@ -326,7 +330,7 @@ def estimate_meal(image_b64: str, mime: str = "image/jpeg",
         retry = msg + [
             {"role": "assistant", "content": (r.get("text") or "")[:800]},
             {"role": "user", "content": (
-                "上面那段不是我要的格式。只输出 JSON 对象，不要解释、不要英文。"
+                "上面那段不是我要的格式。只输出 JSON 对象，不要解释、不要额外说话。"
                 "把这一餐的食物逐项列出；认不出具体菜名就写可见/提到的品类；"
                 "份量拿不准按常见份量估，不要返回空 items。")},
         ]

@@ -70,9 +70,9 @@ CSS = """
 .pt-pmstat{align-self:start;margin-top:3px;padding:2px 8px;
   border:1px solid var(--line);border-radius:999px;font-size:11px;
   color:var(--ink-3);white-space:nowrap}
-.pt-pmstat.lv-ok{color:var(--ok);border-color:rgba(63,211,154,.34)}
-.pt-pmstat.lv-mild{color:var(--warn);border-color:rgba(245,165,36,.34)}
-.pt-pmstat.lv-clear{color:var(--bad);border-color:rgba(242,85,90,.34)}
+.pt-pmstat.lv-ok{color:var(--ok);border-color:var(--ok-line)}
+.pt-pmstat.lv-mild{color:var(--warn);border-color:var(--warn-line)}
+.pt-pmstat.lv-clear{color:var(--bad);border-color:var(--bad-line)}
 .pt-pms{grid-column:1/-1;overflow:hidden;font-size:11px;color:var(--ink-3);
   text-overflow:ellipsis;white-space:nowrap}
 .pt-pmbody{padding:2px 0 14px}

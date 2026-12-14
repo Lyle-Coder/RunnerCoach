@@ -89,6 +89,8 @@ def main(argv=None) -> int:
                     help="发布后清掉没被 latest.json / by-base 引用的历史包")
     ap.add_argument("--prune-only", action="store_true",
                     help="只清理历史包，不上传")
+    ap.add_argument("--force", action="store_true",
+                    help="同版本文件已存在时仍然覆盖（会让缓存继续发旧包）")
     ap.add_argument("--probe", action="store_true",
                     help="额外塞一个 _packprobe.py：只有代码包真的接管导入才 import 得到，"
                          "用来验证机制（正式发版别开）")
@@ -103,9 +105,16 @@ def main(argv=None) -> int:
     # codepack.py 永不进包：它是「装载器」，必须始终来自 APK。
     # 否则一个坏包会把装载逻辑自己换掉，下一次连回退的能力都没有。
     ALWAYS_LOCAL = {"codepack.py"}
-    files = sorted(p for p in SRC.glob("*.py") if p.name not in ALWAYS_LOCAL)
+    # **必须递归**：`garmin_cn/routing/` 是子包，只 glob("*.py") 会漏掉它，
+    # 线上就变成「ModuleNotFoundError: No module named 'garmin_cn.routing'」——
+    # 页面明明是新版、引擎却不在包里（2026-12-11 真机撞到）。
+    files = sorted(p for p in SRC.rglob("*.py")
+                   if p.name not in ALWAYS_LOCAL and "__pycache__" not in p.parts)
     if only:
-        files = [p for p in files if p.stem in only]
+        # 按文件名筛（和以前一样）：`--only routeui,routing` 里 routing 是子包，
+        # 命中它目录下的任何一个文件都算带上。
+        files = [p for p in files
+                 if p.stem in only or p.parent.name in only]
     if not files:
         print("× 没有要发布的模块")
         return 2
@@ -114,11 +123,23 @@ def main(argv=None) -> int:
         return 2
 
     fname = f"code-{ver}.zip"
+    # 同版本重发：文件名就是版本号，客户端和 CDN 都会永久缓存，覆盖等于白改。
+    if not a.force:
+        try:
+            r = _ssh(a, f"test -f {REMOTE_DIR}/{fname} && echo yes")
+            exists = "yes" in (r.stdout or "")
+        except Exception:      # noqa: BLE001
+            exists = False
+        if exists:
+            print(f"× 线上已经有 {fname}，同名重发会被缓存住（客户端还会校验 sha256 失败）")
+            print("  换个版本号（-N 加一）再发；确实要覆盖就加 --force。")
+            return 4
     out = ROOT / "dist" / fname
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for p in files:
-            z.write(p, f"garmin_cn/{p.name}")
+            # 子包要带上相对路径；as_posix 保证 Windows 上也用 `/`
+            z.write(p, "garmin_cn/" + p.relative_to(SRC).as_posix())
         if a.probe:
             z.writestr("garmin_cn/_packprobe.py",
                        f'"""发布验证用的探针：这个文件只存在于代码包里。"""\n'
@@ -174,6 +195,24 @@ def main(argv=None) -> int:
     if meta["sha256"] not in out_txt:
         print("× latest.json 与刚上传的不一致")
         return 1
+    # ---- CDN 自检 --------------------------------------------------------
+    # 代码包目前**仍走主域名**（客户端拿 platform_base 拼相对路径），所以这里
+    # 只在 CDN 上做一次「能不能取到 + 字节对不对」的探测：规则先准备好，
+    # 等客户端支持绝对地址那天，切过去只需要改一行。取不到不算失败——
+    # 这条路径还不承载真实流量，别让发布被一个还没上线的通道卡住。
+    try:
+        import cdnwarm
+
+        _base = cdnwarm.remote_cdn_base(a)
+        if _base:
+            print()
+            print(f"→ CDN 预检（{_base}，代码包尚未切过去）")
+            if not cdnwarm.warm(a, _base, f"/v1/code/{fname}",
+                                meta["sha256"], len(data)):
+                print("  提示：代码包在 CDN 上取不到，但客户端仍走主域名，不影响本次发布")
+    except ImportError:
+        pass
+
     print("\n发布完成。客户端下次启动会取到：")
     print(f"  {ver} / {len(data) / 1024:.0f} KB")
     print(f"  适用 APK {base_ver}（其它版本按 by-base/ 各自的索引取，互不影响）")

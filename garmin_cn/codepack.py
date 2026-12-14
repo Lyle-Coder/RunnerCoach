@@ -278,7 +278,12 @@ def _manifest(force: bool = False, timeout: float = 8) -> dict:
         # 带上自己的 APK 版本：服务端按 base 各存一份索引，老 APK 才拿得到
         # 「给它打的包」。不带这个参数时服务端行为不变（回最新那份）。
         cur = _app_version()
-        url = f"{base}/v1/code/latest?base={urllib.parse.quote(cur, safe='')}"
+        # 带一个每 10 分钟变一次的参数：CDN 如果按完整 URL 缓存，这能绕开
+        # 一年期的长缓存；但阿里云默认**忽略查询参数**，实测带随机串仍命中
+        # 同一份旧索引（2026-12-06）。真正可靠的是把 CDN 规则里
+        # `/v1/*/latest` 设成 0 秒——这里只是多加一层，成本为零。
+        url = (f"{base}/v1/code/latest?base={urllib.parse.quote(cur, safe='')}"
+               f"&t={int(time.time() // 600)}")
         req = urllib.request.Request(url,
                                      headers={"User-Agent": "RunnerCoach/code"})
         with urllib.request.urlopen(req, timeout=max(0.5, timeout)) as r:

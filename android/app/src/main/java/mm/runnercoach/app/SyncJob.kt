@@ -54,6 +54,15 @@ class SyncJob : JobService() {
                             run.optDouble("km", 0.0), run.optLong("mins", 0),
                             run.optInt("pace_s", 0), run.optString("date"))
                     }
+                    // 「今早练什么」。Python 侧已经把「休息日 / 已经练过 /
+                    // 今天没同步上」都筛掉了，这里只在真拿到内容时弹。
+                    // nudge 也发：早上回前台更该看到今天安排，而 Python 侧
+                    // 用 NOTICE_DAY 保证一天一条，不会因为多跑一轮就重复。
+                    val notice = o.optJSONObject("notice")
+                    if (notice != null) {
+                        Notify.emitCoach(applicationContext,
+                            notice.optString("title"), notice.optString("body"))
+                    }
                 } catch (t: Throwable) {
                     Log.w(TAG, "通知这一段失败（不影响补传）", t)
                 }

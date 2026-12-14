@@ -1,0 +1,173 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>2026 年报 · 0</title><style>
+:root{
+  --bg:#070B12; --surface:#0D141F; --surface-2:#111B29;
+  --line:rgba(255,255,255,.065); --line-strong:rgba(255,255,255,.12);
+  --ink:#E9F0F8; --ink-2:#A6B8CD; --ink-3:#7A8DA4;
+  --brand:#2563EB; --brand-ink:#9CC6FF; --cyan:#22D3EE;
+  --ok:#3FD39A; --warn:#F5A524; --bad:#F2555A; --blue:#5EA0FF;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased}
+body{overflow-x:hidden}
+.deck{display:flex;gap:18px;overflow-x:auto;scroll-snap-type:x mandatory;
+  padding:18px calc(50vw - 180px);align-items:center;min-height:100vh}
+.slot{flex:0 0 auto;position:relative;scroll-snap-align:center}
+.frame{position:absolute;left:0;top:0;width:360px;height:640px;
+  transform-origin:top left}
+.scr{position:relative;width:360px;height:640px;padding:30px 24px 64px;
+  background:
+    radial-gradient(120% 86% at 82% -8%, var(--soft) 0%, transparent 58%),
+    radial-gradient(90% 60% at -10% 108%, var(--soft2) 0%, transparent 62%),
+    linear-gradient(180deg, var(--bg1) 0%, var(--bg2) 100%);
+  border:1px solid var(--line);border-radius:22px;overflow:hidden;
+  display:flex;flex-direction:column}
+.scr.share{height:450px;padding:26px 24px 22px}
+.idx{position:absolute;right:18px;top:16px;font-size:10px;color:var(--ink-3);
+  letter-spacing:.8px}
+.kick{font-size:10.5px;letter-spacing:1.6px;color:var(--acc);opacity:.82;
+  text-transform:uppercase}
+.big{font-size:56px;font-weight:700;letter-spacing:-1.5px;line-height:1;
+  font-variant-numeric:tabular-nums;margin-top:10px}
+.big .u{font-size:16px;color:var(--ink-3);font-weight:400;margin-left:6px;
+  letter-spacing:0}
+.lead{font-size:13px;line-height:1.7;color:var(--ink-2);margin:12px 0 0}
+.lead b{color:var(--ink);font-weight:600}
+.tag{align-self:flex-start;font-size:11px;color:var(--acc);
+  background:var(--soft);border:1px solid var(--soft);
+  padding:4px 9px;border-radius:999px}
+.year{font-size:86px;font-weight:750;letter-spacing:-4px;line-height:.92;
+  margin-top:16px;background:linear-gradient(180deg,#EAF2FF,#7FA7D8);
+  -webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.grow{flex:1;min-height:8px}
+.mid{margin:auto 0;width:100%}
+.foot{font-size:10.5px;color:var(--ink-3);line-height:1.6}
+.four{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);
+  border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:16px}
+.four div{background:var(--surface);padding:13px 12px}
+.four b{display:block;font-size:23px;letter-spacing:-.5px;
+  font-variant-numeric:tabular-nums}
+.four div:first-child b{color:var(--acc)}
+.split{display:flex;height:6px;border-radius:3px;overflow:hidden;
+  background:var(--soft);margin-top:12px}
+.split i{display:block;height:100%}
+.split i:first-child{background:var(--acc)}
+.four small{color:var(--ink-3);font-size:10.5px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.chips span{font-size:11px;color:var(--ink-2);border:1px solid var(--line-strong);
+  padding:4px 9px;border-radius:999px}
+.note{border-left:2px solid var(--brand);padding-left:10px;font-size:11.5px;
+  color:var(--ink-2);line-height:1.7;margin-top:12px}
+.mini{font-size:11px;color:var(--ink-3);margin-top:10px;line-height:1.6}
+.save{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;
+  margin-top:12px;font-size:11.5px;color:var(--ink-2);text-decoration:none;
+  border:1px solid var(--line-strong);border-radius:999px;padding:6px 12px}
+.save:active{background:var(--surface-2)}
+.share .save,.share .foot,.share .idx{display:none}
+/* 分享卡只有 450 高（1080×1350 ÷3），比故事屏矮 190：图表和留白要收紧，
+   否则第 6/7/8/10/12 屏会溢出被裁。 */
+.share{padding:20px 20px 14px}
+.share .big{font-size:46px;margin-top:6px}
+.share .lead{font-size:12px;margin-top:8px;line-height:1.6}
+.share .mini{display:none}
+.share .stat3{margin-top:9px}
+.share .stat3 div{padding:7px 8px}
+.share .stat3 b{font-size:14px}
+.share .pbrow{padding:7px 0}
+.share .pbrow .t b{font-size:15px}
+.share .ringrow svg{flex:0 0 142px;width:142px;height:142px}
+.share .ringleg b{font-size:18px}
+.share .clockwrap svg{width:176px;height:176px}
+.share .area{height:80px}
+.share .bars{height:60px}
+.share .spark{margin-top:8px}
+.share .spark svg{height:26px}
+.share .note{font-size:10.5px;margin-top:8px;padding-left:8px}
+.share .chips{margin-top:8px}
+.share .kwev{margin-top:6px}
+.share .kwbig{font-size:34px}
+.share .halo{width:170px;height:170px;top:40%}
+.wm{position:absolute;right:18px;top:16px;font-size:9.5px;color:var(--ink-3);
+  letter-spacing:.4px}
+.row{display:flex;align-items:baseline;justify-content:space-between;gap:10px;
+  padding:9px 0;border-bottom:1px solid var(--line);font-size:12px}
+.row:last-child{border-bottom:0}
+.row b{font-size:17px;font-variant-numeric:tabular-nums;letter-spacing:-.3px}
+.row span{color:var(--ink-3);font-size:10.5px}
+.hero-track{width:100%;height:178px;display:block;margin-top:10px}
+.bars{display:flex;align-items:flex-end;gap:3px;height:88px;margin-top:14px}
+.bars i{flex:1;background:var(--soft2);border-radius:2px 2px 0 0;
+  min-height:2px}
+.bars i.hot{background:var(--acc)}
+.bars i.cur{background:var(--acc)}
+.map{display:grid;grid-template-columns:repeat(60,1fr);gap:1px;margin-top:14px}
+.map i{aspect-ratio:1;background:rgba(255,255,255,.05);border-radius:.5px}
+.map i.on{background:rgba(34,211,238,.55)}
+.map i.hot{background:var(--cyan)}
+.zbar{display:flex;height:14px;border-radius:7px;overflow:hidden;margin-top:16px}
+.zbar i{display:block;height:100%}
+.legt{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;font-size:10.5px;
+  color:var(--ink-3)}
+.legt b{color:var(--ink-2);font-weight:600}
+.sw{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:5px}
+.scr.mapscr{padding:22px 14px 54px}
+.scr.dayscr{padding:24px 18px 54px}
+.scr.summaryscr{padding:30px 26px 64px}
+.wm-year{position:absolute;right:-8px;bottom:-16px;font-size:118px;font-weight:800;
+  letter-spacing:-6px;color:var(--acc);opacity:.055;line-height:1;pointer-events:none}
+.halo{position:absolute;width:220px;height:220px;border-radius:50%;
+  background:radial-gradient(circle,var(--soft) 0%,transparent 68%);
+  left:50%;top:44%;transform:translate(-50%,-50%);pointer-events:none}
+.spark{display:grid;grid-template-columns:44px 1fr 34px;align-items:center;gap:8px;
+  font-size:10px;color:var(--ink-3);margin-top:12px}
+.spark svg{width:100%;height:34px;display:block}
+.spark b{font-size:12px;color:var(--ink-2);text-align:right;
+  font-variant-numeric:tabular-nums}
+.area{width:100%;height:118px;display:block;margin-top:10px}
+.axis{display:flex;justify-content:space-between;font-size:9.5px;color:var(--ink-3);
+  margin-top:2px;letter-spacing:.2px}
+.ringrow{display:flex;align-items:center;gap:14px;margin-top:8px}
+.ringrow svg{flex:0 0 176px;width:176px;height:176px;margin-left:-6px}
+.ringleg{display:grid;gap:10px}
+.ringleg div{font-size:10.5px;color:var(--ink-3)}
+.ringleg b{display:block;font-size:22px;color:var(--ink);letter-spacing:-.3px;
+  font-variant-numeric:tabular-nums}
+.clockwrap{display:flex;justify-content:center;margin-top:4px}
+.clockwrap svg{width:236px;height:236px}
+.pbrow{position:relative;display:flex;justify-content:space-between;
+  align-items:flex-end;padding:13px 0;border-bottom:1px solid var(--line)}
+.pbrow .fill{position:absolute;left:0;bottom:0;height:100%;
+  background:linear-gradient(90deg,var(--soft),transparent);border-radius:2px}
+.pbrow .d{position:relative;font-size:11px;color:var(--ink-2)}
+.pbrow .d small{display:block;font-size:9.5px;color:var(--ink-3);margin-top:2px}
+.pbrow .t{position:relative;text-align:right}
+.pbrow .t b{font-size:17px;letter-spacing:-.3px;font-variant-numeric:tabular-nums}
+.pbrow .t small{display:block;font-size:9.5px;color:var(--ink-3)}
+.cover-ring{position:absolute;right:-70px;top:38px;width:230px;height:230px;
+  border-radius:50%;border:1px solid var(--soft);
+  box-shadow:inset 0 0 0 28px transparent;pointer-events:none}
+.cover-ring:after{content:"";position:absolute;inset:34px;border-radius:50%;
+  border:1px dashed rgba(255,255,255,.06)}
+.summaryscr .big,.summaryscr .lead,.summaryscr .chips,.summaryscr .row{
+  position:relative;z-index:1}
+.kwbig{font-size:40px;font-weight:700;letter-spacing:-1px;line-height:1.1;
+  margin-top:6px}
+.kwev{font-size:12px;color:var(--ink-3);margin-top:8px;line-height:1.7}
+.hours{display:flex;align-items:flex-end;gap:2px;height:44px;margin-top:12px}
+.hours i{flex:1;background:var(--soft2);border-radius:1px;min-height:1px}
+.center{display:flex;align-items:center;gap:16px}
+.stat3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1px;background:var(--line);
+  border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:14px}
+.stat3 div{background:var(--surface);padding:10px 9px}
+.stat3 b{display:block;font-size:16px;letter-spacing:-.3px;
+  font-variant-numeric:tabular-nums}
+.stat3 small{font-size:9.5px;color:var(--ink-3)}
+.wrapdeck{display:grid;grid-template-columns:repeat(3,360px);gap:18px;
+  padding:18px;justify-content:center}
+.wrapdeck .slot{width:360px;height:640px}
+.wrapdeck .frame{transform:none}
+@media (max-width:420px){
+  .deck{padding:10px 12px}
+}
+html,body{margin:0;background:#070B12;width:1080px;height:1350px;overflow:hidden}.card{width:1080px;height:1350px;overflow:hidden}.card .frame{position:absolute;left:0;top:0;transform:scale(3);transform-origin:top left}</style></head><body><div class="card"><div class="frame"><div class="scr share" style="--acc:#9CC6FF;--acc2:#22D3EE;--soft:rgba(156,198,255,0.16);--soft2:rgba(34,211,238,0.1);--bg1:#0B1730;--bg2:#070B12"><span class="wm">2026 · RunnerCoach</span><div class="kick">ROUTE · 2026</div><div class="cover-ring"></div><span class="tag">你的第 3 个跑步年</span><div class="year">2026</div><p class="lead">3,308 km，420 次出门，249 天在动。</p><div class="grow"></div><svg viewBox="0 0 320 80" width="100%" height="80" aria-hidden="true"><path d="M2 68 C 80 68, 84 18, 160 18 S 260 66, 318 26" fill="none" stroke="rgba(156,198,255,.35)" stroke-width="1.5" stroke-dasharray="3 5"/><circle cx="2" cy="68" r="3" fill="var(--ok)"/><circle cx="318" cy="26" r="3" fill="var(--brand-ink)"/></svg><div class="foot" style="margin-top:12px">点击继续 · 共 12 屏</div></div></div></div></body></html>

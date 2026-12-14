@@ -132,6 +132,8 @@ def main() -> int:
                     help="发布后只保留最近 N 个 APK（默认 1：只留刚发的）；不加就不动历史包")
     ap.add_argument("--prune-only", action="store_true",
                     help="只清理历史 APK，不上传（配合 --prune N）")
+    ap.add_argument("--force", action="store_true",
+                    help="线上已有同版本且内容不同时仍然覆盖（会让缓存继续发旧包）")
     ap.add_argument("--allow-mismatch", action="store_true",
                     help="包内 __version__ 与 versionName 不一致时仍然发布（不推荐）")
     a = ap.parse_args()
@@ -164,6 +166,21 @@ def main() -> int:
     meta = {"version": version, "version_code": code, "file": fname,
             "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
             "notes": a.notes, "published": time.strftime("%Y-%m-%d")}
+
+    # 同名重发会撞上「永久缓存」：文件名里就是版本号，CDN/浏览器看到同一个名字
+    # 就不再回源，用户装到的还是上一份字节。所以先问一句线上是不是已经发过
+    # 这个版本、内容一样不一样。
+    if not a.force:
+        try:
+            cur = json.loads((_ssh(a, f"sudo cat {REMOTE_DIR}/latest.json").stdout or "{}"))
+        except Exception:      # noqa: BLE001 - 读不到就当没发过
+            cur = {}
+        if cur.get("version") == version and cur.get("sha256") \
+                and cur["sha256"] != meta["sha256"]:
+            print(f"× 线上已经有 {version}，但内容不同（sha256 不一致）")
+            print("  同名文件会被 CDN/浏览器永久缓存，用户装到的还是旧字节。")
+            print("  抬一个版本号再发；确实要覆盖就加 --force。")
+            return 4
 
     print(f"包     {apk.name}  {len(data) / 1048576:.1f} MB")
     print(f"版本   {version} ({code})")
@@ -211,12 +228,34 @@ def main() -> int:
         print("× latest.json 里的 sha256 和刚上传的不一致")
         return 1
 
+    # ---- CDN 预热 + 发布自检 -------------------------------------------
+    # 上传成功 ≠ 用户能拿到。这里真去 CDN 拉一遍、对 sha256，再连查两次
+    # 最新版接口确认没被缓存住（缓存住就等于「发版了但没人收到更新」）。
+    _cdn_hint = "未配置（下载走主域名）"
+    try:
+        import cdnwarm
+
+        _base = cdnwarm.remote_cdn_base(a)
+        if _base:
+            _cdn_hint = f"{_base}/apk/{fname}"
+            print()
+            print(f"→ CDN 自检（{_base}）")
+            _okfile = cdnwarm.warm(a, _base, f"/apk/{fname}",
+                                   meta["sha256"], len(data))
+            _okapi = cdnwarm.check_latest(a, _base, "/v1/app/latest", version)
+            if not (_okfile and _okapi):
+                print("× CDN 自检没通过：先别指望客户端能更新到这一版")
+                return 5
+    except ImportError:
+        pass                    # 单独跑脚本时可能没有 cdnwarm，不阻塞发布
+
     print()
     pub = (a.public_base or "").strip().rstrip("/")
     print("发布完成。客户端下次检查更新会读到：")
     print(f"  版本 {version} ({code})")
     if pub:
         print(f"  地址 {pub}/apk/{fname}")
+        print(f"  CDN  {_cdn_hint}")
     else:
         print(f"  地址 http://{a.host}:8088/apk/{fname}")
     print("如果 App 里没弹更新，确认它连的服务端地址正确，且版本低于这个。")

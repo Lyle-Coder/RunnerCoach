@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -423,6 +424,24 @@ class GarminCNAuth:
         try:
             profile = client.profile()
         except SessionExpired as e:
+            # 单个接口 403 不等于票失效：`socialProfile` 会被网关当风控挡掉
+            # （2026-12-10 线上：同一张票打 settings 通、打 activities 也通，
+            # 只有它 403），照旧判 expired 就会「登录→403→再登录」死循环。
+            # 再问一个轻量接口，两个都拒才算真的过期。
+            verdict = "unknown"        # denied=都拒 / alive=还能用 / unknown=没验成
+            try:
+                alt = client.user_settings()
+                verdict = "alive" if alt is not None else "unknown"
+            except SessionExpired:
+                verdict = "denied"
+            except Exception:      # noqa: BLE001 - 网络问题不下结论
+                verdict = "unknown"
+            if verdict == "alive":
+                self.last_verify = f"数据接口部分拒绝，会话仍可用：{e}"
+                return "unknown", None
+            if verdict == "unknown":
+                self.last_verify = f"数据接口拒绝访问，二次校验没做成：{e}"
+                return "unknown", None
             self.last_verify = f"数据接口拒绝访问：{e}"
             return "expired", None
         except Exception as e:
@@ -510,8 +529,8 @@ class GarminCNAuth:
         except Exception:      # noqa: BLE001
             pass
 
-    def renew(self) -> bool:
-        """不碰密码，看看能不能把过期的票续回来。
+    def renew(self, force: bool = False) -> bool:
+        """不碰密码，把票续回来（或强制换一张新的）。
 
         为什么会「过一会就要重新登录」：`JWT_WEB` 只有几小时，而 SSO 那边的
         会话（`CASTGC` / `session`）活得更久。以前 JWT 一过期就静默用存的密码
@@ -524,18 +543,43 @@ class GarminCNAuth:
 
         只在**已有会话 Cookie** 时尝试：没有任何 Cookie 时去访问登录页，只会
         拿到一个未登录的登录页，白白多一次请求。
+
+        `force=True`：先把内存里的 JWT 摘掉再去门户。实测（2026-12-08）手里
+        有有效 JWT 时门户**不会**走 CAS 换票，普通访问就是空转 —— 而换票这次
+        往返才是刷新 SSO 滑动窗口的动作。`keepalive` 靠它保证定期真换一次。
         """
         if not self.has_sso_session():
             self._renew_log("没有任何会话 Cookie，只能重新登录")
             return False
         before = self._session_sig()
+        if force:
+            self.net.drop_cookie("JWT_WEB", "SESSIONID")
+        self.last_portal_status = None
         try:
-            self.net.request("GET", PORTAL_SIGNIN_URL, headers=PORTAL_PAGE_HEADERS)
+            status, _ = self.net.request("GET", PORTAL_SIGNIN_URL,
+                                         headers=PORTAL_PAGE_HEADERS)
+            self.last_portal_status = status
         except Exception as e:      # noqa: BLE001 - 网络问题不该被当成「需要重登」
             self._renew_log(f"访问门户失败：{type(e).__name__}: {e}")
             return False
+        if status == 403:
+            # 机房 IP 会被 Cloudflare 挡在 JS 挑战页外（2026-12-08 线上实测：
+            # 服务器访问门户一律 403，手机/家宽正常）。这不是会话问题，别把
+            # 它当「需要重登」报给用户，退避也该长。
+            self._renew_log("登录门户回 403（Cloudflare 挡了这台机器的 IP）")
+            return False
         changed = self._session_sig() != before
         state, _ = self.verify_state()
+        if force:
+            # 强摘过票，`changed` 不能再当证据（少了票本来就「变了」）。
+            # 唯一算数的是：手里重新有票，且验得过。
+            has_ticket = bool(self.net.get_cookie("JWT_WEB")
+                              or self.net.get_cookie("SESSIONID"))
+            if not has_ticket or state == "expired":
+                self._renew_log(
+                    f"强制换票没换到：{self.last_verify or '门户没给新票'}")
+                return False
+            changed = True
         # 只认两种结论：验过是好的，或者票确实被换过只是这次没验成（网络）。
         # 「服务端明说 401」时一律不写盘——那张死票盖下去，下一次连原始 Cookie
         # 都没了，只能重新登录，比不续还糟。
@@ -550,12 +594,17 @@ class GarminCNAuth:
         if csrf:
             self.net.set_cookie("connect-csrf-token", csrf)
         self.net.save_session()
+        # 这次到底有没有换出「新」票：`True` = 门户真给了新票（SSO 会话也被
+        # 顺手刷新）；`False` = 只是原来那张还能用。调用方靠这个区分「喂到了」
+        # 和「白跑一趟」，见 `keepalive()`。
+        self.fresh_exchange = bool(changed)
         # 成功也留一条：只看失败日志分不清「每次都续不上」和「续上了但两小时
         # 后又到期」——这两种要改的地方完全不同。
         try:
             from . import diag
 
-            diag.log_exc("auth.renew", "ok：已换到新票")
+            diag.log_exc("auth.renew",
+                         "ok：已换到新票" if changed else "ok：原票仍有效，门户没换票")
         except Exception:      # noqa: BLE001
             pass
         return True
@@ -577,3 +626,96 @@ class GarminCNAuth:
             return False
         state, _ = self.verify_state()
         return state != "expired"
+
+
+# ---------------------------------------------------------------- 会话保鲜
+# 为什么需要它（2026-12-08 实测）
+# ------------------------------
+# 佳明有两层凭据，寿命差一个量级：
+#   - `JWT_WEB`（能直接调数据接口）：几小时；
+#   - SSO 会话（`CASTGC` / `SESSION`，能换新票）：**空闲约一小时就作废**。
+# 以前所有续签都发生在「票已经过期」之后，那时 SSO 早凉了 —— 于是必然续不上，
+# 只能人去重登。实测：35 分钟前登录的会话，删掉 JWT 后还能换回新票；1.5 小时
+# 前的会话一律 403。用户看到的就是「过一阵子就拉不到数据，重新登录又好了」。
+#
+# 所以续签的节奏必须比 SSO 的寿命更密：票还新鲜时也去门户换一次，顺手把
+# SSO 会话的滑动窗口喂住。
+KA_FILE = "garmin_ka.json"
+
+
+def keepalive(home: Path, min_minutes: float = 40, *,
+              force: bool = False) -> dict:
+    """给 SSO 会话喂一口：票还有效时也真换一次票。
+
+    节流写在 `data/garmin_ka.json`（跟着人走，App 与网页版各管自己的目录）。
+    成功 → `min_minutes` 后再说；失败 → 30 分钟后再试（可能只是网络抖）。
+
+    失败时**必须把 session.json 写回原样**：`renew()` 的请求会轮换 Cookie 并
+    自动落盘，半截状态盖下去，下一次连原始 SSO 会话都没了（2026-12-02 踩过）。
+    """
+    home = Path(home)
+    p = home / "data" / KA_FILE
+    sess = home / "data" / "session.json"
+    now = time.time()
+    try:
+        prev = json.loads(p.read_text("utf-8"))
+        prev = prev if isinstance(prev, dict) else {}
+    except Exception:      # noqa: BLE001
+        prev = {}
+    last = float(prev.get("at") or 0)
+    fails = int(prev.get("fails") or 0)
+    # 成功 → 正常间隔；失败 → 退避随失败次数加长（30 → 60 → 90…封顶 3 小时）。
+    # SSO 真死了再怎么撞也换不到票，只会把日志刷满、把佳明的风控惹起来。
+    gap = (min_minutes if prev.get("ok") else min(180, 30 * max(1, fails))) * 60
+    if not force and last and now - last < gap:
+        return {"ok": bool(prev.get("ok")), "skipped": True, "at": int(last)}
+
+    snap = sess.read_bytes() if sess.is_file() else None
+    auth = GarminCNAuth(home)
+    # 每次都**强制换票**：手里有有效 JWT 时门户不会走 CAS，普通访问等于空转，
+    # 而换票那次往返才是刷新 SSO 滑动窗口的动作。换不到就恢复快照，所以
+    # 摘票不会把能用的会话弄没（实测过失败路径）。
+    err = ""
+    try:
+        ok = bool(auth.renew(force=True))
+        if ok:
+            err = ""
+        else:
+            err = str(getattr(auth, "last_verify", "") or "续不上")
+    except Exception as e:      # noqa: BLE001 - 续签失败不该把调用方拖下水
+        ok = False
+        err = f"{type(e).__name__}: {e}"
+    if not ok and snap is not None:
+        try:
+            sess.write_bytes(snap)
+        except OSError:
+            pass
+
+    # 门户 403 是**这台机器的 IP 被 Cloudflare 挡了**（机房常见），跟会话好坏
+    # 无关：直接把退避拉到最长，别每 40 分钟撞一次、把日志刷满。
+    if not ok and getattr(auth, "last_portal_status", None) == 403:
+        err = "登录门户回 403：这台机器的 IP 被 Cloudflare 挡了，只能换网络（手机/家宽）续"
+    fails = 0 if ok else max(fails + 1, 5 if "403" in err else 0)
+
+    fresh = bool(getattr(auth, "fresh_exchange", False))
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"at": int(now), "ok": ok, "fresh": fresh,
+                                   "reason": err, "fails": fails},
+                                  ensure_ascii=False),
+                       encoding="utf-8")
+        tmp.replace(p)
+    except OSError:
+        pass
+    return {"ok": ok, "skipped": False, "fresh": fresh, "reason": err,
+            "fails": fails, "at": int(now)}
+
+
+def ka_state(home: Path) -> dict:
+    """上次保鲜的结果（失败次数、原因）。读不到就返回空字典。"""
+    try:
+        d = json.loads((Path(home) / "data" / KA_FILE).read_text("utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:      # noqa: BLE001
+        return {}

@@ -120,12 +120,12 @@ _BASE = """
 
 /* 负荷带 60：三个数并列，**不是三张卡** */
 .rc-load{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
-  min-height:52px;padding:4px 0;
-  border-top:1px solid var(--line2,rgba(96,165,250,.09));
-  border-bottom:1px solid var(--line2,rgba(96,165,250,.09))}
+  min-height:52px;padding:8px 10px;position:relative;overflow:hidden;
+  border:1px solid var(--line2,var(--line));border-radius:var(--r-2,14px);
+  background:var(--surface-2,var(--surface))}
 .rc-load-hd{grid-column:1/-1;display:flex;align-items:baseline;
   justify-content:space-between;gap:8px;padding:0 2px 2px}
-.rc-load .item{padding:0 12px;border-right:1px solid var(--line2,rgba(96,165,250,.09));
+.rc-load .item{padding:0 12px;border-right:1px solid var(--line2,var(--line));
   min-width:0}
 .rc-load .item:first-child{padding-left:2px}
 .rc-load .item:last-child{border-right:0}
@@ -146,6 +146,12 @@ _BASE = """
 .rc-nutline a{display:flex;align-items:center;flex:1 1 100%;min-height:40px;
   margin:2px 0 -6px;text-decoration:none}
 .rc-nutline i{font-style:normal;color:var(--faint,#7689A2)}
+/* 「补录小睡」这一行**整行就是一个链接**：套上面那条 `.rc-nutline a`
+   （flex:1 1 100% + 40 高）会变成「一行说明 + 一个 40 高的链接」两块，
+   白占 90px，设计语言里最忌这种空。压成一行 32 高的触控目标，右边给动作词。 */
+.rc-nap{flex-wrap:nowrap;align-items:center;justify-content:space-between;
+  min-height:32px;margin-top:6px;padding-top:4px;text-decoration:none;font-size:12px}
+.rc-nap b{font-weight:600;color:var(--acc,#4C8DFF);white-space:nowrap}
 /* 身体数据 2×2：--surface-2 底、**无边框**。
    原来是「半透明底 + 1px 蓝边」套在大卡里，正是设计语言 §4.3 禁止的
    「卡里套卡」——两层描边叠在一起，边缘会显脏。 */
@@ -168,10 +174,9 @@ _BASE = """
   font-variant-numeric:tabular-nums}
 .rc-plan .what{min-width:0;flex:1}
 .rc-plan .t{font-size:16px;font-weight:600;line-height:1.35}
-/* 标题 + 完成胶囊：胶囊靠右、不抢标题宽度；课名过长只省略标题，不挤标签 */
+/* 标题 + 完成胶囊：胶囊靠右、不抢标题宽度；窄屏课名换行，不做省略号截断 */
 .rc-plan .th{display:flex;align-items:center;gap:8px;min-width:0}
-.rc-plan .th .t{min-width:0;overflow:hidden;text-overflow:ellipsis;
-  white-space:nowrap}
+.rc-plan .th .t{min-width:0;white-space:normal;line-height:1.35}
 .rc-plan .th .pill{flex:0 0 auto;height:22px;padding:0 8px;font-size:11px}
 .rc-plan .d{font-size:12px;color:var(--muted,#7C8FA8);margin-top:2px;
   line-height:1.5}
@@ -234,7 +239,7 @@ a.rc-up-t .tt::after{content:" ›";color:var(--ink-3,#7A8DA4);font-weight:400}
   box-shadow:0 0 16px -5px rgba(59,130,246,.9)}
 .rc-day .lbl{font-size:11px;line-height:1.2}
 .rc-day.on .lbl{color:var(--brand-ink,#8CC2FF)}
-.rc-samples{margin-top:8px;border-top:1px solid var(--line2,rgba(96,165,250,.09))}
+.rc-samples{margin-top:8px;border-top:1px solid var(--line2,var(--line))}
 /* CTL/ATL 双线只在宽屏出现：竖屏首屏不占高度，大屏负荷面板才有图可读 */
 .rc-load-chart{display:none}
 /* 活动行：图标块 + 标题/摘要 + 右侧负荷。
@@ -242,7 +247,7 @@ a.rc-up-t .tt::after{content:" ›";color:var(--ink-3,#7A8DA4);font-weight:400}
    变宽变窄；现在三列固定，眼睛只用横着扫一次。 */
 .rc-sample{display:grid;grid-template-columns:34px minmax(0,1fr) auto;
   align-items:center;column-gap:10px;min-height:44px;padding:6px 0;
-  border-bottom:1px solid var(--line2,rgba(96,165,250,.09));
+  border-bottom:1px solid var(--line2,var(--line));
   text-decoration:none;color:inherit}
 .rc-sample:last-child{border-bottom:0}
 .rc-sample .ico{width:34px;height:34px;border-radius:var(--r-1,10px);
@@ -255,17 +260,41 @@ a.rc-up-t .tt::after{content:" ›";color:var(--ink-3,#7A8DA4);font-weight:400}
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rc-sample .r{font-size:var(--fs-micro,11px);color:var(--ink-3,#7A8DA4);
   white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right}
+/* 活动底纹：样式在 ui.CSS 的 .rb（历史页活动行共用），这里只说位置。
+   行高只有 44px，所以底纹走右侧独立的一条、文字让出同样宽度，
+   不做「字压线上」。有「负荷 76」那列时让开它——右对齐的小字压线最糊。 */
+.rc-sample{position:relative}
+.rc-sample .rb{right:12px}
+.rc-sample.with-load .rb{right:56px}
+.rc-sample.has-tr .m,.rc-sample.has-mu .m{padding-right:96px}
 
 /* 宽屏铺开完全交给 @media，不再有横屏按钮：倾斜手机时系统已有
    旋转入口，再来一个 App 按钮既重复又会触发额外的系统旋转提示。 */
 .rc-foot-line{margin-top:2px;font-size:11px;color:var(--faint,#7689A2);
   text-align:center;letter-spacing:.2px}
+/* 备案：法规要求「可见 + 能点进官方查询」，压在页脚最下面一行，不抢内容。 */
+.rc-beian{margin-top:6px;font-size:11px;color:var(--faint,#7689A2);
+  text-align:center;line-height:1.7;word-break:break-all}
+.rc-beian a{color:inherit;text-decoration:none;
+  border-bottom:1px solid var(--line-strong,var(--line))}
+.rc-beian span{margin:0 6px}
+/* 「关于」里那三条带标签：左对齐、行距松一点，读起来像一份清单 */
+.rc-beian.labeled{text-align:left;line-height:2}
+.rc-beian.labeled div{display:flex;gap:8px}
+.rc-beian.labeled span{color:var(--faint,#7689A2);min-width:56px}
 @media(max-width:380px){
   .rc-hero{gap:10px}
   .rc-ring{flex-basis:96px;width:96px;height:96px}
   .rc-parts{gap:8px}
   .rc-part .n{font-size:var(--fs-micro,11px)}
   .rc-load .item{padding:0 8px}
+}
+/* 320 档：负荷第一列标签最长，给它多一点宽；周活动的大数和右侧说明
+   并排会挤到换行，窄屏改为上下两行。 */
+@media(max-width:360px){
+  .rc-load{grid-template-columns:1.12fr .94fr .94fr}
+  .rc-week-hd{display:block}
+  .rc-week-hd .side{margin-top:2px}
 }
 """
 
@@ -285,12 +314,17 @@ _BIG = """
   grid-template-rows:minmax(258px,1fr) minmax(312px,1fr);
   gap:12px;height:calc(100vh - 160px);min-height:560px}
 {p}.rc-hero-panel{grid-area:h}
+{p}.rc-area-h{grid-area:h}
 {p}.rc-load{grid-area:l}
+{p}.rc-area-l{grid-area:l}
 {p}.rc-body-panel{grid-area:b}
+{p}.rc-area-b{grid-area:b}
 /* 横屏隐藏今日营养行：body 面板在固定栅格里，多一行会把行高撑破 */
 {p}.rc-nutline{display:none}
 {p}.rc-week-panel{grid-area:w}
+{p}.rc-area-w{grid-area:w}
 {p}.rc-plan-panel{grid-area:p}
+{p}.rc-area-p{grid-area:p}
 /* 面板内部可滚，页面本身不滚；1280×800 无页面滚动、无面板截断 */
 {p}.rc-panel{overflow:auto}
 /* 负荷带在竖屏是一条裸带，大屏里补上面板外壳；三个数仍并列，只是
@@ -331,10 +365,15 @@ _LAND = """
   gap:8px;min-height:0;height:calc(100vh - 92px);
   height:calc(100dvh - 92px)}
 .rc-hero-panel{grid-area:h}
+.rc-area-h{grid-area:h}
 .rc-load{grid-area:l}
+.rc-area-l{grid-area:l}
 .rc-plan-panel{grid-area:p}
+.rc-area-p{grid-area:p}
 .rc-week-panel{grid-area:w}
+.rc-area-w{grid-area:w}
 .rc-body-panel{grid-area:b}
+.rc-area-b{grid-area:b}
 .rc-panel{padding:6px 9px;border-radius:var(--r-2,14px);overflow:hidden;
   display:flex;flex-direction:column}
 .rc-panel-hd{margin:0 0 4px}
@@ -353,7 +392,7 @@ _LAND = """
   border-radius:var(--r-2,14px);
   background:var(--surface-2,#111B29)}
 .rc-load .item{display:flex;align-items:baseline;gap:8px;padding:2px 0;
-  border-right:0;border-bottom:1px solid var(--line2,rgba(96,165,250,.09))}
+  border-right:0;border-bottom:1px solid var(--line2,var(--line))}
 .rc-load .item:last-child{border-bottom:0}
 .rc-load .k,.rc-load .w{white-space:nowrap}
 .rc-load .w{margin-left:auto}
@@ -441,10 +480,10 @@ _LAND = """
 # 640×300 实测就是这样。
 _VIS = """
 @media (orientation:landscape){
-  .rc-up-panel,.rc-rd-panel{display:none!important}
+  .rc-up-panel,.rc-rd-panel,.rc-fold-up,.rc-fold-rd{display:none!important}
 }
 @media (min-width:900px){
-  .rc-up-panel,.rc-rd-panel{display:none!important}
+  .rc-up-panel,.rc-rd-panel,.rc-fold-up,.rc-fold-rd{display:none!important}
 }
 """
 
@@ -472,10 +511,14 @@ _CUSTOM = """
     height:auto;min-height:0}
   .rc-screen.rc-custom > .rc-panel,
   .rc-screen.rc-custom > section,
-  .rc-screen.rc-custom > a{break-inside:avoid;margin:0 0 12px}
-  .rc-screen.rc-custom > .rc-hero-panel{column-span:all}
+  .rc-screen.rc-custom > a,
+  .rc-screen.rc-custom > .rc-fold{break-inside:avoid;margin:0 0 12px}
+  .rc-screen.rc-custom > .rc-hero-panel,
+  .rc-screen.rc-custom > .rc-mod-hero{column-span:all}
   .rc-screen.rc-custom .rc-up-panel,
-  .rc-screen.rc-custom .rc-rd-panel{display:block!important}
+  .rc-screen.rc-custom .rc-rd-panel,
+  .rc-screen.rc-custom .rc-fold-up,
+  .rc-screen.rc-custom .rc-fold-rd{display:flex!important}
 }
 @media(min-width:1200px){
   .rc-screen.rc-custom{column-count:3}
@@ -508,6 +551,96 @@ _CUSTOM = """
 .rc-ai-note{font-size:14px;line-height:1.7;color:var(--ink2);
   margin:2px 0 6px}
 .rc-ai-meta{font-size:11px;color:var(--faint);margin-top:8px}
+/* 首页饮食记录：快捷食物是一排可点的大胶囊；选中才出现确认条 */
+.rc-meal-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.rc-meal-chip{display:inline-flex;align-items:center;gap:6px;min-height:44px;
+  padding:6px 12px;border:1px solid var(--line);border-radius:999px;
+  background:var(--surface-2);color:var(--ink2);font-size:12px;
+  line-height:1.2;cursor:pointer}
+.rc-meal-chip i{font-style:normal;font-size:11px;color:var(--faint)}
+.rc-meal-chip:active{background:var(--brand-soft);border-color:var(--line-brand)}
+.rc-meal-chip.on{background:var(--brand-soft);border-color:var(--line-brand);
+  color:var(--ink)}
+.rc-meal-chip.on i{color:var(--brand-ink)}
+.rc-meal-bar{display:none;align-items:center;gap:8px;margin-top:10px}
+.rc-meal-bar.on{display:flex}
+.rc-meal-bar span{flex:1;min-width:0;font-size:12px;color:var(--ink2)}
+.rc-meal-items{font-size:12px;line-height:1.6;color:var(--muted);
+  margin-top:9px}
+.rc-meal-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  margin-top:8px}
+.rc-meal-note{font-size:11px;color:var(--faint);margin-top:5px;min-height:15px}
+/* 小睡 / 体重这类「一步动作」的通用快捷行 */
+.rc-quickrow{display:flex;align-items:center;gap:8px;margin-top:10px}
+.rc-quickrow-k{font-size:12px;color:var(--muted);flex:0 0 auto}
+.rc-quickmsg{flex:1;min-width:0;font-size:12px;color:var(--muted)}
+#rc-rest-go{margin-top:10px}
+.rc-quickbtns{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rc-quickbtn{min-height:44px;padding:5px 10px;border:1px solid var(--line);
+  border-radius:10px;background:var(--surface-2);color:var(--ink2);
+  font-size:12px;line-height:1;cursor:pointer}
+.rc-quickbtn:active{background:var(--brand-soft);border-color:var(--line-brand)}
+.rc-quickbtn.ghost{color:var(--muted);border-style:dashed}
+.rc-quickinput{flex:1;min-width:0;height:44px;padding:0 12px;
+  border:1px solid var(--line);border-radius:10px;background:var(--surface-2);
+  color:var(--ink);font-size:14px;font-variant-numeric:tabular-nums}
+.rc-quickinput:focus{outline:2px solid var(--line-brand);outline-offset:1px}
+.rc-quicknote{font-size:11px;line-height:1.5;color:var(--muted);margin-top:7px}
+"""
+
+
+# 首页卡片的缩略/展开。没有 JS 时按钮不显示、卡片也不裁切，内容全在。
+_FOLD = """
+.rc-fold{display:flex;flex-direction:column;min-width:0;position:relative}
+.rc-fold-clip{position:relative;min-width:0}
+.rc-foldbtn{display:none}
+.rc-js .rc-foldbtn{display:flex;align-items:center;justify-content:center;
+  position:absolute;right:8px;bottom:6px;width:26px;height:26px;padding:0;
+  border:0;border-radius:10px;background:transparent;color:var(--ink2);
+  font-size:0;line-height:0;cursor:pointer;z-index:3}
+.rc-js .rc-foldbtn:active{background:var(--brand-soft);color:var(--brand-ink)}
+.rc-foldchev{width:8px;height:8px;border-right:1.5px solid currentColor;
+  border-bottom:1.5px solid currentColor;transform:rotate(45deg) translateY(-1px);
+  transition:transform .15s}
+.rc-fold.rc-open .rc-foldchev{transform:rotate(-135deg) translateY(-1px)}
+.rc-js .rc-fold-clip > .rc-panel,
+.rc-js .rc-fold-clip > .rc-load,
+.rc-js .rc-fold-clip > a{padding-bottom:34px}
+/* 缩略态不再按固定高度裁切：直接收起解释、图表和列表，
+   留下标题、关键数字和操作。卡片自然收在完整内容边界上，不会露出半行字。 */
+.rc-js .rc-fold.rc-collapsed .rc-fold-clip{max-height:none;overflow:visible;
+  border-radius:14px}
+.rc-js .rc-fold.rc-collapsed .rc-fold-clip::after{content:none;display:none}
+.rc-js .rc-fold.rc-collapsed[data-key=hero] .rc-parts,
+.rc-js .rc-fold.rc-collapsed[data-key=hero] .rc-advice,
+.rc-js .rc-fold.rc-collapsed[data-key=hero] .fold,
+.rc-js .rc-fold.rc-collapsed[data-key=load] .rc-load-chart,
+.rc-js .rc-fold.rc-collapsed[data-key=body] .rc-nutline,
+.rc-js .rc-fold.rc-collapsed[data-key=week] .rc-samples,
+.rc-js .rc-fold.rc-collapsed[data-key=hist_overview] .rc-hist-chart,
+.rc-js .rc-fold.rc-collapsed[data-key=hist_overview] .pager,
+.rc-js .rc-fold.rc-collapsed[data-key=hist_recent] .rc-recent > .row:nth-child(n+4),
+.rc-js .rc-fold.rc-collapsed[data-key=hist_recent] .pager,
+.rc-js .rc-fold.rc-collapsed[data-key=meal] .rc-meal-items,
+.rc-js .rc-fold.rc-collapsed[data-key=meal] .rc-meal-note,
+.rc-js .rc-fold.rc-collapsed[data-key=nap] .pager,
+.rc-js .rc-fold.rc-collapsed[data-key=weight] .pager,
+.rc-js .rc-fold.rc-collapsed[data-key=group] .rc-g-sub + .flat ~ *,
+.rc-js .rc-fold.rc-collapsed[data-key=ai_today] .rc-ai-ul,
+.rc-js .rc-fold.rc-collapsed[data-key=ai_today] .fold,
+.rc-js .rc-fold.rc-collapsed[data-key=ai_today] .pager,
+.rc-js .rc-fold.rc-collapsed[data-key=ai_coach] .pager{display:none}
+@media(min-width:900px){
+  .rc-js .rc-screen.rc-has-fold{grid-template-rows:auto;height:auto;
+    min-height:0;align-items:start}
+  /* 自动行高后内容自己撑开，不要再让卡片内部滚动：
+     以前固定行高时留下的 overflow:auto 会变成一条多余滚动条/竖线。 */
+  .rc-js .rc-screen.rc-has-fold .rc-panel,
+  .rc-js .rc-screen.rc-has-fold .rc-load{overflow:visible}
+  /* 宽屏缩略态把身体数据的小趋势线收起来：四个数值和基线说明仍在，
+     卡高和负荷卡接近，避免一行里被最高卡撑出大块空白。展开后趋势线回来。 */
+  .rc-js .rc-fold.rc-collapsed[data-key=body] .rc-cell .spark{display:none}
+}
 """
 
 SCREEN_CSS = (
@@ -516,6 +649,7 @@ SCREEN_CSS = (
     + _LAND
     + _VIS
     + _CUSTOM
+    + _FOLD
 )
 
 RING_R = 45

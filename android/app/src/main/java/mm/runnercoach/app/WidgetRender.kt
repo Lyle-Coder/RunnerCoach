@@ -24,24 +24,23 @@ import kotlin.math.min
  * 必须挂进窗口才会真正渲染（`renderToPng` 里那段注释就是踩过的坑），
  * 所以只能用原生 Canvas 重画一遍。
  *
- * 版式按容器宽高比分四档，卡片数量不变、密度随尺寸调整：
+ * 版式按容器宽高比分四档，密度随尺寸调整：
  *   WIDE 4×2   3 列 × 2 行 + 底部建议条
- *   TALL 2×4   单列 6 张卡（物理高度有限，去掉趋势柱换更大的字）
+ *   TALL 2×4   单列 3 张卡（恢复度 / 活动 / 今日安排，字放大）
  *   MID  3×4 / FULL 4×4   2 列 × 3 行 + 底部建议条
  *
- * 字号 deliberately 以画布绝对像素给（25~31px），不按卡片高度百分比算：
- * 小组件最终会按 fitCenter 缩到 ~0.4 倍显示，百分比字号在横版 4×2 上
- * 会缩到 5dp 根本看不清。
+ * 字号以画布绝对像素给：TALL 的实机宽度只有 ~142dp，卡一多正文就会掉到
+ * 7sp 看不清；所以 TALL 只留 3 张卡、字号单独放大，其余尺寸仍保留 6~7 张。
  */
 object WidgetRender {
     enum class Size(val pxW: Int, val pxH: Int, val sp: Float, val wide: Boolean = false) {
-        TALL(420, 840, 24f),                  // 2×4 竖（窄，少放一张趋势柱换字更大）
-        MID(630, 840, 28f),                   // 3×4
-        FULL(840, 840, 31f),                  // 4×4
-        WIDE(840, 420, 25f, wide = true),     // 4×2 横
+        TALL(420, 840, 38f),                  // 2×4 竖（只放 3 张卡，字号优先）
+        MID(630, 840, 30f),                   // 3×4（2 列卡窄，字号要收一档）
+        FULL(840, 840, 38f),                  // 4×4
+        WIDE(840, 420, 36f, wide = true),     // 4×2 横
     }
 
-    private enum class Type { READINESS, NUTRITION, PLAN, ACTIVITY, RACE, TREND, AI }
+    private enum class Type { READINESS, NUTRITION, PLAN, PLAN_AI, ACTIVITY, RACE, TREND, AI }
 
     private class B(val l: Float, val t: Float, val r: Float, val bot: Float) {
         val w: Float get() = r - l
@@ -70,18 +69,46 @@ object WidgetRender {
         val ratio = w / h
         return when {
             ratio >= 1.5f -> Size.WIDE
-            ratio <= 0.70f -> if (w < 180) Size.TALL else Size.MID
+            ratio <= 0.58f -> Size.TALL
+            ratio <= 0.88f -> Size.MID
             else -> Size.FULL
         }
     }
 
-    fun render(data: JSONObject, size: Size): Bitmap {
-        val w = size.pxW
-        val h = size.pxH
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    fun render(data: JSONObject, size: Size): Bitmap =
+        render(data, size, size.pxW, size.pxH)
+
+    /** 按桌面实际给的宽高比画，避免固定 4:5 / 1:1 图片在容器里被 letterbox。 */
+    fun render(data: JSONObject, size: Size, pxW: Int, pxH: Int): Bitmap =
+        render(data, size, pxW, pxH, 1f)
+
+    /**
+     * 高分辨率重绘：`scale` 只放大画布，不改逻辑尺寸/字号。
+     * 桌面 RemoteViews 直接传位图受 Binder 1MB 限制，只能传 560px 的图再
+     * 被拉大两倍；现在由桌面里的 WidgetView 按真实格子大小调用，文字按
+     * 真实像素重画，不再发虚。
+     */
+    fun render(
+        data: JSONObject, size: Size, pxW: Int, pxH: Int, scale: Float,
+    ): Bitmap {
+        val outW = pxW.coerceAtLeast(1)
+        val outH = pxH.coerceAtLeast(1)
+        val k = scale.coerceAtLeast(0.01f)
+        val w = outW / k
+        val h = outH / k
+        val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        // 透明底：壁纸直接透出来，卡片只压一层很淡的暗玻璃
+        c.scale(k, k)
         c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        // 壁纸不可控：先铺一层深色底，文字才不会被花壁纸吃掉。
+        // 仍留一点透明，边缘看起来像压暗的玻璃，而不是纯黑矩形。
+        val base = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(236, 9, 14, 21)
+        }
+        val radius = min(w, h) * 0.055f
+        c.drawRoundRect(
+            RectF(0f, 0f, w.toFloat(), h.toFloat()), radius, radius, base,
+        )
 
         val rd = data.optJSONObject("readiness") ?: data.optJSONObject("main")
         val brand = parseColor(rd?.optString("color"), ACCENT)
@@ -95,9 +122,10 @@ object WidgetRender {
             return bmp
         }
         // 单张卡出错不能让整个小组件留白：其余卡片照常出
+        val compact = size == Size.TALL
         for ((type, box) in layout(size, area)) {
             try {
-                drawCard(c, data, type, box, size.sp, brand)
+                drawCard(c, data, type, box, size.sp, brand, compact)
             } catch (t: Throwable) {
                 // 忽略这一张，继续画下一张
             }
@@ -105,12 +133,16 @@ object WidgetRender {
         return bmp
     }
 
-    private fun drawCard(c: Canvas, data: JSONObject, type: Type, b: B, sp: Float, brand: Int) {
+    private fun drawCard(
+        c: Canvas, data: JSONObject, type: Type, b: B,
+        sp: Float, brand: Int, compact: Boolean,
+    ) {
         when (type) {
-            Type.READINESS -> drawReadiness(c, data, b, sp, brand)
+            Type.READINESS -> drawReadiness(c, data, b, sp, brand, compact)
             Type.NUTRITION -> drawNutrition(c, data, b, sp)
             Type.PLAN -> drawPlan(c, data, b, sp)
-            Type.ACTIVITY -> drawActivity(c, data, b, sp)
+            Type.PLAN_AI -> drawPlanAI(c, data, b, sp)
+            Type.ACTIVITY -> drawActivity(c, data, b, sp, compact)
             Type.RACE -> drawRace(c, data, b, sp)
             Type.TREND -> drawTrend(c, data, b, sp, brand)
             Type.AI -> drawAI(c, data, b, sp)
@@ -125,13 +157,13 @@ object WidgetRender {
         val rr = RectF(b.l, b.t, b.r, b.bot)
         val rad = min(b.w, b.h) * 0.10f
         val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = Color.argb(58, 8, 14, 22)
+            this.color = Color.argb(128, 28, 38, 52)
         }
         c.drawRoundRect(rr, rad, rad, bg)
         val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = max(1f, sp * 0.045f)
-            this.color = alpha(INK, 0.10f)
+            this.color = alpha(INK, 0.16f)
         }
         c.drawRoundRect(rr, rad, rad, edge)
 
@@ -158,18 +190,26 @@ object WidgetRender {
     }
 
     // ---------------------------------------------------------------- 恢复度：环形仪表 + 分项条
-    private fun drawReadiness(c: Canvas, data: JSONObject, b: B, sp: Float, brand: Int) {
+    private fun drawReadiness(
+        c: Canvas, data: JSONObject, b: B, sp: Float, brand: Int, compact: Boolean,
+    ) {
         val rd = data.optJSONObject("readiness") ?: data.optJSONObject("main")
         val tint = parseColor(rd?.optString("color"), brand)
         val sc = rd?.optDouble("score", Double.NaN) ?: Double.NaN
         val level = rd?.optString("level")?.takeIf { it.isNotBlank() } ?: "待同步"
         val body = panel(c, b, sp, "今日恢复度", tint, "")
+        val narrow = b.w < sp * 8f
 
         val parts = rd?.optJSONArray("parts")
         // 横版卡矮，四条分项会挤成一根线：少画一条换可读性
-        val n = if (parts != null) min(parts.length(), if (body.h < sp * 4.6f) 3 else 4) else 0
-        val ringR = min(body.h * 0.40f, if (n > 0) body.w * 0.21f else body.w * 0.33f)
-            .coerceAtLeast(sp * 0.8f)
+        val n = if (parts != null) min(
+            parts.length(),
+            if (compact) 2 else if (body.h < sp * 5.2f) 3 else 4,
+        ) else 0
+        val ringR = min(
+            body.h * (if (compact) 0.44f else 0.40f),
+            if (n > 0) body.w * (if (compact) 0.23f else 0.21f) else body.w * 0.33f,
+        ).coerceAtLeast(sp * 0.8f)
         val cx = body.l + ringR + if (n > 0) sp * 0.10f else (body.w - 2f * ringR) / 2f
         val cy = (body.t + body.bot) / 2f
         ring(c, cx, cy, ringR, if (sc.isNaN()) 0f else (sc / 100.0).toFloat().coerceIn(0f, 1f), tint)
@@ -179,21 +219,32 @@ object WidgetRender {
         // 分数往上提、等级往下放：按字形高度算，两行之间留 0.15r 的净空
         txt(c, if (sc.isNaN()) "—" else sc.toInt().toString(), cx,
             cy + big.textSize * 0.16f, big, Paint.Align.CENTER)
-        val lv = tp(min(sp * 0.58f, ringR * 0.30f), alpha(tint, 0.98f), true)
+        val lv = tp(
+            if (compact) min(sp * 0.62f, ringR * 0.44f)
+            else min(sp * 0.58f, ringR * 0.30f),
+            alpha(tint, 0.98f), true,
+        )
         txt(c, level, cx, cy + ringR * 0.70f, lv, Paint.Align.CENTER)
 
         if (n == 0 || parts == null) return
         val px = body.l + 2f * ringR + sp * 0.55f
         if (px >= body.r - sp * 2f) return
         val rowH = body.h / n
-        val fs = min(sp * 0.60f, rowH * 0.40f)
+        val fs = if (compact) min(sp * 0.66f, rowH * 0.52f)
+        else min(sp * 0.60f, rowH * 0.40f)
         val lp = tp(fs, MUTED)
         val vp = tp(fs, INK, true)
         for (i in 0 until n) {
             val p = parts.optJSONObject(i) ?: continue
             val v = p.optDouble("score", 0.0).toFloat()
+            val raw = p.optString("name")
+            val name = if (narrow) when (raw) {
+                "静息心率" -> "静息"
+                "身体电量" -> "电量"
+                else -> raw
+            } else raw
             val top = body.t + i * rowH + rowH * 0.04f
-            pair(c, p.optString("name"), v.toInt().toString(),
+            pair(c, name, v.toInt().toString(),
                 px, body.r, top + fs, lp, vp, fs * 0.40f)
             bar(c, px, top + fs * 1.35f, body.r - px,
                 min(sp * 0.20f, rowH * 0.20f).coerceAtLeast(3f),
@@ -261,72 +312,131 @@ object WidgetRender {
             else -> "待完成"
         }
         val noteTint = if (done) GREEN else if (rest) MUTED else YELLOW
-        val body = panel(c, b, sp, "今日训练计划", CARB, note, noteTint)
+        val narrow = b.w < sp * 8f
+        val head = if (narrow) "今日训练" else "今日训练计划"
+        val body = panel(c, b, sp, head, CARB, note, noteTint)
 
-        val title = p?.optString("title")?.takeIf { it.isNotBlank() } ?: "自主训练"
-        val t1 = body.t + sp * 0.92f
-        val big = tp(sp * 0.92f, INK, true)
-        txt(c, ellip(big, title, body.w), body.l, t1, big)
-        val wd = p?.optInt("week_done", 0) ?: 0
-        val wp = p?.optInt("week_planned", 0) ?: 0
+        val full = p?.optString("title")?.takeIf { it.isNotBlank() } ?: "自主训练"
+        // "今日已训练 · 放松恢复" 的前半截是状态，卡片头已有「已完成」，
+        // 正文只留动作名；否则窄卡上一定会被 ellipsize。
+        val title = full.split(" · ").lastOrNull()?.takeIf { it.isNotBlank() } ?: full
         val mins = p?.optInt("minutes", 0) ?: 0
-        val sub = "本周完成 $wd/$wp 次" + if (mins > 0) " · $mins 分钟" else ""
-        val sp0 = tp(sp * 0.62f, MUTED)
-        // 课名是大字，行距按两个字号算；固定 0.78sp 时大字下缘会压住副标题
-        val t2 = t1 + big.textSize * 0.42f + sp0.textSize * 1.10f
-        txt(c, ellip(sp0, sub, body.w), body.l, t2, sp0)
+        // 7 格周历在方形/窄卡上日标签会贴边，而且用户已明确不要每周小结；
+        // 只留课名 + 本次时长，不画周历。
+        val sub = when {
+            mins > 0 -> "预计 $mins 分钟"
+            rest -> "今天休息"
+            else -> ""
+        }
 
-        val arr = p?.optJSONArray("week")
-        val n = arr?.length() ?: 0
-        if (n == 0 || arr == null) return
-        val dotH = min(sp * 0.72f, body.h * 0.20f).coerceAtLeast(6f)
-        val dotTop = max(t2 + sp * 0.36f, body.bot - dotH - sp * 0.72f)
-        val slot = body.w / n
-        val dw = slot * 0.70f
-        val dp = tp(min(sp * 0.54f, dotH * 0.58f), MUTED)
-        for (i in 0 until n) {
-            val o = arr.optJSONObject(i)
-            val st = o?.optString("state") ?: "rest"
-            val col = when (st) {
-                "done" -> GREEN
-                "missed" -> RED
-                "extra" -> CYAN
-                "plan" -> ACCENT
-                else -> alpha(INK, 0.16f)
+        val big = tp(sp * 0.92f, INK, true)
+        val sp0 = tp(sp * 0.62f, MUTED)
+        val hasSub = sub.isNotBlank()
+        val lineGap = if (hasSub) sp0.textSize * 1.35f else 0f
+        val t1 = body.t + (body.h - big.textSize - lineGap) / 2f +
+            big.textSize * 0.85f
+        txt(c, ellip(big, title, body.w), body.l, t1, big)
+        if (hasSub) {
+            txt(c, ellip(sp0, sub, body.w), body.l,
+                t1 + sp0.textSize * 1.35f, sp0)
+        }
+    }
+
+    // ---------------------------------------------------------------- 今日安排：训练计划 + 教练提醒
+    private fun drawPlanAI(c: Canvas, data: JSONObject, b: B, sp: Float) {
+        val p = data.optJSONObject("plan")
+        val done = p?.optBoolean("done", false) ?: false
+        val rest = p?.optBoolean("rest", false) ?: false
+        val note = when {
+            done -> "已完成"
+            rest -> "休息"
+            else -> "待完成"
+        }
+        val noteTint = if (done) GREEN else if (rest) MUTED else YELLOW
+        val body = panel(c, b, sp, "今日安排", CARB, note, noteTint)
+
+        val full = p?.optString("title")?.takeIf { it.isNotBlank() } ?: "自主训练"
+        // "今日已训练 · 放松恢复" 的前半截是状态，卡片头已经写了「已完成」，
+        // 正文只留动作名，才放得下大字。
+        val action = full.split(" · ").lastOrNull()?.takeIf { it.isNotBlank() } ?: full
+        val big = tp(sp * 0.78f, INK, true)
+        val titleBase = body.t + big.textSize * 0.95f
+        txt(c, ellip(big, action, body.w), body.l, titleBase, big)
+
+        val ai = data.optJSONObject("ai")
+        val text = (ai?.optString("text") ?: "").trim()
+        if (text.isBlank()) {
+            val mins = p?.optInt("minutes", 0) ?: 0
+            val sub = if (mins > 0) "预计 $mins 分钟" else ""
+            if (sub.isNotBlank()) {
+                val sp0 = tp(sp * 0.55f, MUTED)
+                txt(c, ellip(sp0, sub, body.w), body.l,
+                    titleBase + sp0.textSize * 1.5f, sp0)
             }
-            val x = body.l + i * slot + (slot - dw) / 2f
-            val rr = RectF(x, dotTop, x + dw, dotTop + dotH)
-            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = alpha(col, if (st == "rest") 0.9f else 0.94f)
-            }
-            c.drawRoundRect(rr, dotH * 0.28f, dotH * 0.28f, fill)
-            if (st == "done") {
-                val ck = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeWidth = max(1.5f, dotH * 0.10f)
-                    strokeCap = Paint.Cap.ROUND
-                    this.color = 0xFF0B1A14.toInt()
-                }
-                val path = Path()
-                path.moveTo(x + dw * 0.25f, dotTop + dotH * 0.52f)
-                path.lineTo(x + dw * 0.45f, dotTop + dotH * 0.72f)
-                path.lineTo(x + dw * 0.78f, dotTop + dotH * 0.30f)
-                c.drawPath(path, ck)
-            }
-            txt(c, o?.optString("d") ?: "", x + dw / 2f,
-                dotTop + dotH + dp.textSize * 0.95f, dp, Paint.Align.CENTER)
+            return
+        }
+
+        val fs = sp * 0.56f
+        val p2 = tp(fs, alpha(INK, 0.92f))
+        val prefix = if (ai?.optString("kind") == "ai") "✦ " else ""
+        val plain = text.replace(Regex("\\s+"), " ")
+        val lines = wrap(p2, prefix + plain, body.w, 2)
+        val lineH = fs * 1.32f
+        val first = max(
+            titleBase + fs * 1.6f,
+            body.bot - (lines.size - 1) * lineH - fs * 0.4f,
+        )
+        for (i in lines.indices) {
+            val y = first + i * lineH
+            if (y > body.bot + fs * 0.2f) break
+            txt(c, lines[i], body.l, y, p2)
         }
     }
 
     // ---------------------------------------------------------------- 今日活动：横条 + 步数进度
-    private fun drawActivity(c: Canvas, data: JSONObject, b: B, sp: Float) {
+    private fun drawActivity(c: Canvas, data: JSONObject, b: B, sp: Float, compact: Boolean) {
         val steps = data.optDouble("steps", 0.0).toFloat()
         val goal = data.optDouble("step_goal", 0.0).toFloat()
         val pct = if (goal > 0f) (steps / goal * 100f).coerceAtMost(100f) else 0f
-        val body = panel(c, b, sp, "今日活动", CYAN, "步数 ${pct.toInt()}%")
+        val narrow = b.w < sp * 8f
+        val note = if (narrow) "${pct.toInt()}%" else "步数 ${pct.toInt()}%"
+        val body = panel(c, b, sp, "今日活动", CYAN, note)
 
         val acts = data.optJSONArray("acts")
         val n = min(acts?.length() ?: 0, 3)
+
+        if (compact) {
+            // 2×4 只留一条活动：步数放大，目标百分比放标题行。
+            val bigSize = sp * 1.00f
+            val big = tp(bigSize, INK, true)
+            val stepsText = String.format(Locale.US, "%,d", steps.toInt())
+            txt(c, stepsText, body.l, body.t + bigSize, big)
+            val unit = tp(sp * 0.60f, MUTED, true)
+            txt(c, "步", body.l + big.measureText(stepsText) + sp * 0.10f,
+                body.t + bigSize, unit)
+            val barY = body.t + bigSize * 1.22f
+            bar(c, body.l, barY, body.w,
+                min(sp * 0.22f, body.h * 0.10f).coerceAtLeast(4f),
+                pct / 100f, ACCENT)
+
+            val fs = min(sp * 0.62f, body.h * 0.26f)
+            val lp = tp(fs, MUTED)
+            val vp = tp(fs, INK, true)
+            if (n > 0 && acts != null) {
+                val a = acts.optJSONObject(0)
+                val y = barY + fs * 1.55f
+                val km = f1(a.optDouble("km", 0.0))
+                val time = a.optInt("min", 0)
+                val value = if (narrow) "$km" + "km · ${time}′"
+                else "$km km · ${time}′"
+                pair(c, a.optString("name").trim(), value,
+                    body.l, body.r, y, lp, vp, fs * 0.40f)
+            } else {
+                txt(c, "今天还没有训练记录", body.l, barY + fs * 1.55f, lp)
+            }
+            return
+        }
+
         val footH = sp * 1.35f
         val areaBot = body.bot - footH
         if (n == 0 || acts == null) {
@@ -346,8 +456,12 @@ object WidgetRender {
                 val a = acts.optJSONObject(i) ?: continue
                 val km = a.optDouble("km", 0.0).toFloat()
                 val y = body.t + i * rowH
-                pair(c, a.optString("name").trim(),
-                    "${f1(km.toDouble())} km · ${a.optInt("min", 0)}′",
+                val value = if (narrow) {
+                    "${f1(km.toDouble())}km·${a.optInt("min", 0)}′"
+                } else {
+                    "${f1(km.toDouble())} km · ${a.optInt("min", 0)}′"
+                }
+                pair(c, a.optString("name").trim(), value,
                     body.l, body.r, y + fs, lp, vp, fs * 0.40f)
                 bar(c, body.l, y + fs * 1.32f, body.w,
                     min(sp * 0.22f, rowH * 0.26f).coerceAtLeast(3f),
@@ -501,7 +615,7 @@ object WidgetRender {
     private fun drawEmpty(c: Canvas, b: B, sp: Float, msg: String) {
         val rr = RectF(b.l, b.t, b.r, b.bot)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = Color.argb(58, 8, 14, 22)
+            this.color = Color.argb(128, 28, 38, 52)
         }
         c.drawRoundRect(rr, min(b.w, b.h) * 0.09f, min(b.w, b.h) * 0.09f, p)
         val cx = (b.l + b.r) / 2f
@@ -516,7 +630,7 @@ object WidgetRender {
 
     // ---------------------------------------------------------------- 版式
     private fun layout(size: Size, area: B): List<Pair<Type, B>> {
-        val gap = min(area.w, area.h) * 0.020f
+        val gap = min(area.w, area.h) * if (size == Size.TALL) 0.035f else 0.020f
         fun cell(x0: Float, y0: Float, x1: Float, y1: Float): B = B(
             area.l + area.w * x0 + gap / 2f,
             area.t + area.h * y0 + gap / 2f,
@@ -535,27 +649,26 @@ object WidgetRender {
                 Type.AI to cell(0f, 0.80f, 1f, 1f),
             )
             Size.TALL -> listOf(
-                Type.READINESS to cell(0f, 0f, 1f, 0.180f),
-                Type.NUTRITION to cell(0f, 0.180f, 1f, 0.380f),
-                Type.PLAN to cell(0f, 0.380f, 1f, 0.570f),
-                Type.ACTIVITY to cell(0f, 0.570f, 1f, 0.740f),
-                Type.RACE to cell(0f, 0.740f, 1f, 0.870f),
-                Type.AI to cell(0f, 0.870f, 1f, 1f),
+                // 2×4 只有 ~142dp 宽：4 张卡仍然紧，改成 3 张，
+                // 训练计划和教练提醒合并成「今日安排」，留出呼吸空间。
+                Type.READINESS to cell(0f, 0f, 1f, 0.360f),
+                Type.ACTIVITY to cell(0f, 0.360f, 1f, 0.670f),
+                Type.PLAN_AI to cell(0f, 0.670f, 1f, 1f),
             )
-            else -> listOf(                       // MID / FULL：2 列 × 3 行 + 通栏建议
-                Type.READINESS to cell(0f, 0f, 0.5f, 0.30f),
-                Type.NUTRITION to cell(0.5f, 0f, 1f, 0.30f),
-                Type.PLAN to cell(0f, 0.30f, 0.5f, 0.58f),
-                Type.ACTIVITY to cell(0.5f, 0.30f, 1f, 0.58f),
-                Type.RACE to cell(0f, 0.58f, 0.5f, 0.83f),
-                Type.TREND to cell(0.5f, 0.58f, 1f, 0.83f),
-                Type.AI to cell(0f, 0.83f, 1f, 1f),
+            else -> listOf(
+                // MID / FULL 也砍到 4 张卡 + 建议：3×4 / 4×4 上 6 张卡
+                // 仍然挤，备赛和趋势图交给 App 内看。
+                Type.READINESS to cell(0f, 0f, 0.5f, 0.37f),
+                Type.NUTRITION to cell(0.5f, 0f, 1f, 0.37f),
+                Type.ACTIVITY to cell(0f, 0.37f, 0.5f, 0.72f),
+                Type.PLAN to cell(0.5f, 0.37f, 1f, 0.72f),
+                Type.AI to cell(0f, 0.72f, 1f, 1f),
             )
         }
     }
 
     /** 右下角一团品牌色光晕：看板那道「辉光」的小组件版，压得很淡不糊文字。 */
-    private fun drawGlow(c: Canvas, w: Int, h: Int, color: Int) {
+    private fun drawGlow(c: Canvas, w: Float, h: Float, color: Int) {
         val r = min(w, h) * 0.62f
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(

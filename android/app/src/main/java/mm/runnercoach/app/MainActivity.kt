@@ -5,10 +5,12 @@ import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
+import android.appwidget.AppWidgetManager
 import android.app.Dialog
 import android.app.DownloadManager
 import android.content.ContentUris
 import android.content.ContentValues
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -55,6 +57,7 @@ import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -102,12 +105,19 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var bar: ProgressBar
     private lateinit var pull: PullRefreshLayout
-    private lateinit var subtitle: TextView
     private lateinit var secrets: Secrets
+
+    // 原生壳颜色：跟随 WebView 里的皮肤（深空蓝 / 白橙 / ...）
+    private var shell: LinearLayout? = null
+    private var tabActiveColor = 0xFF9CC6FF.toInt()
+    private var tabInactiveColor = 0xFF7A8DA4.toInt()
+    private var tabActiveBg = 0x243B82F6.toInt()
 
     private var port = 0
     private var activeTab = 0
-    private var dayCount = 0
+    // 桌面小组件最近一次主动刷新（elapsedRealtime）。国产 ROM 会掐 30 分钟
+    // 的系统周期，回到 App 时补一次，5 分钟内不重复。
+    private var widgetRefreshAt = 0L
     // 佳明官方 API key 现在能不能用。只配 key、没存密码的机器靠它算
     // 「有没有数据源」——以前下拉同步与首启登录框只认账密，结果配了 key
     // 也照样弹登录框。
@@ -120,11 +130,11 @@ class MainActivity : Activity() {
     private var simpleLoaded = false
     private val tabLabels = mutableListOf<TextView>()
 
-    // 横屏全屏时要收起来的「外壳」：顶栏 + 上下两条 1px 分割线 + 底部 tab 栏。
+    // 横屏全屏时要收起来的「外壳」：底部 1px 分割线 + tab 栏。
     // manifest 声明了 configChanges="orientation|screenSize"，转屏时 Activity
     // 不重建，只能靠 onConfigurationChanged 手动切；否则横屏下 WebView 仍被
-    // 夹在 52dp + 62dp 两栏中间，实际高度只剩 ~250dp，紧凑大屏会被压扁。
-    // 2dp 进度条不收：同步时还得看得见进度，占高可以忽略。
+    // 62dp 底栏夹着，紧凑大屏会被压扁。
+    // 6dp 进度条不收：同步时还得看得见进度，占高可以忽略。
     private val chromeBars = mutableListOf<View>()
 
     private var tabBar: View? = null
@@ -155,6 +165,10 @@ class MainActivity : Activity() {
     /** 附件要落到哪一场：按钮上带着 slug，不回落到「下一场」 */
     private var pendingAttachSlug: String? = null
     // 页面里 <input type=file> 的回调，选完照片要把 Uri 交回去，否则 WebView 一直等
+    /** 网页 geolocation 的挂起回调：系统授权框回来之后再答复它。 */
+    private var geoCallback: android.webkit.GeolocationPermissions.Callback? = null
+    private var geoOrigin: String? = null
+
     private var pendingFileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
 
     private val api: PyObject by lazy { Python.getInstance().getModule("garmin_cn.appapi") }
@@ -162,6 +176,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         secrets = Secrets(this)
+        // tab 栏在下面马上创建；语言必须先读好，否则英文用户启动会先看到
+        // 一闪而过的中文，再等页面 reload 才变。
+        Lang.load(this)
         // 从文件管理器 / 微信「其他应用打开」进来时，intent 已经带着 GPX 了；
         // 本地服务还没起，先记下来，bootServer 完成后再导入。
         pendingGpx = gpxFrom(intent)
@@ -217,48 +234,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF070B12.toInt())
         }
-        val toolH = dp(52)
-
-        val toolbar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(0xFF070B12.toInt())
-            setPadding(dp(18), 0, dp(6), 0)
-        }
-        // 顶栏左侧的品牌角标：与启动器 / 开屏 / 一图流同一个图形。
-        toolbar.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_brand_mark)
-            background = resources.getDrawable(R.drawable.brand_badge_bg, theme)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(2), dp(2), dp(2), dp(2))
-        }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { rightMargin = dp(10) })
-        val titles = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        titles.addView(TextView(this).apply {
-            text = "RunnerCoach"
-            textSize = 16f
-            setTextColor(0xFFE8F0FB.toInt())
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        })
-        subtitle = TextView(this).apply {
-            text = "今日 · 下拉同步"
-            textSize = 11f
-            setTextColor(0xFF7C8FA8.toInt())
-        }
-        titles.addView(subtitle)
-        toolbar.addView(titles, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        // 顶栏不放按钮：小组入口已经进了底部导航第 3 位（那里才找得到），
-        // 同步走今日页下拉，动作都在页面卡片里。
-        // 以前右上角挂过「⟳」「⋮」「小组」，和底部 tab、页内入口重复了三遍。：同步走今日页下拉，动作都在页面卡片里。
-        // 以前右上角挂过「⟳」和「⋮」，和底部 tab、页内入口重复了三遍。
-        chromeBars.add(toolbar)
-        shell.addView(toolbar, LinearLayout.LayoutParams(MATCH_PARENT, toolH))
-
-        // 一条极细的分割线，比阴影轻，看板滚到底时也不会糊成一片
-        val topDivider = View(this).apply { setBackgroundColor(0xFF16202F.toInt()) }
-        chromeBars.add(topDivider)
-        shell.addView(topDivider, LinearLayout.LayoutParams(MATCH_PARENT, 1))
+        this.shell = shell
 
         pull = PullRefreshLayout(this)
         web = WebView(this).apply {
@@ -267,6 +243,9 @@ class MainActivity : Activity() {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.textZoom = 100
+            // 路线页要用 navigator.geolocation 取起点。WebView 默认关着它，
+            // 而且真正弹系统授权框的是下面 onGeolocationPermissionsShowPrompt。
+            settings.setGeolocationEnabled(true)
             // 关掉 WebView 自己的越界发光，否则到顶继续下拉会先弹一下再被接管
             overScrollMode = View.OVER_SCROLL_NEVER
             // 页面里的 data-aid 行点一下就出该活动的图；桥只挂在本机页面上
@@ -295,6 +274,31 @@ class MainActivity : Activity() {
                         false
                     }
                 }
+
+                // 路线页的「定位」按钮：网页里的 geolocation 最终由这里决定给不给。
+                // 以前没这个回调，WebView 一律拒，页面只能显示「拿不到定位」。
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String?,
+                    cb: android.webkit.GeolocationPermissions.Callback?
+                ) {
+                    if (cb == null) return
+                    val fine = android.Manifest.permission.ACCESS_FINE_LOCATION
+                    if (checkSelfPermission(fine) == PackageManager.PERMISSION_GRANTED) {
+                        cb.invoke(origin, true, false)
+                        return
+                    }
+                    geoCallback = cb
+                    geoOrigin = origin
+                    try {
+                        requestPermissions(
+                            arrayOf(fine,
+                                android.Manifest.permission.ACCESS_COARSE_LOCATION),
+                            REQ_GEO)
+                    } catch (t: Throwable) {
+                        geoCallback = null
+                        cb.invoke(origin, false, false)
+                    }
+                }
             }
             webViewClient = object : WebViewClient() {
                 // 首屏「真的画出来了」才算加载完成。onPageFinished 在 500 页
@@ -302,6 +306,7 @@ class MainActivity : Activity() {
                 override fun onPageCommitVisible(v: WebView, u: String) {
                     if (u.startsWith("http://127.0.0.1:$port/")) {
                         pageCommitted = true
+                        refreshNativeTheme()
                         hideSplash()
                     }
                 }
@@ -324,9 +329,12 @@ class MainActivity : Activity() {
                     if (u.startsWith("http://127.0.0.1:$port/")) {
                         pageCommitted = true
                         v.evaluateJavascript(BIND_JS, null)
+                        refreshNativeTheme()
                         // 页面内的链接也会切分区（如首页点「历史活动」），
                         // 底部导航的高亮要跟着 URL 走，不能只认点击。
                         syncTabByUrl(u)
+                        // 首页模块页要拖动排序，下拉刷新会抢走向下的拖拽手势。
+                        pull.pullEnabled = !_pathOf(u).startsWith("/home-layout")
                         // 一级 tab 根页面落地后清空历史栈：否则「今日→历史→今日」
                         // 会在栈里堆三层，返回键就在 tab 之间来回跳。
                         if (isTabRoot(u)) v.clearHistory()
@@ -363,7 +371,7 @@ class MainActivity : Activity() {
         // 同步不再有按钮：页面到顶后继续下拉就是「同步 + 重出看板」
         pull.onRefresh = { onSync() }
 
-        // 顶栏下面一条 2dp 的进度线，不再用居中大圆圈盖住内容 ——
+        // 内容顶部一条 2dp 的进度线，不再用居中大圆圈盖住内容 ——
         // 出视频要跑几分钟，中间那圈转着，页面看得见却点不动，像卡死了。
         // 有真实进度就 determinate（busy(true, pct)），没有就跑马灯。
         // 2dp 太细，出片要跑几分钟，用户根本没注意到它在动 —— 眼睛看到的是
@@ -396,6 +404,7 @@ class MainActivity : Activity() {
         splash = sp
         root.addView(sp, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
+        refreshNativeTheme()
         // 冷启动就可能已经是横屏（平板、折叠屏、上锁定的设备），先按当前方向收一次。
         applyChromeForOrientation()
         splashAt = SystemClock.elapsedRealtime()
@@ -436,7 +445,7 @@ class MainActivity : Activity() {
             true          // 取不到签名就放行：校验本身不该拦住正常启动
         }
         if (ok) return
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("这不是官方安装包")
             .setMessage("签名和官方版本对不上，说明这个包被人重新打包过。\n\n" +
                 "可能被加了广告、改过代码，你的训练数据不一定安全。\n\n" +
@@ -470,7 +479,7 @@ class MainActivity : Activity() {
     }
 
     /**
-     * 横屏把上下两栏收起来，WebView 吃满整屏；竖屏原样恢复。
+     * 横屏把底部 tab 栏收起来，WebView 吃满整屏；竖屏原样恢复。
      * Activity 不重建，这里只改 visibility：WebView 会跟着 LinearLayout 的 weight
      * 重新测量，CSS 的 100dvh / orientation 断点自动重新求值，不必 reload。
      * 横屏是纯看板态：要切分区把手机转回竖屏，系统旋转按钮本身就是入口。
@@ -676,6 +685,17 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     override fun onResume() {
         super.onResume()
         BgSync.nudge(this)
+        // 佳明 SSO 只有真浏览器能换票（Cloudflare 挑战挡掉机房和非浏览器指纹），
+        // 所以续签交给隐藏 WebView：进来一次就走一趟登录页，把滑动窗口喂住。
+        // 内部有 20 分钟节流与失败静默，不弹任何东西。
+        SilentGarmin.maybeRenew(this) { name, arg ->
+            if (arg == null) apiCall(name) else apiCall(name, arg)
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - widgetRefreshAt > 5 * 60 * 1000L) {
+            widgetRefreshAt = now
+            TodayWidget.refreshAll(this)
+        }
     }
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
@@ -719,6 +739,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             path.startsWith("/privacy") -> goTab(TAB_ME)   // 隐私说明也挂在我的下面
             path.startsWith("/sports") -> goTab(TAB_ME)    // 运动设置属于我的
             path.startsWith("/home-layout") -> goTab(TAB_ME) // 首页模块属于我的
+            path.startsWith("/theme") -> goTab(TAB_ME)       // 皮肤属于我的
             // 小组的二级页要逐级上退，不能一步跳回「今日」：
             // 足迹/六件衫/Bingo 在 /groups/{id}/xxx，上一级是组详情；
             // 组详情上一级是组列表；动态详情上一级是动态列表。
@@ -797,6 +818,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     "aiSettings" -> openAiSettings()
                     "aiToggle" -> toggleAi()
                     "simpleToggle" -> toggleSimple()
+                    "langPicker" -> showLangPicker()
+                    "widgetPin" -> pinWidget()
                     "corosSleep" -> askCorosSleep()
                     "corosTrainingAuth" -> startCorosMcpAuth(forTraining = true)
                     "login" -> showLoginPicker()
@@ -829,6 +852,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                         openAmap(name.removePrefix("amapNav:"), nav = true)
                     } else if (name.startsWith("amapView:")) {
                         openAmap(name.removePrefix("amapView:"), nav = false)
+                    } else if (name.startsWith("monthly:")) {
+                        askMonthly(name.removePrefix("monthly:"))
+                    } else if (name.startsWith("weekly:")) {
+                        exportWeekly(name.removePrefix("weekly:"))
                     } else {
                         toast("未知操作：$name")
                     }
@@ -842,6 +869,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     // 小组插在教练后面：它是主打功能，而底部是「一天里会主动点进去」的地方；
     // 之前塞在顶栏右上角做成一枚胶囊，位置既不像入口也不像按钮，用户找不到。
     private val TAB_NAMES = arrayOf("今日", "教练", "小组", "历史", "我的")
+    // 原生 tab 的英文。只给显示用，内部索引/URL 仍按 TAB_NAMES。
+    private val TAB_NAMES_EN = arrayOf("Today", "Coach", "Groups", "History", "Me")
     // 2.1.2 起默认仍是旧页面：新版还在补功能（教练设置抽屉、组内上传审核、
     // 远征、活动详情），真机上「功能少了、返回不好使」，所以先退回去。
     // 新版从「我的 → 试用新版界面」进，进去之后底部换 SPA 那一套。
@@ -882,7 +911,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 adjustViewBounds = true
             }
             val label = TextView(this).apply {
-                text = TAB_NAMES[i]
+                text = Lang.t(TAB_NAMES[i], TAB_NAMES_EN[i])
                 textSize = 11f
                 gravity = Gravity.CENTER
             }
@@ -926,21 +955,94 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     private fun updateTabs() {
         for (i in tabRoots.indices) {
             val on = i == activeTab
-            val c = if (on) 0xFF4DA3FF.toInt() else 0xFF4E6076.toInt()
+            val c = if (on) tabActiveColor else tabInactiveColor
             tabIcons[i].setColorFilter(c)
+            tabLabels[i].text = Lang.t(TAB_NAMES[i], TAB_NAMES_EN[i])
             tabLabels[i].setTextColor(c)
             tabLabels[i].setTypeface(
                 android.graphics.Typeface.DEFAULT,
                 if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-            tabRoots[i].setBackgroundColor(if (on) 0x243B82F6.toInt() else 0x00000000)
+            tabRoots[i].setBackgroundColor(if (on) tabActiveBg else Color.TRANSPARENT)
         }
-        if (this::subtitle.isInitialized) updateSubtitle()
     }
 
-    /** 顶栏副标题统一显示「当前分区 · 数据天数」，切 tab 和同步后都走这里。 */
-    private fun updateSubtitle() {
-        val d = if (dayCount > 0) "$dayCount 天数据" else "下拉同步"
-        subtitle.text = "${TAB_NAMES[activeTab]} · $d"
+    /**
+     * 原生壳（底栏 / 状态栏 / 分割线）跟随 WebView 里的皮肤。
+     *
+     * 颜色不在这里再维护一份主题表：直接读页面 `:root` 上的 CSS token。
+     * 这样新增皮肤只要改 `theme.py`，Kotlin 不用跟着改，也不会出现
+     * 「页面是白色、系统栏还是黑色」的半套皮肤。
+     */
+    private fun refreshNativeTheme() {
+        if (!::web.isInitialized) return
+        web.evaluateJavascript(NATIVE_THEME_JS) { res ->
+            val text = res?.takeIf { it.isNotBlank() && it != "null" }
+                ?: return@evaluateJavascript
+            try {
+                // evaluateJavascript 对字符串结果会再包一层 JSON 引号。
+                val raw = if (text.startsWith("\"")) {
+                    JSONTokener(text).nextValue() as String
+                } else {
+                    text
+                }
+                applyNativeTheme(JSONObject(raw))
+            } catch (t: Throwable) {
+                Log.w(TAG, "读取皮肤颜色失败", t)
+            }
+        }
+    }
+
+    private fun applyNativeTheme(c: JSONObject) {
+        fun col(k: String, fallback: Int): Int = try {
+            Color.parseColor(c.optString(k))
+        } catch (_: Throwable) {
+            fallback
+        }
+
+        val bg = col("bg", 0xFF070B12.toInt())
+        val surface = col("surface", 0xFF0D141F.toInt())
+        val ink = col("ink", 0xFFE9F0F8.toInt())
+        val ink3 = col("ink3", 0xFF7A8DA4.toInt())
+        val brand = col("brand", 0xFF3B82F6.toInt())
+        val brandInk = col("brandInk", 0xFF9CC6FF.toInt())
+        val nativeTop = col("nativeTop", bg)
+        val nativeBottom = col("nativeBottom", surface)
+        val nativeStatus = col("nativeStatus", nativeTop)
+        val nativeNav = col("nativeNav", nativeBottom)
+
+        fun isLight(color: Int): Boolean =
+            (Color.red(color) * 299 + Color.green(color) * 587 +
+                Color.blue(color) * 114) / 1000 > 150
+
+        // 壳与底栏跟页面走；状态栏在后面单独上色（它可能和页面底色不同）。
+        shell?.setBackgroundColor(bg)
+        navBar?.setBackgroundColor(nativeBottom)
+
+        // 分割线用正文色压到很低的不透明度：跟着主题走，深色/浅色都自然。
+        val line = Color.argb(38, Color.red(ink), Color.green(ink), Color.blue(ink))
+        bottomDivider?.setBackgroundColor(line)
+
+        tabActiveColor = brandInk
+        tabInactiveColor = ink3
+        tabActiveBg = Color.argb(36, Color.red(brand),
+            Color.green(brand), Color.blue(brand))
+        updateTabs()
+        if (this::bar.isInitialized) {
+            bar.progressTintList = android.content.res.ColorStateList.valueOf(brandInk)
+        }
+
+        val statusLight = isLight(nativeStatus)
+        val navLight = isLight(nativeNav)
+        window?.apply {
+            statusBarColor = nativeStatus
+            navigationBarColor = nativeNav
+            var flags = decorView.systemUiVisibility
+            flags = if (statusLight) flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    else flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+            flags = if (navLight) flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                    else flags and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+            decorView.systemUiVisibility = flags
+        }
     }
 
     private fun goTab(i: Int) {
@@ -982,7 +1084,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             path.startsWith("/ai") -> TAB_COACH
             path.startsWith("/me") || path.startsWith("/files") ||
                 path.startsWith("/privacy") || path.startsWith("/sports") ||
-                path.startsWith("/home-layout") -> TAB_ME
+                path.startsWith("/home-layout") || path.startsWith("/theme") -> TAB_ME
             path.startsWith("/history") || path.startsWith("/view") -> TAB_HISTORY
             else -> TAB_TODAY
         }
@@ -994,7 +1096,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
 
     // DatePicker 的月份是 0-based；统一转成 YYYY-MM-DD 再传给 Python 侧校验。
     /**
-     * 后台由近到远补齐历史，标题栏小字显示进度。
+     * 后台由近到远补齐历史，补完用 toast 汇总结果。
      *
      * 以前这是「我的」里的一个按钮：点开一个弹窗、选区间，跑完只回一句
      * 「跳过 90 天缓存」—— 用户的实际感受是「点了没有任何效果」。既然它本质是
@@ -1034,7 +1136,6 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     Log.i(TAG, "backfill seg=$seg $a~$b fetched=${r.optInt("fetched")} " +
                         "skipped=${r.optInt("skipped")}")
                     ui {
-                        subtitle.text = "同步历史记录 · 新增 ${r.optInt("fetched")} 天"
                         // 一段要跑一分多钟：停在「历史」页时每补完一段就刷一次，
                         // 否则用户盯着的是几分钟前的列表，以为没拉到东西。
                         if (activeTab == TAB_HISTORY) web.reload()
@@ -1045,7 +1146,6 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             Log.i(TAG, "backfill done seg=$seg fetched=$fetched err=$lastErr")
 
             ui {
-                updateSubtitle()
                 // 后台任务遇到会话失效不弹登录：用户可能正在看别的页面，
                 // 下一次主动刷新时自然会提示。
                 if (needLogin) return@ui
@@ -1185,12 +1285,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     private fun setStatus(s: JSONObject) {
-        val days = s.optInt("days")
         val apiOk = s.optBoolean("api_key") && !s.optBoolean("api_expired")
         ui {
-            dayCount = days
             garminApiOk = apiOk
-            updateSubtitle()
         }
     }
 
@@ -1254,7 +1351,6 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val kPwd = secrets.keepPassword() ?: ""
         ui {
             pull.setRefreshing(true)
-            subtitle.text = "正在同步…"
         }
         thread {
             val msgs = mutableListOf<String>()
@@ -1426,7 +1522,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             if (c.isNullOrBlank()) "邮箱密码（Training Hub）· token 自动续期" else "已登录 $c · 查看账号 / 更换"
         ) { openAccount("coros") }
 
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("账号登录")
             .setMessage("选择手表数据来源；两个账号可以都登，数据写进同一套看板。凭据只加密存在本机。")
             .setView(box)
@@ -1478,7 +1574,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val sleepAuthed = mcp?.optBoolean("authorized") == true
         if (source == "coros" && mcp != null)
             lines.add("睡眠    " + if (sleepAuthed) "已授权（官方 MCP）" else "未授权（可选）")
-        val builder = AlertDialog.Builder(this)
+        val builder = LangDialog(this)
             .setTitle(r.optString("label", "账号"))
             .setMessage(lines.joinToString("\n"))
             .setPositiveButton("更换其他账号") { _, _ ->
@@ -1507,7 +1603,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             "keep" -> "Keep"
             else -> "佳明"
         }
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("退出$who 账号")
             .setMessage("只清除登录状态，本机历史数据不会被删除。退出后可以换一个${who}账号登录。")
             .setPositiveButton("退出") { _, _ ->
@@ -1586,7 +1682,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             setTextColor(0xFF939FAD.toInt())
             setPadding(0, dp(10), 0, 0)
         })
-        val d = AlertDialog.Builder(this)
+        val d = LangDialog(this)
             .setTitle(title)
             .setView(box)
             .setNegativeButton("取消") { _, _ -> }
@@ -1624,6 +1720,24 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         )
     }
 
+    /**
+     * 浏览器登录做完了、但数据接口仍拒绝。
+     *
+     * 不自动重开登录页——那会变成死循环。先把「可能是佳明侧」这条信息
+     * 摆出来，让用户自己决定要不要再登一次。
+     */
+    private fun showLoginFailed(why: String) {
+        LangDialog(this)
+            .setTitle("佳明登录没生效")
+            .setMessage("$why\n\n" +
+                "先用手机浏览器打开 connect.garmin.cn：\n" +
+                "· 浏览器能正常进 → 再登一次多半就好了\n" +
+                "· 浏览器也报错 → 是佳明侧的问题，过一会儿再试")
+            .setPositiveButton("再试一次") { _, _ -> openGarminWebLogin() }
+            .setNegativeButton("知道了", null)
+            .show()
+    }
+
     private fun finishGarminWebLogin(cookies: String) {
         val card = showLoginCard("正在校验佳明登录", "来自应用内浏览器")
         thread {
@@ -1634,8 +1748,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     toast("登录成功")
                     doSync()
                 } else {
-                    askGarminLogin(err = r.optString("error")
-                        .ifBlank { "登录态没通过校验" })
+                    // 失败后**不能**自动再开登录页：adopt 已经拿数据接口验过一遍，
+                    // 这次失败说明这张票佳明侧不认（风控 / SSO 会话被清）。
+                    // 以前这里直接 askGarminLogin()，于是「登录→403→登录」自己
+                    // 转起来，用户看到的就是一直报 403 加循环登录。
+                    showLoginFailed(r.optString("error").ifBlank { "登录态没通过校验" })
                 }
             }
         }
@@ -1673,7 +1790,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             setTextColor(0xFFB7C7DD.toInt())
             setPadding(0, dp(14), 0, dp(6))
             setOnClickListener {
-                AlertDialog.Builder(this@MainActivity)
+                LangDialog(this@MainActivity)
                     .setTitle("账号区域")
                     .setSingleChoiceItems(regions, regionIdx) { _, which ->
                         regionIdx = which
@@ -1690,7 +1807,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val tip = if (err.isNullOrBlank())
             "与高驰手表 App 同一个账号，可用邮箱或手机号。凭据只加密存在本机；token 过期后自动续登。\n区域要与注册时一致，国内账号用「国内」。"
         else "上次登录失败：$err\n\n区域要与注册时一致，国内账号用「国内」。"
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle(if (err.isNullOrBlank()) "登录 COROS 高驰" else "重新登录 COROS 高驰")
             .setMessage(tip)
             .setView(box)
@@ -1731,7 +1848,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             "与 Keep App 同一个手机号。只同步运动记录摘要（时间、距离、时长、心率），" +
                 "没有轨迹和分圈；凭据用系统 Keystore 加密，只存本机。"
         else "上次登录失败：$err"
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle(if (err.isNullOrBlank()) "登录 Keep" else "重新登录 Keep")
             .setMessage(tip)
             .setView(box)
@@ -1792,6 +1909,60 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         }
     }
 
+    /**
+     * 「我的 → 桌面小组件」：直接请求桌面添加。
+     *
+     * OPPO ColorOS 的国内版桌面上，长按 → 插件 打开的是「卡片中心」，
+     * 不一定列出普通 AppWidget；requestPinAppWidget 会绕过这个入口，
+     * 由桌面弹出确认框。桌面不支持时再给手动路径。
+     */
+    private fun pinWidget() {
+        try {
+            val mgr = AppWidgetManager.getInstance(this)
+            val provider = ComponentName(this, TodayWidget::class.java)
+            if (!mgr.isRequestPinAppWidgetSupported) {
+                toast("这个桌面不支持直接添加，请长按桌面 → 插件/小部件 → RunnerCoach")
+                return
+            }
+            if (mgr.requestPinAppWidget(provider, null, null)) {
+                toast("请在桌面确认添加")
+            } else {
+                toast("没有添加上，请到桌面插件里找 RunnerCoach")
+            }
+        } catch (t: Throwable) {
+            Log.w("TodayWidget", "pinWidget", t)
+            toast("添加失败：" + (t.message ?: t.javaClass.simpleName))
+        }
+    }
+
+    /** 「我的 → Language / 语言」：中文 / English，写完配置后刷新页面和 tab。 */
+    private fun showLangPicker() {
+        val labels = arrayOf("中文", "English")
+        LangDialog(this)
+            .setTitle(Lang.t("界面语言", "Interface language"))
+            .setSingleChoiceItems(labels, if (Lang.en) 1 else 0) { dlg, which ->
+                val target = if (which == 1) "en" else "zh"
+                dlg.dismiss()
+                if (target == Lang.code) return@setSingleChoiceItems
+                thread {
+                    val r = apiCall("set_lang", target)
+                    ui {
+                        if (!r.optBoolean("ok")) {
+                            toast(Lang.t("切换失败：", "Could not change language: ") +
+                                r.optString("error"))
+                            return@ui
+                        }
+                        Lang.set(target)
+                        updateTabs()
+                        reload()
+                        toast(if (Lang.en) "Language set to English" else "已切换到中文")
+                    }
+                }
+            }
+            .setNegativeButton(Lang.t("取消", "Cancel"), null)
+            .show()
+    }
+
     /** 行尾开关：只翻 AI 总开关，不动 provider / key，改完刷新当前页。 */
     private fun toggleAi() {
         thread {
@@ -1808,7 +1979,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     private fun askMealPhoto() {
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("记录一餐")
             .setItems(arrayOf("拍摄食物照片", "从相册选择", "用文字描述")) { _, which ->
                 when (which) {
@@ -1835,7 +2006,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             addView(input, android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT, dp(120)))
         }
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("直接描述这一餐")
             .setMessage("写清吃了什么、大概多少；份量说得越具体，估得越准。")
             .setView(wrap)
@@ -1919,7 +2090,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             addView(input, android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT, dp(96)))
         }
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("补充一句（可选）")
             .setMessage("照片看不清份量时写一句更准：主食多少、有没有喝汤、几个鸡蛋。留空就直接按照片估。")
             .setView(wrap)
@@ -1972,7 +2143,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         }
         val note = j.optString("note")
         if (note.isNotBlank()) sb.append("\n").append(note)
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("识别结果 · ${total.optInt("kcal")} kcal")
             .setMessage(sb.toString().trim())
             .setPositiveButton("保存饮食记录") { _, _ -> saveMeal(items) }
@@ -2067,7 +2238,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     doSync()
                     return@ui
                 }
-                AlertDialog.Builder(this)
+                LangDialog(this)
                     .setTitle("同步高驰睡眠数据？")
                     .setMessage(
                         "活动、HRV、静息心率已经能同步了；睡眠不在高驰的网页接口里，" +
@@ -2099,7 +2270,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 busy(false)
                 val authed = st.optBoolean("authorized")
                 val left = st.optInt("expires_in_min")
-                AlertDialog.Builder(this)
+                LangDialog(this)
                     .setTitle("高驰睡眠")
                     .setMessage(
                         if (authed)
@@ -2181,7 +2352,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                         // 授权没问题却没数据时，把接口原样返回给用户看：
                         // 可能账号确实没有睡眠，也可能是字段格式又变了
                         val raw = r.optString("raw")
-                        AlertDialog.Builder(this)
+                        LangDialog(this)
                             .setTitle("授权正常，但没有睡眠数据")
                             .setMessage(
                                 "高驰返回的内容里没有可识别的睡眠记录。\n\n" +
@@ -2228,7 +2399,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             setSingleLine()
         }
         box.addView(input)
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("地图底图")
             .setView(box)
             .setPositiveButton("保存") { _, _ -> saveAmapKey(input.text.toString().trim()) }
@@ -2334,7 +2505,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         if (arr.length() == 0) {
             clipSelecting = false
             clipChecked.clear()
-            AlertDialog.Builder(this)
+            LangDialog(this)
                 .setTitle("回放素材")
                 .setMessage("还没有素材。\n\n" +
                     "可以加图片或视频：\n" +
@@ -2516,13 +2687,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             if (panelTotal > 0) {
                 toast("已生成 $panelTotal 段面板视频，可在素材列表里查看")
                 panelTotal = 0
-                subtitle.text = "批量生成完成"
             }
             return
         }
         panelRunning = true
-        val cur = panelTotal - panelQueue.size
-        subtitle.text = "批量生成面板 $cur/$panelTotal"
         // 批量走默认对齐（同一场活动的多段视频，拍摄时间本身就对得上）；
         // 单段想精细校准，退出批量单独点那段即可。
         startPanelExport(id, 0.0, null) {
@@ -2538,7 +2706,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             toast("先勾选要删的素材")
             return
         }
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("删除 ${ids.size} 个素材")
             .setMessage("成品和「再次剪辑」用的原始片都会一起删掉，不能恢复。")
             .setPositiveButton("删除") { _, _ ->
@@ -2566,7 +2734,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                                 sb.append("· ").append(o.optString("name", o.optString("id")))
                                     .append("：").append(o.optString("error")).append("\n")
                             }
-                            AlertDialog.Builder(this@MainActivity)
+                            LangDialog(this@MainActivity)
                                 .setTitle("有 $failN 项素材未能删除")
                                 .setMessage(sb.toString().trim())
                                 .setPositiveButton("知道了", null)
@@ -2722,7 +2890,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         acts.add("重新读取时间")
         if (noTime) acts.add("为什么没有拍摄时间？")
         acts.add("删除")
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle(name)
             .setItems(acts.toTypedArray()) { _, which ->
                 val a = acts[which]
@@ -2830,7 +2998,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     /** 没有拍摄时间不是「显示问题」：回放会退化成按数量均分，位置不准。说清怎么办。 */
     private fun explainMissingTime(o: JSONObject) {
         val why = o.optString("t_why", "").ifBlank { "文件里读不到拍摄时间" }
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("为什么没有拍摄时间")
             .setMessage(
                 "$why\n\n" +
@@ -2891,7 +3059,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val box = FrameLayout(this).apply {
             addView(iv, FrameLayout.LayoutParams(fw, fh))
         }
-        val dlg = AlertDialog.Builder(this)
+        val dlg = LangDialog(this)
             .setTitle(name)
             .setView(box)
             .setNegativeButton("关闭", null)
@@ -3083,16 +3251,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             // 后一张覆盖前一张 —— 列表里就成了「所有照片拼在一起」（同一份字节被反复重写）。
             if (imgs.isNotEmpty()) {
                 busy(true)
-                subtitle.text = "加入素材 0/${imgs.size}…"
                 thread {
-                    var n = 0
                     for ((u, m) in imgs) {
                         addImageNow(u, m)
-                        n++
-                        val k = n
-                        ui { subtitle.text = "加入素材 $k/${imgs.size}…" }
                     }
-                    ui { busy(false); updateSubtitle(); showClips() }
+                    ui { busy(false); showClips() }
                 }
             }
             if (vids.isNotEmpty()) {
@@ -3121,12 +3284,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
      */
     private fun addImage(src: Uri, mime: String) {
         busy(true)
-        subtitle.text = "加入素材…"
         thread {
             val ok = addImageNow(src, mime)
             ui {
                 busy(false)
-                updateSubtitle()
                 toast(if (ok) "已加入素材（图片）" else "这张图片读不出来")
                 showClips()
             }
@@ -3342,7 +3503,6 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                          displayName: String, takenMs: Long,
                          editId: String? = null, userRotate: Int = 0) {
         busy(true)
-        subtitle.text = "剪辑中…"
         thread {
             val outDir = File(filesDir, "data/media").apply { mkdirs() }
             val dst = File(outDir, "clip-" + System.currentTimeMillis() + ".mp4")
@@ -3353,7 +3513,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             if (!r.ok) {
                 if (editId == null) src.delete()
                 ui {
-                    busy(false); updateSubtitle()
+                    busy(false)
                     toast("剪辑失败：${r.message}")
                     if (pendingVideos.isNotEmpty()) nextPendingVideo() else showClips()
                 }
@@ -3408,7 +3568,6 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             if (editId == null) src.delete()   // 临时 cache 可以删，长期保留片不能
             ui {
                 busy(false)
-                updateSubtitle()
                 if (call.optBoolean("ok")) {
                     // 实际落刀点可能比选定的早（吸附到关键帧），说出来免得以为剪错了
                     val drift = startMs - r.startMs
@@ -3426,7 +3585,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     private fun confirmDeleteClip(id: String, name: String) {
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("删除素材")
             .setMessage("删除「$name」？文件也会一起删掉。")
             .setPositiveButton("删除") { _, _ ->
@@ -3452,7 +3611,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     if (it in ids) it else "mi"
                 }
                 val names = arrayOf("小米", "华为")
-                AlertDialog.Builder(this)
+                LangDialog(this)
                     .setTitle("首选体重数据来源")
                     .setSingleChoiceItems(names, ids.indexOf(preferred)) { dialog, which ->
                         dialog.dismiss()
@@ -3469,7 +3628,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     // 小米/华为的登录并进来了：三个体重行合成一行后，
                     // 「登录哪个秤」放进同一个选择器，不必再回列表找入口
                     .setNeutralButton("登录账号") { _, _ ->
-                        AlertDialog.Builder(this)
+                        LangDialog(this)
                             .setTitle("登录体重秤账号")
                             .setItems(arrayOf("小米运动健康", "华为运动健康")) { _, w ->
                                 if (w == 0) showMiPanel() else showHwPanel()
@@ -3493,7 +3652,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 }
                 val logged = s.optBoolean("logged_in")
                 val uid = s.optString("user_id")
-                val dlg = AlertDialog.Builder(this)
+                val dlg = LangDialog(this)
                     .setTitle("小米体重")
                     .setMessage(
                         if (logged)
@@ -3530,7 +3689,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 val logged = s.optBoolean("logged_in")
                 val uid = s.optString("open_id")
                 val refresh = if (s.optBoolean("has_refresh")) "可自动续期" else "过期需重新登录"
-                val dlg = AlertDialog.Builder(this)
+                val dlg = LangDialog(this)
                     .setTitle("华为体重")
                     .setMessage(
                         if (logged)
@@ -3585,7 +3744,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     toast("华为账号登录成功")
                     doHwSync()
                 } else {
-                    AlertDialog.Builder(this)
+                    LangDialog(this)
                         .setTitle("华为登录未完成")
                         .setMessage(r.optString("error"))
                         .setPositiveButton("重新登录") { _, _ -> askHwLogin() }
@@ -3607,7 +3766,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             minLines = 3
         }
         box.addView(eJson)
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("导入华为会话")
             .setMessage("会话 JSON 只存本机 data/huawei_auth.json；" +
                 "带 refreshToken 的会话可自动续期。")
@@ -3654,7 +3813,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     val g = gates?.optJSONObject(k) ?: return@mapNotNull null
                     "${if (g.optBoolean("ok")) "√" else "×"} $label　${g.optString("detail")}"
                 }
-                AlertDialog.Builder(this)
+                LangDialog(this)
                     .setTitle(if (r.optBoolean("all_ok")) "连接检查通过" else "连接检查未通过")
                     .setMessage(lines.joinToString("\n").ifBlank { "没有收到连接检查结果" })
                     .setPositiveButton("关闭", null)
@@ -3700,7 +3859,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         box.addView(eUser)
         box.addView(ePwd)
         addShowPassword(box, ePwd)
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("登录小米健康云")
             .setMessage("秤的数据在「小米运动健康」绑定的账号下；账号密码只用于这一次登录，不会保存。")
             .setView(box)
@@ -3755,7 +3914,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         }
         box.addView(iv)
         box.addView(eCode)
-        val dlg = AlertDialog.Builder(this)
+        val dlg = LangDialog(this)
             .setTitle("安全验证 · 图形验证码")
             .setMessage("短信会发到 $masked")
             .setView(box)
@@ -3818,7 +3977,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             inputType = InputType.TYPE_CLASS_NUMBER
             setSingleLine()
         }
-        val dlg = AlertDialog.Builder(this)
+        val dlg = LangDialog(this)
             .setTitle("安全验证 · 短信验证码")
             .setMessage("验证码已发出，查一下手机短信（也翻一下拦截）")
             .setView(input)
@@ -3863,12 +4022,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val brand = if (huawei) "华为" else "小米"
         val healthApp = if (huawei) "华为运动健康" else "小米运动健康"
         busy(true)
-        ui { subtitle.text = "正在同步${brand}体重数据…" }
         thread {
             val r = apiCall(if (huawei) "hw_sync" else "mi_sync", 60)
             ui {
                 busy(false)
-                subtitle.text = "下拉同步 · 点击活动查看图片"
                 if (r.optBoolean("ok")) {
                     val n = r.optInt("count")
                     val msg = if (n > 0)
@@ -3967,7 +4124,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     setPadding(dp(20), dp(8), dp(20), dp(8))
                 }
                 val sv = ScrollView(this).apply { addView(tv) }
-                AlertDialog.Builder(this)
+                LangDialog(this)
                     .setTitle("发现新版本 " + tag)
                     .setView(sv)
                     .setPositiveButton(if (r.optString("apk").isBlank()) "查看发布页" else "下载安装包") { _, _ ->
@@ -4007,7 +4164,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             return
         }
         val sizeMb = release.optInt("size", 0) / 1048576.0
-        val dlg = AlertDialog.Builder(this)
+        val dlg = LangDialog(this)
             .setTitle("正在下载 " + release.optString("latest"))
             .setMessage(if (sizeMb > 0.5)
                 String.format("安装包 %.0f MB，请保持网络畅通。下载完会自动打开发安装器。", sizeMb)
@@ -4034,7 +4191,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     /** 下载失败：说清原因，并给一条「用浏览器打开」的路（浏览器不拦明文）。 */
     private fun tipsDownloadFailed(release: JSONObject, why: String) {
         val http = release.optString("url")
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("下载失败")
             .setMessage(why + "\n\n可以改用浏览器下载：打开链接后点安装即可。")
             .setPositiveButton("用浏览器打开") { _, _ ->
@@ -4115,7 +4272,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 }
             }
         }
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("清空诊断日志？")
             .setMessage("只删本机的日志文件，不影响任何数据。")
             .setPositiveButton("清空") { _, _ -> doClear() }
@@ -4156,7 +4313,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     setPadding(dp(16), dp(12), dp(16), dp(12))
                 }
                 val sv = ScrollView(this).apply { addView(tv) }
-                AlertDialog.Builder(this)
+                LangDialog(this)
                     .setTitle("诊断日志")
                     .setView(sv)
                     .setPositiveButton("关闭", null)
@@ -4215,7 +4372,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 val excl = r.optJSONArray("excluded")?.let { a ->
                     (0 until a.length()).joinToString("\n") { "· " + a.optString(it) }
                 } ?: ""
-                AlertDialog.Builder(this)
+                LangDialog(this)
                     .setTitle("已导出")
                     .setMessage(
                         "$days 天日汇总 / $acts 条活动，共 $mb MB。\n\n" +
@@ -4283,7 +4440,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     private fun askImportBundle(uri: Uri) {
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("导入数据？")
             .setMessage(
                 "会用数据包里的库覆盖当前数据。\n" +
@@ -4324,7 +4481,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 val days = c?.optInt("daily", 0) ?: 0
                 val acts = c?.optInt("activities", 0) ?: 0
                 val bak = r.optString("backup")
-                AlertDialog.Builder(this)
+                LangDialog(this)
                     .setTitle("导入完成")
                     .setMessage(
                         "$days 天日汇总 / $acts 条活动。\n" +
@@ -4368,6 +4525,207 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     /**
+     * 月度回顾画报（1080×1350）。历史页每个月的「月报」按钮走这里。
+     * 和一图流共用 renderToPng，只是画幅换成 4:5。
+     */
+    /** 周报：1080x1350，和月报同一套超采样（render_scale=2）。 */
+    private fun exportWeekly(day: String) {
+        if (port == 0) {
+            toast("还在启动，稍等一下")
+            return
+        }
+        busy(true)
+        thread {
+            val r = apiCall("week_html", day)
+            ui {
+                if (!r.optBoolean("ok")) {
+                    busy(false)
+                    toast("生成周报失败：${r.optString("error")}")
+                    return@ui
+                }
+                renderToPng(
+                    fileUrl(r.optString("html")),
+                    r.optInt("width", 1080), r.optInt("height", 1350),
+                    "weekly", "分享周报",
+                    r.optInt("export_width", 1080), r.optInt("export_height", 1350),
+                    r.optString("export_bg", "#12161B"),
+                    r.optBoolean("export_trim", false),
+                    false,
+                    r.optInt("render_scale", 2),
+                )
+            }
+        }
+    }
+
+    /** 月度回顾有两个产物：一张长图、或九宫格。先问一句再生成。 */
+    private fun askMonthly(month: String) {
+        LangDialog(this)
+            .setTitle("月度回顾")
+            .setItems(arrayOf("月报 · 一张长图", "九宫格 · 3×3 分享")) { _, w ->
+                if (w == 0) exportMonthly(month) else exportGrid(month)
+            }
+            .show()
+    }
+
+    /** 九宫格：3240×3240，每格 1080（微信九宫格按 3×3 铺开）。 */
+    private fun exportGrid(month: String) {
+        if (port == 0) {
+            toast("还在启动，稍等一下")
+            return
+        }
+        busy(true)
+        thread {
+            val r = apiCall("grid_html", month)
+            ui {
+                if (!r.optBoolean("ok")) {
+                    busy(false)
+                    toast("生成九宫格失败：${r.optString("error")}")
+                    return@ui
+                }
+                renderToPng(
+                    fileUrl(r.optString("html")),
+                    r.optInt("width", 3240), r.optInt("height", 3240),
+                    "grid", "分享九宫格",
+                    r.optInt("export_width", 3240), r.optInt("export_height", 3240),
+                    r.optString("export_bg", "#0C1016"),
+                    r.optBoolean("export_trim", false),
+                )
+            }
+        }
+    }
+
+    private fun exportMonthly(month: String) {
+        if (port == 0) {
+            toast("还在启动，稍等一下")
+            return
+        }
+        busy(true)
+        thread {
+            val r = apiCall("monthly_html", month)
+            ui {
+                if (!r.optBoolean("ok")) {
+                    busy(false)
+                    toast("生成月报失败：${r.optString("error")}")
+                    return@ui
+                }
+                renderToPng(
+                    fileUrl(r.optString("html")),
+                    r.optInt("width", 1080), r.optInt("height", 1350),
+                    "monthly", "分享月度回顾",
+                    r.optInt("export_width", 1080), r.optInt("export_height", 1350),
+                    r.optString("export_bg", "#12161B"),
+                    r.optBoolean("export_trim", false),
+                    false,
+                    r.optInt("render_scale", 1),
+                )
+            }
+        }
+    }
+
+    /**
+     * 疼痛记录：跑完顺手三秒录完（1–5 分 + 部位）。
+     *
+     * 为什么挂在分享这个对话框后面：这是用户跑完唯一会主动点开的入口
+     * （看图 / 分享），另开一个「记录疼痛」的页面等于要他自己想起来。
+     * 滑杆默认 3 分、部位默认不选，绝大多数情况点两下就完事。
+     */
+    private fun showPainDialog(id: String) {
+        val sites = arrayOf("膝", "胫骨", "跟腱", "足底", "髋", "腰", "肩背", "其他")
+        val desc = arrayOf("1 隐痛", "2 轻微", "3 明显", "4 影响跑姿", "5 跑不动")
+        var score = 3
+        var site = ""
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(2))
+        }
+        val valTxt = TextView(this).apply {
+            text = desc[score - 1]
+            textSize = 24f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFF9E62.toInt())
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        box.addView(valTxt)
+        val sb = SeekBar(this).apply { max = 4; progress = score - 1 }
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                score = progress + 1
+                valTxt.text = desc[score - 1]
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {}
+        })
+        box.addView(sb)
+        box.addView(TextView(this).apply {
+            text = "痛在哪儿（可不选）"
+            textSize = 12f
+            setTextColor(0xFF8FA4BF.toInt())
+            setPadding(0, dp(10), 0, dp(6))
+        })
+
+        val chips = mutableListOf<TextView>()
+        var row: LinearLayout? = null
+        sites.forEachIndexed { i, name ->
+            if (i % 4 == 0) {
+                row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                box.addView(row, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+            }
+            val chip = TextView(this).apply {
+                text = name
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(7), 0, dp(7))
+                setTextColor(0xFFC8D6E5.toInt())
+                background = painChip(false)
+            }
+            chip.setOnClickListener {
+                site = if (site == name) "" else name
+                chips.forEach { c ->
+                    val on = c.text.toString() == site
+                    c.setTextColor((if (on) 0xFFFFFFFF else 0xFFC8D6E5).toInt())
+                    c.background = painChip(on)
+                }
+            }
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            lp.marginEnd = dp(6)
+            row?.addView(chip, lp)
+            chips.add(chip)
+        }
+
+        LangDialog(this)
+            .setTitle("记录疼痛")
+            .setView(box)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ ->
+                val r = apiCall("pain_save", id, "", score, site, null, "")
+                if (r.optBoolean("ok")) toast("已记录 · " + r.optString("text"))
+                else toast(r.optString("error", "记录失败"))
+            }
+            .show()
+    }
+
+    private fun painChip(on: Boolean) = android.graphics.drawable.GradientDrawable().apply {
+        cornerRadius = dp(9).toFloat()
+        setColor((if (on) 0xFFE8843A else 0xFF1B2431).toInt())
+        if (!on) setStroke(1, 0xFF2A3646.toInt())
+    }
+
+    /** 分享对话框只有三个按钮位，「回放」和「记录疼痛」都塞不下，收进这里。 */
+    private fun showMoreActions(id: String) {
+        val prefs = getSharedPreferences("gc_prefs", MODE_PRIVATE)
+        val mode = prefs.getString("share_privacy", "trim") ?: "trim"
+        LangDialog(this)
+            .setTitle("这次活动")
+            .setItems(arrayOf("记录疼痛", "生成回放视频")) { _, which ->
+                if (which == 0) showPainDialog(id) else exportMotion(id, mode, 30)
+            }
+            .show()
+    }
+
+    /**
      * 分享前脱敏：轨迹起终点能反推住址，所以出图前先问一次档位。
      * 这一步同时充当「分享前确认」——点「生成并分享」才会真的出图并弹分享面板。
      * 选择存在 gc_prefs（与存密码的 gc_secrets 分开），默认 trim。
@@ -4377,7 +4735,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val saved = prefs.getString("share_privacy", "trim") ?: "trim"
         val found = PRIVACY_MODES.indexOf(saved)
         var checked = if (found >= 0) found else 1
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("分享时如何显示轨迹")
             .setMessage(
                 "完整轨迹可能暴露住址或常走的路线。活动图会先保存到相册。\n\n" +
@@ -4385,10 +4743,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     "回放视频在后台生成，可在「我的 → 导出文件」查看进度。"
             )
             .setSingleChoiceItems(PRIVACY_LABELS, checked) { _, which -> checked = which }
-            .setNeutralButton("生成回放") { _, _ ->
-                val mode = PRIVACY_MODES[checked]
-                prefs.edit().putString("share_privacy", mode).apply()
-                exportMotion(id, mode, 30)
+            .setNeutralButton("更多") { _, _ ->
+                prefs.edit().putString("share_privacy", PRIVACY_MODES[checked]).apply()
+                showMoreActions(id)
             }
             .setNegativeButton("取消", null)
             .setPositiveButton("生成并分享") { _, _ ->
@@ -4466,6 +4823,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     r.optInt("export_width", 1080), r.optInt("export_height", 1920),
                     r.optString("export_bg", "#0F1319"),
                     r.optBoolean("export_trim", true),
+                    // 分圈超过 10 张：宽度铺满、高度随内容延展（长图）
+                    r.optBoolean("export_tall", false),
                 )
             }
         }
@@ -4481,13 +4840,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             return
         }
         busy(true)
-        subtitle.text = "生成回放 0%"
         thread {
             val r = apiCall("motion_html", id, 24, duration, privacy)
             if (!r.optBoolean("ok")) {
                 ui {
                     busy(false)
-                    updateSubtitle()
                     toast(r.optString("error", "生成回放失败"))
                 }
                 return@thread
@@ -4518,7 +4875,6 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         for (i in 0 until arr.length()) {
             val c = arr.optJSONObject(i) ?: continue
             val ci = c.optInt("ci", i)
-            ui { subtitle.text = "准备素材画面 ${i + 1}/${arr.length()}" }
             val t0 = System.currentTimeMillis()
             // 12fps / 720px / 96 格：8fps 时卡片画面明显一顿一顿，成片 24fps
             // 只是把它按住 3 帧。提到 12fps 顺很多，分辨率让到 720 换回体积
@@ -4556,12 +4912,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val id = o.optString("id", "")
         if (id.isBlank()) return
         busy(true)
-        subtitle.text = "对齐轨迹…"
         thread {
             val p = apiCall("panel_plan", id)
             ui {
                 busy(false)
-                updateSubtitle()
                 if (p.optBoolean("ok")) {
                     showCalibDialog(id, p)
                 } else {
@@ -4787,7 +5141,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         // 打开就先把第一帧贴出来，别让人对着空框拖
         iv.postDelayed({ loadFrame() }, 120)
 
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("校准视频与轨迹")
             .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setNegativeButton("取消", null)
@@ -4819,7 +5173,6 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                                  onFinish: (() -> Unit)? = null) {
         clipDialog?.dismiss()
         busy(true, 0)
-        subtitle.text = "准备面板数据…"
         thread {
             // 12fps 就够：HUD 数据是 1Hz，只有进度头逐帧动。原来传 30，
             // 帧数直接乘 2.5 倍 —— 这是「12fps 不该这么慢」的主因之一。
@@ -4853,7 +5206,6 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             val dur = r.optDouble("duration", 0.0)
             val vFps = MotionClips.fpsOf(src).coerceIn(10, 60)
             val vFrames = minOf(6000, maxOf(2, Math.round(dur * vFps).toInt()))
-            ui { subtitle.text = "准备素材画面…" }
             val t0 = System.currentTimeMillis()
             // 长边跟成片一致：横版成片是 1920x1080，按 1080 抽会先缩一半再放大回去
             // （画面糊一层）。竖版本来就是 1080 宽，两者都取 max 即可。
@@ -4862,10 +5214,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             val info = MotionClips.extract(src, dir, vFps, vFrames, maxOf(outW, outH),
                 cl.optInt("rotate", 0), cl.optInt("w", 0), cl.optInt("h", 0),
                 prefix = "f_") { d, n ->
-                // 逐帧 seek 抽 1000 帧要一两分钟，这段必须报进度，否则界面
-                // 一直停在「准备素材画面」、进度条不动，用户以为卡死了。
+                // 逐帧 seek 抽 1000 帧要一两分钟，这段必须报进度，否则进度条
+                // 一直不动，用户以为卡死了。
                 ui {
-                    subtitle.text = "抽帧 $d/$n"
                     busy(true, d * PANEL_PREPARE_PCT / max(1, n))
                 }
             }
@@ -4921,6 +5272,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             WebView(this).apply {
                 settings.javaScriptEnabled = true
                 settings.textZoom = 100
+            // 路线页要用 navigator.geolocation 取起点。WebView 默认关着它，
+            // 而且真正弹系统授权框的是下面 onGeolocationPermissionsShowPrompt。
+            settings.setGeolocationEnabled(true)
                 // 离屏也必须挂进窗口才会真正渲染；软件层避免取不到内容
                 setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 translationY = 8000f
@@ -4964,7 +5318,6 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             }
             if (show >= 0) {
                 ui {
-                    subtitle.text = "生成$kind $show%"
                     busy(true, show)   // 顶部细线跟着真实进度走
                 }
                 // 同时落一份到磁盘：「我的 → 产物文件」靠它显示进度条，
@@ -5059,7 +5412,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 detach()
                 clearJob(run)
                 MotionService.stop(this@MainActivity)
-                ui { busy(false); updateSubtitle(); toast(msg) }
+                ui { busy(false); toast(msg) }
                 break
             }
         }
@@ -5083,7 +5436,6 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             // 统一收尾：成功、失败、诊断取消还是超时，都得把进度线收掉
             ui {
                 busy(false)
-                updateSubtitle()
                 // 生成完成的提示由 encodeMotion 给（带耗时与编码方式）；
                 // 这里只负责一件事：人在产物页时把列表刷出来。
                 if (ok && web.url?.contains("/files") == true) reload()
@@ -5216,7 +5568,6 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             "ok=${r.ok}, audio=${r.audioSegments}, frames=$total, msg=${r.message}")
         ui {
             busy(false)
-            updateSubtitle()
             if (!r.ok) {
                 toast("编码失败：${r.message}")
                 return@ui
@@ -5287,7 +5638,14 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     private fun renderToPng(
         url: String, w: Int, h: Int, prefix: String, shareTitle: String,
         exportW: Int, exportH: Int, bgHex: String, trimSrc: Boolean = true,
+        tall: Boolean = false, scale: Int = 1,
     ) {
+        // `scale` 是超采样倍数：画布 CSS 尺寸不变，控件与 initialScale 一起放大，
+        // 文字/SVG 按更大的栅格重绘（不是把小图放大）。月报 1080×1350 在长屏上
+        // 全屏看会被放大近两倍，1 倍栅格就发虚，所以 Python 端给 render_scale=2。
+        val k = scale.coerceIn(1, 3)
+        val cw = w * k
+        val ch = h * k
         val bg = try {
             Color.parseColor(bgHex)
         } catch (t: Throwable) {
@@ -5303,9 +5661,12 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             settings.loadWithOverviewMode = false
             // 系统字体缩放会撑破固定版心（主 WebView 也是这么设的）。
             settings.textZoom = 100
+            // 路线页要用 navigator.geolocation 取起点。WebView 默认关着它，
+            // 而且真正弹系统授权框的是下面 onGeolocationPermissionsShowPrompt。
+            settings.setGeolocationEnabled(true)
             // 100% 时 1 CSS px = 1dp = density 个物理像素；降到 100/density
             // 就约等于 1 CSS px = 1 物理像素。探针还会实测并二次校正。
-            setInitialScale((100.0 / density).roundToInt().coerceIn(10, 100))
+            setInitialScale((100.0 * k / density).roundToInt().coerceIn(10, 100))
             // 硬件加速下离屏 WebView 的 RenderNode 常画不进 Canvas，
             // 软件层才能让 draw(Canvas) 拿到完整内容，代价只是出图慢一点。
             setLayerType(View.LAYER_TYPE_SOFTWARE, null)
@@ -5314,14 +5675,14 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             // 但 draw(canvas) 画的是它自己的内容，不受位移影响。
             translationY = 8000f
         }
-        pull.addView(view, FrameLayout.LayoutParams(w, h))
-        forceSize(view, w, h)
+        pull.addView(view, FrameLayout.LayoutParams(cw, ch))
+        forceSize(view, cw, ch)
 
         var done = false
         var measured = false
         var probed = false
         // 父容器每次重测量都可能把高度改回去，截图前统一按这个值再钉一次。
-        var targetH = h
+        var targetH = ch
 
         fun cleanup(v: WebView) {
             busy(false)
@@ -5361,13 +5722,21 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                         "内容区域过小（${right - left}x${bottom - top}），疑似没渲染完整")
                 }
                 val cropped = Bitmap.createBitmap(raw, left, top, right - left, bottom - top)
-                val out = fitToFrame(cropped, exportW, exportH, bg)
+                val out = fitToFrame(cropped, exportW * k, exportH * k, bg, tall)
                 Log.d(TAG, "render view=${vw}x${vh} " +
                     "crop=[$left,$top ${right - left}x${bottom - top}] " +
                     "out=${out.width}x${out.height} bg=$bgHex targetH=$targetH")
-                val uri = saveToGallery(out, prefix)
-                shareImage(uri, shareTitle)
-                toast("原图已存相册/GarminCoach")
+                if (prefix == "grid") {
+                    // 九宫格：微信要的是 9 张独立图，不是一张 3240 的大图。
+                    // 存一张大图用户还得自己裁九次——等于没做。
+                    val uri = saveGrid(out, prefix)
+                    shareImage(uri, shareTitle)
+                    toast("九宫格已存相册（9 张）")
+                } else {
+                    val uri = saveToGallery(out, prefix)
+                    shareImage(uri, shareTitle)
+                    toast("原图已存相册/GarminCoach")
+                }
             } catch (t: Throwable) {
                 fatal("截图失败", t)
             } finally {
@@ -5553,7 +5922,42 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
      * （裁掉页面自带底色留白，Kotlin 与桌面 pngutil.trim_bg 同一套规则），
      * 活动图与一图流的四边都只剩安全带和 contain 的微差 ≈ 2~3%。
      */
-    private fun fitToFrame(src: Bitmap, dw: Int, dh: Int, bg: Int): Bitmap {
+    /** 长图高度上限（见 fitToFrame）：1080×6000 = 26 MB，再长低端机 OOM。 */
+    private val TALL_MAX_H = 6000
+
+    /**
+     * 收框。两种模式：
+     *
+     * * 默认（9:16 contain）：内容等比缩进 dw×dh，四周补同色安全带。一图流、
+     *   赛季图用它——分享面板对 9:16 的预览最规整。
+     * * `tall`（长图）：**宽度铺满 dw、高度按内容比例延展**，成品 1080×N 可以
+     *   高出屏幕。分圈不再合并之后，十几圈收进 9:16 要缩到 60% 以下，字和柱状图
+     *   全糊；宁可图变长、分享预览只露一截，也不把内容压小。
+     */
+    private fun fitToFrame(src: Bitmap, dw: Int, dh: Int, bg: Int, tall: Boolean = false): Bitmap {
+        if (tall) {
+            // 按**宽度**定标：成品宽度恒为 dw（铺满手机屏），高度随内容延展。
+            // 左右各留 24px 深色边——裁掉页面 padding 之后卡片是贴边的，
+            // 一点不留会显得满：留窄边既不缩小内容，也还有呼吸。
+            val pad = (dw * 0.022).roundToInt().coerceAtLeast(12)
+            val boxW = (dw - 2 * pad).coerceAtLeast(1)
+            var s = boxW.toDouble() / src.width
+            var th = max(1, (src.height * s).roundToInt())
+            if (th > TALL_MAX_H) {
+                // 极端圈数（四十圈以上）才到这里：高度封顶、宽度随之收窄。
+                // 1080×9000 的 ARGB 位图要 39 MB，低端机直接 OOM。
+                s *= TALL_MAX_H.toDouble() / th
+                th = TALL_MAX_H
+            }
+            val tw = max(1, (src.width * s).roundToInt())
+            val scaled = if (tw == src.width && th == src.height) src
+            else Bitmap.createScaledBitmap(src, tw, th, true)
+            val out = Bitmap.createBitmap(dw, th, Bitmap.Config.ARGB_8888)
+            out.eraseColor(bg)
+            Canvas(out).drawBitmap(scaled, ((dw - tw) / 2).toFloat(), 0f, null)
+            if (scaled !== src) scaled.recycle()
+            return out
+        }
         val pad = max(12, (dh * 0.016).roundToInt())
         val boxW = (dw - 2 * pad).coerceAtLeast(1)
         val boxH = (dh - 2 * pad).coerceAtLeast(1)
@@ -5569,6 +5973,24 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         // 出图这一下同时存在原图 + 缩放图 + 成品，低端机容易顶到堆上限。
         if (scaled !== src) scaled.recycle()
         return out
+    }
+
+    /**
+     * 把九宫格整图切成 9 张 1080×1080 存相册，返回第 1 张用于分享面板。
+     * 用位图切而不是再渲染 9 个页面：已经是同一张画布，切出来像素完全一致。
+     */
+    private fun saveGrid(bmp: Bitmap, prefix: String): Uri {
+        val cell = minOf(bmp.width, bmp.height) / 3
+        var first: Uri? = null
+        for (r in 0 until 3) {
+            for (c in 0 until 3) {
+                val part = Bitmap.createBitmap(bmp, c * cell, r * cell, cell, cell)
+                val uri = saveToGallery(part, "$prefix-${r * 3 + c + 1}")
+                if (first == null) first = uri
+                part.recycle()
+            }
+        }
+        return first ?: throw IllegalStateException("没切出图片")
     }
 
     private fun saveToGallery(bmp: Bitmap, prefix: String): Uri {
@@ -5682,13 +6104,13 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                         } catch (t: Throwable) {
                             "上传失败（HTTP " + code + "）"
                         }
-                        AlertDialog.Builder(this).setTitle("上传失败")
+                        LangDialog(this).setTitle("上传失败")
                             .setMessage(msg).setPositiveButton("好", null).show()
                     }
                 }
             } catch (t: Throwable) {
                 ui {
-                    AlertDialog.Builder(this).setTitle("上传失败")
+                    LangDialog(this).setTitle("上传失败")
                         .setMessage(t.message ?: t.javaClass.simpleName)
                         .setPositiveButton("好", null).show()
                 }
@@ -5846,7 +6268,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     // 用弹窗而不是 toast：识别要等十几秒，用户这期间多半在看别的；
                     // toast 一闪就没了，根本不知道成没成（用户反馈）。
                     if (o.optBoolean("ok")) {
-                        AlertDialog.Builder(this@MainActivity)
+                        LangDialog(this@MainActivity)
                             .setTitle("识别完成")
                             .setMessage(
                                 "认出 " + o.optInt("n") + " 个 CP，最远到 " +
@@ -5860,7 +6282,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                             .setNegativeButton("稍后", null)
                             .show()
                     } else {
-                        AlertDialog.Builder(this@MainActivity)
+                        LangDialog(this@MainActivity)
                             .setTitle("识别失败")
                             .setMessage(o.optString("error", "识别失败，换个图再试"))
                             .setPositiveButton("好", null)
@@ -5992,14 +6414,14 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                             web.loadUrl("http://127.0.0.1:$p$go")
                         }
                     } else {
-                        AlertDialog.Builder(this).setTitle("导入失败")
+                        LangDialog(this).setTitle("导入失败")
                             .setMessage(o.optString("error", "未知错误"))
                             .setPositiveButton("好", null).show()
                     }
                 }
             } catch (t: Throwable) {
                 ui {
-                    AlertDialog.Builder(this).setTitle("导入失败")
+                    LangDialog(this).setTitle("导入失败")
                         .setMessage(t.message ?: t.javaClass.simpleName)
                         .setPositiveButton("好", null).show()
                 }
@@ -6013,7 +6435,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
      * 顶部进度线。`pct` 给了就走确定进度，没给就是跑马灯。
      *
      * 以前是居中大圆圈：出回放要几分钟，页面被盖住、点不动，看着像死机。
-     * 现在它只占 2dp，用户该干嘛干嘛，进度靠「产物」页和标题栏看。
+     * 现在它只占 6dp，用户该干嘛干嘛，进度靠「产物」页和顶部进度线看。
      */
     private fun busy(on: Boolean, pct: Int = -1) {
         if (!on) {
@@ -6047,7 +6469,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     private fun toast(msg: String) {
-        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        Toast.makeText(this, Lang.tr(msg) ?: msg, Toast.LENGTH_LONG).show()
     }
 
     private fun ui(block: () -> Unit) = runOnUiThread(block)
@@ -6079,7 +6501,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
 
     private fun showCalendarDialog() {
         val on = calPrefs().getBoolean("on", false)
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle("系统日历提醒")
             .setMessage(
                 "把「该订了」待办和已填好的航班 / 高铁 / 住宿写进系统日历，" +
@@ -6119,7 +6541,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     private fun showCalendarResult(msg: String) {
-        AlertDialog.Builder(this)
+        LangDialog(this)
             .setTitle(if (msg.startsWith("失败") || msg.startsWith("系统里"))
                           "日历同步没完成" else "日历同步完成")
             .setMessage(msg)
@@ -6305,12 +6727,22 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_GEO) {
+            // 网页还在等这个回调；无论允许与否都要回话，否则它一直挂着。
+            val ok = grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            geoCallback?.invoke(geoOrigin, ok, false)
+            geoCallback = null
+            geoOrigin = null
+            if (!ok) toast("没给定位权限：可以直接填坐标，或生成后拖地图上的圆点")
+            return
+        }
         if (requestCode != REQ_CALENDAR) return
         if (grantResults.isNotEmpty() &&
             grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
             startCalendarSync(false)
         } else {
-            AlertDialog.Builder(this)
+            LangDialog(this)
                 .setTitle("需要日历权限")
                 .setMessage(
                     "没有日历读写权限就写不进提醒。可以在 系统设置 → 应用 → " +
@@ -6348,7 +6780,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             splash?.let { (it.parent as? ViewGroup)?.removeView(it) }
             splash = null
             splashGone = true
-            AlertDialog.Builder(this)
+            LangDialog(this)
                 .setTitle(scope)
                 .setMessage(detail)
                 .setPositiveButton("知道了", null)
@@ -6406,6 +6838,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
          *  （1.3.0 实测：点「传附件」弹出「正在识别 CP 表…」）。 */
         const val REQ_ATTACH = 1009
         const val REQ_FILE_CHOOSER = 1007
+        const val REQ_GEO = 1011   // 1008 已被 REQ_CALENDAR 占用
         /** 系统日历读写权限申请 */
         const val REQ_CALENDAR = 1008
         /** 通知权限（Android 13+）。没授权时通知会被系统静默丢弃，不报错。 */
@@ -6419,6 +6852,21 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
          */
         const val EXPORT_PROBE_JS =
             "window.__gcExportInfo ? window.__gcExportInfo() : ''"
+
+        /** 从页面 `:root` 读皮肤 token，供原生壳跟随配色。 */
+        const val NATIVE_THEME_JS = """
+            (function(){
+              var s = getComputedStyle(document.documentElement);
+              var g = function(n){ return (s.getPropertyValue(n) || '').trim(); };
+              return JSON.stringify({
+                bg: g('--bg'), surface: g('--surface'), surface2: g('--surface-2'),
+                ink: g('--ink'), ink2: g('--ink-2'), ink3: g('--ink-3'),
+                brand: g('--brand'), brandInk: g('--brand-ink'),
+                nativeTop: g('--native-top'), nativeBottom: g('--native-bottom'),
+                nativeStatus: g('--native-status'), nativeNav: g('--native-nav')
+              });
+            })();
+        """
 
         /** 注入到本机看板：给活动行加可点反馈，并把点击交给原生出图。 */
         const val BIND_JS = """

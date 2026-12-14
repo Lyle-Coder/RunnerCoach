@@ -219,6 +219,26 @@ def run() -> int:
         assert (sp["export_width"], sp["export_height"]) == (1080, 1920), sp
         assert sp["export_width"] * 16 == sp["export_height"] * 9, sp
         assert sp["export_mode"] == "contain", sp
+    # 长图模式：分圈超过 10 张就按「宽度铺满 + 高度随内容」出图（1080×N 可超出屏幕）。
+    # 旧 APK 只读 export_height，所以它必须仍是 1920；宽高不能给 0，否则旧版
+    # fitToFrame 会拿 0 去除、直接崩。
+    _tall = EX.spec(EX.BG_ACT, tall=True)
+    assert (_tall["export_width"], _tall["export_height"]) == (1080, 1920), _tall
+    assert _tall.get("export_tall") is True, _tall
+    assert _tall["export_mode"] == "width", _tall
+    assert "export_tall" not in EX.spec(EX.BG_ACT), "9:16 那条不该带长图标记"
+    _kt_main = (KT / "MainActivity.kt").read_text(encoding="utf-8")
+    assert '"export_tall"' in _kt_main, "App 没读长图标记，>10 圈还是被缩进 9:16"
+    assert "private val TALL_MAX_H" in _kt_main, "长图没有高度上限，四十圈会 OOM"
+    assert "fitToFrame(cropped, exportW * k, exportH * k, bg, tall)" in _kt_main, \
+        "出图收框没把长图模式 / 超采样倍数传下去"
+    # 超采样：控件、initialScale、成品尺寸必须一起乘 k，少一处就白算
+    assert "val k = scale.coerceIn(1, 3)" in _kt_main, "没有超采样倍数"
+    assert "100.0 * k / density" in _kt_main, "initialScale 没乘倍数"
+    assert "FrameLayout.LayoutParams(cw, ch)" in _kt_main, "控件尺寸没乘倍数"
+    _api_src = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "tall=n_laps > TALL_MIN_LAPS" in _api_src, \
+        "活动图没按分圈数判长图"
     for mod in (CARD, ACTCARD):
         assert mod._EXPORT_PROBE == EX.probe()
         assert EX.CANVAS_ATTR in mod._EXPORT_PROBE
@@ -227,6 +247,367 @@ def run() -> int:
         assert EX.CANVAS_ATTR in h and "__gcExportInfo" in h, "HTML 缺导出探针"
         assert h.count("__gcExportInfo") == 1, "探针重复注入"
         assert "__gcFit" in h and "visualViewport" in h, "HTML 缺缩放校正探针"
+
+    # ---- 今日训练：方块最多摆 8 个 ---------------------------------------
+    # 2026-12-02 反馈「第 6 个活动以后不显示」。原因是两处叠加：
+    #   ① 取分圈用的是 [:5]，第 6 条起在数据层就被丢掉；
+    #   ② 行轨道写成 `auto`，被 1fr 的提醒行抢高度，今日训练卡一长高就
+    #      **盖住**下面的「需要注意」（实测 5 条重叠 71 px、8 条 174 px）。
+    # 两边一起改：上限对齐 todayapi 的 8 条，轨道改 max-content。
+    assert CARD.MAX_TODAY_ACTS >= 8, "方块上限被改小，一天分段记录又会丢"
+    _d = str(res["date"])[:10]
+    _seg = [{"activity_id": f"sel{i}", "date": _d,
+             "start_ts": f"{_d} {6 + i:02d}:00", "type": "running",
+             "name": f"分段 {i + 1}", "distance_m": 1000.0,
+             "duration_s": 322.0, "pace_s_km": 322, "avg_hr": 140,
+             "calories": 200, "ascent": 3, "load": 30} for i in range(6)]
+    _h6 = CARD.build_html(dict(res, activities=_seg))
+    _n6 = _h6.count('<div class="aact"') + _h6.count('<div class="aact span2"')
+    assert _n6 == 6, f"6 条活动画出了 {_n6} 个方块"
+    # 活动多时「本周与上周对比」让位：右列高度固定，不撤它就会挤掉提醒
+    assert 'class="card tcard"' not in _h6, "活动多时对比卡没让位"
+    _h10 = CARD.build_html(dict(res, activities=_seg * 2))
+    _n10 = _h10.count('<div class="aact"') + _h10.count('<div class="aact span2"')
+    assert _n10 == 8, f"超过上限画出了 {_n10} 个方块"
+    # 12 条活动只摆 8 格，剩下 4 条要在标题里说出来
+    assert "另有 4 条" in _h10, "超过上限时没写「另有 N 条」，看着像数据丢了"
+    _card_src = (ROOT / "garmin_cn/card.py").read_text(encoding="utf-8")
+    assert "grid-template-rows:max-content 1fr auto" in _card_src, \
+        "行轨道改回 auto 会让今日训练卡盖住下面的「需要注意」"
+
+    # ---- 动作型活动（力量 / 瑜伽）不该说「0.00 km」-----------------------
+    # 它们本来就没有距离，摆一个 0 既没信息又像数据缺了；主数字换成时长，
+    # 副行给训练负荷（2026-12-02 反馈「力量卡片展示距离太怪」）。
+    _nofar = [{"activity_id": "s1", "date": _d, "start_ts": f"{_d} 20:35",
+               "type": "strength_training", "name": "力量A 臀腿",
+               "distance_m": 0, "duration_s": 2200, "pace_s_km": 0,
+               "avg_hr": 105, "calories": 210, "ascent": 0, "load": 76}]
+    _hstr = CARD.build_html(dict(res, activities=_nofar))
+    assert "0.00<small> km</small>" not in _hstr, "力量课还在说「0.00 km」"
+    assert "<small> 分钟</small>" in _hstr, "动作型活动该拿时长当主数字"
+    assert "负荷 76" in _hstr, "动作型活动没把训练负荷放进副行"
+    # 有距离的照旧说 km，别被一起改掉
+    _hfar = CARD.build_html(dict(res, activities=[dict(_nofar[0], distance_m=8020,
+                                                       pace_s_km=322, load=132)]))
+    assert "8.02<small> km</small>" in _hfar, "有距离的活动仍然要说 km"
+
+    # ---- 力量课的动作组 ---------------------------------------------------
+    # 动作组来自登录态端点（官方 API key 档位 404），拿到就比时长有信息量：
+    # 主数字说「32 组」，副行说「弓步 · 深蹲 · 硬拉」。
+    from garmin_cn import exercise as _EX
+
+    _EX.check()
+    _hexer = CARD.build_html(dict(res, activities=[
+        dict(_nofar[0], exercise={"sets": 32, "reps": 255,
+                                  "cats": [["LUNGE", 6], ["SQUAT", 4],
+                                           ["DEADLIFT", 3]]})]))
+    assert "32<small> 组</small>" in _hexer, "有动作组时主数字该说组数"
+    assert "弓步 · 深蹲 · 硬拉" in _hexer, "动作名没写进副行"
+    assert "37<small> 分钟</small>" not in _hexer, "有组数了就别再写时长"
+    assert "负荷 76" not in _hexer, "动作名已经占了副行，不该再挤负荷"
+    # 没拿到动作（没登录/瑜伽这类没记组）就退回时长，不能让方块空着
+    assert "37<small> 分钟</small>" in _hstr
+    _asrc2 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "_fill_activity_extra(store, res, d)" in _asrc2, "一图流出图前没补动作组/轨迹"
+    assert "def _fill_activity_extra(" in _asrc2
+
+    # ---- 轨迹剪影 ---------------------------------------------------------
+    # 有轨迹的方块贴一枚背景路线（整格铺满、低透明度），没有的保持纯文字。
+    _trk = [[34.20 + i * 0.0002, 108.90 + (i % 7) * 0.0003] for i in range(24)]
+    _htrk = CARD.build_html(dict(res, activities=[
+        dict(_nofar[0], distance_m=3600, track=_trk)]))
+    assert 'class="aact-tr"' in _htrk, "有轨迹的活动没画剪影"
+    # 画布按整格给（200×90）：缩到 54% 那版轨迹只剩几十像素宽，看着太小
+    assert 'viewBox="0 0 200 90"' in _htrk, "轨迹画布不是整格尺度，会显示得很小"
+    assert "has-tr" in _htrk, "有轨迹的方块该带 has-tr（文字让位靠它）"
+    # 点太少（只有起终点）不值得画：两条线看不出形状，只是脏
+    _hshort = CARD.build_html(dict(res, activities=[
+        dict(_nofar[0], distance_m=3600, track=_trk[:4])]))
+    assert 'class="aact-tr"' not in _hshort, "轨迹点太少还在画"
+    # 没轨迹的活动不能凭空多一个空 svg
+    assert 'class="aact-tr"' not in _hstr
+
+    # ---- 力量课：肌肉分布底纹 --------------------------------------------
+    # 参照佳明的人体图：练到的分区点亮，其余暗着；只标主练会让「深蹲+提踵」
+    # 看起来像只练了腿前侧，全标一样亮又等于没标，所以按组数分两档。
+    _MUS = _EX.muscles([["LUNGE", 6], ["SQUAT", 4], ["DEADLIFT", 3]])
+    assert _MUS["glutes"] == 13 and _MUS["quads"] == 10, _MUS
+    assert _MUS["hams"] == 3 and _MUS["lower_back"] == 3, _MUS
+    assert "chest" not in _MUS, "臀腿课不该点亮胸"
+    assert _EX.muscles([["UNKNOWN", 9]]) == {}
+    _hbody = CARD.build_html(dict(res, activities=[
+        dict(_nofar[0], exercise={"sets": 32, "reps": 255,
+                                  "cats": [["LUNGE", 6], ["SQUAT", 4],
+                                           ["DEADLIFT", 3]]})]))
+    assert 'class="aact-mu"' in _hbody, "力量课没画肌肉分布图"
+    assert 'class="m1"' in _hbody and 'class="ms"' in _hbody, \
+        "肌肉图要分主练/次要/未练三档，才能看出重心"
+    # 没有动作组（瑜伽、或没登录）就不画人体，别凭空多一张图
+    _hnobody = CARD.build_html(dict(res, activities=[dict(_nofar[0])]))
+    assert 'class="aact-mu"' not in _hnobody
+
+    # ---- 底纹三处共用一份渲染 -------------------------------------------
+    # 今日页最近活动、历史页活动列表要跟一图流同款，但三处各写一份的话
+    # 颜色/比例/抽稀点数迟早分叉。渲染统一在 artbg，页面只给尺寸。
+    from . import artbg as _AB
+
+    _AB.check()
+    _cardsrc = (ROOT / "garmin_cn/card.py").read_text(encoding="utf-8")
+    assert "from .artbg import track_svg" in _cardsrc and \
+        "from .artbg import body_svg" in _cardsrc, "一图流没走共享底纹渲染"
+    _uisrc2 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert 'tr_cls="rb-tr"' in _uisrc2, "今日页最近活动没接底纹"
+    _hsrc2 = (ROOT / "garmin_cn/history.py").read_text(encoding="utf-8")
+    assert "A.decorate_art(items)" in _hsrc2 and "bg=_art(i)" in _hsrc2, \
+        "历史页没接底纹"
+
+    # ---- 月度回顾 -------------------------------------------------------
+    # 画报 1080×1350，不跟一图流的 9:16 走：月历 + 三块数据在 9:16 里塞不下。
+    from . import monthly as _MO
+
+    _MO.check()
+    _md = _API.monthly_data()
+    assert _md.get("ok"), "月度回顾取不到数据"
+    assert _md.get("prev", {}).get("label"), "环比要说清是跟上个月比"
+    assert _md.get("days_total"), "出勤率要分母"
+    _mh = _MO.build_html(_md)
+    # 评审结论：全图只允许一处环比箭头，否则主结论会被次级指标冲淡
+    assert _mh.count('class="pct"') == 1, "环比箭头只能有一处"
+    assert 'class="band' not in _mh, "足迹带默认应该关掉（月历已经说过在哪儿跑）"
+    assert " p-long" in _mh and " p-climb" in _mh, \
+        "单次最长 / 单次爬升最多的日子要在月历上标框"
+
+    # 距离段最快必须是「截出来的一程」，不是整次时长：
+    # 45.6 km 那趟带着前后热身和收操，直接用总时长会慢出四十多分钟。
+    _uniform = [(float(i * 100), 1000.0 + i * 30.0) for i in range(101)]
+    _seg = _API._best_seg(_uniform, 5000)
+    assert _seg and abs(_seg[0] - 1500.0) < 1e-6, "匀速 10 km 里切 5 km 应是半程时间"
+    assert _API._best_seg(_uniform, 20000) is None, "序列不够长时不该硬凑"
+    for _p in _md.get("prs") or []:
+        assert "v" in _p and "txt" in _p
+
+    # 间歇结构：佳明标了 intensityType 就必须按它分档（热身/跑/恢复/缓和）。
+    # 这里用 2.1.49 之前真机那条「12层×3」的 12 个圈做样本：三组工作 + 前后
+    # 热身缓和，其中热身圈的爬升比工作圈还大 —— 按爬升猜会算成 4 组。
+    from kernel import interval as _IV
+
+    _laps12 = [{"idx": i + 1, "dist_m": d, "dur_s": s_, "ele_gain": 0,
+                "intensity": k} for i, (d, s_, k) in enumerate([
+        (1000, 320, "WARMUP"), (1000, 302.9, "WARMUP"), (90.2, 53, "WARMUP"),
+        (248.3, 109, "ACTIVE"), (267.8, 125, "RECOVERY"),
+        (247.8, 110, "ACTIVE"), (284.9, 120, "RECOVERY"),
+        (224, 93, "ACTIVE"), (271.4, 151, "RECOVERY"),
+        (233.6, 91, "COOLDOWN"), (1000, 418, "COOLDOWN"),
+        (433.5, 145, "COOLDOWN")])]
+    _iv = _IV.detect_manual({"laps": _laps12})
+    assert _iv and [b["name"] for b in _iv["bands"]] == ["热身", "跑", "恢复", "缓和"], \
+        "结构化课没按 intensityType 分档"
+    assert sum(b["sets"] for b in _iv["bands"] if not b["rest"]) == 3, \
+        "工作组数应该是 3（热身/缓和不算组）"
+
+    # 分圈补抓：佳明对按组切的课是**事后**补分圈的，刚跑完只有 1 km 自动圈。
+    # 这里锁三件事，任何一条退回去，用户看到的就又是「每公里 6 圈」：
+    #   ① 认得出「这份还是自动圈」；② 自动圈不记「已完成」、隔一会儿再抓；
+    #   ③ 卡片上要说明「等佳明补全」，不能默默画成每公里。
+    _auto6 = [{"dist_m": 1000.0 if i < 5 else 300.0, "pace_s": 340}
+              for i in range(6)]
+    assert _IV.auto_laps(_auto6, 1000) and not _IV.manual_laps(_auto6, 1000), \
+        "6 个整公里圈没被认成自动圈"
+    assert not _IV.auto_laps(_laps12, 1000), "已按组切好的分圈被误判成自动圈"
+    _rep1k = [{"dist_m": 1000.0, "intensity": "WARMUP"}] + \
+             [{"dist_m": 1000.0, "intensity": "ACTIVE"},
+              {"dist_m": 400.0, "intensity": "RECOVERY"}] * 3
+    assert not _IV.auto_laps(_rep1k), "带强度标记的 1 km 重复跑被误判成自动圈"
+
+    class _MemStore:
+        def __init__(self):
+            self.m = {}
+
+        def get_meta(self, k, d=None):
+            return self.m.get(k, d)
+
+        def set_meta(self, k, v):
+            self.m[k] = str(v)
+
+    _st, _ivrow = _MemStore(), {"name": "西安市 - W5 周四 12层×3"}
+    _autod = {"laps": _auto6, "lap_distance_m": 1000}
+    _reald = {"laps": _laps12, "lap_distance_m": 1000}
+    assert _API._spl_need(_st, "a", _autod, _ivrow), "自动圈没有触发补抓"
+    _API._spl_note(_st, "a", _autod)
+    assert not _st.get_meta("spl:a").endswith("done"), "自动圈被记成了已完成"
+    assert not _API._spl_need(_st, "a", _autod, _ivrow), "刚抓过就又要抓（10 分钟节流失效）"
+    _st.set_meta("spl:a", f"{0:.0f}:1")
+    assert _API._spl_need(_st, "a", _autod, _ivrow), "过了节流期却没有重试"
+    assert not _API._spl_need(_st, "b", _reald, _ivrow), "真分圈不该再补抓"
+    _API._spl_note(_st, "b", _reald)
+    assert _st.get_meta("spl:b") == "done", "真分圈没记成 done"
+    assert not _API._spl_need(_st, "c", _autod, {"name": "晨跑"}), \
+        "普通跑步的自动圈不该补抓"
+
+    _apsrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "_spl_need(store, aid, detail, row)" in _apsrc, "补抓判断没接上"
+    assert "force=spl_retry" in _apsrc, "补抓时没有强制重抓（缓存会把新分圈挡住）"
+    assert "laps_pending=laps_pending" in _apsrc, "卡片没拿到「分圈待补全」状态"
+    assert "laps_login=spl_login" in _apsrc, "登录失效没传到卡片上"
+    _ccsrc = (ROOT / "garmin_cn/actcard.py").read_text(encoding="utf-8")
+
+    # 往复爬楼：佳明会把**最后一趟上楼**标成 COOLDOWN（12-03 实测第 10 圈
+    # 43 m 爬升），照 intensity 分档就会把一组工作吞进「缓和」，组数比实际
+    # 少一趟，还会出现「缓和 3 组」这种读不通的汇总。爬升是气压实测，这种
+    # 课必须按爬升先判。样本就是 12-03 那条 12 圈。
+    _laps_climb = [
+        {"idx": i + 1, "dist_m": d, "dur_s": s_, "ele_gain": g, "intensity": k}
+        for i, (d, s_, g, k) in enumerate([
+            (1000.0, 320.0, 4.0, "WARMUP"), (1000.0, 302.9, 0.0, "WARMUP"),
+            (90.2, 68.3, 0.0, "WARMUP"),
+            (248.3, 126.4, 47.0, "ACTIVE"), (267.8, 192.4, 3.0, "RECOVERY"),
+            (247.8, 128.0, 45.0, "ACTIVE"), (284.9, 184.0, 4.0, "RECOVERY"),
+            (224.0, 130.1, 44.0, "ACTIVE"), (271.4, 219.6, 5.0, "RECOVERY"),
+            (233.6, 149.9, 43.0, "COOLDOWN"),      # 其实是第四趟上楼
+            (1000.0, 473.0, 7.0, "COOLDOWN"),
+            (433.5, 145.6, 1.0, "COOLDOWN")])]
+    assert _IV.climb_like(_laps_climb, 1000), "往复爬楼没被认出来"
+    _ivc = _IV.detect_manual({"laps": _laps_climb, "lap_distance_m": 1000})
+    assert _ivc and [b["name"] for b in _ivc["bands"]] == ["爬升", "恢复"], \
+        "爬楼课被 intensity 分成了热身/跑/恢复/缓和"
+    assert sum(b["sets"] for b in _ivc["bands"] if not b.get("rest")) == 4, \
+        "爬楼组数少了：最后一趟上楼被标成 COOLDOWN，必须按爬升算回工作组"
+    assert abs((_ivc["bands"][0].get("gain_m") or 0) - 179.0) < 1.0, \
+        "累计爬升应取工作圈之和（179 m）"
+    assert "climb=stair" in _ccsrc, "柱状图没拿到爬楼标志（会画成配速/距离）"
+    assert "laps_pending:" in _ccsrc and "佳明待补全" in _ccsrc, \
+        "活动卡没把「自动圈 · 等佳明补全」写出来"
+    assert "佳明登录已过期" in _ccsrc, "分圈补不上时没提示重新登录"
+
+    # 地形/掉速：GAP 系数或块切法错了图上完全看不出来
+    from kernel import terrain as _TER
+
+    _TER.check()
+
+    # 训练重点（有氧/阈值/无氧）：色带与活动卡判定共用同一个内核函数。
+    # 最容易错的是「Z3 算哪档」——按佳明区间名，Z1–Z3 都是有氧；把 Z3 并进
+    # 阈值会让一场心率漂到 Z3 的 E 跑被判成阈值课，用户一眼就说不像。
+    from kernel import focus as _FOC
+
+    _FOC.check()
+    assert _FOC.of({"hrTimeInZone_1": 10, "hrTimeInZone_2": 300,
+                    "hrTimeInZone_3": 400})["label"] == "有氧"
+    assert _FOC.of({"hrTimeInZone_1": 0, "hrTimeInZone_2": 60,
+                    "hrTimeInZone_3": 200, "hrTimeInZone_4": 900})["label"] == "阈值"
+    assert _FOC.of({"hrTimeInZone_5": 900, "hrTimeInZone_4": 100})["label"] == "无氧"
+    _msrc = (ROOT / "garmin_cn/monthly.py").read_text(encoding="utf-8")
+    assert 'class="fbd"' in _msrc, "月历格子没有训练重点色带"
+    # 月报长图在长屏上会被放大近两倍，1 倍栅格的字看着发虚；新 APK 按
+    # render_scale 超采样，旧 APK 不认这个字段、行为不变。
+    assert _API.monthly_html("2026-11").get("render_scale") == 2, \
+        "月报没给 2 倍栅格标记（字会糊）"
+
+    # 导出图跟随皮肤：白橙主题下不能残留深色底（那说明 CSS 在模块加载时
+    # 就被煮成常量了，build_html 的 theme 参数等于没接）。
+    from garmin_cn import exporttheme as _XET
+    from garmin_cn import monthly as _MX
+
+    _XET.check()
+    _md = _API.monthly_data("2026-11")
+    _dk = _XET.palette("dark")
+    assert _dk["bg"] in _MX.build_html(_md, theme="dark")
+    _light = _MX.build_html(_md, theme="white_orange")
+    _lp = _XET.palette("white_orange")
+    assert _lp["bg"] in _light and _dk["bg"] not in _light, \
+        "白橙主题的月报还残留深色底（theme 没生效）"
+    assert "bstr" in _msrc and "bbike" in _msrc and "bpain" in _msrc, \
+        "月历徽章（力量/骑行/疼痛）缺了"
+
+    # 疼痛记录：表能建、分数夹在 1–5、按日取最高分。
+    import tempfile as _tf
+
+    from garmin_cn.store import Store as _PStore
+
+    _pdb = _PStore(Path(_tf.mkdtemp()) / "pain.db")
+    try:
+        _pdb.save_pain("2026-11-02", 9, "膝", 4.5, "test", "aid1")   # 越界要夹到 5
+        _pdb.save_pain("2026-11-02", 2, "跟腱")
+        _pdb.save_pain("2026-11-04", 3, "腰")
+        assert _pdb.pain_days("2026-11-01", "2026-11-30") == \
+            {"2026-11-02": 5, "2026-11-04": 3}, "疼痛按日最高分算错了"
+        assert len(_pdb.pains(activity_id="aid1")) == 1
+    finally:
+        _pdb.conn.close()
+
+    # 九宫格：9 格、3240×3240、一格一个主题（序号 01–09）。
+    from garmin_cn import grid as _GR
+
+    _GR.check()
+    assert "grid_html" in _API._API, "九宫格接口没进 App 白名单"
+
+    # 周报：数据与月报同源、7 格周历、2 倍栅格；入口挂在历史页周视图行上。
+    from garmin_cn import weekly as _WK
+
+    _WK.check()
+    assert "week_html" in _API._API, "周报接口没进 App 白名单"
+    _wh = _API.week_html("2026-12-04")
+    assert _wh.get("ok") and _wh.get("render_scale") == 2,         "周报没给 2 倍栅格（字会糊）"
+    # 趋势卡：近 8 周要真的画出跑量柱/爬升线/配速/心率四组数据；
+    # 跑步机那格要有图案，不能空着（2026-12-06 反馈）。
+    _wd = _API.week_data("2026-12-04")
+    _wd.setdefault("daily", {})["12-06"] = [
+        {"track": [], "km": 19.8, "type": "treadmill_running"}]
+    _wd.setdefault("days", {})["12-06"] = {"focus": {"key": "aerobic"},
+                                           "strength": 0, "bike": 0, "ascent": 0}
+    _wh2 = _WK.build_html(_wd)
+    # 周报直接复用月报的「负荷 / 状态」双卡：8 周日柱 + 两条泳道折线
+    assert 'class="dual"' in _wh2 and "负荷 · 跑量与爬升" in _wh2, \
+        "周报没有负荷/状态双卡"
+    assert "状态 · 配速与心率" in _wh2 and "<polyline" in _wh2, \
+        "状态卡没画折线"
+    assert 'class="tm"' in _wh2, "跑步机那格没有图案"
+
+    _hsrc = (ROOT / "garmin_cn/history.py").read_text(encoding="utf-8")
+    assert 'data-act="weekly:' in _hsrc, "历史页周视图没有「周报」按钮"
+    assert "fun exportWeekly(" in _kt_main, "App 侧没接 weekly: 动作"
+    assert '"/app/weekly"' in (ROOT / "server/webapp.py").read_text(encoding="utf-8"),         "网页版没有 /app/weekly 路由（按钮会 404）"
+    _gs = _API.grid_html("2026-11")
+    assert _gs.get("export_width") == 3240 and _gs.get("export_height") == 3240, \
+        "九宫格成品尺寸不是正方形（会被压成窄条）"
+
+    _acsrc = (ROOT / "garmin_cn/actcard.py").read_text(encoding="utf-8")
+    assert "terrain_card(row, detail, th)" in _acsrc, "活动卡没接越野/掉速块"
+    assert _md.get("others") is not None, "月报缺「训练构成」（力量次数）"
+
+    # 月报入口：历史页月视图的行上要有按钮，网页版要有落地页——
+    # 否则 App 里点了出图、浏览器里点了没反应（死按钮）。
+    _hsrc3 = (ROOT / "garmin_cn/history.py").read_text(encoding="utf-8")
+    assert 'data-act="monthly:' in _hsrc3 and 'class="pmwrap"' in _hsrc3, \
+        "历史页月视图缺「月报」按钮"
+    _wsrc = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert '"/app/monthly"' in _wsrc and "def _monthly_page(" in _wsrc, \
+        "网页版缺 /app/monthly 落地页（没桥时按钮会变死键）"
+    assert 'kind == "monthly"' in (ROOT / "server/web_render.py").read_text(
+        encoding="utf-8"), "渲染子进程缺 monthly 分支"
+    _ksrc = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt"
+             ).read_text(encoding="utf-8")
+    assert "fun exportMonthly(" in _ksrc and 'startsWith("monthly:")' in _ksrc, \
+        "App 侧没接 monthly: 动作"
+
+    # 出图前补拉缺失明细，且**只补一次**：跑步机那种拉下来也没轨迹的，
+    # 没有 mdet 标记就会每次出图都白跑一遍网络。
+    _apisrc4 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def _top_up_details(" in _apisrc4 and 'f"mdet:{aid}"' in _apisrc4, \
+        "月报没补拉缺失明细 / 缺 mdet 去重标记"
+    assert ".rb-tr{opacity" in _uisrc2, "底纹样式不在 ui.CSS：两页各写一份会分叉"
+    # 列表一页 60 条，底纹只能读本地明细，绝不为装饰联网
+    _apisrc3 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def decorate_art(" in _apisrc3 and "online: bool = False" in _apisrc3, \
+        "decorate_art 默认必须只读本地"
+    assert "elif online and family" in _apisrc3, \
+        "动作组补抓没受 online 开关约束，历史页会逐条打网络"
+    # 行布局：底纹单独一层 span，不直接塞进 flex 流（那样会挤窄标题）
+    from . import ui as _UIR
+
+    _row_html = _UIR.row("▶", "标题", "副行", bg='<svg class="rb-tr"></svg>')
+    assert '<span class="rb"' in _row_html and "has-art" in _row_html, _row_html
+    assert "has-art" not in _UIR.row("▶", "标题", "副行"), \
+        "没有底纹不该带让位 class"
 
     # 间歇版式只看佳明的训练模式标记（hasIntensityIntervals），不再靠速度猜：
     # 标记为间歇才切底部双栏，未标记一律原样保留分圈表。
@@ -405,9 +786,9 @@ def run() -> int:
     assert _egg_html.count("linear-gradient(90deg,hsl(") == 10, \
         "10 根分圈条都要换成彩虹"
     assert "10 圈完美渐加速" in _egg_html
-    # 未命中：中途掉速 / 不足 5 圈 / 匀速，都不能出徽章与彩虹
+    # 未命中：中途掉速 / 不足 5 圈 / 时快时慢（既非渐加速也非匀速）
     for _ps in ([330, 325, 340, 315, 310, 305], [330, 325, 320, 315],
-                [330] * 6):
+                [330, 322, 335, 318, 330, 325]):
         _h = ACTCARD.build_html(
             _egg_row, {"laps": _laps(_ps),
                        "training": {"interval": False, "type": "running"}},
@@ -420,12 +801,48 @@ def run() -> int:
     _tail = _laps(_ramp) + [{"idx": 11, "dist_m": 80.0, "dur_s": 90.0,
                              "pace_s": 1125.0, "is_partial": True}]
     assert EG.evaluate(_tail)["sets"] == 10
-    # 12 圈会被合并成 6 行：判定用原始圈，彩虹落在合并后的每一行
+    # 12 圈**不再合并**（2026-12-01 用户要求）：彩虹落在每一圈上，圈号与佳明一一对应
     _long_html = ACTCARD.build_html(
         _egg_row, {"laps": _laps(list(range(360, 300, -5)))},
         None, None, "12 圈")
     assert '<div class="egg-badge"' in _long_html
-    assert _long_html.count("linear-gradient(90deg,hsl(") == 6
+    assert _long_html.count("linear-gradient(90deg,hsl(") == 12, \
+        "12 圈应该画 12 根条，不再合成 6 行"
+
+    # ---- 「完美匀速」彩蛋：白→紫 + 星星，和彩虹那枚互斥 -------------------
+    _even_ps = [323, 322, 322, 322, 323, 322]
+    _even_html = ACTCARD.build_html(
+        _egg_row, {"laps": _laps(_even_ps),
+                   "training": {"interval": False, "type": "running"}},
+        None, None, "匀速跑")
+    assert '<div class="egg-badge"' in _even_html
+    assert EG.BADGE_EVEN_LINE2 in _even_html, "徽章文案要是「匀速跑」"
+    # 差 2 秒的匀速必须命中（2026-12-02 用户那条 8 圈 5'20"~5'22" 没触发）。
+    # 判据现在只有 2 秒这一条绝对阈值，不再叠「均值的 0.6%」那种百分比换算。
+    assert EG.is_even([322, 321, 322, 322, 322, 322, 320, 321]), \
+        "差 2 秒的匀速跑被判掉了"
+    # 快配速（4'00"）用同一把尺：不能因为百分比换算把上限收紧到 1.44 秒
+    assert EG.is_even([240, 242, 240, 241, 240]), "快配速也得按 2 秒判"
+    assert not hasattr(EG, "EVEN_MAX_RATIO"), "0.6% 的换算应该已经删掉"
+    _e8 = EG.evaluate_even(_laps([322, 321, 322, 322, 322, 322, 320, 321]))
+    assert _e8 and _e8["sets"] == 8 and _e8["spread_s"] == 2.0, _e8
+    assert not EG.is_even([322, 325, 320, 322, 321]), "差 3 秒不该算匀速"
+    assert 'class="card lp egg egg-even"' in _even_html, "分圈卡要切匀速样式"
+    assert "6 圈完美匀速跑" in _even_html
+    # 数星星纹理而不是数渐变字符串：CSS 里那两条 .egg-even 规则也含同样的渐变
+    assert _even_html.count("url(data:image/svg") == 6, \
+        "每根条都要是白→紫渐变 + 星星纹理"
+    assert "linear-gradient(90deg,#FFFFFF" in _even_html
+    assert "linear-gradient(90deg,hsl(" not in _even_html, \
+        "匀速彩蛋不该用彩虹配色"
+    # 差 3 秒就不算匀速（阈值 2 秒）
+    _no_even = ACTCARD.build_html(
+        _egg_row, {"laps": _laps([323, 322, 325, 322, 323, 322]),
+                   "training": {"interval": False, "type": "running"}},
+        None, None, "差 3 秒")
+    # 只查类名与徽章文案：EGG_CSS 是常驻注入的，`egg-even` 这个字符串本来就在样式里
+    assert 'class="card lp egg egg-even"' not in _no_even
+    assert 'class="egg-badge"' not in _no_even
     # 间歇：强度组（非恢复段）逐组变快，6 组全彩虹 + 徽章
     _egg_pts: list[dict] = []
     _t = 0.0
@@ -1036,8 +1453,95 @@ def run() -> int:
         _gs.set_meta(_MI.KA_AT, dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
         _ka1 = _MI.keepalive(_gdir, store=_gs)
         assert _ka1.get("skip") == "recent", f"刚续过不该再打小米：{_ka1}"
-        assert "keepalive" in (ROOT / "garmin_cn/bg.py").read_text(
-            encoding="utf-8"), "后台补传没挂小米续期，等于没做"
+        _bgsrc = (ROOT / "garmin_cn/bg.py").read_text(encoding="utf-8")
+        assert "keepalive" in _bgsrc, "后台补传没挂小米续期，等于没做"
+        # 续期必须排在「拉小组」**之前**：组的 token 一过期就 return，
+        # 小米票据跟着没人管，两条不相关的凭据被绑死了。
+        assert _bgsrc.index("MI.keepalive") < _bgsrc.index("lst = G.groups()"), \
+            "小米续期排在了拉小组之后：组凭据失效时它也会被跳过"
+
+        # 死票：小米把「这张票废了」写成字面量 EXPIRED 回给我们（Set-Cookie 与
+        # serviceLogin 的 JSON 都可能）。当成新票存回去就是永久登不上——线上
+        # 文件里实测到过一次，别再有第二次。
+        assert _MI._alive_token("EXPIRED") == "", "EXPIRED 被当成了有效票据"
+        assert _MI._alive_token(" V1:abc ") == "V1:abc"
+        _raw = "userId=7; passToken=EXPIRED; serviceToken=EXPIRED; cUserId=9"
+        _clean = _MI._scrub_cookie(_raw)
+        assert "passToken" not in _clean and "serviceToken" not in _clean, _clean
+        assert "userId=7" in _clean and "cUserId=9" in _clean, _clean
+        # userId 也只在是纯数字时才收：票失效时小米会回 `userId=EXPIRED`，
+        # 照抄会把真实 id 覆盖掉（线上实测过，界面立刻显示登录态异常）
+        assert _MI._alive_uid("EXPIRED") == "" and _MI._alive_uid("2208108197") == "2208108197"
+        assert _MI._alive_uid("") == ""
+        # ---- 今早练什么：时段 / 一天一条 / 看过不发 ----------------------
+        # 这条通知是唯一「用户没要求、我们自己推」的，多发一条就会被关掉。
+        from garmin_cn import bg as _BG
+
+        _day = dt.date.today().isoformat()
+        _of, _ot = _BG.NOTICE_FROM, _BG.NOTICE_TO
+        try:
+            # 时段放开，先验「一天一条」和「看过不发」
+            _BG.NOTICE_FROM, _BG.NOTICE_TO = 0, 24
+            _gs.set_meta(_BG.NOTICE_DAY, "")
+            _gs.set_meta(_BG.SEEN_DAY, "")
+            _n1 = _BG._coach_notice(_gs, _day)
+            if _n1 is not None:
+                assert "title" in _n1 and "body" in _n1, _n1
+                assert _gs.get_meta(_BG.NOTICE_DAY) == _day, "发过没记账，会重复推"
+                assert _BG._coach_notice(_gs, _day) is None, "同一天不该发第二条"
+                _gs.set_meta(_BG.NOTICE_DAY, "")
+                _gs.set_meta(_BG.SEEN_DAY, _day)
+                assert _BG._coach_notice(_gs, _day) is None, \
+                    "用户今天已经打开过页面，不该再叫他"
+            # 时段外一条都不发
+            _BG.NOTICE_FROM, _BG.NOTICE_TO = 99, 100
+            _gs.set_meta(_BG.NOTICE_DAY, "")
+            _gs.set_meta(_BG.SEEN_DAY, "")
+            assert _BG._coach_notice(_gs, _day) is None, "不在早上时段还发提醒"
+        finally:
+            _BG.NOTICE_FROM, _BG.NOTICE_TO = _of, _ot
+            _gs.set_meta(_BG.NOTICE_DAY, "")
+            _gs.set_meta(_BG.SEEN_DAY, "")
+
+        # 该不该发，逐种情况过一遍（纯函数，不用编数据造恢复度）
+        _ok = _BG._notice_of({"session": {
+            "type": "轻松跑 8 km", "duration": "50 分钟", "intensity": "Z2",
+            "why": "恢复度 82，按计划走。后面几天会加量。"}})
+        assert _ok and _ok["title"] == "轻松跑 8 km", _ok
+        assert "50 分钟" in _ok["body"] and "Z2" in _ok["body"], _ok
+        assert "后面几天" not in _ok["body"], "正文只取第一句，别把整段 why 塞进通知"
+        for _bad in ("完全休息 / 主动恢复", "课表已完成 · 放松恢复",
+                     "今日已训练 · 放松恢复", "数据不足", ""):
+            assert _BG._notice_of({"session": {"type": _bad}}) is None, \
+                f"「{_bad}」不该弹通知"
+
+        _knoti = (KT / "Notify.kt").read_text(encoding="utf-8")
+        assert "CH_COACH" in _knoti and "fun emitCoach(" in _knoti, \
+            "没有单独的「今日训练」通知渠道：想关掉早安提醒的人只能连跑完提醒一起关"
+        _syncjob = (KT / "SyncJob.kt").read_text(encoding="utf-8")
+        assert "emitCoach" in _syncjob and "optJSONObject(\"notice\")" in _syncjob, \
+            "后台任务没把 notice 发出去"
+        _srvsrc = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+        assert "_mark_seen()" in _srvsrc and "app_seen_day" in _srvsrc, \
+            "首页没记「今天看过」，早上会重复提醒"
+
+        # 存盘也要洗：cookie 字段里留着死票，界面上就是「已登录」然后同步失败
+        # 换票必须落盘：小米每次 serviceLogin 都可能轮换 passToken 且旧票作废。
+        # 以前只有「登录」和「后台保活」会 save，正常同步换完票就丢了，
+        # 下次拿旧票去换必然失败——用户感受就是「过一阵子就要重新授权」。
+        _misrc = (ROOT / "garmin_cn/mi.py").read_text(encoding="utf-8")
+        assert "def _open_session(" in _misrc, "open_session 没有拆出可包一层的内层"
+        assert 'self.save(note="rotate")' in _misrc, \
+            "换票后没落盘：轮换出来的新票会随进程丢掉"
+        assert "def sync(" in _misrc and _misrc.index("def sync(") > 0
+        _sync_body = _misrc[_misrc.index("def sync("):]
+        _sync_body = _sync_body[:_sync_body.index("\n\ndef ") if "\n\ndef " in _sync_body else 4000]
+        assert "open_session()" in _sync_body, "同步没走换票"
+        # 状态接口要能说出「几天前换的票」，否则界面只能说「应该还有效」
+        _apisrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+        assert '"age_days"' in _apisrc and '"saved_at"' in _apisrc, \
+            "mi_status 没带上票据新鲜度"
+        assert "self.saved_at" in _misrc, "MiCloud 没记住上次换票时间"
 
         # ---------------- 后台补传 ----------------
         # 三个出口全部替换掉（拉组列表 / 上报 / 拉详情），只看调度与记账：
@@ -1176,7 +1680,7 @@ def run() -> int:
     # 账号页的页脚：默认那句「不上传任何第三方」在小组功能上是假的
     _acc_html = GU.account_page("TOK123", "", "", "")
     assert "TOK123" in _acc_html, "账号页没带页面令牌"
-    assert "只存在这台手机" in _acc_html, "账号页缺页脚说明"
+    assert "All rights reserved" in _acc_html, "账号页缺统一页脚"
     assert "不上传任何第三方" not in _acc_html, "账号页仍在说不上传任何第三方"
     _g_html = GU.groups_page("TOK123", "")
     assert "去登录" in _g_html or "还没有加入小组" in _g_html, "小组页未登录分支不对"
@@ -1286,6 +1790,35 @@ def run() -> int:
              re.findall(r'onclick="([^"]*)"', _RS.event_card(_fk, -1))]
     assert _fons, "岔路卡片没有选项按钮"
     assert all("rcFork(" in x for x in _fons), f"岔路按钮应该调 rcFork：{_fons}"
+
+    # ---- 远征的奖励回显 ------------------------------------------------
+    # 「任务跑完了也看不到奖励是什么」是真实反馈：卡片上只有一句「核验通过」，
+    # 玩家不知道试炼换到了什么，这套数值图标也一直没落地（设计文档 11.8）。
+    for _k in ("advance", "supply", "morale", "buff", "strand", "camp",
+               "relic", "vigor"):
+        assert _k in _RS.GAIN_META, f"数值图标缺 {_k}（docs/用户组设计.md 那一套）"
+        assert _RS._icon(_k, 14), f"图标 {_k} 画不出来"
+    _tri = {"id": "t9", "type": "trial", "title": "河谷匀速",
+            "text": "跑完六公里。", "quality": {"metric": "even_pace", "distance_km": 6},
+            "chosen": "ok", "level": "verified", "result": "跑完了。",
+            "gained": {"advance": 3, "morale": 1},
+            "reward": {"advance": 3, "supply": 1,
+                       "buff": {"name": "节奏", "value": 1, "unit": "格"}}}
+    _done = _RS.event_card(dict(_tri, chosen="ok"), 0)
+    assert "已拿到" in _done and "+3" in _done and "行程" in _done, \
+        "跑完的试炼没显示实际奖励"
+    _todo = _RS.event_card({k: v for k, v in _tri.items()
+                            if k not in ("chosen", "level", "result", "gained")}, 0)
+    assert "完成可得" in _todo and "节奏" in _todo, \
+        "没跑的试炼没显示「完成可得什么」"
+    # 服务端的「结算」和「回显」必须是同一个函数，否则会说给 3 格实际给 2 格
+    _ex = (ROOT / "server/expedition.py").read_text(encoding="utf-8")
+    assert "def _trial_eff(" in _ex and "def _gain_view(" in _ex, \
+        "服务端没有统一的试炼结算/回显函数"
+    assert _ex.count("_trial_eff(") >= 2, \
+        "api_run_trial 与 api_state 用的不是同一份试炼结算"
+    assert 'v["gained"] = _gain_view(' in _ex and 'v["reward"] = _gain_view(' in _ex, \
+        "state 没把奖励回显下发（跑完也看不到拿到了什么）"
 
     # 远征页所有写操作都必须带 gid。漏了服务端永远收到 0，任何按钮都会
     # 静默失败——而前端失败也是 reload，用户只看到页面闪一下。
@@ -3296,6 +3829,51 @@ def run() -> int:
     assert "clips = _spread_clips(clips, rt)" in _mo_src, "素材没走均匀铺开兜底"
     assert "if (p.clip.kind === 'image')" in _mo_src, "页面没处理图片素材"
     assert "need.push(p.clip.src)" in _mo_src, "图片素材没进图片预加载队列"
+    # 已跑绿线必须从 px[0] 起画：doneIdx 从 -1 起步，让空 Path2D 的首次
+    # lineTo 落在起点。以 0 起步时首段（trim 后约 60 m）是白的，起点绿点脱节。
+    assert "doneIdx = -1" in _mo_src, "绿线起点漏画：doneIdx 必须从 -1 起步"
+    # 回放 HUD（v47）：配速/心率各一条最近 30 分钟的迷你走势，距离与用时同行，
+    # 轨迹每公里一个带纯数字（1/2/3…）标签的点。走势图必须走 paceRaw（不碰 lastPace），
+    # 否则一帧调用 60 次会把主数字的平滑状态带跑。
+    assert "function drawSpark(" in _mo_src, "回放 HUD 没有配速/心率走势图"
+    assert "drawSpark(286, 252, 250, 74, t0, rt," in _mo_src, "配速走势图没接上"
+    assert "(t) => { const p = paceRaw(t)" in _mo_src, \
+        "走势图用了 paceAt：会污染主数字的平滑状态"
+    # v51：窗口从「最近 2km」改成「最近 30 分钟」。按距离开窗在 5 分配速下只有
+    # 10 分钟，图线一秒一换看不出趋势；按时间开窗才能看到起跑—巡航—掉速。
+    assert "const SPARK_WIN = 1800" in _mo_src, "走势窗口不是 30 分钟"
+    assert "const t0 = Math.max(0, rt - SPARK_WIN);" in _mo_src, \
+        "走势窗口没按时间倒推：距离窗口会让图线刷新过快"
+    assert "SPARK_KM" not in _mo_src, "走势图还留着按距离开窗口的旧实现"
+    assert "const KM_MARKS = " in _mo_src, "每公里标记没预计算"
+    # v50：公里点改成黑圆点 + 白数字居中，圆半径按数字宽度自适应。
+    assert "if (T[k] > rt) continue;" in _mo_src, "公里点没做「经过后才显示」"
+    assert "const label = String(km);" in _mo_src, "公里标签没用纯数字"
+    assert "ctx.measureText(label).width / 2 + 9" in _mo_src, \
+        "公里圆点半径没按数字宽度自适应（两位数放不下）"
+    assert "ctx.fillText(label, lx, ly + 1)" in _mo_src, "公里数字没居中画在圆点里"
+    # v53：相邻公里点在长直路上会完全重叠，后画的把前一个盖住 —— 用户看到的是
+    # 「公里节点消失」。做法是沿法线左右交替推开一个半径，**绝不跳过**：
+    # 跳过就会漏号（2、19、21 直接不见），比轻微堆叠难看得多。
+    assert "const usedK = new Map();" in _mo_src, "同一采样点的公里点没做沿线错开"
+    assert "const ahead = cnt * rad * 0.95;" in _mo_src, "沿线错开量没实现"
+    assert "const lx = px[k] + tx / tlen * ahead;" in _mo_src, \
+        "错开方向朝后：6 会画到 5 的前面（用户报过）"
+    assert "const side = (km % 2 === 0)" not in _mo_src, "又在左右平移：用户要求在轨迹上"
+    assert "kmFree" not in _mo_src, "又回到「挤不下就跳过」：会漏号"
+    assert "if (!spot) continue;" not in _mo_src, "又回到「挤不下就跳过」：会漏号"
+    assert "ctx.fillStyle = '#fff'" in _mo_src, "公里数字不是白色"
+    assert "km + 'K'" not in _mo_src, "公里标签还带 K：用户要求只要数字"
+    assert "kmv + ' km  ·  ' + fmtClock(rt)" in _mo_src, "距离与用时没放在一行"
+    # ---- 华为 Health Kit：没配置就不许在「我的」露头，且默认只请求概要 ----
+    from . import ui as _UIHW
+    _ui_hw_src = Path(_UIHW.__file__).read_text(encoding="utf-8")
+    assert 'if hh.get("configured") else ""' in _ui_hw_src, \
+        "华为健康入口没按配置收口：未配置时点进去只有「还没开通」，等于死入口"
+    from . import hwhealth as _HWH
+    assert _HWH.SCOPES == (_HWH.SCOPE_SUMMARY,), \
+        "默认 scope 只能请求概要：详情没批下来会让整条授权报 1001502014"
+    assert _HWH.SCOPE_DETAIL not in _HWH.SCOPES, "详情 scope 不能进默认请求"
     # ---- 总时长：30 秒巡航 + 素材停留。停留是**叠加**的，不许挤占巡航 ----
     # 旧版把素材停留塞进 30 秒预算里：素材一多，轨迹就被压成几秒飞完全程；
     # App 又按 30 秒算帧数，末尾的素材直接被截掉——看着就像「锚点错了」。
@@ -3488,14 +4066,13 @@ def run() -> int:
         "不支持 recordable 扩展的设备会直接初始化失败"
     assert "eglGetError()" in _gl or "glGetError()" in _gl, \
         "GL/EGL 出错没有检查，会静默出花屏"
-    # App：全程统一百分比、不显示帧数，且渲染与编码并行
+    # App：进度只走顶部进度线、不显示帧数，且渲染与编码并行
     _main = (_kt_dir / "MainActivity.kt").read_text("utf-8")
-    assert 'subtitle.text = "生成$kind $show%"' in _main, "顶部没改成百分比"
+    assert "busy(true, show)" in _main, "生成进度没接到顶部进度线"
     assert '生成回放 $n/$frames 帧' not in _main, "顶部还在显示帧数"
     assert '生成回放 $v%' not in _main, "还留着旧的百分比变量"
     assert '"编码中…"' not in _main and '"混入原声并编码中…"' not in _main, \
         "还有阶段性文字覆盖百分比"
-    assert 'subtitle.text = "生成回放 0%"' in _main, "准备阶段没接上百分比"
     assert "renderDone.set(n)" in _main and "encodeDone.set(done)" in _main, \
         "渲染/编码没有各自上报帧数"
     assert "minOf(renderDone.get(), encodeDone.get())" in _main, \
@@ -3611,10 +4188,11 @@ def run() -> int:
         assert not _old.exists() and _new.exists() and _weird.exists(), \
             "清理误删了正在用的新 run 或非法命名目录"
         assert (_fr / "keep.txt").is_file(), "清理把普通文件也删了"
-    # ---- v45：底图视口自适应（放大裁切）+ 视频卡片黑屏频闪 ------------------
-    # 高德 zoom 只能是整数，`_fit_zoom` 选「刚好装得下」的那一档，于是某些
-    # 活动的轨迹会撑到画幅 90%（看着像底图被放大裁切），另一些只占 30%。
-    # 修法是底图位图与所有轨迹坐标共用同一组 (k,dx,dy) 仿射变换。
+    # ---- v46：底图铺满 + 视频卡片黑屏频闪 ----------------------------------
+    # 高德 zoom 只能是整数，`_fit_zoom` 选「刚好装得下」的那一档，轨迹占比
+    # 在 30%~90% 之间波动。v45 用 (k,dx,dy) 统一到 66%，但 k<1 时底图缩小
+    # 盖不满画布、四周露深色边。v46 把 k 下限提到 1、把平移夹进合法区间，
+    # 底图与轨迹仍共用同一变换（地理对齐不变），底图始终铺满整幅画布。
     assert "def _view_fit" in _msrc and '"view": view' in _msrc, \
         "底图与轨迹没有共用同一组视口变换"
     assert "g.drawImage(im, 0, 0, nw, nh, V.dx, V.dy, W * V.k, H * V.k)" in _msrc, \
@@ -3627,7 +4205,7 @@ def run() -> int:
         "App 拿不到取景参数，真机没法定位底图问题"
     assert "view: D.view || null" in _msrc and "baseSize:" in _msrc, \
         "诊断没回传视口参数与底图实际解码尺寸"
-    # 三种占比都要落到目标区间；变换必须是同一个仿射（距离比 = k）
+    # 三种极端占比：底图必须盖满画布、轨迹不能被裁、仍是同一个仿射（距离比 = k）
     for _bw, _bh, _label in ((0.84, 0.91, "放大裁切"),
                              (0.30, 0.36, "缩在一角"),
                              (0.59, 0.73, "正常")):
@@ -3637,12 +4215,13 @@ def run() -> int:
         _v = MO._view_fit(_pad)
         _after = [(x * _v["k"] + _v["dx"], y * _v["k"] + _v["dy"])
                   for x, y in _pad]
-        _rw = (max(p[0] for p in _after) - min(p[0] for p in _after)) / 1080
-        _rh = (max(p[1] for p in _after) - min(p[1] for p in _after)) / 1920
-        assert _rw <= MO.VIEW_W + 0.01 and _rh <= MO.VIEW_H + 0.01, \
-            f"{_label}：变换后轨迹仍顶到边缘"
-        assert _rw >= MO.VIEW_W * 0.55 and _rh >= MO.VIEW_H * 0.55, \
-            f"{_label}：变换后轨迹还是缩在一角"
+        assert _v["k"] >= 1.0, f"{_label}：k<1，底图会被缩小"
+        assert _v["dx"] <= 0 and _v["dx"] + 1080 * _v["k"] >= 1080, \
+            f"{_label}：底图水平方向没盖满画布（dx={_v['dx']}）"
+        assert _v["dy"] <= 0 and _v["dy"] + 1920 * _v["k"] >= 1920, \
+            f"{_label}：底图垂直方向没盖满画布（dy={_v['dy']}）"
+        assert all(0 <= x <= 1080 and 0 <= y <= 1920 for x, y in _after), \
+            f"{_label}：轨迹被裁出画布"
         assert abs(abs(_after[1][0] - _after[0][0]) -
                    abs(_pad[1][0] - _pad[0][0]) * _v["k"]) < 0.01, \
             "底图与轨迹用的不是同一组变换"
@@ -3658,8 +4237,14 @@ def run() -> int:
     # 预抽帧已把显示旋转烘进像素，不能再转一次，否则 90° 变 180°，
     # 成片里看着就是「旋转没生效」——这是用户实际反馈过的现象。
     assert "function usesPre(src)" in _msrc, "没区分「预抽帧已旋转」的路径"
-    assert re.search(r"usesPre\(p\.clip\.src\)\) ctx\.drawImage\(frame", _msrc), \
-        "预抽帧仍被二次旋转，旋转角度会翻倍"
+    assert "coverInto(frame, left + pad" in _msrc, \
+        "预抽帧仍被二次旋转 / 拉伸，画面会歪或变形"
+    # 卡片框必须按**解码出来的画面比例**定（`clipFrame`）：登记值 w/h 再按
+    # rotate 对调一次，转码后的横屏素材就会被压进竖卡片（用户报的那个）。
+    assert "function clipFrame(" in _msrc and '"disp": disp,' in _msrc, \
+        "卡片框又按登记值算了：横屏素材会被压成竖的"
+    assert "rot: f[2] ? 0 :" in _msrc, \
+        "popLayout 没把「帧已摆正」传给绘制：旋转会翻倍"
     # 图片素材也要按旋转摆正（以前直接画进旋转后的框，变形且看不出转）
     assert "drawRotated(cellOf(p.clip, im, fw, fh, true)" in _msrc, \
         "图片素材没应用显示旋转"
@@ -4643,7 +5228,7 @@ def run() -> int:
     # token 搬进 design.py 了，断言改看运行时拼出来的 CSS（源码里已经没有裸值）
     from garmin_cn import ui as _UIX
     _css = _UIX.CSS
-    assert "--bg:#070B12" in _css and "--brand:#3B82F6" in _css, \
+    assert "--bg:#070B12" in _css and "--brand:#2563EB" in _css, \
         "页面主色不是深空蓝，科技风主题丢了"
     assert "--cyan:#22D3EE" in _css and "radial-gradient(900px 520px" in _ui_src, \
         "缺青色高光或背景径向渐变"
@@ -4668,9 +5253,10 @@ def run() -> int:
                          if "fill=" not in l and "stroke=" not in l)
     for _bare in ("#4FD6A6", "rgba(79,214,166,", "#D6A75A"):
         assert _bare not in _ev_css, f"赛事页又写了裸色 {_bare}，应走 token"
-    assert 'theme-color" content="#070B12"' in _ui_src, "移动端主题色没换"
+    assert 'theme-color" content="{_theme_bg}"' in _ui_src, \
+        "移动端主题色没接皮肤系统"
     assert _main.count("0xFF070B12.toInt()") >= 2 and "0xFF4DA3FF.toInt()" in _main, \
-        "原生顶栏/底栏还是浅色"
+        "原生壳还是浅色"
     # 0.6.1 起 manifest 指向自定义 AppTheme（弹窗才能圆角+品牌色），
     # 但 AppTheme 的 parent 必须仍是深色 Material，否则整页会变白底。
     assert "@style/AppTheme" in _man, "原生主题没指向 AppTheme"
@@ -4982,18 +5568,36 @@ def run() -> int:
     _zc_old = (
         '<div class="event">'
         '<h4 class="name"><a href="https://zuicool.com/event/1" class="event-a">'
-        ' 早就截止了 </a></h4>'
-        '<div class="info"><p>2026.11.20 &middot; 北京 海淀区 大觉寺</p></div>'
+        ' 早就比完了 </a></h4>'
+        '<div class="info"><p>2026.11.01 &middot; 北京 海淀区 大觉寺</p></div>'
         '<div class="meta"><p><span>报名截止：10-01 23:59</span></p></div></div>'
     )
     _zc_rows, _zc_st = _RF.parse_list(_zc_card + _zc_up + _zc_old, dt.date(2026, 11, 13))
-    assert len(_zc_rows) == 1, f"只该留下在报名中的那一条，实际 {len(_zc_rows)} 条"
+    # 口径（2026-12-04）：不再按报名窗口筛，只按**比赛日**。所以「已经截止、
+    # 但比赛还没到」的那条必须留着——平行赛照样跟它同一天开赛。
+    assert len(_zc_rows) == 2, f"比赛日未到的都该留下，实际 {len(_zc_rows)} 条"
     _r0 = _zc_rows[0]
     assert _r0["id"] == "zc-84480" and _r0["reg_close"] == "2026-11-18", _r0
     assert _r0["place"] == "浙江 舟山", f"地名没去掉「市」：{_r0['place']}"
-    assert _r0["dist_km"] == 42.2, f"「马拉松」没认出 42.2：{_r0['dist_km']}"
+    assert _r0["dist_km"] == 42.195, f"「马拉松」该是标准距离 42.195：{_r0['dist_km']}"
+    assert _r0["dist_src"] == "std", "标准距离标 std，界面上才不用打「约」"
     assert _r0["reg_open_source"] == "inferred", "reg_open 是推的，必须标出来"
-    assert _zc_st["upcoming"] == 1 and _zc_st["skipped"] >= 1, _zc_st
+    assert _r0["status"] == _RF.OPEN, f"还在窗口里却标成 {_r0['status']}"
+    # 没写「报名截止」的那条：窗口未知，但比赛日未到 ⇒ 留下
+    _r1 = _zc_rows[1]
+    assert _r1["status"] == _RF.UNKNOWN and not _r1.get("reg_close"), _r1
+    assert not _r1.get("reg_open"), "没窗口就别编 reg_open"
+    assert _zc_st["unknown"] == 1 and _zc_st["past"] == 1, _zc_st
+    # 截止日早于今天 ⇒ closed，但它仍然在列表里（页面只写「现实报名已截止」）
+    _cls, _ = _RF.parse_list(
+        '<div class="event"><h4 class="name"><a href="https://zuicool.com/event/5" '
+        'class="event-a"> 已截止的越野 </a></h4>'
+        '<div class="info"><p>2027.03.06 &middot; 云南 昆明市 西山</p></div>'
+        '<div class="meta"><p><span>报名截止：10-01 23:59</span></p></div></div>',
+        dt.date(2026, 11, 13))
+    assert _cls and _cls[0]["status"] == _RF.CLOSED, _cls
+    assert _cls[0]["reg_close"] == "2026-10-01", f"跨年推到 2026 才对：{_cls[0]}"
+    assert not _cls[0].get("reg_open"), "已截止的不该有 reg_open"
 
     # 跨年：赛事 2027.01.01，截止写「12-10」——年份要回到 2026
     _zc_cross = (
@@ -5006,6 +5610,29 @@ def run() -> int:
     _cx, _ = _RF.parse_list(_zc_cross, dt.date(2026, 11, 13))
     assert _cx and _cx[0]["reg_close"] == "2026-12-10", \
         f"跨年赛事的报名截止年份推错了：{_cx[0]['reg_close'] if _cx else '没解析出'}"
+
+    # 「2027.03 待定」没有具体哪一天：平行赛要同一天开赛，跳过
+    _wobble, _wst = _RF.parse_list(
+        '<div class="event"><h4 class="name"><a href="https://zuicool.com/event/7" '
+        'class="event-a"> 待定的比赛 </a></h4>'
+        '<div class="info"><p>2027.03 待定 &middot; 安徽 安庆市</p></div></div>',
+        dt.date(2026, 11, 13))
+    assert not _wobble and _wst["nodate"] == 1, _wst
+
+    # 详情页补距离：多组别取最大（主组别），越野要认出累计爬升
+    _det = _RF.parse_detail(
+        '<meta name="description" content="设马拉松（42.195公里）（5000人）、'
+        '半程马拉松（21.0975公里）（15000人）；累计爬升2301米">')
+    assert _det.get("dist_km") == 42.195, f"多组别该取主组别：{_det}"
+    assert _det.get("ascent_m") == 2301, f"爬升没认出来：{_det}"
+    assert _RF.parse_detail('<meta name="og:description" content="设50公里、25公里组">') \
+        .get("dist_km") == 50, "og:description 里的距离没认出来"
+    # 名字里的「半程」是标准距离（21.0975，标 std 不打约），「50公里」才是猜的
+    assert _RF._dist_of("2027某半程马拉松") == (21.0975, "std")
+    assert _RF._dist_of("2027某50公里越野") == (50.0, "name")
+    assert _RF._dist_of("2027某迎新跑") == (None, "")
+    assert not _RF.parse_detail('<meta name="description" content="欢迎大家">'), \
+        "没写距离就别编"
 
     # 抓取全挂：绝不能把已有数据抹掉
     _rfdir = Path(tempfile.mkdtemp())
@@ -5038,11 +5665,25 @@ def run() -> int:
                 raise OSError("[Errno 103] Software caused connection abort")
             return _zc_card
 
-        _retry, _rst = _RF.fetch(pages=1, per_page=20,
+        _retry, _rst = _RF.fetch(pages=1, per_page=20, months=1,
                                  today=dt.date(2026, 11, 13), opener=_flaky)
         assert _retry, "第 1 页抖一次就整轮放弃，旧行为退回来了"
         assert _tries["n"] == 2, f"没有重试：只请求了 {_tries['n']} 次"
         assert not _rst.get("error"), f"重试成功却还留着错误：{_rst.get('error')}"
+
+        # 连抓两个月都是空的 ⇒ 赛事日历到头了，别再往后翻 11 个月
+        _cal = {"n": 0}
+
+        def _only_one_month(url):
+            _cal["n"] += 1
+            if "when=11" in url:
+                return _zc_card
+            return '<div class="event"></div>'
+
+        _rows2, _st2 = _RF.fetch(pages=1, per_page=20,
+                                 today=dt.date(2026, 11, 13), opener=_only_one_month)
+        assert len(_rows2) == 1 and _cal["n"] <= 4, \
+            f"空月份没提前收尾：请求了 {_cal['n']} 次"
 
         # 当天已更新就不再抓
         _RF.OUT.write_text(_js3.dumps({"updated": "2026-11-13", "items": [{"id": "x"}]}),
@@ -5051,6 +5692,356 @@ def run() -> int:
         assert _skip.get("skipped") == "今天已更新", f"当天重复抓：{_skip}"
     finally:
         _RF.OUT = _rf_old
+
+    # ---- 赛道 GPX：解析 / 校验 / 入库 / UTMB 组别挑选 ---------------------
+    # 这一段是纯逻辑 + 假 opener，不联网（rc_net=0 时自检总共 20 秒，不能被
+    # 一次 0.9 MB 的轨迹下载拖成几十秒）。
+    import math as _mth
+    from garmin_cn import courses as _CS
+
+    def _mk_gpx(n=360, km=10.0):
+        """造一条「出去再回来」的合成轨迹：总长≈km，带正弦起伏。"""
+        step = (km * 1000.0) / n                     # 每点间距（米）
+        lon0, lat0 = 119.9, 30.5
+        dl = step / (111320.0 * _mth.cos(_mth.radians(lat0)))
+        pts = []
+        for i in range(n):
+            k = i if i <= n // 2 else n - i
+            pts.append((lat0, lon0 + k * dl, 100 + 20 * _mth.sin(i / 12.0)))
+        head = ('<?xml version="1.0"?><gpx version="1.1" '
+                'xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>')
+        body = "".join(
+            f'<trkpt lat="{la:.6f}" lon="{lo:.6f}"><ele>{z:.1f}</ele></trkpt>'
+            for la, lo, z in pts)
+        # 带一个航点 + metadata 时间：CP 表与「往年版本」判断都靠这两个字段
+        wpt = ('<wpt lat="30.500000" lon="119.900000"><ele>100</ele>'
+               '<name>CP1 测试</name></wpt>')
+        meta = '<metadata><time>2027-05-01T01:00:00Z</time></metadata>'
+        return (head.replace("<trk>", meta + wpt + "<trk>")
+                + body + "</trkseg></trk></gpx>").encode()
+
+    _cdir = Path(tempfile.mkdtemp())
+    _c_keep = (_CS.CONTENT, _CS.DIR, _CS.INDEX, _CS.race_of, _CS.COOKIE_FILE)
+    _CS.CONTENT, _CS.DIR, _CS.INDEX = _cdir, _cdir / "courses", _cdir / "courses.json"
+    _CS.COOKIE_FILE = _cdir / "no_cookie.txt"      # 别读到本机真 Cookie 去联网
+    try:
+        _gpx = _mk_gpx(360, 10.0)
+        _CS.race_of = lambda rid: {"id": rid, "name": "测试赛", "date": "2027-05-01",
+                                  "dist_km": 10.0}
+        _ok1 = _CS.add("zc-1", _gpx, source="local")
+        assert _ok1.get("ok"), f"合成轨迹没过校验：{_ok1}"
+        assert 9.5 < _ok1["km"] < 10.5, f"距离算错了：{_ok1['km']}"
+        assert (_CS.DIR / "zc-1.gpx").is_file(), "GPX 没落盘"
+        assert _CS.entry("zc-1")["sha1"], "索引里没记指纹"
+        _e1 = _CS.entry("zc-1")
+        assert _e1["cps"] and _e1["cps"][0][0].startswith("CP1"), \
+            f"航点没存成 CP 表：{_e1.get('cps')}"
+        assert _e1["gpx_time"] == "2027-05-01", f"GPX 时间没读到：{_e1.get('gpx_time')}"
+        _c1 = _CS.course("zc-1")
+        assert _c1 and _c1["profile"] and _c1["polyline"], "剖面/折线没解出来"
+
+        # 距离对不上必须拦住——抓错组别是这类抓取最常见的事故
+        _CS.race_of = lambda rid: {"id": rid, "name": "对不上的赛",
+                                  "date": "2027-05-01", "dist_km": 42.195}
+        _bad1 = _CS.add("zc-2", _gpx, source="local")
+        assert not _bad1.get("ok") and "组别" in _bad1["error"], _bad1
+        assert not (_CS.DIR / "zc-2.gpx").exists(), "校验没过还是把文件收进来了"
+
+        # race id 会进文件名：`../` 不能写到目录外
+        assert "/" not in _CS._rid("../../etc/passwd"), "路径没消毒"
+        assert ".." not in _CS._rid("../x"), "路径没消毒"
+
+        # UTMB：从假页面里按文件名距离挑组别，再走完整条链路
+        _fake = {
+            "https://mogan.utmb.world/races":
+                '<a href="/races/DMG"></a><a href="/races/MMG"></a>',
+            "https://mogan.utmb.world/races/DMG":
+                '<a href="https://pdf.utmb.world/x/Mogan_96k_0911.gpx">',
+            "https://mogan.utmb.world/races/MMG":
+                '<a href="https://pdf.utmb.world/x/Mogan_52k_0911.gpx">',
+        }
+        _sc = _CS.utmb_scan("mogan", opener=lambda u: _fake.get(u, ""))
+        assert _sc.get("ok") and set(_sc["races"]) == {"DMG", "MMG"}, _sc
+        assert _sc["races"]["DMG"]["km"] == 96, f"文件名里的距离没认出来：{_sc['races']}"
+        _CS.race_of = lambda rid: {"id": rid, "name": "莫干山", "date": "2027-04-16",
+                                  "dist_km": 10.0}
+        _got2 = _CS.utmb_fetch(
+            "zc-3", "mogan",
+            opener=lambda u: _gpx if u.endswith(".gpx") else _fake.get(u, ""))
+        assert _got2.get("ok"), f"UTMB 链路没走通：{_got2}"
+        assert str(_got2.get("note")).endswith("MMG"), \
+            f"按距离挑组别挑错了：{_got2.get('note')}"
+
+        # Garmin 课程：拿不到会话时必须明说「下不到」，不能静默成功
+        _gc_keep = _CS.garmin_client
+        _CS.garmin_client = lambda: None          # 自检里绝不能真去联网
+        try:
+            _gm = _CS.garmin_fetch("zc-4", "12345")
+            assert not _gm.get("ok") and "下不到" in _gm["error"], _gm
+            _gm2 = _CS.garmin_fetch("zc-4", "")
+            assert not _gm2.get("ok") and "courseId" in _gm2["error"], _gm2
+        finally:
+            _CS.garmin_client = _gc_keep
+
+        # RAVIT：剖面解析 + 日期不符必须拒
+        # 正则收尾的坑：每个点都带 $R[20] 这种索引，用「第一个 ]」收会把数组截断
+        _rv_html = ("<html>" + "x" * 5200 +
+                    'nom:"Mogan CMG" date_depart:"2027-04-17" distance_km:66.4 '
+                    'dplus_total_m:3271 profile:$R[18]={maxEle:900,minEle:40,'
+                    'points:$R[19]=[$R[20]={km:0,ele:46},$R[21]={km:0.5,ele:80}],'
+                    'source:"gpx",distanceKm:66.41}')
+        _rv = _CS.ravit_scan("mogan", opener=lambda u: _rv_html)
+        assert _rv.get("ok") and _rv["km"] == 66.41 and len(_rv["profile"]) == 2, _rv
+        assert _rv["date"] == "2027-04-17" and _rv["ascent_m"] == 3271, _rv
+        _CS.race_of = lambda rid: {"id": rid, "name": "错年份的赛",
+                                   "date": "2027-05-20", "dist_km": 66.4}
+        _bad_day = _CS.ravit_fetch("zc-9", "mogan", opener=lambda u: _rv_html)
+        assert not _bad_day.get("ok") and "往年" in _bad_day["error"], _bad_day
+        assert not (_CS.entry("zc-9") or {}), "日期不符还是写进索引了"
+
+        # 路跑也能走佳明（2026-12-04 用户指出）：三道新校验必须生效
+        # ① 地点：海外赛事被高德硬套到国内同名地点，必须拦
+        assert not _CS._place_ok("新加坡 新加坡",
+                                 {"name": "陕西省咸阳市长武县新加坡村"})[0], \
+            "「新加坡」被高德落到陕西的村子，居然通过了"
+        assert _CS._place_ok("中国澳门", {"name": "澳门特别行政区"})[0], \
+            "「中国澳门」该通过（高德叫澳门特别行政区）"
+        assert _CS._place_ok("云南 昆明", {"name": "云南省昆明市"})[0]
+        # ② 年份：往年路线降级，id 里的长数字不许当成年份
+        assert _CS._year_note("2025上合昆明马拉松全马路线图", "2026-12-06"), \
+            "2025 的路线挂到 2026 的比赛上，没提示"
+        assert not _CS._year_note("2026 上海马拉松", "2026-11-29")
+        assert not _CS._year_note("route_1796306582047", "2026-12-06"), \
+            "把 id 里的 2047 当成课程年份了"
+        # ③ 默认名：佳明「把活动存成路线」的默认名不能当赛道
+        for _gn in ("赣州市 跑步", "深圳市 - 基础训练", "跑步 42,58 公里 - 11月1日",
+                    "青岛市 - 基础训练 的副本", "漳州市 操场跑步"):
+            assert _CS._GENERIC_COURSE.search(_gn), f"默认名没认出来：{_gn}"
+        assert not _CS._GENERIC_COURSE.search("2026 上海马拉松")
+        # ④ 分类：爬楼赛/骑跑不是路跑
+        assert _CS._cat({"name": "2026国际垂直马拉松总决赛", "dist_km": 42.195}) == "other"
+        assert _CS._cat({"name": "“骑跑中国”2026骑跑两项全民系列赛"}) == "other"
+
+        # 路跑匹配全流程：越野那条（每公里爬升 28 m）不能顶掉真赛道
+        from garmin_cn import basemap as _BM2
+        _keep_find = (_CS.race_of, _CS.garmin_search_bbox, _BM2.geocode)
+        try:
+            _CS.race_of = lambda rid: {"id": rid, "name": "2026某地马拉松",
+                                       "date": "2026-12-06", "dist_km": 42.195,
+                                       "place": "浙江 杭州"}
+            _BM2.geocode = lambda a, **kw: {"lat": 30.27, "lon": 120.15,
+                                            "name": "浙江省杭州市"}
+            _CS.garmin_search_bbox = lambda *a, **kw: {"ok": True, "total": 3, "items": [
+                {"course_id": 1, "name": "某地马拉松", "sport": "running",
+                 "km": 42.3, "ascent_m": 120, "created": "2026-11-01"},
+                {"course_id": 2, "name": "某地越野跑", "sport": "trail_running",
+                 "km": 42.3, "ascent_m": 1200, "created": "2026-11-01"},
+                {"course_id": 3, "name": "2025某地马拉松", "sport": "running",
+                 "km": 42.2, "ascent_m": 100, "created": "2026-11-01"},
+                {"course_id": 4, "name": "杭州市 跑步", "sport": "running",
+                 "km": 42.3, "ascent_m": 110, "created": "2026-11-01"}]}
+            _fr = _CS.garmin_find("zc-r", pages=1)
+            assert _fr["confident"] and _fr["confident"][0]["course_id"] == 1, _fr
+            assert 2 not in [c["course_id"] for c in _fr["confident"]], \
+                "42 km 爬 1200 m 的越野路线被当成城市马拉松挂上了"
+            assert 3 in [c["course_id"] for c in _fr["candidates"]], \
+                "往年版本该留在候选里给人看，而不是直接丢掉"
+        finally:
+            (_CS.race_of, _CS.garmin_search_bbox, _BM2.geocode) = _keep_find
+
+        # 覆盖审计：按「已入库 / 可自动 / 需人工 / 只能生成 / 拿不到」分档
+        _rfd = _cdir / "races_audit.json"
+        _rfd.write_text(_js3.dumps({"items": [
+            {"id": "a1", "name": "测试越野赛", "date": "2027-05-01",
+             "dist_km": 50.0, "ascent_m": 2000, "place": "浙江 杭州"},
+            {"id": "a2", "name": "测试短距离", "date": "2027-05-02", "dist_km": 10.0},
+            {"id": "a3", "name": "某地城市挑战赛", "date": "2027-05-03"},
+            {"id": "a5", "name": "某地欢乐跑", "date": "2027-05-05", "dist_km": 5.0},
+            {"id": "a4", "name": "莫干山越野赛by UTMB", "date": "2027-05-04",
+             "dist_km": 96.5},
+        ]}, ensure_ascii=False), encoding="utf-8")
+        _rf_keep2 = _RF.OUT
+        _RF.OUT = _rfd
+        try:
+            _au = _CS.audit(save=False)
+            assert _au["counts"] == {"have": 0, "auto": 1, "garmin": 1,
+                                     "manual": 1, "blocked": 1,
+                                     "other": 1}, _au["counts"]
+            _d = _cdir / "dl"
+            _d.mkdir(exist_ok=True)
+            (_d / "某场.gpx").write_bytes(_mk_gpx(360, 10.0))
+            _im = _CS.import_dir(_d, dry=True)
+            assert _im["counts"]["done"] == 1 and _im["done"][0]["race"] == "a2", _im
+        finally:
+            _RF.OUT = _rf_keep2
+    finally:
+        (_CS.CONTENT, _CS.DIR, _CS.INDEX, _CS.race_of, _CS.COOKIE_FILE) = _c_keep
+
+    # ---- 训练负荷 → 属性（trainload）：纯函数，不碰数据库 ----------------
+    from garmin_cn import trainload as _TL
+    # 心率分区：用 LTHR 切，LTHR 175 / HRmax 190
+    assert _TL._zone(150, 175, 190) == "easy"
+    assert _TL._zone(165, 175, 190) == "thr"
+    assert _TL._zone(182, 175, 190) == "it"
+    assert _TL._zone(175, 175, 190) == "thr", "刚好等于 LTHR 该算阈值，不该跳到间歇"
+    assert _TL._zone(0, 175, 190) is None, "没心率不能瞎分区"
+    assert _TL._zone(150, 0, 190) == "easy", "没有 LTHR 要退回按最大心率算"
+
+    # 逐点采样 → 时间占比。断档（间隔 >30s）必须跳过，否则一次暂停会把
+    # 整段的权重算错。
+    _pts = ([{"t": i, "hr": 150} for i in range(61)]
+            + [{"t": 61 + i, "hr": 182} for i in range(40)])
+    _sp = _TL._split_from_points(_pts, 175, 190)
+    assert _sp and abs(_sp["easy"] - 0.6) < 0.02 and abs(_sp["it"] - 0.4) < 0.02, _sp
+    _gap = [{"t": 0, "hr": 150}, {"t": 500, "hr": 150}, {"t": 501, "hr": 150}]
+    assert _TL._split_from_points(_gap, 175, 190) is None, "有效心率不足 1 分钟该返回 None"
+
+    # 过载吸收四档
+    assert _TL._absorb(0.10) == 1.0 and _TL._absorb(0.11) == 0.85
+    assert _TL._absorb(0.25) == 0.70 and _TL._absorb(0.50) == 0.50
+
+    # 属性配方：负荷越高越强（饱和），间歇越多爆发越高但耐力越低
+    _lo = _TL._attrs(20, 20, {"easy": 0.8, "thr": 0.15, "it": 0.05}, 1.0)
+    _hi = _TL._attrs(90, 90, {"easy": 0.8, "thr": 0.15, "it": 0.05}, 1.0)
+    assert _hi["endur"] > _lo["endur"] and _hi["power"] > _lo["power"], (_lo, _hi)
+    assert _hi["endur"] < 100 and _hi["power"] < 100, "饱和没生效，属性顶到 100 了"
+    _easy = _TL._attrs(66, 66, {"easy": 0.95, "thr": 0.04, "it": 0.01}, 1.0)
+    _qual = _TL._attrs(66, 66, {"easy": 0.40, "thr": 0.40, "it": 0.20}, 1.0)
+    assert _qual["burst"] > _easy["burst"] * 2, "间歇占比上去了，爆发却没长"
+    assert _qual["endur"] < _easy["endur"], "全是质量课，耐力反而更高了？"
+    assert _TL._attrs(0, 0, {"easy": 1, "thr": 0, "it": 0}, 0)["power"] == 0, "零负荷不该有跑力"
+
+    # ---- 力量是独立通道：抬爆发和稳定，不抬耐力，也不能顶到 100 ----
+    _nos = _TL._attrs(66, 66, {"easy": 0.8, "thr": 0.15, "it": 0.05}, 1.0, 0.0)
+    _str = _TL._attrs(66, 66, {"easy": 0.8, "thr": 0.15, "it": 0.05}, 1.0, 18.0)
+    assert _str["burst"] > _nos["burst"] + 3, "练了力量，爆发没起来"
+    assert _str["stable"] > _nos["stable"], "练了力量，稳定没起来"
+    assert abs(_str["endur"] - _nos["endur"]) < 0.01, "力量不该直接抬耐力"
+    _strmax = _TL._attrs(100, 100, {"easy": 1, "thr": 0, "it": 0}, 1.0, 999.0)
+    assert _strmax["burst"] <= 100 and _strmax["stable"] <= 100, "力量加成没封顶"
+
+    # ---- 神经通道掉得比有氧慢：停训后爆发要高于按耐力比例推出来的值 ----
+    _dip = _TL._attrs(40, 55, {"easy": 0.8, "thr": 0.15, "it": 0.05}, 1.0)
+    _flat = _TL._attrs(40, 40, {"easy": 0.8, "thr": 0.15, "it": 0.05}, 1.0)
+    assert _dip["burst"] > _flat["burst"], "神经保留率没用上"
+
+    # ---- 停训曲线：前 7 天不掉，之后单调下滑，最后停在地板上 ----
+    assert _TL._keep(0, 0.44, 110) == 1.0 and _TL._keep(7, 0.44, 110) == 1.0, \
+        "7 天窗口内不该开始掉"
+    _ks = [_TL._keep(n, 0.44, 110) for n in range(0, 400, 7)]
+    assert all(_ks[i] >= _ks[i + 1] - 1e-9 for i in range(len(_ks) - 1)), "停训曲线不是单调的"
+    assert _TL._keep(90, 0.44, 110) > 0.72, "停三个月掉过头了"
+    assert _TL._keep(3650, 0.44, 110) > 0.5, "地板没起作用，长期停训会掉光"
+    _kr = _TL._keep_rate(60, 0.44, 110)
+    assert 0 < _kr < 0.01, f"日衰减率离谱：{_kr}"
+
+    # ---- 复训：掉得少回得快，掉得多回得慢 ----
+    assert _TL._regain(0.999, 42) == 1.0, "掉不到 0.2% 应该直接归位"
+    assert _TL._regain(0.95, 42) > _TL._regain(0.70, 42) - 0.10, "恢复速度没按损失缩放"
+    assert _TL._regain(0.70, 42) > 0.70, "复训不能让状态继续掉"
+
+    # ---- 骑行/交叉训练的折算：必须打折，否则一次通勤等于一次长距离 ----
+    assert 0 < _TL.BIKE_XFER < 1, "骑行折扣不合理"
+    assert _TL.BIKE_EQ_KM_H * _TL.BIKE_XFER < 9.0, "骑行 1 小时不能当 9 km 跑算"
+    # 项目之间要分档：负重走 > 游泳 > 瑜伽，否则「练了瑜伽」和「打了两小时球」同价
+    assert _TL._CROSS_TYPES["hiking"][1] > _TL._CROSS_TYPES["swimming"][1] \
+        > _TL._CROSS_TYPES["yoga"][1], "交叉项目没分档"
+    assert all(0 < x[1] < 1 for x in _TL._CROSS_TYPES.values()), "有项目折扣越界"
+    # 骑行阈值心率比跑步低，同一个心率进骑行要判得更重
+    assert _TL._zone(160, 175, 190, 0.95) in ("thr", "it"), "骑行的心率校正没生效"
+    # 内核的运动类型全都要被认领，否则高驰/佳明某个项目会凭空消失
+    from kernel import constants as _KC
+    _unclaimed = (_KC.RUN_TYPES | _KC.BIKE_TYPES | _KC.SWIM_TYPES) - (
+        _TL._RUN_TYPES | _TL._BIKE_TYPES | set(_TL._CROSS_TYPES))
+    assert not _unclaimed, f"这些类型没人认领：{_unclaimed}"
+
+    # ---- 各类用户：造数据跑一遍，不能崩、不能出反常识的数 ----
+    _TODAY = dt.date(2026, 12, 5)
+    _CFG = {"sport_profiles": {"run": {"lthr": 175, "max_hr": 190}}}
+    _NOHR = {"sport_profiles": {"run": {}}}
+
+    def _act(days_ago, typ, km, minutes, hr=None, ascent=0, aid=None):
+        d = (_TODAY - dt.timedelta(days=days_ago)).isoformat()
+        return {"activity_id": aid or f"{typ}-{days_ago}-{km}",
+                "date": d, "type": typ, "name": typ,
+                "distance_m": km * 1000.0, "duration_s": minutes * 60.0,
+                "avg_hr": hr, "ascent": ascent}
+
+    def _steasy(days_ago, km, hr=145, typ="running", ascent=0):
+        return _act(days_ago, typ, km, km * 6.3, hr, ascent)
+
+    def _user(rows, cfg=None, **kw):
+        return _TL.settle(weeks=16, today=_TODAY, cfg=cfg or _CFG, rows=rows, **kw)
+
+    # ① 空库：全 0，但要有一句人话，不是 blank
+    _e = _user([])
+    assert _e.power == 0 and _e.attrs["endur"] == 0, "空库该是 0"
+    assert any("还没有训练记录" in n for n in _e.notes), _e.notes
+    assert _e.off_days == 0, "空库不该报停训"
+
+    # ② 新手：一周跑两次、没心率、表里也没配阈值
+    _nov = [_steasy(d * 3, 5, hr=None) for d in range(8)]
+    _n = _user(_nov, cfg=_NOHR)
+    assert _n.attrs["endur"] > 3, f"新手跑 8 周居然没有耐力：{_n.attrs}"
+    assert _n.attrs["burst"] < 10, f"全是轻松跑，爆发不该高：{_n.attrs}"
+    assert _n.no_hr == 8, "没心率的活动没被记下来"
+
+    # ③ 只骑车：没跑量、没受伤风险，但耐力该有（骑行七折进有氧）
+    _bike = [_act(d * 2, "cycling", 0, 90, 130) for d in range(10)]
+    _b = _user(_bike)
+    assert _b.attrs["endur"] > 3, f"每周 5 小时骑行没有一点耐力：{_b.attrs}"
+    assert _b.week_km == 0 and _b.risk == 0, "骑车的跑量和受伤风险必须是 0"
+    assert _b.n_bike == 10
+
+    # ④ 只练力量：耐力≈0、爆发明显高于 0（独立通道生效）
+    _lift = [_act(d * 2, "strength_training", 0, 45, 105) for d in range(10)]
+    _l = _user(_lift)
+    assert _l.attrs["endur"] < 2, f"只练力量不该有耐力：{_l.attrs}"
+    assert _l.attrs["burst"] > 5, f"只练力量爆发居然没有：{_l.attrs}"
+    assert _l.week_km == 0
+
+    # ⑤ 停训 400 天：要落到地板附近，不能掉成 0
+    _old = [_steasy(400 + d * 3, 10) for d in range(30)]
+    _o = _user(_old)
+    assert _o.power > 0.5, f"停训一年直接归零了：{_o.power}"
+    assert _o.keep_aero < 0.75, "停一年多还没掉，曲线没生效"
+    assert _o.off_days > 300
+
+    # ⑥ 未来日期（手工导入写错年份）：必须忽略，不能把本周跑量算爆
+    _fut = [_steasy(10, 10), _act(-30, "running", 50, 300, 150)]
+    _f = _user(_fut)
+    assert _f.week_km < 20, f"未来日期的活动被算进本周了：{_f.week_km}"
+
+    # ⑦ 大历史：详情不该全读。2000 条里只有最近 150 天内那部分允许开 SQLite
+    _big = ([_steasy(d, 8) for d in range(1, 900, 3)]
+            + [_steasy(d, 8) for d in range(900, 3000, 2)])
+    _calls = []
+    _big.sort(key=lambda r: r["date"], reverse=True)
+
+    def _fake_detail(aid):
+        _calls.append(aid)
+        return {}
+    _u = _TL.settle(weeks=16, today=_TODAY, cfg=_CFG, rows=_big, detail=_fake_detail)
+    assert _u.activities > 500, "大历史没读进来"
+    assert len(_calls) <= len(_big), "详情调用次数异常"
+    assert len(_calls) <= 60, f"读了 {len(_calls)} 份详情，说明没按最近 {_TL.DETAIL_DAYS} 天截断"
+
+    # ⑧ 越野 vs 平路：同距离同心率，爬升多的负荷必须更高
+    _flat = _user([_steasy(d * 2, 15, 145, ascent=30) for d in range(20)])
+    _hill = _user([_steasy(d * 2, 15, 145, ascent=600) for d in range(20)])
+    assert _hill.ctl_week > _flat.ctl_week * 1.05, "地形系数没生效"
+
+    # ⑨ 受伤风险只看涨幅：稳定的高跑量不该被判高风险
+    assert _TL._risk(90, 90, 1.0) < 0.06, "稳定每周 90 km 被判成高风险，等于惩罚练得多"
+    assert _TL._risk(90, 20, 1.0) > 0.25, "从 20 跳到 90 居然不高风险"
+    assert _TL._risk(40, 90, 1.0) < 0.05, "减量不该有风险"
+    assert _TL._risk(0, 0, 1.0) == 0.0, "没跑步就不该有跑步受伤风险"
+    assert _TL._risk(120, 100, 0.0) > _TL._risk(120, 100, 1.0), "连续性没起作用"
+
+    # ⑩ 数据量级：跑力落在 0–100 里
+    for _s in (_e, _n, _b, _l, _ocal := _user([_steasy(d * 2, 12) for d in range(30)])):
+        assert 0 <= _s.power <= 100, f"跑力越界：{_s.power}"
+
 
     # 轮播配额：赛事再多也不能把术语挤出去
     _many = Path(tempfile.mkdtemp())
@@ -5073,6 +6064,8 @@ def run() -> int:
     # 「今天截止」不能写成「报名剩 0 天」
 
     # ---- 过期清理：文件里的条目要真被删，不能只在展示时过滤 --------------
+    # 口径（2026-12-04）：**看比赛日**，不看报名窗口。报名截止了但比赛还没到
+    # 的，是平行赛的主力，一条都不能清。
     _prdir = Path(tempfile.mkdtemp())
     _pr_old = _RF.OUT
     _RF.OUT = _prdir / "content" / "races.json"
@@ -5081,42 +6074,43 @@ def run() -> int:
         _RF.OUT.write_text(_js3.dumps({"version": 3, "updated": _dd(-3), "items": [
             {"id": "a", "name": "还在报", "date": _dd(60),
              "reg_open": _dd(-1), "reg_close": _dd(5), "via": "zuicool"},
-            {"id": "b", "name": "今天最后一天", "date": _dd(30),
-             "reg_open": _dd(-5), "reg_close": _dd(0), "via": "zuicool"},
-            {"id": "c", "name": "昨天截止", "date": _dd(20),
-             "reg_open": _dd(-30), "reg_close": _dd(-1), "via": "zuicool"},
-            {"id": "d", "name": "自动源没窗口", "date": _dd(40), "via": "zuicool"},
-            {"id": "e", "name": "人工没窗口", "date": _dd(40), "via": "manual"},
-            {"id": "f", "name": "人工过期", "date": _dd(10),
-             "reg_close": _dd(-7), "via": "manual"},
+            {"id": "b", "name": "报名已截止但还没比", "date": _dd(30),
+             "reg_close": _dd(-1), "status": "closed", "via": "zuicool"},
+            {"id": "c", "name": "今天比赛", "date": _dd(0), "via": "zuicool"},
+            {"id": "d", "name": "昨天比完了", "date": _dd(-1), "via": "zuicool"},
+            {"id": "e", "name": "自动源没日期", "via": "zuicool"},
+            {"id": "f", "name": "人工没日期", "via": "manual"},
+            {"id": "g", "name": "太远了（两年后）", "date": _dd(800), "via": "zuicool"},
         ]}, ensure_ascii=False), encoding="utf-8")
 
         _pr = _RF.prune(dt.date.today())
-        assert _pr.get("removed") == 3, f"该清 3 条（昨天截止/自动源无窗口/人工过期），实际 {_pr}"
+        assert _pr.get("removed") == 3, \
+            f"该清 3 条（昨天比完/自动源没日期/超出一年的），实际 {_pr}"
         _left = {i["id"] for i in _js3.loads(_RF.OUT.read_text(encoding="utf-8"))["items"]}
-        assert _left == {"a", "b", "e"}, f"清理后剩下的不对：{_left}"
-        assert "b" in _left, "今天截止的不能清掉（当天还能报）"
-        assert "e" in _left, "人工填的条目即便缺窗口也不该被自动清掉"
+        assert _left == {"a", "b", "c", "f"}, f"清理后剩下的不对：{_left}"
+        assert "b" in _left, "报名截止但比赛日未到的，平行赛还要用，不能清"
+        assert "c" in _left, "今天开赛的不能清掉（异步参赛，当天全天都能进）"
+        assert "f" in _left, "人工填的条目即便缺日期也不该被自动清掉"
 
         # 没有变化时不重写文件（避免每次启动都动盘）
         _mt = _RF.OUT.stat().st_mtime_ns
         assert _RF.prune(dt.date.today()).get("removed") == 0, "二次清理不该再删"
         assert _RF.OUT.stat().st_mtime_ns == _mt, "没有变化却重写了文件"
 
-        # sync 覆盖写：手工条目要保住，过期的要清掉
+        # sync 覆盖写：手工条目要保住，跑过的要清掉
         _RF.OUT.write_text(_js3.dumps({"version": 9, "updated": _dd(-1), "items": [
             {"id": "old", "name": "上次抓的", "date": _dd(20),
              "reg_open": _dd(-3), "reg_close": _dd(2), "via": "zuicool"},
             {"id": "keep", "name": "手工维护", "date": _dd(50),
              "reg_open": _dd(-1), "reg_close": _dd(9), "via": "manual"},
-            {"id": "dead", "name": "人工但过期", "date": _dd(5),
+            {"id": "dead", "name": "人工但跑过了", "date": _dd(-1),
              "reg_close": _dd(-2), "via": "manual"},
         ]}, ensure_ascii=False), encoding="utf-8")
         _card = ('<div class="event"><h4 class="name">'
                  '<a href="https://zuicool.com/event/777" class="event-a"> 新抓到的 </a></h4>'
                  '<div class="info"><p>2027.12.20 &middot; 浙江 杭州市 西湖区</p></div>'
                  '<div class="meta"><p><span>报名截止：12-01 23:59</span></p></div></div>')
-        _sr = _RF.sync(opener=lambda url: _card)
+        _sr = _RF.sync(opener=lambda url: _card, detail=0)
         assert _sr.get("ok"), f"sync 失败：{_sr}"
         _ids = {i["id"] for i in _js3.loads(_RF.OUT.read_text(encoding="utf-8"))["items"]}
         assert "keep" in _ids, "每日覆盖抓取把手工维护的赛事抹掉了"
@@ -5126,7 +6120,7 @@ def run() -> int:
         # 「今天已更新」时也要清：过期清理和今天抓没抓无关
         _RF.OUT.write_text(_js3.dumps({"version": 11, "updated": dt.date.today().isoformat(),
                                        "items": [{"id": "gone", "name": "过期了",
-                                                  "date": _dd(5), "reg_close": _dd(-2),
+                                                  "date": _dd(-2),
                                                   "via": "zuicool"}]},
                                       ensure_ascii=False), encoding="utf-8")
 
@@ -5231,6 +6225,30 @@ def run() -> int:
     _ac_src = (ROOT / "garmin_cn/actcard.py").read_text(encoding="utf-8")
     assert '"—" if is_coros else benefit(raw)' not in _ac_src, \
         "高驰的「主要益处」又变回固定的「—」了"
+    # 爬楼降级解析：佳明刚跑完只给 1 km 自动圈（按组分圈是事后补的），补的时候
+    # 如果续签被拒（403 /userprofile-service/socialProfile）就永远停在自动圈。
+    # 这时必须能用逐点高程自己切「上楼—下楼」，否则用户看到的是分组丢了。
+    assert "def _stair_series_iv(" in _ac_src, "爬楼降级解析不见了"
+    assert "_stair_hint and IV.auto_laps(" in _ac_src, \
+        "降级解析没挂在「名字像爬楼 + 分圈还是自动圈」这个条件上"
+    from garmin_cn import actcard as _AC3
+    _t, _ele, _pts = 0.0, 420.0, []
+    for _i in range(14):                       # 先下楼 20 m 到起点
+        _t += 5
+        _ele -= 20.0 / 14
+        _pts.append({"t": _t, "ele": _ele, "dist": _t * 1.2, "hr": 120})
+    for _k in range(3):                        # 3 趟 40 m 上楼
+        for _i in range(14):
+            _t += 5
+            _ele += 40.0 / 14
+            _pts.append({"t": _t, "ele": _ele, "dist": _t * 1.2, "hr": 150})
+        for _i in range(14):
+            _t += 5
+            _ele -= 40.0 / 14
+            _pts.append({"t": _t, "ele": _ele, "dist": _t * 1.2, "hr": 120})
+    _siv = _AC3._stair_series_iv({"series": {"points": _pts}})
+    assert _siv and _siv["sets"] == 3, "逐点高程切不出 3 趟上楼"
+    assert _siv["bands"][0]["gain_m"] > 60, "降级解析的累计爬升不对"
     # 出图前那次刷新必须是「快速失败」：默认 30 秒 × 3 次重试会让离线时
     # 打开完整看板卡近两分钟，宁可 8 秒拿不到就退回库里的值。
     from garmin_cn import live as _L
@@ -5344,10 +6362,12 @@ def run() -> int:
     assert "ClipMeta.of(src.absolutePath)" in _clip_dlg and \
         "if (fh > maxH) {" in _clip_dlg, \
         "裁剪预览没按素材宽高比摆放，竖屏会被裁成横条"
-    assert "function drawRotated(" in _msrc and "drawRotated(frame, p.clip" in _msrc, \
+    assert "function drawRotated(" in _msrc and "drawRotated(frame, { rotate: rotV }" in _msrc, \
         "回放绘制没处理 rotate，登记了角度也不生效"
-    assert "const rot = (c.rotate || 0) % 360;" in _msrc and \
-        "(rot === 90 || rot === 270) ? c.h : c.w" in _msrc, \
+    # 老数据（没有 disp 标记、运行时也取不到帧）仍要按登记角度交换宽高；
+    # 有 disp / 运行时尺寸时走上面那条，不再二次旋转。
+    assert "const swp = (rot === 90 || rot === 270);" in _msrc and \
+        "return [swp ? ch : cw, swp ? cw : ch, false];" in _msrc, \
         "卡片布局没按旋转交换宽高"
     assert '"rotate": int(pick.get("rotate") or 0) % 360,' in _msrc, \
         "payload 没带 rotate"
@@ -6167,13 +7187,13 @@ def run() -> int:
             "收工原因没说清是不是到了最早记录"
     shutil.rmtree(_tmpbf2.parent, ignore_errors=True)
 
-    # App 侧：刷新后自动跑，进度写在标题栏，且不再弹选区间对话框
+    # App 侧：刷新后自动跑，且不再弹选区间对话框
     _main_src = (KT / "MainActivity.kt") \
         .read_text(encoding="utf-8")
     assert "private fun runBackfill()" in _main_src and \
         _main_src.count("runBackfill()") >= 2, "刷新后没有触发后台补全"
     assert 'apiCall("backfill_next")' in _main_src, "App 没调游标接口"
-    assert "subtitle.text = \"同步历史记录 · 新增" in _main_src, "标题栏没有进度小字"
+    assert 'toast("已同步 $fetched 天的历史数据' in _main_src, "补全结束没有告诉用户结果"
     for _gone in ("showSyncRangeDialog", "buildSyncRangeDialog", "mark_backfill",
                   "runHistorySync", "pickDateRange"):
         assert _gone not in _main_src, f"旧的补拉入口还留着：{_gone}"
@@ -6682,12 +7702,15 @@ def run() -> int:
     assert re.search(r"\.me \.grid\.three \.card\{[^}]*height:88px", _ucss, re.S), \
         "三张数值卡没固定高度"
     _ads = re.findall(r'<span class="ad">([^<]*)</span>', _me)
-    # 2 列网格必须偶数（单数会让最后一行只挂一张卡）。10 → 12 → 14：
-    # 「跑完提醒」「诊断日志」先进「常用」；后来「首页模块」「训练计划」
-    # 也放进来——首页模块要能改，训练计划从「我的」进去比先回今日更快。
-    assert len(_ads) == 14 and all(len(a) <= 14 for a in _ads), \
+    # 2 列网格原本要求偶数（单数会让最后一行只挂一张卡）。10 → 12 → 14 → 15
+    # → 16 → 17 → 18：「跑完提醒」「诊断日志」「首页模块」「训练计划」
+    # 「使用帮助」「存储清理」「桌面小组件」「路线规划」先后进来。奇数时
+    # 2 列的最后一行只挂「检查更新」一张——可接受（它本来就是文末收尾动作），
+    # 不再为凑偶数砍入口。语言开关走账号行，不占网格。
+    assert len(_ads) in (16, 17, 18) and all(len(a) <= 14 for a in _ads), \
         f"网格卡数量或说明长度不对：{_ads}"
-    assert any("系统日历" in a for a in _ads), "「我的」页没有日历提醒入口"
+    assert any("日历" in a for a in _ads), "「我的」页没有日历提醒入口"
+    assert any("桌面" in a for a in _ads), "「我的」页没有桌面小组件入口"
 
     # ---- 0.6.6：品牌图标统一到开屏 / 角标 / 三张出图 / 完整看板 ------------
     from garmin_cn import brand as _BR
@@ -6697,13 +7720,16 @@ def run() -> int:
         "品牌图形缺了跑道或心电脉冲"
     assert "%23" in _BR.mark_uri(), "data URI 没把 # 编码，CSS 背景图标会断"
     _shell = U.page("TEST", "标题", "说明", "")
-    # 页头不该再挂角标（原生顶栏已有一枚），但页脚左下角的字标要留着。
+    # 页头不该再挂角标（品牌字标只在页脚），但页脚左下角的字标要留着。
     # 只查 <header> 段：整页字符串里页脚本来就有 rc-badge，会误判。
     _shell_head = _shell.split("<header")[1].split("</header>")[0]
     assert "rc-badge" not in _shell_head and 'class="brandline"' in _shell, \
-        "页头又挂上品牌角标了（原生顶栏已有一枚）"
+        "页头又挂上品牌角标了"
     assert 'class="rc-badge' in _shell.split('<div class="foot">')[1], \
         "页脚左下角的品牌字标被一起删了"
+    assert "All rights reserved" in _shell and 'class="rc-beian' not in _shell, \
+        "页脚又长出长句/备案号；页脚只留图标 + 版权"
+    assert 'class="rc-beian' in U.me_page(), "备案号没进「我的 → 关于」"
     assert ".rc-badge" in _u.CSS and "radial-gradient" in _u.CSS, \
         "页面 CSS 没带品牌角标与辉光"
     for _n in ("card.py", "actcard.py", "racecard.py", "report.py"):
@@ -6757,7 +7783,7 @@ def run() -> int:
     _h = U.home_page()
     # 只在 DOM 里找按钮：CSS 注释提到旧做法不算「按钮还在」。
     _h_dom = _h.split("<main>")[1]
-    assert '<div class="rc-screen">' in _h and 'class="app rc-page"' in _h, \
+    assert '<div class="rc-screen' in _h and 'class="app rc-page"' in _h, \
         "首屏没套上专属作用域"
 
     # ---- 首页模块布局：显式布局不读本机偏好，顺序/显隐必须真的生效 ----
@@ -6785,6 +7811,10 @@ def run() -> int:
         assert _lay["order"][:2] == ["week", "hero"], "保存后顺序丢了"
         assert set(_lay["order"]) == set(_HL.DEFAULT_ORDER), "保存后模块不全"
         assert _lay["off"] == ["reading"], "关掉的模块没存对（或未知 id 没过滤）"
+        _HL.save(["week", "hero"], ["reading"], ["hero"])
+        assert _HL.load()["expanded"] == ["hero"], "展开状态没存下"
+        _HL.save(["week", "hero"], ["reading"])   # 设置页自动保存不该清展开状态
+        assert _HL.load()["expanded"] == ["hero"], "排序保存把展开状态清掉了"
         _HL.reset()
         assert set(_HL.load()["off"]) == set(_HL.DEFAULT_OFF), \
             "恢复默认没回到「远程模块默认关闭」"
@@ -6800,6 +7830,34 @@ def run() -> int:
     assert "rc-recent" in _tr and "/history" in _tr, "最近活动模块没接上"
     _tt = _HB.tools()
     assert 'data-act="export"' in _tt and "/sports" in _tt, "工具模块没接上"
+    # 饮食记录：首页直接可交互，不是只读卡片
+    _ml = _HB.meal()
+    assert 'id="rc-meal"' in _ml and "rc-meal-chip" in _ml, "饮食记录模块没接上"
+    for _key, _html, _need in (
+            ("nap", _HB.nap(), "/__nap/quick"),
+            ("weight", _HB.weight(), "/__weight/quick"),
+            ("rest", _HB.rest(), "/__plan/quick")):
+        assert _key in _HL.IDS and _key in _html, f"{_key} 模块没接上"
+        assert _need in _html, f"{_key} 模块没有首页直调接口"
+    assert 'id="rc-nap"' in _HB.nap() and 'id="rc-weight"' in _HB.weight() \
+        and 'id="rc-rest"' in _HB.rest(), "首页直调模块缺锚点"
+    assert "/api/v1/ai/meal" in _ml and "rc-meal-go" in _ml, \
+        "饮食记录不能在首页直接记下"
+    assert "meal" in _HL.IDS and _HL.META["meal"]["cat"] == "饮食", \
+        "饮食记录没进首页模块注册表"
+    _hm = U.home_page({"order": ["meal", "hero"], "off": []})
+    assert 'id="rc-meal"' in _hm and "rc-meal-chip" in _hm \
+        and "/api/v1/ai/meal" in _hm, "首页没有渲染饮食记录交互模块"
+    assert 'class="rc-fold' in _hm and 'data-fold=' in _hm, "首页模块没有折叠壳"
+    _ho = U.home_page({"order": ["hero"], "off": [], "expanded": ["hero"]})
+    assert "rc-fold rc-mod-hero" in _ho and "rc-open" in _ho \
+        and "rc-collapsed" not in _ho.split('<div class="rc-screen')[1][:500], \
+        "展开状态没有渲染到首页"
+    # 训练负荷只有一行三个数，折叠按钮点了没有可见变化：它直接平铺，
+    # 不参与 rc-fold（宽屏的 grid-area 写在 .rc-load 自己身上）。
+    _hl = U.home_page({"order": ["load"], "off": []})
+    assert 'data-key="load"' not in _hl and 'class="rc-load' in _hl, \
+        "训练负荷又被套上折叠壳/下拉按钮了"
     assert _HL.LAZY >= {"ai_today", "ai_coach", "group"}, "远程模块没标成懒加载"
     _lz = U.home_page({"order": ["ai_today", "group", "hero"], "off": []})
     _lz_dom = _lz.split("<main>")[1]
@@ -6809,12 +7867,82 @@ def run() -> int:
     assert "/__block/" in _lz, "首页没带远程模块的懒加载脚本"
     assert "classList.add('rc-mod-'" in _u._LAZY_JS, \
         "懒加载替换会丢掉宽屏排版用的 rc-mod-<id>"
+    assert ".rc-fold" in _u.CSS or ".rc-fold" in _SC.SCREEN_CSS, "折叠样式没接上"
     # 宽屏自定义首页用多列瀑布流；设置页箭头 44px 触控下限
     assert "column-count:2" in _SC.SCREEN_CSS \
         and "column-count:3" in _SC.SCREEN_CSS, "宽屏自定义首页没切多列"
     _hp2 = U.home_layout_page()
     assert 'class="hmtag"' in _hp2 and "min-width:44px;height:44px" in _hp2, \
         "首页模块设置页缺分类标签或触控目标不达标"
+    # 拖动排序 + 自动保存：必须有不刷新的 JSON 提交和可拖手柄，否则又会跳回页首
+    assert 'class="hmdrag"' in _hp2 and "data-key=" in _hp2, \
+        "首页模块设置页没有拖动排序手柄"
+    assert 'id="hmstat"' in _hp2 and "pointerdown" in _hp2 \
+        and "application/json" in _hp2, "首页模块设置页没有无刷新自动保存"
+    assert ".hmrow.dragging" in _hp2 and "touch-action:none" in _hp2, \
+        "拖动样式或触摸手势保护缺失"
+    _pr_src = (KT / "PullRefreshLayout.kt").read_text(encoding="utf-8")
+    # 属性名必须是 pullEnabled：叫 enabled 会和 View.setEnabled 撞签名，
+    # 整包编译不过（Accidental override，2026-12-06 踩过）。
+    assert "var pullEnabled = true" in _pr_src and "!pullEnabled" in _pr_src, \
+        "下拉刷新没有可关闭开关，会抢走拖动排序手势"
+    assert "pull.pullEnabled = !_pathOf(u).startsWith(\"/home-layout\")" in (
+        KT / "MainActivity.kt").read_text(encoding="utf-8"), \
+        "首页模块页没有关闭下拉刷新"
+    # 皮肤：默认深空蓝；白橙切换后页面 CSS 和 meta 颜色都要跟着走
+    from garmin_cn import theme as _TH
+
+    _thp = Path(tempfile.gettempdir()) / "garmin_selftest_theme.json"
+    _old_thp = _TH.PATH
+    _TH.PATH = _thp
+    try:
+        _thp.unlink(missing_ok=True)
+        assert _TH.current() == _TH.DARK and _TH.css() == "", "默认皮肤不是深空蓝"
+        _TH.save(_TH.WHITE_ORANGE)
+        assert _TH.current() == _TH.WHITE_ORANGE, "皮肤没存下"
+        assert "--bg:#FFF9F3" in _TH.css() and _TH.meta_color() == "#FFF9F3", \
+            "白橙皮肤没有覆盖 token/主题色"
+        assert "color-scheme:light" in _TH.report_css(), \
+            "看板页没有白橙覆盖（/view 仍是深色）"
+        _TH.save(_TH.WHITE_GREEN)
+        _gcss = _TH.css()
+        assert "--bg:#FFFFFF" in _gcss and "--brand:#34E879" in _gcss \
+            and _TH.meta_color() == "#FFFFFF", "白底荧光绿没有覆盖 token/主题色"
+        _TH.save(_TH.WHITE_PURPLE)
+        _pcss = _TH.css()
+        assert "--bg:#FFFFFF" in _pcss and "--brand:#7C3AED" in _pcss \
+            and _TH.meta_color() == "#FFFFFF", "白紫皮肤没有覆盖 token/主题色"
+        _TH.save(_TH.STARRY)
+        _vcss = _TH.css()
+        assert "--bg:#10071C" in _vcss and "#E8474F" in _vcss \
+            and "repeating-linear-gradient(135deg" in _vcss \
+            and "background-clip:text" not in _vcss, \
+            "深空彩虹皮肤没有使用参考图色块"
+        _TH.save(_TH.RAINBOW)
+        _rcss = _TH.css()
+        assert "--bg:#FFFFFF" in _rcss and "color-scheme:light" in _rcss \
+            and "background-clip:text" not in _rcss, \
+            "白底彩虹皮肤没有覆盖浅色 token/仍有渐变标题"
+        _thpage = U.theme_page()
+        assert "深空蓝" in _thpage and "白橙" in _thpage \
+            and "白紫" in _thpage and "白底荧光绿" in _thpage and "深空彩虹" in _thpage \
+            and "白底彩虹" in _thpage and "圣诞夜" in _thpage \
+            and "当前" in _thpage, "皮肤选择页缺选项"
+        # 当前角标必须绝对定位在预览块右上角：一旦被共用规则改回 relative，
+        # 它就回到 flex 流里挤住标题，把「白橙」折成两行并盖住前一个字。
+        _skin_css = U._SKIN_CSS
+        _now_rule = re.search(r"\.skinnow\{(.*?)\}", _skin_css, re.S)
+        assert _now_rule and "position:absolute" in _now_rule.group(1) \
+            and "top:8px" in _now_rule.group(1), \
+            "当前角标不在预览块右上角，会盖住皮肤名"
+        assert not re.search(r"[.][\w-]+(?:,[.][\w-]+)*,[.]skinnow\{position:relative",
+                             _skin_css), "共用规则把当前角标改回 relative，压住标题"
+        _mepage = U.me_page()
+        assert 'href="/theme"' in _mepage and "选择皮肤" in _mepage, \
+            "我的页右上角没有皮肤入口"
+    finally:
+        _TH.PATH = _old_thp
+        _thp.unlink(missing_ok=True)
     # 结论并进了 hero：原来页首一条结论条 + hero 里再说一遍，同一个结论写两遍
     assert 'class="rc-verdict"' not in _h, "独立结论条又回来了（和 hero 重复）"
     assert 'class="rc-hero-t"' in _h and 'class="rc-dot' in _h, \
@@ -6862,7 +7990,10 @@ def run() -> int:
     # 最近 7 天：7 根柱、当天高亮、3 条样本、力量课不写假距离、零值不画假柱
     assert _h.count('<a class="rc-day') == 7, "不是每天一柱"
     assert "rc-day on" in _h or "rc-day zero on" in _h, "当天柱子没高亮"
-    assert _h.count('class="rc-sample"') == 3, "样本不是最近 3 条"
+    # class 后面可能跟 has-tr / with-load；不能按前缀数——那样会把
+    # 外层 `class="rc-samples"` 也算进来（多出 1 条）。
+    _n_sample = len(re.findall(r'class="rc-sample[ "]', _h))
+    assert _n_sample == 3, f"样本不是最近 3 条（={_n_sample}）"
     assert "0.00 km · 配速 —" not in _h, "力量训练又写成了跑了 0 公里"
     assert ".rc-day.zero .bar{height:0" in _base_css, "零值还在画假柱"
     _bars = _SC.week_bars([("2026-11-03", 0), ("2026-11-04", 5.0)],
@@ -6888,10 +8019,59 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.35 → 207：重打包修「装完仍显示 2.1.33」
-    # ——src/main/python 没同步，包内 __version__ 比 versionName 旧一版）。
-    assert 'versionCode = 207' in (
+    # 每次发版要同步改这里（本次 2.1.67 → 239：修静默续签把旧 JWT 当新票）。
+    assert 'versionCode = 242' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
+    # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
+    # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。
+    from . import appapi as _AA_RENEW
+    assert "garmin_renew_prepare" in _AA_RENEW._API, \
+        "原生静默续签拿不到本地 Cookie"
+    _main_src = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt"
+                 ).read_text(encoding="utf-8")
+    assert "SilentGarmin.maybeRenew(this)" in _main_src, \
+        "onResume 没挂静默续签：佳明票过期后只能人工重登"
+    _sg = (ROOT / "android/app/src/main/java/mm/runnercoach/app/SilentGarmin.kt")
+    assert _sg.is_file(), "SilentGarmin.kt 不见了"
+    _sgs = _sg.read_text(encoding="utf-8")
+    # 2026-12-10 事故：静默续签先把 session.json 里的旧 JWT_WEB 灌进 WebView，
+    # 登录页第一帧 `onPageFinished` 就看到旧票、立刻 adopt，CAS 根本没换票。
+    # 必须先摘旧票，并且只认「和旧值不同」的新票。
+    assert "oldJwt = jwtValue()" in _sgs and "expireJwt(cm)" in _sgs, \
+        "静默续签没摘旧 JWT_WEB，会把过期票当新票"
+    assert "v != oldJwt" in _sgs, \
+        "hasJwt 没和旧票比较，登录页第一帧就会误判成功"
+    # 2026-12-10：佳明 "Laces Came Undone" 错误页多半是旧 SSO Cookie 半失效。
+    # 手动登录页必须是干净起点，并在错误页上清一次 Cookie 重试。
+    _login = (ROOT / "android/app/src/main/java/mm/runnercoach/app/GarminLoginActivity.kt")
+    _lgs = _login.read_text(encoding="utf-8")
+    assert "private fun clearGarminCookies()" in _lgs, \
+        "登录页没有清旧 Cookie 的兜底"
+    assert "Laces Came Undone" in _lgs, \
+        "登录页没识别佳明错误页，会卡在 Laces Came Undone"
+    assert _lgs.index("clearGarminCookies()") < _lgs.index("browser.loadUrl(SIGNIN)"), \
+        "清 Cookie 排在了加载登录页之后，等于没清"
+    # 2026-12-10 第二轮：静默续签无效 → 403 → 弹登录 → 又 403，自己转成死循环。
+    # 四个抓手缺一不可：
+    #   ① 登录页带 rememberMe，否则 SSO 会话空闲一小时就作废，第二天必重登；
+    #   ② hasSession 命中后要等一会儿再回传，CAS 的 302 中途会先写临时票；
+    #   ③ 导出的 Cookie 按实际来源域标注，CASTGC 跟错域续期就拿不到 SSO 会话；
+    #   ④ adopt 失败**不能**自动再开登录页，那正是死循环本身。
+    assert "rememberMe=true" in _lgs, "登录 URL 又丢了 rememberMe，SSO 会话活不过一小时"
+    assert "finishPending" in _lgs, "登录回传又变成立刻交票，会抓到 302 中途的临时票"
+    assert '.put("domain", host)' in _lgs, \
+        "Cookie 域又写死成 connect.garmin.cn，CASTGC 会跟错域"
+    _main = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt")
+    _mgs = _main.read_text(encoding="utf-8")
+    assert "showLoginFailed(" in _mgs, "adopt 失败没有独立提示，会又走回自动弹登录"
+    _fail_block = _mgs[_mgs.index("showLoginFailed(r.optString(\"error\")"):]
+    _fail_block = _fail_block[:_fail_block.index("}")]
+    assert "askGarminLogin" not in _fail_block, \
+        "adopt 失败又自动弹登录页了，这就是「登录→403→登录」死循环"
+    # verify 不能被单个接口的 403 判成会话过期：socialProfile 会被网关风控挡掉。
+    _asrc = (ROOT / "garmin_cn/auth.py").read_text(encoding="utf-8")
+    assert "client.user_settings()" in _asrc, \
+        "验票没有第二个接口兜底，单接口 403 就会把人踢回登录"
     # 2026-11-25 事故：`goTab` 的「同一页就不重载」把空路径当成相等——
     # `"/".trimEnd('/')` 是空串，冷启动时 `web.url` 也是空，于是首屏**一次
     # 请求都没发**；9 秒后撤开屏就是黑屏。比较前必须先确认当前 URL 是本机页。
@@ -6900,6 +8080,17 @@ def run() -> int:
     assert 'cur.startsWith("http://127.0.0.1:$port")' in _ma, \
         "goTab 又在拿空 URL 比较了（首屏会不加载）"
     assert "private fun _pathOf" in _ma, "缺少路径归一（空路径要按 / 算）"
+    # 原生壳（状态栏 / 底栏）必须读页面皮肤 token，否则浅色皮肤会配黑色系统栏。
+    assert "NATIVE_THEME_JS" in _ma and "refreshNativeTheme()" in _ma, \
+        "原生壳没有跟随皮肤"
+    assert "statusBarColor = nativeStatus" in _ma \
+        and "navBar?.setBackgroundColor(nativeBottom)" in _ma, \
+        "状态栏/底栏没有使用皮肤颜色"
+    assert "nativeTop: g('--native-top')" in _ma \
+        and "nativeBottom: g('--native-bottom')" in _ma, \
+        "原生壳没有读取独立的顶栏/底栏 token"
+    assert "bottomDivider?.setBackgroundColor(line)" in _ma, \
+        "底部分割线没有跟随皮肤"
     # 体态示意图必须**一个动作一张**：按 group 取会让同组 7 个动作长一样
     _pa = (ROOT / "garmin_cn/postureart.py").read_text(encoding="utf-8")
     _i = _pa.index("_ART = {")
@@ -7026,29 +8217,55 @@ def run() -> int:
     # 赛事提醒 / 延伸阅读没进命名区域：横屏与宽屏栅格都会把它们塞进隐式列，
     # 挤成十几像素一条。这里是全文件唯一的权威规则，必须带 !important
     # （短横屏断点里还有一条 .rc-panel{display:flex}，会把它们捞回来）。
-    assert _css.count(".rc-up-panel,.rc-rd-panel{display:none!important}") == 2, \
+    assert _css.count(".rc-up-panel,.rc-rd-panel,.rc-fold-up,.rc-fold-rd{display:none!important}") == 2, \
         "临近块可见性规则丢了或被拆回多份"
-    assert _css.rfind(".rc-up-panel,.rc-rd-panel{display:none!important}") > \
+    assert _css.rfind(".rc-up-panel,.rc-rd-panel,.rc-fold-up,.rc-fold-rd{display:none!important}") > \
         _css.rfind(".rc-panel{display:flex;flex-direction:column}"), \
         "权威规则排在了短横屏断点之前，会被 .rc-panel{display:flex} 捞回来"
     _u_src = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
     assert 'BR.badge_html(26' not in _u_src and 'BR.badge_html(18' in _u_src, \
         "页头角标没删干净，或页脚字标被一起删了"
 
-    # ---- 0.6.12：横屏收掉原生上下两栏，WebView 吃满高度 -----------------
+    # ---- 0.6.12：横屏收掉原生底栏，WebView 吃满高度 -------------------
     # manifest 声明了 configChanges，转屏不重建 Activity，必须显式监听方向变化；
-    # 否则 52dp 顶栏 + 62dp 底栏仍把 WebView 压到 ~250dp，紧凑大屏被挤扁。
+    # 否则 62dp 底栏仍把 WebView 压扁，紧凑大屏会被挤扁。
     _kt3 = (KT / "MainActivity.kt").read_text(encoding="utf-8")
     _mf = (ROOT / "android/app/src/main/AndroidManifest.xml").read_text(
         encoding="utf-8")
     assert 'android:configChanges="orientation|screenSize' in _mf, \
         "转屏改成重建 Activity 了，方向切换的实现要跟着改"
+    # OPPO ColorOS 的 5 列桌面会二次换算 targetCellWidth/Height，把 2×4
+    # 压成一条或直接不列出；只保留标准 110×250dp + minResize。
+    _wxi = (ROOT / "android/app/src/main/res/xml/widget_card_info.xml"
+            ).read_text(encoding="utf-8")
+    assert "android:targetCell" not in _wxi, \
+        "小组件又写了 targetCell*，ColorOS 会压扁/不列出"
+    assert 'android:name=".TodayWidget"' in _mf, "桌面小组件 receiver 没注册"
+    _ktw = (KT / "TodayWidget.kt").read_text(encoding="utf-8")
+    # 小组件改成「按容器宽高比选版式、直接渲染到目标像素」后，不再有运行时
+    # 缩放函数。守尺寸本身：任何版式长边都不许超过 900，否则 ARGB 体积失控。
+    _wrender = (KT / "WidgetRender.kt").read_text(encoding="utf-8")
+    _wsizes = re.findall(r"(?:TALL|MID|FULL|WIDE)\((\d+), (\d+)", _wrender)
+    assert _wsizes, "小组件版式尺寸没定义"
+    _wmax = max(max(int(a), int(b)) for a, b in _wsizes)
+    assert _wmax <= 900, f"小组件版式长边 {_wmax} 过大（>900 体积失控）"
+    # 2026-12-09 起改成 setImageViewUri + content://（绕开 Binder 的位图
+    # 1MB 限制，也顺带解决拉伸发虚），两种都算合格，但必须有一个。
+    assert ("setImageViewUri" in _ktw or "setImageViewBitmap" in _ktw), \
+        "小组件没把图塞进 RemoteViews"
+    assert "requestPinAppWidget" in _kt3, \
+        "「我的 → 桌面小组件」没有绕过 ColorOS 卡片中心的直接添加入口"
     assert "override fun onConfigurationChanged(newConfig: Configuration)" in _kt3, \
         "不重建的 Activity 缺方向变化回调"
     assert "Configuration.ORIENTATION_LANDSCAPE" in _kt3 and \
         "if (land) View.GONE else View.VISIBLE" in _kt3, \
-        "横屏没有把上下两栏收起来 / 竖屏没有恢复"
-    for _v in ("toolbar", "topDivider", "bottomDivider", "tabBar"):
+        "横屏没有把底栏收起来 / 竖屏没有恢复"
+    # 顶部那条「品牌图标 + RunnerCoach + 分区/天数」已整体去掉：内容直接贴到
+    # 状态栏下，只有底部 tab 栏需要按方向收起。
+    for _gone in ("val toolbar = LinearLayout", "chromeBars.add(toolbar)",
+                  "topDivider"):
+        assert _gone not in _kt3, f"顶部品牌栏又回来了：{_gone}"
+    for _v in ("bottomDivider", "tabBar"):
         assert f"chromeBars.add({_v})" in _kt3, f"{_v} 没进横屏收纳列表"
     # 2.1.12：SPA 下线，原生底部栏就是唯一那条 —— 不许再出现「按 SPA 状态收栏」
     assert "spaChrome" not in _kt3 and "applySpaChrome" not in _kt3, \
@@ -7455,7 +8672,8 @@ def run() -> int:
     # JWT 几小时就过期。以前过期就静默用存的密码重登；登录页上了人机验证之后
     # 那条路走不通，于是每次到期都弹登录框（用户：「过一会就要重新登录」）。
     # 所以过期后必须**先试一次不碰密码的续期**，别直接去找用户。
-    assert "def renew(self) -> bool:" in _asrc, "会话过期没有免密码续期"
+    assert "def renew(self, force: bool = False) -> bool:" in _asrc, \
+        "会话过期没有免密码续期"
     _client_src = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     assert "ok = auth.renew()" in _client_src, \
         "_client 过期后没先试 renew，会直接落到密码/人机验证"
@@ -7524,6 +8742,216 @@ def run() -> int:
     _wsync = (ROOT / "server/web_sync.py").read_text(encoding="utf-8")
     assert "_prefetch_details" in _wsync, \
         "同步时不缓存活动明细，登录态一过期活动图就打不开"
+
+    # ---- 路线规划：共享路网 + 常驻规划进程 + GPX 出口 -------------------
+    for _f in ("garmin_cn/routing/graph.py", "garmin_cn/routing/planner.py",
+               "garmin_cn/routing/shape.py", "garmin_cn/routing/dem.py",
+               "garmin_cn/routing/export.py", "garmin_cn/routing/service.py",
+               "garmin_cn/routing/client.py", "garmin_cn/routing/paths.py",
+               "garmin_cn/routing/importgpx.py",
+               "garmin_cn/routeui.py", "server/route_worker.py",
+               "server/route_svc.py"):
+        assert (ROOT / _f).is_file(), f"路线规划缺 {_f}（代码包要带上）"
+    assert '"/app/route"' in _wapp and "def _route_page" in _wapp, \
+        "网页版没有路线页（我的→路线规划会 404）"
+    assert 'kind == "route"' in _wrender, "渲染子进程不认识 route"
+    assert '"/v1/route/plan"' in (ROOT / "server/app.py").read_text(
+        encoding="utf-8"), "App 侧没有路线接口"
+    assert 'u.path in ("/route", "/route.html")' in (
+        ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8"), \
+        "App 本地服务没有 /route（入口点了没反应）"
+    # 安全惩罚只能作用于「两点怎么走」，不能作用于「挑哪个折返点」：
+    # 一旦后者被加权，30 km 环会直接搜不出解（2026-12-10 实测）。
+    _plsrc = (ROOT / "garmin_cn/routing/planner.py").read_text(encoding="utf-8")
+    _sd = _plsrc[_plsrc.index("def _shortest_distances"):]
+    _sd = _sd[:_sd.index("def build_loop")]
+    assert "safe=False" in _sd, \
+        "找折返点时带了国道/熟路惩罚，长距离环会搜不出解"
+    assert "MAIN_FACTOR" in _plsrc and "road_class" in _plsrc, \
+        "主干道没进检索代价（会把人带上国道）"
+    # 底图必须内联：省流代理会掐掉子资源，页面里出现第二个请求就是空白地图
+    _rui = (ROOT / "garmin_cn/routeui.py").read_text(encoding="utf-8")
+    assert "data:image/jpeg;base64" in _rui and "_inline_map" in _rui, \
+        "路线页底图没内联，手机上会是一块深色"
+    assert "/basemap/" not in _rui.split("def _inline_map")[1].split("def _map_svg")[1][:400], \
+        "路线页又回去用 /basemap/ 子资源了"
+    # 底图图幅不能超过高德静态图的 1024 上限：超了它只回 1024 宽的图，
+    # 页面却按请求尺寸算缩放 → 底图整体缩水，轨迹看着「漂移」（用户报过）。
+    from garmin_cn import basemap as _bm
+    assert _bm.MAX_SIZE <= 1024 and _bm.REV >= 5, \
+        "底图图幅没封顶 / 取景版本没抬（老缓存是错的画幅）"
+    _wide = [[34.05 + i * 0.05 / 20, 108.60 + i * 0.02 / 20] for i in range(21)]
+    for _tr in (_wide, [[34.05 + i * 0.01 / 20, 108.60 + i * 0.01 / 20]
+                        for i in range(21)]):
+        _m = _bm.fit(_tr, 720, 400)
+        assert _m["w"] <= _bm.MAX_SIZE and _m["h"] <= _bm.MAX_SIZE, \
+            f"取景画幅 {_m['w']}x{_m['h']} 超过 1024，高德会偷偷缩图导致错位"
+        _bw, _bh = _bm._span(_tr, _m["zoom"])
+        assert _bw * _m["s"] <= 721 and _bh * _m["s"] <= 401, \
+            "封顶以后轨迹被裁到画幅外了（宁可退一档 zoom）"
+    # 我的页两处入口都要有（网页版 / App），只加一处 = 另一端进不去
+    _uisrc = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert _uisrc.count('"路线规划"') >= 2, \
+        "「我的」页只加了一个入口（网页版或 App 少一个）"
+    # 代码包必须**递归**收模块：`garmin_cn/routing/` 是子包，只 glob 顶层
+    # 会在真机上报 ModuleNotFoundError（2026-12-11 已踩），而且页面还得能降级。
+    _pc = (ROOT / "tools/publish_code.py").read_text(encoding="utf-8")
+    assert 'rglob("*.py")' in _pc and 'relative_to(SRC)' in _pc, \
+        "发布脚本只收顶层模块，子包（routing）不会进代码包"
+    assert "from .routing import client" in _rui and "client = None" in _rui, \
+        "routeui 没有「缺 routing 子包」的降级，老代码包会让整页报错"
+    # 点「定位」只填了起点、没填距离时，以前照样提交：服务端把同一页原样
+    # 再画一遍，按钮闪一下页面不动 → 用户报「有了定位还是没反应」（2026-12-11）。
+    # 三处都要挡住：前端拦提交 + 输入框 required + 服务端把「差什么」写出来。
+    assert 'name="km" inputmode="decimal" value="{esc(cur)}"' in _rui and \
+        "required></div>" in _rui, "距离输入框没有 required（空距离会静默重画页面）"
+    assert "还差一个距离" in _rui and "起点已就位" in _rui, \
+        "空距离没有明确提示，点了「生成路线」会像没反应"
+    assert "function go()" in _rui and "noKm()" in _rui, \
+        "提交前没有校验距离（空 km 提交等于原地重画）"
+    # data-anchor 必须拼进 `<svg …>` **开标签内部**。以前用 parts.insert(1, …)
+    # 插在结束符之后，属性变文本节点、getAttribute 恒为 null，拖点 JS 直接 return
+    # ——橙色圆点拖不动（提示里却写着「拖动圆点微调」）。
+    assert "data-anchor" in _rui and "parts[0] = (parts[0][:-1]" in _rui, \
+        "data-anchor 又插到 <svg> 标签外面了，圆点会拖不动"
+    # 爬升目标必须真的进算法。以前 `asc` 只在页面显示，一路上被忽略：
+    # 填 3200 m 出来 +31 m（2026-12-11 用户当场质疑「不受爬升约束」）。
+    _svc = (ROOT / "garmin_cn/routing/service.py").read_text(encoding="utf-8")
+    _shp = (ROOT / "garmin_cn/routing/shape.py").read_text(encoding="utf-8")
+    assert 'payload.get("asc")' in _svc and "asc_t=asc" in _svc, \
+        "asc 没传进选路（填了目标爬升也不会生效）"
+    assert "ASC_W" in _shp and "0.65 * asc_t" in _shp, \
+        "选路没有按目标爬升筛候选"
+    assert "_dem_probe" in _svc and "asc_probe=probe" in _svc, \
+        "选路用边累加值估爬升（平路区会被噪声放大十倍，挑出假山）"
+    assert "asc_note" in _svc and "asc_note" in _rui, \
+        "爬升没达标时页面不解释（填 3200 出来 +31 会被当成 bug）"
+    # 爬升上限：和「目标」是两种语义。只给上限时必须是「越平越好」，
+    # 而且超上限要如实说做不到——不能悄悄交一条最陡的（2026-12-11 反馈）。
+    assert "asc_max" in _shp.split("def pick_plan")[1][:900], \
+        "pick_plan 不接 asc_max（爬升上限没进选路）"
+    assert "over_cap" in _shp and "ASC_CAP_W" in _shp, \
+        "上限做不到时没有标记/没有「越平越好」的评分"
+    assert 'payload.get("asc_max")' in _svc and "asc_max=asc_max" in _svc, \
+        "asc_max 没从请求传进选路"
+    assert 'name="ascmax"' in _rui and "asc_cap_note" in _rui, \
+        "页面没有爬升上限输入 / 超限不说明"
+    # 长距离默认「跑出去打车回」：单程 + 打车回，不再把 50 km 原路跑两遍
+    assert "P2P_KM" in _shp and "point_to_point" in _shp, \
+        "没有单程（打车回）方案，100 km 只能折返"
+    assert 'name="mode"' in _rui and "打车去山脚" in _rui, "页面没有「怎么去」选择（打车方案没入口）"
+    # 打车出去有两种：跑出去打车回（终点在外），打车到山脚跑完再打车回。
+    # 后者是「家修在平原、想练爬升」唯一的解，不能只有前者。
+    assert "_best_trailhead" in _svc and "_trailheads" in _svc, \
+        "没有「打车到山脚」的选点逻辑"
+    assert 'mode == "taxi"' in _svc and '"to_trailhead"' in _svc, \
+        "打车去山脚没接进 plan()"
+    assert "trail_hint" in _svc and "trail_hint" in _rui, \
+        "城里爬升不够时不给「打车去山脚」的入口"
+    # GPX 导入：入口 → 上传 → 规划进程合并。三段缺一段，用户就只能在
+    # 已有路网里绕（越野时这段就是「新路进不来」）。
+    _imp = (ROOT / "garmin_cn/routing/importgpx.py").read_text(encoding="utf-8")
+    assert "def merge_bytes" in _imp and 'src="ext"' in _imp, \
+        "没有 GPX 合并逻辑（导入的路段必须标 ext、不改老边）"
+    assert "def import_gpx" in _svc and "os.replace" in _svc, \
+        "service 里没有 GPX 落盘（要原子替换，规划进程正在读）"
+    assert "import_page" in _rui and "route-gpx" in _rui, "路线页没有导入 GPX 的入口"
+    assert "/app/route/import" in _wapp and 'kind == "route_import"' in _wrender, \
+        "网页版没有导入页"
+    assert 'act == "import"' in (ROOT / "server/route_worker.py").read_text(
+        encoding="utf-8"), "规划进程不接 import（导入会落在网关进程的临时图上）"
+    # 导入的两条硬要求（2026-12-11 用户报「Broken pipe」+「怎么跳浏览器」）：
+    # ① App 里必须留在站内，不能指向 https 外链（WebView 交给外部浏览器，
+    #    既没登录态也看着像跑出去了）；
+    # ② 规划进程的请求读取要分帧：GPX base64 后上 MB，靠 readline 收一行会在
+    #    1 MB 处截断，对端 sendall 直接 Broken pipe。
+    _imp_srv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    _imp_wrk = (ROOT / "server/route_worker.py").read_text(encoding="utf-8")
+    _imp_rsvc = (ROOT / "server/route_svc.py").read_text(encoding="utf-8")
+    _imp_api = (ROOT / "server/app.py").read_text(encoding="utf-8")
+    assert "/route/import" in _imp_srv and "_route_import_post" in _imp_srv, \
+        "App 里没有本机导入页/上传口（会被甩到外部浏览器）"
+    assert "data-post=" in _rui and "runnercoach.cn/app/route/import" not in _rui, \
+        "导入入口又写死成外链了（App 内应走 /route/import）"
+    assert "BYTES " in _imp_wrk and "def _body" in _imp_wrk, \
+        "规划进程还是 readline 收一条请求（大 GPX 会 Broken pipe）"
+    assert "BYTES " in _imp_rsvc, "网关侧没按分帧发大请求（导入必失败）"
+    _imp_post = _imp_api.split("def do_POST")[-1]
+    assert _imp_post.index('"/v1/route/import"') < _imp_post.index(
+        "body = self._read_body()"), \
+        "云端导入在 _read_body 之后读 body（流已空，且 row 未定义）"
+    assert "api_route_import(_auth(" in _imp_api, \
+        "云端导入没做鉴权（row 会是 NameError）"
+    # 熟路子图里闭不上环时，要用全图的「去程走树 + 回程另找一条」兜底：
+    # 这是把导入的城市路网真正用起来的那一步（不然 OSM 白导）。
+    assert "def loop_candidates_tree" in _shp and "def local_graph" in _shp, \
+        "没有「局部图 + 树式环搜索」的兜底"
+    assert "loop_candidates_tree(" in _shp.split("def pick_plan")[1][:4000], \
+        "pick_plan 没用上树式环搜索（导入的路网不会参与闭环）"
+    _osm = ROOT / "tools/fetch_osm.py"
+    assert _osm.is_file() and 'src="osm"' in _osm.read_text(encoding="utf-8"), \
+        "没有 OSM 路网抓取工具（城市路网补不进来）"
+    assert "RELAX_WINDOW" in _svc and "reach" in _svc, \
+        "凑不到目标距离时直接报错，没有「最接近 + 差多少」的退让"
+
+    # ---- 年报：数据层 + 关键词规则（本地功能，未上线）----------------------
+    _yrp = ROOT / "garmin_cn/yearreport.py"
+    _yrdoc = ROOT / "docs/年报美术与动效规约.md"
+    assert _yrp.is_file() and _yrdoc.is_file(), "年报缺数据层或美术规约"
+    _yr = _yrp.read_text(encoding="utf-8")
+    assert "def build" in _yr and "def keywords" in _yr, "年报缺 build/keywords"
+    assert "MIN_ACTIVITIES" in _yr and "PACE_MIN" in _yr, \
+        "年报没有最少活动门槛或 PB 配速过滤（会把间歇当成 5 km）"
+    from garmin_cn import yearreport as _Y
+    _f = _Y.Facts(year=2026, days=365, activities=120, runs=120,
+                  active_days=100, long25=15, long30=9,
+                  longest={"km": 46.0})
+    assert _Y.keywords(_f)["primary"]["id"] == "long", "长距离型判定失效"
+    _f2 = _Y.Facts(year=2026, days=365, activities=80, runs=80,
+                   first_marathon=True, long25=20, longest={"km": 42.5})
+    assert _Y.keywords(_f2)["primary"]["id"] == "first_marathon", \
+        "首马年没有优先于风格标签"
+    _f3 = _Y.Facts(year=2026, days=365, activities=90, runs=90,
+                   active_days=80, night=0.6, morning=0.6)
+    _k3 = _Y.keywords(_f3)
+    assert _k3["primary"]["id"] == "night", "夜跑/晨跑判定顺序不对"
+    assert all(x["id"] != "morning" for x in _k3["secondary"]), \
+        "夜跑和晨跑同时出现在副标签（互斥没生效）"
+    _f4 = _Y.Facts(year=2026, days=365, activities=2, runs=2, active_days=2)
+    assert _Y.keywords(_f4)["primary"]["id"] == "start", "没有任何特征时没有兜底"
+    # PB 过滤：112 s/km 的「5 km」是脏数据，必须被丢掉
+    _rows = [{"type": "running", "distance_m": 5000, "duration_s": 560},
+             {"type": "running", "distance_m": 5050, "duration_s": 1110}]
+    _bp = _Y._best_paces(_rows)
+    assert abs(_bp.get(5.0, 0) - 219.8) < 3, f"PB 过滤没拦住脏数据：{_bp}"
+    # 美术规约必须覆盖全部 11 个关键词，否则徽章会缺一套
+    for _kid, _spec in _Y.KW.items():
+        assert _spec["label"] in _yrdoc.read_text(encoding="utf-8"), \
+            f"美术规约里没有关键词「{_spec['label']}」"
+
+    # 年报页面：必须是 12 屏、每屏可保存、徽章母题齐全、解锁时间正确
+    _yui = ROOT / "garmin_cn/yearui.py"
+    _yar = ROOT / "garmin_cn/yearart.py"
+    assert _yui.is_file() and _yar.is_file(), "年报缺页面或徽章模块"
+    from garmin_cn import yearart as _YA
+    from garmin_cn import yearui as _YU
+    _demo = _Y.Facts(year=2026, days=345, activities=10, runs=10,
+                     long25=12, longest={"km": 42.0})
+    _kind = {"primary": {"id": "long", "label": "长距离型", "accent": "cyan",
+                         "evidence": "24 次 ≥25 km"},
+             "secondary": []}
+    assert len(_YU._screens(_demo, _kind)) == 12, "年报不是 12 屏"
+    for _kid in _Y.KW:
+        assert _kid in _YA.MOTIF and _kid in _YA.ACCENT, \
+            f"徽章缺母题/颜色：{_kid}"
+    import datetime as _dt
+    assert _YU.status(2026, _dt.date(2026, 12, 19)) == "locked", "12/20 之前不应解锁"
+    assert _YU.status(2026, _dt.date(2026, 12, 20)) == "preview", "12/20 应开预览"
+    assert _YU.status(2026, _dt.date(2027, 1, 1)) == "full", "1/1 应解锁完整版"
+    assert "render_card" in _yui.read_text(encoding="utf-8"), "没有单屏保存"
+    _ysrv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert '"/year"' in _ysrv and "/year/card/" in _ysrv, \
+        "本地服务没有 /year 或分享卡路由"
 
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
     # 只在显式配了 RC_RELAY_USER 时生效；密码只在这条链路上临时传递。
@@ -7626,8 +9054,8 @@ def run() -> int:
     # **页面自己读盘**保证：佳明/高驰/体重/AI 各一行，状态来自 `A.status()` 等
     # （读 `HOME/data/`，和 App 读到的是同一批文件）。
     _uisrc2 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
-    assert 'row("C", "高驰 COROS"' in _uisrc2, "我的页没有高驰那一行"
-    assert 'row("W", "体重数据"' in _uisrc2, "我的页没有体重那一行"
+    assert '"高驰 COROS"' in _uisrc2, "我的页没有高驰那一行"
+    assert '"体重数据"' in _uisrc2, "我的页没有体重那一行"
     assert "_g_desc" in _uisrc2 and "c_sub" in _uisrc2, \
         "我的页没有把数据源状态算出来（会显示成空白）"
     # 多源的另一个保证在**服务器侧**：连接页按 (user_id, source) 各存一条，
@@ -7854,7 +9282,8 @@ def run() -> int:
     assert "（未同步今日）" in _cardsrc3, "一图流没标数据日期"
     _tp3 = _UI.home_page()
     assert "静息心率 · 昨夜" not in _tp3 and "静息心率 · " in _tp3
-    assert "可能和设备里设置心率区间时用的数值不同" in _tp3, "首页没解释口径差异"
+    assert "可能和设备里设置心率区间时用的数值不同" not in _tp3, \
+        "首页页脚又长出长句；页脚现在只留图标 + 版权"
 
     # ------------------------------------------------------------ 心率分区名称
     # 五段时长是佳明按账号里的区间算出来的（hrTimeInZone_1..5），中文副名
@@ -10490,7 +11919,7 @@ def run() -> int:
     # 这一行说的必须是**来源**（登没登、当前用哪个），不是光报一个数字。
     # 体重行的状态现在由**页面自己读盘**算（`mi_status`/`hw_status`/`body_sources`），
     # 父进程那份 `_weight_row` 已经删掉——同一件事不许留两套判断。
-    assert 'row("W", "体重数据"' in _ui15 and "当前来源" in _ui15, \
+    assert '"体重数据"' in _ui15 and "当前来源" in _ui15, \
         "我的页体重行没写数据源"
     _wa9 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
     assert 'if path == "/app/body"' in _wa9, "没有体重数据源页（小米登录没地方点）"
@@ -10522,7 +11951,7 @@ def run() -> int:
     _st7 = (ROOT / "garmin_cn/store.py").read_text(encoding="utf-8")
     assert "def set_weight(" in _st7, "缺体重专用写入口（整行覆盖会抹掉体重）"
     # 我的页：网页版要有体重这一行，状态来自页面自己读盘
-    assert 'row("W", "体重数据"' in _uisrc2, "网页版「我的」没有体重行"
+    assert '"体重数据"' in _uisrc2, "网页版「我的」没有体重行"
     assert "body_sources()" in _uisrc2, "体重行的「当前来源」没算出来"
     assert "_weight_line" in _wsapp, "我的页没算体重那一行的文案"
 
@@ -10593,6 +12022,12 @@ def run() -> int:
     for _p in ("/app", "/app/*", "/api/*", "/s/*"):
         assert _p in _api_line, \
             f"Caddy 的 @api 少了 {_p}（分享上传/分享页会掉到静态落地页）"
+    # 新手引导的两个按钮是 POST `/__guide/ack`、`/__guide/done`（guide.py 的
+    # 表单，App 与网页共用）。漏掉后 Caddy 的 file_server 只收 GET/HEAD，
+    # 直接 405 Method Not Allowed，三个按钮全哑 —— 和「404/JSON 解析炸掉」
+    # 是同一类问题，但表现不同，踩过一次（2026-12-08）。
+    assert "/__guide/*" in _api_line, \
+        "Caddy 的 @api 少了 /__guide/*（引导按钮会被 file_server 回 405）"
 
     # 网页版活动图：显示态去掉每块的外框，但出图前必须摘掉那条样式，
     # 否则存图/分享出来的 PNG 和手机版不是同一张。
@@ -10698,6 +12133,253 @@ def run() -> int:
             _p.unlink(missing_ok=True)
         except OSError:
             pass
+
+    # 存储体检：只读面板 + 分项统计 + 判重。三条守卫分别防「面板从页面上
+    # 掉了」「把 code/ 算成可删的重复」「统计把同一批字节算两遍」。
+    from garmin_cn import storage as _ST
+    from garmin_cn import ui as _ui
+
+    _me = _ui.me_page(web=False)
+    # 面板现在是独立页 `/storage`（「我的」只留一张入口卡）：进页面才开始
+    # stat 几千个文件，别让 tab 页每次都算。
+    _st_page = _ui.storage_page()
+    assert "storBtn" in _st_page and "存储占用" in _st_page, \
+        "存储页缺体检面板"
+    assert "storBtn" not in _me and 'href="/storage"' in _me, \
+        "「我的」页该给存储页的入口、而不是内嵌面板"
+    assert "storBtn" not in _ui.me_page(web=True), \
+        "网页版不该有存储体检（那边扫的是服务器磁盘，不是用户手机）"
+    assert _ST._human(1024) == "1.0 KB" and _ST._human(0) == "0 B", "体积格式化不对"
+
+    import pathlib as _pl
+    import shutil as _sh
+    import tempfile as _tf
+
+    _root = _pl.Path(_tf.mkdtemp(prefix="rc-st-"))
+    try:
+        (_root / "updates").mkdir()
+        (_root / "updates" / "a.apk").write_bytes(b"\0" * (2 * 1024 * 1024))
+        (_root / "updates" / "b.apk").write_bytes(b"\0" * (3 * 1024 * 1024))
+        (_root / "code" / "v1" / "garmin_cn").mkdir(parents=True)
+        (_root / "code" / "v1" / "garmin_cn" / "x.py").write_bytes(b"z" * (2 * 1024 * 1024))
+        (_root / "code" / "v2" / "garmin_cn").mkdir(parents=True)
+        (_root / "code" / "v2" / "garmin_cn" / "x.py").write_bytes(b"z" * (2 * 1024 * 1024))
+        (_root / "code" / "current").write_text("v2", encoding="utf-8")
+        (_root / "output").mkdir()
+        _same = b"q" * (2 * 1024 * 1024)
+        (_root / "output" / "a.png").write_bytes(_same)
+        (_root / "output" / "b.png").write_bytes(_same)
+
+        _r = _ST.report(_root, with_dupes=True)
+        assert _r["updates"]["count"] == 2 and _r["updates"]["stale_count"] == 1, \
+            "安装包统计不对（只有最新那个不算旧版本）"
+        assert _r["code"]["current"] == "v2" and _r["code"]["count"] == 2, "代码包版本统计不对"
+        # code/ 里两个版本的同名同内容模块**不能**算成可删的重复
+        _paths = [q for g in _r["dupes"]["groups"] for q in g["paths"]]
+        assert not any(x.startswith("code") for x in _paths), \
+            "判重把 code/ 算进去了：删了会让那个版本不可用"
+        assert len(_r["dupes"]["groups"]) == 1, "output 里同内容的两个文件应当判为 1 组"
+        # 分项之和等于总量：data 这一项要剔掉已经算过的子目录
+        _sum = sum(x["size"] for x in _r["rows"])
+        assert _sum == _r["total"], f"分项之和 {_sum} != 总量 {_r['total']}（重复计入）"
+    finally:
+        _sh.rmtree(_root, ignore_errors=True)
+
+    # 清理：计划与执行必须用同一份枚举（曾经计划说 0 项、执行却删了一张，
+    # 因为执行漏了 mtime 保护）。这里验四件事：
+    # ① 装包只留最新 ② 代码包只留 current ③ 被引用的素材不动 ④ 错指纹拒删
+    _root = _pl.Path(_tf.mkdtemp(prefix="rc-cl-"))
+    try:
+        (_root / "updates").mkdir()
+        for i, n in enumerate((3, 2, 1)):
+            (_root / "updates" / f"a{i}.apk").write_bytes(b"\0" * (n * 1024 * 1024))
+        _old = time.time() - 3600
+        for i in range(3):
+            _f = _root / "updates" / f"a{i}.apk"
+            os.utime(_f, (_old + i, _old + i))       # a2 最新
+        (_root / "code" / "v1" / "garmin_cn").mkdir(parents=True)
+        (_root / "code" / "v1" / "garmin_cn" / "x.py").write_bytes(b"z" * 1024)
+        (_root / "code" / "v2" / "garmin_cn").mkdir(parents=True)
+        (_root / "code" / "v2" / "garmin_cn" / "x.py").write_bytes(b"z" * 1024)
+        (_root / "code" / "current").write_text("v2", encoding="utf-8")
+        (_root / "data" / "media").mkdir(parents=True)
+        _keep = _root / "data" / "media" / "keep.mp4"
+        _keep.write_bytes(b"k" * (2 * 1024 * 1024))
+        _gone = _root / "data" / "media" / "gone.mp4"
+        _gone.write_bytes(b"g" * (2 * 1024 * 1024))
+        (_root / "data" / "clips.json").write_text(
+            json.dumps({"items": [{"id": "c1", "path": str(_keep)}]}), encoding="utf-8")
+        for _f in (_gone,):
+            os.utime(_f, (time.time() - 3600,) * 2)
+
+        _plan = _ST.clean_plan(_root)
+        assert _plan["parts"]["apk"]["files"] == 2, "装包应只留最新一个（待删 2 个）"
+        assert _plan["parts"]["code"]["files"] == 1, "代码包应只留 current"
+        assert _plan["parts"]["media"]["files"] == 1, "孤儿素材应只有 gone.mp4"
+        _bad = _ST.clean_apply(_root, ["apk"], "deadbeef")
+        assert not _bad.get("ok") and "不一样" in _bad.get("error", ""), \
+            "指纹不符时必须拒绝执行"
+        _res = _ST.clean_apply(_root, ["apk", "code", "media", "photos", "tmp"],
+                              _plan["fingerprint"])
+        assert _res.get("ok"), f"清理失败：{_res}"
+        assert len(list((_root / "updates").glob("*.apk"))) == 1, "最新装包被删了"
+        assert (_root / "code" / "v2" / "garmin_cn" / "x.py").exists(), \
+            "current 指向的代码包被删了"
+        assert not (_root / "code" / "v1").exists(), "旧代码包没删掉"
+        assert _keep.exists(), "被 clips.json 引用的素材被误删"
+        assert not _gone.exists(), "孤儿素材没删掉"
+    finally:
+        _sh.rmtree(_root, ignore_errors=True)
+
+    # 导出产物：中间件（html/抽帧）无条件可清；成品按「保留天数」走，
+    # 且天数变化必须改变指纹（否则界面上换了天数还能拿旧清单删）。
+    _root = _pl.Path(_tf.mkdtemp(prefix="rc-out-"))
+    try:
+        _od = _root / "output"
+        _od.mkdir()
+        (_od / "a.html").write_bytes(b"h" * 1024)
+        (_od / "_frames").mkdir()
+        (_od / "_frames" / "f.png").write_bytes(b"f" * 2048)
+        _oldp = _od / "act-old.png"
+        _oldp.write_bytes(b"p" * 4096)
+        _newp = _od / "act-new.png"
+        _newp.write_bytes(b"q" * 4096)
+        _t = time.time() - 40 * 86400
+        os.utime(_oldp, (_t, _t))
+
+        _p30 = _ST.clean_plan(_root, out_days=30)
+        _p90 = _ST.clean_plan(_root, out_days=90)
+        assert _p30["parts"]["out_tmp"]["files"] == 2, "中间件应含 a.html 与 _frames"
+        assert _p30["parts"]["out_done"]["files"] == 1, "40 天前的成品应被 30 天策略选中"
+        assert _p90["parts"]["out_done"]["files"] == 0, "90 天策略不该选 40 天前的成品"
+        assert _p30["fingerprint"] != _p90["fingerprint"], \
+            "换了保留天数，指纹必须变"
+        _r = _ST.clean_apply(_root, ["out_tmp", "out_done"], _p30["fingerprint"],
+                             out_days=30)
+        assert _r.get("ok"), f"导出产物清理失败：{_r}"
+        assert not (_od / "a.html").exists() and not (_od / "_frames").exists(), \
+            "中间件没清掉"
+        assert not _oldp.exists() and _newp.exists(), "按天数清理误伤/漏删"
+    finally:
+        _sh.rmtree(_root, ignore_errors=True)
+
+    # 新手引导：状态机 + 渲染无副作用。第三条最要紧——`overlay_html` 曾经
+    # 每渲染一次就往 guide.json 写一笔，结果页面缓存永久失效、统计被刷成
+    # 渲染次数（首页每刷新一次「看过」+1）。
+    from garmin_cn import appapi as _AA
+    from garmin_cn import guide as _G
+
+    _root = _pl.Path(_tf.mkdtemp(prefix="rc-gd-"))
+    _old_home = _AA.HOME
+    try:
+        _AA.HOME = _root
+        assert _G.needs_onboard() is True, "初始状态应当需要引导"
+        _o1 = _G.overlay_html("/connect")
+        assert 'id="gdMask"' in _o1 and _o1.count("gd-step") == 3, "首启页应有三步"
+        assert not (_root / "data" / "guide.json").exists(), \
+            "渲染不能写状态文件（会让缓存永久失效）"
+        _t1 = _G.tip_html("ME · 我的")
+        assert 'id="gdTip"' in _t1 and "tip:ME" in _t1, "我的页应有首次提示"
+        _G.mark("tip:ME")
+        assert _G.tip_html("ME · 我的") == "", "点过「知道了」后不该再出"
+        _G.mark("onboard")
+        assert _G.overlay_html("/connect") == "", "做过引导后不该再出首启"
+        assert _G.tip_html("UNKNOWN · 未知") == "", "没配置的页不能出提示"
+        _G.record("help_view")
+        assert _G.stats().get("help_view") == 1, "本地埋点没记上"
+        _hp = _G.help_page()
+        assert _hp.count("<details>") == 6, "帮助页应有 6 个折叠问答"
+        # 引导的两个按钮必须是**表单提交**，不能靠 `onclick`。CSS 与脚本曾经
+        # 合在 `_gd_extra` 里塞进样式槽，浏览器把 `<script>` 当 CSS 文本吞掉，
+        # `gdAck`/`gdDone` 从未定义 —— 「知道了」「先随便看看」点了毫无反应，
+        # 而主按钮还是个指向 /connect 的 `<a>`（App 里没这条路由）。
+        from garmin_cn import ui as _UI
+
+        _pg = _UI.page("TODAY · 今日", "今日", "只看一个数", "<p>x</p>")
+        _style = _pg[_pg.find("<style>"):_pg.find("</style>")]
+        assert "<script" not in _style, "引导脚本不能塞进 <style>"
+        assert "window.gdDone" not in _pg, "引导不该再依赖页面脚本"
+        assert 'id="gdTip"' in _pg, "提示条丢了"
+        assert 'action="/__guide/ack"' in _pg, "「知道了」应是表单提交"
+        assert 'name="key" value="tip:TODAY"' in _pg, "提示条的 key 没带上"
+        # 数据源折叠卡摘要只列**已连接**的：灰标 +「还没连：高驰、Keep」
+        # 会把「已连接」的卡画成待办清单。展开的连接入口仍保留。
+        _fold = _UI._src_fold("<div>rows</div>",
+                              (("garmin", True), ("coros", False),
+                               ("keep", False), ("mi", True)))
+        assert _fold.count('class="bmark"') == 2, "摘要只应画已连接的 2 个标"
+        assert "还没连" not in _fold, "未连接的数据源不该出现在摘要里"
+        assert "佳明 · 小米体重" in _fold, "副标题应列已连接的名字"
+        assert 'class="srcstack"' in _fold, "有连接时图标槽不能丢"
+        _fold0 = _UI._src_fold("<div>rows</div>", (("garmin", False),))
+        assert 'class="srcstack"' not in _fold0, "一个都没连时别留空图标槽"
+        assert "<details class=\"srcfold\" open>" in _fold0, "全未连时仍要展开给入口"
+    finally:
+        _AA.HOME = _old_home
+        _sh.rmtree(_root, ignore_errors=True)
+
+    # ---- 语言开关：英文渲染与原生字典不漂移 ------------------------------
+    from garmin_cn import appapi as _APX
+    from garmin_cn import i18n as _I18N
+    _tmp_lang = Path(tempfile.mkdtemp(prefix="rc-lang-"))
+    _old_cfg = _APX.CONFIG
+    try:
+        _APX.CONFIG = _tmp_lang / "config.json"
+        assert _APX.lang() == "zh", "语言默认值不是中文"
+        assert _APX.set_lang("en").get("ok") and _APX.lang() == "en", \
+            "set_lang 没写进配置"
+        assert _APX.set_lang("fr").get("ok") is False, "非法语言没有被拒"
+        with _I18N.use_lang("en"):
+            _en = _I18N.localize_html(
+                '<html lang="zh-CN"><body><h1>今天该怎么练</h1>'
+                '<p>今日 · 恢复度</p><script>var x="今日";</script>'
+                '</body></html>')
+            assert 'lang="en"' in _en and "How to train today" in _en \
+                and "Today · Recovery" in _en and 'var x="今日"' in _en, \
+                "英文渲染没翻文本，或误翻了脚本"
+            assert _I18N.t("今天可以按计划练") == "You can train as planned today"
+        with _I18N.use_lang("zh"):
+            assert "今日" in _I18N.localize_html("<p>今日</p>"), "中文模式不该被翻译"
+        _native_en = (KT / "NativeEn.kt").read_text(encoding="utf-8")
+        assert '"今天可以按计划练" to "You can train as planned today"' in _native_en, \
+            "NativeEn.kt 和 en.py 不同步（跑 tools/gen_native_en.py）"
+
+        # AI 提示词也必须跟着语言走：不能界面英文、模型却回中文。
+        from garmin_cn import aicoach as _ACX
+        from garmin_cn import chatstore as _CSX
+        from garmin_cn import nutrition as _NTX
+        with _I18N.use_lang("en"):
+            assert "English" in _I18N.ai_rule()
+            _fp_en = _ACX._ctx_fingerprint("same")
+        with _I18N.use_lang("zh"):
+            assert "中文" in _I18N.ai_rule()
+            _fp_zh = _ACX._ctx_fingerprint("same")
+        assert _fp_en != _fp_zh, "AI 缓存指纹没带语言，切英文后还会读中文缓存"
+        with _I18N.use_lang("en"), _mock.patch(
+                "garmin_cn.llm.chat",
+                return_value={"text": "Two sentences.", "model": "m", "elapsed": 0.1}) as _lc, \
+                _mock.patch.object(_ACX, "_cache_write"):
+            _ACX._gen_note("2026-12-08", "ctx", _fp_en)
+            _sys = _lc.call_args.args[0][0]["content"]
+            assert "write every natural-language field in English" in _sys, \
+                "教练点评的 prompt 没要求英文"
+        with _I18N.use_lang("en"), _mock.patch(
+                "garmin_cn.llm.chat",
+                return_value={"text": '{"kcal":200,"protein_g":10,"note":"ok"}'}) as _qc:
+            _NTX.quick_estimate("rice")
+            _sys2 = _qc.call_args.args[0][0]["content"]
+            assert "write every natural-language field in English" in _sys2, \
+                "快捷食物识别的 prompt 没要求英文"
+        with _I18N.use_lang("en"), _mock.patch(
+                "garmin_cn.llm.chat", return_value={"text": "Summary"}) as _dc:
+            _CSX.model_gen("", [{"role": "user", "content": "hi"}])
+            _sys3 = _dc.call_args.args[0][0]["content"]
+            assert "write every natural-language field in English" in _sys3, \
+                "对话摘要的 prompt 没要求英文"
+    finally:
+        _APX.CONFIG = _old_cfg
+        import shutil as _shutil
+        _shutil.rmtree(_tmp_lang, ignore_errors=True)
 
     print(f"√ 自检通过：恢复度 {res['readiness']['score']}，CTL {res['load']['ctl']}，"
           f"ACWR {res['load']['acwr']}，输出 {out.stat().st_size // 1024} KB")

@@ -43,6 +43,7 @@ COOKIE = "rc_tok"
 COOKIE_MAX = 30 * 86400
 WORKER_STARTED = False
 _WORKER_LOCK = threading.Lock()
+_LOCAL = threading.local()
 
 
 # ---------------------------------------------------------------- 基础设施
@@ -350,6 +351,15 @@ def _me(handler):
         return None
     if me:
         _touch_seen(int(me["user_id"]))
+        try:
+            _LOCAL.lang = _lang_value(int(me["user_id"]))
+        except Exception:      # noqa: BLE001 - 语言读不到就按中文
+            _LOCAL.lang = "zh"
+    else:
+        try:
+            _LOCAL.lang = _req_lang(handler)
+        except Exception:      # noqa: BLE001
+            _LOCAL.lang = "zh"
     return me
 
 
@@ -695,6 +705,9 @@ def _webify(html: str) -> str:
         ('href="/me"', 'href="/app/me"'),
         ('href="/privacy"', 'href="/app/privacy"'),
         ('action="/__sports"', 'action="/app/sports"'),
+        # 补录小睡：App 走 `/__nap/add`（本机回环），网页版收进 `/app/nap/add`
+        ('action="/__nap/add"', 'action="/app/nap/add"'),
+        ('href="/nap"', 'href="/app/nap"'),
         # 计划页的全部写操作：App 走 `/__plan/*`（本机 + 页面令牌），网页版收进
         # `/app/plan/*`（会话鉴权），由 `_plan_op_post` → `web_plan.py` 子进程执行。
         # 表单的 action 必须逐条改：漏一条就是「点了没反应 / 掉到落地页」。
@@ -739,6 +752,15 @@ def _webify(html: str) -> str:
         # 表现成「按钮点下去毫无反应」。
         ('action="/__run/', 'action="/app/run/'),
         ("post('/__run/", "post('/app/run/"),
+        # 新手引导：首启遮罩的「去连接数据源」写的是 App 的 `/connect`，
+        # 页内提示的「怎么算的 ›」写的是 App 的 `/help`。这两条在网页版都在
+        # `/app` 下——不改写就是点了掉回首页（看着像坏了）。
+        ('href="/connect"', 'href="/app/connect"'),
+        ('href="/help"', 'href="/app/help"'),
+        # 皮肤页：皮肤选择页上的那张表单打的是 App 的 `/__theme`（只认回环），
+        # 网页版换成 `/app/theme`，页面本身同一份 `ui.theme_page`。
+        ('action="/__theme"', 'action="/app/theme"'),
+        ('href="/theme"', 'href="/app/theme"'),
         ('href="/"', 'href="/app"'),
     )
     for a, b in links:
@@ -956,7 +978,17 @@ def _shell(html: str, active: str, banner: str = "", fresh: str = "",
           "n=n.parentNode;}},false);</script>")
     # 下拉同步：登录后才装（登录页没有可同步的东西，手势也没意义）
     html = html.replace("</body>", nav + (_PULL_JS if nav else "") + sw + "</body>", 1)
-    return html
+    # 网页自己的外框（底部 tab、横幅、登录页）也走同一份词条。页面正文
+    # 通常已经在渲染子进程里翻过一遍，这里再翻一次不会改英文。
+    try:
+        from garmin_cn import i18n as I18N
+
+        with I18N.use_lang(getattr(_LOCAL, "lang", "zh")):
+            if "__rcI18n" not in html:
+                html = html.replace("</body>", I18N.client_js() + "</body>", 1)
+            return I18N.localize_html(html)
+    except Exception:      # noqa: BLE001 - 翻译层坏了也不能让页面打不开
+        return html
 
 
 def _U():
@@ -1022,6 +1054,30 @@ def _pend_cookie(account: str) -> str:
 
 def _clear_pend() -> str:
     return f"{PEND}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+
+
+def _req_lang(handler) -> str:
+    """未登录时的语言：语言开关 Cookie > Accept-Language > 中文。
+
+    登录后以账号里的 config.json 为准，这个 Cookie 只负责让英文用户
+    先看懂登录页。
+    """
+    for part in (handler.headers.get("Cookie") or "").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == "rc_lang":
+            v = urllib.parse.unquote(v).strip().lower()
+            if v in ("zh", "en"):
+                return v
+    al = (handler.headers.get("Accept-Language") or "").lower()
+    return "en" if al.startswith("en") else "zh"
+
+
+def _lang_preview(handler, qs: dict) -> None:
+    one = lambda k: (qs.get(k) or [""])[0]      # noqa: E731
+    lang = "en" if one("lang").lower() == "en" else "zh"
+    nxt = _safe_next(one("next")) or "/app/login"
+    bits = [f"rc_lang={lang}", "Path=/", "SameSite=Lax", f"Max-Age={30 * 86400}"]
+    _redirect(handler, nxt, headers=[("Set-Cookie", "; ".join(bits))])
 
 
 def _safe_next(raw: str) -> str:
@@ -1112,6 +1168,12 @@ def _login_page(handler, qs: dict) -> None:
             '<div class="weblink"><a href="/app/privacy">隐私说明</a></div></div>'
         )
 
+    _cur = getattr(_LOCAL, "lang", "zh")
+    _other = "zh" if _cur == "en" else "en"
+    _label = "中文" if _other == "zh" else "English"
+    body += ('<div class="weblink"><a href="/app/lang/preview?lang=' + _other +
+             '&next=' + urllib.parse.quote(nxt or "/app/login") + '">' +
+             _label + '</a></div>')
     html = U.page("ACCOUNT", "登录", "用邮箱收一条验证码，和 App 是同一个账号。",
                   body, U.chip("网页版") + U.chip("数据在服务器"), foot="")
     # 登录页不要底部 tab：未登录点「小组」只会被弹回来，看着像按钮坏了
@@ -1284,6 +1346,55 @@ def _group_entry(uid: int) -> str:
         desc = (f"{len(lst)} 个组 · {str(g0.get('name') or '小组')} {one}"
                 " · 点开切换")
     return U.row("⌂", "训练小组", desc, href="/w?list=1", tone="a")
+
+
+def _lang_value(uid: int) -> str:
+    """网页用户的语言偏好：和 App 一样存在这个用户的 config.json 里。
+
+    这样网页的渲染子进程（GARMIN_HOME 指到用户目录）和 App 读的是同一份，
+    不需要再在 users 表里维护第二套。
+    """
+    try:
+        raw = json.loads((_home(int(uid)) / "config.json").read_text("utf-8"))
+        v = str(raw.get("lang") or "").strip().lower()
+        return v if v in ("zh", "en") else "zh"
+    except (OSError, ValueError):
+        return "zh"
+
+
+def _lang_page(handler, me, qs: dict) -> None:
+    U = _U()
+    uid = int(me["user_id"])
+    cur = _lang_value(uid)
+    note = (qs.get("msg") or [""])[0]
+    banner = f'<div class="webbanner">{H.escape(note)}</div>' if note else ""
+    body = (
+        '<div class="card"><div class="note" style="line-height:1.8;margin-bottom:12px">'
+        '界面语言 / Interface language</div>'
+        '<form method="post" action="/app/lang" style="display:inline">'
+        '<button class="btn' + (" primary" if cur == "zh" else "") +
+        '" type="submit" name="lang" value="zh">中文</button></form> '
+        '<form method="post" action="/app/lang" style="display:inline">'
+        '<button class="btn' + (" primary" if cur == "en" else "") +
+        '" type="submit" name="lang" value="en">English</button></form>'
+        '<p class="note" style="margin-top:14px">切换后当前页会刷新。'
+        ' / The page refreshes after switching.</p></div>')
+    html = U.page("LANG · 语言", "Language / 语言",
+                  "界面语言 / Interface language", banner + body,
+                  back=("返回我的", "/app/me"))
+    _send_html(handler, _shell(html, "/app/me"))
+
+
+def _lang_post(handler, me, form: dict) -> None:
+    uid = int(me["user_id"])
+    want = (form.get("lang") or [""])[0].strip().lower()
+    if want not in ("zh", "en"):
+        return _redirect(handler, "/app/lang?msg=" + urllib.parse.quote("不支持的语言"))
+    out = _api_call(uid, "native", {"fn": "set_lang", "args": [want]})
+    if not out.get("ok"):
+        return _redirect(handler, "/app/lang?msg=" + urllib.parse.quote(
+            str(out.get("error") or "保存失败")))
+    return _redirect(handler, "/app/lang")
 
 
 def _me_page(handler, me, qs: dict) -> None:
@@ -2091,6 +2202,25 @@ def _run_key_tool(uid: int, payload: dict) -> dict:
             continue
     err = (p.stderr or "").strip().splitlines()
     return {"ok": False, "error": err[-1] if err else "密钥操作失败"}
+
+
+def _run_hwhealth_tool(uid: int, payload: dict) -> dict:
+    """华为 Health Kit 的 start/finish/sync/logout，交给用户目录子进程跑。"""
+    env = os.environ.copy()
+    env["GARMIN_HOME"] = str(_home(uid))
+    env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
+    env["PYTHONUNBUFFERED"] = "1"
+    p = subprocess.run([sys.executable, str(APP_DIR / "web_hwhealth.py")],
+                       input=json.dumps(payload, ensure_ascii=False),
+                       env=env, cwd=str(APP_DIR),
+                       capture_output=True, text=True, timeout=60)
+    for line in reversed((p.stdout or "").strip().splitlines()):
+        try:
+            return json.loads(line)
+        except ValueError:
+            continue
+    err = (p.stderr or "").strip().splitlines()
+    return {"ok": False, "error": err[-1] if err else "华为健康操作失败"}
 
 
 def _act_page(handler, me, qs: dict) -> None:
@@ -3071,7 +3201,8 @@ def _basemap(handler, me, name: str) -> None:
 
 
 def _send_file(handler, path, ctype: str,
-               cache: str = "private, max-age=3600") -> None:
+               cache: str = "private, max-age=3600",
+               filename: str = "") -> None:
     """发送静态文件，支持 `Range` 与 `ETag`。
 
     回放里的素材视频必须能分段取：浏览器要拖进度条时只发 `bytes=0-`，
@@ -3127,6 +3258,10 @@ def _send_file(handler, path, ctype: str,
     handler.send_header("Accept-Ranges", "bytes")
     handler.send_header("ETag", etag)
     handler.send_header("Cache-Control", cache)
+    if filename:
+        handler.send_header(
+            "Content-Disposition",
+            "attachment; filename=\"%s\"" % filename)
     if code == 206:
         handler.send_header("Content-Range",
                             "bytes %d-%d/%d" % (start, end, size))
@@ -3429,6 +3564,32 @@ def _upload_post(handler, me, kind: str, query: str) -> None:
         v = q.get(k)
         return str((v[0] if v else "") or "").strip()
 
+    if kind == "route-gpx":
+        # GPX 补路网：8 MB 上限，整份读进内存（一份轨迹通常几十 KB）。
+        # 合并落在规划进程里——只有它常驻持有 network.json。
+        try:
+            n = int(handler.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if not 0 < n <= 8 * 1024 * 1024:
+            return _json(handler, {"ok": False,
+                                   "error": "文件为空或超过 8 MB"}, 400)
+        blob = b""
+        left = n
+        while left > 0:
+            chunk = handler.rfile.read(min(1 << 20, left))
+            if not chunk:
+                break
+            blob += chunk
+            left -= len(chunk)
+        import base64
+
+        import route_svc
+
+        out = route_svc.raw("import",
+                            {"gpx": base64.b64encode(blob).decode("ascii"),
+                             "user": str(uid)}, timeout=90)
+        return _json(handler, out, 200 if out.get("ok") else 400)
     if kind not in ("event-file", "clip"):
         return _json(handler, {"ok": False, "error": f"不认识的上传类型：{kind}"}, 404)
     try:
@@ -3718,6 +3879,39 @@ def _plan_push_post(handler, me) -> None:
     return _plan_op_post(handler, me, "push", {})
 
 
+def _nap_post(handler, form: dict, me) -> None:
+    """补录 / 撤销一条小睡（网页版）。
+
+    写盘交给 `web_nap.py` 子进程：`manual` 的 HOME 是模块级常量，父进程
+    直接调会写到服务器自己的目录，而且不报错（补了等于没补）。
+    """
+    v = {k: (x[0] if isinstance(x, list) and x else x) for k, x in (form or {}).items()}
+    env = os.environ.copy()
+    env["GARMIN_HOME"] = str(_home(int(me["user_id"])))
+    env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
+    env["PYTHONUNBUFFERED"] = "1"
+    payload = json.dumps({"date": v.get("date") or "",
+                          "minutes": v.get("minutes") or 0,
+                          "del": v.get("del") or ""}, ensure_ascii=False)
+    try:
+        p = subprocess.run([sys.executable, str(APP_DIR / "web_nap.py")],
+                           input=payload, env=env, cwd=str(APP_DIR),
+                           capture_output=True, text=True, timeout=30)
+        out = {}
+        for line in reversed((p.stdout or "").strip().splitlines()):
+            try:
+                out = json.loads(line)
+                break
+            except ValueError:
+                continue
+    except subprocess.TimeoutExpired:
+        out = {"ok": False, "error": "操作超时"}
+    if not out.get("ok"):
+        msg = str(out.get("error") or "补录失败")[:80]
+        return _redirect(handler, "/app/nap?msg=" + urllib.parse.quote(msg))
+    _redirect(handler, "/app/nap")
+
+
 def _sports_post(handler, form: dict, me) -> None:
     """保存运动设置（心率区间 / FTP）。
 
@@ -3957,6 +4151,45 @@ def _history_page(handler, me, qs: dict) -> None:
     _send_html(handler, html)
 
 
+def _monthly_page(handler, me, qs: dict) -> None:
+    """月度回顾画报（网页版）。App 里按钮走原生 WebView 截图存相册；
+    网页没有原生桥，就把同一份 HTML 直接打开，用户自己截图。"""
+    uid = int(me["user_id"])
+    html = _render(uid, "monthly", qs)
+    if "<html" in html.lower():
+        # 月报是 1080 定宽的完整文档，没法套 _shell（那套是给 5 tab 页面用的），
+        # 只能注一段顶栏进去当返回入口。
+        css = ("<style>.mbar{position:fixed;left:0;right:0;top:0;z-index:9;"
+               "display:flex;align-items:center;gap:12px;padding:9px 14px;"
+               "background:rgba(12,16,22,.88);font:13px/1.4 -apple-system,"
+               "'PingFang SC','Microsoft YaHei',sans-serif;color:#9FB2C6}"
+               ".mbar a{color:#5CE1D0;text-decoration:none;font-weight:600}"
+               ".mbar span{margin-left:auto;font-size:12px;color:#6C7C90}</style>")
+        bar = ('<div class="mbar"><a href="/app/history?mode=month">← 历史</a>'
+               '<span>截图即可保存</span></div>')
+        html = html.replace("</head>", css + "</head>", 1)
+        html = html.replace("<body>", "<body>" + bar, 1)
+    _send_html(handler, html)
+
+
+def _weekly_page(handler, me, qs: dict) -> None:
+    """周度回顾（网页版）：和 _monthly_page 一样，整页打开自己截图。"""
+    uid = int(me["user_id"])
+    html = _render(uid, "weekly", qs)
+    if "<html" in html.lower():
+        css = ("<style>.mbar{position:fixed;left:0;right:0;top:0;z-index:9;"
+               "display:flex;align-items:center;gap:12px;padding:9px 14px;"
+               "background:rgba(12,16,22,.88);font:13px/1.4 -apple-system,"
+               "'PingFang SC','Microsoft YaHei',sans-serif;color:#9FB2C6}"
+               ".mbar a{color:#5CE1D0;text-decoration:none;font-weight:600}"
+               ".mbar span{margin-left:auto;font-size:12px;color:#6C7C90}</style>")
+        bar = ('<div class="mbar"><a href="/app/history?mode=week">← 历史</a>'
+               '<span>截图即可保存</span></div>')
+        html = html.replace("</head>", css + "</head>", 1)
+        html = html.replace("<body>", "<body>" + bar, 1)
+    _send_html(handler, html)
+
+
 def _view_page(handler, me, qs: dict) -> None:
     uid = int(me["user_id"])
     html = _render(uid, "view", qs)
@@ -3975,6 +4208,53 @@ def _privacy_page(handler, me) -> None:
     uid = int(me["user_id"]) if me else 0
     html = _render(uid, "privacy", {})
     _send_html(handler, _shell(html, "/app/me"))
+
+
+def _help_page(handler, me) -> None:
+    """帮助页：和 App 同一份（`guide.help_page`）。
+
+    页内引导里「怎么办？›」指向这里。以前网页版没有这条路径，链接点进去
+    落回首页（看着像坏了），于是那个入口被整个摘掉 —— 现在补回来，
+    引导的终点不该只存在于手机上。
+
+    帮助页本身不读用户数据，但 `ui.page` 里的中英文偏好来自这个用户的
+    `config.json`，所以仍旧走渲染子进程（父进程是多用户的）。
+    """
+    if not me:
+        return _redirect(handler, "/app/login?next=%2Fapp%2Fhelp")
+    html = _render(int(me["user_id"]), "help", {})
+    _send_html(handler, _shell(html, "/app/me"))
+
+
+def _skin_page(handler, me, qs: dict) -> None:
+    """皮肤选择：和 App 同一份页面（`ui.theme_page`）。
+
+    以前网页版完全没有这一页（`me_page(web=True)` 连右上角的调色板按钮都不画），
+    于是 2.1.61–2.1.63 新增的四套配色只有手机能用到。皮肤的存法是
+    `HOME/data/theme.json` 一个文件，两边读同一份 —— 手机上换了，网页打开
+    就是同一套。
+    """
+    if not me:
+        return _redirect(handler, "/app/login?next=%2Fapp%2Ftheme")
+    html = _render(int(me["user_id"]), "theme", qs)
+    _send_html(handler, _shell(html, "/app/me"))
+
+
+def _skin_post(handler, me, form: dict) -> None:
+    """换皮肤：写操作换成 `/app/theme`（App 打的是 `/__theme`，只认本机）。
+
+    落盘走 `native` 子进程里的 `appapi.set_theme` —— 父进程是多用户的，
+    直接调 `theme.save()` 会写到服务器自己的 `data/theme.json` 上。
+    """
+    name = (form.get("theme") or [""])[0].strip()
+    out = _api_call(int(me["user_id"]), "native",
+                    {"fn": "set_theme", "args": [name]})
+    if not out.get("ok"):
+        return _redirect(handler, "/app/theme?msg=" + urllib.parse.quote(
+            "没切换：" + str(out.get("error") or "未知原因")))
+    # 网页版的页面是每次重新渲染的（`_render` 起子进程），没有 App 那层
+    # `_RENDER_CACHE` 要清；`_send_html` 本身就是 no-store。
+    return _redirect(handler, "/app/theme?msg=" + urllib.parse.quote("已切换皮肤"))
 
 
 # ---------------------------------------------------------------- 清单/静态
@@ -5056,6 +5336,8 @@ def handle_get(handler) -> None:
         if not me:
             return _json(handler, {"ok": False, "error": "登录已过期，刷新页面重登"})
         return _json(handler, _sync_state(int(me["user_id"])))
+    if path == "/app/lang/preview":
+        return _lang_preview(handler, qs)
     if path == "/app/login":
         if me:
             # 已登录还点进来：去本来要去的地方，别白走一趟
@@ -5063,6 +5345,12 @@ def handle_get(handler) -> None:
         return _login_page(handler, qs)
     if path == "/app/privacy":
         return _privacy_page(handler, me)
+    if path == "/app/help":
+        # 帮助页和隐私页一样「不依赖用户自己的数据」，但仍走渲染子进程：
+        # `ui.page` 里的中英文偏好来自这个用户的 config.json，父进程是多用户的。
+        return _help_page(handler, me)
+    if path == "/app/theme":
+        return _skin_page(handler, me, qs)
     if path == "/app/logout":
         # 退出同时清「等验证码」的那个 Cookie，否则下次打开直接进第二步
         return _redirect(handler, "/app/login",
@@ -5078,10 +5366,34 @@ def handle_get(handler) -> None:
         return _today_page(handler, me, qs)
     if path == "/app/history":
         return _history_page(handler, me, qs)
+    if path == "/app/monthly":
+        return _monthly_page(handler, me, qs)
+    if path == "/app/weekly":
+        return _weekly_page(handler, me, qs)
     if path == "/app/view":
         return _view_page(handler, me, qs)
     if path == "/app/me":
         return _me_page(handler, me, qs)
+    if path == "/app/huawei":
+        return _send_html(handler, _shell(_render(int(me["user_id"]), "hwhealth", qs),
+                                          "/app/me"))
+    if path == "/app/huawei/callback":
+        cb = "/app/huawei/callback?" + u.query
+        r = _run_hwhealth_tool(int(me["user_id"]),
+                               {"action": "finish", "callback": cb})
+        if r.get("ok"):
+            return _redirect(handler, "/app/huawei?msg=" + urllib.parse.quote(
+                "华为健康已连接，正在同步"))
+        return _redirect(handler, "/app/huawei?msg=" + urllib.parse.quote(
+            str(r.get("error") or "授权失败，请重试")))
+    if path == "/app/lang":
+        return _lang_page(handler, me, qs)
+    if path == "/app/route":
+        return _route_page(handler, me, qs)
+    if path == "/app/route/import":
+        msg = str((qs.get("msg") or [""])[0] or "")
+        html = _render(int(me["user_id"]), "route_import", {"msg": [msg]})
+        return _send_html(handler, _shell(html, "/app/me"))
     if path == "/app/plan":
         return _send_html(handler, _shell(_render(int(me["user_id"]), "plan", qs),
                                           "/app", _banner(int(me["user_id"]))))
@@ -5119,6 +5431,9 @@ def handle_get(handler) -> None:
     if path == "/app/sports":
         return _send_html(handler, _shell(_render(int(me["user_id"]), "sports", qs),
                                           "/app/me", _banner(int(me["user_id"]))))
+    if path == "/app/nap":
+        return _send_html(handler, _shell(_render(int(me["user_id"]), "nap", qs),
+                                          "/app", _banner(int(me["user_id"]))))
     if path == "/app/act":
         return _act_page(handler, me, qs)
     if path == "/app/replay":
@@ -5149,6 +5464,50 @@ def handle_get(handler) -> None:
     _send_html(handler, _error_page("这个页面不存在", 404), 404)
 
 
+def _route_page(handler, me, qs) -> None:
+    """路线规划页（服务端渲染）。
+
+    规划本身在常驻进程里做，这一页只负责把参数递过去、把结果画出来。
+    页面里的 `?gpx=<token>` 是同一入口的下载分支——不用再开一条路由，
+    相对链接在 App 和网页里都能落到自己这一侧。
+    """
+    # 「设为家」：把这次吸附出来的起点写成这个用户的家。写文件放在父进程
+    # 做——渲染子进程只读页面，写偏好不该塞进渲染里（何况它还要重定向）。
+    pin = str((qs.get("sethome") or [""])[0] or "").strip()
+    if pin:
+        try:
+            lat, lon = (float(x) for x in pin.split(",", 1))
+        except ValueError:
+            lat = lon = 0.0
+        if (-90 <= lat <= 90 and -180 <= lon <= 180) and not (lat == 0 and lon == 0):
+            d = _home(int(me["user_id"])) / "data"
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "route_home.json").write_text(
+                    json.dumps({"lat": round(lat, 6), "lon": round(lon, 6)},
+                               ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+        back = "/app/route?start=" + urllib.parse.quote("家")
+        km = str((qs.get("km") or [""])[0] or "").strip()
+        if km:
+            back += "&km=" + urllib.parse.quote(km)
+        return _redirect(handler, back)
+    tok = str((qs.get("gpx") or [""])[0] or "").strip()
+    if tok:
+        import route_svc
+
+        path = route_svc.gpx_file(tok)
+        if path is None:
+            return _send_html(
+                handler, _error_page("这条 GPX 已经过期，回上一页重新生成", 404), 404)
+        return _send_file(handler, path, "application/gpx+xml",
+                          cache="private, max-age=600",
+                          filename=f"route-{tok}.gpx")
+    html = _render(int(me["user_id"]), "route", qs)
+    return _send_html(handler, _shell(html, "/app/me"))
+
+
 def _flat(form: dict) -> dict:
     """`parse_qs` 的结果是 `{k: [v]}`；子进程要的是扁平 `{k: v}`。"""
     out = {}
@@ -5168,9 +5527,105 @@ def _read_form(handler) -> dict:
     return urllib.parse.parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True)
 
 
+def _read_json(handler) -> dict:
+    """小体量 JSON（引导状态这类几十字节的）。读不到就当空字典。"""
+    try:
+        n = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        n = 0
+    if not (0 < n <= 8192):
+        return {}
+    try:
+        d = json.loads(handler.rfile.read(n).decode("utf-8", "replace"))
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _guide_post(handler, me, path: str) -> None:
+    """页内引导的「知道了 / 先随便看看」：网页版自己落盘。
+
+    为什么需要这一条：引导 HTML 和 App 是同一份（`ui.page` 注入），里面的
+    按钮打的是 `/__guide/ack`、`/__guide/done` —— 这两个只在 App 内置服务里
+    注册（`serve.py`，且限回环）。网页版没有对应路由，于是 404。
+
+    两种入口都收：
+    - **表单**（现在的主力）：提交后 303 回原页，完全不依赖脚本。引导脚本
+      曾经被塞进 `<style>` 里执行不到，`onclick` 全哑，用户点了毫无反应。
+    - JSON：老页面/脚本还在用，保留。
+    """
+    if not me:
+        return _json(handler, {"ok": False, "error": "请先登录"}, 401)
+    uid = int(me["user_id"])
+    home = _home(uid)
+    ctype = str(handler.headers.get("Content-Type") or "")
+    is_form = "x-www-form-urlencoded" in ctype
+    if is_form:
+        payload = {k: v[0] for k, v in _read_form(handler).items()}
+    else:
+        payload = _read_json(handler)
+    act = "skip"
+    try:
+        from garmin_cn import guide as G
+
+        if path == "/__guide/ack":
+            key = str(payload.get("key") or "").strip()[:40]
+            if key:
+                G.mark(key, home=home)
+                G.record("tip_ack", home=home)
+        else:
+            # 首启一屏：不管点了主按钮还是跳过，都算「做过了」，
+            # `onboard_connect` / `onboard_skip` 只用来事后看比例。
+            G.mark("onboard", home=home)
+            act = str(payload.get("action") or "").strip().lower()[:12]
+            if act in ("connect", "skip"):
+                G.record("onboard_" + act, home=home)
+            else:
+                act = "skip"
+    except Exception:      # noqa: BLE001 - 引导写盘失败不能回 500 把前端卡住
+        if is_form:
+            return _redirect(handler, "/app")
+        return _json(handler, {"ok": True, "note": "状态没写进去"})
+    if is_form:
+        return _redirect(handler, _guide_back(handler, payload.get("next"), act))
+    return _json(handler, {"ok": True})
+
+
+# 引导里可能出现的那几个 App 路径 → 网页版路径。表单的 `next` 传过来是
+# App 口径（`/connect`、`/me`），直接 303 过去在网页版是 Caddy 的 404。
+_GUIDE_WEB_PATH = {
+    "/connect": "/app/connect", "/me": "/app/me", "/help": "/app/help",
+    "/theme": "/app/theme", "/history": "/app/history", "/privacy": "/app/privacy",
+    "/plan": "/app/plan", "/training": "/app/training", "/groups": "/w",
+}
+
+
+def _guide_back(handler, nxt, action: str = "skip") -> str:
+    """表单提交后回哪一页：`next` 只认站内路径，缺省用 Referer。
+
+    遮罩只出现在首页、提示条出现在任意 tab，模板里不写死页面 —— 所以让浏览器
+    带 Referer 最省事。拿参数直接跳是开放重定向，这里一律走白名单。
+    """
+    cand = _safe_next(str(nxt or "").strip())
+    cand = _GUIDE_WEB_PATH.get(cand, cand)
+    if cand.startswith("/app") or cand.startswith("/w"):
+        return cand
+    try:
+        ref = _safe_next(urllib.parse.urlsplit(
+            str(handler.headers.get("Referer") or "")).path or "")
+    except ValueError:
+        ref = ""
+    return ref if (ref.startswith("/app") or ref.startswith("/w")) else "/app"
+
+
 def handle_post(handler) -> None:
     u = urllib.parse.urlsplit(handler.path)
     path = u.path.rstrip("/") or "/app"
+    if path in ("/__guide/ack", "/__guide/done"):
+        # 引导状态是 **JSON**，且必须赶在 `_read_form()` 之前分流：表单解析
+        # 会把请求体读空，`_read_json()` 之后就只剩空 payload（同一类坑，
+        # 见 `/ai/*` 与 `/app/training/*`）。
+        return _guide_post(handler, _me(handler), path)
     # `/app/posture/*` 收的是**原始图片字节**（Content-Type: image/*），
     # 也必须赶在 `_read_form()` 之前分流——表单解析会把二进制体读坏。
     # 上传通道：**原始文件字节**（Content-Type 由客户端给），必须赶在
@@ -5237,6 +5692,20 @@ def handle_post(handler) -> None:
     me = _me(handler)
     if not me:
         return _redirect(handler, "/app/login")
+    if path.startswith("/app/huawei/"):
+        # 三个普通表单动作：start（跳华为授权页）、sync、logout
+        act = path.rsplit("/", 1)[-1]
+        if act not in ("start", "sync", "logout"):
+            return _json(handler, {"ok": False, "error": "未知操作"}, 404)
+        payload = {"action": act}
+        if act == "sync":
+            payload["days"] = 30
+        r = _run_hwhealth_tool(int(me["user_id"]), payload)
+        if act == "start" and r.get("ok") and r.get("url"):
+            return _redirect(handler, str(r["url"]))
+        msg = (str(r.get("error") or "") if not r.get("ok")
+               else ("已开始同步" if act == "sync" else "已断开华为健康"))
+        return _redirect(handler, "/app/huawei?msg=" + urllib.parse.quote(msg))
     if path.startswith("/app/account/"):
         # 账号页的三个动作都是**普通表单**（改昵称/退出/注销）→ 放在
         # `_read_form()` 之后。放前面会拿到未定义的 me/form（踩过一次）。
@@ -5279,6 +5748,12 @@ def handle_post(handler) -> None:
         return _garmin_api_post(handler, form, me)
     if path == "/app/sports":
         return _sports_post(handler, form, me)
+    if path == "/app/lang":
+        return _lang_post(handler, me, form)
+    if path == "/app/nap/add":
+        return _nap_post(handler, form, me)
+    if path == "/app/theme":
+        return _skin_post(handler, me, form)
     if path == "/app/import":
         return _import_post(handler, form, me)
     if path == "/app/sync":

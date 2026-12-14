@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import colorsys
 import hashlib
+from urllib.parse import quote
 import math
 
 # 至少要 5 段才叫「一路加速」，两三圈太容易凑巧
@@ -74,6 +75,44 @@ def is_perfect(paces: list[float], *, min_sets: int = MIN_SETS,
     return gain >= max(MIN_GAIN_S, paces[0] * MIN_GAIN_RATIO)
 
 
+# 「完美匀速」：分圈配速几乎一模一样，最快与最慢只差 2 秒以内。
+# 5'22" 的配速意味着每圈只差 1~2 秒，这是控速能力最直接的证据。
+# **只看绝对秒数，不做配速百分比换算**：百分比在快配速下会收紧（4'00" 的
+# 0.6% 只有 1.44 秒），越是会控速的人越拿不到，方向是反的（2026-12-02）。
+EVEN_SPREAD_S = 2.0
+EVEN_MIN_SETS = 5
+BADGE_EVEN_LINE2 = "匀速跑"
+
+
+def is_even(paces: list[float], *, min_sets: int = EVEN_MIN_SETS,
+            spread: float = EVEN_SPREAD_S) -> bool:
+    """每圈配速都在同一个极窄带里（与「渐加速」互斥：那个要求首尾拉开 4 秒以上）。
+
+    判据只有一条：最快与最慢相差 `spread`（2 秒）以内。
+
+    曾经还叠了一条「且不超过均值的 0.6%」，本意是给慢跑放宽，实际写成了
+    `and`——永远按更严的那条卡。5'22" 时 0.6% = 1.93 秒，比 2 秒还紧，
+    于是「8 圈全在 5'20"~5'22"」这种教科书式匀速跑被判掉；4'00" 时上限只剩
+    1.44 秒，几乎不可能命中。百分比换算在这里没有收益，只剩副作用，删掉。
+    """
+    if len(paces) < min_sets or any(p <= 0 for p in paces):
+        return False
+    return (max(paces) - min(paces)) <= spread
+
+
+def evaluate_even(laps: list[dict] | None) -> dict | None:
+    """命中返回 {'kind':'even','sets','spread_s','pace'}，否则 None。
+
+    只看分圈，不看间歇结构：间歇课本来就该有快有慢，拿「匀速」去套没有意义。
+    """
+    paces = lap_paces(laps)
+    if not is_even(paces):
+        return None
+    return {"kind": "even", "sets": len(paces),
+            "spread_s": round(max(paces) - min(paces), 1),
+            "pace": round(sum(paces) / len(paces), 1)}
+
+
 def evaluate(laps: list[dict] | None, iv: dict | None = None) -> dict | None:
     """命中返回 {'kind','sets','gain_s','first','last'}，否则 None。
 
@@ -100,6 +139,56 @@ def _hsl(t: float, light: int = 62) -> str:
     """色带位置 0..1 → 红橙黄绿青蓝紫；逗号写法兼容旧 WebView。"""
     h = (4 + 292 * max(0.0, min(1.0, t))) % 360
     return f"hsl({h:.0f},92%,{light}%)"
+
+
+EVEN_FROM = "#FFFFFF"
+# 白只是柱子的起手一小截，主体是紫——原来三档都太淡（#E9DCFF 几乎等于白），
+# 压在深底上一整条柱子发灰，用户提「紫色太浅、白色太多」。
+EVEN_TO = ("#B98CFF", "#8B4DFF", "#6520C9")
+# 白 → 紫的过渡占到柱子的 38%（上一版只留 10%，整条柱子被紫吃满，
+# 白只剩最左一小条，反过来变成「紫色太多」）。色值仍用深紫：白多不等于紫浅，
+# 靠拉长白紫过渡来平衡，而不是把紫调回灰白。
+EVEN_WHITE_STOP = 0.38
+
+
+def _lerp_hex(c1: str, c2: str, t: float) -> str:
+    t = max(0.0, min(1.0, t))
+    a = [int(c1[k:k + 2], 16) for k in (1, 3, 5)]
+    b = [int(c2[k:k + 2], 16) for k in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
+
+
+# 星星纹理：28px 一格，白星压紫端、深紫星压白端——单色星星在渐变上总有一头看不见。
+# 整段交给 `quote()` 编码：SVG 里的引号/尖括号原样留着会提前结束 `url(...)`，
+# 整条 background 变成非法值，柱子上就什么都看不见（实测过）。
+_STAR_SVG = (
+    "<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28'>"
+    "<g fill='#FFFFFF' fill-opacity='.9' transform='translate(0,0) scale(1.25)'>"
+    "<path d='M6 2.2 6.9 5 9.7 5.9 6.9 6.8 6 9.6 5.1 6.8 2.3 5.9 5.1 5Z'/></g>"
+    "<g fill='#6D3BE0' fill-opacity='.32' transform='translate(12,12) scale(1.05)'>"
+    "<path d='M6 2.2 6.9 5 9.7 5.9 6.9 6.8 6 9.6 5.1 6.8 2.3 5.9 5.1 5Z'/></g>"
+    "</svg>")
+_STAR_TILE = "data:image/svg+xml," + quote(_STAR_SVG, safe="")
+
+
+def even_bg(i: int, n: int) -> str:
+    """「完美匀速」的柱子底色：白 → 紫渐变 + 星星纹理（可直接塞进 style）。
+
+    渐变的紫端随圈序加深，整张表读起来是一条从白到紫的带子；
+    每根柱子自己也是左白右紫，所以单独看一根也成立。
+
+    白 → 紫的过渡占前 38%，之后是紫到深紫——白和紫各占一端，
+    既不「整条发白」（白铺满时饱和度被稀释），也不「整条吃紫」。
+    """
+    t = (i + 0.5) / max(1, n)
+    k = t * (len(EVEN_TO) - 1)
+    lo = EVEN_TO[min(int(k), len(EVEN_TO) - 1)]
+    hi = EVEN_TO[min(int(k) + 1, len(EVEN_TO) - 1)]
+    end = _lerp_hex(lo, hi, k - int(k))
+    deep = _lerp_hex(end, "#2B0B5E", 0.22)     # 右端再压深一档，柱子有纵深
+    return (f"url({_STAR_TILE}) repeat, "
+            f"linear-gradient(90deg,{EVEN_FROM} 0%,{end} "
+            f"{EVEN_WHITE_STOP * 100:.0f}%,{deep} 100%)")
 
 
 def rainbow_bg(i: int, n: int) -> str:
@@ -192,6 +281,56 @@ def badge_html(uid: str = "gcEgg") -> str:
 </svg></div>'''
 
 
+def even_badge_html(uid: str = "gcEven") -> str:
+    """「完美匀速跑」徽章：白→紫星，文案 完美 / 匀速跑。
+
+    和彩虹那枚同构（同一套 .egg-badge 定位、同样的星形），只换渐变与文案——
+    两枚并排放在两张图上时，一眼能看出是同一族彩蛋。
+    """
+    star = _star_path(80, 80, 72, 31)
+    g = f"url(#{uid}Even)"
+    # 白占前 30%（和柱子同口径：白紫要看得见两头）——上一版只留 12%，
+    # 徽章整枚发紫。等距排布时白→浅紫本来会拖到 33%，这里显式给个 30%。
+    _lo = 0.30
+    stops = "".join(
+        f'<stop offset="{_lo + i / (len(EVEN_TO) - 1) * (1 - _lo):.3f}" stop-color="{c}"/>'
+        for i, c in enumerate(EVEN_TO))
+    return f'''<div class="egg-badge" aria-hidden="true">
+<svg viewBox="0 0 160 160" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="{uid}Even" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      {stops}
+    </linearGradient>
+    <filter id="{uid}Blur" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+  </defs>
+  <circle cx="80" cy="82" r="64" fill="{g}" opacity="0.5"
+          filter="url(#{uid}Blur)"/>
+  <path d="{star}" transform="translate(0,4)" fill="#0A0713" opacity="0.7"/>
+  <path d="{star}" fill="{g}" stroke="#150E24" stroke-width="3.5"
+        stroke-linejoin="round"/>
+  <path d="{star}" fill="none" stroke="#FFFFFF" stroke-opacity="0.5"
+        stroke-width="1.2" stroke-linejoin="round"/>
+  <circle cx="80" cy="84" r="38" fill="#0D0A17" fill-opacity="0.92"
+          stroke="{g}" stroke-width="3"/>
+  <circle cx="80" cy="84" r="38" fill="none" stroke="#FFFFFF"
+          stroke-opacity="0.2" stroke-width="1"/>
+  <text x="80" y="80" text-anchor="middle" font-size="28" font-weight="800"
+        font-family="Microsoft YaHei,PingFang SC,sans-serif" fill="#FFFFFF"
+        stroke="#150E24" stroke-width="2.5" paint-order="stroke">{BADGE_LINE1}</text>
+  <text x="80" y="104" text-anchor="middle" font-size="19" font-weight="700"
+        font-family="Microsoft YaHei,PingFang SC,sans-serif" fill="#F3ECFF"
+        stroke="#150E24" stroke-width="2.5" paint-order="stroke"
+        letter-spacing="0.5">{BADGE_EVEN_LINE2}</text>
+  {_sparkle(20, 28, 11, 0.9)}
+  {_sparkle(139, 34, 8, 0.75)}
+  {_sparkle(137, 131, 7, 0.65)}
+  {_sparkle(24, 137, 6, 0.6)}
+</svg></div>'''
+
+
 def badge_uid(row: dict, title: str | None = None) -> str:
     """稳定且唯一的渐变 id 后缀：同一活动每次出图得到同样的 HTML。"""
     key = str(row.get("activity_id") or title or row.get("name") or "egg")
@@ -219,6 +358,19 @@ EGG_CSS = """
 .egg-sub{font-style:normal;font-weight:700;
   background:linear-gradient(90deg,#FF7A8A,#FFD84A,#5CE1A0,#5C9CFF,#B981FF);
   -webkit-background-clip:text;-webkit-text-fill-color:transparent}
+
+/* 「完美匀速」：同族但换成白→紫，卡片描边也一起转淡紫，两枚一眼分得开 */
+.lp.egg-even::before{height:3px;opacity:1;
+  background:linear-gradient(90deg,#FFFFFF 0%,#DCC9FF 32%,#A46BFF 66%,#6520C9)}
+.lp.egg-even{border-color:#5B3F8F;
+  box-shadow:0 0 42px -18px rgba(150,90,255,.95)}
+.lp.egg-even .lrow .lpace{color:#FBF7FF;
+  text-shadow:0 0 14px rgba(185,140,255,.6)}
+.lp.egg-even .lbar i{box-shadow:0 0 14px rgba(160,110,255,.5)}
+/* 副标题是 13px 小字，压到 #6520C9 会糊在深底上：只用前两档，收在亮紫 */
+.egg-even .egg-sub,
+.egg-sub.even{background:linear-gradient(90deg,#FFFFFF 0%,#D6BEFF 30%,#A46BFF 70%,#8B4DFF);
+  -webkit-background-clip:text;-webkit-text-fill-color:transparent}
 """
 
 
@@ -234,6 +386,17 @@ def check() -> None:
     assert not is_perfect([300] * 6), "匀速跑不算渐加速"
     assert not is_perfect([300, 299, 298, 297, 296]), "首尾只快 4 s/km 以下不算"
     assert not is_perfect([360, 352, 344, 336, 328, 400]), "最后冲崩不算"
+
+    # 匀速：8 圈都压在 5'20"~5'22"（用户 2026-12-02 那条真实分圈）
+    assert is_even([322, 321, 322, 322, 322, 322, 320, 321]), \
+        "差 2 秒的匀速跑必须命中"
+    # 快配速同样至少给 2 秒：4'00" 的 0.6% 只有 1.44 s
+    # 判据只有 2 秒，与配速快慢无关：4'00" 与 7'00" 的同一把尺
+    assert is_even([240, 242, 240, 241, 240]), "快配速也该按 2 秒判"
+    assert is_even([420, 422, 421, 421, 420]), "慢配速同样按 2 秒判"
+    assert not is_even([322, 325, 320, 322, 321]), "差 3 秒以上不算匀速"
+    assert not is_even([420, 422.4, 421, 422, 420]), "慢跑不再额外放宽（差 2.4 秒不算）"
+    assert not is_even([322, 321, 322, 322]), "少于 5 圈不触发"
 
     laps = [{"idx": i + 1, "dist_m": 1000.0, "pace_s": p,
              "dur_s": p, "is_partial": False} for i, p in enumerate(ramp)]

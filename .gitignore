@@ -41,6 +41,9 @@ tools/ffmpeg.zip
 .venv/
 *.apk
 *.aab
+# 抓包产物含账号票据与真实健康数据，绝不进仓库
+*.har
+*.mitm
 # 正式签名：keystore 与口令都不许进仓库，丢了就无法覆盖升级
 *.jks
 *.keystore

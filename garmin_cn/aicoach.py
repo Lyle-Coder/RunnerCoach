@@ -29,6 +29,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import i18n as I18N
 from . import llm
 from .coach import brief, context_markdown, event_brief, stance
 from .metrics import derive, num
@@ -49,10 +50,15 @@ SYSTEM = """你是 RunnerCoach 的私人耐力运动教练，支持跑步、骑�
 4. **尊重规则引擎的处方**。上下文里的"今日处方"是定稿，你的任务是解释它、提醒风险，
    不是推翻它。若数据明显矛盾（如处方强度跑但恢复度 30），指出来并建议降级执行。
 5. 用平常说话的语气，称呼用「你」。能说明白的话就说到这里，别加客套话、口号或总结。
-6. 用中文短句。多写具体动作，例如放慢一点、缩短今天的训练。避免套话和排比，不加 Markdown 标记。
+6. 用短句。多写具体动作，例如放慢一点、缩短今天的训练。避免套话和排比，不加 Markdown 标记。
 7. 拿不准就说不确定，不要为了显得专业而编造因果关系。
 8. 上下文出现「备赛赛事」时，训练建议要与它对齐：余量为负先提醒风险，
    距比赛 3 周内不加量；不要在比赛中期建议"再上一次强度课"。"""
+
+
+def _lang_rule() -> str:
+    """让模型跟着界面语言写自然语言字段（规则在 i18n 一处维护）。"""
+    return I18N.ai_rule()
 
 
 # ---------------------------------------------------------------- 工具
@@ -86,7 +92,7 @@ def _parse_json(text: str) -> dict:
 # 截断就永远解析不出对象——界面上就出现「中英混排的内心独白」。统一在提示词
 # 里禁掉，解析失败再补一次「只做格式转换」的请求，比让用户点重新生成可控。
 _JSON_RULES = ("\n\n输出要求（必须遵守）：只输出 JSON 对象本身。不要写思考过程、"
-               "不要解释、不要英文、不要 markdown 围栏；第一个字符必须是 {。")
+               "不要解释、不要额外说话、不要 markdown 围栏；第一个字符必须是 {。")
 
 # 格式转换用的字段清单（第二次调用时告诉模型要哪些键，免得转出一堆自创字段）
 SCHEMA_DAILY = ('{"headline":"18字以内","focus":"25字以内","dos":["2-4条"],'
@@ -108,7 +114,8 @@ def _json_chat(messages: list[dict], *, schema: str = "", max_tokens: int = 1600
     fix = [
         {"role": "system",
          "content": "你是格式转换器。把用户给的内容改写成合法 JSON 对象，"
-                    "只输出 JSON，不要解释、不要英文、不要 markdown。"},
+                    "只输出 JSON，不要解释、不要额外说话、不要 markdown。"
+                    + I18N.ai_rule()},
         {"role": "user",
          "content": f"JSON 字段要求：\n{schema}\n\n待转换内容：\n"
                     f"{(r.get('text') or '')[:3000]}"},
@@ -142,7 +149,8 @@ def _slist(v, limit: int = 6) -> list[str]:
 
 
 def _ctx_fingerprint(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    # 语言进指纹：切到英文后必须重新生成，不能把中文缓存继续端上来。
+    return hashlib.sha256(f"{I18N.current()}|{text}".encode("utf-8")).hexdigest()[:16]
 
 
 # 点评的提示词口径一变就加这个号：指纹里带上它，旧缓存会自然失效。
@@ -238,11 +246,14 @@ def daily_advice(date: str | None = None, force: bool = False) -> dict:
   时长「{sess.get('duration') or '未知'}」。dos 第一条要围绕它展开，不要另外发明训练。
 - 如果上下文标了休息日，dos 就写恢复相关的事（睡眠、拉伸、补给），不要塞训练。
 - 如果风险标记里有 alert/warn，watch 必须对应到其中最严重的一条。
+- watch 里的数字**只能用上下文里出现过的**（例如静息心率 49、基线 51、睡眠债 6.5 小时）。
+  不要自己发明阈值或参考值——写「静息心率上到 55 就休息」这种上下文里没有的数，
+  用户会以为你没看到他的数据。
 - 必须服从上下文的「今日裁决」：裁决说轻松练，就不要在 dos 里写加量、上强度或间歇；
   数据看起来和裁决冲突时，按裁决写，并在 why 里说清是哪个因素压低了强度。"""
 
     try:
-        obj, r = _json_chat([{"role": "system", "content": SYSTEM},
+        obj, r = _json_chat([{"role": "system", "content": SYSTEM + _lang_rule()},
                              {"role": "user", "content": instruction + _JSON_RULES}],
                             schema=SCHEMA_DAILY, max_tokens=1600, temperature=0.5)
     except llm.LLMError as e:
@@ -277,7 +288,7 @@ def daily_advice(date: str | None = None, force: bool = False) -> dict:
 # 提示词越「像要求」，模型越容易把要求当正文抄回来——长规则版实测会让
 # deepseek 把「写 90 到 140 字、引用数字、不复述处方」整段输出到看板上。
 # 现在只留最短的一句任务，其余靠 _looks_like_echo 兜底。
-NOTE_SYSTEM = ("你是 RunnerCoach 的跑步与骑行教练。用中文写两句话，像平时跟人说话一样。"
+NOTE_SYSTEM = ("你是 RunnerCoach 的跑步与骑行教练。写两句话，像平时跟人说话一样。"
                "用相关的具体数字说说今天的状态，再说接下来注意什么。只写正文。")
 
 # 同一日期只允许一个后台任务在跑：看板会被反复打开，不挡住就会
@@ -379,9 +390,10 @@ def _gen_note(date: str, ctx: str, fp: str, timeout: int = 40) -> dict:
     # 重试时别再堆「不要复述要求」这类元指令——上一版就是被这些词带偏，
     # 模型转头把它们抄进正文。只给数据 + 一句最朴素的写法要求。
     told = {"role": "user",
-            "content": user + "\n\n用中文直接跟对方说两句话。"}
+            "content": user + ("\n\nSay two sentences in English." if I18N.is_en()
+                               else "\n\n用中文直接跟对方说两句话。")}
     try:
-        r = llm.chat([{"role": "system", "content": NOTE_SYSTEM},
+        r = llm.chat([{"role": "system", "content": NOTE_SYSTEM + _lang_rule()},
                       {"role": "user", "content": user}],
                      max_tokens=320, temperature=0.5, timeout=timeout)
     except llm.LLMError as e:
@@ -392,7 +404,7 @@ def _gen_note(date: str, ctx: str, fp: str, timeout: int = 40) -> dict:
         # 回显了写作要求：降温度、明确点一下再试一次；还不行就当没写成，
         # 宁可看板上不出现点评，也不能把提示词摊给用户。
         try:
-            r2 = llm.chat([{"role": "system", "content": NOTE_SYSTEM},
+            r2 = llm.chat([{"role": "system", "content": NOTE_SYSTEM + _lang_rule()},
                            {"role": "user", "content": told}],
                           max_tokens=320, temperature=0.2, timeout=timeout)
             alt = _clean_note(r2["text"])
@@ -690,7 +702,7 @@ def weight_review(days: int = 60, date: str | None = None,
 - 不做医疗诊断。出现连续快速下降（周降幅超过体重 1%）只提醒，不下结论。"""
 
     try:
-        obj, r = _json_chat([{"role": "system", "content": SYSTEM},
+        obj, r = _json_chat([{"role": "system", "content": SYSTEM + _lang_rule()},
                              {"role": "user", "content": instruction + _JSON_RULES}],
                             schema=SCHEMA_WEIGHT, max_tokens=1600, temperature=0.4)
     except llm.LLMError as e:
@@ -855,7 +867,7 @@ def activity_review(activity_id: str, date: str | None = None) -> dict:
 - 别把正常的长距离掉速说成问题，也别把明显的过速说成「状态好」。"""
 
     try:
-        obj, r = _json_chat([{"role": "system", "content": SYSTEM},
+        obj, r = _json_chat([{"role": "system", "content": SYSTEM + _lang_rule()},
                              {"role": "user", "content": instruction + _JSON_RULES}],
                             schema=SCHEMA_ACT, max_tokens=1600, temperature=0.5)
     except llm.LLMError as e:
@@ -919,10 +931,16 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
             parts.append(f"恢复度 {r['score']}（{r.get('level') or '—'}）")
         if s.get("total_h"):
             parts.append(f"昨夜睡眠 {s['total_h']} 小时、睡眠分 {s.get('score')}")
+        # 基线和数值一起给：只说「静息心率 49」时模型不知道他平时 51，
+        # 就会自己编一个「上到 55 就休息」的阈值来提醒（真机上就是这么写的，
+        # 用户看到的第一反应是「它是不是看不到我的静息心率」）。
+        _rp = {p.get("name"): p for p in (r.get("parts") or [])}
         if td.get("resting_hr"):
-            parts.append(f"静息心率 {td['resting_hr']}")
+            _d = str((_rp.get("静息心率") or {}).get("detail") or "").strip()
+            parts.append("静息心率 " + (_d or f"{td['resting_hr']} bpm"))
         if td.get("hrv_night"):
-            parts.append(f"夜间 HRV {td['hrv_night']}")
+            _d = str((_rp.get("HRV") or {}).get("detail") or "").strip()
+            parts.append("夜间 HRV " + (_d or f"{td['hrv_night']} ms"))
         if sess.get("type"):
             parts.append(f"今日处方：{sess.get('type')}｜{sess.get('duration')}"
                          f"｜{sess.get('intensity')}")
@@ -1004,7 +1022,7 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
     CS.append("user", q)
     hist = CS.context()
 
-    system = SYSTEM + "\n\n【今日简报】\n" + brief_txt + \
+    system = SYSTEM + _lang_rule() + "\n\n【今日简报】\n" + brief_txt + \
         "\n\n用户问的数据如果简报里没有，就明说「今天的数据里没有这一项」，不要猜。" + \
         "\n饮食那一栏是用户自己手动记的，可能只记了一部分：说「记录了 X kcal」，" + \
         "不要说成「只吃了 X kcal」；缺口看起来很大时，先问是不是没记全，不要直接催补吃。" + \
@@ -1025,7 +1043,7 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
         "的明细——而上面简报里没有时，**先查再答**，不要凭印象或常识补。\n"
         "反过来：问状态、问建议、问「今天该不该练」这类不需要新数字的问题，"
         "直接答，不要为了查而查（查一次要多等一两秒）。\n"
-        + CD.CATALOG + "\n\n" + CD.CHART_HELP)
+        + CD.CATALOG + "\n\n" + CD.CHART_HELP + _lang_rule())
 
 
     base_msgs = [{"role": "system", "content": system}] + hist

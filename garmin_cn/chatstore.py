@@ -34,6 +34,7 @@ import os
 import threading
 from pathlib import Path
 
+from . import i18n as I18N
 from . import llm
 
 PATH = llm.HOME / "data" / "ai_chat.json"
@@ -128,7 +129,8 @@ def context(kind: str = "full") -> list[dict]:
     dg = d["digest"]
     if dg["text"]:
         out.append({"role": "system",
-                    "content": "【更早的对话摘要】" + dg["text"]})
+                    "content": ("Earlier conversation summary: " if I18N.is_en()
+                                else "【更早的对话摘要】") + dg["text"]})
     if kind == "digest":
         return out
     tail = d["messages"][dg["upto"]:][-KEEP:]
@@ -186,18 +188,20 @@ DIGEST_PROMPT = """把这段跑步教练对话压成一份摘要，供之后接�
 - 已经给过的结论和建议（不要重复细节）
 - 尚未解决的问题
 
-不要逐句复述，不要编，不要加评论。中文，200 字以内，一段话。"""
+不要逐句复述，不要编，不要加评论。200 字以内，一段话。"""
 
 
 def model_gen(old: str, batch: list[dict]) -> str:
     """用当前模型压摘要。调用方负责兜底，这里失败直接抛。"""
     from . import llm
 
+    _u, _c = ("User", "Coach") if I18N.is_en() else ("用户", "教练")
     body = "\n".join(
-        f"{'用户' if m['role'] == 'user' else '教练'}：{m['content'][:400]}"
+        f"{_u if m['role'] == 'user' else _c}: {m['content'][:400]}"
         for m in batch)
-    head = f"（之前的摘要：{old}）\n" if old else ""
-    r = llm.chat([{"role": "system", "content": DIGEST_PROMPT},
+    head = (f"(Earlier summary: {old})\n" if I18N.is_en()
+            else f"（之前的摘要：{old}）\n") if old else ""
+    r = llm.chat([{"role": "system", "content": DIGEST_PROMPT + I18N.ai_rule()},
                   {"role": "user", "content": head + body}],
                  temperature=0.2, max_tokens=400)
     return (r.get("text") or "").strip()

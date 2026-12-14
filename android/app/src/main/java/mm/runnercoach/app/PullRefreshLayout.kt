@@ -52,6 +52,14 @@ class PullRefreshLayout(context: Context, attrs: AttributeSet? = null) :
     /** 松手越过阈值时回调；业务侧要在结束时调 setRefreshing(false)。 */
     var onRefresh: (() -> Unit)? = null
 
+    /**
+     * 是否允许下拉刷新。首页模块编辑页要拖动排序，任何向下拖都会先被这里
+     * 当成下拉刷新抢走；MainActivity 按 URL 在 onPageFinished 里关掉。
+     */
+    // 不能叫 enabled：会生成 setEnabled(Z)V，和 View.setEnabled 同名同签名，
+    // Kotlin 直接报 Accidental override（2026-12-06 构建失败）。
+    var pullEnabled = true
+
     init {
         setBackgroundColor(0xFF070B12.toInt())
         addView(hint, LayoutParams(LayoutParams.MATCH_PARENT, hintH, Gravity.TOP))
@@ -65,7 +73,7 @@ class PullRefreshLayout(context: Context, attrs: AttributeSet? = null) :
     private fun canScrollUp(): Boolean = (target?.scrollY ?: 0) > 0
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-        if (refreshing || target == null) return false
+        if (!pullEnabled || refreshing || target == null) return false
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downY = ev.y

@@ -153,6 +153,408 @@ def tools() -> str:
     return _panel("常用工具", tiles, win="本机动作")
 
 
+# ---------------------------------------------------------------- 饮食
+
+# 首页版「今天吃了什么」：只做最常用的一步——点快捷食物、记下。
+# 拍照/描述、编辑快捷食物仍然回 AI 教练页，避免在首页复制一整套表单。
+_MEAL_JS = """<script>(function(){
+  var root=document.getElementById('rc-meal');
+  if(!root)return;
+  var chips=root.querySelectorAll('.rc-meal-chip');
+  var bar=document.getElementById('rc-meal-bar');
+  var pick=document.getElementById('rc-meal-pick');
+  var go=document.getElementById('rc-meal-go');
+  var cancel=document.getElementById('rc-meal-cancel');
+  var sum=document.getElementById('rc-meal-sum');
+  var items=document.getElementById('rc-meal-items');
+  var note=document.getElementById('rc-meal-note');
+  var shot=document.getElementById('rc-meal-shot');
+  var picked=new Map();
+  function paint(){
+    var n=picked.size, k=0;
+    picked.forEach(function(x){k+=Number(x.kcal)||0;});
+    bar.classList.toggle('on',n>0);
+    pick.textContent=n?('已选 '+n+' 项 · '+Math.round(k)+' kcal'):'';
+    go.disabled=!n;
+  }
+  function clear(){
+    picked.clear();
+    Array.prototype.forEach.call(chips,function(b){b.classList.remove('on');
+      b.setAttribute('aria-pressed','false');});
+    paint();
+  }
+  Array.prototype.forEach.call(chips,function(b){
+    b.addEventListener('click',function(){
+      var name=b.getAttribute('data-name')||'';
+      if(picked.has(name))picked.delete(name);
+      else picked.set(name,{name:name,
+        kcal:Number(b.getAttribute('data-kcal'))||0,
+        protein_g:Number(b.getAttribute('data-protein'))||0});
+      var on=picked.has(name);
+      b.classList.toggle('on',on);
+      b.setAttribute('aria-pressed',on?'true':'false');
+      paint();
+    });
+  });
+  cancel.addEventListener('click',clear);
+  function mealText(m){
+    var k=Math.round(Number((m||{}).kcal)||0);
+    var p=Math.round(Number((m||{}).protein_g)||0);
+    if(!(m||{}).has&&!k)return '还没记';
+    return k+' kcal'+(p?(' · 蛋白 '+p+' g'):'');
+  }
+  function itemsText(m){
+    var its=(m||{}).items||[];
+    if(!its.length)return '今天还没有记录。点上面的快捷食物，或点「拍照 / 描述」。';
+    return its.slice(-4).map(function(x){
+      return (x.time?x.time+' ':'')+(x.name||'')+(x.kcal?(' '+Math.round(x.kcal)+' kcal'):'');
+    }).join('，')+(its.length>4?' …':'');
+  }
+  function reload(){
+    fetch('/api/v1/ai',{credentials:'same-origin'})
+      .then(function(r){return r.json();})
+      .then(function(j){if(j&&j.ok&&j.meal){
+        sum.textContent=mealText(j.meal);
+        items.textContent=itemsText(j.meal);
+      }}).catch(function(){});
+  }
+  if(shot)shot.addEventListener('click',function(){
+    if(window.GC&&GC.action){GC.action('mealShot');
+      setTimeout(reload,1200);setTimeout(reload,4000);setTimeout(reload,10000);
+    }else{location.href='/ai#today';}
+  });
+  go.addEventListener('click',function(){
+    if(!picked.size)return;
+    go.disabled=true;note.textContent='记录中…';
+    fetch('/api/v1/ai/meal',{
+      method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({items:Array.from(picked.values())})
+    }).then(function(r){return r.json();})
+      .then(function(j){
+        if(!j||!j.ok)throw new Error((j&&j.error)||'没记上');
+        var m=j.meal||{};
+        sum.textContent=mealText(m);
+        items.textContent=itemsText(m);
+        note.textContent='已记下';
+        clear();
+      })
+      .catch(function(e){note.textContent='没记上：'+(e.message||e);go.disabled=false;});
+  });
+  paint();
+})();</script>"""
+
+
+def meal() -> str:
+    """首页饮食记录：快捷食物点选 + 记下。全部本地，不依赖 AI 是否配置。
+
+    只读 `native.ai_home()`：和 AI 教练页同一份快捷食物、同一份今日合计；
+    写回也走 `/api/v1/ai/meal`，不在首页另开一套存储。
+    """
+    from . import native as N
+
+    try:
+        home = N.ai_home()
+    except Exception:      # noqa: BLE001 - 一块可选内容坏了不该拖垮首页
+        home = {}
+    quick = [q for q in (home.get("quick") or [])
+             if isinstance(q, dict) and q.get("name")][:10]
+    m = home.get("meal") or {}
+    kcal = int(round(float(m.get("kcal") or 0)))
+    protein = int(round(float(m.get("protein_g") or 0)))
+    has = bool(m.get("has")) or kcal > 0
+    summary = (f"{kcal} kcal" + (f" · 蛋白 {protein} g" if protein else "")
+               if has else "还没记")
+    chips = "".join(
+        f'<button class="rc-meal-chip" type="button" aria-pressed="false" '
+        f'data-name="{esc(q.get("name"))}" '
+        f'data-kcal="{int(q.get("kcal") or 0)}" '
+        f'data-protein="{float(q.get("protein_g") or 0):g}">'
+        f'{esc(q.get("name"))}<i>{int(q.get("kcal") or 0)}</i></button>'
+        for q in quick)
+    if not chips:
+        chips = ('<p class="note">还没有快捷食物。去 AI 教练加一个，'
+                 '之后在这里一点就记。</p>')
+    its = m.get("items") or []
+    items_txt = ("，".join(
+        (f'{x.get("time")} ' if x.get("time") else "")
+        + str(x.get("name") or "")
+        + (f' {int(round(float(x.get("kcal") or 0)))} kcal'
+           if x.get("kcal") else "")
+        for x in its[-4:]) + (" …" if len(its) > 4 else "")) if its else \
+        "今天还没有记录。点上面的快捷食物，或者去 AI 教练拍照/描述。"
+    body = (
+        '<div class="rc-meal-actions">'
+        '<button class="btn sm" type="button" id="rc-meal-shot">'
+        '拍照 / 描述</button> '
+        '<a class="btn sm" href="/ai#today">编辑快捷食物 →</a></div>'
+        '<div class="rc-meal-chips">' + chips + '</div>'
+        '<div class="rc-meal-bar" id="rc-meal-bar">'
+        '<span id="rc-meal-pick"></span>'
+        '<button class="btn sm" type="button" id="rc-meal-cancel">取消</button>'
+        '<button class="btn primary sm" type="button" id="rc-meal-go" disabled>'
+        '记下</button></div>'
+        f'<div class="rc-meal-items" id="rc-meal-items">{esc(items_txt)}</div>'
+        '<div class="rc-meal-note" id="rc-meal-note"></div>')
+    return (_panel("今天吃了什么", body, win=summary)
+            .replace('class="rc-panel"', 'class="rc-panel" id="rc-meal"', 1)
+            .replace('<span class="rc-win">',
+                     '<span class="rc-win" id="rc-meal-sum">', 1)
+            + _MEAL_JS)
+
+
+# ---------------------------------------------------------------- 小睡 / 体重
+
+_NAP_JS = """<script>(function(){
+  var root=document.getElementById('rc-nap');
+  if(!root)return;
+  var win=document.getElementById('rc-nap-win');
+  var note=document.getElementById('rc-nap-note');
+  function paint(m){
+    var n=Number((m||{}).minutes)||0;
+    if(win)win.textContent=n?('今天 '+n+' 分'):'还没记';
+    if(note)note.textContent=n?'已记 '+n+' 分，撤销后回到佳明数据。':'点一个时长就记下，不用跳页。';
+    var line=document.querySelector('[data-key="body"] .rc-nap');
+    if(line)line.innerHTML=(n?('今日小睡 '+n+' 分'):'午睡漏记了？')+'<b>补录 →</b>';
+  }
+  function send(minutes,del){
+    var body={date:root.getAttribute('data-date')};
+    if(del)body.del=true; else body.minutes=minutes;
+    Array.prototype.forEach.call(root.querySelectorAll('button'),function(b){b.disabled=true;});
+    fetch('/__nap/quick',{
+      method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+    }).then(function(r){return r.json();})
+      .then(function(j){
+        if(!j||!j.ok)throw new Error((j&&j.error)||'没记上');
+        paint(j);
+      }).catch(function(e){if(note)note.textContent='没记上：'+(e.message||e);})
+      .then(function(){
+        Array.prototype.forEach.call(root.querySelectorAll('button'),function(b){b.disabled=false;});
+      });
+  }
+  Array.prototype.forEach.call(root.querySelectorAll('[data-min]'),function(b){
+    b.addEventListener('click',function(){send(Number(b.getAttribute('data-min')));});
+  });
+  var del=root.querySelector('[data-del]');
+  if(del)del.addEventListener('click',function(){send(0,true);});
+})();</script>"""
+
+
+def nap() -> str:
+    """首页小睡补录：今天 15/30/60/90 分钟一键记，不跳 /nap 页。"""
+    import datetime as dt
+
+    from . import manual as MAN
+    from .appapi import DB
+    from .store import Store
+
+    today = dt.date.today().isoformat()
+    try:
+        store = Store(DB)
+        try:
+            row = store.day(today) or {}
+        finally:
+            store.conn.close()
+    except Exception:      # noqa: BLE001
+        row = {}
+    g = int(row.get("nap_min") or 0)
+    man = MAN.nap_of(today)
+    m = int(man.get("minutes") or 0)
+    total = m or g
+    bits = []
+    if g:
+        bits.append(f"佳明 {g} 分")
+    if m:
+        bits.append(f"手动 {m} 分")
+    header = " · ".join(bits) or "还没记"
+    note = ("佳明已有记录时，手动补录只在佳明没有该段时生效。"
+            if g else "点一个时长就记下，不用跳页。")
+    body = (
+        '<div class="rc-quickrow">'
+        '<span class="rc-quickrow-k">今天</span>'
+        '<div class="rc-quickbtns">'
+        + "".join(f'<button type="button" class="rc-quickbtn" data-min="{v}">'
+                  f'{v}′</button>' for v in (15, 30, 60, 90))
+        + ('<button type="button" class="rc-quickbtn ghost" data-del="1">撤销</button>'
+           if m else "")
+        + '</div></div>'
+        f'<div class="rc-quicknote" id="rc-nap-note">{esc(note)}</div>'
+        '<div class="pager"><a class="btn sm" href="/nap">近 7 天 →</a></div>')
+    return (_panel("小睡补录", body, win=header)
+            .replace('class="rc-panel"', 'class="rc-panel" id="rc-nap"', 1)
+            .replace('<span class="rc-win">',
+                     '<span class="rc-win" id="rc-nap-win">', 1)
+            .replace('<section class="rc-panel" id="rc-nap">',
+                     f'<section class="rc-panel" id="rc-nap" data-date="{today}">', 1)
+            + _NAP_JS)
+
+
+_WEIGHT_JS = """<script>(function(){
+  var root=document.getElementById('rc-weight');
+  if(!root)return;
+  var input=document.getElementById('rc-weight-input');
+  var win=document.getElementById('rc-weight-win');
+  var note=document.getElementById('rc-weight-note');
+  var go=document.getElementById('rc-weight-go');
+  go.addEventListener('click',function(){
+    var kg=Number((input.value||'').replace(',','.'));
+    if(!kg||kg<20||kg>300){note.textContent='体重请填 20–300 kg';return;}
+    go.disabled=true;note.textContent='保存中…';
+    fetch('/__weight/quick',{
+      method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({kg:kg})
+    }).then(function(r){return r.json();})
+      .then(function(j){
+        if(!j||!j.ok)throw new Error((j&&j.error)||'没存上');
+        if(win)win.textContent=(j.weight_kg?Number(j.weight_kg).toFixed(2):'—')+' kg'
+          +(j.body_fat_pct?(' · 体脂 '+Number(j.body_fat_pct).toFixed(1)+'%'):'');
+        note.textContent='已保存 '+new Date().toTimeString().slice(0,5);
+        // 身体面板就在同一页时一起更新，避免上面还挂着旧体重
+        var cells=Array.prototype.slice.call(
+          document.querySelectorAll('[data-key="body"] .rc-cell'));
+        var wcell=cells.filter(function(c){
+          return (c.querySelector('.k')||{}).textContent &&
+            c.querySelector('.k').textContent.indexOf('体重')===0;
+        })[0];
+        if(wcell&&j.weight_kg){
+          var v=wcell.querySelector('.v');
+          if(v)v.innerHTML=Number(j.weight_kg).toFixed(2)+'<small>kg</small>';
+        }
+      }).catch(function(e){note.textContent='没存上：'+(e.message||e);})
+      .then(function(){go.disabled=false;});
+  });
+})();</script>"""
+
+
+def weight() -> str:
+    """首页手动记体重：体脂秤没同步/没秤时的一条兜底。"""
+    import datetime as dt
+
+    from . import body as B
+    from .appapi import DB
+    from .store import Store
+
+    latest = {}
+    try:
+        store = Store(DB)
+        try:
+            rows = B.selected_rows(store, days=60)
+            latest = rows[-1] if rows else {}
+        finally:
+            store.conn.close()
+    except Exception:      # noqa: BLE001
+        latest = {}
+    kg = latest.get("weight_kg")
+    fat = latest.get("body_fat_pct")
+    win = (f"{float(kg):.2f} kg" if kg else "还没记录")
+    if kg and fat:
+        win += f" · 体脂 {float(fat):.1f}%"
+    val = f"{float(kg):.1f}" if kg else ""
+    body = (
+        '<div class="rc-quickrow">'
+        f'<input id="rc-weight-input" class="rc-quickinput" type="number" '
+        f'inputmode="decimal" step="0.1" min="20" max="300" '
+        f'placeholder="体重 kg" value="{val}" aria-label="体重 kg">'
+        '<button class="btn primary sm" type="button" id="rc-weight-go">保存</button>'
+        '</div>'
+        '<div class="rc-quicknote" id="rc-weight-note">'
+        '手动记录优先于同日体脂秤数据；只写本机。</div>'
+        '<div class="pager"><a class="btn sm" href="/ai#weight">看体重趋势 →</a></div>')
+    return (_panel("记体重", body, win=win)
+            .replace('class="rc-panel"', 'class="rc-panel" id="rc-weight"', 1)
+            .replace('<span class="rc-win">',
+                     '<span class="rc-win" id="rc-weight-win">', 1)
+            + _WEIGHT_JS)
+
+
+# ---------------------------------------------------------------- 今日休息
+
+_REST_JS = """<script>(function(){
+  var root=document.getElementById('rc-rest');
+  if(!root)return;
+  var b=document.getElementById('rc-rest-go');
+  var note=document.getElementById('rc-rest-note');
+  var win=document.getElementById('rc-rest-win');
+  b.addEventListener('click',function(){
+    var rest=b.getAttribute('data-rest')==='1';
+    b.disabled=true;note.textContent='保存中…';
+    fetch('/__plan/quick',{
+      method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({rest:rest})
+    }).then(function(r){return r.json();})
+      .then(function(j){
+        if(!j||!j.ok)throw new Error((j&&j.error)||'没保存');
+        var now=!!j.rest;
+        b.setAttribute('data-rest',now?'0':'1');
+        b.textContent=now?'恢复课表':'今天改休息';
+        if(win)win.textContent='今天 · '+(now?'休息':(j.title||'训练'));
+        note.textContent=now?'已改为休息（本机覆盖，可恢复）':'已恢复来源课表';
+        // 计划卡也在首页时，别让它还显示旧课名
+        var plan=document.querySelector('[data-key="plan"] .rc-plan');
+        if(plan){
+          var t=plan.querySelector('.t');
+          var d=plan.querySelector('.d');
+          var pill=plan.querySelector('.pill');
+          if(t)t.textContent=now?'休息':(j.title||'训练');
+          if(d)d.textContent=now?'已改为休息（本机覆盖）':'已恢复来源课表';
+          if(pill)pill.textContent=now?'休息':'';
+        }
+      }).catch(function(e){note.textContent='没保存：'+(e.message||e);})
+      .then(function(){b.disabled=false;});
+  });
+})();</script>"""
+
+
+def rest() -> str:
+    """首页一键改休息/恢复课表：只写本地 plan_overrides，不跳计划页。"""
+    import datetime as dt
+
+    from . import appapi as A
+
+    today = dt.date.today().isoformat()
+    title = "休息"
+    try:
+        pl = A.plan(False, fetch_missing=False) or {}
+        items = []
+        for w in pl.get("week") or []:
+            if str(w.get("date") or "") == today:
+                items = [x for x in (w.get("items") or []) if not x.get("rest")]
+                break
+        if not items:
+            tp = pl.get("today") or {}
+            if str(tp.get("date") or "") == today:
+                items = [x for x in (tp.get("items") or []) if not x.get("rest")]
+        if items:
+            title = str(items[0].get("name") or "训练")
+    except Exception:      # noqa: BLE001
+        pass
+    is_rest = False
+    try:
+        ov = A.plan_overrides() or {}
+        is_rest = any(x.get("date") == today and x.get("rest")
+                      for x in (ov.get("items") or []))
+    except Exception:      # noqa: BLE001
+        pass
+    if is_rest:
+        title = "休息"
+    body = (
+        '<div class="rc-quickrow">'
+        '<span class="rc-quickrow-k">今天</span>'
+        '<span class="rc-quickmsg" id="rc-rest-note">'
+        + ("当前是本机覆盖的休息日" if is_rest else "按来源课表执行")
+        + '</span></div>'
+        f'<button class="btn {"ghost" if is_rest else "primary"} sm" type="button" '
+        f'id="rc-rest-go" data-rest="{0 if is_rest else 1}">'
+        f'{"恢复课表" if is_rest else "今天改休息"}</button>')
+    return (_panel("今日休息", body, win=f"今天 · {title}")
+            .replace('class="rc-panel"', 'class="rc-panel" id="rc-rest"', 1)
+            .replace('<span class="rc-win">',
+                     '<span class="rc-win" id="rc-rest-win">', 1)
+            + _REST_JS)
+
+
 # ---------------------------------------------------------------- AI
 
 def _ai_unavailable(j: dict) -> str:

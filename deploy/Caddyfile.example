@@ -20,7 +20,10 @@ runnercoach.cn, www.runnercoach.cn {
 	#   /s/<token>     分享页本身，以及 /s/<token>/card.png
 	# 漏掉它们不会 404，而是被最后那条 handle 兜成静态落地页并返回 200——
 	# 前端 fetch 拿到一段 HTML，JSON 解析炸掉，页面就显示「上传失败，检查网络」。
-	@api path /v1/* /api /api/* /s /s/* /manage /manage/* /w /w/* /health /app /app/*
+	# `/__guide/*` 也必须在这里：新手引导的「知道了 / 去连接 / 先随便看看」是
+	# POST 到这两个路径的（页面和 App 共用同一份 guide.py）。漏掉后 Caddy 的
+	# file_server 只收 GET/HEAD，直接回 405 Method Not Allowed，三个按钮全哑。
+	@api path /v1/* /api /api/* /s /s/* /manage /manage/* /w /w/* /health /app /app/* /__guide/*
 	handle @api {
 		reverse_proxy https://127.0.0.1:8443 {
 			transport http {

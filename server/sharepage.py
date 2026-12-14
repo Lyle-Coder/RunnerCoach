@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import html
 import urllib.parse
+
+from garmin_cn import i18n as I18N
 from pathlib import Path
 
 import share
@@ -77,7 +79,7 @@ def render(meta: dict, base: str) -> str:
         f"{km_txt} 公里" if km_txt else "", pace and f"配速 {pace}" or "",
         "来自 RunnerCoach") if x)
     when_html = (f'<div class="when">{_e(day_txt)}</div>' if day_txt else "")
-    return f"""<!doctype html><html lang="zh-CN"><head>
+    return I18N.localize_html(f"""<!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
@@ -115,7 +117,7 @@ a{{color:#9CC6FF;text-decoration:none}}
     这张链接 90 天后失效。</p>
 <div class="foot"><span>RunnerCoach</span>
 <a href="/app/login">我也想用 ›</a></div>
-</div></body></html>"""
+</div></body></html>""")
 
 
 MISS = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -155,12 +157,20 @@ def _base(handler) -> str:
     return f"https://{host}"
 
 
+def _lang(handler) -> str:
+    al = (handler.headers.get("Accept-Language") or "").lower()
+    return "en" if al.startswith("en") else "zh"
+
+
 def handle(handler) -> None:
     """`/s/<token>` 与 `/s/<token>/card.png`（`/s/<token>.png` 也认）。"""
+    lang = _lang(handler)
     path = urllib.parse.urlsplit(handler.path).path
     rel = path[len("/s"):].strip("/")
     if not rel:
-        return _send(handler, MISS.encode("utf-8"), "text/html; charset=utf-8", 404)
+        with I18N.use_lang(lang):
+            return _send(handler, I18N.localize_html(MISS).encode("utf-8"),
+                         "text/html; charset=utf-8", 404)
 
     if rel.endswith("/card.png") or rel.endswith(".png"):
         # 两种写法都认：`/s/<t>/card.png`（页面里用的）和 `/s/<t>.png`（手打的）。
@@ -168,20 +178,24 @@ def handle(handler) -> None:
         token = rel[: -len("/card.png")] if rel.endswith("/card.png") else rel[:-4]
         meta = share.get(token, touch=False)
         if not meta:
-            return _send(handler, MISS.encode("utf-8"),
-                         "text/html; charset=utf-8", 404)
+            with I18N.use_lang(lang):
+                return _send(handler, I18N.localize_html(MISS).encode("utf-8"),
+                             "text/html; charset=utf-8", 404)
         p = share.png_path(token)
         try:
             raw = Path(p).read_bytes()
         except OSError:
-            return _send(handler, MISS.encode("utf-8"),
-                         "text/html; charset=utf-8", 404)
+            with I18N.use_lang(lang):
+                return _send(handler, I18N.localize_html(MISS).encode("utf-8"),
+                             "text/html; charset=utf-8", 404)
         # token 不可变，图片可以长缓存；换图就换 token
         return _send(handler, raw, "image/png", 200,
                      cache="public, max-age=86400")
 
     meta = share.get(rel, touch=True)
     if not meta:
-        return _send(handler, MISS.encode("utf-8"), "text/html; charset=utf-8", 404)
+        with I18N.use_lang(lang):
+            return _send(handler, I18N.localize_html(MISS).encode("utf-8"),
+                         "text/html; charset=utf-8", 404)
     return _send(handler, render(meta, _base(handler)).encode("utf-8"),
                  "text/html; charset=utf-8", 200, cache="no-store")

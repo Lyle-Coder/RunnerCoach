@@ -25,6 +25,8 @@ import json
 import re
 from typing import Any
 
+from . import i18n as I18N
+
 # ---- 可评估的动作 -----------------------------------------------------------
 # 选动作的标准：有公开的观察点判据（FMS 七项 / NASM-CES 过顶深蹲），
 # 且都是跑者薄弱项的直接投影。每张照片只评一个动作、一个角度。
@@ -649,7 +651,11 @@ def assess(image_b64: str, move_id: str, note: str = "",
     last_err = "未知"
     plan = [(True, ask, 900), (False, ask, 900)]
     for attempt, (json_mode, text, cap) in enumerate(plan):
-        r = llm.chat([{"role": "system", "content": SYSTEM},
+        _sys = SYSTEM
+        if I18N.is_en():
+            _sys += ("\n\nLanguage: write evidence/note/plan text in English. "
+                     "Keep the JSON keys and the four levels unchanged.")
+        r = llm.chat([{"role": "system", "content": _sys},
                       {"role": "user", "content": [
                           {"type": "text", "text": text}, img]}],
                      temperature=0.2, max_tokens=cap, json_mode=json_mode)

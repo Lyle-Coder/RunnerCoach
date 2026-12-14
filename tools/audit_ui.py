@@ -84,6 +84,7 @@ function audit() {
     tiny: [],          // <11px 的文本
     clickable: [],     // 可点元素高度 <40
     clipped: [],       // 被 nowrap/ellipsis 截掉的关键数值
+    truncated: [],       // 其它被 ellipsis/nowrap 截掉的可见文案
     banned: []
   };
   // 字号：走文本节点，避免量到空容器
@@ -128,6 +129,18 @@ function audit() {
     if (ve.scrollWidth > ve.clientWidth + 1) {
       out.clipped.push((ve.innerText || '').trim().slice(0, 16));
     }
+  }
+  // 非关键数值的截断：英文文案变长后最容易在固定高卡片里被 …
+  // 只看真的带 ellipsis / nowrap + overflow 的元素，滚动容器不算。
+  var all = d.querySelectorAll('*');
+  for (var ai = 0; ai < all.length; ai++) {
+    var ae = all[ai];
+    if (!ae.clientWidth || ae.scrollWidth <= ae.clientWidth + 1) continue;
+    var acs = w.getComputedStyle(ae);
+    if (acs.textOverflow !== 'ellipsis' && acs.whiteSpace !== 'nowrap') continue;
+    if (acs.overflow === 'visible' && acs.overflowX === 'visible') continue;
+    var at = (ae.innerText || '').trim().replace(/\\s+/g, ' ');
+    if (at) out.truncated.push({text: at.slice(0, 28), cls: ae.className || ae.tagName});
   }
   var body = (d.body.innerText || '');
   var bannedList = %s;

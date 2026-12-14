@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>2026 年报 · 关键词徽章</title>
+<style>
+  :root{
+    --bg:#070B12; --surface:#0D141F; --surface-2:#111B29;
+    --line:rgba(255,255,255,.065); --line-strong:rgba(255,255,255,.12);
+    --ink:#E9F0F8; --ink-2:#A6B8CD; --ink-3:#7A8DA4;
+    --brand:#2563EB; --brand-ink:#9CC6FF; --cyan:#22D3EE;
+    --ok:#3FD39A; --warn:#F5A524; --bad:#F2555A; --blue:#5EA0FF;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:1080px;margin:0 auto;padding:36px 24px 72px}
+  h1{font-size:22px;margin:0 0 6px;font-weight:650}
+  .sub{color:var(--ink-3);font-size:13px;margin:0 0 28px}
+  h2{font-size:14px;color:var(--ink-2);font-weight:600;margin:34px 0 14px;
+    letter-spacing:.3px}
+  .result{background:var(--surface);border:1px solid var(--line);border-radius:20px;
+    padding:24px;display:grid;grid-template-columns:120px 1fr;gap:22px;align-items:center}
+  .result .big{font-size:40px;font-weight:700;letter-spacing:-1px;line-height:1.1}
+  .result .ev{color:var(--ink-3);font-size:12px;margin-top:8px;line-height:1.6}
+  .subs{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+  .subs span{font-size:12px;color:var(--ink-2);border:1px solid var(--line-strong);
+    padding:4px 10px;border-radius:999px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:18px}
+  .kw{background:var(--surface);border:1px solid var(--line);border-radius:16px;
+    padding:18px 16px;display:flex;gap:14px;align-items:flex-start}
+  .kw svg{flex:0 0 68px;width:68px;height:68px}
+  .kw b{display:block;font-size:15px;font-weight:650;margin:2px 0 4px}
+  .kw small{display:block;color:var(--ink-3);font-size:11px;line-height:1.55}
+  .kw .rule{margin-top:6px;color:var(--ink-2);font-size:10.5px;opacity:.8}
+  .mountain{color:var(--warn)} .long{color:var(--cyan)} .speed{color:var(--bad)}
+  .frequent{color:var(--ok)} .weekend{color:var(--brand-ink)} .night{color:var(--blue)}
+  .morning{color:var(--warn)} .first_marathon{color:var(--warn)}
+  .return{color:var(--ok)} .steady{color:var(--brand-ink)} .start{color:var(--ink-2)}
+  .foot{margin-top:36px;color:var(--ink-3);font-size:11px;line-height:1.8;
+    border-top:1px solid var(--line);padding-top:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>2026 年报 · 关键词徽章</h1>
+  <p class="sub">规约 v1：96×96、外环 1 px、母题 56 区域、右下 2.5 px 锚点；一线一强调色。</p>
+
+  <h2>本机实测结果（用于校验判定，不是示例）</h2>
+  <div class="result">
+    <svg viewBox="0 0 96 96" aria-label="长距离型">
+      <circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,.12)"/>
+      <g class="long" fill="none" stroke="currentColor" stroke-width="1.8"
+         stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 62h56"/>
+        <path d="M24 62c8-13 18-20 32-24" opacity=".55"/>
+        <circle cx="60" cy="37" r="3" fill="currentColor" stroke="none"/>
+      </g>
+      <circle cx="72" cy="72" r="2.5" fill="#22D3EE"/>
+    </svg>
+    <div>
+      <div class="big">长距离型</div>
+      <div class="ev">24 次 ≥25 km，最长 59.2 km<br>「长距离是你的主场」</div>
+      <div class="subs">
+        <span>副标签 · 速度型：32 次高强度，2 个距离比去年快</span>
+        <span>副标签 · 高频型：249 天在动，占 72%</span>
+      </div>
+    </div>
+  </div>
+
+  <h2>全部徽章（11 个，含兜底）</h2>
+  <div class="grid">
+
+    <div class="kw">
+      <svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,.12)"/>
+        <g class="mountain" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 68l16-26 12 14 12-20 16 32"/><path d="M34 68h28" opacity=".5"/>
+        </g><circle cx="72" cy="72" r="2.5" fill="#F5A524"/></svg>
+      <div><b>山路型</b><small>爬升/里程 ≥18 m/km<br>且越野 ≥5 次</small>
+        <div class="rule">动效：山脊描绘 900 ms</div></div>
+    </div>
+
+    <div class="kw">
+      <svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,.12)"/>
+        <g class="long" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 62h56"/><path d="M24 62c8-13 18-20 32-24" opacity=".55"/>
+          <circle cx="60" cy="37" r="3" fill="currentColor" stroke="none"/>
+        </g><circle cx="72" cy="72" r="2.5" fill="#22D3EE"/></svg>
+      <div><b>长距离型</b><small>≥25 km 达 12 次<br>或 ≥30 km 达 8 次</small>
+        <div class="rule">动效：远点右移 800 ms</div></div>
+    </div>
+
+    <div class="kw">
+      <svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,.12)"/>
+        <g class="speed" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M26 34h18"/><path d="M24 48h28"/><path d="M28 62h16"/>
+        </g><circle cx="66" cy="48" r="3" fill="#F2555A"/>
+        <circle cx="72" cy="72" r="2.5" fill="#F2555A"/></svg>
+      <div><b>速度型</b><small>高强度 ≥20 次<br>且 ≥2 个距离 PB</small>
+        <div class="rule">动效：三线依次划入</div></div>
+    </div>
+
+    <div class="kw">
+      <svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,.12)"/>
+        <g class="frequent" stroke="currentColor" stroke-width="1.4" fill="none">
+          <rect x="24" y="30" width="10" height="10" fill="currentColor" stroke="none"/>
+          <rect x="38" y="30" width="10" height="10" fill="currentColor" stroke="none" opacity=".55"/>
+          <rect x="52" y="30" width="10" height="10"/>
+          <rect x="24" y="44" width="10" height="10" fill="currentColor" stroke="none" opacity=".8"/>
+          <rect x="38" y="44" width="10" height="10" fill="currentColor" stroke="none"/>
+          <rect x="52" y="44" width="10" height="10" fill="currentColor" stroke="none" opacity=".35"/>
+          <rect x="24" y="58" width="10" height="10"/>
+          <rect x="38" y="58" width="10" height="10" fill="currentColor" stroke="none" opacity=".7"/>
+          <rect x="52" y="58" width="10" height="10" fill="currentColor" stroke="none"/>
+        </g><circle cx="72" cy="72" r="2.5" fill="#3FD39A"/></svg>
+      <div><b>高频型</b><small>活跃天数 ≥55%</small>
+        <div class="rule">动效：点阵依次亮 8 ms/格</div></div>
+    </div>
+
+    <div class="kw">
+      <svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,.12)"/>
+        <g class="weekend" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <rect x="22" y="38" width="22" height="22" rx="3"/>
+          <rect x="50" y="30" width="22" height="22" rx="3" opacity=".55"/>
+        </g><circle cx="72" cy="72" r="2.5" fill="#9CC6FF"/></svg>
+      <div><b>周末战士</b><small>周末里程占比 ≥55%</small>
+        <div class="rule">动效：两块错峰浮现</div></div>
+    </div>
+
+    <div class="kw">
+      <svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,.12)"/>
+        <g class="night" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M56 34a15 15 0 100 28 12 12 0 010-28z"/>
+          <path d="M32 38h6M28 50h5"/>
+        </g><circle cx="72" cy="72" r="2.5" fill="#5EA0FF"/></svg>
+      <div><b>夜跑型</b><small>19 点后出发 ≥45%</small>
+        <div class="rule">动效：月牙升起 700 ms</div></div>
+    </div>
+
+    <div class="kw">
+      <svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,.12)"/>
+        <g class="morning" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M26 60h44"/><path d="M36 60a12 12 0 0124 0"/>
+          <path d="M48 38v-6M30 44l-4-4M66 44l4-4"/>
+        </g><circle cx="72" cy="72" r="2.5" fill="#F5A524"/></svg>
+      <div><b>晨跑型</b><small>05:00–08:59 出发 ≥45%</small>
+        <div class="rule">动效：半日升起</div></div>
+    </div>
+
+    <div class="kw">
+      <svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,.12)"/>
+        <g class="first_marathon" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <circle cx="48" cy="44" r="13"/>
+          <path d="M40 55l-5 15 13-7 13 7-5-15"/>
+        </g><circle cx="72" cy="72" r="2.5" fill="#F5A524"/></svg>
+      <div><b>首马年</b><small>今年首次完成全马<br>往年没有</small>
+        <div class="rule">动效：绶带展开 scale</div></div>
+    </div>
+
+    <div class="kw">
+      <svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,.12)"/>
+        <g class="return" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M64 34a20 20 0 11-7-4"/><path d="M64 26v9h-9"/>
+        </g><circle cx="72" cy="72" r="2.5" fill="#3FD39A"/></svg>
+      <div><b>回归年</b><small>年内空档 ≥60 天<br>之后又跑 ≥10 次</small>
+        <div class="rule">动效：箭头描绘 900 ms</div></div>
+    </div>
+
+    <div class="kw">
+      <svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,.12)"/>
+        <g class="steady" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 52h12l5-10 6 20 6-14 5 4h22"/>
+        </g><circle cx="72" cy="72" r="2.5" fill="#9CC6FF"/></svg>
+      <div><b>稳定型</b><small>周里程波动 ≤0.35<br>且 ≥30 周</small>
+        <div class="rule">动效：线一次描完</div></div>
+    </div>
+
+    <div class="kw">
+      <svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="44" fill="none" stroke="rgba(255,255,255,.12)"/>
+        <g class="start" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M26 62h44" opacity=".5"/><circle cx="40" cy="50" r="4" fill="currentColor" stroke="none"/>
+        </g><circle cx="72" cy="72" r="2.5" fill="#7A8DA4"/></svg>
+      <div><b>起步年</b><small>以上都不满足<br>（兜底）</small>
+        <div class="rule">动效：点落到起跑线</div></div>
+    </div>
+
+  </div>
+
+  <div class="foot">
+    一致性：11 个徽章的圆环、母题区域、锚点位置完全一致；线宽统一 1.8（96 画布），
+    导出 3× 时按比例放大。徽章内不放文字和数字，标签与证据放外部。<br>
+    颜色取自 design token：--warn / --cyan / --bad / --ok / --brand-ink / --blue / --ink-3。
+  </div>
+</div>
+</body>
+</html>

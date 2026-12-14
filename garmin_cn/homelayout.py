@@ -3,7 +3,8 @@
 
 存在 `data/home_layout.json`：
 
-    {"order": ["hero", "load", ...], "off": ["reading", "group"]}
+    {"order": ["hero", "load", ...], "off": ["reading", "group"],
+     "expanded": ["hero", "meal"]}
 
 为什么不用 localStorage：本地服务每次启动换端口，origin 跟着变，存不住
 （serve.py 里那条登录提醒的注释已经踩过这个坑）。所以布局和运动设置一样，
@@ -37,6 +38,9 @@ MODULES = (
      "cat": "今日", "on": True},
     {"id": "plan", "name": "训练计划", "desc": "今天或下一次的课",
      "cat": "今日", "on": True},
+    {"id": "rest", "name": "今日休息",
+     "desc": "一键把今天改成休息，或恢复课表",
+     "cat": "训练", "on": False},
     {"id": "upcoming", "name": "赛事提醒", "desc": "临近的比赛与待办",
      "cat": "今日", "on": True},
     {"id": "week", "name": "最近活动", "desc": "最近 7 天里程与训练样本",
@@ -50,6 +54,17 @@ MODULES = (
     {"id": "hist_recent", "name": "最近 5 条活动",
      "desc": "最近 5 条活动，点开看活动图",
      "cat": "历史", "on": False},
+
+    {"id": "meal", "name": "饮食记录",
+     "desc": "快捷食物一点就记，不用打开 AI 教练",
+     "cat": "饮食", "on": False},
+
+    {"id": "nap", "name": "小睡补录",
+     "desc": "15–90 分钟一点就记，不再跳补录页",
+     "cat": "睡眠", "on": False},
+    {"id": "weight", "name": "记体重",
+     "desc": "体脂秤没同步时手动记一条",
+     "cat": "身体", "on": False},
 
     {"id": "group", "name": "训练小组",
      "desc": "单组显示本周榜 / 赛事 / 动态；多组显示汇总",
@@ -114,7 +129,9 @@ def load() -> dict:
     for k in DEFAULT_OFF:
         if k not in saved and k not in off:
             off.append(k)
-    return {"order": order, "off": off}
+    # 展开状态只记 id；没存过的默认收起（首次升级后首页就是缩略卡片）
+    expanded = _clean(raw.get("expanded"))
+    return {"order": order, "off": off, "expanded": expanded}
 
 
 def is_default(layout: dict) -> bool:
@@ -123,8 +140,22 @@ def is_default(layout: dict) -> bool:
             and set(layout.get("off") or ()) == set(DEFAULT_OFF))
 
 
-def save(order, off=()) -> dict:
-    """写布局。`order` 会补齐全部模块（缺的追加到末尾），返回值同 `load()`。"""
+_UNSET = object()
+
+
+def save(order, off=(), expanded=_UNSET) -> dict:
+    """写布局。`order` 会补齐全部模块（缺的追加到末尾），返回值同 `load()`。
+
+    `expanded` 不传时保留盘上已有的展开状态：设置页的排序/勾选自动保存
+    不能顺手把「哪些卡展开了」清空。
+    """
+    if expanded is _UNSET:
+        try:
+            _raw = json.loads(PATH.read_text(encoding="utf-8"))
+            expanded = _raw.get("expanded") if isinstance(_raw, dict) else []
+        except (OSError, ValueError):
+            expanded = []
+    expanded = _clean(expanded)
     order = _clean(order)
     if not order:
         order = list(DEFAULT_ORDER)
@@ -132,7 +163,7 @@ def save(order, off=()) -> dict:
         if k not in order:
             order.append(k)
     off = [k for k in _clean(off) if k in order]
-    data = {"order": order, "off": off}
+    data = {"order": order, "off": off, "expanded": expanded}
     # 让 OSError 冒到调用方（设置页要能说「保存失败」），这里只保证临时文件清理。
     PATH.parent.mkdir(parents=True, exist_ok=True)
     temporary = PATH.with_name(f".home_layout-{uuid.uuid4().hex}.tmp")
@@ -143,6 +174,12 @@ def save(order, off=()) -> dict:
     finally:
         temporary.unlink(missing_ok=True)
     return data
+
+
+def set_expanded(seq) -> dict:
+    """只改展开状态，不动顺序与开关。"""
+    lay = load()
+    return save(lay["order"], lay["off"], seq)
 
 
 def reset() -> None:

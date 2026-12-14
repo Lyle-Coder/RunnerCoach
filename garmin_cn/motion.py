@@ -658,8 +658,13 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
                 # 尺寸以「真正送进浏览器的那个文件」为准：转码时 ffmpeg 已经把旋转
                 # 烘进像素、矩阵归一了，拿它的 tkhd 才是画面真实朝向。
                 real = clip_mod.probe(Path(src))
+                disp = False
                 if real.get("w") and real.get("h"):
                     vw, vh = real["w"], real["h"]
+                    # probe 的 w/h 已经是**显示尺寸**（tkhd 带 90°/270° 矩阵时它
+                    # 按矩阵对调过）。页面拿到这个标记就不要再按 rotate 转一次 ——
+                    # 转码后的文件矩阵已归一，浏览器解码出来本来就是正的。
+                    disp = True
                     k = min(1200 / max(vw, vh), 1.0)
                     vw, vh = max(int(vw * k), 1), max(int(vh * k), 1)
                 else:
@@ -671,6 +676,8 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
                     "local": str(Path(src).resolve()),
                     "kind": "video",
                     "w": vw, "h": vh,
+                    # w/h 是否「已经摆正」（显示尺寸）：true 时页面不能再转
+                    "disp": disp,
                     "dur": round(float(pick["dur"]), 2), "name": pick["name"],
                     "gap": pick["gap_m"], "approx": bool(pick.get("approx")),
                     "lead": CLIP_LEAD,
@@ -749,13 +756,22 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
 # 像「底图被放大裁切」；偏小的一边又缩在一角。两种都是同一件事。
 # 这里把底图和轨迹用**同一组**仿射变换一起缩放到目标占比并居中：
 # 变换同时作用于底图位图与所有轨迹/照片坐标，地理对齐一点不变。
-VIEW_W, VIEW_H = 0.66, 0.70     # 轨迹外框目标占画布宽 / 高的比例
+VIEW_W, VIEW_H = 0.66, 0.70     # 轨迹外框的「理想」占画布比例（见下方 k 下限）
 VIEW_CY = 0.53                  # 目标中心略低于正中，给顶部 HUD 让位
-VIEW_K_MIN, VIEW_K_MAX = 0.60, 1.50
+# k 下限必须是 1：底图整张被画成 W*k × H*k，k<1 就盖不满画布、四周露深色底。
+# 于是「理想占比」只是上限意图——轨迹偏大时 k 落在 1，占比由原图决定；
+# 轨迹偏小时 k 放大到上限，占比才回到 66%/70%。_fit_zoom 保证了原图外框
+# 最多占 904×1744（PAD=44 的 BASE 坐标系 ×2），k=1 时仍在画布内，不会裁轨迹。
+VIEW_K_MIN, VIEW_K_MAX = 1.00, 1.50
 
 
 def _view_fit(pts: list[tuple[float, float]]) -> dict:
-    """算 (k, dx, dy)：`(x,y) -> (x*k+dx, y*k+dy)`，底图与轨迹一起用。"""
+    """算 (k, dx, dy)：`(x,y) -> (x*k+dx, y*k+dy)`，底图与轨迹一起用。
+
+    底图铺满的条件：整张图画到 [dx, dx+W*k] × [dy, dy+H*k] 后必须盖住
+    [0,W] × [0,H]。所以 k>=1 之外，还要把平移夹进 [W-W*k, 0] / [H-H*k, 0]；
+    否则轨迹中心一偏，底图就有一边露出来（k=1 时合法区间收敛成 {0}）。
+    """
     if len(pts) < 2:
         return {"k": 1.0, "dx": 0.0, "dy": 0.0, "ratio": [0.0, 0.0]}
     xs = [p[0] for p in pts]
@@ -766,8 +782,10 @@ def _view_fit(pts: list[tuple[float, float]]) -> dict:
     k = max(VIEW_K_MIN, min(VIEW_K_MAX, k))
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     tx, ty = W / 2, H * VIEW_CY
+    dx = max(W - W * k, min(0.0, tx - cx * k))
+    dy = max(H - H * k, min(0.0, ty - cy * k))
     return {"k": round(k, 4),
-            "dx": round(tx - cx * k, 1), "dy": round(ty - cy * k, 1),
+            "dx": round(dx, 1), "dy": round(dy, 1),
             "ratio": [round(bw / W, 3), round(bh / H, 3)]}
 
 
@@ -1297,6 +1315,73 @@ function paceAt(rt) {
   }
   return lastPace;
 }
+// 走势图专用：窗口原始配速，**不碰 lastPace**。paceAt 是给当前数字用的
+// 平滑值，若在折线里一帧调用 40 次会把平滑状态带跑，主数字会慢慢漂。
+function paceRaw(t) {
+  const b = Math.min(Math.max(t, 0), D.dur);
+  const a = Math.max(b - PACE_WIN, 0);
+  const dd = paceDist(b) - paceDist(a);
+  return (b - a > 0 && dd > 1) ? (b - a) / dd * 1000 : null;
+}
+
+// ---- 左上角迷你走势图（配速/心率）：最近 30 分钟，随播放头滚动。
+// 按**时间**而不是距离开窗：2km 的窗口在 5 分配速下只有 10 分钟，图线一秒一换，
+// 看不出趋势；30 分钟能看到一次完整的「起跑—巡航—后段掉速」。
+// 不足 30 分钟时从 0 开始累积，跑得越久窗口越长，到 30 分钟后开始滑动。
+// 数据都从 T/DIST/HR 现值插值得来，不另存一份历史：seek 到任意秒都能立刻
+// 反算窗口，导出逐帧渲染也不会因为「状态没走到」而画错。
+const SPARK_WIN = 1800, SPARK_N = 60;   // 窗口 30min，60 采样点（约 30s 一格）
+const KM_MARKS = (() => {
+  const out = [];
+  for (let km = 1; km * 1000 <= DIST[N - 1]; km++) {
+    let k = 0;
+    while (k + 1 < N && DIST[k + 1] < km * 1000) k++;
+    if (k < N - 1) out.push([km, k]);
+  }
+  return out;
+})();
+function hrAtT(t) {
+  let k = 0;
+  while (k + 1 < N && T[k + 1] <= t) k++;
+  const a = HR[k], b2 = HR[Math.min(k + 1, N - 1)];
+  if (a == null) return b2 == null ? null : b2;
+  if (b2 == null) return a;
+  if (T[k + 1] <= T[k]) return b2;
+  const f = Math.min(1, Math.max(0, (t - T[k]) / (T[k + 1] - T[k])));
+  return a + (b2 - a) * f;
+}
+// 画一条迷你折线：t0..t1 之间取 SPARK_N 点，fn 返回数值（null 跳过）。
+function drawSpark(x, y, w, h, t0, t1, fn, color) {
+  const vals = [];
+  for (let i = 0; i < SPARK_N; i++) {
+    const t = t0 + (t1 - t0) * i / (SPARK_N - 1);
+    const v = fn(t);
+    if (v != null && isFinite(v)) vals.push(v);
+  }
+  if (vals.length < 2) return;
+  let mn = Infinity, mx = -Infinity;
+  for (const v of vals) { if (v < mn) mn = v; if (v > mx) mx = v; }
+  if (mx - mn < 0.001) { mn -= 1; mx += 1; }
+  const pad = (mx - mn) * 0.14; mn -= pad; mx += pad;
+  ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x, y + h - .5); ctx.lineTo(x + w, y + h - .5); ctx.stroke();
+  ctx.beginPath();
+  let started = false, lastX = x, lastY = y + h / 2;
+  for (let i = 0; i < vals.length; i++) {
+    const px2 = x + w * i / (vals.length - 1);
+    const py2 = y + h - (vals[i] - mn) / (mx - mn) * h;
+    if (!started) { ctx.moveTo(px2, py2); started = true; }
+    else ctx.lineTo(px2, py2);
+    lastX = px2; lastY = py2;
+  }
+  ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.strokeStyle = color; ctx.globalAlpha = .32; ctx.lineWidth = 9; ctx.stroke();
+  ctx.globalAlpha = 1; ctx.lineWidth = 3; ctx.stroke();
+  ctx.beginPath(); ctx.arc(lastX, lastY, 5.5, 0, 7);
+  ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.beginPath(); ctx.arc(lastX, lastY, 11, 0, 7);
+  ctx.globalAlpha = .22; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1;
+}
 
 // ---- 时间轴：给「速度」设计曲线，再积分成位置
 // 原来是位置折线（KEYS），速度在进出照片处从 1x 硬切到 0.0125x——位置连着，
@@ -1446,7 +1531,11 @@ function pathOf(from, to) {
   }
   return p;
 }
-let restPath = null, donePath = new Path2D(), doneIdx = 0;
+// doneIdx 从 -1 起步：空 Path2D 的第一次 lineTo 会退化成 moveTo，
+// 所以循环必须从 k=0 把 px[0] 也喂进去，绿线才会从起点画起。
+// 原来以 0 起步时第一次喂的是 px[1]，px[0]→px[1] 那一段（trim 后约 60 m）
+// 就一直是白的 —— 表现为起点绿圆点与绿线之间脱开一截。
+let restPath = null, donePath = new Path2D(), doneIdx = -1;
 
 // ---- 底图
 // 压暗在开机时烘焙进一张离屏画布：每帧对 1080×1920 做一次 filter 是纯浪费，
@@ -1481,7 +1570,8 @@ function bakeBase() {
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d');
-  // 视口 k<1 时底图盖不满画布，先铺一层看板底色，边缘才不会露出纯黑
+  // v46 起 k>=1 且 (dx,dy) 已夹进合法区间，底图正常会盖满画布；这层底色
+  // 只作安全网：底图解码失败 / 尺寸异常时边缘才不会露出纯黑。
   g.fillStyle = '#0E131A'; g.fillRect(0, 0, W, H);
   // 高德静态图是浅底，压在深色看板上会抢主体，压暗到「看得到路名」就够。
   // 9 参 drawImage：源是全图，目标按 view 变换；Python 侧的轨迹点已用
@@ -1518,7 +1608,9 @@ function drawTrack(rt, hd) {
   ctx.strokeStyle = 'rgba(6,10,14,.55)'; ctx.lineWidth = 10; ctx.stroke(restPath);
   ctx.strokeStyle = 'rgba(255,255,255,.42)'; ctx.lineWidth = 6; ctx.stroke(restPath);
 
-  // donePath 只走到 i-1：i-1 与车头之间那半个点由车头圆点盖住
+  // donePath 只走到 i-1：i-1 与车头之间那半个点由车头圆点盖住。
+  // doneIdx 初值 -1 让循环从 k=0 起，空路径首个 lineTo 会落到 px[0]，
+  // 起点那一段才不会漏（见 doneIdx 声明处的说明）。
   const last = Math.max(i - 1, 0);
   if (last < doneIdx) { donePath = pathOf(0, last + 1); doneIdx = last; }
   for (let k = doneIdx + 1; k <= last; k++) donePath.lineTo(px[k], py[k]);
@@ -1552,6 +1644,41 @@ function drawTrack(rt, hd) {
     if (ctx.roundRect) ctx.roundRect(ex0 - hf0, ey0 - hf0, hf0 * 2, hf0 * 2, 2.5);
     else ctx.rect(ex0 - hf0, ey0 - hf0, hf0 * 2, hf0 * 2);
     ctx.fillStyle = '#E05555'; ctx.fill(); ctx.stroke();
+  }
+
+  // 每公里打点：只在经过后显示，不提前标注。KM_MARKS 在载入时算好，
+  // 逐帧只查表；T[k] 是该公里点的时间，用 T[k] <= rt 判断，seek 到任意秒
+  // 都能立刻得出该显示哪些点。黑圆点 + 白数字居中，圆半径按数字宽度自适应
+  // （两位数 10/11 也放得下），一圈细白描边让黑点从绿线/底图上浮出来。
+  // 贴着轨迹铺：**不左右平移、不跳过**。相邻公里挨得近就让它重叠 —— 号码
+  // 一个都不能少，重叠远比漏号可接受（之前按 40px 圆心距做避让，实际每公里
+  // 只有 15~20px，看着并不重叠也被判成碰撞，于是成片漏号）。
+  // 唯一要处理的例外：两个公里落到同一个采样点时（采样比 1km 还稀），沿
+  // **轨迹切线**错开半格，否则后画的会把前一个整块盖掉。
+  // 升序遍历：大数字后画，自然压在小数字上面（用户要求「大的在上」）。
+  const usedK = new Map();
+  for (const [km, k] of KM_MARKS) {
+    if (T[k] > rt) continue;   // 还没跑到：不画，不提前透露后面的公里点
+    const label = String(km);
+    ctx.font = '700 26px ' + F;
+    const rad = Math.max(19, ctx.measureText(label).width / 2 + 9);
+    const i0 = Math.max(0, k - 1), i1 = Math.min(N - 1, k + 1);
+    const tx = px[i1] - px[i0], ty = py[i1] - py[i0];
+    const tlen = Math.sqrt(tx * tx + ty * ty) || 1;
+    const cnt = usedK.get(k) || 0;
+    usedK.set(k, cnt + 1);
+    // 同一采样点撞车时**往前走**：往后退会让 6 画到 5 的前面（用户看到的
+    // 「5 出现在 6 后面」就是这个）。方向必须和行进方向一致。
+    const ahead = cnt * rad * 0.95;
+    const lx = px[k] + tx / tlen * ahead;
+    const ly = py[k] + ty / tlen * ahead;
+    ctx.beginPath(); ctx.arc(lx, ly, rad, 0, 7);
+    ctx.fillStyle = '#0F1319'; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.88)'; ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(label, lx, ly + 1);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   }
 
   // 照片点
@@ -1696,41 +1823,42 @@ function drawHud(hd, rt) {
   rr(52, 220, 506, 238, 26);
   ctx.strokeStyle = 'rgba(255,255,255,.08)'; ctx.lineWidth = 1.5; ctx.stroke();
 
-  // 里程（同样插值：1 Hz 采样直接取值会一秒一跳）
-  const km = ((DIST[j] + (DIST[i] - DIST[j]) * f) / 1000).toFixed(2);
-  ctx.font = '700 92px ' + F; ctx.fillStyle = '#fff';
-  ctx.fillText(km, 78, 328);
-  const kw = ctx.measureText(km).width;
-  ctx.font = '600 30px ' + F; ctx.fillStyle = '#93A1B0';
-  ctx.fillText('km', 78 + kw + 8, 328);
+  // 当前里程/配速/心率都插值：1 Hz 采样直接取值会一秒一跳
+  const curD = DIST[j] + (DIST[i] - DIST[j]) * f;
+  const kmv = (curD / 1000).toFixed(2);
+  const pace = paceAt(rt);
+  const paceV = D.is_bike ? (pace ? (3600 / pace).toFixed(1) : '—') : fmtPace(pace);
+  const paceU = D.is_bike ? 'km/h' : '/km';
+  const hrV = hrAtT(rt);
+  const hrS = hrV == null ? '—' : String(Math.round(hrV));
+  // 窗口按时间倒推 30 分钟：不足则从 0 累积，超过后随播放头滑动
+  const t0 = Math.max(0, rt - SPARK_WIN);
 
-  // 三格
-  const hrAt = (k) => { const v = HR[k]; return v == null ? null : v; };
-  const hrNow = () => {
-    const a = hrAt(j), b2 = hrAt(i);
-    if (a == null && b2 == null) return '—';
-    if (a == null) return String(Math.round(b2));
-    if (b2 == null) return String(Math.round(a));
-    return String(Math.round(a + (b2 - a) * f));
-  };
-  const cells = [
-    [D.is_bike ? '速度' : '配速', D.is_bike ? (paceAt(rt) ? (3600 / paceAt(rt)).toFixed(1) : '—') : fmtPace(paceAt(rt)), D.is_bike ? 'km/h' : '/km', '#E9EFF6'],
-    ['心率', hrNow(), 'bpm', '#FF7A6B'],
-    ['用时', fmtClock(rt), '', '#E9EFF6'],
-  ];
-  let x = 78;
-  for (const [k, v, u, color] of cells) {
-    ctx.font = '400 18px ' + F; ctx.fillStyle = '#788696';
-    ctx.fillText(k, x, 386);
-    ctx.font = '700 37px ' + F; ctx.fillStyle = color;
-    ctx.fillText(v, x, 428);
-    if (u) {
-      const vw = ctx.measureText(v).width;
-      ctx.font = '600 20px ' + F; ctx.fillStyle = '#8494A3';
-      ctx.fillText(u, x + vw + 4, 428);
-    }
-    x += k === '配速' ? 168 : 172;
-  }
+  // 配速（主数字）+ 最近 30 分钟走势
+  ctx.font = '400 18px ' + F; ctx.fillStyle = '#788696';
+  ctx.fillText(D.is_bike ? '速度' : '配速', 78, 268);
+  ctx.font = '700 46px ' + F; ctx.fillStyle = '#E9EFF6';
+  ctx.fillText(paceV, 78, 322);
+  const paceW = ctx.measureText(paceV).width;   // 必须在 46px 下量，切小字再量会压到数字上
+  ctx.font = '600 20px ' + F; ctx.fillStyle = '#8494A3';
+  ctx.fillText(paceU, 78 + paceW + 8, 322);
+  drawSpark(286, 252, 250, 74, t0, rt,
+    (t) => { const p = paceRaw(t); return D.is_bike ? (p ? 3600 / p : null) : p; },
+    '#E9EFF6');
+
+  // 心率（同窗口）+ 走势
+  ctx.font = '400 18px ' + F; ctx.fillStyle = '#788696';
+  ctx.fillText('心率', 78, 372);
+  ctx.font = '700 42px ' + F; ctx.fillStyle = '#FF7A6B';
+  ctx.fillText(hrS, 78, 420);
+  const hrW = ctx.measureText(hrS).width;
+  ctx.font = '600 20px ' + F; ctx.fillStyle = '#8494A3';
+  ctx.fillText('bpm', 78 + hrW + 8, 420);
+  drawSpark(286, 352, 250, 68, t0, rt, hrAtT, '#FF7A6B');
+
+  // 距离 · 用时同一行（原来里程是大字、用时在三格里，读起来是三件事）
+  ctx.font = '700 27px ' + F; ctx.fillStyle = '#B6C3D0';
+  ctx.fillText(kmv + ' km  ·  ' + fmtClock(rt), 78, 450);
 }
 
 // ---- 底部进度
@@ -1858,8 +1986,32 @@ async function loadClipImages(run) {
   } catch (e) { /* 没有原生帧（PC 端 / 老服务）就走页面预抽兜底 */ }
 }
 
+// 这一段素材**真正的画面比例**：以解码出来的帧为准。
+//
+// 为什么要这样：`clip.w/h/rotate` 是**登记值**（导入时按容器元数据记的），转码、
+// 丢掉 orientation hint、或者登记那一刻判断错了，都会和实际帧对不上。拿登记值
+// 去定卡片的框，横屏素材就会被塞进竖格子 —— 成片里就是「人被拉长、字幕变瘦」。
+// 而 `<video>` 的 videoWidth/Height 是**已经应用过旋转矩阵**的显示尺寸，
+// 原生预抽帧（VPRE）也已经把旋转烘进像素，两者都直接可用、都不需要再转。
+//
+// 返回 [宽, 高, 是否已摆正]：第三项为 true 时，调用方**不能再转一次**。
+function clipFrame(c) {
+  // ① 后端已经用 probe 读过**真正送进浏览器的那个文件**：w/h 就是显示尺寸，
+  //    直接信它（不按 rotate 再转）——最稳，且不会随视频加载时机抖动。
+  if (c.disp && c.w && c.h) return [c.w, c.h, true];
+  // ② 老数据没有 disp 标记：退到运行时。`videoWidth/Height` 已应用旋转矩阵，
+  //    原生预抽帧（VPRE）也把旋转烘进像素了，两者都是「已摆正」。
+  const v = VIDS.get(c.src);
+  if (v && v.videoWidth && v.videoHeight) return [v.videoWidth, v.videoHeight, true];
+  if (VPRE.src === c.src && VPRE.w && VPRE.h) return [VPRE.w, VPRE.h, true];
+  const rot = (((c.rotate || 0) % 360) + 360) % 360;
+  const swp = (rot === 90 || rot === 270);
+  const cw = c.w || 1080, ch = c.h || 1920;
+  return [swp ? ch : cw, swp ? cw : ch, false];
+}
+
 function preSize(clip) {
-  const cw0 = clip.w || 1080, ch0 = clip.h || 1920;
+  const [cw0, ch0] = clipFrame(clip);
   const k = Math.min(840 / cw0, 780 / ch0, 1.5);
   const cw = Math.max(1, Math.round(cw0 * k)), ch = Math.max(1, Math.round(ch0 * k));
   const s = Math.min(1, PRE_LONG / Math.max(cw, ch));
@@ -2052,13 +2204,14 @@ function videoFrame(src, v, w, h, rot) {
 function popLayout(p, picked) {
   if (p.clip) {
     const c = p.clip;
-    // 旋转 90/270 时卡片要竖着放：w/h 是原画幅，外接框得交换，
-    // 否则竖拍素材会被压进横卡片里（真机上「竖屏被压成横屏」就是这个）。
-    const rot = (c.rotate || 0) % 360;
-    const rw = (rot === 90 || rot === 270) ? c.h : c.w;
-    const rh = (rot === 90 || rot === 270) ? c.w : c.h;
-    const k = Math.min(840 / rw, 780 / rh, 1.5);
-    return { cells: [[Math.round(rw * k), Math.round(rh * k)]], crop: false };
+    // 卡片框按**解码出来的画面比例**定（见 clipFrame）：登记值只作兜底。
+    // 以前用 c.w/h 再按 rotate 对调一次 —— 转码后的文件已经是显示尺寸了，
+    // 那一步等于把横屏又转回竖的，横屏素材就被压成竖卡片（用户报的那个）。
+    const f = clipFrame(c);
+    const iw = f[0], ih = f[1];
+    const k = Math.min(840 / iw, 780 / ih, 1.5);
+    return { cells: [[Math.round(iw * k), Math.round(ih * k)]], crop: false,
+             rot: f[2] ? 0 : ((((c.rotate || 0) % 360) + 360) % 360) };
   }
   const shots = ((picked || p.shots) || []).slice(0, 2);
   // 单张等比完整显示（裁掉内容最可惜）；两张统一成同样大小的格子 + 中心裁切，
@@ -2103,9 +2256,19 @@ function drawCell(im, s, x, y, w, h, crop) {
 
 // 按素材的显示旋转把一帧画进 (x,y,w,h)。w/h 已经是**旋转后**的外接框，
 // 所以 90/270 时要画一个 (h,w) 的矩形才能正好填满；不旋转时零开销。
+// 把一张位图按 cover 铺进 (x,y,w,h)：比例不一致就裁边，**绝不拉伸**。
+// 回放卡片里所有「把某个已有画面放进一个框」的地方都走它 —— 拉长一次，
+// 人脸上就是「这视频被压扁了」，而裁掉一点边几乎没人会注意。
+function coverInto(im, x, y, w, h) {
+  const iw = im.width || w, ih = im.height || h;
+  if (!iw || !ih) return;
+  const k = Math.max(w / iw, h / ih);
+  ctx.drawImage(im, x + (w - iw * k) / 2, y + (h - ih * k) / 2, iw * k, ih * k);
+}
+
 function drawRotated(im, clip, x, y, w, h) {
   const rot = (((clip && clip.rotate) || 0) % 360 + 360) % 360;
-  if (!rot) { ctx.drawImage(im, x, y, w, h); return; }
+  if (!rot) { coverInto(im, x, y, w, h); return; }
   ctx.save();
   ctx.translate(x + w / 2, y + h / 2);
   ctx.rotate(rot * Math.PI / 180);
@@ -2194,12 +2357,18 @@ function drawPop(p, e) {
       const v = VIDS.get(p.clip.src);
       // readyState < 2 也不直接画空框：videoFrame 还有首帧兜底，
       // 画出来总比空框好（空框在成片里就是一处黑屏）。
-      const rotV = ((p.clip.rotate || 0) % 360 + 360) % 360;
+      // 旋转只认 popLayout 算出来的 `lay.rot`：帧已经摆正时它是 0，
+      // 再按登记值转一次就会把画面转 90°（或者转完再拉进框里变形）。
+      const rotV = lay.rot || 0;
       const frame = v ? videoFrame(p.clip.src, v, w, h, rotV) : null;
       if (frame) {
         // 预抽帧已按显示旋转摆正，直接铺满；播放模式的 <video> 才需要转
-        if (usesPre(p.clip.src)) ctx.drawImage(frame, left + pad, top + pad, w, h);
-        else drawRotated(frame, p.clip, left + pad, top + pad, w, h);
+        if (usesPre(p.clip.src)) {
+          // cover 而不是拉伸：帧的尺寸和框对不上时宁可裁一点，也不能把人拉长
+          coverInto(frame, left + pad, top + pad, w, h);
+        } else {
+          drawRotated(frame, { rotate: rotV }, left + pad, top + pad, w, h);
+        }
       } else { ctx.fillStyle = '#141A22'; ctx.fillRect(left + pad, top + pad, w, h); }
     }
   } else {

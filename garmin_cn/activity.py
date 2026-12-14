@@ -266,6 +266,11 @@ def build_laps(splits: dict, points: list[dict], sport: str = "") -> list[dict]:
             "cad": round(statistics.fmean(cad), 1) if cad else num(l.get("averageBikeCadence")) if bike else None,
             "stride": round(statistics.fmean(stride), 1) if stride else None,
             "ele_gain": num(l.get("elevationGain")),
+            # 佳明自己标的强度类型（WARMUP/ACTIVE/RECOVERY/COOLDOWN）。
+            # 结构化训练课的「间歇」结构就靠这个字段，比按配速猜准得多，
+            # 也正是之前漏读的那个 —— 所以爬楼/间歇课会在图上退化成
+            # 「每公里 6 圈」（2026-12-03 用户报的「分圈标记丢了」）。
+            "intensity": (l.get("intensityType") or None),
             "cad_server": num(l.get("averageBikeCadence" if bike else "averageRunCadence")),
             "pwr_avg": num(l.get("averagePower")),
             "stride_server": num(l.get("strideLength")),
@@ -323,6 +328,16 @@ def _dp_keep(xs: list[float], ys: list[float], tol: float) -> list[int]:
             stack.append((i, idx))
             stack.append((idx, j))
     return [i for i, k in enumerate(keep) if k]
+
+
+def dp_keep(xs: list[float], ys: list[float], tol: float) -> list[int]:
+    """Douglas-Peucker 保留下来的下标（对外版）。
+
+    周报 / 月报要在**投影后的像素空间**里抽稀——那时容差可以直接按「差几个
+    像素」给，不同大小的格子自动拿到合适的点数。Activity 内部用的是同一套
+    实现，只是它作用在米的坐标系里。
+    """
+    return _dp_keep(xs, ys, tol)
 
 
 def build_track(details: dict, *, keep: int = TRACK_POINTS) -> list[list[float]]:
@@ -480,6 +495,18 @@ def fetch(client, activity_id: int | str, *, with_track: bool = True, sport: str
     summary = aggregate(points, sport=sport)
     summary["repaired"] = series_full.get("repaired", 0)
     summary["rescaled"] = series_full.get("rescaled", 0)
+    # 爬升：aggregate 只看时序点，而室内（跑步机 / 楼梯机）没有 GPS 也没有
+    # 气压计，`ele` 全是 None，算出来永远是 0。佳明在 summaryDTO 给了
+    # elevationGain（跑步机按坡度累计，2026-12-06 实测 18.23 km / 1400 m），
+    # 补进来。只在「没有一个点带海拔」时才多请求一次元数据，室外不受影响。
+    if not any(isinstance(p.get("ele"), (int, float)) for p in points):
+        try:
+            meta = client.activity(aid) or {}
+            eg = (meta.get("summaryDTO") or {}).get("elevationGain")
+            if eg is not None:
+                summary["ascent"] = round(float(eg))
+        except Exception:
+            pass
     # route 是「几何 + 时序」合体，播放器专用；旧 payload 没有这个键，
     # 需要 route 的调用方自己带 force 重抓一次（见 motion.ensure_route）
     from . import route as route_mod
@@ -591,6 +618,18 @@ def fetch_api(activity_id: int | str, *, sport: str = "",
     summary = aggregate(points, sport=sport)
     summary["repaired"] = series_full.get("repaired", 0)
     summary["rescaled"] = series_full.get("rescaled", 0)
+    # 爬升：aggregate 只看时序点，而室内（跑步机 / 楼梯机）没有 GPS 也没有
+    # 气压计，`ele` 全是 None，算出来永远是 0。佳明在 summaryDTO 给了
+    # elevationGain（跑步机按坡度累计，2026-12-06 实测 18.23 km / 1400 m），
+    # 补进来。只在「没有一个点带海拔」时才多请求一次元数据，室外不受影响。
+    if not any(isinstance(p.get("ele"), (int, float)) for p in points):
+        try:
+            meta = client.activity(aid) or {}
+            eg = (meta.get("summaryDTO") or {}).get("elevationGain")
+            if eg is not None:
+                summary["ascent"] = round(float(eg))
+        except Exception:
+            pass
     from . import route as route_mod
     from .cycling import analyze
     from .sports import family, profile

@@ -19,6 +19,7 @@ App 里 WebView 已经加载着 `http://127.0.0.1:<port>/`，同源就能 POST�
 from __future__ import annotations
 
 from . import design as D
+from . import i18n as I18N
 
 import datetime as dt
 import html as _h
@@ -215,7 +216,7 @@ details.adv[open] summary{margin-bottom:8px}
 .step{display:inline-block;min-width:18px;height:18px;line-height:18px;text-align:center;
   border-radius:10px;background:var(--brand-soft);color:var(--brand-ink);
   font-size:11px;margin-right:6px}
-.spin{display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,.4);
+.spin{display:inline-block;width:12px;height:12px;border:2px solid var(--ink-3,var(--line));
   border-top-color:var(--brand-ink);border-radius:50%;animation:sp .7s linear infinite;
   vertical-align:-1px}
 @keyframes sp{to{transform:rotate(360deg)}}
@@ -544,7 +545,12 @@ function errBox(j, retry) {
   const m = map[j.kind] || ['出错了', '', 'retry'];
   const d = el('div', 'err');
   d.appendChild(el('b', null, esc(m[0])));
-  d.appendChild(el('div', null, esc(j.error || '')));
+  // 后端错误文案和标题常常是同一句（如「还没配置模型服务」）：
+  // 标题已经说了，再重复一行只会把错误卡撑高，不提供新信息。
+  const errText = String(j.error || '');
+  if (errText && errText !== m[0]) {
+    d.appendChild(el('div', null, esc(errText)));
+  }
   if (m[1]) d.appendChild(el('div', 'note', esc(m[1])));
   if (j.detail) {
     /* 原文（"TypeError: Failed to fetch" 之类）收进折叠块：排障要看，
@@ -1744,6 +1750,10 @@ def render(state: dict | None = None) -> str:
     """出整页。`state` 预留：将来可以把首屏状态内联，省掉一次往返。"""
     today = dt.date.today().isoformat()
     title = "AI 教练 · RunnerCoach"
+    from . import theme as _TH
+
+    _theme_css = _TH.css()
+    _theme_bg = _TH.meta_color()
     # 简洁模式：只留「今日 / 体重」。备赛、力量、对话都是「先不用」的模块，
     # 按钮不出现比灰掉更干净——灰按钮只会让人去点它试试。
     try:
@@ -1759,15 +1769,32 @@ def render(state: dict | None = None) -> str:
         f'<button data-v="{k}"{" class=\"on\"" if i == 0 else ""}>{v}</button>'
         for i, (k, v) in enumerate(_tabs))
     body = BODY.replace("__TABS__", _tabs_html)
-    return f"""<!doctype html>
+    # 装饰层：教练页是自包含模板，不走 ui.page()，这里单独注入。
+    # 只有主题声明了 ART 才有内容，默认皮肤零开销。
+    from . import ornament as _ORN
+    from . import theme as _TH
+
+    _orn = _ORN.layer(_TH.current(), "COACH")
+    # 圣诞皮肤下加一只现成的 Lottie 圣诞老人（右下角，循环播放）。
+    # 其他皮肤不进这个分支，页面大小零影响。
+    _lt = ""
+    if _TH.current() == "xmas":
+        from . import lottie as _LT
+
+        _lt = _LT.player(width=272, right=-48, bottom=-23)
+    _orn_css = _ORN.CSS if _orn else ""
+    return I18N.localize_html(f"""<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#070B12">
+<meta name="theme-color" content="{_theme_bg}">
 <title>{_h.escape(title)}</title>
-<style>{CSS}</style>
+<style>{CSS}{_theme_css}{_orn_css}</style>
 </head><body>
+{_orn}
+{_lt}
 {body}
 <div style="display:none" id="boot">{_h.escape(json.dumps({"date": today}, ensure_ascii=False))}</div>
 <script>{JS}</script>
-</body></html>"""
+{I18N.client_js()}
+</body></html>""")

@@ -1,0 +1,1982 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1B0A0F">
+<title>AI 教练 · RunnerCoach</title>
+<style>
+:root{
+  /* 底色：4 级。页面底不用纯黑，留一点蓝，屏幕上才有层次 */
+  --bg:#070B12; --surface:#0D141F; --surface-2:#111B29; --surface-3:#16233A;
+  /* 发丝线：**白色透明，不用蓝**。蓝色描边会让整页像线框图 */
+  --line:rgba(255,255,255,.065); --line-brand:rgba(96,165,250,.22);
+  /* 比 --line 再实一档的白：开关槽、输入框底这类「需要摸得到」的控件 */
+  --line-strong:rgba(255,255,255,.12);
+  /* 文字：3 级。ink-3 也要过 4.5:1，暗屏下才读得清 */
+  --ink:#E9F0F8; --ink-2:#A6B8CD; --ink-3:#7A8DA4; --ink-inv:#F2F7FF;
+  /* 品牌 / 语义：主色只做关键动作、当前选中、数据强调，不做大面积背景 */
+  --brand:#3B82F6; --brand-soft:rgba(59,130,246,.12); --brand-ink:#9CC6FF;
+  --cyan:#22D3EE; --cyan-soft:rgba(34,211,238,.13);
+  --ok:#3FD39A; --ok-soft:rgba(63,211,154,.10);
+  --warn:#F5A524; --warn-soft:rgba(245,165,36,.10);
+  --bad:#F2555A;  --bad-soft:rgba(242,85,90,.10);
+  /* 语义色描边：比实色轻、比 soft 实，跟着皮肤一起换 */
+  --ok-line:rgba(63,211,154,.28); --warn-line:rgba(245,165,36,.28);
+  --bad-line:rgba(242,85,90,.28); --cyan-line:rgba(34,211,238,.30);
+  --blue:#5EA0FF; --blue-soft:rgba(94,160,255,.14);
+  /* 地图专用：多人共同跑过的格子（白）与波点衫的底色。
+     这两个不是界面色，是「图上的数据」，所以单列，别和 --surface 混用。 */
+  --map-shared:#F4F7FC;
+  /* 字阶：8 档，一档一职责，相邻至少差 2px */
+  --fs-dsp:32px; --fs-h1:24px; --fs-h2:20px; --fs-title:16px;
+  --fs-lead:15px; --fs-body:14px; --fs-cap:12px; --fs-micro:11px;
+  /* 间距：4pt 栅格 */
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px;
+  --sp-6:24px; --sp-8:32px;
+  /* 圆角：4 档，按组件分，不再「一张卡一个值」 */
+  --r-1:10px; --r-2:14px; --r-3:18px; --r-pill:999px;
+  /* 阴影：e1 普通卡（黑影 + 发丝线），e2 hero（品牌描边 + 蓝影，一页一处） */
+  --e1:0 1px 0 rgba(255,255,255,.03), 0 6px 18px -12px rgba(0,0,0,.9);
+  --e2:0 0 0 1px rgba(96,165,250,.20), 0 20px 44px -28px rgba(59,130,246,.45);
+}
+
+:root{
+  --surface2:var(--surface-2);
+  --line2:var(--line);
+  --ink2:var(--ink-2);
+  --muted:var(--ink-2);
+  --faint:var(--ink-3);
+  --amber:var(--warn); --amber-soft:var(--warn-soft);
+  --red:var(--bad); --red-soft:var(--bad-soft);
+  --r:var(--r-3);
+  --shadow:var(--e1);
+  /* 旧 --glow 是「品牌描边 + 蓝影」，现在只留给 hero（--e2）。
+     普通卡片一律用 --e1，所以这里指向 e1，误用也不会满屏发光。 */
+  --glow:var(--e1);
+}
+
+/* 教练页（2.1.12 按 `docs/设计语言.md` §4.11 重排）。
+   类名统一 c- 前缀：这里的 hero 是「一句结论 + 一个动作」，和首页那张
+   多格 hero 语义不同，混用会让两页互相牵连。 */
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;color:var(--ink);background:
+  radial-gradient(760px 420px at 82% -6%, rgba(59,130,246,.13), transparent 62%),
+  var(--bg);
+  background-attachment:fixed;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;line-height:1.6;font-size:var(--fs-body);
+  padding-bottom:env(safe-area-inset-bottom)}
+.wrap{max-width:720px;margin:0 auto;padding:20px 16px 32px}
+
+/* ---- 页头：kicker → h1 → 导语 → 胶囊（§4.11 第一段） ---- */
+.top{position:relative;margin-bottom:20px;padding-right:44px}
+.kicker{font-size:11px;font-weight:600;letter-spacing:2px;color:var(--brand-ink)}
+.top h1{margin:4px 0 0;font-size:24px;line-height:1.25;font-weight:600;letter-spacing:.2px}
+.lede{margin:6px 0 0;max-width:30em;font-size:14px;color:var(--ink-2)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.chip{font-size:11px;padding:4px 9px;border-radius:var(--r-pill);
+  border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2)}
+.chip:empty{display:none}
+.gear{position:absolute;right:0;top:0;width:36px;height:36px;border-radius:10px;
+  border:1px solid var(--line);background:var(--surface-2);
+  display:flex;align-items:center;justify-content:center;font-size:15px;
+  color:var(--ink-2);cursor:pointer}
+
+/* ---- 段控：44 高，选中用 surface-3 + 品牌描边 ---- */
+/* 五格分开，不套外框：外框的顶边会和选中项那道 1px 描边叠在一起，
+   看起来像「顶部框线画歪了」（2026-11-26 用户截图指出）。体态页也是这套。 */
+.tabs{display:flex;gap:4px;margin-bottom:20px}
+.tabs button{flex:1;height:44px;border:1px solid transparent;border-radius:var(--r-1);
+  background:var(--surface-2);color:var(--ink-3);font:inherit;font-size:14px;
+  font-weight:500;cursor:pointer;transition:.12s}
+.tabs button.on{background:var(--surface-3);border-color:var(--line-brand);
+  color:var(--brand-ink)}
+
+/* ---- 卡片 ---- */
+.card{background:var(--surface);border:1px solid var(--line);
+  border-radius:var(--r-3);padding:16px}
+.card+.card{margin-top:12px}
+
+/* ---- ① hero：本页唯一发光 ---- */
+.c-hero{background:linear-gradient(180deg,var(--surface-2) 0%,var(--surface) 62%);
+  box-shadow:var(--e2)}
+.c-verdict{display:flex;align-items:center;gap:8px;font-size:20px;
+  font-weight:600;line-height:1.3;letter-spacing:-.2px}
+.c-dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--ink-3)}
+.c-dot.ok{background:var(--ok);box-shadow:0 0 10px rgba(63,211,154,.5)}
+.c-dot.warn{background:var(--warn);box-shadow:0 0 10px rgba(245,165,36,.45)}
+.c-dot.bad{background:var(--bad);box-shadow:0 0 10px rgba(242,85,90,.45)}
+.c-para{margin:6px 0 0;font-size:14px;line-height:1.65;color:var(--ink-2)}
+.c-fold{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
+.c-fold>summary{cursor:pointer;font-size:12px;color:var(--ink-3);list-style:none}
+.c-fold>summary::-webkit-details-marker{display:none}
+.c-fold>summary::after{content:" ›"}
+.c-fold[open]>summary::after{content:" ⌄"}
+.c-why{margin:8px 0 0;font-size:14px;line-height:1.75;color:var(--ink-2);
+  white-space:pre-wrap}
+.c-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin-top:12px;font-size:11px;color:var(--ink-3);flex-wrap:wrap}
+
+/* ---- ② 二级：16/600 + 3px 品牌竖条 ---- */
+.c-sec{font-size:16px;font-weight:600;margin:0 0 10px;padding-left:9px;position:relative}
+.c-sec::before{content:"";position:absolute;left:0;top:3px;bottom:3px;width:3px;
+  border-radius:2px;background:var(--brand)}
+/* ---- ③ 三级：12/600 灰字，不画竖条 ---- */
+.c-lvl3{font-size:12px;font-weight:600;letter-spacing:1.2px;
+  color:var(--ink-3);margin:0 0 8px}
+.c-sub{font-size:12px;color:var(--ink-3);margin:14px 0 8px}
+
+/* ---- 按钮 ---- */
+.btn{border:1px solid var(--line);background:var(--surface-2);color:var(--ink-2);
+  border-radius:var(--r-1);padding:9px 14px;font-size:14px;font-family:inherit;
+  cursor:pointer;white-space:nowrap}
+.btn:active{opacity:.82}
+.btn.primary{background:var(--brand);border-color:transparent;color:#04121F;
+  font-weight:600}
+.btn.sm{padding:7px 12px;font-size:12px;min-height:44px}
+.btn.wide{display:block;width:100%;text-align:center;margin-top:14px}
+.btn:disabled{opacity:.5}
+
+/* ---- 列表（做 / 不做） ---- */
+ul.list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:9px}
+ul.list li{display:flex;gap:9px;font-size:14px;line-height:1.6;color:var(--ink-2)}
+ul.list li .ic{flex:none;width:17px;height:17px;border-radius:50%;font-size:11px;
+  display:flex;align-items:center;justify-content:center;margin-top:2px;font-weight:600}
+.ic.yes{background:var(--brand-soft);color:var(--brand-ink)}
+.ic.no{background:var(--surface-3);color:var(--ink-3)}
+.ic.warn{background:var(--warn-soft);color:var(--warn)}
+.focus{font-size:14px;color:var(--ink-2);margin-top:6px}
+.c-warn{display:flex;gap:9px;background:var(--warn-soft);border-radius:10px;
+  padding:10px 12px;font-size:14px;line-height:1.55;color:var(--warn);
+  margin-top:12px}
+.note{font-size:12px;color:var(--ink-3);margin-top:6px;line-height:1.65}
+
+/* ---- 体重页：趋势与营养四格 ---- */
+svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
+.kv{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.kv div{background:var(--surface-2);border-radius:var(--r-1);padding:9px 8px;
+  text-align:center}
+.kv .v{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.kv .k{font-size:11px;color:var(--ink-3);margin-top:2px}
+
+/* ---- 骨架屏 / 错误 / 空态 ---- */
+.skel{height:14px;border-radius:6px;background:linear-gradient(90deg,#16202F 25%,#22304A 37%,#16202F 63%);
+  background-size:400% 100%;animation:sh 1.2s ease infinite;margin-bottom:9px}
+@keyframes sh{0%{background-position:100% 50%}100%{background-position:0 50%}}
+.empty{text-align:center;padding:22px 10px;color:var(--ink-3);font-size:14px;line-height:1.7}
+.empty b{display:block;color:var(--ink);font-size:15px;font-weight:600;margin-bottom:6px}
+.err{border-left:3px solid var(--bad);background:var(--bad-soft);border-radius:10px;
+  padding:12px 14px;font-size:14px;color:var(--ink-2);line-height:1.65}
+.err b{display:block;margin-bottom:4px}
+.det{margin-top:8px;font-size:12px;color:var(--ink-3)}
+.det summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
+.quote{font-size:12px;color:var(--ink-3);background:var(--surface-2);border-radius:10px;
+  padding:8px 10px;margin-top:8px;white-space:pre-wrap;max-height:160px;overflow:auto}
+
+/* ---- 对话 ---- */
+.chat{display:flex;flex-direction:column;gap:10px;min-height:40vh}
+.msg{max-width:86%;padding:10px 13px;border-radius:14px;font-size:14px;
+  line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.msg.u{align-self:flex-end;background:var(--brand);color:#F2F8FF;
+  border-bottom-right-radius:5px}
+.msg.a{align-self:flex-start;background:var(--surface);border:1px solid var(--line);
+  border-bottom-left-radius:5px}
+.msg.a.think{color:var(--ink-3)}
+.msg .tx{margin:0 0 5px}
+.msg .tx:last-child{margin-bottom:0}
+.msg .chrt{margin:9px 0 5px}
+.msg .chrt .cap{font-size:12px;color:var(--ink-3);margin-bottom:3px}
+.msg svg{width:100%;height:auto;display:block;overflow:visible}
+.msg svg .ax{stroke:var(--line);stroke-width:1}
+.msg svg .bar{fill:var(--brand,#5B9DFF)}
+.msg svg .ln{fill:none;stroke:var(--brand,#5B9DFF);stroke-width:2;stroke-linejoin:round;
+  stroke-linecap:round}
+.msg svg .dot{fill:var(--brand,#5B9DFF)}
+.msg svg text{fill:var(--ink-3);font-size:11px;font-family:inherit}
+.msg.sys{align-self:center;max-width:92%;background:transparent;
+  border:1px dashed var(--line);color:var(--ink-3);font-size:12px;
+  padding:5px 10px;border-radius:10px}
+.chat .more{align-self:center;margin:2px auto 4px;color:var(--ink-3);border-style:dashed}
+.quick{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px;justify-content:center}
+.quick button{border:1px solid var(--line);background:var(--surface-2);
+  border-radius:var(--r-pill);padding:7px 12px;font-size:12px;color:var(--ink-2);
+  font-family:inherit;cursor:pointer;min-height:40px;display:inline-flex;
+  align-items:center}
+.composer{position:sticky;bottom:0;background:linear-gradient(180deg,rgba(7,11,18,0) 0%,var(--bg) 30%);
+  padding:10px 0 calc(10px + env(safe-area-inset-bottom))}
+.composer .row{display:flex;gap:8px;align-items:flex-end;background:var(--surface);
+  border:1px solid var(--line);border-radius:14px;padding:7px 7px 7px 12px}
+.composer textarea{flex:1;border:0;outline:0;resize:none;font-family:inherit;
+  font-size:14px;line-height:1.5;max-height:110px;background:transparent;
+  color:var(--ink);padding:6px 0}
+.composer .send{width:34px;height:34px;border-radius:10px;border:0;
+  background:var(--brand);color:#04121F;font-size:15px;flex:0 0 auto;cursor:pointer}
+.composer .send:disabled{background:#243246}
+
+/* ---- 设置抽屉 ---- */
+.sheet{position:fixed;inset:0;background:rgba(3,6,11,.62);display:none;z-index:40}
+.sheet.on{display:block}
+.panel{position:absolute;left:0;right:0;bottom:0;max-height:88vh;overflow:auto;
+  background:var(--bg);border-radius:18px 18px 0 0;
+  padding:18px 16px calc(24px + env(safe-area-inset-bottom));animation:up .22s ease}
+@keyframes up{from{transform:translateY(18px);opacity:.6}to{transform:none;opacity:1}}
+.panel h2{margin:0 0 4px;font-size:16px;font-weight:600}
+.panel .hint{font-size:12px;color:var(--ink-3);line-height:1.6;margin-bottom:14px}
+.seg{display:flex;gap:4px;background:var(--surface-2);border:1px solid var(--line);
+  border-radius:var(--r-1);padding:4px;margin-bottom:14px}
+.seg button{flex:1;border:0;background:transparent;padding:8px 0;border-radius:10px;
+  font-size:14px;font-family:inherit;color:var(--ink-3);font-weight:500;cursor:pointer}
+.seg button.on{background:var(--surface-3);color:var(--ink)}
+label.f{display:block;font-size:12px;color:var(--ink-3);margin:12px 0 5px}
+input.f,select.f,textarea.f{width:100%;border:1px solid var(--line);border-radius:10px;
+  padding:10px 12px;font-size:14px;font-family:inherit;background:var(--surface);
+  color:var(--ink);outline:0}
+input.f:focus,select.f:focus{border-color:var(--line-brand)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.act{display:flex;gap:8px;margin-top:16px}
+.act .btn{flex:1;text-align:center;padding:11px 0}
+.bal{display:flex;align-items:baseline;gap:8px;background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--r-2);padding:12px 14px;margin-top:10px}
+.bal .n{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.bal .u{font-size:12px;color:var(--ink-3)}
+details.adv{margin-top:14px;border-top:1px dashed var(--line);padding-top:6px}
+details.adv summary{cursor:pointer;color:var(--ink-3);font-size:12px;padding:4px 0}
+details.adv[open] summary{margin-bottom:8px}
+.step{display:inline-block;min-width:18px;height:18px;line-height:18px;text-align:center;
+  border-radius:10px;background:var(--brand-soft);color:var(--brand-ink);
+  font-size:11px;margin-right:6px}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid var(--ink-3,var(--line));
+  border-top-color:var(--brand-ink);border-radius:50%;animation:sp .7s linear infinite;
+  vertical-align:-1px}
+@keyframes sp{to{transform:rotate(360deg)}}
+/* ---- 卡片区头 / 饮食 / 建议（2.1.13：按 Ai 那版重排） ---- */
+.card>header{display:flex;align-items:baseline;justify-content:space-between;
+  gap:10px;margin-bottom:6px}
+.eyebrow{font-size:12px;font-weight:600;letter-spacing:.8px;color:var(--ink-3)}
+.dim{color:var(--ink-3)}
+.small{font-size:12px}
+.card .quick{justify-content:flex-start;margin-top:2px}
+.quick button i{font-style:normal;font-size:11px;color:var(--ink-3);margin-left:6px;
+  font-variant-numeric:tabular-nums}
+/* 快捷食物：编辑入口 + 管理面板（2.1.15 去掉「手填名称+热量」那条——
+   用户不知道一份面多少 kcal，填一个数只是假精确）。热量由模型估一次存下来。 */
+.qeditrow{display:flex;justify-content:flex-end;margin:2px 0 0}
+.qedit{border:0;background:none;color:var(--ink-3);font-size:12px;
+  padding:8px 2px;min-height:40px;cursor:pointer}
+.qpanel{margin-top:4px;padding-top:10px;border-top:1px solid var(--line)}
+.qrow{display:flex;align-items:center;gap:10px;min-height:40px}
+.qrow .qn{flex:1 1 auto;min-width:0;font-size:14px;color:var(--ink);
+  overflow-wrap:anywhere}
+.qrow .qk{font-size:12px;color:var(--ink-3);white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.qrow .qx{border:0;background:none;color:var(--ink-3);font-size:16px;line-height:1;
+  width:40px;height:40px;display:inline-flex;align-items:center;
+  justify-content:center;cursor:pointer}
+.qadd{display:flex;gap:8px;margin-top:8px}
+.qadd input{flex:1 1 auto;min-width:0;height:44px;padding:0 12px;border-radius:10px;
+  border:1px solid var(--line);background:var(--surface-2);color:var(--ink);
+  font:inherit;font-size:14px}
+.quick button.on{background:var(--brand-soft);border-color:var(--line-brand);
+  color:var(--brand-ink)}
+/* 选中要多清楚？光靠描边不够——一颗 78 kcal 的鸡蛋和小米粥长得差不多。
+   前面加个勾，误触也一眼看得出「这是选中，不是已记」。 */
+.quick button.on::before{content:"✓";font-size:11px;margin-right:5px}
+.mbar{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin-top:8px;padding:7px 9px 7px 11px;border-radius:10px;
+  background:var(--surface-2);border:1px solid var(--line-brand)}
+.mbarB{display:flex;gap:6px;flex:none}
+.mfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
+/* 网页版的拍照/描述面板（App 里走原生桥，这块永远不展开）：
+   一个「拍照 / 选图」+ 一行文字描述，收在一行里，窄屏自动折行。 */
+.mshot{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.mshot input{flex:1 1 140px;min-width:0;height:40px;padding:0 12px;border-radius:10px;
+  border:1px solid var(--line);background:var(--surface-2);color:var(--ink);
+  font:inherit;font-size:14px}
+.dhead{display:block;font-size:16px;font-weight:600;line-height:1.45;margin:2px 0 0}
+.sk{border-radius:10px;background:linear-gradient(90deg,#16202F 25%,#22304A 37%,#16202F 63%);
+  background-size:400% 100%;animation:sh 1.2s ease infinite}
+.foot{text-align:center;font-size:11px;color:var(--ink-3);line-height:1.7;margin-top:24px}
+
+:root{
+  --bg:#1B0A0F; --surface:#261014; --surface-2:#301419; --surface-3:#3A1A20;
+  --line:rgba(255,236,226,.09); --line-brand:rgba(200,40,60,.30); --line-strong:rgba(255,236,226,.15);
+  --ink:#FFF1E8; --ink-2:#D9BFB4; --ink-3:#A0867C; --ink-inv:#1A1013;
+  --brand:#C8283C; --brand-soft:rgba(200,40,60,.16); --brand-ink:#F2839A;
+  --cyan:#E8B44A; --cyan-soft:rgba(232,180,74,.14);
+  --ok:#4FB07A; --warn:#E8B44A; --bad:#E8544F;
+  --ok-line:rgba(79,176,122,0.28); --warn-line:rgba(232,180,74,0.28);
+  --bad-line:rgba(232,84,79,0.28); --cyan-line:rgba(232,180,74,0.3);
+  --blue:#7FA6D9; --blue-soft:rgba(200,40,60,.16);
+  --map-shared:#FBF4EE; --e1:0 1px 0 rgba(255,236,226,.04),0 8px 22px -14px rgba(0,0,0,.95); --e2:0 0 0 1px rgba(200,40,60,.28),0 22px 48px -30px rgba(200,40,60,.55);
+  --native-top:#1B0A0F; --native-bottom:#261014;
+  --native-status:#1B0A0F; --native-nav:#261014;
+}
+body{background:radial-gradient(760px 420px at 82% -6%,
+  rgba(200,40,60,.14), transparent 62%), var(--bg)}
+body::before{background:radial-gradient(900px 520px at 78% -8%,
+  rgba(200,40,60,.14), transparent 62%)}
+.card.brand{background:
+  radial-gradient(340px 190px at 84% -10%, rgba(200,40,60,.14), transparent 70%),
+  linear-gradient(180deg,#301419,#261014);
+  border-color:var(--line-brand);box-shadow:var(--e2)}
+.rc-panel,.card{border-color:var(--line-brand)}
+.rc-ring text{fill:var(--ink)}
+.spark polyline{stroke:var(--brand)}
+#rc-ring stop:first-child{stop-color:#F5A0B2}
+#rc-ring stop:last-child{stop-color:#C8283C}
+.rc-day .bar{background:rgba(58,29,34,.95)}
+.rc-day.on .bar{box-shadow:0 0 16px -5px rgba(200,40,60,.75)}
+.rc-day.zero .bar{background:rgba(200,40,60,.18)}
+.rc-nap b{color:var(--brand-ink)}
+.rc-ai-warn{color:#F2A0AE;background:rgba(200,40,60,.14)}
+.rc-load-chart polyline:first-of-type{stroke:#C8283C}
+.rc-load-chart polyline:last-of-type{stroke:#F5A0B2}
+@media(min-width:900px){
+  .rc-load{background:linear-gradient(168deg,#301419,#261014);
+    border-color:var(--line-brand)}
+}
+
+.rc-orn-bg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+/* 雪在最上层：小圆点 + 半透明，压在字上也不碍读，但要能看见 */
+.rc-orn-snow{position:fixed;inset:0;z-index:4;pointer-events:none;overflow:hidden}
+.rc-orn-glow{position:absolute;left:-20%;right:-20%;top:-32%;height:56%;
+  background:radial-gradient(60% 50% at 50% 40%,rgba(200,40,60,.22),transparent 72%)}
+
+.rc-orn-snow i{position:absolute;border-radius:50%;background:#FFF6EE;
+  box-shadow:0 0 8px rgba(255,246,238,.9);opacity:.72;
+  animation:rc-snow linear infinite}
+.rc-orn-snow i:nth-child(3n){opacity:.34;filter:blur(1px)}
+.rc-orn-snow i:nth-child(5n){opacity:.92}
+@keyframes rc-snow{
+  from{transform:translate3d(0,0,0)}
+  to{transform:translate3d(18px,102vh,0)}
+}
+
+/* 贴图浮在内容之上：放下面会被卡片的不透明底遮住，等于没画 */
+.rc-orn{position:fixed;inset:0;z-index:3;pointer-events:none}
+.rc-orn-slot{position:absolute;display:block;
+  filter:drop-shadow(0 8px 14px rgba(0,0,0,.5))}
+.rc-orn-i{display:block;width:100%;height:auto}
+
+/* 圣诞老人：轻微上下浮动 + 左右摆，像坐在雪橇上 */
+.rc-orn-bob{animation:rc-bob 3.8s ease-in-out infinite;transform-origin:50% 90%}
+@keyframes rc-bob{
+  0%,100%{transform:translateY(0) rotate(-2.5deg)}
+  50%{transform:translateY(-9px) rotate(2.5deg)}
+}
+
+@media (prefers-reduced-motion: reduce){
+  .rc-orn-snow i{animation:none!important;opacity:.16}
+}
+
+.rc-ch-wrap{display:block;width:100%}
+.rc-ch{display:block;width:100%;height:auto;overflow:visible}
+/* 关节锚点：换角色时这些点不变，动作才通用 */
+.rc-ch .ch-all{transform-origin:60px 128px}
+.rc-ch .ch-head{transform-origin:60px 76px}
+.rc-ch .ch-arm-l{transform-origin:34px 98px}
+.rc-ch .ch-arm-r{transform-origin:86px 98px}
+.rc-ch .ch-torso{transform-origin:60px 132px}
+.rc-ch .ch-hat{transform-origin:60px 37px}
+/* 显式声明参考框：老内核里 SVG 元素的 transform-origin 会按自身 bbox 算，
+   绝对坐标就会变成相对小盒子的偏移，关节位置全错 */
+.rc-ch .ch-all,.rc-ch .ch-head,.rc-ch .ch-arm-l,.rc-ch .ch-arm-r,
+.rc-ch .ch-torso,.rc-ch .ch-hat{transform-box:view-box}
+
+.rc-ch-wrap[data-pose="idle"] .ch-all{animation:rc-ch-breathe 4.2s ease-in-out infinite}
+.rc-ch-wrap[data-pose="idle"] .ch-hat{animation:rc-ch-hat 5.6s ease-in-out infinite}
+.rc-ch-wrap[data-pose="idle"] .ch-arm-r{animation:rc-ch-arm-idle 5.6s ease-in-out infinite}
+
+.rc-ch-wrap[data-pose="wave"] .ch-arm-r{animation:rc-ch-wave 1.5s ease-in-out infinite}
+.rc-ch-wrap[data-pose="wave"] .ch-all{animation:rc-ch-breathe 3.4s ease-in-out infinite}
+
+.rc-ch-wrap[data-pose="sleep"] .ch-head{animation:rc-ch-nod 5.2s ease-in-out infinite}
+.rc-ch-wrap[data-pose="sleep"] .ch-all{animation:rc-ch-breathe 6.4s ease-in-out infinite}
+.rc-ch-wrap[data-pose="sleep"] .ch-shadow{animation:rc-ch-shadow 6.4s ease-in-out infinite}
+
+@keyframes rc-ch-breathe{
+  0%,100%{transform:translateY(0) scaleY(1)}
+  50%{transform:translateY(-2.6px) scaleY(1.012)}
+}
+@keyframes rc-ch-hat{
+  0%,100%{transform:rotate(-2.4deg)}
+  50%{transform:rotate(2.4deg)}
+}
+@keyframes rc-ch-arm-idle{
+  0%,100%{transform:rotate(0)}
+  50%{transform:rotate(-5deg)}
+}
+@keyframes rc-ch-wave{
+  0%,100%{transform:rotate(-6deg)}
+  40%{transform:rotate(-58deg)}
+  60%{transform:rotate(-52deg)}
+}
+@keyframes rc-ch-nod{
+  0%,100%{transform:rotate(0) translateY(0)}
+  50%{transform:rotate(-9deg) translateY(2px)}
+}
+@keyframes rc-ch-shadow{
+  0%,100%{transform:scaleX(1);opacity:.28}
+  50%{transform:scaleX(.94);opacity:.22}
+}
+
+@media (prefers-reduced-motion: reduce){
+  .ch-all,.rc-ch *{animation:none!important}
+}
+</style>
+</head><body>
+<div class="rc-orn-bg" aria-hidden="true"><div class="rc-orn-glow"></div></div><div class="rc-orn-snow"><i style="left:11%;top:0%;animation-delay:-0.0s;animation-duration:16s;width:4px;height:4px"></i><i style="left:48%;top:-7%;animation-delay:-1.9s;animation-duration:19s;width:3px;height:3px"></i><i style="left:85%;top:-14%;animation-delay:-3.8s;animation-duration:22s;width:3px;height:3px"></i><i style="left:22%;top:-21%;animation-delay:-5.7s;animation-duration:25s;width:3px;height:3px"></i><i style="left:59%;top:-28%;animation-delay:-7.6s;animation-duration:28s;width:4px;height:4px"></i><i style="left:96%;top:-35%;animation-delay:-9.5s;animation-duration:31s;width:3px;height:3px"></i><i style="left:33%;top:-42%;animation-delay:-11.4s;animation-duration:18s;width:3px;height:3px"></i><i style="left:70%;top:-49%;animation-delay:-13.3s;animation-duration:21s;width:3px;height:3px"></i><i style="left:7%;top:-56%;animation-delay:-15.2s;animation-duration:24s;width:4px;height:4px"></i><i style="left:44%;top:-63%;animation-delay:-17.1s;animation-duration:27s;width:3px;height:3px"></i><i style="left:81%;top:-70%;animation-delay:-19.0s;animation-duration:30s;width:3px;height:3px"></i><i style="left:18%;top:-77%;animation-delay:-20.9s;animation-duration:17s;width:3px;height:3px"></i><i style="left:55%;top:-84%;animation-delay:-22.8s;animation-duration:20s;width:4px;height:4px"></i><i style="left:92%;top:-1%;animation-delay:-0.7s;animation-duration:23s;width:3px;height:3px"></i><i style="left:29%;top:-8%;animation-delay:-2.6s;animation-duration:26s;width:3px;height:3px"></i><i style="left:66%;top:-15%;animation-delay:-4.5s;animation-duration:29s;width:3px;height:3px"></i><i style="left:3%;top:-22%;animation-delay:-6.4s;animation-duration:16s;width:4px;height:4px"></i><i style="left:40%;top:-29%;animation-delay:-8.3s;animation-duration:19s;width:3px;height:3px"></i><i style="left:77%;top:-36%;animation-delay:-10.2s;animation-duration:22s;width:3px;height:3px"></i><i style="left:14%;top:-43%;animation-delay:-12.1s;animation-duration:25s;width:3px;height:3px"></i><i style="left:51%;top:-50%;animation-delay:-14.0s;animation-duration:28s;width:4px;height:4px"></i><i style="left:88%;top:-57%;animation-delay:-15.9s;animation-duration:31s;width:3px;height:3px"></i><i style="left:25%;top:-64%;animation-delay:-17.8s;animation-duration:18s;width:3px;height:3px"></i><i style="left:62%;top:-71%;animation-delay:-19.7s;animation-duration:21s;width:3px;height:3px"></i><i style="left:99%;top:-78%;animation-delay:-21.6s;animation-duration:24s;width:4px;height:4px"></i><i style="left:36%;top:-85%;animation-delay:-23.5s;animation-duration:27s;width:3px;height:3px"></i><i style="left:73%;top:-2%;animation-delay:-1.4s;animation-duration:30s;width:3px;height:3px"></i><i style="left:10%;top:-9%;animation-delay:-3.3s;animation-duration:17s;width:3px;height:3px"></i><i style="left:47%;top:-16%;animation-delay:-5.2s;animation-duration:20s;width:4px;height:4px"></i><i style="left:84%;top:-23%;animation-delay:-7.1s;animation-duration:23s;width:3px;height:3px"></i><i style="left:21%;top:-30%;animation-delay:-9.0s;animation-duration:26s;width:3px;height:3px"></i><i style="left:58%;top:-37%;animation-delay:-10.9s;animation-duration:29s;width:3px;height:3px"></i><i style="left:95%;top:-44%;animation-delay:-12.8s;animation-duration:16s;width:4px;height:4px"></i><i style="left:32%;top:-51%;animation-delay:-14.7s;animation-duration:19s;width:3px;height:3px"></i><i style="left:69%;top:-58%;animation-delay:-16.6s;animation-duration:22s;width:3px;height:3px"></i><i style="left:6%;top:-65%;animation-delay:-18.5s;animation-duration:25s;width:3px;height:3px"></i><i style="left:43%;top:-72%;animation-delay:-20.4s;animation-duration:28s;width:4px;height:4px"></i><i style="left:80%;top:-79%;animation-delay:-22.3s;animation-duration:31s;width:3px;height:3px"></i><i style="left:17%;top:-86%;animation-delay:-0.2s;animation-duration:18s;width:3px;height:3px"></i><i style="left:54%;top:-3%;animation-delay:-2.1s;animation-duration:21s;width:3px;height:3px"></i><i style="left:91%;top:-10%;animation-delay:-4.0s;animation-duration:24s;width:4px;height:4px"></i><i style="left:28%;top:-17%;animation-delay:-5.9s;animation-duration:27s;width:3px;height:3px"></i><i style="left:65%;top:-24%;animation-delay:-7.8s;animation-duration:30s;width:3px;height:3px"></i><i style="left:2%;top:-31%;animation-delay:-9.7s;animation-duration:17s;width:3px;height:3px"></i><i style="left:39%;top:-38%;animation-delay:-11.6s;animation-duration:20s;width:4px;height:4px"></i><i style="left:76%;top:-45%;animation-delay:-13.5s;animation-duration:23s;width:3px;height:3px"></i></div><div class="rc-orn" aria-hidden="true"><span class="rc-orn-slot" style="left:-56px;top:150px;width:88px;transform:rotate(-6deg)"><svg class="rc-orn-i" viewBox="0 0 100 100" fill="none"><circle cx="50" cy="54" r="29" stroke="#2C5B3D" stroke-width="13"/><circle cx="50" cy="54" r="29" stroke="#3C7A52" stroke-width="6" stroke-dasharray="7 5" opacity=".85"/><circle cx="23" cy="44" r="4.4" fill="#C8283C"/><circle cx="77" cy="48" r="4" fill="#C8283C"/><circle cx="57" cy="81" r="4.4" fill="#C8283C"/><circle cx="37" cy="80" r="3.4" fill="#E8B44A"/><path d="M50 16c-7 0-12-3-12-7s6-6 9-3 3 6 3 10z" fill="#E8B44A"/><path d="M50 16c7 0 12-3 12-7s-6-6-9-3-3 6-3 10z" fill="#F0C460"/></svg></span><span class="rc-orn-slot" style="right:-71px;top:132px;width:96px;transform:rotate(14deg)"><svg class="rc-orn-i" viewBox="0 0 96 150" fill="none"><defs><pattern id="rcCaneP" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(28)"><rect width="12" height="12" fill="#C8283C"/><rect width="6" height="12" fill="#FFF6EE"/></pattern></defs><path d="M28 131V45a26 26 0 0 1 52 0v6" stroke="url(#rcCaneP)" stroke-width="17" stroke-linecap="round"/></svg></span><span class="rc-orn-slot" style="right:-8px;top:18px;width:52px;transform:rotate(0deg)"><svg class="rc-orn-i" viewBox="0 0 54 82" fill="none"><path d="M27 2v10" stroke="#E8B44A" stroke-width="2"/><rect x="20" y="10" width="14" height="9" rx="3" fill="#E8B44A"/><defs><radialGradient id="rcBallShade" cx=".35" cy=".3" r=".85"><stop offset="0" stop-color="#FFFFFF" stop-opacity=".30"/><stop offset="1" stop-color="#5A0E16" stop-opacity=".5"/></radialGradient></defs><circle cx="27" cy="52" r="26" fill="#C8283C"/><circle cx="27" cy="52" r="26" fill="url(#rcBallShade)"/><path d="M15 34c-4 6-5 13-4 19" stroke="#FFF1C9" stroke-width="3.4" stroke-linecap="round" opacity=".55"/></svg></span><span class="rc-orn-slot" style="left:-45px;bottom:126px;width:64px;transform:rotate(-16deg)"><svg class="rc-orn-i" viewBox="0 0 78 82" fill="none"><path d="M39 8c3 0 5 2 5 5v3c11 3 18 13 18 25v14l7 9H9l7-9V41c0-12 7-22 18-25v-3c0-3 2-5 5-5z" fill="#E8B44A"/><path d="M39 8c3 0 5 2 5 5v3c11 3 18 13 18 25v14l7 9H9l7-9V41c0-12 7-22 18-25v-3c0-3 2-5 5-5z" stroke="#8C5A1E" stroke-width="1.4" opacity=".65"/><circle cx="39" cy="70" r="5" fill="#C8283C"/><path d="M30 26c-4 5-6 11-6 17" stroke="#FFF1C9" stroke-width="2" stroke-linecap="round" opacity=".7"/></svg></span><span class="rc-orn-slot" style="right:-16px;bottom:-54px;width:176px;transform:rotate(-3deg)"><span class="rc-ch-wrap" data-pose="wave"><svg class="rc-ch rc-ch-santa" viewBox="0 0 120 180" fill="none">
+ <g class="ch-all">
+  <ellipse class="ch-shadow" cx="60" cy="171" rx="35" ry="7" fill="#000"
+           opacity=".28"/>
+
+  <g class="ch-arm-l">
+    <path d="M32 100c-9 6-13 16-11 27 1 6 6 9 10 7 5-2 7-10 8-17z"
+          fill="#D42A38" stroke="#FFFFFF" stroke-width="2.6"/>
+    <path d="M26 130c-4 3-6 7-5 12 1 4 5 6 8 4 4-2 5-8 4-12z" fill="#2F7A48"
+          stroke="#FFFFFF" stroke-width="2.6"/>
+    <ellipse cx="26" cy="92" rx="15" ry="18" fill="#2F7A48" stroke="#FFFFFF"
+             stroke-width="2.8"/>
+    <path d="M17 76c3-5 7-8 11-8" stroke="#2F7A48" stroke-width="3.4"
+          stroke-linecap="round"/>
+    <path d="M17 88c2 7 4 13 8 17" stroke="#1F5A34" stroke-width="2.4"
+          stroke-linecap="round" opacity=".55"/>
+  </g>
+
+  <g class="ch-legs">
+    <path d="M41 136h15v20c0 4-3 6-7.5 6s-7.5-2-7.5-6z" fill="#D42A38"
+          stroke="#FFFFFF" stroke-width="2.6"/>
+    <path d="M64 136h15v20c0 4-3 6-7.5 6s-7.5-2-7.5-6z" fill="#D42A38"
+          stroke="#FFFFFF" stroke-width="2.6"/>
+    <path d="M33 157h24c3 0 5 2 5 5s-2 5-5 5H33c-3 0-5-2-5-5s2-5 5-5z"
+          fill="#2B2B33" stroke="#FFFFFF" stroke-width="2.6"/>
+    <path d="M61 157h24c3 0 5 2 5 5s-2 5-5 5H61c-3 0-5-2-5-5s2-5 5-5z"
+          fill="#2B2B33" stroke="#FFFFFF" stroke-width="2.6"/>
+  </g>
+
+  <g class="ch-torso">
+    <path d="M60 82c-13 0-24 6-24 15v38c0 5 4 8 9 8h30c5 0 9-3 9-8v-38c0-9-11-15-24-15z"
+          fill="#D42A38" stroke="#FFFFFF" stroke-width="2.8"/>
+    <path d="M37 116h46v13H37z" fill="#2B2B33" stroke="#FFFFFF" stroke-width="2.2"/>
+    <rect x="52" y="112" width="16" height="21" rx="3" fill="#F2C14E"
+          stroke="#FFFFFF" stroke-width="2.2"/>
+    <path d="M35 140h50c1 5-2 7-6 7H41c-4 0-7-2-6-7z" fill="#FFFFFF"/>
+    <path d="M46 88c5-2 9-3 14-3s9 1 14 3" stroke="#B41E2C" stroke-width="1.6"
+          opacity=".55"/>
+  </g>
+
+  <g class="ch-head">
+    <ellipse cx="60" cy="55" rx="21" ry="20" fill="#FFD9C0" stroke="#FFFFFF"
+             stroke-width="2.8"/>
+    <circle cx="60" cy="59" r="4.4" fill="#F0A08E"/>
+    <circle cx="52" cy="53" r="2.3" fill="#2B2B33"/>
+    <circle cx="68" cy="53" r="2.3" fill="#2B2B33"/>
+    <circle cx="44" cy="61" r="5" fill="#F4A0A0" opacity=".45"/>
+    <circle cx="76" cy="61" r="5" fill="#F4A0A0" opacity=".45"/>
+  </g>
+
+  <g class="ch-beard">
+    <path d="M60 58c-16 0-27 10-27 22 0 14 12 26 27 26s27-12 27-26c0-12-11-22-27-22z"
+          fill="#FFFFFF"/>
+    <path d="M44 72c4 3 10 4.5 16 4.5s12-1.5 16-4.5" stroke="#E7DCD4"
+          stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M47 84c4 3 9 4 13 4s9-1 13-4" stroke="#E7DCD4" stroke-width="1.8"
+          stroke-linecap="round"/>
+    <path d="M60 58c-16 0-27 10-27 22 0 14 12 26 27 26s27-12 27-26c0-12-11-22-27-22z"
+          stroke="#FFFFFF" stroke-width="2.6"/>
+  </g>
+
+  <g class="ch-hat">
+    <path d="M44 40c0-16 7-28 18-34 3-1 5 2 3 5-8 8-11 19-11 29z" fill="#D42A38"
+          stroke="#FFFFFF" stroke-width="2.8"/>
+    <path d="M37 37h46c3 0 5 3 4 6-1 3-4 4-7 4H39c-4 0-5-3-4-6 0-2 1-4 2-4z"
+          fill="#FFFFFF"/>
+    <path d="M37 37h46c3 0 5 3 4 6-1 3-4 4-7 4H39c-4 0-5-3-4-6 0-2 1-4 2-4z"
+          stroke="#FFFFFF" stroke-width="2"/>
+    <circle cx="63" cy="7" r="8.5" fill="#FFFFFF"/>
+  </g>
+
+  <g class="ch-arm-r">
+    <path d="M86 100c8 4 12 12 12 21 0 6-3 9-7 8-5-1-8-8-9-15z" fill="#D42A38"
+          stroke="#FFFFFF" stroke-width="2.6"/>
+    <path d="M95 126c5 2 7 6 7 11 0 4-4 6-7 4-3-2-4-8-3-12z" fill="#2F7A48"
+          stroke="#FFFFFF" stroke-width="2.6"/>
+  </g>
+ </g>
+</svg></span></span></div>
+
+<div class="wrap">
+  <header class="top">
+    <div class="kicker" id="kick">教练</div>
+    <h1 id="h1">今天</h1>
+    <div class="chips" id="chips"><span class="chip" id="sub">正在读取状态…</span></div>
+    <div class="gear" id="gear" title="模型服务">⚙</div>
+  </header>
+
+  <div class="tabs" id="tabs"><button data-v="today" class="on">今日</button><button data-v="weight">体重</button><button data-v="chat">对话</button><button data-v="event">备赛</button><button data-v="posture">力量</button></div>
+
+  <div id="view"></div>
+  <div class="foot" id="foot"></div>
+</div>
+
+<div class="sheet" id="sheet">
+  <div class="panel">
+    <h2>模型服务</h2>
+    <div class="hint" id="setHint">填自己的 API Key 直连（例如 DeepSeek，充值走它自己的后台）。</div>
+
+    <div class="seg" id="aiSeg">
+      <button data-on="1">开启 AI</button>
+      <button data-on="0">关闭 AI</button>
+    </div>
+    <div class="note" id="aiSegNote">关闭后，AI 教练建议、看板点评和饮食照片识别会暂停，设置会保留。</div>
+
+    <div class="seg" id="modeSeg" style="display:none">
+      <button data-m="own">自配 API</button>
+      <button data-m="platform">平台额度</button>
+    </div>
+
+    <div id="ownBox">
+      <label class="f">模型服务商</label>
+      <select class="f" id="provider"></select>
+      <div class="note" id="provNote"></div>
+
+      <label class="f">API 地址</label>
+      <input class="f" id="baseUrl" placeholder="https://api.deepseek.com/v1" autocapitalize="off" spellcheck="false">
+      <div class="note">留空即用上面预设的地址。</div>
+
+      <label class="f">模型名称</label>
+      <input class="f" id="model" placeholder="deepseek-chat" autocapitalize="off" spellcheck="false">
+
+      <label class="f">API 密钥</label>
+      <input class="f" id="apiKey" type="password" placeholder="sk-…" autocapitalize="off" spellcheck="false">
+      <div class="note" id="keyNote">密钥保存在本机，用于连接你选择的服务。当前密钥：<span id="keyHint">无</span></div>
+
+      <label class="f">身份验证方式</label>
+      <select class="f" id="authStyle">
+        <option value="">自动识别（推荐）</option>
+        <option value="bearer">Authorization: Bearer</option>
+        <option value="x-api-key">x-api-key</option>
+        <option value="both">同时使用两种验证方式</option>
+      </select>
+      <div class="note" id="authNote">选择自动识别时，App 会尝试这两种验证方式，并记住这个服务地址可用的方式。</div>
+    </div>
+
+    <div id="platBox" style="display:none">
+      <!-- 状态一：未登录，三步走完 -->
+      <div id="platLogin">
+        <div class="note" id="platService">官方服务已内置，无需填写地址。</div>
+
+        <label class="f"><span class="step">1</span>手机号 / 邮箱</label>
+        <div class="row2">
+          <input class="f" id="phoneInput" type="text" placeholder="11 位手机号或邮箱" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <button class="btn" id="smsBtn">发送验证码</button>
+        </div>
+
+        <label class="f"><span class="step">2</span>验证码</label>
+        <div class="row2">
+          <input class="f" id="smsCode" inputmode="numeric" maxlength="6" placeholder="6 位数字" autocapitalize="off" spellcheck="false">
+          <button class="btn primary" id="loginBtn">登录 / 注册</button>
+        </div>
+        <div class="note" id="smsNote">邮箱登录免费直达；未注册的账号自动注册并赠送试用额度，登录后就能直接问答，不用先充值。</div>
+      </div>
+
+      <!-- 状态二：已登录，账户面板 -->
+      <div id="platAcct" style="display:none">
+        <div class="bal" id="balBox" style="display:none">
+          <span class="n" id="balNum">—</span><span class="u" id="balUnit">元</span>
+        </div>
+        <div class="note" id="acctNote">余额挂在账号上：卸载重装 / 换手机后登录同一账号即可找回。新用户赠送额度已到账，可直接问答。</div>
+
+        <label class="f">选择充值金额</label>
+        <div class="row2">
+          <button class="btn" data-pay="5">¥ 5</button>
+          <button class="btn" data-pay="10">¥ 10</button>
+        </div>
+        <div class="row2">
+          <button class="btn" data-pay="20">¥ 20</button>
+          <button class="btn" data-pay="50">¥ 50</button>
+        </div>
+        <div class="note" id="payNote">在线支付由服务端开通，未开通时点金额会明确提示；期间可先用兑换码充值。</div>
+
+        <label class="f">使用兑换码</label>
+        <div class="row2">
+          <input class="f" id="codeInput" placeholder="RC-XXXX-XXXX" autocapitalize="characters" spellcheck="false">
+          <button class="btn primary" id="redeemBtn">兑换</button>
+        </div>
+        <div class="note" id="redeemNote">兑换码由服务端生成，一次一用。</div>
+
+        <div class="act">
+          <button class="btn" id="balBtn">刷新余额</button>
+          <button class="btn" id="logoutBtn">退出登录</button>
+        </div>
+
+      </div>
+
+      <details class="adv">
+        <summary>高级 · 服务地址与设备令牌（一般不用管）</summary>
+        <div class="note"><label><input type="checkbox" id="platCustom" style="vertical-align:middle"> 使用自定义服务地址（自建网关 / 内网直连）</label></div>
+        <div id="platCustomBox" style="display:none">
+          <input class="f" id="platBase" placeholder="https://你的域名 或 http://内网IP:8300" autocapitalize="off" spellcheck="false">
+          <div class="note">可粘贴带 ?sharecode= 的完整分享链接；取消勾选即恢复官方服务。</div>
+        </div>
+        <input class="f" id="platToken" type="password" placeholder="登录后自动获取，也可手动粘贴" autocapitalize="off" spellcheck="false">
+        <div class="note">令牌只是登录态，余额在账号上。换设备登录会自动覆盖。</div>
+      </details>
+    </div>
+
+    <div class="act" id="chatAct">
+      <button class="btn" id="clearChatBtn">清空对话历史</button>
+    </div>
+    <div class="note">历史只存在本机；清空后不可恢复。导出数据包会把它一起带走。</div>
+
+    <div class="act" id="mainAct">
+      <button class="btn" id="testBtn">测试连接</button>
+      <button class="btn primary" id="saveBtn">保存</button>
+    </div>
+    <div class="note" id="setMsg"></div>
+  </div>
+</div>
+
+<div style="display:none" id="boot">{&quot;date&quot;: &quot;2026-12-07&quot;}</div>
+<script>
+const $ = s => document.querySelector(s);
+const el = (t, c, h) => { const n = document.createElement(t); if (c) n.className = c; if (h != null) n.innerHTML = h; return n; };
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// 回复里的图表标记：`[[chart:{"kind":"bar",...}]]`。
+// 为什么让模型给 spec 而不给 SVG：那等于允许它往页面里写标签。这里只认
+// kind/rows/title/unit 四个字段，数值自己算坐标，文字一律 esc。
+const CH_SPEC = /\[\[chart:(\{[\s\S]*?\})\]\]/g;
+function mdInline(s) {
+  // 先转义再认 **粗体**：转义在前，标签一定是我们自己插的
+  return esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+}
+function fmtNum(v) {
+  const n = Number(v);
+  if (!isFinite(n)) return '';
+  return Math.abs(n) >= 100 ? String(Math.round(n)) : String(Math.round(n * 10) / 10);
+}
+function svgChart(spec) {
+  const rows = (spec && spec.rows || []).filter(r => r && isFinite(Number(r[1])));
+  if (!rows.length) return '';
+  const vals = rows.map(r => Number(r[1]));
+  // 柱状图必须从 0 起（高度＝量），折线图要看的是波动，从数据的 min 起
+  // ——心率 50~54 从 0 起画，那条线会被压在顶上一条缝里。
+  const isLine = spec.kind === 'line';
+  const min = isLine ? Math.min.apply(null, vals) : 0;
+  let max = Math.max.apply(null, vals.concat([isLine ? min : 0]));
+  if (max - min < 1e-9) max = min + 1;
+  const span = (max - min) || 1;
+  const W = 360, H = 178, L = 6, R = 6, T = 26, B = 32;
+  const iw = W - L - R, ih = H - T - B, n = rows.length;
+  const bw = iw / n;
+  const y = v => T + ih - ((v - min) / span) * ih;
+  const cap = (spec.title || '') + (spec.unit ? '（' + spec.unit + '）' : '');
+  const o = ['<div class="chrt">'];
+  if (cap) o.push('<div class="cap">' + esc(cap) + '</div>');
+  o.push('<svg viewBox="0 0 ' + W + ' ' + H + '" role="img">');
+  o.push('<line x1="' + L + '" y1="' + (T + ih) + '" x2="' + (W - R) + '" y2="' + (T + ih) + '" class="ax"/>');
+  if (spec.kind === 'line') {
+    const pad = ih * .12;      // 顶端留白：首尾数值要写在点上方
+    const pts = rows.map((r, i) => [L + bw * (i + .5),
+                                   T + pad + (1 - (Number(r[1]) - min) / span) * (ih - pad)]);
+    o.push('<polyline points="' + pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ') + '" class="ln"/>');
+    pts.forEach(p => o.push('<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="2.6" class="dot"/>'));
+    // 只标首尾的数值：每个点都标在 360 宽里必然叠在一起
+    [0, n - 1].forEach(i => {
+      if (i < 0 || i >= n || n === 1) return;
+      o.push('<text x="' + pts[i][0].toFixed(1) + '" y="' + (pts[i][1] - 6).toFixed(1) +
+             '" text-anchor="middle">' + esc(fmtNum(vals[i])) + '</text>');
+    });
+  } else {
+    rows.forEach((r, i) => {
+      const v = Number(r[1]);
+      const x = L + bw * i + bw * .22, w = Math.max(3, bw * .56);
+      const yy = y(v), h = Math.max(2, y(min) - yy);
+      o.push('<rect x="' + x.toFixed(1) + '" y="' + yy.toFixed(1) + '" width="' + w.toFixed(1) +
+             '" height="' + h.toFixed(1) + '" rx="2.5" class="bar"/>');
+      o.push('<text x="' + (x + w / 2).toFixed(1) + '" y="' + (yy - 4).toFixed(1) +
+             '" text-anchor="middle">' + esc(fmtNum(v)) + '</text>');
+    });
+  }
+  // 横轴标签：点多时隔一个显示，否则汉字会挤成一团
+  rows.forEach((r, i) => {
+    // 点多时隔一个显示，但**最后一个必须显示**——「最新到哪天」是这图最
+    // 要紧的信息，跳掉它等于把结论藏了。
+    if (n > 7 && i % 2 && i !== n - 1) return;
+    o.push('<text x="' + (L + bw * (i + .5)).toFixed(1) + '" y="' + (H - 10) +
+           '" text-anchor="middle">' + esc(String(r[0]).slice(0, 5)) + '</text>');
+  });
+  o.push('</svg></div>');
+  return o.join('');
+}
+function renderRich(text) {
+  const s = text == null ? '' : String(text);
+  const out = [];
+  const pushText = chunk => {
+    chunk.split(/\n/).forEach(line => {
+      if (line.trim()) out.push('<div class="tx">' + mdInline(line) + '</div>');
+    });
+  };
+  let last = 0, m;
+  CH_SPEC.lastIndex = 0;
+  while ((m = CH_SPEC.exec(s))) {
+    pushText(s.slice(last, m.index));
+    let spec = null;
+    try { spec = JSON.parse(m[1]); } catch (e) { spec = null; }
+    if (spec) out.push(svgChart(spec));
+    last = CH_SPEC.lastIndex;
+  }
+  pushText(s.slice(last));
+  return out.join('');
+}
+/* 切显示状态一律走这里：某个节点哪天被删了，也只是少一处变化，
+   不会抛 TypeError 把后面的整个抽屉打开流程打断。 */
+const shown = (sel, on) => { const n = $(sel); if (n) n.style.display = on ? '' : 'none'; };
+
+let STATE = { config: null, tab: 'today', busy: false };
+let CHAT = [];              // {role, content}
+const cache = {};           // 每个 tab 的渲染结果，切回来不用重新请求
+
+async function api(action, body) {
+  let r;
+  try {
+    r = await fetch('/ai/' + action, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body || {})
+    });
+  } catch (e) {
+    /* 旧版这里直接抛异常，按钮会永远停在「发送中…」且没有任何提示 */
+    return {ok: false, kind: 'net',
+            error: '连不上本机服务（App 内部桥接未就绪或网络异常）', detail: String(e)};
+  }
+  let j;
+  try { j = await r.json(); }
+  catch (e) {
+    const denied = r.status === 403;
+    j = {ok: false, kind: denied ? 'auth' : 'error',
+         error: denied ? '平台访问凭证无效（分享链接不完整），请升级到最新版 App'
+                       : '服务返回的不是 JSON（HTTP ' + r.status + '）'};
+  }
+  if (!j.ok && !j.kind) j.kind = 'error';
+  return j;
+}
+
+/* 错误要给出下一步动作，而不是只报一句红字 */
+function errBox(j, retry) {
+  const map = {
+    config: ['还没配置模型服务', '打开右上角的设置，填写 API 密钥或选择平台额度。', 'gap'],
+    auth:   ['密钥无效', '请检查 API 密钥是否复制完整，或重新登录平台后再试。', 'gap'],
+    quota:  ['额度不足', '上游账户余额用完了。去供应商后台充值，或用兑换码加平台额度。', 'gap'],
+    rate:   ['请求太频繁', '等 30 秒再试。连续失败先确认账户额度。', 'retry'],
+    net:    ['网络到不了', '检查手机网络；平台额度还需要电脑开机且隧道客户端在运行。', 'retry'],
+    data:   ['数据读不到', '先在 App 里同步一次，或确认今天有数据。', 'gap'],
+    /* 算不出来 ≠ 没数据：这类是程序或本地库的问题，别让人去重新同步 */
+    bug:    ['出了个程序问题', '已经记进「我的 → 诊断日志」。点「重新生成」再试一次；还不行就把那条日志发我。', 'retry'],
+    upstream: ['模型服务报错', '这多半是上游临时故障，稍后重试。', 'retry'],
+    pay_off: ['在线支付未开通', '用兑换码充值，或联系管理员开通微信支付。', 'gap'],
+    request: ['请求被拒绝', '换一个模型试试，或检查模型名是否写错。', 'retry']
+  };
+  const m = map[j.kind] || ['出错了', '', 'retry'];
+  const d = el('div', 'err');
+  d.appendChild(el('b', null, esc(m[0])));
+  // 后端错误文案和标题常常是同一句（如「还没配置模型服务」）：
+  // 标题已经说了，再重复一行只会把错误卡撑高，不提供新信息。
+  const errText = String(j.error || '');
+  if (errText && errText !== m[0]) {
+    d.appendChild(el('div', null, esc(errText)));
+  }
+  if (m[1]) d.appendChild(el('div', 'note', esc(m[1])));
+  if (j.detail) {
+    /* 原文（"TypeError: Failed to fetch" 之类）收进折叠块：排障要看，
+       但默认摊在红卡里只会让人觉得这是个没做完的东西。 */
+    const det = el('details', 'det');
+    det.appendChild(el('summary', null, '技术细节'));
+    det.appendChild(el('div', 'quote', esc(j.detail)));
+    d.appendChild(det);
+  }
+  const bar = el('div', 'act');
+  if (m[2] === 'retry' && retry) {
+    const b = el('button', 'btn', '重试'); b.onclick = retry; bar.appendChild(b);
+  }
+  if (m[2] === 'gap') {
+    const b = el('button', 'btn primary', '去设置'); b.onclick = openSheet; bar.appendChild(b);
+  }
+  d.appendChild(bar);
+  return d;
+}
+
+function skeletons(n) {
+  const f = document.createDocumentFragment();
+  for (let i = 0; i < n; i++) f.appendChild(el('div', 'skel'));
+  return f;
+}
+
+/* ---------------- 今日 ---------------- */
+async function getJSON(url) {
+  try {
+    const r = await fetch(url, {cache: 'no-store'});
+    let j = null;
+    try { j = await r.json(); } catch (e) { j = null; }
+    return j || {ok: false, error: 'HTTP ' + r.status};
+  } catch (e) {
+    return {ok: false, error: String((e && e.message) || e)};
+  }
+}
+
+/* 页头跟着 tab 换。标题写「今天的事实」（今天的课 / 体重数值），不是功能名
+   ——这一版最要紧的一条：第一眼看到的是今天，不是「AI 教练」。 */
+function setHead(kick, h1, chips) {
+  const k = $('#kick'), h = $('#h1'), box = $('#chips');
+  if (k) k.textContent = kick || '教练';
+  if (h) h.textContent = h1 || '今天';
+  if (!box) return;
+  box.querySelectorAll('.chip').forEach(n => { if (n.id !== 'sub') n.remove(); });
+  (chips || []).forEach(t => {
+    if (t) box.appendChild(el('span', 'chip', esc(t)));
+  });
+  // 模型那颗胶囊：页头没有事实胶囊时才露出来（对话页），
+  // 今日/体重已经有恢复度、结论、变化量，再多一颗就把两行撑满了；
+  // 而且模型名在建议卡右上角本来就有。
+  const sub = $('#sub');
+  if (sub) {
+    const has = (chips || []).filter(Boolean).length > 0;
+    sub.style.display = has ? 'none' : '';
+    if (!has && sub.parentNode !== box) box.appendChild(sub);
+  }
+}
+
+async function loadStatus() {
+  if (STATE.today) return STATE.today;
+  const d = await getJSON('/api/v1/today');
+  STATE.today = (d && d.ok !== false) ? d : {};
+  return STATE.today;
+}
+
+async function loadHome() {
+  if (STATE.home) return STATE.home;
+  const d = await getJSON('/api/v1/ai');
+  STATE.home = (d && d.ok) ? d : {ok: false, enabled: false, quick: []};
+  return STATE.home;
+}
+
+/* ① 今天吃了什么：**全部本地**，不等模型。
+   快捷食物是「先选定、后记录」：点一下只是选中（可以连选几个），按「记下」才
+   落盘——手滑点错一颗不会凭空多出一顿饭。手填那行本来就要按按钮，不在此列。 */
+function buildMeal(home) {
+  const card = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '今天吃了什么'));
+  const meta = el('span', 'dim small', '还没记');
+  head.appendChild(meta);
+  card.appendChild(head);
+
+  let target = {};
+  let cur = home.meal || {};
+  const picked = new Map();
+
+  /* 快捷食物一行：点一下只是选中（可以连选几颗），按「记下」才落盘——
+     手滑点错一颗不会凭空多出一顿饭。 */
+  const quick = el('div', 'quick');
+  card.appendChild(quick);
+
+  /* 编辑入口：手填「名称 + 热量」那条去掉了——用户并不知道半碗面多少 kcal，
+     填个数字只是假精确。这里的做法是只写名字，热量由模型按常见份量估一次，
+     存进 data/quick_foods.json，之后每次都是一次点击，不再联网。 */
+  const editRow = el('div', 'qeditrow');
+  const editBtn = el('button', 'qedit', '编辑快捷食物');
+  editRow.appendChild(editBtn);
+  card.appendChild(editRow);
+
+  const panel = el('div', 'qpanel');
+  panel.style.display = 'none';
+  card.appendChild(panel);
+
+  const listBox = el('div');
+  panel.appendChild(listBox);
+  const addRow = el('div', 'qadd');
+  const iname = el('input');
+  iname.placeholder = '加一个常吃的，比如 半碗面'; iname.maxLength = 20;
+  const addBtn = el('button', 'btn primary sm', '加');
+  addRow.appendChild(iname); addRow.appendChild(addBtn);
+  panel.appendChild(addRow);
+  const ptip = el('div', 'note', '热量由模型按常见份量估，加进来就固定；之后一点即记。');
+  panel.appendChild(ptip);
+  const pacts = el('div', 'mfoot');
+  const resetBtn = el('button', 'btn sm', '恢复默认');
+  const doneBtn = el('button', 'btn sm', '完成');
+  pacts.appendChild(resetBtn); pacts.appendChild(doneBtn);
+  panel.appendChild(pacts);
+
+  /* 选中后才有确认条：看到「已选 2 项 · 445 kcal」再按「记下」，
+     中间多一道，就是防手滑。 */
+  const bar = el('div', 'mbar');
+  bar.style.display = 'none';
+  const sum = el('span', 'dim', '');
+  const btns = el('div', 'mbarB');
+  const cancel = el('button', 'btn sm', '取消');
+  const go = el('button', 'btn primary sm', '记下');
+  btns.appendChild(cancel); btns.appendChild(go);
+  bar.appendChild(sum); bar.appendChild(btns);
+  card.appendChild(bar);
+
+  /* App 里点按钮弹原生三选一（拍照 / 相册 / 描述）；网页版没有原生桥，
+     上传那一行**直接就在卡片上**，所以不再画这个按钮——设计语言 §4.11
+     铁律 2：同一屏两个入口指向同一动作，只会让人犹豫点哪个。 */
+  const hasGC = !!(window.GC && window.GC.action);
+  const foot = el('div', 'mfoot');
+  const footTxt = el('span', 'dim small', '');
+  foot.appendChild(footTxt);
+  let shot = null;
+  if (hasGC) {
+    shot = el('button', 'btn sm', '拍照 / 描述');
+    foot.appendChild(shot);
+  }
+  card.appendChild(foot);
+
+  const note = el('div', 'note', '');
+  card.appendChild(note);
+
+  /* 网页版没有原生桥（App 那边是 `GC.action('mealShot')` 弹原生三选一），
+     照「力量」（体态评估）已经在网页上跑通的那条路办：藏一个 file 框，
+     选完直接把字节 POST 给服务端，服务端再交给同一个
+     `appapi.meal_estimate`。识别口径只有一份，两边结果不会不一样。 */
+  const mpick = el('input');
+  mpick.type = 'file'; mpick.accept = 'image/*';
+  mpick.hidden = true;   // 不写 capture：吃完了再拍的多，得让系统弹出「相机 / 相册」
+  card.appendChild(mpick);
+  const mrow = el('div', 'mshot');
+  /* 不能用 `hidden`：`.mshot{display:flex}` 是作者样式，会盖掉浏览器给
+     `[hidden]` 的 display:none——那正是「按钮点了没反应、上传行早就摊在
+     卡片上」的原因。要藏就写 display。 */
+  if (hasGC) mrow.style.display = 'none';   // App 里由「拍照 / 描述」唤起原生菜单
+  const mpicBtn = el('button', 'btn sm', '拍照 / 选图');
+  const mtext = el('input');
+  mtext.placeholder = '或写一句：一碗牛肉面，两个鸡蛋';
+  mtext.maxLength = 120;
+  const mestBtn = el('button', 'btn primary sm', '估');
+  mrow.appendChild(mpicBtn); mrow.appendChild(mtext); mrow.appendChild(mestBtn);
+  card.appendChild(mrow);
+  const mbusy = el('div', 'note', '');
+  mbusy.hidden = true;
+  card.appendChild(mbusy);
+
+  /* 估完直接进「已选」那一条，和点快捷食物是同一条确认/落盘路径：
+     网页上不再写第二套「保存」语义，按「记下」走的还是 `submit()`。 */
+  function mealEst(blob, text) {
+    mbusy.hidden = false;
+    mbusy.textContent = blob ? '在看图，通常 5–15 秒…' : '让模型按描述估一下…';
+    mpicBtn.disabled = true; mestBtn.disabled = true;
+    const opt = {method: 'POST'};
+    if (blob) {
+      opt.body = blob;
+      opt.headers = {'Content-Type': blob.type || 'image/jpeg'};
+    } else {
+      opt.body = '';
+      opt.headers = {'Content-Type': 'application/octet-stream'};
+    }
+    const q = text ? ('?note=' + encodeURIComponent(text)) : '';
+    return fetch('/__meal/est' + q, opt).then(r => r.json()).then(j => {
+      mpicBtn.disabled = false; mestBtn.disabled = false;
+      if (!j || !j.ok) {
+        mbusy.textContent = (j && j.error) || '没估出来';
+        return;
+      }
+      const items = (j.items || []).filter(x => x && x.name);
+      if (!items.length) {
+        mbusy.textContent = '没认出食物。补一句份量再试，比如「一碗牛肉面，两个鸡蛋」。';
+        return;
+      }
+      picked.clear();
+      quick.querySelectorAll('button').forEach(b => b.classList.remove('on'));
+      let kcal = 0;
+      items.forEach(it => {
+        const kc = Number(it.kcal) || 0;
+        kcal += kc;
+        picked.set(it.name, {name: it.name, kcal: kc, protein_g: it.protein_g || 0});
+      });
+      syncBar();
+      mbusy.textContent = '模型估了 ' + items.length + ' 项 · ' + Math.round(kcal) + ' kcal'
+        + (j.note ? '（' + j.note + '）' : '') + '，核对后按「记下」。';
+    }).catch(e => {
+      mpicBtn.disabled = false; mestBtn.disabled = false;
+      mbusy.textContent = '没成功：' + ((e && e.message) || e);
+    });
+  }
+
+  function syncBar() {
+    const n = picked.size;
+    bar.style.display = n ? '' : 'none';
+    if (!n) return;
+    let k = 0;
+    picked.forEach(it => { k += Number(it.kcal) || 0; });
+    sum.textContent = '已选 ' + n + ' 项 · ' + Math.round(k) + ' kcal';
+  }
+
+  /* 重画那一行按钮。只露前 10 个：再多就成了一堵墙，编辑面板里有全部。
+     新加的排在最前面，所以「加了却看不见」不会发生。 */
+  function drawChips() {
+    // 名单变了就清空选择：免得「选中的那颗刚被删掉」还留在待记录里
+    picked.clear();
+    quick.replaceChildren();
+    const all = home.quick || [];
+    if (!all.length) {
+      quick.appendChild(el('span', 'dim small', '还没有快捷食物。'));
+    }
+    all.slice(0, 10).forEach(q => {
+      const b = el('button', null, esc(q.name));
+      b.appendChild(el('i', null, String(q.kcal)));
+      b.onclick = () => {
+        if (picked.has(q.name)) {
+          picked.delete(q.name);
+          b.classList.remove('on');
+        } else {
+          picked.set(q.name, {name: q.name, kcal: Number(q.kcal) || 0,
+                              protein_g: q.protein_g || 0});
+          b.classList.add('on');
+        }
+        syncBar();
+      };
+      quick.appendChild(b);
+    });
+    syncBar();
+  }
+
+  function drawPanel() {
+    listBox.replaceChildren();
+    const all = home.quick || [];
+    if (!all.length) {
+      listBox.appendChild(el('div', 'note', '列表是空的。上面加一个，或者点「恢复默认」。'));
+      return;
+    }
+    all.forEach(q => {
+      const row = el('div', 'qrow');
+      row.appendChild(el('span', 'qn', esc(q.name)));
+      row.appendChild(el('span', 'qk', (Number(q.kcal) || 0) + ' kcal'));
+      const del = el('button', 'qx', '×');
+      del.setAttribute('aria-label', '删除 ' + q.name);
+      del.onclick = () => quickSend({action: 'remove', name: q.name});
+      row.appendChild(del);
+      listBox.appendChild(row);
+    });
+  }
+
+  function apply(items) {
+    home.quick = items || [];
+    drawChips();
+    drawPanel();
+  }
+
+  /* 增删都走这一个接口：action=add 时模型估热量（几秒），remove 是瞬时。
+     失败把人话放进 tip，不要把「HTTP 500」糊给用户。 */
+  function quickSend(body) {
+    return fetch('/api/v1/ai/quick', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body)
+    }).then(r => r.json()).then(j => {
+      if (!j.ok) { ptip.textContent = j.error || '没成功'; return false; }
+      apply(j.items || []);
+      return true;
+    }).catch(e => {
+      ptip.textContent = '没成功：' + ((e && e.message) || e);
+      return false;
+    });
+  }
+
+  editBtn.onclick = () => {
+    const open = panel.style.display !== 'none';
+    panel.style.display = open ? 'none' : '';
+    editBtn.textContent = open ? '编辑快捷食物' : '收起';
+    if (!open) { drawPanel(); ptip.textContent = '热量由模型按常见份量估，加进来就固定；之后一点即记。'; }
+  };
+  doneBtn.onclick = () => {
+    panel.style.display = 'none';
+    editBtn.textContent = '编辑快捷食物';
+  };
+  resetBtn.onclick = () => {
+    if (!confirm('恢复成内置的八样？你现在这份会被替换。')) return;
+    quickSend({action: 'reset'});
+  };
+
+  function addFlow() {
+    const name = (iname.value || '').trim();
+    if (!name || addBtn.disabled) return;
+    addBtn.disabled = true; addBtn.textContent = '估…';
+    ptip.textContent = '让模型估一下热量…';
+    quickSend({action: 'add', name: name}).then(ok => {
+      addBtn.disabled = false; addBtn.textContent = '加';
+      if (!ok) return;
+      iname.value = '';
+      const a = (home.quick || [])[0] || {};
+      ptip.textContent = '已加：' + (a.name || name) + ' ' + (a.kcal || '') + ' kcal'
+        + '（模型按常见份量估，可删掉重加）';
+    });
+  }
+  addBtn.onclick = addFlow;
+  iname.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); addFlow(); } };
+
+  cancel.onclick = () => {
+    picked.clear();
+    quick.querySelectorAll('button').forEach(b => b.classList.remove('on'));
+    syncBar();
+  };
+  go.onclick = () => {
+    const items = Array.from(picked.values());
+    if (items.length) submit(items);
+  };
+
+  if (shot) shot.onclick = () => { if (window.GC && GC.action) GC.action('mealShot'); };
+  mpicBtn.onclick = () => mpick.click();
+  mpick.onchange = () => {
+    const f = mpick.files && mpick.files[0];
+    mpick.value = '';
+    if (f) mealEst(f, (mtext.value || '').trim());
+  };
+  mestBtn.onclick = () => {
+    const t = (mtext.value || '').trim();
+    if (!t) { mbusy.hidden = false; mbusy.textContent = '先写一句吃了什么'; return; }
+    mealEst(null, t);
+  };
+  mtext.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); mestBtn.onclick(); }
+  };
+
+  function paint(meal) {
+    cur = meal || {};
+    const kcal = cur.kcal || 0;
+    const left = target.kcal ? Math.max(0, target.kcal - kcal) : null;
+    meta.textContent = (kcal ? kcal + ' kcal' : '还没记')
+      + (left != null ? ' · 还能吃 ' + left : '');
+    const its = cur.items || [];
+    footTxt.textContent = its.length
+      ? its.map(m => ((m.time ? m.time + ' ' : '') + (m.name || ''))).join('，')
+      : '快捷食物点一下是选中，按「记下」才记录。';
+  }
+
+  function submit(items) {
+    note.textContent = '记录中…';
+    go.disabled = true;
+    return fetch('/api/v1/ai/meal', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({items: items})
+    }).then(r => r.json()).then(j => {
+      go.disabled = false;
+      if (!j.ok) { note.textContent = j.error || '没记上'; return false; }
+      paint(j.meal || {});
+      picked.clear();
+      quick.querySelectorAll('button').forEach(b => b.classList.remove('on'));
+      syncBar();
+      note.textContent = '已记：' + items.map(x => x.name).join('、');
+      if (home) home.meal = j.meal || home.meal;
+      return true;
+    }).catch(e => {
+      go.disabled = false;
+      note.textContent = '没记上：' + ((e && e.message) || e);
+      return false;
+    });
+  }
+
+  drawChips();
+  paint(cur);
+
+  return {
+    card: card,
+    /* 营养目标在那份「今日」数据里，它要算 30 天指标；晚到就晚补，
+       不挡饮食这一块先出来。 */
+    setTarget: today => {
+      target = (today || {}).nutrition || {};
+      paint(cur);
+    }
+  };
+}
+
+/* ② 今日建议：慢的只有这一张卡。失败也只坏这一张，饮食和页头照样在。
+   建议本身缓存进 STATE.advice：切 tab 回来不再花钱重算一遍。 */
+function buildAdvice(home) {
+  const card = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '今日建议'));
+  const meta = el('span', 'dim small', '');
+  head.appendChild(meta);
+  card.appendChild(head);
+
+  const body = el('div');
+  card.appendChild(body);
+
+  function paint(j) {
+    body.replaceChildren();
+    meta.textContent = (j.cached ? '缓存 · ' : '') + (j.model || '')
+      + (j.elapsed ? ' · ' + j.elapsed + 's' : '');
+    body.appendChild(el('b', 'dhead', esc(j.headline || '今日建议')));
+    if (j.focus) body.appendChild(el('div', 'focus', esc(j.focus)));
+    if ((j.dos || []).length) {
+      const ul = el('ul', 'list');
+      ul.style.marginTop = '9px';
+      j.dos.forEach(t => {
+        const li = el('li');
+        li.appendChild(el('span', 'ic yes', '✓'));
+        li.appendChild(el('span', null, esc(t)));
+        ul.appendChild(li);
+      });
+      body.appendChild(ul);
+    }
+    if ((j.donts || []).length) {
+      const ul = el('ul', 'list');
+      ul.style.marginTop = '9px';
+      j.donts.forEach(t => {
+        const li = el('li');
+        li.appendChild(el('span', 'ic no', '×'));
+        li.appendChild(el('span', null, esc(t)));
+        ul.appendChild(li);
+      });
+      body.appendChild(ul);
+    }
+    if (j.watch) {
+      const w = el('div', 'c-warn');
+      w.appendChild(el('span', null, '⚠'));
+      w.appendChild(el('span', null, esc(j.watch)));
+      body.appendChild(w);
+    }
+    if (j.why) {
+      const d = el('details', 'det');
+      d.appendChild(el('summary', null, '为什么这么安排'));
+      d.appendChild(el('div', null, esc(j.why)));
+      body.appendChild(d);
+    }
+    const bar = el('div');
+    bar.style.marginTop = '10px';
+    const b = el('button', 'btn sm', '重新生成');
+    b.onclick = () => load(true);
+    bar.appendChild(b);
+    body.appendChild(bar);
+  }
+
+  async function load(force) {
+    if (!force && STATE.advice) { paint(STATE.advice); return; }
+    body.replaceChildren();
+    const s = el('div', 'sk', '');
+    s.style.height = '110px';
+    body.appendChild(s);
+    const j = await api('daily', {force: !!force});
+    if (!j.ok) {
+      body.replaceChildren();
+      meta.textContent = '';
+      body.appendChild(errBox(j, () => load(true)));
+      return;
+    }
+    STATE.advice = j;
+    paint(j);
+  }
+
+  if (home && home.enabled === false) {
+    body.appendChild(errBox({off: true, kind: 'off',
+      error: 'AI 教练已关闭。打开后每天给你一句结论和几条具体安排。'}, openSheet));
+  } else {
+    load(false);
+  }
+  return card;
+}
+
+/* 训练解读：点一下就拿最近一次训练去问模型。
+   **2026-11-29 之前这个按钮是空的**：`buildReview` 里写了
+   `b.onclick = () => analyzeLast(b, res)`，但 `analyzeLast` 从来没定义过。
+   点击抛 ReferenceError，界面上就是「按了没反应」——而且错误在 onclick 里，
+   控制台不看根本发现不了。所以这里除了补实现，selftest 也加了「按钮引用的
+   函数必须存在」的断言。 */
+async function analyzeLast(btn, box) {
+  if (btn.disabled) return;
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '分析中…';
+  box.replaceChildren(el('div', 'sk', ''));
+  const j = await api('activity', {});
+  btn.disabled = false;
+  btn.textContent = label;
+  box.replaceChildren();
+  if (!j.ok) {
+    box.appendChild(errBox(j, () => analyzeLast(btn, box)));
+    return;
+  }
+  const c = j.ctx || {};
+  box.appendChild(el('span', 'dhead', esc(j.title || '训练解读')));
+  const bits = [c.date, c.name,
+                c.dist_km ? c.dist_km + ' km' : '',
+                c.duration_min ? c.duration_min + ' 分钟' : ''].filter(Boolean);
+  if (bits.length) box.appendChild(el('div', 'note', esc(bits.join(' · '))));
+  if (j.summary) box.appendChild(el('p', 'focus', esc(j.summary)));
+  const rows = [['good', '✓', 'ic yes'], ['improve', '×', 'ic no']];
+  rows.forEach(([key, mark, cls]) => {
+    const its = j[key] || [];
+    if (!its.length) return;
+    const ul = el('ul', 'list');
+    ul.style.marginTop = '9px';
+    its.forEach(t => {
+      const li = el('li');
+      li.appendChild(el('span', cls, mark));
+      li.appendChild(el('span', null, esc(t)));
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+  });
+  if (j.next) {
+    const w = el('div', 'c-warn');
+    w.appendChild(el('span', null, '→'));
+    w.appendChild(el('span', null, esc(j.next)));
+    box.appendChild(w);
+  }
+  if (j.model) {
+    box.appendChild(el('div', 'note',
+      esc((j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : ''))));
+  }
+}
+
+/* ③ 训练解读：按需，一行入口，不占一张卡的位置。 */
+function buildReview(home) {
+  const card = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '训练解读'));
+  card.appendChild(head);
+  const res = el('div');
+  const row = el('div', 'mfoot');
+  row.appendChild(el('span', 'dim small', '想看看最近这次练得怎么样？'));
+  const b = el('button', 'btn sm', '分析最近一次训练');
+  b.disabled = !(home && home.enabled);
+  b.onclick = () => analyzeLast(b, res);
+  row.appendChild(b);
+  card.appendChild(row);
+  card.appendChild(res);
+  return card;
+}
+
+async function viewToday(force) {
+  const v = $('#view');
+  const d = new Date();
+  const kick = '教练 · ' + (d.getMonth() + 1) + '-' + d.getDate();
+  setHead(kick, '今天', []);
+
+  /* 饮食只依赖本地饮食记录（毫秒），先让它出来。页头那颗恢复度要算 30 天
+     指标，慢好几百毫秒——不能让它挡在「随手记一口」前面。 */
+  const home = await loadHome();
+  const meal = buildMeal(home);
+  const frag = document.createDocumentFragment();
+  frag.appendChild(meal.card);
+  frag.appendChild(buildAdvice(home));
+  frag.appendChild(buildReview(home));
+  v.replaceChildren(frag);
+
+  loadStatus().then(today => {
+    meal.setTarget(today);
+    const items = (((today || {}).plan || {}).today || {}).items || [];
+    const course = items.map(x => x.name).filter(Boolean).join(' · ');
+    const rd = (today || {}).readiness || {};
+    setHead(kick, course || '今天',
+            [rd.score != null ? '恢复度 ' + rd.score : '', rd.verdict || '']);
+  });
+}
+
+
+/* ---------------- 体重 ---------------- */
+function spark(points, key) {
+  const W = 320, H = 96, P = 8;
+  if (!points || points.length < 2) return el('div', 'note', '至少有两次记录才能看到趋势。');
+  const vs = points.map(p => p[key]);
+  const min = Math.min(...vs), max = Math.max(...vs);
+  const span = (max - min) || 1;
+  const x = i => P + i * (W - 2 * P) / (points.length - 1);
+  const y = v => H - P - (v - min) / span * (H - 2 * P);
+  const d = points.map((p, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p[key]).toFixed(1)).join(' ');
+  const area = d + ' L' + x(points.length - 1).toFixed(1) + ' ' + (H - P) + ' L' + P + ' ' + (H - P) + ' Z';
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  svg.setAttribute('class', 'spark');
+  svg.innerHTML =
+    '<defs><linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">' +
+    '<stop offset="0%" stop-color="#17845F" stop-opacity=".22"/>' +
+    '<stop offset="100%" stop-color="#17845F" stop-opacity="0"/></linearGradient></defs>' +
+    '<path d="' + area + '" fill="url(#g1)"/>' +
+    '<path d="' + d + '" fill="none" stroke="#17845F" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>' +
+    '<circle cx="' + x(points.length - 1).toFixed(1) + '" cy="' + y(vs[vs.length - 1]).toFixed(1) +
+    '" r="3.2" fill="#17845F"/>';
+  return svg;
+}
+
+/* ---------------- 体重 ---------------- */
+function weightHeadParts(j) {
+  const pts = j.points || [];
+  const last = pts.length ? pts[pts.length - 1] : null;
+  const dl = Number(j.delta_total || 0);
+  const dw = Number(j.delta_per_week || 0);
+  const big = (last && last.weight != null) ? (Number(last.weight)).toFixed(1) + ' kg' : '—';
+  return ['体重 · 最近 ' + (j.days || 60) + ' 天', big, [
+    (dl > 0 ? '+' : '') + dl.toFixed(1) + ' kg',
+    (dw > 0 ? '+' : '') + dw.toFixed(2) + ' kg/周',
+    (j.stale_days ? '已 ' + j.stale_days + ' 天没称' : '')
+  ]];
+}
+
+async function viewWeight(force) {
+  const v = $('#view');
+  if (cache.weight && !force) {
+    if (cache.weightHead) setHead(cache.weightHead[0], cache.weightHead[1], cache.weightHead[2]);
+    v.replaceChildren(cache.weight);
+    return;
+  }
+  v.replaceChildren(el('div', 'card', ''));
+  v.firstChild.appendChild(skeletons(4));
+
+  const j = await api('weight', {days: 60, force: !!force});
+  if (!j.ok) {
+    setHead('体重 · 最近 60 天', '—', []);
+    const box = el('div');
+    box.appendChild(errBox(j, () => viewWeight(false)));
+    v.replaceChildren(box);
+    return;
+  }
+  const hp = weightHeadParts(j);
+  setHead(hp[0], hp[1], hp[2]);
+  cache.weightHead = hp;
+
+  const pts = j.points || [];
+  const last = pts.length ? pts[pts.length - 1] : null;
+  const frag = document.createDocumentFragment();
+
+  /* ① 曲线先出来：这一页最常被打开的理由是「我今天多少斤」，不是解读。 */
+  const c1 = el('div', 'card');
+  c1.appendChild(spark(pts, 'weight'));
+  if (pts.length) {
+    const foot = el('div', 'mfoot');
+    foot.appendChild(el('span', 'dim small',
+      (pts[0].date || '—') + ' → ' + (last.date || '—')));
+    foot.appendChild(el('span', 'dim small', pts.length + ' 次称重'));
+    c1.appendChild(foot);
+  }
+  frag.appendChild(c1);
+
+  /* ② 解读：慢的那一张，自己转圈，不挡曲线。 */
+  const c2 = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '解读'));
+  const meta = el('span', 'dim small',
+    (j.cached ? '缓存 · ' : '') + (j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : ''));
+  head.appendChild(meta);
+  c2.appendChild(head);
+  c2.appendChild(el('b', 'dhead', esc(j.summary || '体重趋势')));
+  const mkList = (arr, cls, mark) => {
+    if (!(arr || []).length) return;
+    const ul = el('ul', 'list');
+    ul.style.marginTop = '9px';
+    arr.forEach(t => {
+      const li = el('li');
+      li.appendChild(el('span', 'ic ' + cls, mark));
+      li.appendChild(el('span', null, esc(t)));
+      ul.appendChild(li);
+    });
+    c2.appendChild(ul);
+  };
+  mkList(j.actions, 'yes', '✓');
+  mkList(j.cautions, 'warn', '!');
+  if (j.rate_verdict) {
+    const d = el('details', 'det');
+    d.appendChild(el('summary', null, '这个速度合适吗'));
+    d.appendChild(el('div', null, esc(j.rate_verdict)));
+    c2.appendChild(d);
+  }
+  const bar = el('div');
+  bar.style.marginTop = '10px';
+  const rb = el('button', 'btn sm', '重新分析');
+  rb.onclick = () => viewWeight(true);
+  bar.appendChild(rb);
+  c2.appendChild(bar);
+  frag.appendChild(c2);
+
+  /* ③ 吃法：目标四格 + 一句话。 */
+  if (j.nutrition || (j.target && j.target.target_kcal)) {
+    const c3 = el('div', 'card');
+    c3.appendChild(el('div', 'c-lvl3', '吃法'));
+    if (j.nutrition) c3.appendChild(el('div', 'c-why', esc(j.nutrition)));
+    const t = j.target || {};
+    if (t.target_kcal) {
+      const kv = el('div', 'kv');
+      [['热量', t.target_kcal + '', 'kcal'], ['蛋白', t.protein_g + '', 'g'],
+       ['碳水', t.carb_g + '', 'g'], ['脂肪', t.fat_g + '', 'g']].forEach(([k, v, u]) => {
+        const d = el('div');
+        d.appendChild(el('div', 'v', esc(v)));
+        d.appendChild(el('div', 'k', k + ' · ' + u));
+        kv.appendChild(d);
+      });
+      c3.appendChild(kv);
+    }
+    frag.appendChild(c3);
+  }
+
+  cache.weight = frag;
+  v.replaceChildren(frag);
+}
+
+
+/* ---------------- 对话 ---------------- */
+const QUICK = ['今天的心率区间怎么控制？', '这周跑量是不是加太快了？', '比赛前两周该怎么减量？'];
+
+/* 历史只在服务端：每次进对话页都拉一遍，页面里的 CHAT 只是渲染缓存。
+   以前 CHAT 是唯一存储，切一次 tab 回来就空了。 */
+async function loadChatHistory(more) {
+  try {
+    const off = more ? (STATE.chatLoaded || 0) : 0;
+    const j = await api('chat_history', {limit: 80, offset: off});
+    if (!j.ok) return;
+    const got = (j.messages || []).map(m => ({role: m.role, content: m.content, ts: m.ts}));
+    CHAT = more ? got.concat(CHAT) : got;
+    STATE.chatLoaded = j.offset || CHAT.length;   // 已加载条数，下次翻更早从这继续
+    STATE.chatMore = !!j.has_more;
+    STATE.digest = j.digest || null;
+    STATE.chatTotal = j.total || CHAT.length;
+  } catch (e) { /* 拉不到就沿用内存里的，至少别白屏 */ }
+}
+
+/* 对话页是整页滚动（不是内层容器），进页面和发完消息都要落到最新一条。
+   锚点用底部输入框而不是 body.scrollHeight：后者在布局还没算完时会滚过头，
+   真机上表现为「一进来整屏空白」。 */
+function chatToBottom() {
+  requestAnimationFrame(() => {
+    const box = document.querySelector('.composer');
+    if (box) box.scrollIntoView({block: 'end'});
+  });
+}
+
+async function viewChat() {
+  setHead('教练 · 对话', '问教练', []);
+  STATE.chatLoaded = 0;          // 每次进页面都从最新一批重新拉，避免越翻越乱
+  await loadChatHistory(false);
+  renderChat();
+  chatToBottom();
+}
+
+function renderChat() {
+  const v = $('#view');
+  const frag = document.createDocumentFragment();
+  const box = el('div', 'chat');
+  if (!CHAT.length) {
+    const e = el('div', 'empty');
+    e.appendChild(el('b', null, '问点什么'));
+    e.appendChild(el('div', null, '可以问今天怎么练，或结合恢复度、睡眠和体重记录聊聊训练安排。'));
+    const q = el('div', 'quick');
+    QUICK.forEach(t => {
+      const b = el('button', null, esc(t));
+      b.onclick = () => send(t);
+      q.appendChild(b);
+    });
+    e.appendChild(q);
+    box.appendChild(e);
+  } else {
+    if (STATE.chatMore) {
+      const more = el('button', 'btn more',
+        '加载更早（共 ' + (STATE.chatTotal || 0) + ' 条）');
+      more.onclick = async () => { await loadChatHistory(true); renderChat(); };
+      box.appendChild(more);
+    }
+    // 归档过的部分只留一行提示：原文还在服务端，要翻全文走导出，不在气泡里堆
+    if (STATE.digest && STATE.digest.text) {
+      box.appendChild(el('div', 'msg sys',
+        '更早的 ' + (STATE.digest.upto || 0) + ' 条已收进摘要，后面的回答会带上它'));
+    }
+    CHAT.forEach(m => box.appendChild(el('div', 'msg ' + (m.role === 'user' ? 'u' : 'a'), renderRich(m.content))));
+  }
+  frag.appendChild(box);
+
+  const comp = el('div', 'composer');
+  const row = el('div', 'row');
+  const ta = el('textarea');
+  ta.rows = 1; ta.placeholder = '问教练…';
+  ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = Math.min(110, ta.scrollHeight) + 'px'; };
+  ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(ta.value); } };
+  const btn = el('button', 'send', '↑');
+  btn.onclick = () => send(ta.value);
+  row.appendChild(ta); row.appendChild(btn);
+  comp.appendChild(row);
+  frag.appendChild(comp);
+
+  v.replaceChildren(frag);
+  setTimeout(() => ta.focus(), 80);
+}
+
+async function send(text) {
+  text = (text || '').trim();
+  if (!text || STATE.busy) return;
+  STATE.busy = true;
+  CHAT.push({role: 'user', content: text});
+  renderChat();
+  const v = $('#view');
+  const think = el('div', 'msg a think', '思考中…');
+  v.querySelector('.chat').appendChild(think);
+
+  // 只发这一句：历史存在服务端（data/ai_chat.json），切页面回来还接得上
+  const j = await api('chat', {text: text});
+  STATE.busy = false;
+  if (!j.ok) {
+    think.remove();
+    CHAT.pop();                      // 没答上就把这句撤回去，避免历史里留个孤立提问
+    const box = el('div');
+    box.appendChild(errBox(j, () => send(text)));
+    v.querySelector('.chat').appendChild(box);
+    return;
+  }
+  CHAT.push({role: 'assistant', content: j.reply});
+  if (j.archived) await loadChatHistory();   // 刚归档过，摘要变了，顺手刷新
+  renderChat();
+  chatToBottom();
+}
+
+/* ---------------- 设置 ---------------- */
+function openSheet() {
+  /* 先把抽屉亮出来再填内容：填表万一出错，用户至少还能看到面板，
+     错误信息落在 setMsg 里，而不是「点了没反应」。 */
+  $('#sheet').classList.add('on');
+  try {
+    if (STATE.config) fillSheet(STATE.config);
+  } catch (e) {
+    const m = $('#setMsg');
+    if (m) m.textContent = '设置界面加载异常：' + (e && e.message ? e.message : e);
+    console.error('fillSheet failed', e);
+  }
+}
+function closeSheet() {
+  const s = $('#sheet');
+  if (s) s.classList.remove('on');
+  // 从 /ai#settings 进来的，关掉抽屉时把 hash 抹掉，刷新不会自动再弹
+  if (location.hash === '#settings') history.replaceState(null, '', location.pathname);
+}
+
+/* 返回键先问页面：抽屉开着就关掉，返回 true 表示已消费。
+   二级页与 tab 之间的回退交给原生统一处理，页面不自己判断层级，
+   否则会和 WebView 历史栈叠成「返回在两个界面之间来回跳」。 */
+window.__gcBack = function(){
+  const s = $('#sheet');
+  if (s && s.classList.contains('on')) { closeSheet(); return true; }
+  return false;
+};
+
+function fillSheet(c) {
+  /* 平台额度关着时（资质没办），只留自配 Key：不给一个点了必然报错的入口。
+     `platform_quota` 由 public_config 下发，和服务端 AI_PROXY 是同一个决定。 */
+  const quota = c.platform_quota !== false;
+  shown('#modeSeg', quota);
+  const mode = quota ? (c.mode || 'own') : 'own';
+  document.querySelectorAll('#modeSeg button').forEach(b =>
+    b.classList.toggle('on', b.dataset.m === mode));
+  shown('#ownBox', mode === 'own');
+  shown('#platBox', mode === 'platform');
+
+  const sel = $('#provider');
+  if (!sel.options.length) {
+    (c.providers || []).forEach(p => {
+      const o = document.createElement('option');
+      o.value = p.id; o.textContent = p.label;
+      sel.appendChild(o);
+    });
+  }
+  sel.value = c.provider || 'deepseek';
+  $('#baseUrl').value = c.base_url_custom ? c.base_url : '';
+  $('#baseUrl').placeholder = c.base_url || '';
+  $('#model').value = c.model_custom ? c.model : '';
+  $('#model').placeholder = c.model || '';
+  $('#apiKey').value = '';
+  $('#keyHint').textContent = c.api_key_hint || '无';
+  $('#authStyle').value = c.auth_style || '';
+  const _authLabel = {bearer: 'Authorization: Bearer', 'x-api-key': 'x-api-key', both: '同时使用两种验证方式'};
+  $('#authNote').textContent = c.auth_style
+    ? ('已固定用 ' + (_authLabel[c.auth_style] || c.auth_style) + '（连接失败时需要手动更换验证方式）')
+    : ('自动识别，上次可用的验证方式为 ' + (_authLabel[c.auth_effective] || 'Bearer')
+       + (c.session_on ? '。已自动添加 x-opencode-session 会话信息' : ''));
+  /* 官方服务地址出厂内置，界面上不再让用户填；只有勾了「自定义」才显示输入框 */
+  const auto = c.platform_auto !== false;
+  const cb = $('#platCustom');
+  if (cb) cb.checked = !auto;
+  shown('#platCustomBox', !auto);
+  $('#platBase').value = auto ? '' : (c.platform_base || '');
+  const svc = $('#platService');
+  if (svc) svc.textContent = auto
+    ? (c.platform_source === 'server'
+        ? '官方服务已内置并已连接，无需填写地址。'
+        : '官方服务已内置，无需填写地址。')
+    : ('自定义服务地址：' + (c.platform_base || '未填写'));
+  $('#platToken').value = '';
+  const logged = !!c.has_platform_token;
+  shown('#platLogin', !logged);
+  shown('#platAcct', logged);
+  // 未登录时发码会自动存配置，测试/保存这排按钮只会添乱
+  shown('#mainAct', !(mode === 'platform' && !logged));
+  $('#setHint').textContent = c.mode === 'platform'
+    ? (logged
+        ? '平台额度：已登录，每次问答按用量扣费。'
+        : '平台额度：服务地址已内置，邮箱 / 手机号登录即可。')
+    : '填写密钥后，请求会直接发给你选择的模型服务商。';
+  const aiOn = c.ai_enabled !== false;
+  document.querySelectorAll('#aiSeg button').forEach(b =>
+    b.classList.toggle('on', (b.dataset.on === '1') === aiOn));
+  $('#aiSegNote').textContent = aiOn
+    ? '关闭后，AI 教练建议、看板点评和饮食照片识别会暂停，设置会保留。'
+    : 'AI 已关闭。再次开启时可以继续使用已保存的设置。';
+
+  const p = (c.providers || []).find(x => x.id === sel.value);
+  if (p) $('#provNote').textContent = p.note + (p.key_url ? ' · 申请地址 ' + p.key_url : '');
+
+  if (mode === 'platform' && logged) loadBalance();
+  else shown('#balBox', false);
+}
+
+async function loadBalance() {
+  const j = await api('balance', {});
+  const box = $('#balBox');
+  box.style.display = '';
+  if (!j.ok) {
+    $('#balNum').textContent = '—';
+    $('#balUnit').textContent = '获取失败';
+    return;
+  }
+  $('#balNum').textContent = (j.balance == null ? '—' : Number(j.balance).toFixed(2));
+  $('#balUnit').textContent = (j.currency || 'CNY') + (j.name ? ' · ' + j.name : '');
+}
+
+function collect() {
+  const mode = (document.querySelector('#modeSeg button.on') || {}).dataset?.m || 'own';
+  const custom = !!($('#platCustom') && $('#platCustom').checked);
+  const p = {
+    mode,
+    provider: $('#provider').value,
+    base_url: $('#baseUrl').value.trim(),
+    model: $('#model').value.trim(),
+    auth_style: $('#authStyle').value,
+    platform_auto: !custom
+  };
+  if (custom) p.platform_base = $('#platBase').value.trim();
+  const k = $('#apiKey').value.trim();
+  if (k) p.api_key = k;
+  const t = $('#platToken').value.trim();
+  if (t) p.platform_token = t;
+  return p;
+}
+
+async function save() {
+  const msg = $('#setMsg');
+  msg.textContent = '保存中…';
+  const j = await api('config.set', collect());
+  if (!j.ok) { msg.textContent = j.error || '保存失败'; return; }
+  STATE.config = j; cache.today = null; cache.weight = null;
+  msg.textContent = '已保存';
+  fillSheet(j);
+  refreshSub();
+  setTimeout(closeSheet, 400);
+}
+
+async function test() {
+  const msg = $('#setMsg');
+  msg.textContent = '正在调用模型…';
+  await api('config.set', collect());       // 先存再测，否则测的是旧配置
+  const j = await api('test', {});
+  if (j.ok) {
+    msg.textContent = '连接正常 · ' + j.model + ' · ' + j.elapsed + 's' +
+      (j.reply ? ' → ' + j.reply : '');
+    const c = await api('config.get', {});
+    if (c.ok) { STATE.config = c; fillSheet(c); }
+  } else {
+    msg.textContent = (j.error || '连接失败') + (j.kind === 'auth' ? '（密钥无效）' : '');
+  }
+}
+
+async function sendSms() {
+  const msg = $('#setMsg'), note = $('#smsNote'), btn = $('#smsBtn');
+  await api('config.set', collect());       // 先存配置（含平台模式/自定义开关），再发码
+  note.textContent = '发送中…';
+  const j = await api('sms', {account: $('#phoneInput').value.trim()});
+  if (!j.ok) { note.textContent = j.error || '发送失败'; return; }
+  if (j.dev_code) note.textContent = '【开发模式】验证码 ' + j.dev_code;
+  else if (j.channel === 'email') note.textContent = '验证码已发到邮箱，5 分钟内有效（也看下垃圾邮件夹）';
+  else note.textContent = '验证码已发送，5 分钟内有效';
+  let left = 60;
+  btn.disabled = true;
+  const t = setInterval(() => {
+    btn.textContent = left > 0 ? left + 's' : '发验证码';
+    if (left-- <= 0) { clearInterval(t); btn.disabled = false; }
+  }, 1000);
+}
+
+async function doLogin() {
+  const msg = $('#setMsg');
+  msg.textContent = '登录中…';
+  const j = await api('auth', {account: $('#phoneInput').value.trim(),
+                               code: $('#smsCode').value.trim(),
+                               device_name: 'RunnerCoach'});
+  if (!j.ok) { msg.textContent = j.error || '登录失败'; return; }
+  msg.textContent = (j.created ? '注册成功，已赠送试用额度' : '欢迎回来') +
+                    ' · ' + (j.phone_masked || '');
+  $('#smsCode').value = '';
+  const c = await api('config.get', {});
+  if (c.ok) { STATE.config = c; fillSheet(c); }
+  loadBalance();
+}
+
+async function doLogout() {
+  const msg = $('#setMsg');
+  const j = await api('logout', {});
+  if (j.ok) {
+    msg.textContent = '已退出登录（余额还在账号上，下次登录找回）';
+    $('#platToken').value = '';
+    const c = await api('config.get', {});
+    if (c.ok) { STATE.config = c; fillSheet(c); }
+    $('#balBox').style.display = 'none';
+  } else msg.textContent = j.error || '操作失败';
+}
+
+async function doRedeem() {
+  const code = $('#codeInput').value.trim();
+  if (!code) return;
+  const note = $('#redeemNote');
+  note.textContent = '兑换中…';
+  const j = await api('redeem', {code});
+  if (!j.ok) { note.textContent = j.error || '兑换失败'; return; }
+  note.textContent = '已加 ' + j.added + '，当前余额 ' + j.balance;
+  $('#codeInput').value = '';
+  loadBalance();
+}
+
+let PAY_TIMER = null;                    // 同一时间只轮询一个订单
+async function pay(amount) {
+  const note = $('#payNote');
+  if (PAY_TIMER) { clearInterval(PAY_TIMER); PAY_TIMER = null; }
+  note.textContent = '创建订单中…';
+  const j = await api('order.create', {amount: Number(amount)});
+  if (!j.ok) { note.textContent = j.error || '下单失败'; return; }
+  if (j.channel === 'demo') {
+    note.textContent = '【测试通道】订单 ' + j.order_id + ' 已创建，等待模拟到账…';
+  } else {
+    note.textContent = '订单 ' + j.order_id + ' 已创建（¥' + j.amount + '），请在微信中完成支付…';
+    if (j.code_url) console.log('code_url:', j.code_url);   // 后续接扫码/APP支付时用
+  }
+  const oid = j.order_id, t0 = Date.now();
+  PAY_TIMER = setInterval(async () => {
+    const q = await api('order.query', {order_id: oid});
+    if (q.ok && q.status === 'paid') {
+      clearInterval(PAY_TIMER); PAY_TIMER = null;
+      note.textContent = '支付成功，已到账 ¥' + q.amount + ' · 余额 ¥' + Number(q.balance).toFixed(2);
+      loadBalance();
+    } else if (q.ok && q.status === 'expired') {
+      clearInterval(PAY_TIMER); PAY_TIMER = null;
+      note.textContent = '订单已过期，请重新下单';
+    } else if (Date.now() - t0 > 5 * 60 * 1000) {
+      clearInterval(PAY_TIMER); PAY_TIMER = null;
+      note.textContent = '等待超时。若已支付，稍后点「刷新余额」核对';
+    } else {
+      note.textContent = '等待支付完成…（订单 ' + oid + ' · ' + Math.round((Date.now() - t0) / 1000) + 's）';
+    }
+  }, 3000);
+}
+
+/* ---------------- 壳 ---------------- */
+function refreshSub() {
+  const c = STATE.config;
+  const s = $('#sub');
+  if (!c) { s.textContent = ''; return; }
+  if (c.ai_enabled === false) { s.textContent = 'AI 已关闭 · 点右上角设置可重新打开'; return; }
+  if (!c.configured) { s.textContent = '还没配置模型服务 · 点右上角设置'; return; }
+  const mode = c.mode === 'platform' ? '平台额度' : '自己的 API 密钥';
+  s.textContent = mode + ' · ' + (c.model || '') + ' · ' + (c.provider_label || '');
+}
+
+function switchTab(t) {
+  // 备赛（/event）和力量（/posture）都是独立文档，只能整页跳过去。
+  // 以前备赛没有任何入口，只能在导入 GPX 之后被动跳一次，等于做完没人能进。
+  if (t === 'event') { location.href = '/event'; return; }
+  if (t === 'posture') { location.href = '/posture'; return; }
+  STATE.tab = t;
+  if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t);
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === t));
+  if (t === 'today') viewToday(false);
+  if (t === 'weight') viewWeight(false);
+  if (t === 'chat') viewChat();
+}
+
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => switchTab(b.dataset.v));
+$('#gear').onclick = openSheet;
+document.querySelectorAll('#aiSeg button').forEach(b => b.onclick = async () => {
+  const on = b.dataset.on === '1';
+  if ((STATE.config || {}).ai_enabled === on) return;
+  const j = await api('config.set', {ai_enabled: on});
+  if (!j.ok) { $('#setMsg').textContent = j.error || '保存失败'; return; }
+  STATE.config = j;
+  fillSheet(j);
+  refreshSub();
+  $('#setMsg').textContent = on ? 'AI 已开启' : 'AI 已关闭';
+});
+/* 清空历史不可逆，所以两步：第一下只换文案，4 秒内再点才真删。
+   不用 confirm()——WebView 里有的机型根本不弹，点了像没反应。 */
+let clearArm = 0;
+const clearBtn = $('#clearChatBtn');
+if (clearBtn) clearBtn.onclick = async () => {
+  const msg = $('#setMsg');
+  if (Date.now() > clearArm) {
+    clearArm = Date.now() + 4000;
+    clearBtn.textContent = '再点一次确认清空';
+    clearBtn.style.color = '#E06A5F';
+    if (msg) msg.textContent = '清空后聊天记录不可恢复（导出包里的那份还在）';
+    setTimeout(() => {
+      if (Date.now() > clearArm) {
+        clearBtn.textContent = '清空对话历史';
+        clearBtn.style.color = '';
+      }
+    }, 4200);
+    return;
+  }
+  clearArm = 0;
+  clearBtn.textContent = '清空对话历史';
+  clearBtn.style.color = '';
+  const j = await api('chat_clear', {});
+  CHAT = []; STATE.chatLoaded = 0; STATE.chatMore = false; STATE.digest = null;
+  STATE.chatTotal = 0;
+  if (msg) msg.textContent = j.ok ? '已清空对话历史' : ('清空失败：' + (j.error || '未知'));
+  renderChat();
+};
+$('#sheet').onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
+document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#modeSeg button').forEach(x => x.classList.remove('on'));
+  b.classList.add('on');
+  shown('#ownBox', b.dataset.m === 'own');
+  shown('#platBox', b.dataset.m === 'platform');
+  shown('#mainAct', !(b.dataset.m === 'platform' &&
+                      STATE.config && !STATE.config.has_platform_token));
+});
+$('#provider').onchange = () => {
+  const c = STATE.config;
+  const p = ((c && c.providers) || []).find(x => x.id === $('#provider').value);
+  if (p) {
+    $('#provNote').textContent = p.note + (p.key_url ? ' · 申请地址 ' + p.key_url : '');
+    $('#baseUrl').value = ''; $('#model').value = '';
+    $('#baseUrl').placeholder = p.base_url || '';
+    $('#model').placeholder = p.model || '';
+  }
+};
+const platCustom = $('#platCustom');
+if (platCustom) platCustom.onchange = () => shown('#platCustomBox', platCustom.checked);
+$('#saveBtn').onclick = save;
+$('#testBtn').onclick = test;
+$('#smsBtn').onclick = sendSms;
+$('#loginBtn').onclick = doLogin;
+$('#logoutBtn').onclick = doLogout;
+$('#balBtn').onclick = loadBalance;
+$('#redeemBtn').onclick = doRedeem;
+document.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => pay(b.dataset.pay));
+
+(async function boot() {
+  const c = await api('config.get', {});
+  if (c.ok) STATE.config = c;
+  refreshSub();
+  const h = (location.hash || '').replace('#', '');
+  // 简洁模式下「对话 / 备赛 / 力量」的按钮根本不存在：按 DOM 判断，
+  // 别用写死的白名单——否则 hash 指到被关掉的 tab 会白屏。
+  const start = document.querySelector('#tabs button[data-v="' + h + '"]') ? h : 'today';
+  switchTab(start);
+  if (h === 'settings') setTimeout(openSheet, 200);
+  // 首次没配好，直接引导到设置
+  if (STATE.config && !STATE.config.configured && !h) setTimeout(openSheet, 700);
+})();
+</script>
+</body></html>

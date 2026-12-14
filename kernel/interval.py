@@ -218,6 +218,11 @@ def _pack(label: str, picked: list[dict], rest: bool = False) -> dict:
                          [s["dur_s"] for s in picked]),
         "cad": _wmean([s["cad"] or 0 for s in picked],
                       [s["dur_s"] for s in picked]),
+        # 每档的累计爬升：爬楼/跑坡课下面不显示配速，改显示爬升，
+        # 而 dist_m 在往复路线上没有意义（上下楼 GPS 位移几乎抵消）。
+        # 以前只在「按爬升猜档」的分支里算，走佳明标记分档时缺这个字段，
+        # 卡片上就成了「3 组爬升 · 累计 +0 m」（2026-12-03 实测）。
+        "gain_m": round(sum((s.get("ele_gain") or 0) for s in picked), 1),
         "segs": picked,
     }
 
@@ -253,6 +258,58 @@ def work_rest(order: list[dict] | None) -> dict | None:
     if len(work) < 3 or len(rest) < 2:
         return None
     return {"work": work, "rest": rest}
+
+
+INT_LABEL = {"WARMUP": ("热身", True), "ACTIVE": ("跑", False),
+             "INTERVAL": ("跑", False), "RECOVERY": ("恢复", True),
+             "REST": ("恢复", True), "COOLDOWN": ("缓和", True)}
+
+
+def bands_from_intensity(laps: list[dict] | None) -> tuple[list[dict], list[dict]] | None:
+    """直接按佳明的 intensityType 分档：热身 / 跑 / 恢复 / 缓和。
+
+    这是**最有依据**的一档分法——设备知道用户（或训练课）把哪段算工作。
+    之前先按速度猜、再按爬升猜，热身那几公里爬升一大会被算成「第 4 组」
+    （12层×3 实测：三组被画成四组）。
+    """
+    rows: list[tuple[str, dict]] = []
+    for i, l in enumerate(laps or []):
+        kind = str(l.get("intensity") or "").upper()
+        d = float(l.get("dist_m") or 0)
+        t = float(l.get("dur_s") or 0)
+        if not kind or d <= 0 or t <= 0:
+            continue
+        rows.append((kind, {
+            "fast": kind in INTENSITY_WORK, "t0": float(i),
+            "dist_m": d, "dur_s": t, "spd": d / t,
+            "pace_s": round(t / (d / 1000)) if d > 50 else None,
+            "hr_avg": l.get("hr_avg"), "cad": l.get("cad"),
+            "ele_gain": l.get("ele_gain"),
+        }))
+    kinds = [k for k, _ in rows]
+    if not (any(k in INTENSITY_WORK for k in kinds)
+            and any(k in INTENSITY_REST for k in kinds)):
+        return None
+    groups: list[list] = []
+    for kind, sg in rows:
+        lab, rest = INT_LABEL.get(kind, ("跑", False))
+        if groups and groups[-1][0] == lab:
+            groups[-1][1].append(sg)
+        else:
+            groups.append([lab, [sg], rest])
+    by: dict[str, dict] = {}
+    for lab, segs, rest in groups:
+        cell = by.setdefault(lab, {"segs": [], "rest": rest})
+        cell["segs"].extend(segs)
+    bands = []
+    for lab, v in by.items():
+        b = _pack(lab, v["segs"], v["rest"])
+        b["name"] = lab          # 渲染层两种字段名都读，补齐省得各写一套
+        bands.append(b)
+    idx = {lab: i for i, lab in enumerate(by)}
+    order = [{**sg, "rest": rest, "band": idx[lab]}
+             for lab, segs, rest in groups for sg in segs]
+    return bands, order
 
 
 def attach_work_rest(order: list[dict]) -> tuple[list[dict], list[dict]] | None:
@@ -378,7 +435,7 @@ def band_split(segs: list[dict] | None, kmax: int = BAND_MAX) -> dict | None:
 
 
 def _finish(segs: list[dict], source: str, min_ratio: float = MIN_RATIO,
-            forced: bool = False) -> dict | None:
+            forced: bool = False, trusted: bool = False) -> dict | None:
     """汇总成快 / 慢两组。
 
     `forced=True` 表示「佳明已经确认这是间歇课」，这里只负责切得能看：
@@ -395,7 +452,10 @@ def _finish(segs: list[dict], source: str, min_ratio: float = MIN_RATIO,
         share = sum(s["dur_s"] for s in slows) / total if total > 0 else 0.0
         vf = _wmean([s["spd"] for s in fasts], [s["dur_s"] for s in fasts]) or 0
         vs = _wmean([s["spd"] for s in slows], [s["dur_s"] for s in slows]) or 0
-        if vs <= 0 or vf <= vs:
+        # `trusted` = 快慢来自佳明的 ACTIVE/RECOVERY 标记，不是按速度猜的。
+        # 这时**不能**再要求 vf > vs：爬楼的上行常常比「慢跑热身/缓和」还慢
+        # （12层×3 实测 2.31 vs 2.51 m/s），一比就把整节课判成「没有结构」。
+        if vs <= 0 or (not trusted and vf <= vs):
             return None
         return {"source": source, "sets": len(fasts), "ratio": round(vf / vs, 2),
                 "slow_share": round(share, 3), "forced": True,
@@ -513,21 +573,100 @@ def lap_segs(laps: list[dict] | None) -> list[dict]:
     return out
 
 
+INTENSITY_WORK = ("ACTIVE", "INTERVAL")
+INTENSITY_REST = ("RECOVERY", "REST")
+
+
+def marked_laps(laps: list[dict] | None) -> bool:
+    """佳明有没有给这组圈标强度（WARMUP/ACTIVE/RECOVERY/COOLDOWN）。
+
+    有标记就说明设备自己知道哪段是工作、哪段是恢复——这是**最强证据**，
+    比按配速二分准得多。结构化训练课即使被拆成 1 km 自动圈 + 若干短圈，
+    标记也仍在。
+    """
+    kinds = [str(l.get("intensity") or "").upper() for l in (laps or [])]
+    return (sum(1 for k in kinds if k in INTENSITY_WORK) >= 2
+            and any(k in INTENSITY_REST for k in kinds))
+
+
 def manual_laps(laps: list[dict] | None, lap_m: float | None = None) -> bool:
     """这组圈是不是「手动计圈」（间歇课的组），而不是 1 km 自动圈。"""
     laps = laps or []
     if len(laps) < 4:
         return False
+    if marked_laps(laps):
+        return True
     if lap_m and abs(lap_m - 1000) <= 60:
         return False
     km_like = sum(1 for l in laps if abs((l.get("dist_m") or 0) - 1000) <= 60)
     return km_like < len(laps) * 0.6
 
 
+def auto_laps(laps: list[dict] | None, lap_m: float | None = None) -> bool:
+    """这组圈是不是**设备自动圈**（整公里 / 整设定步长），而不是用户按组切的。
+
+    为什么要单独判一次
+    ------------------
+    佳明对「按组切」的课是**事后**补分圈的：刚跑完只给 1 km 自动圈，过一阵
+    才换成上/下楼那样的短圈。缓存里存的是当时抓到的样子，于是同一节课
+    早看是 6 个整公里圈、晚看是 13 个按组圈。要判断「要不要再抓一次」，
+    就得能识别「眼下这份还是自动圈」。
+
+    尾圈（3.30 km 课的最后一圈 0.30 km）天然不是整步长，所以按比例判：
+    八成以上的圈贴着步长就算自动圈——6 圈里 5 个整公里已经到 83%。
+
+    带强度标记的一律不算自动圈：1 km 重复跑（1 km 快 + 1 km 慢）也是整
+    公里圈，但那是用户要的结构，不能因为「看着像自动圈」去覆盖它。
+    """
+    real = [l for l in (laps or []) if (l.get("dist_m") or 0) > 0]
+    if len(real) < 2:
+        return False
+    if marked_laps(real):
+        return False
+    step = float(lap_m) if (lap_m and lap_m >= 200) else 1000.0
+    tol = max(40.0, step * 0.06)
+    near = 0
+    for l in real:
+        r = (l.get("dist_m") or 0) % step
+        if min(r, step - r) <= tol:      # 贴着整步长；不足一步的尾圈不计
+            near += 1
+    return near >= len(real) * 0.8
+
+
 CLIMB_REP_M = 8.0        # 绝对下限：低于这个的起伏不算爬升组
 CLIMB_REL = 0.4          # 相对判定：至少要达到「最大爬升圈」的 40%
 CLIMB_TAIL_M = 600.0     # 末段恢复圈的里程上限（避免把冷身 1 km 当成组间休息）
 CLIMB_MIN_SETS = 3       # 至少 3 组才认，两组的爬坡可能只是起伏
+
+
+def climb_like(laps: list[dict] | None, lap_m: float | None = None) -> bool:
+    """这组圈是不是「往复爬楼 / 跑坡重复」——高爬升圈与低爬升圈交替出现。
+
+    为什么要在 intensity 之前判它
+    ------------------------------
+    佳明对最后一趟上楼的标记并不可靠：2026-12-03 的「12层×3」里，第 10 圈
+    爬升 43 m（前面三趟是 47/45/44 m，是清清楚楚的第四趟上楼）被标成了
+    COOLDOWN。按 intensity 分档，这一趟就并进「缓和」，工作档只剩 3 组，
+    卡片上还出现「缓和 3 组」这种读不通的汇总。
+
+    而每圈的爬升是气压实测，判别度极高（工作圈 43–48 m，下楼圈 3–5 m）。
+    所以只要圈本身呈现「高-低-高-低」，就按爬升分，标记只当参考。
+
+    只认手动计圈：自动圈（1 km）里本来就没有「一趟」的概念。
+    """
+    if not manual_laps(laps, lap_m):
+        return False
+    gains = [(l.get("ele_gain") or 0) for l in (laps or [])]
+    if not gains:
+        return False
+    top = max(gains)
+    if top < CLIMB_REP_M * 2:        # 最大爬升不到 16 m，是起伏不是爬楼
+        return False
+    thr = max(CLIMB_REP_M, top * CLIMB_REL)
+    hi = [g for g in gains if g >= thr]
+    lo = [g for g in gains if g < thr]
+    return len(hi) >= CLIMB_MIN_SETS and bool(lo)
+
 
 
 def climb_work_rest(segs: list[dict]) -> tuple[list[dict], list[dict]] | None:
@@ -610,7 +749,22 @@ def attach_bands(got: dict | None, detail: dict | None,
     if not segs:
         segs = ([dict(s) for s in got["fast"]["segs"]]
                 + [dict(s) for s in got["slow"]["segs"]])
+    # 佳明标了强度就直接照它分档：设备切的工作/恢复比任何「按速度猜」
+    # 都可信，也不用担心热身的大爬升被当成第 4 组。
+    #
+    # 但**往复爬楼要先按爬升判**：标记会把最后一趟上楼写成 COOLDOWN
+    # （12-03 实测），照标记分就会把一组工作吞进「缓和」，组数对不上
+    # 用户实际爬的趟数。爬升是气压实测，这种课里比标记可靠。
     ordered = sorted(segs, key=lambda s: s.get("t0") or 0)
+    if climb_like(src_laps, d.get("lap_distance_m")):
+        cw = climb_work_rest(ordered)
+        if cw:
+            got["bands"], got["order"] = cw
+            return got
+    mi = bands_from_intensity(src_laps)
+    if mi:
+        got["bands"], got["order"] = mi
+        return got
     # 先看有没有「间歇-恢复」交替结构：有就只分「间歇 / 恢复」，恢复不当强度档。
     # 只有间歇段之间配速不同（金字塔、变速）时才在间歇段内部再分 2~3 档。
     wr = attach_work_rest(ordered)
@@ -686,12 +840,19 @@ def from_laps(laps: list[dict] | None, forced: bool = False) -> dict | None:
             if (l.get("dist_m") or 0) >= 20 and (l.get("dur_s") or 0) > 5]
     if len(real) < 4:
         return None
-    spds = [l["dist_m"] / l["dur_s"] for l in real]
-    thr, lo, hi = _split(spds)
-    if not _split_ok(lo, hi) and not (forced and hi > lo > 0
-                                     and (hi - lo) / hi >= MIN_FORCED_GAP):
-        return None
-    kinds = [v >= thr for v in spds]           # True = 快
+    # 有佳明的强度标记就用它：结构化课的 ACTIVE/RECOVERY 是设备切的，
+    # 不需要（也不该）再按速度猜——爬楼的上行常常比恢复还慢，速度二分会把
+    # 三组认成两段（这条 2026-11-12 操场看台实测过）。
+    marks = [str(l.get("intensity") or "").upper() for l in real]
+    if marked_laps(real):
+        kinds = [m in INTENSITY_WORK for m in marks]
+    else:
+        spds = [l["dist_m"] / l["dur_s"] for l in real]
+        thr, lo, hi = _split(spds)
+        if not _split_ok(lo, hi) and not (forced and hi > lo > 0
+                                         and (hi - lo) / hi >= MIN_FORCED_GAP):
+            return None
+        kinds = [v >= thr for v in spds]       # True = 快
     switches = sum(1 for i in range(1, len(kinds)) if kinds[i] != kinds[i - 1])
     # 识别模式下这里要防「10 公里里 2 圈爬坡就当成间歇」；标记模式下佳明已
     # 确认，仍需快慢都有，但不再要求重复次数达标。
@@ -715,7 +876,8 @@ def from_laps(laps: list[dict] | None, forced: bool = False) -> dict | None:
             "hr_avg": round(sum(hrs) / len(hrs)) if hrs else None,
             "cad": round(sum(cads) / len(cads), 1) if cads else None,
         })
-    return _finish(segs, "laps", MIN_RATIO_LAPS, forced=forced)
+    return _finish(segs, "laps", MIN_RATIO_LAPS, forced=forced,
+                   trusted=marked_laps(real))
 
 
 # 只有跑步类活动才谈得上间歇版式；力量训练、骑行等的 hasIntensityIntervals

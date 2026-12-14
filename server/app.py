@@ -186,6 +186,10 @@ SMS_TEMPLATE = os.environ.get("SMS_TEMPLATE_CODE", "")
 # GET /v1/client/config。换域名、轮换分享码只改这两个值并重启容器，
 # 不必重新发版；留空则客户端继续用出厂内置值。
 CLIENT_PLATFORM_BASE = os.environ.get("RC_PUBLIC_BASE", "").strip().rstrip("/")
+# 静态下载专用的 CDN 域名（如 https://dl.runnercoach.cn）。只影响「安装包从哪下」，
+# 不影响任何接口地址——`/v1/*` 里混着动态 JSON，那些必须回源，不能被缓存。
+# 不配就是空串，行为与以前完全一致。
+CDN_BASE = os.environ.get("RC_CDN_BASE", "").strip().rstrip("/")
 CLIENT_SHARE_CODE = os.environ.get("RC_SHARE_CODE", "").strip()
 
 # ── 临时关闭（维护态）：RC_SERVICE_CLOSED=1 时认证/问答/支付一律快速拒绝 ──
@@ -704,6 +708,35 @@ def api_device(row: sqlite3.Row | None, body: dict) -> dict:
                   " VALUES(?,?,?,?,?)", (user_id, name or "RunnerCoach", _hash(token), now, now))
         balance = c.execute("SELECT balance FROM users WHERE id=?", (user_id,)).fetchone()["balance"]
     return {"ok": True, "token": token, "balance": balance / 1e6}
+
+
+def api_route_plan(row: sqlite3.Row, body: dict) -> dict:
+    """路线规划（App / 脚本用）。
+
+    鉴权只决定「以谁的身份检索」——共享路网上一人一份偏好，`user` 传的是
+    用户 id 的字符串形式，规划进程靠它给「我跑过的边」打折。
+    """
+    import route_svc
+
+    payload = dict(body or {})
+    payload["user"] = str(row["user_id"])
+    return route_svc.plan(payload)
+
+
+def api_route_import(row: sqlite3.Row, body: dict) -> dict:
+    """把 GPX 并进共享路网（App / 网页共用）。只在规划进程里改图。"""
+    import base64
+
+    import route_svc
+
+    try:
+        blob = base64.b64decode((body or {}).get("gpx") or "")
+    except Exception:            # noqa: BLE001
+        return {"ok": False, "error": "GPX 内容传坏了"}
+    if not 0 < len(blob) <= 8 * 1024 * 1024:
+        return {"ok": False, "error": "文件为空或超过 8 MB"}
+    return route_svc.raw("import", {"gpx": base64.b64encode(blob).decode("ascii"),
+                                    "user": str(row["user_id"])}, timeout=90)
 
 
 def api_me(row: sqlite3.Row) -> dict:
@@ -1392,11 +1425,23 @@ class Handler(BaseHTTPRequestHandler):
         f = APK_DIR / base
         if not f.is_file():
             return self._json({"ok": False, "error": "没有这个文件"}, 404)
-        size = f.stat().st_size
+        st = f.stat()
+        size = st.st_size
+        # App 内更新走的就是这条（Python 下载 + 内置证书）。文件名带版本，
+        # 内容不会变 → 永久缓存；ETag 兜住「同名重发」的意外。
+        etag = '"%x-%x"' % (size, st.st_mtime_ns)
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/vnd.android.package-archive")
         self.send_header("Content-Length", str(size))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Connection", "close")
         self.end_headers()
         try:
@@ -1419,10 +1464,21 @@ class Handler(BaseHTTPRequestHandler):
         if not f.is_file():
             return self._json({"ok": False, "error": "没有这个文件"}, 404)
         data = f.read_bytes()
+        # 界面包/代码包都用版本号命名（ui-<ver>.zip），同版本内容不会变。
+        # 以前写的是 no-store：每次启动都整包回源，上了 CDN 也命中不了。
+        etag = '"%s"' % hashlib.sha256(data).hexdigest()[:16]
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/zip")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Connection", "close")
         self.end_headers()
         try:
@@ -1440,10 +1496,22 @@ class Handler(BaseHTTPRequestHandler):
         if not f.is_file():
             return self._json({"ok": False, "error": "没有这个文件"}, 404)
         data = f.read_bytes()
+        # 文件名就是版本号（code-2.1.35-11.zip），同版本内容不会变。
+        # 以前是 no-store：每台设备每次启动都整包 1.3 MB 回源，CDN 命中不了。
+        # ETag 用内容哈希，同名重发时缓存会自动失效（客户端还会校验 sha256）。
+        etag = '"%s"' % hashlib.sha256(data).hexdigest()[:16]
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/zip")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Connection", "close")
         self.end_headers()
         try:
@@ -1757,9 +1825,42 @@ class Handler(BaseHTTPRequestHandler):
             if _mp.startswith("/ai/"):
                 import webapp
                 return webapp.handle_post(self)
+            # 新手引导的「知道了 / 跳过」：页面和 App 是同一份（`ui.page` 注入），
+            # 所以路径也得共用 —— 只有 `/app*` 走 webapp 的话，这两个请求会
+            # 掉到最后的 404，表现成「引导关得掉、刷新又回来」。
+            if _mp in ("/__guide/ack", "/__guide/done"):
+                import webapp
+                return webapp.handle_post(self)
             if _mp == "/api" or _mp.startswith("/api/"):
                 import api
                 return api.handle_post(self)
+            if _mp == "/v1/route/import":
+                # GPX 走 base64，比通用 4 MB 上限大：单独读，最多 12 MB
+                # （≈8 MB 的 .gpx）。**必须排在 `_read_body()` 之前**——那个
+                # 函数只吃 JSON 且读完就没了，再读一次只能拿到空字节。
+                # 旧代码在下面又调了一次 `_read_body()`，还引用了没赋值的
+                # `row`（NameError → 500），App 导入从来没成功过。
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    n = 0
+                if not 0 < n <= 12 * 1024 * 1024:
+                    return self._json({"ok": False,
+                                       "error": "文件为空或超过 8 MB"}, 400)
+                raw_body = b""
+                left = n
+                while left > 0:
+                    chunk = self.rfile.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    raw_body += chunk
+                    left -= len(chunk)
+                try:
+                    payload = json.loads(raw_body.decode("utf-8") or "{}")
+                except Exception:          # noqa: BLE001
+                    payload = {}
+                return self._json(api_route_import(_auth(self.headers),
+                                                   payload or {}))
             body = self._read_body()
             ip = self.headers.get("X-Forwarded-For", "").split(",")[0].strip() \
                 or self.client_address[0]
@@ -1776,6 +1877,9 @@ class Handler(BaseHTTPRequestHandler):
                 except Gate:
                     row = None
                 return self._json(api_device(row, body))
+            if self.path == "/v1/route/plan":
+                row = _auth(self.headers)
+                return self._json(api_route_plan(row, body))
             if self.path == "/v1/me/nickname":
                 return self._json(api_set_nickname(_auth(self.headers), body))
             if self.path == "/v1/web/session":
@@ -2015,16 +2119,28 @@ def api_app_latest() -> dict:
     # 浏览器和系统下载管理器都认。只有没配 `RC_PUBLIC_BASE` 时才退回
     # 「IP + 明文端口」——那条路在 targetSdk 34 上会被明文策略拦掉。
     _pub = (CLIENT_PLATFORM_BASE or "").strip().rstrip("/")
-    if _pub.startswith("https://"):
+    _cdn = CDN_BASE if CDN_BASE.startswith("https://") else ""
+    if _cdn:
+        # 走 CDN：文件名带版本号，边缘缓存一年，回源从「每人每次 23 MB」
+        # 降到「每个节点一次」。两条 URL 都给绝对地址——
+        #   * 新客户端：url_tls 直接用（CDN 是公共 CA 证书，内置信任链认）；
+        #   * 旧客户端：update.py 把「非 / 开头」的 url_tls 当无效值置空，
+        #     于是 apk_fetch 回落 `url`，同样落在 CDN 上。不用重装 APK。
+        url = f"{_cdn}/apk/{fname}"
+        _tls = url
+    elif _pub.startswith("https://"):
         url = f"{_pub}/apk/{fname}"
+        _tls = f"/v1/apk/{fname}"
     elif APK_PORT:
         url = f"http://{_apk_host()}:{APK_PORT}/apk/{fname}"
+        _tls = f"/v1/apk/{fname}"
     else:
         url = ""
+        _tls = f"/v1/apk/{fname}"
     return {"ok": True,
             # 加密地址：App 内部更新走这条（系统下载管理器不认自签证书，
             # 明文又会被 networkSecurityConfig 拦，所以只能 Python + TLS）
-            "url_tls": f"/v1/apk/{fname}",
+            "url_tls": _tls,
             "version": str(meta.get("version") or ""),
             "version_code": int(meta.get("version_code") or 0),
             "file": fname,
@@ -2067,11 +2183,25 @@ class ApkHandler(BaseHTTPRequestHandler):
         f = APK_DIR / name
         if not f.is_file():
             return self._send(404, b"not found")
-        size = f.stat().st_size
+        st = f.stat()
+        size = st.st_size
+        # 文件名带版本（RunnerCoach-v2.1.35-release.apk），内容不会变 → 可以永久缓存，
+        # 给 CDN / 浏览器一个「别再问」的信号。ETag 兜住「同名重发」这种意外：
+        # 缓存层看到 ETag 变了会自动取新的。
+        etag = '"%x-%x"' % (size, st.st_mtime_ns)
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/vnd.android.package-archive")
         self.send_header("Content-Length", str(size))
         self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Connection", "close")
         self.end_headers()
         if self.command == "HEAD":
@@ -2157,6 +2287,13 @@ def main() -> int:
         webapp.start_worker()
     except Exception as e:      # noqa: BLE001 - 网页版坏了不能让整个网关起不来
         print(f"  ！网页版模块未启用：{type(e).__name__}: {e}")
+    try:
+        import route_svc
+        r = route_svc.start_worker()
+        print(f"  路线规划 {r.get('addr')}" if r.get("ok")
+              else f"  ！路线规划未启用：{r.get('error')}")
+    except Exception as e:      # noqa: BLE001 - 同上，规划坏了不该挡登录
+        print(f"  ！路线规划未启用：{type(e).__name__}: {e}")
     srv = _Server((HOST, PORT), Handler)
     srv.daemon_threads = True
     if TLS_CERT:

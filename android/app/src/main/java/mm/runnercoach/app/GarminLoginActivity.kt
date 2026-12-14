@@ -31,7 +31,8 @@ import org.json.JSONObject
 class GarminLoginActivity : Activity() {
     companion object {
         const val SIGNIN = "https://sso.garmin.cn/portal/sso/zh-CN/sign-in" +
-            "?clientId=GarminConnect&service=https%3A%2F%2Fconnect.garmin.cn%2Fapp"
+            "?clientId=GarminConnect&rememberMe=true" +
+            "&service=https%3A%2F%2Fconnect.garmin.cn%2Fapp"
 
         // 桌面 Chrome UA：Portal 对移动端 UA 会直接回 Cloudflare 403，
         // 登录页根本打不开（auth.py 里那条注释是同一个坑）。
@@ -42,6 +43,8 @@ class GarminLoginActivity : Activity() {
     private lateinit var browser: WebView
     private lateinit var address: TextView
     private var completed = false
+    private var retried = false
+    private var finishPending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,11 +91,35 @@ class GarminLoginActivity : Activity() {
 
                 override fun onPageFinished(view: WebView, url: String) {
                     val uri = Uri.parse(url)
-                    if (isGarminPage(uri)) {
-                        address.text = "佳明账号登录 · ${uri.host}"
-                        // 换票成功那一刻 JWT_WEB 就落进 CookieManager 了，
-                        // 不必等某个具体页面渲染完。
-                        if (hasSession()) finishWithCookies()
+                    if (!isGarminPage(uri)) return
+                    address.text = "佳明账号登录 · ${uri.host}"
+                    // 换票成功那一刻 JWT_WEB 就落进 CookieManager 了。但 CAS 的
+                    // 302 链里会先写一张**临时** JWT，立刻回传就成了「登录成功、
+                    // 接口却 403」，下一次又弹登录。等 800ms 再确认一次，票稳定
+                    // 了才交回；期间如果又被覆盖成空，就把标记放开重来。
+                    if (hasSession()) {
+                        if (!finishPending) {
+                            finishPending = true
+                            view.postDelayed({
+                                if (!completed && hasSession()) finishWithCookies()
+                                else finishPending = false
+                            }, 800)
+                        }
+                        return
+                    }
+                    // 佳明的 "Looks Like Our Laces Came Undone" 是它自己的
+                    // 错误页。旧 SSO Cookie 半死不活时会被重定向到这里，
+                    // 表现是「登录页根本打不开」。清一次旧 Cookie 再试，
+                    // 只重试一次，避免把真正的服务故障刷成死循环。
+                    view.evaluateJavascript(
+                        "(document.body && document.body.innerText.indexOf('Laces Came Undone')>=0) ? '1' : '0'"
+                    ) { res ->
+                        if (!completed && !retried && res == "\"1\"") {
+                            retried = true
+                            clearGarminCookies()
+                            address.text = "登录页异常，已清除旧登录态，正在重试…"
+                            view.postDelayed({ view.loadUrl(SIGNIN) }, 300)
+                        }
                     }
                 }
 
@@ -107,6 +134,9 @@ class GarminLoginActivity : Activity() {
         }
         layout.addView(browser, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         setContentView(layout)
+        // 手动登录页必须是干净起点：上一次登录留下的 SSO/JWT Cookie
+        // 如果已经半失效，佳明会直接回错误页，而不是登录表单。
+        clearGarminCookies()
         browser.loadUrl(SIGNIN)
     }
 
@@ -124,6 +154,30 @@ class GarminLoginActivity : Activity() {
         return true
     }
 
+    /** 清掉 WebView 里的 .garmin.cn Cookie，回到真正的登录页。 */
+    private fun clearGarminCookies() {
+        val cm = CookieManager.getInstance()
+        val names = HashSet<String>()
+        for (url in listOf("https://connect.garmin.cn", "https://sso.garmin.cn")) {
+            val raw = cm.getCookie(url) ?: continue
+            for (part in raw.split(";")) {
+                val n = part.substringBefore("=").trim()
+                if (n.isNotEmpty()) names.add(n)
+            }
+        }
+        names.addAll(listOf(
+            "JWT_WEB", "SESSIONID", "CASTGC", "GARMIN-SSO", "GARMIN-SSO-GUID",
+            "session", "SESSION", "connect-csrf-token"
+        ))
+        for (n in names) {
+            for (url in listOf("https://connect.garmin.cn", "https://sso.garmin.cn")) {
+                cm.setCookie(url, "$n=; Max-Age=0; path=/")
+                cm.setCookie(url, "$n=; Max-Age=0; path=/; domain=.garmin.cn")
+            }
+        }
+        cm.flush()
+    }
+
     private fun hasSession(): Boolean {
         val raw = CookieManager.getInstance().getCookie("https://connect.garmin.cn") ?: ""
         return raw.split(";").any { it.trim().startsWith("JWT_WEB=") }
@@ -135,6 +189,7 @@ class GarminLoginActivity : Activity() {
         val out = JSONArray()
         val seen = HashSet<String>()
         for (url in listOf("https://connect.garmin.cn", "https://sso.garmin.cn")) {
+            val host = Uri.parse(url).host ?: "connect.garmin.cn"
             val raw = cm.getCookie(url) ?: continue
             for (part in raw.split(";")) {
                 val kv = part.trim()
@@ -143,9 +198,11 @@ class GarminLoginActivity : Activity() {
                 val value = kv.substringAfter("=")
                 if (name.isEmpty() || value.isEmpty()) continue
                 if (!seen.add(name)) continue      // 同名只留第一次（connect 优先）
+                // 域必须按实际来源写：以前一律标 connect.garmin.cn，sso 那套
+                // （CASTGC 等）跟错了域，续期时门户拿不到 SSO 会话、换不出新票。
                 out.put(
                     JSONObject().put("name", name).put("value", value)
-                        .put("domain", "connect.garmin.cn")
+                        .put("domain", host)
                 )
             }
         }

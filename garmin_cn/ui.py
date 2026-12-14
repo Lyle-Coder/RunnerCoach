@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import brand as BR
 from . import design as D
+from . import i18n as I18N
 from . import screen as SC
 from . import todayapi as T
 from .icons import ico
@@ -88,7 +89,7 @@ a{color:var(--brand-ink);text-decoration:none}
 .meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
 .chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:3px 9px;
   border-radius:999px;background:rgba(15,22,34,.72);border:1px solid var(--line);color:var(--ink2)}
-.chip.ok{background:var(--brand-soft);border-color:rgba(59,130,246,.34);color:var(--brand-ink)}
+.chip.ok{background:var(--brand-soft);border-color:var(--line-brand);color:var(--brand-ink)}
 a.chip{min-height:44px;padding:0 14px;justify-content:center}
 .chip b{font-weight:600;color:var(--ink)}
 .chip.warn{background:var(--amber-soft);border-color:var(--warn);color:var(--warn)}
@@ -99,12 +100,12 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
   padding:0 10px;border-radius:var(--r-pill);font-size:var(--fs-micro,11px);
   font-weight:600;white-space:nowrap;border:1px solid transparent;
   font-variant-numeric:tabular-nums}
-.pill.ok{color:var(--ok);background:var(--ok-soft);border-color:rgba(63,211,154,.28)}
+.pill.ok{color:var(--ok);background:var(--ok-soft);border-color:var(--ok-line)}
 .pill.run{color:var(--brand-ink);background:var(--brand-soft);border-color:var(--line-brand)}
-.pill.warn{color:var(--warn);background:var(--warn-soft);border-color:rgba(245,165,36,.28)}
-.pill.bad{color:var(--bad);background:var(--bad-soft);border-color:rgba(242,85,90,.28)}
+.pill.warn{color:var(--warn);background:var(--warn-soft);border-color:var(--warn-line)}
+.pill.bad{color:var(--bad);background:var(--bad-soft);border-color:var(--bad-line)}
 /* 虚线灰：计划外、跳过这类「有这件事但不算计划内」的状态 */
-.pill.mute{color:var(--ink-3);background:transparent;border:1px dashed rgba(148,163,184,.38)}
+.pill.mute{color:var(--ink-3);background:transparent;border:1px dashed var(--line-strong)}
 /* 中性胶囊：既不是状态也不是动作，只是「几个并列的选项」（今日建议、
    筛选条件）。用灰边灰字，别和表示状态的彩色胶囊抢注意力。 */
 .pill.ghost{color:var(--ink-2);background:var(--surface-2);
@@ -222,6 +223,21 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
   overflow:hidden;word-break:break-word}
 .row .d{font-size:12px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+/* 活动底纹槽（轨迹剪影 / 肌肉图）：历史页活动行与今日页最近活动共用。
+   尺寸、配色只在这里定义一次——两处各写一份，改色时迟早漏一处。
+   页面只负责「槽放在哪」（right / 让位宽度）。 */
+.rb{position:absolute;top:50%;right:34px;width:96px;height:56px;
+  transform:translateY(-50%);pointer-events:none}
+.rb svg{width:100%;height:100%;display:block}
+.rb .rb-tr{opacity:.30}
+.rb .rb-tr path{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.rb .rb-mu{opacity:.55}
+.rb .rb-mu .sil{fill:#33425A}
+.rb .rb-mu .ms{fill:#4A5F7E}
+.rb .rb-mu .m2{fill:#8B6FD8;opacity:.65}
+.rb .rb-mu .m1{fill:#C2A8FF;opacity:.95}
+.row{position:relative}
+.row.has-art .tx{padding-right:92px}
 .row .go{margin-left:auto;color:var(--faint);font-size:16px;flex:0 0 auto}
 /* 行尾开关：和数据源那种「当前用哪个」不同，它表示服务开不开。
    视觉上只有 38×22，但**命中区做到 44×44**——22px 高的可点元素手指按不准，
@@ -230,10 +246,11 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
 .row .sw{position:relative;flex:0 0 auto;margin-left:auto;width:44px;height:44px;
   cursor:pointer}
 .row .sw::before{content:"";position:absolute;left:3px;top:11px;width:38px;height:22px;
-  border-radius:10px;background:var(--line-strong);transition:background .18s}
+  box-sizing:border-box;border-radius:10px;background:var(--ink-3);opacity:.42;
+  transition:background .18s,opacity .18s}
 .row .sw i{position:absolute;left:5px;top:13px;width:18px;height:18px;border-radius:50%;
-  background:var(--ink-inv);transition:transform .18s,background .18s}
-.row .sw.on::before{background:var(--ok)}
+  background:var(--ink);transition:transform .18s,background .18s}
+.row .sw.on::before{background:var(--ok);opacity:1}
 .row .sw.on i{transform:translateX(16px);background:var(--bg)}
 .acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 /* 「我的」页 2 列网格：图标在左，标题 + 一行说明在右，整卡固定 68px，
@@ -279,7 +296,7 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
   color:var(--ink-inv);font-weight:600}
 /* 危险按钮（解散组这类不可逆动作）：红描边 + 红字，不填实色——
    填实色会让人以为「这已经按下去了」。全局一份，别在页面里各写一套。 */
-.btn.danger{border-color:rgba(242,85,90,.42);color:var(--bad)}
+.btn.danger{border-color:var(--bad-line);color:var(--bad)}
 .btn.danger:active{background:var(--bad-soft)}
 .btn:active{opacity:.85}
 .empty{padding:20px 4px;font-size:14px;color:var(--muted);line-height:1.8}
@@ -295,7 +312,9 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
 .link-act{display:inline-flex;align-items:center;min-height:44px;
   color:var(--brand-ink);text-decoration:none}
 .foot{margin-top:30px;padding-top:14px;border-top:1px solid var(--line2);
-  font-size:11px;color:var(--faint);line-height:1.8}
+  font-size:11px;color:var(--faint);line-height:1.8;text-align:center}
+.foot .rc-foot{margin-right:0;gap:6px}
+.foot .rc-foot .copy{color:var(--faint);font-weight:400}
 form.filters{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
 form.filters label{display:inline-flex;gap:5px;align-items:center;font-size:12px;color:var(--muted)}
 input,select{font-family:inherit;font-size:12px;color:var(--ink);
@@ -349,7 +368,7 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
    原来是「左侧 3px 条」——一条竖线在整行里太弱，扫一眼分不出哪行是今天。 */
 .wrow.today{background:var(--surface-2);border-color:var(--line-brand);
   box-shadow:0 0 0 1px var(--line-brand)}
-.wrow.today .wd{color:var(--brand-ink);box-shadow:inset -1px 0 0 rgba(96,165,250,.22)}
+.wrow.today .wd{color:var(--brand-ink);box-shadow:inset -1px 0 0 var(--line-brand)}
 .wrow.rest .wb{color:var(--muted);font-weight:400}
 /* 草稿页要看清「为什么这么排」和每节课的说明，不能像周视图那样省略号截断 */
 .whyrow{display:flex;gap:8px;font-size:12px;color:var(--ink2);
@@ -496,6 +515,30 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
 .fold-lg>summary{font-size:var(--fs-body,14px);font-weight:600;color:var(--ink);
   padding-bottom:8px}
 .fold-lg>summary .fx{color:var(--ink-3)}
+/* 数据源折叠：四家并排的小圆标 + 一句状态，收起来只占一行。
+   颜色只做「这是谁」的标识，状态交给右下角那个点 —— 一屏里四块品牌色已经
+   够花了，再用底色表达状态会看不清。 */
+.srcfold{border-top:0;margin-top:0}
+/* 摘要行自己就是一张卡（和下面的 `.row` 同一套盒模型）：不用 .card 包一层，
+   否则行卡套在卡里，边框叠边框，看着像画坏了。 */
+.srcfold>summary{position:relative;list-style:none;cursor:pointer;display:flex;
+  align-items:center;gap:12px;min-height:64px;padding:10px 14px;color:inherit;
+  background:var(--surface);border:1px solid var(--line);border-radius:14px;
+  box-shadow:var(--shadow)}
+.srcfold>summary::-webkit-details-marker{display:none}
+.srcfold[open]>summary{margin-bottom:8px;border-color:var(--line-brand)}
+.srcstack{display:flex;align-items:center;flex:0 0 auto}
+.bmark{position:relative;display:inline-flex;flex:0 0 auto}
+.bmark+.bmark{margin-left:7px}
+.bmark>i{position:absolute;right:-1px;bottom:-1px;width:8px;height:8px;
+  border-radius:50%;background:var(--muted);border:2px solid var(--surface)}
+.bmark>i.ok{background:var(--ok)}
+.srctext{min-width:0;flex:1;font-size:var(--fs-body,14px);font-weight:600;
+  color:var(--ink)}
+.srctext em{display:block;font-style:normal;font-size:11px;font-weight:400;
+  color:var(--ink-3);margin-top:3px}
+.row .ic.brand{background:none;border:0;padding:0;overflow:visible}
+.row .ic.brand svg{display:block;border-radius:50%}
 /* 设置项一行一个：左边名字、右边控件，没有外框，只靠间距分组 */
 /* 分段控件：一条胶囊槽 + 选中块。一屏里两组（粒度 / 运动类型）用同一形态，
    比两排散装 chip 更容易看出「这是单选」。 */
@@ -546,6 +589,19 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
 .pb i{display:block;height:100%;border-radius:999px;background:var(--brand)}
 .prow .go{font-size:16px;color:var(--ink-3);line-height:1}
 .prow.on .go{color:var(--brand-ink)}
+/* 「月报」按钮：不能塞进 .prow（那是 <a>，套 <a> 非法），所以另起一层
+   wrapper 绝对定位压在行右端，给行留出 padding-right 免得压住描述。 */
+.pmwrap{position:relative}
+/* 右侧要给按钮留出「右偏移 + 按钮宽 + 间隙」：padding 小于这个值，按钮就会
+   压在「38.6 小时」上面（2026-12-03 用户报的重叠）。箭头在月行上省掉，
+   按钮本身就是那行的动作，留着箭头反而挤。 */
+.pmwrap .prow{padding-right:72px;grid-template-columns:auto minmax(0,1fr)}
+.pmwrap .prow .go{display:none}
+.pmbtn{position:absolute;right:13px;top:50%;transform:translateY(-50%);
+  padding:5px 11px;border-radius:999px;font-size:11px;font-weight:600;
+  line-height:1.2;letter-spacing:.2px;cursor:pointer;
+  background:var(--brand-soft);color:var(--brand-ink);
+  border:1px solid var(--line-brand)}
 /* 连续空周期合并行：虚线边一眼看出「这里没有数据但可以展开」，
    实线会和真实数据行混在一起。 */
 .gap{margin:0 0 8px}
@@ -609,8 +665,8 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
   border:1px solid var(--line2);background:rgba(255,255,255,.015);
   display:flex;align-items:center;justify-content:center;text-align:center;
   font-size:11px;line-height:1.3;color:var(--faint);letter-spacing:-.2px}
-.bcell.on{background:var(--brand-soft);border-color:rgba(59,130,246,.34);color:var(--ink)}
-.bcell.free{background:var(--cyan-soft);border-color:rgba(34,211,238,.3);color:var(--cyan)}
+.bcell.on{background:var(--brand-soft);border-color:var(--line-brand);color:var(--ink)}
+.bcell.free{background:var(--cyan-soft);border-color:var(--cyan-line);color:var(--cyan)}
 /* 组内路线图。卡片贴边、图例压在下面一行——地图是主体，图例别抢高度。 */
 .gmapcard{padding:0;overflow:hidden}
 .gmap{display:block;width:100%;height:auto}
@@ -989,7 +1045,7 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
   margin:0 -10px;padding:10px}
 /* 整块可点的计划条：点击面积从「一个小链接」扩到整张卡。
    里面的排版全交给 .rc-plan 的 flex，这里只负责别把链接样式漏进去。 */
-a.rc-plan-link{color:inherit;text-decoration:none;cursor:pointer;
+a.rc-plan-link{display:block;color:inherit;text-decoration:none;cursor:pointer;
   -webkit-tap-highlight-color:transparent;transition:border-color .16s}
 a.rc-plan-link:active{transform:scale(.997)}
 a.rc-plan-link:focus-visible{outline:2px solid var(--line-brand);outline-offset:2px}
@@ -1008,6 +1064,41 @@ a.rc-plan-link .chev{flex:0 0 auto;font-size:20px;line-height:1;color:var(--mute
   .big{font-size:32px}
 }
 @media(max-width:340px){.acts{grid-template-columns:1fr}}
+
+/* 存储体检（独立页 `/storage`）。只读面板：表格 + 两个按钮，
+   不出现任何删除动作。 */
+.stor-top{display:block}
+.stor-total{font-size:24px;font-weight:600;letter-spacing:-.4px;
+  font-variant-numeric:tabular-nums}
+.stor-rows{margin-top:10px;display:flex;flex-direction:column}
+.stor-row{display:grid;grid-template-columns:1fr auto;gap:2px 10px;
+  padding:8px 0;border-top:1px solid var(--line);align-items:baseline}
+.stor-row .n{font-size:14px}
+.stor-row .v{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.stor-row .d{grid-column:1/-1;font-size:11px;color:var(--ink3);line-height:1.5}
+.stor-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;
+  font-size:11px;background:var(--surface2);color:var(--ink3)}
+.stor-tag.cache{background:var(--brand-soft);color:var(--brand-ink)}
+.stor-tag.stale{background:var(--brand-soft);color:var(--brand-ink);font-weight:600}
+.stor-act{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.stor-hint{margin-top:10px;font-size:11px;color:var(--ink3);line-height:1.6}
+.stor-days{display:flex;gap:6px;align-items:center;flex-wrap:wrap;
+  margin-top:10px;font-size:11px;color:var(--ink3)}
+.stor-chip{font:inherit;font-size:11px;padding:3px 9px;border-radius:999px;
+  background:var(--surface2);color:var(--ink2);border:1px solid transparent;
+  cursor:pointer}
+.stor-chip.on{background:var(--brand-soft);color:var(--brand-ink);
+  border-color:var(--line-brand);font-weight:600}
+.stor-picks{margin-top:10px;display:flex;flex-direction:column}
+.stor-pick{display:flex;gap:10px;align-items:flex-start;padding:9px 0;
+  border-top:1px solid var(--line)}
+.stor-pick input{width:18px;height:18px;margin:2px 0 0;flex:none;
+  accent-color:var(--brand)}
+.stor-pick .t{display:flex;flex-direction:column;gap:3px;min-width:0}
+.stor-pick .t b{font-size:14px;font-weight:500}
+.stor-pick .t span{font-size:11px;color:var(--ink3);line-height:1.5}
+.btn.danger.armed{background:var(--bad);color:var(--ink-inv, #fff);
+  border-color:transparent;font-weight:600}
 """ + BR.BRAND_CSS + SC.SCREEN_CSS
 
 # 看板是独立的宽版 HTML：在 App 里强制单列/收紧留白，别让三栏挤成一小坨。
@@ -1132,6 +1223,37 @@ def coverage() -> dict:
     return cov
 
 
+# 备案信息：工信部 ICP 与公安联网备案。法规要求网站在底部**可见并把备案号
+# 链接到官方查询页**；移动应用备案同理，所以 App 页脚也放一份（审核会看）。
+# 换主体/换域名时只改这里，页脚与「关于」两处同时生效。
+BEIAN_ICP = ("陕ICP备2026035445号-1", "https://beian.miit.gov.cn/")
+# App 备案是独立的一条记录（同一主体的 -2A），应用商店与通管局核查时看这个。
+BEIAN_APP = ("陕ICP备2026035445号-2A", "https://beian.miit.gov.cn/")
+BEIAN_POLICE = ("陕公网安备61019002004543号",
+                "https://beian.mps.gov.cn/#/query/webSearch?code=61019002004543")
+
+
+def beian_html(cls: str = "rc-beian", labels: bool = False) -> str:
+    """备案那一行，只出现在「我的 → 关于」。
+
+    `labels=True` 时三条各带一个标签，一眼分得清哪个是网站、哪个是 App、
+    哪个是公安。页脚不再放备案号，只留品牌图标 + 版权。
+    """
+    items = (("网站备案", BEIAN_ICP), ("App 备案", BEIAN_APP),
+             ("公安备案", BEIAN_POLICE))
+
+    def link(item) -> str:
+        num, url = item
+        return f'<a href="{esc(url)}" target="_blank" rel="noopener">{esc(num)}</a>'
+
+    if labels:
+        rows = "".join(f'<div><span>{esc(lab)}</span> {link(it)}</div>'
+                       for lab, it in items)
+        return f'<div class="{cls} labeled">{rows}</div>'
+    return f'<div class="{cls}">' + '<span>·</span>'.join(link(it) for _, it in items) + '</div>'
+
+
+
 def page(kicker: str, title: str, lede: str, body: str,
          chips: str = "", foot: str = "数据只保存在本机，不上传任何第三方。",
          back: tuple[str, str] | None = None, action: str = "",
@@ -1148,6 +1270,14 @@ def page(kicker: str, title: str, lede: str, body: str,
     `head_bg` 是塞进页头最底层的一段装饰 HTML（远征页的山脊剪影），绝对定位、
     不参与布局——这样不用为了背景图去改页头的结构。
     """
+    from . import ornament as _ORN
+    from . import theme as _TH
+
+    _theme_css = _TH.css()
+    # 装饰层：只有主题声明了 ART 才有内容，默认皮肤零开销
+    _orn = _ORN.layer(_TH.current(), kicker)
+    _orn_css = _ORN.CSS if _orn else ""
+    _theme_bg = _TH.meta_color()
     back_html, head_cls = "", ""
     if back:
         back_html = f'<a class="back" href="{esc(back[1])}">← {esc(back[0])}</a>'
@@ -1158,17 +1288,38 @@ def page(kicker: str, title: str, lede: str, body: str,
         head_cls += " rc-compact"
     # 首屏要脱离 .app 的 820px 上限：宽屏时铺满 12 栅格，其它 tab 不受影响。
     app_cls = "app rc-page" if screen else "app"
-    # 页头不再放品牌角标：原生顶栏已经有一枚同样的图形（0.6.11），
-    # 两枚叠在左上角显得重复。页脚左下角的字标保留，仍是同一个图形。
+    # 页脚居中：图标 + App 名字 + 版权。`foot` 参数保留给调用方兼容，
+    # 但不再把长句铺在每页底部。备案号收进「我的 → 关于」。
     foot_html = ('<div class="rc-foot">' + BR.badge_html(18) +
-                 '<span>RunnerCoach</span></div>' + esc(foot))
+                 '<span>RunnerCoach</span>'
+                 '<span class="copy">All rights reserved</span></div>')
     lede_html = "" if screen else f'<p class="lede">{esc(lede)}</p>'
-    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+    # 新手引导：页内首次提示 + 首启一屏。都只在「没看过」时出，出过就是空串，
+    # 默认用户页面一个字都不多（`guide.json` 不存在时首启那一次除外）。
+    # CSS 与 JS **必须分开两个槽**：`GD_JS` 是一段 `<script>`，以前和 CSS
+    # 一起塞进 `<style>`，浏览器把它当 CSS 文本吞掉 —— `gdAck`/`gdDone`
+    # 从未定义过，于是「知道了」和「先随便看看」点了毫无反应（2026-12-08
+    # 用户报「点下面的先随便看看没反应」）。
+    _gd_tip = _gd_mask = _gd_css = _gd_js = ""
+    try:
+        from . import guide as _GD
+
+        _gd_tip = _GD.tip_html(kicker)
+        # 首启只压在首页：切到别的 tab 时突然盖一层遮罩很跳，而首页是每个人
+        # 打开 App 的第一站，在这里出现一次就够了。
+        if not back and str(kicker or "").upper().startswith("TODAY"):
+            _gd_mask = _GD.overlay_html("/connect")
+        if _gd_tip or _gd_mask:
+            _gd_css = _GD.GD_CSS
+            _gd_js = _GD.GD_JS
+    except Exception:      # noqa: BLE001 - 引导挂了不能连累页面
+        pass
+    return I18N.localize_html(f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#070B12">
+<meta name="theme-color" content="{_theme_bg}">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230F1B2A'/%3E%3Cg fill='%238CC2FF'%3E%3Crect x='8' y='17' width='3' height='7' rx='1.5'/%3E%3Crect x='14' y='11' width='3' height='13' rx='1.5'/%3E%3Crect x='20' y='14' width='3' height='10' rx='1.5'/%3E%3C/g%3E%3C/svg%3E">
 <title>{esc(title)} · RunnerCoach</title>
-<style>{CSS}{css}</style></head><body><div class="{app_cls}">
+<style>{CSS}{_theme_css}{_orn_css}{css}{_gd_css}</style></head><body>{_orn}{_gd_mask}<div class="{app_cls}">
 {back_html}
 <header class="page-head{head_cls}">
   {head_bg}
@@ -1177,9 +1328,9 @@ def page(kicker: str, title: str, lede: str, body: str,
   {(f"<h1>{esc(title)}</h1>" if title else "")}{lede_html}
   <div class="meta">{chips}</div>
 </header>
-<main>{body}</main>
+<main>{_gd_tip}{body}</main>
 <div class="foot">{foot_html}</div>
-</div>{BRIDGE_JS}</body></html>"""
+</div>{BRIDGE_JS}{I18N.client_js()}{_gd_js}</body></html>""")
 
 
 def sec(title: str, body: str, more: str = "", anchor: str = "") -> str:
@@ -1242,10 +1393,86 @@ def stat(label: str, value, note: str = "", unit: str = "") -> str:
             f'<div class="note">{esc(note)}</div></div>')
 
 
+_BRANDS = {
+    # (圆底色, 图形)。只画**能认出是谁**的几何：佳明的三角、COROS 的 C、
+    # Keep 的 K、小米的 mi、华为的花瓣。不去临摹完整商标——16px 下细节糊成
+    # 一团，反而认不出；品牌色 + 主形态已经足够一眼分辨。
+    "garmin": ("#007CC3", '<path d="M12 5.3 20.3 19.4H3.7z" fill="#fff"/>'),
+    "coros": ("#121417", '<path d="M16.3 9.3a4.9 4.9 0 1 0 .1 5.5" fill="none" '
+                         'stroke="#FF6A00" stroke-width="2.6" stroke-linecap="round"/>'),
+    "keep": ("#121417", '<path d="M8.7 6.7v10.6M8.7 12.1l5.3-5.2M8.7 11.9l5.6 5.5" '
+                        'fill="none" stroke="#fff" stroke-width="2.3" '
+                        'stroke-linecap="round" stroke-linejoin="round"/>'),
+    "mi": ("#FF6900", '<path d="M6.4 16.8v-5.6c0-1 .8-1.8 1.8-1.8s1.8.8 1.8 1.8v5.6'
+                      'M10 16.8v-5.6c0-1 .8-1.8 1.8-1.8s1.8.8 1.8 1.8v5.6'
+                      'M15.4 16.8v-7" fill="none" stroke="#fff" stroke-width="1.7" '
+                      'stroke-linecap="round"/>'
+                      '<circle cx="15.4" cy="7.4" r="1.05" fill="#fff"/>'),
+    "huawei": ("#C7000B", '<path d="M12 5.1c1.45 2.1 1.45 5.35 0 7.45-1.45-2.1-1.45-5.35 0-7.45z'
+                          'M12 18.9c-1.45-2.1-1.45-5.35 0-7.45 1.45 2.1 1.45 5.35 0 7.45z'
+                          'M5.5 9.1c2.45.6 4.55 3.1 5.05 5.85-2.45-.6-4.55-3.1-5.05-5.85z'
+                          'M18.5 14.9c-2.45-.6-4.55-3.1-5.05-5.85 2.45.6 4.55 3.1 5.05 5.85z" '
+                          'fill="#fff"/>'),
+}
+
+
+def brand_svg(key: str, size: int = 34) -> str:
+    """数据源的品牌标记：圆底 + 主形态，`size` 给多少就画多少。"""
+    bg, inner = _BRANDS.get(key, ("#3A4351", ""))
+    return (f'<svg width="{int(size)}" height="{int(size)}" viewBox="0 0 24 24" '
+            f'aria-hidden="true"><circle cx="12" cy="12" r="12" fill="{bg}"/>'
+            f'{inner}</svg>')
+
+
+def brand_mark(key: str, ok: bool, size: int = 24) -> str:
+    """折叠摘要里的小圆标，右下角一个点表示连没连上。"""
+    return (f'<span class="bmark" aria-hidden="true">{brand_svg(key, size)}'
+            f'<i class="{"ok" if ok else ""}"></i></span>')
+
+
+_SRC_NAMES = {"garmin": "佳明", "coros": "高驰", "keep": "Keep",
+              "mi": "小米体重", "huawei": "华为体重"}
+
+
+def _body_brand(pref: str) -> str:
+    """体重行的图标跟着「当前来源」走，而不是永远画小米。"""
+    return "huawei" if str(pref or "").lower().startswith("hua") else "mi"
+
+
+def _src_fold(rows: str, keys: tuple) -> str:
+    """数据源折叠卡：摘要行**只画已连上**的品牌标，没连的不展示。
+
+    只列已连接的数据源（图标 + 名字）；灰标和「还没连：高驰、Keep」只会让
+    一张「已连接」的卡看着像待办清单。展开的行是连接/管理入口，保留原样，
+    否则新用户没法连第一个数据源。
+    默认收起；**一个都没连上时展开** —— 那是新用户唯一要做的事，收起来
+    等于把入口藏了。
+    """
+    connected = [(k, ok) for k, ok in keys if ok]
+    n = len(connected)
+    marks = "".join(brand_mark(k, True) for k, _ in connected)
+    if n == 0:
+        title = "还没有连接数据源 ›"
+        sub = "连一块手表或体重秤，后面每天自动更新"
+    else:
+        # 箭头写进文字流（不做定位）：`position:absolute` 挂 summary 或文字块
+        # 都会算到视口外，390 宽真机上完全看不见（2026-12-08 截图试了三种写法）。
+        title = f"{n} 个数据源已连接 ›"
+        sub = " · ".join(_SRC_NAMES.get(k, k) for k, _ in connected)
+    # 一个都没连时 marks 为空，别留一个空的 srcstack 占位（gap 会顶出空白）
+    stack = f'<span class="srcstack">{marks}</span>' if marks else ""
+    return (f'<details class="srcfold"{"" if n else " open"}>'
+            f'<summary>{stack}'
+            f'<span class="srctext">{esc(title)}<em>{esc(sub)}</em></span>'
+            '</summary>'
+            f'<div class="foldbody">{rows}</div></details>')
+
+
 def row(icon: str, title: str, desc: str, *, act: str = "", href: str = "",
         aid: str = "", tone: str = "", go: bool = True,
         on: bool = False, nopush: bool = False,
-        switch: str = "", sw_act: str = "") -> str:
+        switch: str = "", sw_act: str = "", bg: str = "",
+        badge: str = "") -> str:
     """列表行。
 
     `on=True` 表示「当前选中的那一条」，左侧加一道蓝条；
@@ -1269,12 +1496,20 @@ def row(icon: str, title: str, desc: str, *, act: str = "", href: str = "",
               + (f' data-act="{esc(sw_act)}"' if sw_act else "")
               + f' role="switch" aria-checked="{"true" if switch == "on" else "false"}"'
               + ' aria-label="开关"><i></i></span>')
+    # 底纹单独一层 `<span class="rb">`，绝对定位在右侧；`.tx` 靠 has-art 让位。
+    # 不把 svg 直接塞进行里当背景：那会和标题抢地方，读起来是「字压线」。
     cls = "row on" if on else "row"
+    if bg:
+        cls += " has-art"
     # 可点元素要么是 <a>（天然可访问），要么补上 role/tabindex/aria-label
     a11y = ("" if href else
             f' role="button" tabindex="0" aria-label="{esc(title)}"')
-    return (f'<{tag} class="{cls}"{attr}{a11y}>'
-            f'<span class="ic {esc(tone)}" aria-hidden="true">{esc(icon)}</span>'
+    bg_html = f'<span class="rb" aria-hidden="true">{bg}</span>' if bg else ""
+    # `badge` 给的是品牌 SVG（各数据源那张脸）；没给才退回字母底座。
+    ic_html = (f'<span class="ic brand" aria-hidden="true">{badge}</span>' if badge
+               else f'<span class="ic {esc(tone)}" aria-hidden="true">{esc(icon)}</span>')
+    return (f'<{tag} class="{cls}"{attr}{a11y}>{bg_html}'
+            f'{ic_html}'
             f'<span class="tx"><span class="t">{esc(title)}</span>'
             f'<span class="d">{esc(desc)}</span></span>{sw}{arrow}</{tag}>')
 
@@ -1731,11 +1966,22 @@ def home_model() -> dict:
     side = f"{len(week_acts)} 次 · {dur_txt}"
     if _asc:
         side += f" · 爬升 {_asc:.0f} m"
+    # 底纹素材只读本地明细（3 条，代价可以忽略）。拿不到就不画，绝不为了
+    # 一行装饰去联网——首页首屏的速度比这枚剪影重要得多。
+    try:
+        from . import appapi as _A
+
+        _A.decorate_art(acts[:3])
+    except Exception:      # noqa: BLE001 - 装饰失败不该让首页挂掉
+        pass
     samples = []
     for a in acts[:3]:
         _ld = a.get("training_load") or a.get("load")
         samples.append({
             "aid": str(a.get("activity_id") or ""),
+            # 底纹素材原样带过去，渲染层再决定用轨迹还是肌肉图
+            "track": a.get("track"),
+            "exercise": a.get("exercise"),
             # 手表会把课名写进活动名（「西安市 - W2 周二 10km@E」）：这里也要洗
             # 一遍，否则首页最近活动会露出「W2」这种内部周标签。
             "name": _plan_name(str(a.get("name") or "活动")),
@@ -1758,7 +2004,7 @@ def home_model() -> dict:
         # 颜色跟结论走：结论已经因为睡眠债降级了，还挂个绿点等于自我否定
         "tone": _hero_tone(res, _sc0),
         "verdict": _verdict(score, res),
-        "para": T.para_text(_sc0, delta),
+        "para": T.para_text(_sc0, delta, res),
         "parts": rd.get("parts") or [],
         # 建议从一整句改成几个胶囊：一句话里塞「St24×2 · 优先补觉」时，
         # 谁都会把它当成一段说明文读过去，而不是三个可执行的动作。
@@ -1781,6 +2027,8 @@ def home_model() -> dict:
         },
         "body": {
             "dd": _dd,
+            # 今日小睡（分钟）：佳明漏记午睡很常见，页面据此给「补录」入口
+            "nap_min": int(sleep.get("nap_min") or 0),
             # (标签, 数值, 单位, 说明)；数值为空时组件自己画「—」
             "cells": [
                 (f"睡眠 · {_dd}",
@@ -1854,21 +2102,38 @@ def home_page(layout: dict | None = None) -> str:
     return _home_html(home_model(), layout)
 
 
-def _mod_cls(html: str, key: str) -> str:
-    """给板块的根标签补 `rc-mod-<id>`，宽屏栅格按 id 决定占几列。
+# 默认宽屏的 12 栅格是按这五块命名的；包一层折叠壳后，壳才是栅格子项。
+_FOLD_AREA = {
+    "hero": "rc-area-h", "load": "rc-area-l", "body": "rc-area-b",
+    "plan": "rc-area-p", "week": "rc-area-w",
+}
+# 赛事提醒/延伸阅读在宽屏默认隐藏；壳也要一起隐藏，否则会留一个空壳。
+_FOLD_HIDDEN = {"upcoming": "rc-fold-up", "reading": "rc-fold-rd"}
 
-    没有改各板块自己的模板（它们分散在多个文件里），只在最外层 class 上追加。
-    找不到 class 就原样返回——宁可少一列，也不要把结构改坏。
+
+def _fold_module(html: str, key: str, opened: bool = False) -> str:
+    """把一块首页模块包成「缩略 / 展开」卡片。
+
+    壳只负责裁切和折叠按钮，原板块的 DOM 原样放进 `.rc-fold-clip`；默认宽屏
+    的 12 栅格区域名转给壳（`rc-area-*`），否则外层壳不是栅格子项。
     """
     if not html:
-        return html
-    i = html.find('class="')
-    if i < 0:
-        return html
-    j = html.find('"', i + len('class="'))
-    if j < 0:
-        return html
-    return html[:j] + f" rc-mod-{key}" + html[j:]
+        return ""
+    cls = ["rc-fold", f"rc-mod-{key}"]
+    if key in _FOLD_AREA:
+        cls.append(_FOLD_AREA[key])
+    if key in _FOLD_HIDDEN:
+        cls.append(_FOLD_HIDDEN[key])
+    cls.append("rc-open" if opened else "rc-collapsed")
+    label = "收起" if opened else "展开详情"
+    return (
+        f'<div class="{" ".join(cls)}" data-key="{esc(key)}">'
+        f'<div class="rc-fold-clip">{html}</div>'
+        f'<button class="rc-foldbtn" type="button" data-fold="{esc(key)}" '
+        f'aria-expanded="{"true" if opened else "false"}" '
+        f'aria-label="{label}" title="{label}">'
+        '<span class="rc-foldchev" aria-hidden="true"></span></button>'
+        '</div>')
 
 
 def _home_html(m: dict, layout: dict | None = None) -> str:
@@ -1937,11 +2202,20 @@ def _home_html(m: dict, layout: dict | None = None) -> str:
                   '<div class="rc-nutline"><a href="/garmin-api">'
                   + "、".join(_miss)
                   + " 今天还没同步到 · 去「佳明」体检 / 补最近 7 天</a></div>")
+    # 小睡单独一行：佳明漏记午睡很常见，而睡眠债是「主睡眠 + 小睡」算的，
+    # 少记一段就高估缺口、把今日处方压低。入口放在数据旁边，才有人会去补。
+    try:
+        _nap_min = int((b.get("nap_min") or 0))
+    except (TypeError, ValueError):
+        _nap_min = 0
+    _nap_line = ('<a class="rc-nutline rc-nap" href="/nap">'
+                 + (f'今日小睡 {_nap_min} 分' if _nap_min else '午睡漏记了？')
+                 + '<b>补录 →</b></a>')
     body_html = (f'<section class="rc-panel rc-body-panel">'
                  f'<div class="rc-panel-hd"><span class="rc-eyebrow">身体数据</span>'
                  f'<span class="rc-win">近 14 天趋势</span></div>'
                  f'<div class="rc-body">{"".join(cells)}</div>'
-                 f'{_nut_line}{_miss_line}</section>')
+                 f'{_nut_line}{_miss_line}{_nap_line}</section>')
 
     # ---- 计划一条 --------------------------------------------------------
     p = m["plan"]
@@ -1969,14 +2243,25 @@ def _home_html(m: dict, layout: dict | None = None) -> str:
 
     # ---- 最近 7 天 ≈300：一个大数 + 7 根柱 + 3 条样本 --------------------
     w = m["week"]
-    samples = "".join(
-        f'<div class="rc-sample" data-aid="{esc(s["aid"])}" role="button" '
-        f'tabindex="0" aria-label="{esc(s["name"])}">'
-        f'<i class="ico">{_act_icon(s["type"])}</i>'
-        f'<div class="m"><div class="t">{esc(s["name"])}</div>'
-        f'<div class="d">{esc(s["metric"])}</div></div>'
-        f'<div class="r">{esc(s["load"])}</div></div>'
-        for s in w["samples"])
+    def _sample(s: dict) -> str:
+        """一行最近活动。底纹和文字**分列**：底纹绝对定位在右侧，`.m` 让出
+        同样宽度——一图流那种「字压线上」在 44px 高的行里更难读。"""
+        from . import artbg as _B
+
+        svg, kind = _B.for_item(s, w=96.0, h=56.0, keep=70, pad=4.0,
+                                right_pad=4.0, tr_cls="rb-tr", mu_cls="rb-mu")
+        # 有负荷的行底纹要让开（负荷是右对齐的小字），没有就贴到右边
+        cls = ("rc-sample" + (f" has-{kind}" if kind else "")
+               + (" with-load" if s.get("load") else ""))
+        bg = f'<span class="rb" aria-hidden="true">{svg}</span>' if svg else ""
+        return (f'<div class="{cls}" data-aid="{esc(s["aid"])}" role="button" '
+                f'tabindex="0" aria-label="{esc(s["name"])}">{bg}'
+                f'<i class="ico">{_act_icon(s["type"])}</i>'
+                f'<div class="m"><div class="t">{esc(s["name"])}</div>'
+                f'<div class="d">{esc(s["metric"])}</div></div>'
+                f'<div class="r">{esc(s["load"])}</div></div>')
+
+    samples = "".join(_sample(s) for s in w["samples"])
     if not samples:
         # 空态即入口（引导设计 §5）：先说为什么空，再给一个能点的去处。
         if w["has_acts"]:
@@ -2015,6 +2300,10 @@ def _home_html(m: dict, layout: dict | None = None) -> str:
     _local = {
         "hist_overview": HB.hist_overview,
         "hist_recent": HB.hist_recent,
+        "meal": HB.meal,
+        "rest": HB.rest,
+        "nap": HB.nap,
+        "weight": HB.weight,
         "tools": HB.tools,
     }
     for key in enabled:
@@ -2034,25 +2323,36 @@ def _home_html(m: dict, layout: dict | None = None) -> str:
                 f'{esc(_meta["name"])}</span><span class="rc-win">加载中…</span>'
                 f'</div><div class="sk" style="height:74px"></div></section>')
     # 自定义布局不再套宽屏「命名区域」栅格（区域名是按默认顺序写的）。
-    # 宽屏用自适应多列（见 screen._CUSTOM），手机仍是单列，DOM 顺序即显示顺序；
-    # 给每块补一个 rc-mod-<id>，宽屏靠它决定占几列。
+    # 宽屏用自适应多列（见 screen._CUSTOM），手机仍是单列，DOM 顺序即显示顺序。
+    _expanded = set(lay.get("expanded") or ())
+    # 训练负荷只有一行三个数（窄屏连曲线都不显示），折叠按钮点了没有任何
+    # 可见变化。它不参与「缩略/展开」，直接平铺；宽屏的 grid-area 已经写在
+    # `.rc-load` 自己身上（screen.py），不需要外壳。
+    _flat = {"load"}
+    _chunks = [parts.get(k, "") if k in _flat
+               else _fold_module(parts.get(k, ""), k, k in _expanded)
+               for k in enabled]
+    _has_fold = any(k not in _expanded and k not in _flat for k in enabled)
     _cls = "rc-screen" if HL.is_default(lay) else "rc-screen rc-custom"
-    _chunks = [parts.get(k, "") for k in enabled]
-    if not HL.is_default(lay):
-        _chunks = [_mod_cls(x, k) for x, k in zip(_chunks, enabled)]
-    body_html_all = (f'<div class="{_cls}">' + "".join(_chunks) + '</div>')
+    if _has_fold:
+        _cls += " rc-has-fold"
+    body_html_all = (f'<div class="{_cls}">' + _FOLD_BOOT
+                     + "".join(_chunks) + '</div>')
     # 只留两个数据胶囊：宽屏自动铺成大屏，不再需要第三个按钮。
     # 一图流也不再挂页头：那枚胶囊在横屏大屏里孤零零地压着结论条，
     # 0.6.13 起统一收进「我的」页的低频动作列表。
     chips = (chip(f"{m['chips']['days']} 天数据") + chip(m["chips"]["sync"]))
-    _h = page("TODAY · 今日", "今天该怎么练", "", body_html_all, chips,
+    _hour = dt.datetime.now().hour
+    _greet = ("早上好" if 5 <= _hour < 12
+              else "下午好" if 12 <= _hour < 18 else "晚上好")
+    _h = page("TODAY · 今日", f"{_greet}，查看你的今日计划", "", body_html_all, chips,
               screen=True,
               foot=("数据在本机计算，离线也能查看，轨迹不会上传。"
                     "静息心率来自每天同步的记录，可能和设备里设置心率区间时用的数值不同。"))
     # 打开首页时自动拉一次佳明云（今天/昨天）。onResume 只补传本地数据，
     # 后台任务也只补传，两者都不拉佳明——所以跑完回来打开 App 看不到新活动，
     # 以前必须手动去「数据源」点同步。同步逻辑在 serve 的 /__sync/today。
-    _scripts = _AUTO_SYNC_JS
+    _scripts = _FOLD_JS + _AUTO_SYNC_JS
     if any(k in HL.LAZY for k in enabled):
         _scripts = _LAZY_JS + _scripts
     return _h.replace("</body>", _scripts + "</body>")
@@ -2063,6 +2363,45 @@ def _home_html(m: dict, layout: dict | None = None) -> str:
 # 「要重新登录」是唯一必须打扰用户的情况——佳明 JWT 几小时过期，后台不能
 # 存密码，所以它必然会周期性发生。以前这里一律静默，表现就是「打开软件
 # 不自动更新，还得手拉」，而且完全看不出原因。
+# 折叠开关：没有 JS 时按钮隐藏、卡片全展开；有 JS 时按保存的 expanded 状态裁切。
+_FOLD_BOOT = '<script>document.documentElement.classList.add("rc-js")</script>'
+_FOLD_JS = """<script>(function(){
+  var btns=document.querySelectorAll('.rc-foldbtn');
+  if(!btns.length)return;
+  var timer=null;
+  function expanded(){
+    return Array.prototype.slice.call(document.querySelectorAll('.rc-fold.rc-open'))
+      .map(function(e){return e.getAttribute('data-key');});
+  }
+  function save(){
+    clearTimeout(timer);
+    timer=setTimeout(function(){
+      fetch('/__home-layout',{
+        method:'POST',credentials:'same-origin',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({expanded:expanded()})
+      }).catch(function(){});
+    },250);
+  }
+  Array.prototype.forEach.call(btns,function(b){
+    b.addEventListener('click',function(){
+      var fold=b.closest('.rc-fold');
+      if(!fold)return;
+      var open=fold.classList.contains('rc-open');
+      fold.classList.toggle('rc-open',!open);
+      fold.classList.toggle('rc-collapsed',open);
+      b.setAttribute('aria-expanded',open?'false':'true');
+      b.setAttribute('aria-label',open?'展开详情':'收起');
+      b.title=open?'展开详情':'收起';
+      var screen=document.querySelector('.rc-screen');
+      if(screen)screen.classList.toggle('rc-has-fold',
+        !!document.querySelector('.rc-fold.rc-collapsed'));
+      save();
+    });
+  });
+})();</script>"""
+
+
 _AUTO_SYNC_JS = """<script>(function(){
   function tip(html,ms){
     var m=document.getElementById('rc-auto');
@@ -2993,11 +3332,113 @@ def sports_page(token: str, message: str = "") -> str:
     return page("SPORTS · 运动设置", "运动设置", "可以分别设置跑步和骑行的参数", body, back=("返回我的", "/me"))
 
 
+def nap_page(q: dict | None = None, back: str = "/") -> str:
+    """补录小睡（近 7 天）。
+
+    为什么要有这一页：佳明的小睡只在「设备长时间静止 + 不在常规睡眠时段 +
+    单次不超过 3 小时」时才记（官方口径，且官方自己也说手动触发更可靠），
+    午睡漏记非常常见。而睡眠债是「主睡眠 + 小睡」对动态需求算的——漏一段
+    就高估一截，直接把今日处方压低（用户看到的正是「数据很好却让我别上强度」）。
+
+    补录与佳明数据**二选一**（`manual.merge`：有佳明就信佳明），同一段小睡
+    不会算两遍。
+    """
+    import datetime as _dt
+
+    from . import manual as MAN
+    from .appapi import DB
+    from .store import Store
+
+    today = _dt.date.today()
+    try:
+        store = Store(DB)
+    except Exception:      # noqa: BLE001 - 读不到库就只显示手动那一列
+        store = None
+    rows = []
+    for i in range(7):
+        d = today - _dt.timedelta(days=i)
+        ds = d.isoformat()
+        row = {}
+        if store is not None:
+            try:
+                row = store.day(ds) or {}
+            except Exception:      # noqa: BLE001
+                row = {}
+        g = int(row.get("nap_min") or 0)
+        man = MAN.nap_of(ds)
+        lab = "今天" if i == 0 else ("昨天" if i == 1 else
+                                    "周" + "一二三四五六日"[d.weekday()])
+        bits = []
+        if g:
+            bits.append(f"佳明 {g} 分")
+        if man.get("minutes"):
+            bits.append(f"手动 {man['minutes']} 分")
+        txt = " · ".join(bits) or "没有记录"
+        btns = "".join(
+            f'<button class="btn" name="minutes" value="{v}" '
+            f'style="padding:5px 9px;font-size:13px">{v}′</button>'
+            for v in (15, 30, 60, 90))
+        undo = ""
+        if man.get("minutes"):
+            undo = ('<button class="btn" name="del" value="1" '
+                    'style="padding:5px 9px;font-size:13px">撤销</button>')
+        # 两行：上面「哪天 + 现在记了多少」，下面一排补录按钮。
+        # 挤成一行在 430px 宽的手机上会把第 4 个按钮顶出去（还带歪整页宽度）。
+        rows.append(
+            '<div style="padding:12px 0;border-bottom:1px solid var(--line)">'
+            '<div style="display:flex;align-items:baseline;gap:10px">'
+            f'<b style="min-width:42px">{esc(lab)}</b>'
+            f'<span class="note" style="font-size:12px">{esc(ds[5:])}</span>'
+            f'<span style="flex:1;text-align:right;font-size:14px">{esc(txt)}</span>'
+            '</div>'
+            f'<form method="post" action="/__nap/add" '
+            'style="display:flex;gap:6px;margin:8px 0 0;flex-wrap:wrap">'
+            f'<input type="hidden" name="date" value="{esc(ds)}">{btns}{undo}</form>'
+            '</div>')
+    if store is not None:
+        store.conn.close()
+    # 把「现在欠多少」摆在最上面：补一条看不到数字变化时，人会以为没生效
+    #（补到本来就够睡的那天，缺口确实一点都不会动——那不是 bug）。
+    _debt = None
+    try:
+        from .metrics import derive as _derive
+
+        # 上一步的 store 已经关了（逐行取完就 close），这里另开一个。
+        _st2 = Store(DB)
+        _debt = (_derive(_st2, today.isoformat()).get("sleep") or {}).get("debt_h")
+        _st2.conn.close()
+    except Exception:      # noqa: BLE001 - 算不出来就不显示这一句
+        _debt = None
+    _head = "近 7 天"
+    if _debt is not None:
+        _head += f" · 缺口 {_debt:g} h"
+    body = ('<p class="note">佳明只在「长时间静止、不在常规睡眠时段、单次不超过 3 小时」'
+            '时才记小睡，漏记很常见，补一条就行。补录和佳明数据二选一，不会重复累加；'
+            '补完睡眠债和恢复度会立刻按新的总量重算——但补到本来就够睡的那天，'
+            '缺口不会变，那是正常的。</p>'
+            + sec(_head, '<div class="card">' + "".join(rows) + '</div>'))
+    return page("NAP · 补录小睡", "补录小睡", "佳明漏记的午睡在这里补", body,
+                back=("返回今日", back))
+
 _HOME_LAYOUT_CSS = """
-.hmcard{padding:0 14px}
-.hmrow{display:flex;align-items:center;gap:10px;padding:11px 0;
+.hmcard{padding:0 14px;position:relative}
+.hmrow{display:flex;align-items:center;gap:8px;padding:9px 0;
   border-bottom:1px solid var(--line2)}
 .hmrow:last-child{border-bottom:0}
+/* 拖动手柄贴着行的左边缘：不抢正文宽度，又比整行拖拽更明确 */
+.hmdrag{flex:0 0 34px;align-self:stretch;min-height:44px;border:0;
+  border-radius:10px;background:transparent;color:var(--muted);
+  font-size:14px;line-height:1;cursor:grab;padding:0;
+  touch-action:none;-webkit-user-select:none;user-select:none;
+  display:flex;align-items:center;justify-content:center}
+.hmdrag span{letter-spacing:-2px;font-size:13px}
+.hmdrag:active{background:var(--brand-soft);color:var(--brand-ink);
+  cursor:grabbing}
+.hmrow.dragging{background:var(--surface-2);
+  box-shadow:0 12px 26px rgba(0,0,0,.38);border-radius:12px;
+  opacity:.92;position:relative;z-index:2}
+.hm-dragging,.hm-dragging *{cursor:grabbing!important;
+  -webkit-user-select:none!important;user-select:none!important}
 .hmon{display:flex;align-items:flex-start;gap:10px;flex:1;min-width:0;cursor:pointer}
 .hmon input{width:18px;height:18px;margin:2px 0 0;accent-color:var(--brand);
   flex:0 0 auto}
@@ -3008,21 +3449,179 @@ _HOME_LAYOUT_CSS = """
   margin-left:6px;vertical-align:1px;white-space:nowrap}
 .hmtx i{font-size:11px;font-style:normal;color:var(--muted);margin-top:2px;
   line-height:1.35}
-.hmord{display:flex;gap:6px;flex:0 0 auto}
-/* 44px 是触控目标下限：38px 的箭头在手机上点不准，尤其它还要和滚动抢手势 */
+.hmord{display:flex;gap:5px;flex:0 0 auto}
+/* 44px 是触控目标下限：箭头在手机上点不准，尤其它还要和滚动抢手势 */
 .hmbtn{min-width:44px;height:44px;border-radius:10px;border:1px solid var(--line);
   background:var(--surface-2);color:var(--ink2);font-size:15px;line-height:1;
   cursor:pointer}
 .hmbtn:active{background:var(--brand-soft);border-color:var(--line-brand)}
 .hmbtn:disabled{opacity:.28}
+.hmstat{font-size:11px;color:var(--faint);margin:10px 2px 0;min-height:16px}
+.hmstat.bad{color:var(--bad)}
 """
 
 
-def home_layout_page(message: str = "") -> str:
-    """首页模块编辑页（属「我的」）：勾选显示哪些板块，↑↓ 调顺序。
+# 拖动排序 + 无刷新保存。所有改动都走 JSON POST，不再 form submit → 303，
+# 所以当前滚动位置不会跳回页首。↑↓ 保留给键盘/无障碍，也走同一套逻辑。
+_HOME_LAYOUT_JS = """<script>(function(){
+  var card=document.getElementById('hmcard');
+  var form=document.getElementById('hmform');
+  var stat=document.getElementById('hmstat');
+  if(!card||!form)return;
+  document.documentElement.classList.add('js');
+  var timer=null, busy=false, pending=false;
+  function rows(){return Array.prototype.slice.call(card.querySelectorAll('.hmrow'));}
+  function body(){
+    return {
+      order: rows().map(function(r){return r.getAttribute('data-key');}),
+      on: Array.prototype.slice.call(card.querySelectorAll('input[name=on]:checked'))
+            .map(function(i){return i.value;})
+    };
+  }
+  function say(t,bad){
+    if(!stat)return;
+    stat.textContent=t;
+    stat.className='hmstat'+(bad?' bad':'');
+  }
+  function refresh(){
+    var rs=rows(), last=rs.length-1;
+    rs.forEach(function(r,i){
+      var up=r.querySelector('button[name=move][value^="up:"]');
+      var down=r.querySelector('button[name=move][value^="down:"]');
+      if(up)up.disabled=(i===0);
+      if(down)down.disabled=(i===last);
+    });
+  }
+  function flush(){
+    if(busy){pending=true;return;}
+    var data=body();
+    if(!data.on.length){say('至少保留一个板块',true);return;}
+    busy=true;say('保存中…');
+    fetch('/__home-layout',{
+      method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(data)
+    }).then(function(r){return r.json();})
+      .then(function(j){
+        if(!j||!j.ok)throw new Error((j&&j.error)||'保存失败');
+        say('已保存');
+      })
+      .catch(function(e){say('保存失败：'+(e.message||e),true);})
+      .then(function(){
+        busy=false;
+        if(pending){pending=false;schedule();}
+      });
+  }
+  function schedule(){
+    say('未保存…');
+    clearTimeout(timer);
+    timer=setTimeout(flush,300);
+  }
+  card.addEventListener('change',function(e){
+    var t=e.target;
+    if(!t||t.name!=='on')return;
+    if(!card.querySelector('input[name=on]:checked')){
+      t.checked=true;say('至少保留一个板块',true);return;
+    }
+    refresh();schedule();
+  });
+  card.addEventListener('click',function(e){
+    var b=e.target.closest('button[name=move]');
+    if(!b||b.disabled)return;
+    e.preventDefault();
+    var row=b.closest('.hmrow');
+    if(!row)return;
+    var up=b.value.indexOf('up:')===0;
+    var sib=up?row.previousElementSibling:row.nextElementSibling;
+    if(!sib||!sib.classList.contains('hmrow'))return;
+    if(up)card.insertBefore(row,sib);
+    else card.insertBefore(row,sib.nextElementSibling);
+    refresh();schedule();
+    row.scrollIntoView({block:'nearest'});
+  });
+  /* 拖动：手柄上按下才启动，避免和勾选/滚动抢手势。拖动期间临时把被拖行
+     设为 pointer-events:none，elementFromPoint 才能看见它下面的行。 */
+  var drag=null,lastY=0,raf=0;
+  function tick(){
+    if(!drag)return;
+    if(lastY<80)window.scrollBy(0,-10);
+    else if(lastY>window.innerHeight-110)window.scrollBy(0,10);
+    raf=requestAnimationFrame(tick);
+  }
+  card.addEventListener('pointerdown',function(e){
+    var h=e.target.closest('.hmdrag');
+    if(!h)return;
+    var row=h.closest('.hmrow');
+    if(!row)return;
+    e.preventDefault();
+    drag={row:row,id:e.pointerId};
+    row.classList.add('dragging');
+    document.body.classList.add('hm-dragging');
+    lastY=e.clientY;
+    try{h.setPointerCapture(e.pointerId);}catch(_){}
+    raf=requestAnimationFrame(tick);
+  });
+  card.addEventListener('pointermove',function(e){
+    if(!drag||e.pointerId!==drag.id)return;
+    e.preventDefault();
+    lastY=e.clientY;
+    drag.row.style.pointerEvents='none';
+    var el=document.elementFromPoint(e.clientX,e.clientY);
+    drag.row.style.pointerEvents='';
+    var over=el&&el.closest?el.closest('.hmrow'):null;
+    if(!over||over===drag.row||!card.contains(over))return;
+    var r=over.getBoundingClientRect();
+    if(e.clientY<r.top+r.height/2)card.insertBefore(drag.row,over);
+    else card.insertBefore(drag.row,over.nextElementSibling);
+  });
+  function stop(){
+    if(!drag)return;
+    var row=drag.row;
+    drag=null;
+    row.classList.remove('dragging');
+    document.body.classList.remove('hm-dragging');
+    cancelAnimationFrame(raf);
+    refresh();schedule();
+  }
+  card.addEventListener('pointerup',stop);
+  card.addEventListener('pointercancel',stop);
+  window.addEventListener('pointerup',stop);
+  card.addEventListener('keydown',function(e){
+    var h=e.target.closest('.hmdrag');
+    if(!h)return;
+    if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;
+    e.preventDefault();
+    var row=h.closest('.hmrow');
+    var sib=e.key==='ArrowUp'?row.previousElementSibling:row.nextElementSibling;
+    if(!sib||!sib.classList.contains('hmrow'))return;
+    if(e.key==='ArrowUp')card.insertBefore(row,sib);
+    else card.insertBefore(row,sib.nextElementSibling);
+    refresh();schedule();
+    row.scrollIntoView({block:'nearest'});
+  });
+  form.addEventListener('submit',function(e){e.preventDefault();flush();});
+  var reset=document.getElementById('hmreset');
+  if(reset)reset.addEventListener('submit',function(e){
+    e.preventDefault();
+    fetch('/__home-layout',{
+      method:'POST',credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({reset:true})
+    }).then(function(r){return r.json();})
+      .then(function(j){
+        if(!j||!j.ok)throw new Error((j&&j.error)||'恢复失败');
+        location.reload();
+      }).catch(function(e){say('恢复失败：'+(e.message||e),true);});
+  });
+  refresh();
+})();</script>"""
 
-    不做拖拽：WebView 里拖拽和下拉刷新、页面滚动抢手势，误触代价比省下的
-    两次点击高。↑↓ 是纯服务端表单，断网也能用，也不依赖 WebView 的 JS。
+
+def home_layout_page(message: str = "") -> str:
+    """首页模块编辑页（属「我的」）：勾选显示哪些板块，拖动或 ↑↓ 调顺序。
+
+    有 JS 时拖动/箭头都只改 DOM 并 JSON 自动保存，不整页提交，所以位置不会
+    跳回页首；没有 JS 时仍回退到原来的表单提交 + 303。
     """
     from . import homelayout as HL
 
@@ -3038,43 +3637,404 @@ def home_layout_page(message: str = "") -> str:
         if key in HL.LAZY:
             desc += " · 联网加载"
         on = "" if key in off else " checked"
-        up = ("" if i == 0 else
-              f'<button class="hmbtn" type="submit" name="move" '
-              f'value="up:{esc(key)}" aria-label="上移 {esc(name)}">↑</button>')
-        down = ("" if i == last else
-                f'<button class="hmbtn" type="submit" name="move" '
-                f'value="down:{esc(key)}" aria-label="下移 {esc(name)}">↓</button>')
-        # 禁用边界按钮：少一个「点了没反应」的误解
-        if i == 0:
-            up = '<button class="hmbtn" type="button" disabled aria-hidden="true">↑</button>'
-        if i == last:
-            down = '<button class="hmbtn" type="button" disabled aria-hidden="true">↓</button>'
+        # 边界按钮只加 disabled，不换成无名按钮：拖动后要能靠 JS 重新启用
+        up_dis = " disabled" if i == 0 else ""
+        down_dis = " disabled" if i == last else ""
         rows.append(
-            f'<div class="hmrow"><label class="hmon">'
+            f'<div class="hmrow" data-key="{esc(key)}">'
+            f'<button class="hmdrag" type="button" tabindex="0" '
+            f'aria-label="拖动排序，或用上下方向键移动 {esc(name)}" '
+            f'title="拖动排序"><span aria-hidden="true">⋮⋮</span></button>'
+            f'<label class="hmon">'
             f'<input type="checkbox" name="on" value="{esc(key)}"{on}>'
             f'<span class="hmtx"><b>{esc(name)}'
             f'<em class="hmtag">{esc(cat)}</em></b>'
             f'<i>{esc(desc)}</i></span>'
-            f'</label><span class="hmord">{up}{down}</span>'
+            f'</label><span class="hmord">'
+            f'<button class="hmbtn" type="submit" name="move" '
+            f'value="up:{esc(key)}" aria-label="上移 {esc(name)}"{up_dis}>↑</button>'
+            f'<button class="hmbtn" type="submit" name="move" '
+            f'value="down:{esc(key)}" aria-label="下移 {esc(name)}"{down_dis}>↓</button>'
+            f'</span>'
             # item 按当前顺序提交，服务端据此交换上下位置
             f'<input type="hidden" name="item" value="{esc(key)}"></div>')
     msg = f'<p class="note">{esc(message)}</p>' if message else ""
     body = (
         msg
-        + f'<form action="/__home-layout" method="post">'
-        + sec("显示板块", '<div class="card hmcard">' + "".join(rows) + '</div>')
-        + '<div class="note">勾选要显示的板块，用 ↑ ↓ 调整顺序。'
+        + f'<form id="hmform" action="/__home-layout" method="post">'
+        + sec("显示板块",
+              '<div class="card hmcard" id="hmcard">' + "".join(rows) + '</div>'
+              '<div id="hmstat" class="hmstat" role="status" aria-live="polite">'
+              '拖动左侧手柄排序，或点 ↑ ↓；改动会自动保存</div>')
+        + '<div class="note">勾选要显示的板块。'
+          '首页每张卡右下角的箭头可展开/收起，状态会自动记住；'
           '至少保留一个；关掉的板块只是不显示，不会删除数据。'
           '标「联网加载」的板块会先出占位，再在后台取内容，'
           '失败只影响那一块。</div>'
           '<div class="pager"><button class="btn primary" type="submit">'
           '保存布局</button></div></form>'
-        + '<form action="/__home-layout" method="post" style="margin-top:12px">'
+        + '<form id="hmreset" action="/__home-layout" method="post" '
+          'style="margin-top:12px">'
           '<input type="hidden" name="reset" value="1">'
-          '<button class="btn" type="submit">恢复默认布局</button></form>')
+          '<button class="btn" type="submit">恢复默认布局</button></form>'
+        + _HOME_LAYOUT_JS)
     return page("HOME · 首页模块", "首页模块",
                 "决定「今日」页显示哪些板块，以及先后顺序",
                 body, back=("返回我的", "/me"), css=_HOME_LAYOUT_CSS)
+
+
+_SKIN_CSS = """
+.theme-list{display:flex;flex-direction:column;gap:12px;margin-top:12px}
+.skinopt{display:flex;align-items:center;gap:14px;width:100%;text-align:left;
+  padding:15px 16px;border:1px solid var(--line);border-radius:18px;
+  background:var(--surface);color:var(--ink);font:inherit;cursor:pointer;
+  box-shadow:var(--shadow)}
+.skinopt.on{border-color:var(--line-brand);box-shadow:var(--e2)}
+.skinopt:active{background:var(--surface-2)}
+.skindots{display:flex;gap:5px;flex:0 0 auto}
+.skindots i{width:19px;height:19px;border-radius:50%;
+  border:1px solid var(--line-strong,var(--line));display:block}
+.skinmeta{flex:1;min-width:0}
+.skinmeta b{display:block;font-size:14px;line-height:1.3}
+.skinnow{font-size:10px;font-weight:600;color:var(--brand-ink);
+  border:1px solid var(--line-brand);border-radius:999px;padding:2px 7px;
+  white-space:nowrap;
+  /* 角标放到预览块右上角：在文字流里会把标题挤成两截，浮在预览上反而清楚。
+     注意：绝不能再被下面的 .skindots,.skinmeta,.skinnow 共用规则改回 relative，
+     否则角标回到 flex 流里，压住标题并把它折成两行。 */
+  position:absolute;right:10px;top:8px;z-index:3;
+  background:rgba(8,10,14,.42);
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+/* 右侧整块预览：与卡片同高、贴右边缘，向左渐隐融进卡片。
+   用绝对定位盖住右侧 46%，同时在 flex 里放一个等宽占位（.skingap），
+   否则文字会被压到预览底下。 */
+.skinopt{position:relative;overflow:hidden}
+.skingap{flex:0 0 54%;height:1px}
+.skindots,.skinmeta{position:relative;z-index:1}
+.skinpeek{position:absolute;top:0;right:0;bottom:0;width:54%;
+  pointer-events:none;overflow:hidden;
+  -webkit-mask-image:linear-gradient(to right,rgba(0,0,0,0) 2%,#000 70%);
+  mask-image:linear-gradient(to right,rgba(0,0,0,0) 2%,#000 70%)}
+/* 兜底：有些 WebView 对 mask 支持不全，用一层「卡片底色→透明」的覆盖再压一遍，
+   确保左边缘一定是渐隐而不是一道竖线。 */
+.skinpeek::before{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;
+  background:linear-gradient(to right,var(--surface) 3%,rgba(0,0,0,0) 62%)}
+.skinpeek .skbg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.skinpeek .skart{position:absolute;display:block;opacity:1;
+  filter:drop-shadow(0 2px 6px rgba(0,0,0,.45))}
+.skinpeek .skart svg{display:block;width:100%;height:100%}
+@media(max-width:340px){.skingap,.skinpeek{width:40%;flex-basis:40%}}
+"""
+
+
+def _skin_peek(t: dict) -> str:
+    """皮肤选项右侧的整块预览：底色 + 真实轨迹 + 主题特征（含贴图）。
+
+    为什么"整块"而不是小卡片：小卡片塞不下特征，也看不出这套皮肤什么感觉。
+    这里让预览与卡片同高、贴住右缘，再向左渐隐，像卡片自己的右半边。
+
+    取值全部来自真实出处（不臆造）：
+    - 轨迹色/样式取 `exporttheme.ACTIVITY[主题]`：圣诞夜是红白糖果条纹
+      （trail=candy），其余皮肤沿用一图流那支绿 —— 之前一律画绿，圣诞夜
+      看着就是错的（用户报过）；
+    - 底色、光晕用主题 bg/brand；
+    - 贴图复用 `ornament.ART` 的手绘 SVG（花环/拐杖糖），所以真有图案；
+    - 条形色块用主题 dots。
+    """
+    from . import ornament as _ORN
+    from . import exporttheme as _ET
+
+    tid = str(t.get("id") or "")
+    bg = esc(str(t.get("bg") or "#0B0F14"))
+    br = esc(str(t.get("brand") or "#2563EB"))
+    dots = t.get("dots") or ()
+    d1 = esc(str(dots[1] if len(dots) > 1 else br))
+    act = _ET.ACTIVITY.get(tid) or {}
+    track = esc(str(act.get("acc") or _ET.ACCENT.get("dark", {}).get("tr") or "#4FD6A6"))
+    candy = str(act.get("trail") or "") == "candy"
+
+    path = "M6 68 C 40 60, 58 64, 82 46 S 126 38, 158 12"
+    if candy:
+        # 红白条纹：先铺红底，再用白色虚线段压上去，和导出图一致
+        lines = (f'<path d="{path}" fill="none" stroke="{track}" stroke-width="6" '
+                 f'stroke-linecap="round"/>'
+                 f'<path d="{path}" fill="none" stroke="#FFF6EE" stroke-width="6" '
+                 f'stroke-linecap="round" stroke-dasharray="5 5"/>')
+    else:
+        lines = (f'<path d="{path}" fill="none" stroke="{track}" stroke-width="5" '
+                 f'stroke-linecap="round" opacity=".95"/>'
+                 f'<path d="{path}" fill="none" stroke="{track}" stroke-width="1.4" '
+                 f'stroke-linecap="round" opacity=".3" transform="translate(0,4)"/>')
+
+    art = ""
+    cfg = _ORN.ART.get(tid)
+    if cfg:
+        slots = [s0 for s0 in (cfg.get("slots") or ()) if s0[0] in
+                 ("wreath", "cane", "bauble", "bell", "gift")]
+        # 贴图都压在右侧“实色”区：越往左越透明，放左边等于没画
+        pos = (("8%", "5%", 40, -10), ("42%", "3%", 34, 12),
+               ("58%", "30%", 24, 18))
+        for (name, *_rest), (top, right, size, rot) in zip(slots, pos):
+            try:
+                icon = _ORN._icon(name)
+            except Exception:      # noqa: BLE001
+                continue
+            art += (f'<span class="skart" style="top:{top};right:{right};'
+                    f'width:{size}px;height:{size}px;'
+                    f'transform:rotate({rot}deg)">{icon}</span>')
+
+    return (
+        '<span class="skinpeek" aria-hidden="true">'
+        '<svg class="skbg" viewBox="0 0 160 80" preserveAspectRatio="none">'
+        f'<defs>'
+        # 底色用**水平渐变**：左边全透明、右边满色。这样面板自身就没有硬边，
+        # 不依赖 CSS mask（有些 WebView 对 mask 支持不全，会露出一道竖线）。
+        f'<linearGradient id="skf-{esc(tid)}" x1="0" y1="0" x2="1" y2="0">'
+        f'<stop offset="0" stop-color="{bg}" stop-opacity="0"/>'
+        f'<stop offset=".42" stop-color="{bg}" stop-opacity=".72"/>'
+        f'<stop offset="1" stop-color="{bg}" stop-opacity="1"/></linearGradient>'
+        f'<radialGradient id="skr-{esc(tid)}" cx="0.84" cy="0.46" r="0.8">'
+        f'<stop offset="0" stop-color="{br}" stop-opacity=".5"/>'
+        f'<stop offset="1" stop-color="{br}" stop-opacity="0"/></radialGradient></defs>'
+        f'<rect width="160" height="80" fill="url(#skf-{esc(tid)})"/>'
+        f'<rect width="160" height="80" fill="url(#skr-{esc(tid)})"/>'
+        f'{lines}'
+        f'<circle cx="82" cy="46" r="4.6" fill="#fff" opacity=".92"/>'
+        f'<rect x="124" y="52" width="28" height="5" rx="2.5" fill="{d1}" opacity=".9"/>'
+        f'<rect x="132" y="62" width="20" height="4" rx="2" fill="{br}" opacity=".65"/>'
+        '</svg>' + art + '</span>')
+
+
+def theme_page(message: str = "") -> str:
+    """皮肤选择页：从主题注册表读取配色和名称。"""
+    from . import theme as T
+
+    cur = T.current()
+    opts = []
+    for t in T.THEMES:
+        on = t["id"] == cur
+        dots = "".join(f'<i style="background:{c}"></i>' for c in t["dots"])
+        badge = '<span class="skinnow">当前</span>' if on else ""
+        opts.append(
+            f'<form method="post" action="/__theme">'
+            f'<input type="hidden" name="theme" value="{esc(t["id"])}">'
+            f'<button class="skinopt{" on" if on else ""}" type="submit">'
+            f'<span class="skindots">{dots}</span>'
+            f'<span class="skinmeta"><b>{esc(t["name"])}</b></span>'
+            f'{badge}<span class="skingap" aria-hidden="true"></span>'
+            f'{_skin_peek(t)}</button></form>')
+    msg = f'<p class="note">{esc(message)}</p>' if message else ""
+    body = (msg + '<p class="note">选一个界面配色，立即生效并记住。'
+            '只影响界面；导出的图片和视频配色不变。</p>'
+            '<div class="theme-list">' + "".join(opts) + '</div>')
+    return page("THEME · 皮肤", "皮肤", "选择界面配色", body,
+                back=("返回我的", "/me"), css=_SKIN_CSS)
+
+
+
+_STORAGE_JS = """
+<script>(function(){
+var btn=document.getElementById('storBtn'),dup=document.getElementById('storDupes');
+var planBtn=document.getElementById('storPlan');
+if(!btn||!dup||!planBtn)return;
+function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;
+  if(x!=null)e.textContent=x;return e;}
+var TAG={cache:'可再生',stale:'旧版本',keep:''};
+
+function load(dupes,quiet){
+  var box=document.getElementById('storRows');
+  var sub=document.getElementById('storSub');
+  var tot=document.getElementById('storTotal');
+  var hint=document.getElementById('storHint');
+  box.innerHTML='';hint.textContent='';
+  box.appendChild(el('div','stor-hint','正在统计…'));
+  sub.textContent=dupes?'按内容哈希比对，文件多时要十几秒':'只读文件大小，不打开内容';
+  fetch('/__storage/report'+(dupes?'?dupes=1':''),{cache:'no-store'})
+   .then(function(r){return r.json();})
+   .then(function(d){
+     if(!d||!d.ok){box.innerHTML='';
+       box.appendChild(el('div','stor-hint','读取失败：'+((d&&d.error)||'未知原因')));
+       return;}
+     tot.textContent=d.total_h;
+     box.innerHTML='';
+     (d.rows||[]).forEach(function(x){
+       var r=el('div','stor-row');
+       var n=el('div','n',x.label);
+       if(x.verdict!=='keep'&&TAG[x.verdict]){
+         n.appendChild(el('span','stor-tag '+x.verdict,TAG[x.verdict]));
+       }
+       r.appendChild(n);
+       r.appendChild(el('div','v',x.size_h));
+       r.appendChild(el('div','d',x.files+' 个文件 · '+x.note));
+       box.appendChild(r);
+     });
+     var tips=[];
+     if(d.updates&&d.updates.stale_count>0){
+       tips.push('安装包 '+d.updates.count+' 个，除最新外可清 '+d.updates.stale_h);
+     }
+     if(d.code&&d.code.count>1&&d.code.current){
+       tips.push('代码包 '+d.code.count+' 个版本，当前用 '+d.code.current
+         +'，其它 '+d.code.stale_h);
+     }
+     if(d.dupes){
+       var g=d.dupes.groups||[];
+       tips.push('重复文件 '+g.length+' 组，可省 '+d.dupes.wasted_h
+         +'（内容哈希相同）');
+       g.slice(0,5).forEach(function(x){
+         var r=el('div','stor-row');
+         r.appendChild(el('div','n','同内容 × '+x.count));
+         r.appendChild(el('div','v',x.size_h));
+         r.appendChild(el('div','d',x.paths.join('  ·  ')));
+         box.appendChild(r);
+       });
+     }
+     hint.textContent=tips.join('；');
+     sub.textContent='只读检查，不会删除任何文件';
+   })
+   .catch(function(e){
+     /* 清理面板会在点「检查可清理项」时顺手刷一次总量，那一次失败不该在
+        界面上留一条红字——真正要看的是下面那份清理清单。 */
+     if(quiet)return;
+     box.innerHTML='';
+     box.appendChild(el('div','stor-hint','出错：'+e));});
+}
+
+/* 清理：两步点击，不用 confirm —— WebView 里 confirm 没接 WebChromeClient
+   就是静默 false，用户会以为点了没反应。 */
+var armed=false,timer=null,plan=null,keepDays=30;
+function resetGo(){
+  armed=false;if(timer){clearTimeout(timer);timer=null;}
+  var go=document.getElementById('storGo');
+  if(go){go.classList.remove('armed');go.textContent='清理选中项';}
+}
+function loadPlan(){
+  var box=document.getElementById('storClean');
+  box.innerHTML='';
+  box.appendChild(el('div','stor-hint','正在核对可清理项…'));
+  fetch('/__storage/clean/plan?days='+keepDays,{cache:'no-store'})
+   .then(function(r){return r.json();})
+   .then(function(d){
+     if(!d||!d.ok){box.innerHTML='';
+       box.appendChild(el('div','stor-hint','读取失败：'+((d&&d.error)||'未知原因')));
+       return;}
+     plan=d;
+     box.innerHTML='';
+     // 保留天数只作用于「导出的成品」：相册里那份是用户自己存的，
+     // App 私有目录这份是导出时留下的原文件，按天数清最省心。
+     var drow=el('div','stor-days');
+     drow.appendChild(el('span',null,'导出成品保留'));
+     [['7','最近 7 天'],['30','最近 30 天'],['90','最近 90 天'],['0','全部']]
+       .forEach(function(kv){
+         var b=el('button','stor-chip'+(String(keepDays)===kv[0]?' on':''),kv[1]);
+         b.type='button';
+         b.onclick=function(){keepDays=kv[0];loadPlan();};
+         drow.appendChild(b);
+       });
+     box.appendChild(drow);
+     var wrap=el('div','stor-picks');
+     var any=false;
+     (d.parts_meta||[]).forEach(function(m){
+       var info=(d.parts||{})[m.key]||{files:0,bytes:0,size_h:'0 B'};
+       if(!info.files&&!info.blocked)return;
+       any=true;
+       var row=el('label','stor-pick');
+       var ck=document.createElement('input');
+       ck.type='checkbox';ck.className='ck';ck.setAttribute('data-k',m.key);
+       ck.checked=!info.blocked&&info.files>0;
+       if(info.blocked)ck.disabled=true;
+       row.appendChild(ck);
+       var t=el('div','t');
+       t.appendChild(el('b',null,m.label+' · '+info.files+' 项 · '+info.size_h));
+       t.appendChild(el('span',null,info.blocked?info.blocked:m.note));
+       row.appendChild(t);
+       wrap.appendChild(row);
+     });
+     if(!any){box.appendChild(el('div','stor-hint','没有可清理的内容'));return;}
+     box.appendChild(wrap);
+     var go=el('button','btn danger','清理选中项');
+     go.type='button';go.id='storGo';
+     var bar=el('div','stor-act');bar.appendChild(go);
+     box.appendChild(bar);
+     var tip=el('div','stor-hint','勾选的项目会被直接删除，不进系统回收站');
+     box.appendChild(tip);
+     go.onclick=function(){
+       var parts=[].slice.call(box.querySelectorAll('.stor-pick .ck'))
+         .filter(function(c){return c.checked;})
+         .map(function(c){return c.getAttribute('data-k');});
+       if(!parts.length){tip.textContent='没有选中项';return;}
+       if(!armed){
+         armed=true;go.classList.add('armed');
+         go.textContent='确认删除这 '+parts.length+' 项？再点一次';
+         tip.textContent='这一步不可恢复，再点一次才真的删。';
+         timer=setTimeout(resetGo,6000);
+         return;
+       }
+       if(timer){clearTimeout(timer);timer=null;}
+       go.disabled=true;go.textContent='清理中…';
+       fetch('/__storage/clean',{method:'POST',
+         headers:{'Content-Type':'application/json'},
+         body:JSON.stringify({parts:parts,fingerprint:plan.fingerprint,
+                              days:keepDays,confirm:'delete'})})
+        .then(function(r){return r.json();})
+        .then(function(r){
+          if(!r||!r.ok){
+            tip.textContent='没清理成功：'+((r&&r.error)||'未知原因');
+            go.disabled=false;resetGo();
+            return;
+          }
+          box.innerHTML='';
+          var ok=el('div','stor-hint','已清理 '+r.removed+' 项，释放 '+r.freed_h);
+          box.appendChild(ok);
+          if((r.skipped||[]).length){
+            box.appendChild(el('div','stor-hint','跳过：'+r.skipped.join('；')));
+          }
+          load(false);
+        })
+        .catch(function(e){tip.textContent='出错：'+e;go.disabled=false;resetGo();});
+     };
+   })
+   .catch(function(e){box.innerHTML='';
+     box.appendChild(el('div','stor-hint','出错：'+e));});
+}
+
+btn.onclick=function(){load(false);};
+dup.onclick=function(){load(true);};
+planBtn.onclick=function(){resetGo();load(false,true);loadPlan();};
+load(false);   // 独立页：进来就开始统计（「我的」那边只剩一个入口）
+})();</script>
+"""
+
+
+def storage_page() -> str:
+    """存储占用：读体积 → 列可清理项 → 两步确认才真删。
+
+    为什么独立成一页、而不是塞在「我的」里：3GB 的目录要 stat 几千个文件，
+    铺在 tab 页上等于每次翻到那儿都卡一下；而且那块面板本身就把「我的」撑得
+    很长（2026-12-08 用户要求「收成一个按钮，进去再检索」）。现在「我的 →
+    数据与备份 → 存储清理」是一张普通卡片，进来才开始统计。
+
+    为什么不用 `confirm()`：这个页面跑在 WebView 里，没接
+    WebChromeClient 的话 `confirm` 直接返回 false，用户会以为按钮坏了。
+    改成「点一次变红、再点一次才删、6 秒不动自己复原」。
+    """
+    body = (
+        '<div class="card stor-card">'
+        '<div class="stor-top">'
+        '<div class="stor-total" id="storTotal">—</div>'
+        '<div class="stor-hint" id="storSub">正在统计…</div>'
+        '</div>'
+        '<div class="stor-rows" id="storRows"></div>'
+        '<div class="stor-act">'
+        '<button class="btn" id="storBtn" type="button">重新检查</button>'
+        '<button class="btn" id="storDupes" type="button">找重复文件</button>'
+        '<button class="btn" id="storPlan" type="button">检查可清理项</button>'
+        '</div>'
+        '<div id="storClean"></div>'
+        '<div class="stor-hint" id="storHint"></div>'
+        '</div>' + _STORAGE_JS
+    )
+    return page("STORAGE · 存储", "存储占用", "看看空间都被什么占了", body,
+                back=("返回我的", "/me"))
 
 
 def me_page(web: bool = False, group_row: str = "") -> str:
@@ -3109,6 +4069,10 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     except Exception:
         h = {}
     try:
+        hh = A.hwhealth_status()
+    except Exception:
+        hh = {}
+    try:
         from . import __version__ as VER
     except Exception:
         VER = "—"
@@ -3129,7 +4093,14 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     # 小米/华为只检查本地凭据文件在不在，刻意不联网验证。写「已登录」会被
     # 读成「凭据现在还有效」，于是同步报 401 时看着像 App 自相矛盾。
     m_ok = "已保存登录信息" if m.get("logged_in") else "未连接"
+    # 小米的票会轮换：换一次旧票立刻作废，所以「几天前换的票」才是它是否
+    # 还活着的线索。只写「已保存登录信息」等于说「应该还有效」，而同步那天
+    # 直接报失效时，用户会觉得 App 前后矛盾（2026-12-01 反馈）。
+    _m_age = m.get("age_days")
+    if m.get("logged_in") and isinstance(_m_age, int):
+        m_ok = "今天换过票" if _m_age <= 0 else f"{_m_age} 天前换票"
     h_ok = "已保存登录信息" if h.get("logged_in") else "未连接"
+    hh_ok = "已连接" if hh.get("logged_in") else "未连接"
     try:
         k_ok = "已保存登录" if A.keep_status().get("logged_in") else "未连接"
     except Exception:
@@ -3204,45 +4175,77 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     else:
         _g_desc = f"{g} · {esc(_mask_email(st.get('email')) or '未设置账号')}"
 
+    # 数据源四行 + 其余设置行分开构造：数据源收进一张折叠卡（页面顶端只占
+    # 一行），AI / 简洁模式 / 账号 / 语言留在外面——它们不是「跑步数据从哪来」，
+    # 混在一起才是这页变乱的原因。
     if web:
         # 网页版能做的三件事：佳明 API/密钥、高驰登录、模型设置。其余行都是
         # 本机能力（Keep 登录、小米/华为体重、简洁模式、账号卡片），没有落点。
-        sources = (
-            row("G", "佳明 Garmin", _g_desc, href="/app/garmin-api") +
-            row("C", "高驰 COROS", c_sub, href="/app/connect", tone="b") +
+        src_rows = (
+            row("", "佳明 Garmin", _g_desc, href="/app/garmin-api",
+                badge=brand_svg("garmin")) +
+            row("", "高驰 COROS", c_sub, href="/app/connect",
+                badge=brand_svg("coros")) +
             # 体重：这一行说的是**数据源**（和 App 同一句话：小米/华为登没登、
             # 当前用哪个），不是光报一个数。网页版的账密在服务器上，所以状态
             # 由 webapp 算好传进来；数值只是附在后面。
-            row("W", "体重数据",
+            row("", "体重数据",
                 f"小米 {m_ok} · 华为 {h_ok} · 当前来源 {esc(pref_label)}",
-                href="/app/body", tone="a") +
+                href="/app/body", badge=brand_svg(_body_brand(pref))) +
+            # 华为 Health Kit 没在服务器上配置好之前不进行：点进去只会是
+            # 「还没开通」，等于给用户一个死入口。配好 Client ID/Secret 后自动出现。
+            (row("", "华为健康",
+                 f"{hh_ok} · 仅运动记录（跑步/骑行/力量）",
+                 href="/app/huawei", badge=brand_svg("huawei"))
+             if hh.get("configured") else "")
+        )
+        src_keys = (("garmin", bool(_ga.get("has_key"))),
+                    ("coros", c.get("logged_in")),
+                    ("mi" if _body_brand(pref) == "mi" else "huawei",
+                     bool(m.get("logged_in") or h.get("logged_in"))),
+                    ("huawei_health", bool(hh.get("logged_in"))))
+        rest_rows = (
             row("◍", "AI 模型服务", ai_sub,
                 href="/app/ai/settings", tone="b") +
             # 账号卡片：网页版和 App 是同一份 `groupui.account_page`。
-            # 之前这一行被拿掉，是因为网页账号在 `users` 表、而那一页读的是
-            # App 本机文件（永远显示未登录）；现在由 webapp 把现状传进去。
-            row("◎", "账号", "昵称、退出、注销", href="/app/account", tone="a"))
+            row("◎", "账号", "昵称、退出、注销", href="/app/account", tone="a") +
+            row("A", "Language / 语言",
+                "English" if I18N.is_en() else "中文",
+                href="/app/lang", tone="a"))
     else:
-        sources = (row("G", "佳明 Garmin", _g_desc, href="/garmin-api") +
-                   row("C", "高驰 COROS", c_sub, act="login:coros", tone="b") +
-                   row("K", "Keep", k_sub, act="login:keep", tone="b") +
-                   # 三个体重行并成一行：小米/华为的登录放进来源选择器的「登录账号」，
-                   # 少两行，语义反而更清楚（都在说「体重数据从哪来」）。
-                   row("W", "体重数据",
-                       f"小米 {m_ok} · 华为 {h_ok} · 当前来源 {esc(pref_label)}",
-                       act="bodySource", tone="a") +
-                   # 开关自己带 data-act，点它不会顺带打开设置；点行的其它地方才进配置
-                   row("◍", "AI 模型服务", ai_sub, act="aiSettings", tone="b", go=False,
-                       switch=("on" if ai_on else "off"), sw_act="aiToggle") +
-                   # 简洁模式：把「先不用」的模块整个藏起来，而不是灰掉。
-                   # 灰按钮只会让人去点它试试，然后发现没什么用。
-                   row("◐", "简洁模式",
-                       ("已开启 · 教练页仅显示今日建议和体重" if _simple
-                        else "已关闭 · 教练页显示全部功能"),
-                       act="simpleToggle", tone="a", go=False,
-                       switch=("on" if _simple else "off"), sw_act="simpleToggle") +
-                   # 账号是「这台机器连着谁」的一部分，和数据源同组。
-                   row("◎", "账号", _acc_desc, href="/account", tone="a"))
+        src_rows = (row("", "佳明 Garmin", _g_desc, href="/garmin-api",
+                        badge=brand_svg("garmin")) +
+                    row("", "高驰 COROS", c_sub, act="login:coros",
+                        badge=brand_svg("coros")) +
+                    row("", "Keep", k_sub, act="login:keep",
+                        badge=brand_svg("keep")) +
+                    # 三个体重行并成一行：小米/华为的登录放进来源选择器的「登录账号」，
+                    # 少两行，语义反而更清楚（都在说「体重数据从哪来」）。
+                    row("", "体重数据",
+                        f"小米 {m_ok} · 华为 {h_ok} · 当前来源 {esc(pref_label)}",
+                        act="bodySource", badge=brand_svg(_body_brand(pref))))
+        src_keys = (("garmin", bool(_ga.get("has_key")) or bool(st.get("logged_in"))),
+                    ("coros", bool(c.get("logged_in"))),
+                    ("keep", bool(A.keep_status().get("logged_in"))),
+                    ("mi" if _body_brand(pref) == "mi" else "huawei",
+                     bool(m.get("logged_in") or h.get("logged_in"))))
+        rest_rows = (
+            # 开关自己带 data-act，点它不会顺带打开设置；点行的其它地方才进配置
+            row("◍", "AI 模型服务", ai_sub, act="aiSettings", tone="b", go=False,
+                switch=("on" if ai_on else "off"), sw_act="aiToggle") +
+            # 简洁模式：把「先不用」的模块整个藏起来，而不是灰掉。
+            # 灰按钮只会让人去点它试试，然后发现没什么用。
+            row("◐", "简洁模式",
+                ("已开启 · 教练页仅显示今日建议和体重" if _simple
+                 else "已关闭 · 教练页显示全部功能"),
+                act="simpleToggle", tone="a", go=False,
+                switch=("on" if _simple else "off"), sw_act="simpleToggle") +
+            # 账号是「这台机器连着谁」的一部分，和数据源同组。
+            row("◎", "账号", _acc_desc, href="/account", tone="a") +
+            row("A", "Language / 语言",
+                "English" if I18N.is_en() else "中文",
+                act="langPicker", tone="a"))
+    sources = _src_fold(src_rows, src_keys)
 
     # 「补全历史」已经完全没有按钮了：它由 App 在每次刷新后**后台**由近到远
     # 自动往前挪，进度写在标题栏小字。这里只做只读展示，不提供点击 ——
@@ -3274,34 +4277,52 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         # 隐私链接完全重复，同一屏出现三次，用户不知道点哪个才是对的。
         tool_tiles = acts_grid([
             act("⌖", "地图底图",
-                "已设置 · 显示地图" if _map_on() else "未设置 · 仅显示轨迹",
+                "已设置 · 显示地图" if _map_on() else "未设置 · 只画轨迹",
                 href="/app/amap"),
-            act("⚙", "运动设置", "心率区间与骑行 FTP", href="/app/sports"),
+            # 路线规划：和 App 同一页（`routeui.render`），规划本身在服务器上算，
+            # 手机上走云端接口。放在「地图底图」旁边，因为这两个都是「去哪跑」。
+            act("◈", "路线规划", "按距离生成闭环", href="/app/route"),
+            act("⚙", "运动设置", "心率区间 / FTP", href="/app/sports"),
+            # 帮助页现在网页版也有了（`/app/help`，和 App 同一份 `guide.help_page`），
+            # 补回这张卡：网页版用户同样会遇到「不会用」，而它们多数是在电脑上。
+            act("?", "使用帮助", "常见问题", href="/app/help"),
         ])
         data_tiles = ""
     else:
         tool_tiles = acts_grid([
-            act("▤", "首页模块", "选择显示板块与顺序", href="/home-layout"),
-            act("▥", "训练计划", "今日课表与本周安排", href="/plan"),
+            act("◈", "路线规划", "按距离生成闭环", href="/route"),
+            act("▤", "首页模块", "板块与顺序", href="/home-layout"),
+            act("▥", "训练计划", "今日课表与安排", href="/plan"),
             act("⇪", "导出今日看板", "生成长图", action="export"),
             act("✂", "回放素材", f"{_clip_count()} 项照片和视频", action="clips"),
             act("⌖", "地图底图",
-                "已设置 · 显示地图" if _map_on() else "未设置 · 仅显示轨迹",
+                "已设置 · 显示地图" if _map_on() else "未设置 · 只画轨迹",
                 action="amap"),
-            act("⚙", "运动设置", "心率区间与骑行 FTP", href="/sports"),
+            act("⚙", "运动设置", "心率区间 / FTP", href="/sports"),
             act("⇧", "导入到高驰", "预览训练课表", href="/training"),
-            act("▦", "日历提醒", "同步到系统日历", action="calendarSync"),
+            act("▦", "日历提醒", "同步到日历", action="calendarSync"),
             # 跑完提醒：点一下发一条测试通知，顺便告诉你通知到底开没开
             act("◔", "跑完提醒", _n_tile, action="notifyTest"),
+            # 帮助与诊断放一起：都是「出问题/看不懂时去哪」。帮助在前——
+            # 大部分人是「不会用」而不是「有 bug」（2026-12-08 用户反馈）。
+            act("?", "使用帮助", "常见问题与下一步", href="/help"),
+            # 国产 ROM（尤其 ColorOS）的「插件」入口不一定列出普通 AppWidget，
+            # 这里直接请求桌面添加，绕过各家的卡片中心。网页没有「桌面」，
+            # 这个 data-act 在浏览器里没有落点，只给 App。
+            *([] if web else [act("▦", "桌面小组件", "把今日看板放到桌面",
+                                  action="widgetPin")]),
             # 诊断日志从「关于」折叠里提上来：崩溃时能一键复制才有用，
             # 藏在折叠里等于没有（用户复述不清时，这个按钮是唯一的证据来源）。
-            act("!", "诊断日志", "复制日志排查问题", action="diag"),
+            act("!", "诊断日志", "复制排查日志", action="diag"),
         ])
         # 数据与备份：导出/导入是「换手机保命」的两个动作，放同一排最显眼
         data_tiles = acts_grid([
             act("⇩", "导出数据", "打包历史与设置", action="dbExport"),
             act("⇧", "导入数据", "先备份再覆盖", action="dbImport"),
             act("◫", "导出文件", "查看图片和视频", href="/files"),
+            # 存储查询与清理：入口在这儿，真正统计放到 `/storage` 那一页去做
+            # （3GB 目录要 stat 几千个文件，不该塞在 tab 页里每次都算）。
+            act("▤", "存储清理", "旧安装包与导出图", href="/storage"),
             act("⭡", "检查更新", f"当前 v{VER}", action="update"),
         ])
     # 诊断日志单独一行、样式压低：它只在出问题时才需要，不该抢网格的位置，
@@ -3323,7 +4344,9 @@ def me_page(web: bool = False, group_row: str = "") -> str:
              '<div class="note" style="margin-top:2px">跑步与骑行训练助手</div>'
              '</div></div>'
              '<div class="note" style="margin-top:8px;font-size:12px;line-height:1.65">'
-             + _about_txt + '</div></div>')
+             + _about_txt + '</div>'
+             # 应用备案号也放这儿：应用商店/通管局核查时看得到，用户也能自己验。
+             + beian_html("rc-beian", labels=True) + '</div>')
 
     # 三个数字没必要各发一张卡：它们是一句话的三个分句。
     # 原来 3 张 stat 卡约 110px，换一行 30px，且一眼能连起来读。
@@ -3348,15 +4371,20 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         #   没有「手动同步」这个概念（它自己会在后台拉），所以只有 web 有。
         # - 「跑完提醒」：`webpush-slot` 由 webapp 换成真实卡片（要挂一段 JS），
         #   复用同一份页面又不用把网页脚本塞进 ui。
+        # 皮肤按钮两端都给：网页版有 `/app/theme`（同一份 `ui.theme_page`），
+        # 存的是这个人 `data/theme.json` —— 手机上换过的配色这里直接生效。
         _sync_row = ('<div class="pager">'
                      '<form method="post" action="/app/sync" style="display:inline">'
                      '<button class="btn primary" type="submit">立即同步</button></form>'
                      ' <a class="btn" href="/app/connect">管理数据源</a></div>')
         _logout = ('<form method="post" action="/app/logout" style="display:inline">'
                    '<button class="btn" type="submit">退出登录</button></form>')
+        _skin = ('<a class="hact" href="/app/theme" aria-label="选择皮肤" '
+                 'title="选择皮肤">' + ico("palette", 18) + '</a>')
         body = ('<div class="me">' +
-                sec("账号与数据", sources) +
+                sources +
                 _sync_row +
+                sec("设置", rest_rows) +
                 # 训练小组：底部 tab 只有一格，而**一个用户可能同时在几个组**，
                 # 单组时那一格还会直接被送进组页（2026-11-28 用户报「我的小组
                 # 进不去、没有对应路径」）。网页版在这里再给一条明确的路，
@@ -3370,15 +4398,20 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                 '<div class="pager">' + _logout + '</div>' +
                 '</div>')
         return page("ME · 我的", "我的", "账号、数据源与隐私", body,
-                    chip("网页版"), foot="训练数据保存在你使用的服务器上；可随时删除。")
+                    chip("网页版"), action=_skin,
+                    foot="训练数据保存在你使用的服务器上；可随时删除。")
     body = ('<div class="me">' +
-            sec("账号与数据", sources) +
+            sources +
+            sec("设置", rest_rows) +
             sec("常用", tool_tiles) +
             sec("数据与备份", data_tiles) +
             sec("本地数据", stat_line) +
             sec("关于", about) +
             '</div>')
-    return page("ME · 我的", "数据与设置", "管理账号、数据备份和隐私", body, chips)
+    _skin = ('<a class="hact" href="/theme" aria-label="选择皮肤" '
+             'title="选择皮肤">' + ico("palette", 18) + '</a>')
+    return page("ME · 我的", "数据与设置", "管理账号、数据备份和隐私", body,
+                chips, action=_skin)
 
 
 def privacy_page(web: bool = False) -> str:

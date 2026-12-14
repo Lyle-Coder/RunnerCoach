@@ -34,6 +34,39 @@ def main() -> int:
         html = history.history_page(qs)
     elif kind == "view":
         html = history.view_page(qs)
+    elif kind == "monthly":
+        # 月度回顾画报：和 App 同一份 build_html。这里直接返回整页 HTML
+        # （自带 <html>），不落盘——服务器上没有 WebView 去截它，
+        # 网页版就是「打开 → 截图 / 长按保存」。
+        from garmin_cn import appapi, monthly
+
+        month = str((qs.get("month") or [""])[0]) or None
+        # 和 App 一条路：缺明细的那几天先补一次（网页版用的是这个用户自己的
+        # 会话，抓不到就退回鞋印，不会卡住整页）
+        try:
+            appapi._top_up_details(month or appapi._shift_month(
+                __import__("datetime").date.today().strftime("%Y-%m"), -1))
+        except Exception:      # noqa: BLE001
+            pass
+        data = appapi.monthly_data(month)
+        if not data.get("ok"):
+            html = ui.page("MONTHLY · 月度回顾", "打不开这个月",
+                           "这个月还没同步到数据，或月份格式不对。",
+                           '<div class="empty">换一个月份再试。</div>')
+        else:
+            html = monthly.build_html(data)
+    elif kind == "weekly":
+        # 周报画报：和 App 同一份 build_html，整页返回（自带 <html>）。
+        from garmin_cn import appapi, weekly
+
+        day = str((qs.get("d") or [""])[0]) or None
+        data = appapi.week_data(day)
+        if not data.get("ok"):
+            html = ui.page("WEEKLY · 周度回顾", "打不开这一周",
+                           "这一周还没同步到数据。",
+                           '<div class="empty">换一周再试。</div>')
+        else:
+            html = weekly.build_html(data)
     elif kind == "plan":
         # web=True：快照过期时把「刷新计划」渲染成表单（网页没有原生桥）
         html = ui.plan_page(qs, web=True)
@@ -57,11 +90,39 @@ def main() -> int:
         # 隐私说明：和 App 同一份渲染（`ui.privacy_page`），正文换网页那一组
         # ——App 的承诺是「不收集、无账号体系」，网页版有账号也有服务器。
         html = ui.privacy_page(web=True)
+    elif kind == "help":
+        # 帮助页：和 App 同一份（`guide.help_page`）。这条路径以前网页版没有，
+        # 页内引导里「怎么算的 ›」指过来直接 404，于是那个入口被摘掉了；
+        # 现在补回来 —— 引导的终点不该只存在于手机上。
+        from garmin_cn import guide
+
+        guide.record("help_view")
+        html = guide.help_page()
+    elif kind == "theme":
+        # 皮肤选择：和 App 同一份（`ui.theme_page`）。写操作在 webapp 里换成
+        # `/app/theme`（App 那张表单打的是 `/__theme`，只认本机回环）。
+        html = ui.theme_page((qs.get("msg") or [""])[0])
     elif kind == "posture":
         # 力量（体态评估）：和 App 同一份（postureui.render）。
         from garmin_cn import postureui
 
         html = postureui.render(web=True)
+    elif kind == "hwhealth":
+        # 华为健康：官方 Health Kit，只同步运动记录。
+        from garmin_cn import hwhealthui
+
+        html = hwhealthui.render(qs, web=True)
+    elif kind == "route":
+        # 路线规划：规划在常驻进程里算，这一页只画。web=True 只影响文案与
+        # 表单落点（`?gpx=` 下载在两侧分别是 `/app/route` 与 `/route`）。
+        from garmin_cn import routeui
+
+        html = routeui.render(qs, web=True)
+    elif kind == "route_import":
+        # 导入 GPX 补路网：纯表单页，真正的合并落在规划进程里（`act=import`）。
+        from garmin_cn import routeui
+
+        html = routeui.import_page(msg=(qs.get("msg") or [""])[0])
     elif kind == "me-web":
         # 「我的」页：和 App 同一份 `ui.me_page(web=True)`。网页做不了的那些
         # 本机动作（导出长图、导入文件、日历、账号卡片）不出现，能落地的改成
@@ -100,6 +161,9 @@ def main() -> int:
         # 运动设置：心率区间 / FTP。表单提交到 /app/sports，由 webapp 转成
         # sports.save_settings()，不经过 App 的 /__sports（那条只认本机）。
         html = ui.sports_page("", (qs.get("msg") or [""])[0])
+    elif kind == "nap":
+        # 补录小睡：表单提交到 /app/nap/add（`_webify` 会把 action 改写过去）。
+        html = ui.nap_page(qs, back="/app")
     elif kind == "garmin-api":
         # 佳明官方 API 配置页：网页版（iPhone 没有 App）唯一的接入口。
         # 同一份渲染函数，`web=True` 只换表单地址和几句文案。
@@ -180,6 +244,18 @@ def main() -> int:
 
         html = html.replace(_AUTO_SYNC_JS, "")
     except Exception:      # noqa: BLE001 - 私有常量改名了也不该让页面挂掉
+        pass
+
+    # 网页渲染子进程的出口统一翻一次：monthly / weekly / act / overlay 这些
+    # 直接返回整页 HTML 的路径不经过 `ui.page()`，在这里兜住。
+    try:
+        from garmin_cn import i18n as I18N
+
+        if I18N.is_en():
+            if "__rcI18n" not in html:
+                html = html.replace("</body>", I18N.client_js() + "</body>", 1)
+            html = I18N.localize_html(html)
+    except Exception:      # noqa: BLE001 - 翻译层坏了不能挡住页面
         pass
 
     sys.stdout.write(html)

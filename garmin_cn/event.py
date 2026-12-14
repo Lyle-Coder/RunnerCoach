@@ -2468,6 +2468,10 @@ def parse_gpx(path: str | Path, slug: str | None = None,
         profile=profile, waypoints=wpts,
         # 俯视图用：抽稀后的平面轨迹。老数据没有这个字段，渲染时补一次
         polyline=thin_track(pts),
+        # 起终点：赛道校验要判「说好回原点的赛事有没有回到原点」（闭合性）。
+        # 放在这里而不是让调用方再解析一遍 XML——同一个文件解两次纯属浪费。
+        start=[round(pts[0][0], 6), round(pts[0][1], 6)],
+        end=[round(pts[-1][0], 6), round(pts[-1][1], 6)],
     )
     if save:
         import shutil

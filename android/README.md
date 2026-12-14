@@ -6,7 +6,6 @@ APK 里跑的就是同一份 Python，界面是指向本机 `127.0.0.1` 只读�
 ```
 ┌─────────────── APK ───────────────┐
 │  MainActivity (Kotlin)            │
-│    ├─ 顶栏 ⋮ 菜单（不遮挡内容）      │
 │    ├─ 下拉刷新 → appapi.sync()      │
 │    ├─ 起始 → appapi.start_server() │
 │    ├─ WebView → 127.0.0.1:随机端口  │
@@ -123,7 +122,7 @@ adb install -r dist\garmin-coach-<version>-debug.apk
   `exportCard() / doExportData() / showDiag() / showLoginPicker() / showMiPanel()`；
   加动作不用改 JS。登录、导入数据这些需要键盘和确认的仍走原生对话框。
 - **补全历史没有按钮**：每次刷新（含登录后）由 `runBackfill()` 调
-  `backfill_next()`，按「一年一段」由近到远往前挪，进度写在标题栏小字；
+  `backfill_next()`，按「一年一段」由近到远往前挪，补完用 toast 汇总；
   补到下限（8 年）后直接返回 `done`，零网络请求。
 - **四个 tab 共用一套视觉语言**：`garmin_cn/ui.py` 提供 CSS tokens、
   `page()` 外壳、`sec()/card()/row()/act()/stat()` 组件和 `BRIDGE_JS`。

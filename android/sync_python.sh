@@ -40,4 +40,4 @@ if [ -z "$DST_VER" ] || [ "$SRC_VER" != "$DST_VER" ]; then
   exit 1
 fi
 
-echo "已同步 $(find "$DST/garmin_cn" -name '*.py' | wc -l) 个 .py 到 $DST/garmin_cn（$DST_VER）"
+echo "已同步 $(find "$DST/garmin_cn" -name '*.py' | wc -l) 个 .py 到 $DST/garmin_cn（${DST_VER}）"

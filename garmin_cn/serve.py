@@ -368,6 +368,27 @@ class _Handler(SimpleHTTPRequestHandler):
         if u.path in ("/me", "/me.html"):
             # 2.1.12 起 `/me` 就是这一页本身（以前会 303 到 SPA 的我的页）。
             return self._html(cached_page("me", ui.me_page))
+        if u.path in ("/connect", "/connect.html"):
+            # 新手引导首启页的主按钮指向这里（网页版有真正的 `/app/connect`，
+            # App 里没有单独一页，数据源就在「我的 → 账号与数据」）。没有这条
+            # 别名，App 里点「去连接数据源」是 404 —— 2026-12-08 用户报的就是它。
+            return self._see_other("/me")
+        if u.path in ("/help", "/help.html", "/app/help"):
+            from . import guide as _G
+
+            _G.record("help_view")
+            return self._html(_G.help_page())
+        if u.path in ("/theme", "/theme.html"):
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            msg = (parse_qs(u.query).get("msg") or [""])[0]
+            return self._html(ui.theme_page(msg))
+        if u.path in ("/storage", "/storage.html"):
+            # 存储占用：进页面才开始统计（`/__storage/*` 三个接口本来就只认
+            # 回环，页面同样只对本机有意义）。
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            return self._html(ui.storage_page())
         if u.path in ("/run", "/run.html"):
             return self._html(self._run_page(parse_qs(u.query)))
         # 训练小组：三个页面共用同一个页面令牌，写操作全部 POST + 303
@@ -444,6 +465,8 @@ class _Handler(SimpleHTTPRequestHandler):
                 return self._html(groupui.group_page(
                     tok, int(seg[0]), msg, _fn, _fc, (q.get("at") or [""])[0]))
             return self._json({"ok": False, "error": "没有这个页面"}, 404)
+        if u.path == "/nap":
+            return self._html(ui.nap_page(parse_qs(u.query)))
         if u.path == "/sports":
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
@@ -458,6 +481,74 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._html(cached_page(
                 "home-layout?" + (u.query or ""),
                 lambda: ui.home_layout_page(msg)))
+        if u.path in ("/year", "/year.html"):
+            # 年报：本地渲染，数据全部来自本机库。`?force=1` 只给开发预览
+            # （正式口径是 12/20 预览、1/1 解锁）。
+            from . import appapi as _A
+            from . import yearui
+            from .store import Store
+
+            q = parse_qs(u.query)
+            try:
+                year = int((q.get("year") or [str(dt.date.today().year)])[0])
+            except ValueError:
+                year = dt.date.today().year
+            force = (q.get("force") or [""])[0] == "1"
+            alls = (q.get("all") or [""])[0] == "1"
+            return self._html(yearui.render(Store(_A.DB), year,
+                                           force=force, all_screens=alls))
+        if u.path.startswith("/year/card/"):
+            # 单屏分享卡：1080×1350 PNG，按需生成并落盘缓存
+            from . import appapi as _A
+            from . import yearui
+            from .store import Store
+
+            m = re.fullmatch(r"/year/card/(\d{1,2})\.png", u.path)
+            if not m:
+                return self._json({"ok": False, "error": "没有这一屏"}, 404)
+            idx = int(m.group(1))
+            q = parse_qs(u.query)
+            try:
+                year = int((q.get("year") or [str(dt.date.today().year)])[0])
+            except ValueError:
+                year = dt.date.today().year
+            out = _A.DB.parent / "year" / f"{year}-{idx}.png"
+            if not out.exists():
+                try:
+                    yearui.render_card(Store(_A.DB), year, idx, out)
+                except Exception as e:      # noqa: BLE001
+                    return self._json({"ok": False,
+                                       "error": f"生成失败：{e}"}, 500)
+            return self._send_body(out.read_bytes(), "image/png")
+        if u.path in ("/route", "/route.html"):
+            # 路线规划：页面和网页版同一份（`routeui.render`）。规划本身走
+            # `routing.client`——手机上没有共享路网，它会落到云端接口。
+            q = parse_qs(u.query)
+            pin = (q.get("sethome") or [""])[0]
+            if pin:
+                from .routing import prefs as RP
+                pt = RP.parse_point(pin)
+                if pt:
+                    RP.set_home(*pt)
+                back = "/route?start=" + quote("家")
+                km = (q.get("km") or [""])[0]
+                if km:
+                    back += "&km=" + quote(km)
+                return self._see_other(back)
+            tok = (q.get("gpx") or [""])[0]
+            if tok:
+                return self._route_gpx(str(tok))
+            from . import routeui as R
+
+            return self._html(R.render(q))
+        if u.path in ("/route/import", "/route/import.html"):
+            # App 内的导入页：**本机渲染**，不跳外部浏览器。文件由本机小服务
+            # 收下（同源 POST），再走 `routing.client.import_gpx` 转给云端合并。
+            from . import routeui as R
+
+            return self._html(R.import_page(
+                msg=(parse_qs(u.query).get("msg") or [""])[0],
+                post_url="/route/import", back=("路线规划", "/route")))
         if u.path in ("/plan", "/plan.html"):
             return self._html(cached_page(
                 "plan?" + (u.query or ""),
@@ -471,6 +562,41 @@ class _Handler(SimpleHTTPRequestHandler):
             msg = (parse_qs(u.query).get("msg") or [""])[0]
             fn = ui.plan_draft_page if "/draft" in u.path else ui.plan_edit_page
             return self._html(fn(self.server.plan_token, msg))
+        if u.path == "/__storage/clean/plan":
+            # 只读：列出"将删什么"。执行是 POST，且要指纹一致。
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            from . import appapi as _A
+            from . import storage
+            try:
+                _d = (parse_qs(u.query).get("days") or ["30"])[0]
+                _days = max(0.0, min(3650.0, float(_d)))
+            except (TypeError, ValueError):
+                _days = storage.OUT_KEEP_DAYS
+            try:
+                r = storage.clean_plan(_A.HOME, out_days=_days)
+            except Exception as e:      # noqa: BLE001
+                return self._json({"ok": False,
+                                   "error": f"{type(e).__name__}: {e}"}, 500)
+            r["ok"] = True
+            r["parts_meta"] = [{"key": k, "label": lb, "note": nt}
+                               for k, lb, nt in storage.CLEAN_PARTS]
+            return self._json(r)
+        if u.path == "/__storage/report":
+            # 存储体检：**只读**。本机接口，不对外暴露（磁盘结构不该外泄）。
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            from . import appapi as _A
+            from . import storage
+            q = parse_qs(u.query)
+            want = (q.get("dupes") or ["0"])[0] in ("1", "true", "yes")
+            try:
+                r = storage.report(_A.HOME, with_dupes=want)
+            except Exception as e:      # noqa: BLE001
+                return self._json({"ok": False, "error": f"{type(e).__name__}: {e}"},
+                                  500)
+            r["ok"] = True
+            return self._json(r)
         if u.path in ("/training", "/__training/status"):
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
@@ -1099,24 +1225,98 @@ class _Handler(SimpleHTTPRequestHandler):
                               '这一块暂时加载失败，其它内容不受影响。</p>'
                               '</section>')
 
+    def _theme_post(self) -> None:
+        """切换皮肤：普通表单 POST，303 回皮肤页。"""
+        from . import theme as TH
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 1024:
+                raise ValueError("参数为空")
+            v = {k: x[0] for k, x in
+                 parse_qs(self.rfile.read(n).decode("utf-8"),
+                          keep_blank_values=True).items()}
+            TH.save(str(v.get("theme") or ""))
+        except (ValueError, OSError, UnicodeDecodeError) as e:
+            return self._see_other("/theme?msg=" + quote(f"没切换：{e}"))
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._see_other("/theme?msg=" + quote("已切换皮肤"))
+
     def _home_layout_post(self) -> None:
-        """保存首页模块布局：勾选 + ↑↓ 一次提交，服务端据此写文件。"""
+        """保存首页模块布局。
+
+        两条通道：
+        * `application/json`：设置页的拖动/箭头/勾选自动保存用，返回 JSON，
+          不导航，所以滚动位置不会跳回页首；
+        * 普通表单：没有 JS 时的兜底，仍走 303 PRG。
+        """
         if not self._is_loopback():
             return self._json({"ok": False, "error": "只允许本机操作"}, 403)
         from . import homelayout as HL
 
+        is_json = "application/json" in (
+            self.headers.get("Content-Type") or "").lower()
         try:
             n = int(self.headers.get("Content-Length") or 0)
             if not 0 < n <= 8192:
                 raise ValueError("参数过大或为空")
-            values = parse_qs(self.rfile.read(n).decode("utf-8"),
-                              keep_blank_values=True)
+            raw = self.rfile.read(n)
         except (ValueError, OSError):
+            if is_json:
+                return self._json({"ok": False, "error": "参数不合法"}, 400)
+            return self._see_other("/home-layout?msg=" + quote("参数不合法"))
+
+        if is_json:
+            try:
+                values = json.loads(raw.decode("utf-8") or "{}")
+                if not isinstance(values, dict):
+                    raise ValueError("body 必须是对象")
+            except (ValueError, UnicodeDecodeError) as e:
+                return self._json(
+                    {"ok": False, "error": f"参数不合法：{e}"}, 400)
+            if values.get("reset"):
+                HL.reset()
+                return self._json({"ok": True})
+            # 首页卡片只改「展开/收起」：不动顺序和开关
+            if "expanded" in values and not values.get("order") \
+                    and not values.get("on"):
+                HL.set_expanded(values.get("expanded") or [])
+                return self._json({"ok": True})
+            order = [str(x) for x in (values.get("order") or []) if x]
+            ons = {str(x) for x in (values.get("on") or []) if x}
+            move = str(values.get("move") or "")
+            if move:
+                direction, _, mid = move.partition(":")
+                if mid in order:
+                    i = order.index(mid)
+                    j = i - 1 if direction == "up" else i + 1
+                    if 0 <= j < len(order):
+                        order[i], order[j] = order[j], order[i]
+            if not ons:
+                return self._json(
+                    {"ok": False, "error": "至少保留一个板块"}, 400)
+            try:
+                # 以注册表全集算 off：调用方只传部分顺序时，没勾的模块也要关掉
+                _exp = values.get("expanded") if "expanded" in values else None
+                if _exp is None:
+                    HL.save(order, [k for k in HL.IDS if k not in ons])
+                else:
+                    HL.save(order, [k for k in HL.IDS if k not in ons], _exp)
+            except OSError as e:
+                return self._json(
+                    {"ok": False, "error": f"保存失败：{e}"}, 500)
+            return self._json({"ok": True})
+
+        try:
+            values = parse_qs(raw.decode("utf-8"), keep_blank_values=True)
+        except UnicodeDecodeError:
             return self._see_other("/home-layout?msg=" + quote("参数不合法"))
         if (values.get("reset") or [""])[0]:
             HL.reset()
             return self._see_other("/home-layout?msg=" + quote("已恢复默认布局"))
-        # 隐藏的 item 按 DOM 顺序提交，就是当前显示顺序
         order = [str(x) for x in (values.get("item") or []) if x]
         ons = {str(x) for x in (values.get("on") or []) if x}
         move = (values.get("move") or [""])[0]
@@ -1128,9 +1328,10 @@ class _Handler(SimpleHTTPRequestHandler):
                 if 0 <= j < len(order):
                     order[i], order[j] = order[j], order[i]
         if not ons:
-            return self._see_other("/home-layout?msg=" + quote("至少保留一个板块"))
+            return self._see_other(
+                "/home-layout?msg=" + quote("至少保留一个板块"))
         try:
-            HL.save(order, [k for k in order if k not in ons])
+            HL.save(order, [k for k in HL.IDS if k not in ons])
         except OSError as e:
             return self._see_other(
                 "/home-layout?msg=" + quote(f"保存失败：{e}"))
@@ -1164,6 +1365,8 @@ class _Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         u = urlparse(self.path)
+        if u.path in ("/route/import", "/route/import.html"):
+            return self._route_import_post()
         if u.path in ("/garmin-api", "/garmin-api.html"):
             return self._garmin_api_post()
         if u.path.startswith("/api/v1/"):
@@ -1171,6 +1374,87 @@ class _Handler(SimpleHTTPRequestHandler):
             if token and not self._gate(u, token):
                 return
             return self._native_post(u)
+        if u.path in ("/__guide/ack", "/__guide/done"):
+            # 引导状态：只认本机，且只写 data/guide.json 一个文件。
+            # 两种入口：**表单**（页面上的按钮，提交后 303 回原页；不依赖 JS）
+            # 和 JSON（老页面/脚本）。表单那条是 2026-12-08 之后的主力 ——
+            # 引导脚本曾经被塞进 `<style>` 里执行不到，`onclick` 全哑。
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            raw = b""
+            if 0 < n <= 8192:
+                raw = self.rfile.read(n)
+            ctype = str(self.headers.get("Content-Type") or "")
+            is_form = "x-www-form-urlencoded" in ctype
+            payload = {}
+            if raw:
+                try:
+                    if is_form:
+                        payload = {k: v[0] for k, v in
+                                   parse_qs(raw.decode("utf-8", "replace"),
+                                            keep_blank_values=True).items()}
+                    else:
+                        payload = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:      # noqa: BLE001
+                    payload = {}
+            from . import guide as _G
+
+            back = self._guide_back(payload.get("next"), payload.get("action"))
+            try:
+                if u.path.endswith("/ack"):
+                    key = str(payload.get("key") or "").strip()
+                    if not key.startswith("tip:"):
+                        return self._json({"ok": False, "error": "key 不合法"}, 400)
+                    _G.mark(key)
+                    _G.record("tip_ack")
+                else:
+                    how = str(payload.get("action") or "skip")
+                    _G.mark("onboard")
+                    _G.record("onboard_" + ("connect" if how == "connect" else "skip"))
+            except Exception as e:      # noqa: BLE001
+                return self._json({"ok": False,
+                                   "error": f"{type(e).__name__}: {e}"}, 500)
+            if is_form:
+                return self._see_other(back)
+            return self._json({"ok": True})
+        if u.path == "/__storage/clean":
+            # 真删。三重守卫：仅回环 / 必须带 confirm / 指纹要和刚算的一致
+            # （中间有新文件进来就拒删，避免拿旧清单删新东西）。
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n <= 0 or n > 64 * 1024:
+                return self._json({"ok": False, "error": "参数不合法"}, 400)
+            try:
+                payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            except Exception:
+                return self._json({"ok": False, "error": "参数不是合法 JSON"}, 400)
+            if str(payload.get("confirm") or "") != "delete":
+                return self._json({"ok": False, "error": "缺少确认"}, 400)
+            parts = payload.get("parts")
+            if not isinstance(parts, list):
+                return self._json({"ok": False, "error": "缺少清理项"}, 400)
+            from . import appapi as _A
+            from . import storage
+            try:
+                _days = float(payload.get("days", storage.OUT_KEEP_DAYS))
+            except (TypeError, ValueError):
+                _days = storage.OUT_KEEP_DAYS
+            try:
+                r = storage.clean_apply(_A.HOME, [str(x) for x in parts],
+                                        str(payload.get("fingerprint") or ""),
+                                        out_days=max(0.0, min(3650.0, _days)))
+            except Exception as e:      # noqa: BLE001
+                return self._json({"ok": False,
+                                   "error": f"{type(e).__name__}: {e}"}, 500)
+            return self._json(r)
         if u.path == "/__route/note":
             # 批注带 base64 照片，body 远大于通用上限，这里自己读
             return self._route_note_post()
@@ -1197,6 +1481,12 @@ class _Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": False, "error": str(e)}, 400)
         if u.path == "/__home-layout":
             return self._home_layout_post()
+        if u.path == "/__theme":
+            return self._theme_post()
+        if u.path == "/__nap/quick":
+            return self._nap_quick()
+        if u.path == "/__weight/quick":
+            return self._weight_quick()
         if u.path == "/__sports":
             if not self._is_loopback():
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
@@ -1216,12 +1506,16 @@ class _Handler(SimpleHTTPRequestHandler):
             self.send_header("Location", "/sports")
             self.end_headers()
             return
+        if u.path == "/__plan/quick":
+            return self._plan_quick()
         if u.path.startswith("/__plan/"):
             return self._plan_post(u)
         if u.path.startswith(("/__group/", "/__account/")):
             return self._group_post(u)
         if u.path.startswith("/__run/"):
             return self._run_post(u)
+        if u.path == "/__nap/add":
+            return self._nap_post(u)
         # 回放视频：动画页 `?export=1` 会自己逐帧 POST 上来，这里只负责收。
         if u.path.startswith(("/__frame", "/__hud", "/__done", "/__timeline", "/__diag")):
             return self._frame_post(u)
@@ -1317,7 +1611,8 @@ class _Handler(SimpleHTTPRequestHandler):
     # 白名单：结局底图。和字体同一个理由——只认文件名，不做路径拼接，
     # 免得 `../../` 在这条本地服务上读出用户目录。
     CONTENT_TYPES = {".webp": "image/webp", ".png": "image/png",
-                     ".jpg": "image/jpeg", ".woff2": "font/woff2"}
+                     ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                     ".svg": "image/svg+xml", ".woff2": "font/woff2"}
 
     def _content(self, name: str) -> None:
         """包内静态资源（结局底图、字体）。"""
@@ -1438,6 +1733,57 @@ class _Handler(SimpleHTTPRequestHandler):
         sep = "&" if "?" in back else "?"
         return self._see_other(back + (sep + "msg=" + quote(msg) if msg else ""))
 
+    def _route_import_post(self) -> None:
+        """App 内导入 GPX：本机收原始字节，转给云端合并。
+
+        为什么不在页面上直接 POST 云端：手机会话令牌在 `account` 里，页面拿
+        不到也不该拿到；另外自签证书的信任只在进程内装过。走本机这一跳，
+        鉴权和 TLS 都用现成的那套，页面只跟同源打交道。
+        """
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if not 0 < n <= 8 * 1024 * 1024:
+            return self._json({"ok": False,
+                               "error": "文件为空或超过 8 MB"}, 400)
+        blob = b""
+        left = n
+        while left > 0:
+            chunk = self.rfile.read(min(1 << 20, left))
+            if not chunk:
+                break
+            blob += chunk
+            left -= len(chunk)
+        from .routing import client as RC
+
+        try:
+            out = RC.import_gpx(blob)
+        except Exception as e:          # noqa: BLE001 - 网络异常要回话，不能 500 白屏
+            out = {"ok": False, "error": f"导入失败：{type(e).__name__}: {e}"}
+        return self._json(out, 200 if out.get("ok") else 400)
+
+    def _route_gpx(self, token: str) -> None:
+        """路线的 GPX 下载。手机上没有文件，代理到云端取一份。"""
+        from .routing import client as RC
+
+        data = RC.gpx(token)
+        if not data:
+            return self._json({"ok": False, "error": "这条 GPX 已经过期"}, 404)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/gpx+xml")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Disposition",
+                         f'attachment; filename="route-{token}.gpx"')
+        self.send_header("Cache-Control", "private, max-age=600")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except BrokenPipeError:
+            pass
+
     def _note_img(self, gid: int, rid: int, nid: int) -> None:
         """批注照片。本地代理到云端，鉴权仍在云端做（组内成员才给）。"""
         from . import group as G
@@ -1537,6 +1883,22 @@ class _Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
         self.close_connection = True
+
+    def _guide_back(self, nxt, action) -> str:
+        """引导表单提交后回哪一页。
+
+        模板里不写死页面（遮罩只在首页，提示条在任何 tab），所以优先用浏览器
+        带的 Referer；`next` 只认站内路径 —— 拿参数直接跳是开放重定向。
+        """
+        cand = str(nxt or "").strip()
+        if cand.startswith("//") or ":" in cand or "\\" in cand:
+            cand = ""
+        if not cand:
+            try:
+                cand = urlparse(str(self.headers.get("Referer") or "")).path
+            except ValueError:
+                cand = ""
+        return cand if cand.startswith("/") else "/"
 
     def _group_csv(self, gid: int) -> None:
         """本周每人一行，给组长导到表格里看。数据只出本机，不上传。"""
@@ -1659,6 +2021,132 @@ class _Handler(SimpleHTTPRequestHandler):
         if not evid:
             return {}, "本周还没同步到能核验的跑步记录，先按未核验记。"
         return evid, ""
+
+    def _nap_quick(self) -> None:
+        """首页小睡补录：JSON 写入，不跳 /nap 页。"""
+        import datetime as dt
+
+        from . import manual as MAN
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 2048:
+                raise ValueError("参数为空")
+            body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            if not isinstance(body, dict):
+                raise ValueError("body 必须是对象")
+        except (ValueError, OSError, UnicodeDecodeError) as e:
+            return self._json({"ok": False, "error": f"参数不合法：{e}"}, 400)
+        day = str(body.get("date") or dt.date.today().isoformat())[:10]
+        try:
+            dt.date.fromisoformat(day)
+        except ValueError:
+            day = dt.date.today().isoformat()
+        try:
+            if body.get("del"):
+                MAN.del_nap(day)
+            else:
+                minutes = float(body.get("minutes") or 0)
+                if not 0 < minutes <= 600:
+                    return self._json(
+                        {"ok": False, "error": "分钟数要在 1–600 之间"}, 400)
+                MAN.add_nap(day, minutes, body.get("time") or None)
+        except (OSError, ValueError) as e:
+            return self._json({"ok": False, "error": f"没记上：{e}"}, 500)
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._json({"ok": True, "date": day,
+                           "minutes": int(MAN.nap_of(day).get("minutes") or 0)})
+
+    def _weight_quick(self) -> None:
+        """首页手动记体重：写 body 表（source=manual），返回最新一条。"""
+        import datetime as dt
+
+        from . import body as B
+        from .appapi import DB
+        from .store import Store
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 2048:
+                raise ValueError("参数为空")
+            payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            if not isinstance(payload, dict):
+                raise ValueError("body 必须是对象")
+            kg = float(payload.get("kg") or 0)
+            if not 20 <= kg <= 300:
+                return self._json(
+                    {"ok": False, "error": "体重请在 20–300 kg 之间"}, 400)
+        except (ValueError, OSError, UnicodeDecodeError) as e:
+            return self._json({"ok": False, "error": f"参数不合法：{e}"}, 400)
+        today = dt.date.today().isoformat()
+        ts = dt.datetime.now().strftime("%H:%M")
+        try:
+            store = Store(DB)
+            try:
+                # 同一天手动改多次只留最后一次：否则日汇总会把手动条目做平均，
+                # 用户看到 66.6 保存后变成 66.7 这种“越改越奇怪”的结果。
+                store.conn.execute(
+                    "DELETE FROM body WHERE date=? AND source='manual'", (today,))
+                B.save(store, [{"date": today, "ts": ts, "weight_kg": round(kg, 2)}],
+                       "manual")
+                rows = B.selected_rows(store, days=60)
+                latest = rows[-1] if rows else {}
+            finally:
+                store.conn.close()
+        except Exception as e:      # noqa: BLE001
+            return self._json({"ok": False, "error": f"没存上：{e}"}, 500)
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._json({"ok": True,
+                           "weight_kg": latest.get("weight_kg"),
+                           "body_fat_pct": latest.get("body_fat_pct"),
+                           "date": today, "ts": ts})
+
+    def _nap_post(self, u) -> None:
+        """补录 / 撤销一条日间小睡，回跳补录页。
+
+        只允许回环：这一页在 App 里是本机页面，网页版走 `webapp` 的
+        `/app/nap/add`（会话鉴权），两条入口最终都调 `manual.add_nap`。
+        """
+        from . import manual as MAN
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 4096:
+                raise ValueError("参数为空")
+            v = {k: x[0] for k, x in
+                 parse_qs(self.rfile.read(n).decode("utf-8"),
+                          keep_blank_values=True).items()}
+        except (ValueError, OSError):
+            return self._see_other("/nap")
+        import datetime as _dt
+
+        date = (v.get("date") or "").strip() or _dt.date.today().isoformat()
+        try:
+            minutes = float(v.get("minutes") or 0)
+        except (TypeError, ValueError):
+            minutes = 0.0
+        try:
+            if (v.get("del") or "") == "1":
+                MAN.del_nap(date)
+            elif 0 < minutes <= 600:
+                MAN.add_nap(date, minutes, v.get("time") or None)
+        except OSError:
+            pass
+        # 补录完马上回「今日」看数字：不主动失效的话，页缓存（按数据文件
+        # mtime 判）和这里的写入是同一次操作，容易撞在 120 秒 TTL 里，
+        # 用户看到的是「补了没反应」。文件指纹已经包含 manual.json，
+        # 这里再兜一次，保证下一屏一定是新的。
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._see_other("/nap")
 
     def _group_post(self, u) -> None:
         """训练小组的写接口：登录、建组、加入、共享、上报、赛事、退出。"""
@@ -1971,6 +2459,59 @@ class _Handler(SimpleHTTPRequestHandler):
         sep = "&" if "?" in back else "?"
         return self._see_other(f"{back}{sep}msg=" + quote(msg or "") + frag)
 
+    def _plan_quick(self) -> None:
+        """首页「今天改休息/恢复课表」：只写 plan_overrides，不跳计划页。"""
+        import datetime as dt
+
+        from . import appapi as A
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 1024:
+                raise ValueError("参数为空")
+            body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            if not isinstance(body, dict):
+                raise ValueError("body 必须是对象")
+        except (ValueError, OSError, UnicodeDecodeError) as e:
+            return self._json({"ok": False, "error": f"参数不合法：{e}"}, 400)
+        today = dt.date.today().isoformat()
+        rest = bool(body.get("rest"))
+        try:
+            if rest:
+                out = A.plan_save(today, "", rest=True,
+                                  note="首页一键改为休息")
+            else:
+                out = A.plan_clear(today)
+        except Exception as e:      # noqa: BLE001
+            return self._json({"ok": False, "error": f"没保存：{e}"}, 500)
+        if not out.get("ok"):
+            return self._json({"ok": False,
+                               "error": out.get("error") or "没保存"}, 400)
+        title = "休息" if rest else "训练"
+        try:
+            pl = A.plan(False, fetch_missing=False) or {}
+            items = []
+            for w in pl.get("week") or []:
+                if str(w.get("date") or "") == today:
+                    items = [x for x in (w.get("items") or [])
+                             if not x.get("rest")]
+                    break
+            if not items:
+                tp = pl.get("today") or {}
+                if str(tp.get("date") or "") == today:
+                    items = [x for x in (tp.get("items") or [])
+                             if not x.get("rest")]
+            if items:
+                title = str(items[0].get("name") or title)
+        except Exception:      # noqa: BLE001
+            pass
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._json({"ok": True, "rest": rest, "date": today,
+                           "title": title})
+
     def _plan_post(self, u) -> None:
         """计划的写接口：保存 / 生成 / 确认 / 放弃 / 推送 / 撤销 / 开关。
 
@@ -2069,7 +2610,12 @@ class _Handler(SimpleHTTPRequestHandler):
             from . import native as N
 
             if path == "/api/v1/today":
-                return self._json(N.today(one("date") or None))
+                out = N.today(one("date") or None)
+                # 记「今天用户已经打开过首页」：早上的训练提醒据此决定要不要
+                # 弹——他已经看过了，再叫一遍就是噪音。放在返回之前，失败也
+                # 不影响这次请求（_mark_seen 自己吞异常）。
+                _mark_seen()
+                return self._json(out)
             if path == "/api/v1/sync":
                 return self._json(N.sync_pull(_int(one("cursor")),
                                               _int(one("window"), 35)))
@@ -2497,14 +3043,52 @@ _HOME_FILES = (
     "data/posture.json", "data/event.json", "data/settings.json",
     # 首页模块布局：改了顺序/显隐要立刻重新渲染，别让用户回到旧页面
     "data/home_layout.json",
+    # 皮肤：切换后所有缓存页都要重新渲染
+    "data/theme.json",
+    # 引导状态：首启遮罩和页内提示都由它决定。不列进来的话，用户点了
+    # 「知道了」还会在缓存页上再看见一次（2026-12-08 实测）。
+    "data/guide.json",
     # 这几份也直接决定页面内容：模型配置决定体态页 hero 走哪条分支，
     # 饮食记录是首页营养行，行程规则决定赛事提醒显不显示。少一个就是
     # 「改完配置回来看见旧页面」。
-    "data/llm_config.json", "data/meals.json", "data/trip_rules.json",
+    "data/llm_config.json", "data/meals.json", "data/quick_foods.json",
+    "data/trip_rules.json",
     # 佳明 API key 决定「我的」那行的文案（配没配、还剩几天），少一个就是
     # 「刚配完回去看还是未配置」。
     "data/garmin_api.json",
+    # 手动补录的小睡/主睡眠：直接进睡眠债和恢复度，少一个就是
+    # 「补录完回来发现数字没变」（真机问过两次）。
+    "data/manual.json",
 )
+
+
+_SEEN = {"day": ""}
+
+
+def _mark_seen() -> None:
+    """记一笔「今天打开过首页」。
+
+    进程内缓存一天只写一次：首页是最高频的请求，每次都开一次 sqlite
+    连接去写同一个值不值得。跨进程（网页版另起进程）会各写一次，但写的
+    是同一个值，无害。
+    """
+    import datetime as _dt
+
+    day = _dt.date.today().isoformat()
+    if _SEEN["day"] == day:
+        return
+    try:
+        from . import appapi as A
+        from .store import Store
+
+        st = Store(A.DB)
+        try:
+            st.set_meta("app_seen_day", day)
+        finally:
+            st.conn.close()
+        _SEEN["day"] = day
+    except Exception:      # noqa: BLE001 - 记账失败绝不该影响首页
+        pass
 
 
 def _home_stamp(home: Path) -> tuple:

@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>2026 年报 · 形态样张</title>
+<style>
+  :root{
+    --bg:#070B12; --surface:#0D141F; --surface-2:#111B29;
+    --line:rgba(255,255,255,.065); --line-strong:rgba(255,255,255,.12);
+    --ink:#E9F0F8; --ink-2:#A6B8CD; --ink-3:#7A8DA4;
+    --brand:#2563EB; --brand-ink:#9CC6FF; --cyan:#22D3EE;
+    --ok:#3FD39A; --warn:#F5A524;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:1180px;margin:0 auto;padding:36px 24px 64px}
+  h1{font-size:22px;font-weight:650;margin:0 0 6px;letter-spacing:.2px}
+  .sub{color:var(--ink-3);font-size:13px;margin:0 0 28px}
+  .flow{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 30px}
+  .flow span{font-size:12px;color:var(--ink-2);border:1px solid var(--line);
+    padding:5px 10px;border-radius:999px;background:var(--surface)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:22px}
+  .phone{background:var(--surface);border:1px solid var(--line);border-radius:26px;
+    padding:22px 20px;min-height:560px;display:flex;flex-direction:column;
+    position:relative;overflow:hidden}
+  .cap{color:var(--ink-3);font-size:11.5px;letter-spacing:.4px;margin-bottom:14px}
+  .big{font-size:56px;font-weight:700;letter-spacing:-1.5px;line-height:1;
+    font-variant-numeric:tabular-nums}
+  .unit{font-size:16px;color:var(--ink-3);margin-left:6px;font-weight:400}
+  .lead{font-size:13px;color:var(--ink-2);line-height:1.7;margin-top:12px}
+  .grow{flex:1}
+  .foot{font-size:11px;color:var(--ink-3);margin-top:14px}
+  .rule{height:1px;background:var(--line);margin:14px 0}
+  /* 封面 */
+  .year{font-size:86px;font-weight:750;letter-spacing:-4px;line-height:.9;
+    background:linear-gradient(180deg,#EAF2FF, #7FA7D8);-webkit-background-clip:text;
+    -webkit-text-fill-color:transparent}
+  .tag{align-self:flex-start;display:inline-block;font-size:11px;color:var(--brand-ink);
+    background:rgba(37,99,235,.14);border:1px solid rgba(96,165,250,.24);
+    padding:4px 9px;border-radius:999px}
+  .trackline{margin-top:auto}
+  /* 四宫格 */
+  .four{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);
+    border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:18px}
+  .four div{background:var(--surface);padding:14px 12px}
+  .four b{display:block;font-size:24px;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+  .four small{color:var(--ink-3);font-size:11px}
+  /* 地图点阵 */
+  .dots{display:grid;grid-template-columns:repeat(14,1fr);gap:5px;margin-top:18px}
+  .dots i{aspect-ratio:1;border-radius:2px;background:rgba(255,255,255,.06)}
+  .dots i.on{background:rgba(34,211,238,.55)}
+  .dots i.hot{background:var(--cyan);box-shadow:0 0 8px rgba(34,211,238,.5)}
+  /* 强度条 */
+  .bar{display:flex;height:14px;border-radius:7px;overflow:hidden;margin-top:16px}
+  .bar span{display:block;height:100%}
+  .lg{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:11px;color:var(--ink-3)}
+  .lg b{color:var(--ink-2);font-weight:600}
+  .sw{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:5px}
+  /* 四维 */
+  .attrs{margin-top:16px;display:grid;gap:9px}
+  .attrs div{display:grid;grid-template-columns:52px 1fr 30px;align-items:center;gap:10px;
+    font-size:11.5px;color:var(--ink-3)}
+  .attrs u{display:block;height:5px;border-radius:3px;background:rgba(255,255,255,.08);
+    text-decoration:none;overflow:hidden}
+  .attrs u i{display:block;height:100%;background:var(--brand-ink)}
+  .attrs em{font-style:normal;color:var(--ink-2);text-align:right;
+    font-variant-numeric:tabular-nums}
+  .note{margin-top:auto;font-size:12px;color:var(--ink-2);line-height:1.7;
+    border-left:2px solid var(--brand);padding-left:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>2026 年报 · 形态样张</h1>
+  <p class="sub">竖屏故事，一屏一个主数字。数据取自本机 2026-01-01 ~ 12-10，仅作形态参考。</p>
+
+  <div class="flow">
+    <span>0 封面</span><span>1 总量</span><span>2 节奏</span><span>3 地图</span>
+    <span>4 大日子</span><span>5 最陡（可跳过）</span><span>6 速度</span>
+    <span>7 强度</span><span>8 负荷</span><span>9 身体</span>
+    <span>10 习惯</span><span>11 关键词</span><span>12 总成绩单</span>
+  </div>
+
+  <div class="grid">
+
+    <!-- 封面 -->
+    <div class="phone">
+      <div class="cap">0 / 封面</div>
+      <span class="tag">你的第 3 个跑步年</span>
+      <div style="margin-top:18px" class="year">2026</div>
+      <p class="lead">从 3 月的第一公里，<br>到 12 月的最后一次收操。</p>
+      <div class="grow"></div>
+      <svg class="trackline" viewBox="0 0 260 90" width="100%" height="90" aria-hidden="true">
+        <path d="M4 76 C 60 76, 64 22, 118 22 S 190 70, 256 30"
+              fill="none" stroke="rgba(156,198,255,.35)" stroke-width="1.5"
+              stroke-dasharray="3 5"/>
+        <circle cx="256" cy="30" r="3.5" fill="#9CC6FF"/>
+        <circle cx="4" cy="76" r="3.5" fill="#3FD39A"/>
+      </svg>
+      <div class="foot">点击继续 · 共 12 屏</div>
+    </div>
+
+    <!-- 总量 -->
+    <div class="phone">
+      <div class="cap">1 / 总量</div>
+      <div><span class="big">3,308</span><span class="unit">km</span></div>
+      <p class="lead">420 次出门，平均每次 7.9 km。<br>其中 24 次超过 25 km。</p>
+      <div class="four">
+        <div><b>420</b><small>跑步次数</small></div>
+        <div><b>449</b><small>小时</small></div>
+        <div><b>25,833</b><small>累计爬升 m</small></div>
+        <div><b>249</b><small>活跃天数</small></div>
+      </div>
+      <div class="grow"></div>
+      <div class="foot">含跑步机 / 越野 / 场地跑</div>
+    </div>
+
+    <!-- 地图 -->
+    <div class="phone">
+      <div class="cap">3 / 地图</div>
+      <div><span class="big">2,268</span><span class="unit">格</span></div>
+      <p class="lead">你跑过 567 km² 的西安。<br>这还不算你坐车路过的部分。</p>
+      <div class="dots">
+        <i></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="hot"></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i>
+        <i></i><i></i><i class="on"></i><i class="hot"></i><i class="hot"></i><i class="on"></i><i></i><i></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+      </div>
+      <div class="grow"></div>
+      <div class="foot">500 m 网格 · 只统计跑步轨迹</div>
+    </div>
+
+    <!-- 最长一天 -->
+    <div class="phone">
+      <div class="cap">4 / 大日子</div>
+      <div><span class="big">59.2</span><span class="unit">km</span></div>
+      <p class="lead">4 月 12 日 · 9 小时 36 分 · +2,833 m<br>最长和最陡是同一天——蜀道青泥岭。</p>
+      <svg viewBox="0 0 280 110" width="100%" height="110" style="margin-top:18px" aria-hidden="true">
+        <polyline points="0,92 20,92 40,90 60,92 80,91 100,89 120,90 140,92 160,91 180,90 200,92 220,91 240,90 260,92 280,91"
+          fill="none" stroke="#22D3EE" stroke-width="1.6" opacity=".85"/>
+        <line x1="0" y1="92" x2="280" y2="92" stroke="rgba(255,255,255,.08)" stroke-width="1"/>
+      </svg>
+      <div class="grow"></div>
+      <div class="note">今年只有这一天，长度和爬升同时封顶。</div>
+    </div>
+
+    <!-- 强度 -->
+    <div class="phone">
+      <div class="cap">7 / 强度（样张示意）</div>
+      <div><span class="big">78</span><span class="unit">% 轻松跑</span></div>
+      <p class="lead">大部分时间你都在慢慢跑。<br>这是对的。</p>
+      <div class="bar">
+        <span style="width:78%;background:#3FD39A"></span>
+        <span style="width:17%;background:#F5A524"></span>
+        <span style="width:5%;background:#F2555A"></span>
+      </div>
+      <div class="lg">
+        <span><i class="sw" style="background:#3FD39A"></i><b>78%</b> 轻松</span>
+        <span><i class="sw" style="background:#F5A524"></i><b>17%</b> 阈值</span>
+        <span><i class="sw" style="background:#F2555A"></i><b>5%</b> 间歇</span>
+      </div>
+      <div class="grow"></div>
+      <div class="foot">按逐点心率 + LTHR 划分，最近 12 个月的 387 次</div>
+    </div>
+
+    <!-- 关键词 -->
+    <div class="phone">
+      <div class="cap">11 / 关键词</div>
+      <div style="font-size:44px;font-weight:700;letter-spacing:-1px;line-height:1.15">
+        长距离型
+      </div>
+      <p class="lead">24 次 ≥25 km，最长 59.2 km。<br>长距离是你的主场。</p>
+      <div class="attrs">
+        <div><span>耐力</span><u><i style="width:46%"></i></u><em>46</em></div>
+        <div><span>爆发</span><u><i style="width:24%"></i></u><em>24</em></div>
+        <div><span>稳定</span><u><i style="width:61%"></i></u><em>61</em></div>
+        <div><span>掉速</span><u><i style="width:38%"></i></u><em>38</em></div>
+      </div>
+      <div class="grow"></div>
+      <div class="note">标签由规则给出，可回指数据。四维为模型值，此处仅示意。</div>
+    </div>
+
+  </div>
+</div>
+</body>
+</html>

@@ -16,6 +16,7 @@
 """
 from __future__ import annotations
 
+from . import i18n as I18N
 from . import metrics as M
 
 __all__ = ["verdict", "baseline_delta", "delta_text", "para_text",
@@ -46,18 +47,18 @@ def verdict(score, res: dict | None = None) -> str:
     if res is not None:
         return str(stance(res).get("label") or "")
     if score is None:
-        return "同步设备后查看训练建议"
+        return I18N.t("同步设备后查看训练建议")
     try:
         s = float(score)
     except (TypeError, ValueError):
-        return "同步设备后查看训练建议"
+        return I18N.t("同步设备后查看训练建议")
     if s >= 85:
-        return "今天可以按计划练"
+        return I18N.t("今天可以按计划练")
     if s >= 70:
-        return "可以练，别加量"
+        return I18N.t("可以练，别加量")
     if s >= 55:
-        return "今天轻松活动就好"
-    return "今天先休息"
+        return I18N.t("今天轻松活动就好")
+    return I18N.t("今天先休息")
 
 
 def baseline_delta(hist: list, score) -> int | None:
@@ -91,27 +92,47 @@ def baseline_delta(hist: list, score) -> int | None:
 def delta_text(delta: int | None) -> str:
     """相对基线的半句话：没有样本时不许编数字，直接说记录不足。"""
     if delta is None:
-        return "记录不足，还没有 28 天基准"
+        return I18N.t("记录不足，还没有 28 天基准")
+    if I18N.is_en():
+        side = "below" if delta < 0 else "above"
+        return f"{abs(delta)} {side} your 28-day baseline"
     return f"比近 28 天基准{'低' if delta < 0 else '高'} {abs(delta)}"
 
 
-def para_text(score, delta: int | None) -> str:
-    """hero 里那句解释。恢复度 + 与自己的基线比，两句并一句。"""
+def para_text(score, delta: int | None, res: dict | None = None) -> str:
+    """hero 里那句解释。恢复度 + 与自己的基线比，两句并一句。
+
+    传了 `res` 时，**结论被降级就把原因补上**：恢复度 98 却写着「别上强度」，
+    不解释一句，用户只会觉得分数和结论自相矛盾（2026-12-01 真机问过
+    「为什么数据很好，还是对我评价不高」——就是这行没写）。
+    """
     meta = delta_text(delta)
     try:
-        return f"恢复度 {float(score):.0f}，{meta}。"
+        out = (f"Recovery {float(score):.0f}, {meta}." if I18N.is_en()
+               else f"恢复度 {float(score):.0f}，{meta}。")
     except (TypeError, ValueError):
-        return meta + "。"
+        out = meta + "."
+    if res:
+        try:
+            from .coach import stance
+
+            st = stance(res)
+            if st.get("soft") and st.get("why"):
+                out += (f" Why today is easier: {st['why']}." if I18N.is_en()
+                        else f"今天降级的原因：{st['why']}。")
+        except Exception:      # noqa: BLE001 - 解释性文字，算不出来就不加
+            pass
+    return out
 
 
 def session(res: dict) -> str:
     """今日处方：一句能直接执行的动作。"""
     s = (res.get("readiness") or {}).get("score")
     if s is None:
-        return "先同步数据"
+        return I18N.t("先同步数据")
     from .coach import pick_session
 
-    return pick_session(res)["type"]
+    return I18N.t(str(pick_session(res)["type"]))
 
 
 def advice(res: dict) -> list[str]:
@@ -333,7 +354,7 @@ def build(store, day: str, today: str | None = None,
             "verdict": verdict(score, res),
             "delta": delta,
             "delta_text": delta_text(delta),
-            "para": para_text(score, delta),
+            "para": para_text(score, delta, res),
             "parts": [{
                 "name": _text(p.get("name"), 8),
                 "score": _int(p.get("score")),

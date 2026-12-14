@@ -100,6 +100,20 @@ CREATE TABLE IF NOT EXISTS explore_grid (
 CREATE TABLE IF NOT EXISTS explore_seen (
     activity_id TEXT PRIMARY KEY      -- 已经扫过轨迹的活动，避免重复计算
 );
+-- 疼痛记录：跑完顺手记一笔（1–5 分 + 部位）。
+-- 只在本机存，不随小组上报——疼痛是身体隐私，和探索格子同一档。
+CREATE TABLE IF NOT EXISTS pain (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    activity_id TEXT NOT NULL DEFAULT '',
+    date        TEXT NOT NULL,
+    km          REAL,                      -- 痛在哪个公里段；全程痛就留空
+    score       INTEGER NOT NULL,          -- 1 隐痛 … 5 疼得跑不动
+    site        TEXT NOT NULL DEFAULT '',  -- 膝 / 胫骨 / 跟腱 / 足底 / 髋 / 腰 / 肩背 / 其他
+    note        TEXT NOT NULL DEFAULT '',
+    created_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pain_date ON pain(date);
+CREATE INDEX IF NOT EXISTS idx_pain_act ON pain(activity_id);
 """
 
 
@@ -360,6 +374,53 @@ class Store:
                 "SELECT * FROM activities WHERE date=? ORDER BY duration_s DESC LIMIT 1", (date,)
             ).fetchone()
         return dict(row) if row else None
+
+    # ---------- 疼痛记录 ----------
+    def save_pain(self, date: str, score: int, site: str = "", km: float | None = None,
+                  note: str = "", activity_id: str = "") -> int:
+        """记一笔疼痛。分数夹在 1–5，`date` 为空时用今天。"""
+        import time as _t
+
+        day = str(date or "")[:10] or _t.strftime("%Y-%m-%d")
+        try:
+            sc = int(score)
+        except (TypeError, ValueError):
+            raise ValueError("疼痛分数必须是 1–5 的整数")
+        sc = max(1, min(5, sc))
+        cur = self.conn.execute(
+            "INSERT INTO pain (activity_id,date,km,score,site,note,created_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (str(activity_id or ""), day,
+             float(km) if km not in (None, "") else None, sc,
+             str(site or "")[:12], str(note or "")[:200],
+             _t.strftime("%Y-%m-%d %H:%M")))
+        self.conn.commit()
+        return int(cur.lastrowid or 0)
+
+    def pains(self, start: str | None = None, end: str | None = None,
+              activity_id: str | None = None) -> list[dict]:
+        sql = "SELECT * FROM pain WHERE 1=1"
+        args: list = []
+        if start:
+            sql += " AND date>=?"
+            args.append(start)
+        if end:
+            sql += " AND date<=?"
+            args.append(end)
+        if activity_id:
+            sql += " AND activity_id=?"
+            args.append(str(activity_id))
+        sql += " ORDER BY date DESC, id DESC"
+        return [dict(r) for r in self.conn.execute(sql, args)]
+
+    def pain_days(self, start: str, end: str) -> dict[str, int]:
+        """日期 → 当天最高分。月历角标只要这一个数字。"""
+        out: dict[str, int] = {}
+        for r in self.conn.execute(
+                "SELECT date, MAX(score) AS s FROM pain WHERE date>=? AND date<=? "
+                "GROUP BY date", (start, end)):
+            out[str(r["date"])] = int(r["s"] or 0)
+        return out
 
     def set_meta(self, key: str, value: str) -> None:
         self.conn.execute(

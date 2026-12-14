@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime as dt
 
 from .metrics import num
+from . import i18n as I18N
 from . import plan as plan_mod
 from . import sports
 
@@ -83,14 +84,14 @@ def soft(res: dict) -> tuple[bool, str]:
 
     reasons = []
     if s is not None and s < 75:
-        reasons.append(f"恢复度只有 {s}")
+        reasons.append(I18N.t("恢复度只有 {score}", score=s))
     if acwr is not None and acwr > 1.5:
-        reasons.append(f"近 7 天负荷偏大（ACWR {acwr:.2f}）")
+        reasons.append(I18N.t("近 7 天负荷偏大（ACWR {acwr}）", acwr=f"{acwr:.2f}"))
     if debt >= 6:
-        reasons.append(f"近 7 天少睡 {debt:.1f} 小时")
+        reasons.append(I18N.t("近 7 天少睡 {hours} 小时", hours=f"{debt:.1f}"))
     if hrv_score is not None and hrv_score < 70:
-        reasons.append("HRV 低于平时")
-    return bool(reasons), "、".join(reasons)
+        reasons.append(I18N.t("HRV 低于平时"))
+    return bool(reasons), (", " if I18N.is_en() else "、").join(reasons)
 
 
 def _easy(intensity: str) -> bool:
@@ -111,12 +112,12 @@ def stance(res: dict) -> dict:
     """
     s = (res.get("readiness") or {}).get("score")
     if s is None:
-        return {"label": "同步设备后查看训练建议", "tone": "mute",
+        return {"label": I18N.t("同步设备后查看训练建议"), "tone": "mute",
                 "soft": False, "why": ""}
     try:
         s = float(s)
     except (TypeError, ValueError):
-        return {"label": "同步设备后查看训练建议", "tone": "mute",
+        return {"label": I18N.t("同步设备后查看训练建议"), "tone": "mute",
                 "soft": False, "why": ""}
 
     soft_flag, why = soft(res)
@@ -126,17 +127,17 @@ def stance(res: dict) -> dict:
 
     # 处方已经说「今天练完了」：结论不能再劝人练，也不能说「先休息」
     if "已完成" in typ or "已训练" in typ or "加练" in typ:
-        return {"label": "今天已经练完，做点放松", "tone": "ok",
+        return {"label": I18N.t("今天已经练完，做点放松"), "tone": "ok",
                 "soft": False, "why": ""}
     if "休息" in typ:
-        return {"label": "今天先休息", "tone": "bad", "soft": True, "why": why}
+        return {"label": I18N.t("今天先休息"), "tone": "bad", "soft": True, "why": why}
     if _easy(inten):
         # 处方本身就是轻松档：结论只能说「轻松练」，不管理由是睡眠债还是分数
-        return {"label": "今天轻松练，别上强度", "tone": "warn",
+        return {"label": I18N.t("今天轻松练，别上强度"), "tone": "warn",
                 "soft": soft_flag, "why": why}
     if s >= 85:
-        return {"label": "今天可以按计划练", "tone": "ok", "soft": False, "why": ""}
-    return {"label": "可以练，别加量", "tone": "run", "soft": False, "why": why}
+        return {"label": I18N.t("今天可以按计划练"), "tone": "ok", "soft": False, "why": ""}
+    return {"label": I18N.t("可以练，别加量"), "tone": "run", "soft": False, "why": why}
 
 
 def pick_session(res: dict) -> dict:

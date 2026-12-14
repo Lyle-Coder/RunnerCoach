@@ -59,7 +59,7 @@ CSS = """<style>
   border-bottom:1px solid var(--line);margin:0}
 .grow:last-child{border-bottom:0}
 .gchk{flex:none;width:20px;height:20px;margin:1px 0 0;padding:0;border-radius:6px;
-  border:1.5px solid rgba(127,138,151,.55);background:transparent;color:#070B12;
+  border:1.5px solid var(--ink-3,var(--line));background:transparent;color:#070B12;
   font-size:14px;line-height:1;font-weight:600;cursor:pointer;
   display:flex;align-items:center;justify-content:center}
 .gchk.on{background:var(--ok);border-color:var(--ok);color:var(--bg)}
@@ -120,7 +120,7 @@ select.fi{cursor:pointer}
 /* 删除按钮：视觉上是小字「删」，命中区给到 44×44（手指按得准），
    多出来的高度用负 margin 吃掉，行高不受影响。 */
 .dbtn{flex:none;min-width:44px;min-height:44px;padding:0;border-radius:10px;
-  cursor:pointer;border:1px solid rgba(224,106,95,.35);background:transparent;
+  cursor:pointer;border:1px solid var(--bad-line,var(--bad));background:transparent;
   color:var(--bad);font-size:12px;line-height:1;margin:-10px -4px -10px 0}
 .dinline{margin:0}
 .drb{font-size:12px;color:var(--ink-2);line-height:1.75;margin-top:3px;
@@ -142,7 +142,7 @@ select.fi{cursor:pointer}
 .dfa{display:flex;gap:6px;flex:none;margin-left:8px}
 .dfa .dfb{margin-left:0}
 /* 附件里的删除：和「预览 / 系统打开」同排但红一档，误点代价高 */
-.dfa .dfb.danger{color:var(--bad);border-color:rgba(224,106,95,.42);
+.dfa .dfb.danger{color:var(--bad);border-color:var(--bad-line,var(--bad));
   background:transparent}
 .dfa .dfb.danger:active{background:var(--bad-soft)}
 /* 行程与预订：一行一件事，左边标签、中间倒计时、右边日期与出处 */
@@ -150,11 +150,11 @@ select.fi{cursor:pointer}
   border-top:1px solid var(--line)}
 .trip:first-of-type{border-top:0}
 .tk{flex:none;font-size:11px;padding:1px 7px;border-radius:999px;
-  border:1px solid rgba(127,138,151,.3);color:var(--ink-2);line-height:1.6}
-.tk.flight{color:#8CC2FF;border-color:rgba(140,194,255,.4)}
-.tk.train{color:var(--ok);border-color:var(--ok-soft)}
-.tk.stay{color:var(--warn);border-color:rgba(214,167,90,.4)}
-.tk.race{color:var(--bad);border-color:rgba(224,106,95,.4)}
+  border:1px solid var(--line);color:var(--ink-2);line-height:1.6}
+.tk.flight{color:var(--blue);border-color:var(--line-brand)}
+.tk.train{color:var(--ok);border-color:var(--ok-line,var(--ok))}
+.tk.stay{color:var(--warn);border-color:var(--warn-line,var(--warn))}
+.tk.race{color:var(--bad);border-color:var(--bad-line,var(--bad))}
 .td{flex:none;font-size:11px;color:var(--ink-2);
   font-variant-numeric:tabular-nums}
 .td.warn{color:var(--warn)}
@@ -238,7 +238,7 @@ select.fi{cursor:pointer}
 .evbar::-webkit-scrollbar{display:none}
 .ev{flex:none;display:flex;flex-direction:column;gap:1px;text-decoration:none;
   padding:7px 11px;border-radius:10px;background:var(--surface-2);
-  border:1px solid rgba(127,138,151,.22)}
+  border:1px solid var(--line)}
 .ev b{font-size:12px;font-weight:600;color:var(--ink-2)}
 .ev span{font-size:11px;color:var(--ink-2);opacity:.8}
 .ev.on{background:var(--ok-soft);border-color:var(--ok)}
@@ -292,7 +292,7 @@ select.fi{cursor:pointer}
 .ev.add{justify-content:center;border-style:dashed;opacity:.85}
 .ev.add b{font-size:14px}
 .errbar{margin:0 0 12px;padding:9px 12px;border-radius:10px;font-size:12px;
-  background:var(--bad-soft);border:1px solid rgba(224,106,95,.38);color:var(--bad)}
+  background:var(--bad-soft);border:1px solid var(--bad-line,var(--bad));color:var(--bad)}
 </style>"""
 
 

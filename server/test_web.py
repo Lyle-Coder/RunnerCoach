@@ -1210,6 +1210,9 @@ def main() -> int:
         # （模型设置曾在上面一行和网格里各出现一次，小组在网格和底栏各一次）
         for _k in ("佳明 Garmin", "高驰 COROS", "体重数据", "AI 模型服务"):
             check(f"我的页有「{_k}」", _k in mepage, mepage[:200])
+        # 华为 Health Kit 没配 Client ID/Secret 时不该出现在我的页：点进去只有
+        # 「还没开通」，等于死入口。配好后自动出现（/app/huawei 页面本身始终在）。
+        check("华为健康未配置时不在我的页露头", "华为健康" not in mepage, "")
         check("我的页不再重复「模型设置」入口", "模型设置" not in mepage, "")
         # 底栏那个「小组」tab 是唯一入口；页内再来一次就是重复
         check("我的页只有底栏一个小组入口", mepage.count('href="/w"') == 1,
@@ -1223,6 +1226,13 @@ def main() -> int:
               'name="user"' in btxt and 'name="password"' in btxt, "")
         check("体重页说清华为只能在手机授权",
               "只能在手机" in btxt or "OAuth" in btxt, "")
+        st, _, hhtxt, _ = req("GET", "/app/huawei", cookie=ck_a)
+        check("华为健康页存在且只说运动记录",
+              st == 200 and "华为健康" in hhtxt and "运动记录" in hhtxt, f"{st}")
+        st, _, _, hdrs = req("POST", "/app/huawei/start", form={}, cookie=ck_a)
+        check("华为健康未配置时不跳授权页，回本页说原因",
+              st == 303 and "/app/huawei" in (hdrs.get("Location") or ""),
+              f"{st} {hdrs.get('Location')}")
         # 小米登录要能在网页上走完两步（发码 + 填码）：造一份「等验证码」的
         # 中间态，页面就该出现发码/填码两个表单。中间态是跨请求落盘的，所以
         # 这里直接写文件，等于模拟「密码那一步刚过」。
