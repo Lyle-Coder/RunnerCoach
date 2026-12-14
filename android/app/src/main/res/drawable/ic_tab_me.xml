@@ -1,10 +1,14 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <path android:pathData="M12,4 A3.6,3.6 0 1,1 11.99,4 Z"
-        android:fillColor="#00000000" android:strokeColor="#FF8A8F87"
+    <!-- 战术终端：人头为圆（20px 尺度方头读不出人），肩线走折角，胸前一块实心 -->
+    <path android:pathData="M12,8 m-3.2,0 a3.2,3.2 0 1,0 6.4,0 a3.2,3.2 0 1,0 -6.4,0"
+        android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
         android:strokeWidth="1.9"/>
-    <path android:pathData="M4.5,20.5 C4.5,16.4 7.6,13.6 12,13.6 C16.4,13.6 19.5,16.4 19.5,20.5"
-        android:fillColor="#00000000" android:strokeColor="#FF8A8F87"
-        android:strokeWidth="1.9" android:strokeLineCap="round"/>
+    <path android:pathData="M4.6,20.4 L4.6,17 L8,13.4 L16,13.4 L19.4,17 L19.4,20.4"
+        android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.9" android:strokeLineCap="butt"
+        android:strokeLineJoin="miter"/>
+    <path android:pathData="M9.4,17.4 L14.6,17.4 L14.6,20.4 L9.4,20.4 Z"
+        android:fillColor="#FFFFFFFF"/>
 </vector>

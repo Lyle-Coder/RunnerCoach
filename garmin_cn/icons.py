@@ -33,6 +33,75 @@ ICONS: dict[str, str] = {
 }
 
 
+# ---------------------------------------------------------------------------
+# arknights（战术终端）图标：方头线段、45° 切角、每个图标至少一块实心。
+# 和上面那套「圆头圆角线性图标」是**两种语言**，不能混用：
+# 圆头描边 = 通用 App，方头 + 实心块 = 机件。只有 arknights 皮肤走这套，
+# 其它皮肤仍然用上面的 ico()，互不影响。
+_ARK: dict[str, str] = {
+    # 芯片：外框切角 + 中心实心方块（AI 模型服务）
+    "ai": '<path d="M4 5h16v10l-4 4H4Z"/><path d="M10 9h4v4h-4Z" class="f"/>',
+    # 半实心方框（简洁模式）：上半实心
+    "simple": '<path d="M4 5h16v14H4Z"/><path d="M4 5h16v5H4Z" class="f"/>',
+    # 账号：方肩人形 + 底座实心
+    "account": ('<path d="M12 6.6a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 1 0 0-5.2Z"/>'
+                '<path d="M5 19v-2.6L8.4 13h7.2L19 16.4V19"/>'
+                '<path d="M9 16.6h6V19H9Z" class="f"/>'),
+    # 语言：A + 横杠 + 实心底点
+    "lang": '<path d="M5 19 12 5l7 14"/><path d="M8 14h8"/><path d="M11 16h2v2h-2Z" class="f"/>',
+    # 地图：三折面 + 东南角实心
+    "map": '<path d="M3 6h18v12H3Z"/><path d="M9.5 6v12M14.5 6v12"/>'
+           '<path d="M3 14h6.5v4H3Z" class="f"/>',
+    # 路线：折线 + 两端实心方块
+    "route": '<path d="M5 18 9.5 11 14 14 19 6"/><path d="M3.4 16.4h3.2v3.2H3.4Z" class="f"/>'
+             '<path d="M17.4 4.4h3.2v3.2h-3.2Z" class="f"/>',
+    # 心率/运动：折线 + 轴心块
+    "sports": '<path d="M3 13h4l2-6 3 12 2.4-8H21"/><path d="M11 11h2v2h-2Z" class="f"/>',
+    # 帮助：方框 + 问号 + 实心点
+    "help": ('<path d="M4 4h16v16H4Z"/>'
+             '<path d="M9.4 9.6a2.6 2.6 0 1 1 3.4 2.5c-.5.2-.8.7-.8 1.2v.7"/>'
+             '<path d="M11.2 17h1.6v1.6h-1.6Z" class="f"/>'),
+    # 列表 / 首页模块
+    "layout": '<path d="M4 5h16v14H4Z"/><path d="M7 9h10M7 12.4h10"/>'
+              '<path d="M7 15.4h5v2H7Z" class="f"/>',
+    # 课表 / 日历
+    "calendar": '<path d="M4 6h16v14H4Z"/><path d="M4 6h16v3.6H4Z" class="f"/>'
+                '<path d="M8 13h3v3H8Z" class="f"/><path d="M13.6 13h3v3h-3Z"/>',
+    # 导出：箭头出框
+    "export": '<path d="M5 11v9h14v-9"/><path d="M12 16V4"/><path d="M8 8l4-4 4 4"/>'
+              '<path d="M5 17h14v3H5Z" class="f"/>',
+    # 导入：箭头入盘
+    "import": '<path d="M5 11v9h14v-9"/><path d="M12 4v12"/><path d="M8 12l4 4 4-4"/>'
+              '<path d="M5 17h14v3H5Z" class="f"/>',
+    # 素材 / 回放：方框里一个实心三角
+    "media": '<path d="M4 5h16v14H4Z"/><path d="M10 8.6 16 12l-6 3.4Z" class="f"/>',
+    # 提醒：方铃 + 实心锤
+    "alert": ('<path d="M6 16V10a6 6 0 0 1 12 0v6l1.4 2H4.6Z"/>'
+              '<path d="M10.4 18.6h3.2v2h-3.2Z" class="f"/>'),
+    # 诊断：感叹号
+    "diag": '<path d="M4 4h16v16H4Z"/><path d="M11.1 7.4h1.8v7h-1.8Z" class="f"/>'
+            '<path d="M11.1 16h1.8v1.8h-1.8Z" class="f"/>',
+    # 文件：相框 + 实心角
+    "files": '<path d="M4 5h16v14H4Z"/><path d="M4 5h6v6H4Z" class="f"/>',
+    # 更新：向上箭头（细框）
+    "update": '<path d="M4 4h16v16H4Z"/><path d="M12 16V8"/><path d="M8.6 11.4 12 8l3.4 3.4"/>',
+}
+
+_ARK_HEAD = ('<svg width="{s}" height="{s}" viewBox="0 0 24 24" fill="none" '
+             'stroke="currentColor" stroke-width="1.8" stroke-linecap="butt" '
+             'stroke-linejoin="miter" aria-hidden="true">')
+
+
+def ark(name: str, size: int = 18) -> str:
+    """方舟图标：描边 + `class="f"` 的实心块（实心由 CSS 用 currentColor 填）。"""
+    body = _ARK.get(name)
+    if not body:
+        return ""
+    head = _ARK_HEAD.format(s=size)
+    body = body.replace('class="f"/>', 'class="f" fill="currentColor" stroke="none"/>')
+    return head + body + "</svg>"
+
+
 def ico(name: str, size: int = 18, cls: str = "") -> str:
     """返回一个线性图标。未知 key 返回空串，不让页面因为拼错名字崩掉。"""
     path = ICONS.get(name)

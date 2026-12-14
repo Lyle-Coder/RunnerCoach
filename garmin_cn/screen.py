@@ -73,6 +73,12 @@ _BASE = """
   background:var(--surface,#0D141F);
   border:1px solid var(--line,rgba(255,255,255,.065))}
 .rc-panel>*{position:relative;z-index:1}
+/* hero 是今日页唯一的发光点（§3.7）：品牌描边 + 蓝影 --e2，其余面板保持 --e1。
+   恢复环常态仍不发光，只有分数异常（<50 或 >90）才亮，两个发光不打架。 */
+.rc-hero-panel{border-color:var(--line-brand,rgba(96,165,250,.22));
+  box-shadow:0 0 0 1px rgba(96,165,250,.20),0 20px 44px -28px rgba(37,99,235,.45)}
+/* 横屏/宽屏的 hero 是栅格面板，发光要跟着面板外壳走，而不是被 overflow 裁掉 */
+@media(min-width:900px){.rc-screen .rc-hero-panel{overflow:visible}}
 .rc-panel-hd{display:flex;align-items:baseline;justify-content:space-between;
   gap:8px;margin:0 0 8px}
 
@@ -675,8 +681,8 @@ def ring_svg(score, *, alert: bool = False) -> str:
         'xmlns="http://www.w3.org/2000/svg" role="img" '
         f'aria-label="恢复度 {txt} 分">'
         '<defs><linearGradient id="rc-ring" x1="0" y1="0" x2="1" y2="1">'
-        '<stop offset="0" stop-color="#22D3EE"/>'
-        '<stop offset="1" stop-color="#3B82F6"/></linearGradient></defs>'
+        '<stop offset="0" stop-color="var(--cyan)"/>'
+        '<stop offset="1" stop-color="var(--brand)"/></linearGradient></defs>'
         '<circle cx="54" cy="54" r="45" fill="none" '
         'stroke="rgba(96,165,250,.14)" stroke-width="9"/>'
         f'<circle cx="54" cy="54" r="45" fill="none" stroke="url(#rc-ring)" '
@@ -746,14 +752,14 @@ def load_chart(ctl, atl, *, w: int = 360, h: int = 96) -> str:
         'aria-label="CTL 与 ATL 负荷曲线">'
         f'<line x1="0" y1="{h - 6}" x2="{w}" y2="{h - 6}" '
         'stroke="rgba(96,165,250,.16)" stroke-width="1"/>'
-        f'<polyline points="{poly(a)}" fill="none" stroke="#5EA0FF" '
+        f'<polyline points="{poly(a)}" fill="none" stroke="var(--brand)" '
         'stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'
-        f'<polyline points="{poly(b)}" fill="none" stroke="#8CC2FF" '
+        f'<polyline points="{poly(b)}" fill="none" stroke="var(--cyan)" '
         'stroke-width="2" stroke-linejoin="round" stroke-linecap="round" '
         'opacity=".75"/>'
         '</svg><div class="lg">'
-        '<span><i style="background:#5EA0FF"></i>CTL · 42 天指数均线</span>'
-        '<span><i style="background:#8CC2FF"></i>ATL · 近 7 天疲劳</span>'
+        '<span><i style="background:var(--brand)"></i>CTL · 42 天指数均线</span>'
+        '<span><i style="background:var(--cyan)"></i>ATL · 近 7 天疲劳</span>'
         '</div>')
 
 

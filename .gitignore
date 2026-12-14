@@ -95,3 +95,22 @@ garmin_cn/spaweb/
 # 视频数据面板示例的中间产物（data.json 里是 base64 底图，2.4MB）
 docs/hud-sample/data.json
 docs/hud-sample/*.html
+
+# ── 预览产物：截图、PSD、地图瓦片与原型数据都只在本机 ──────────
+# 这些是设计/调试过程的中间产物（合计上百 MB），源码与文档才进仓库。
+preview/psd/
+preview/yearreport/
+preview/arknights/
+preview/routeplanner/tiles/
+preview/routeplanner/*.json
+preview/**/*.png
+# 临时脚本/调试页面：只在本地用来验样式，不进仓库（历史上已跟踪的保持不动）
+tmp/
+# 路线规划原型里由脚本生成的大文件（几 MB 单文件），不进仓库
+preview/routeplanner/route-samples-standalone.html
+preview/routeplanner/ultra-poster.html
+preview/routeplanner/network.js
+
+# 仓库根的临时产物
+tmp_bundle.js
+tmp_ravit_slugs.json

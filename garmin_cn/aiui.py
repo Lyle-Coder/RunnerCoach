@@ -191,6 +191,14 @@ svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
   background:var(--bg);border-radius:18px 18px 0 0;
   padding:18px 16px calc(24px + env(safe-area-inset-bottom));animation:up .22s ease}
 @keyframes up{from{transform:translateY(18px);opacity:.6}to{transform:none;opacity:1}}
+/* 抽屉以前没有关闭控件：面板占 88vh，只剩顶部一条窄缝能点，用户会被卡在设置里。
+   现在标题行右侧常驻一个 ×，点遮罩也仍然能关。 */
+.panel-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin:0 0 4px}
+.panel-hd h2{margin:0}
+.panel-x{flex:none;width:32px;height:32px;line-height:28px;text-align:center;
+  font-size:20px;background:none;border:1px solid var(--line);color:var(--ink-2);
+  border-radius:0;cursor:pointer;padding:0}
 .panel h2{margin:0 0 4px;font-size:16px;font-weight:600}
 .panel .hint{font-size:12px;color:var(--ink-3);line-height:1.6;margin-bottom:14px}
 .seg{display:flex;gap:4px;background:var(--surface-2);border:1px solid var(--line);
@@ -286,7 +294,9 @@ BODY = """
 
 <div class="sheet" id="sheet">
   <div class="panel">
-    <h2>模型服务</h2>
+    <div class="panel-hd"><h2>模型服务</h2>
+      <button class="panel-x" id="sheetX" type="button" aria-label="关闭">×</button>
+    </div>
     <div class="hint" id="setHint">填自己的 API Key 直连（例如 DeepSeek，充值走它自己的后台）。</div>
 
     <div class="seg" id="aiSeg">
@@ -1662,6 +1672,7 @@ function switchTab(t) {
 
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => switchTab(b.dataset.v));
 $('#gear').onclick = openSheet;
+$('#sheetX').onclick = closeSheet;
 document.querySelectorAll('#aiSeg button').forEach(b => b.onclick = async () => {
   const on = b.dataset.on === '1';
   if ((STATE.config || {}).ai_enabled === on) return;

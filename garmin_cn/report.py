@@ -113,7 +113,7 @@ td.name{color:var(--ink);max-width:220px;overflow:hidden;text-overflow:ellipsis;
 .tbl-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .tbl-scroll table{min-width:620px}
 .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:5px;
-  background:var(--blue-soft);color:#8CC2FF}
+  background:var(--blue-soft);color:var(--blue)}
 .note{font-size:13.5px;line-height:1.8;color:var(--ink-2);white-space:pre-wrap}
 .note-meta{font-size:11.5px;color:var(--faint);margin-top:12px}
 .note-act{display:inline-flex;align-items:center;min-height:40px;margin-top:4px;
@@ -1007,6 +1007,15 @@ def render(res: dict, store, out_path: Path, sync_at: str | None = None) -> Path
   </div>
 </dialog>"""
 
+    # 页面抬头的品牌徽标：CSS 改不到内联 SVG 的内部色（它自带深蓝 tile 底），
+    # arknights 下直接换成和界面 kicker 一致的青方块。
+    try:
+        from . import theme as _THR
+        _brand_mark = ('<i class="ark-mark"></i>' if _THR.current() == "arknights"
+                       else BR.badge_html(24))
+    except Exception:
+        _brand_mark = BR.badge_html(24)
+
     html_doc = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1015,7 +1024,7 @@ def render(res: dict, store, out_path: Path, sync_at: str | None = None) -> Path
 
 <div class="top">
   <div class="top-main">
-    <div class="brandline">{BR.badge_html(24)}<h1>每日看板</h1></div>
+    <div class="brandline">{_brand_mark}<h1>每日看板</h1></div>
     <div class="sub">{esc(d)} {WEEK_CN[d.weekday()]} · 睡眠/恢复/负荷综合分析</div>
     <div class="src"><i class="dot"></i><span>{src_line}</span></div>
   </div>

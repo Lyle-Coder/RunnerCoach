@@ -164,6 +164,9 @@ def theme_for(activity_type: str | None) -> dict:
     _ov = _ET.activity_accent(_TH.current())
     if _ov.get("acc"):
         acc, acc2 = _ov["acc"], _ov["acc2"]
+    # arknights 下把跑步的青绿换成设计稿的钢青；骑行/游泳保留各自语义色
+    if _TH.current() == "arknights" and family(key) == "run":
+        acc, acc2 = "#4EC4D6", "#1B8399"
     return {
         "key": key or "other",
         "tag": tag, "acc": acc, "acc2": acc2, "kind": kind,
@@ -548,6 +551,7 @@ def _track_on_map(track: list, w: int, h: int, bm: dict, theme: dict | None = No
      background-image:url('{_ih}');background-repeat:no-repeat;
      background-size:{_bs};
      background-position:{_bp};
+     opacity:.9;
      filter:brightness({MAP_BRIGHT}) contrast({MAP_CONTRAST}) saturate({MAP_SAT})"></div>
 <svg viewBox="0 0 {w} {h}" {'width="100%"' if fluid else f'width="{w}" height="{h}"'} style="position:relative;display:block;{'width:100%;height:auto' if fluid else f'width:{w}px;height:{h}px'}"
      xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
@@ -1747,6 +1751,13 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     """
     mode = PV.normalize(privacy)
     row = {**row, **(detail.get("row_metrics") or {})}
+    # 只有 arknights 皮肤下，跑步类才走设计稿模板；其他皮肤保持各自的导出图，
+    # 这也是皮肤页那句「只影响界面；导出图片配色不变」的另一半：
+    # 选了什么皮肤，导出图就是什么语言。
+    from . import arknights_card as _AKC
+    from . import theme as _THx
+    if _THx.current() == "arknights" and _AKC.can_handle(row):
+        return _AKC.build(row, detail, photo, basemap=basemap, privacy=mode)
     source_label = "COROS 高驰" if detail.get("source") == "coros" else "Garmin"
     raw = row.get("raw")
     if isinstance(raw, str):
@@ -2128,6 +2139,8 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     css += BR.glow_overlay_css("30px 36px 40px",
                                g1=BR.rgba(th["acc"], 0.16),
                                g2=BR.rgba(th["acc2"], 0.10))
+    if _TH.current() == "arknights":
+        css += _ARKNIGHTS_CARD
 
     # 距离升成和配速同级的第二个大数字，放最左——跑者第一眼要「跑了多远 + 多快」，
     # 距离缩在右侧小格里等于没强调。室内/力量课没有距离，就只留主指标一块。
@@ -2158,7 +2171,7 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
                     (f'<em class="lg pace"></em>{esc(chart_lg)}　'
                      f'<em class="lg hr"></em>心率{ele_lg}'))
 
-    return f"""<!DOCTYPE html>
+    html = f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width={W},initial-scale=1,viewport-fit=cover">
 <style>{css}</style></head>
@@ -2257,6 +2270,7 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
 </script>
 {_EXPORT_PROBE}
 </body></html>"""
+    return html
 
 
 def _drift_txt(drift: dict, s: dict, theme: dict | None = None) -> str:
@@ -2579,3 +2593,79 @@ def render(row: dict, detail: dict, out_png: Path, photo: Path | None = None,
         build_html(row, detail, photo_uri, mapinfo, title, privacy=mode),
         encoding="utf-8")
     return shoot(html_path, out_png)
+
+# arknights 导出图样式层：原模板的结构与排版不动，只换外框、编号与图表底板。
+# 切角描边的做法与界面一致：边框色铺 border-box、卡面铺 padding-box，
+# clip-path 切角时斜边自然露出 1px 亮线（单层 border 会被裁掉）。
+_ARKNIGHTS_CARD = """
+body{background:#080D11 !important;counter-reset:sec}
+.page{background:#080D11 !important}
+.page::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:0;
+  background-image:linear-gradient(to right,rgba(126,205,224,.030) 1px,transparent 1px),
+                   linear-gradient(to bottom,rgba(126,205,224,.030) 1px,transparent 1px);
+  background-size:54px 54px}
+.card{position:relative;counter-increment:sec;
+  background:
+    linear-gradient(#6FE0EF,#6FE0EF) left 9px top 9px/10px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left 9px top 9px/1px 10px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right 9px top 9px/10px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right 9px top 9px/1px 10px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left 9px bottom 9px/10px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left 9px bottom 9px/1px 10px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right 9px bottom 9px/10px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right 9px bottom 9px/1px 10px no-repeat,
+    repeating-linear-gradient(0deg,rgba(126,205,224,.045) 0 1px,transparent 1px 3px) padding-box,
+    linear-gradient(to right,rgba(126,205,224,.030) 1px,transparent 1px) padding-box,
+    linear-gradient(to bottom,rgba(126,205,224,.030) 1px,transparent 1px) padding-box,
+    radial-gradient(120% 130% at 50% -20%,rgba(43,78,92,.55),rgba(10,16,21,.95) 70%) padding-box,
+    rgba(126,205,224,.34) border-box !important;
+  background-size:10px 1px,1px 10px,10px 1px,1px 10px,10px 1px,1px 10px,10px 1px,1px 10px,
+    auto,46px 46px,46px 46px,auto,auto !important;
+  border:1px solid transparent !important;border-radius:0 !important;
+  box-shadow:inset 0 2px 0 rgba(27,131,153,.85) !important;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 22px),calc(100% - 22px) 100%,0 100%)}
+/* 这里原来是右上角 16px 几何框（多余，用户反馈过），改成右下切角的斜边描线：
+   双层背景的 border-box 在斜边处被 padding-box 卡面盖住，看不到线。 */
+.card::after{content:"";position:absolute;right:0;bottom:0;width:22px;height:22px;
+  z-index:5;pointer-events:none;
+  background:linear-gradient(to bottom right,
+    transparent calc(50% - .7px),rgba(126,205,224,.55) calc(50% - .7px),
+    rgba(126,205,224,.55) calc(50% + .7px),transparent calc(50% + .7px))}
+.card::before{content:"";position:absolute;inset:8px;z-index:4;pointer-events:none;opacity:.55;
+  background:
+    linear-gradient(#6FE0EF,#6FE0EF) left top/10px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left top/1px 10px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right top/10px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right top/1px 10px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left bottom/10px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left bottom/1px 10px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right bottom/10px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right bottom/1px 10px no-repeat}
+.ctitle,.zhead{color:#C9DFE7 !important;letter-spacing:3px;
+  justify-content:flex-start !important}
+.ctitle span:last-child,.zhead span:last-child{margin-left:auto}
+.ctitle::before,.zhead::before{content:"";display:inline-block;flex:none;
+  width:4px;height:18px;background:#1B8399;margin-right:10px;vertical-align:-3px}
+.cnum{display:inline-block;vertical-align:3px;margin-right:10px;padding:2px 7px 3px;
+  font-size:16px;line-height:1.2;font-style:normal;color:#08151B;background:#4EC4D6;
+  clip-path:polygon(0 0,100% 0,100% 100%,6px 100%,0 calc(100% - 6px))}
+.ctitle span{color:#6E8C9A !important}
+.lbar{background:rgba(126,205,224,.10) !important;border-radius:0 !important}
+.lbar i{border-radius:0 !important}
+.zbar,.zline{border-radius:0 !important}
+.trk,.zc{background:transparent !important}
+.page [class*="badge"],.page .tag{border-radius:0 !important;
+  clip-path:polygon(0 0,100% 0,100% 100%,8px 100%,0 calc(100% - 8px))}
+"""
+
+
+def _num_titles(html: str) -> str:
+    """给每张卡的 .ctitle 插一个编号块（CSS counter 在这个模板里不生效）。"""
+    n = 0
+
+    def rep(_m):
+        nonlocal n
+        n += 1
+        return f'<div class="ctitle"><i class="cnum">{n:02d}</i>'
+
+    return re.sub(r'<div class="(?:ctitle|zhead)">', rep, html)

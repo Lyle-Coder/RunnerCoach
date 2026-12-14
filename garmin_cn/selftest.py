@@ -230,15 +230,18 @@ def run() -> int:
     _kt_main = (KT / "MainActivity.kt").read_text(encoding="utf-8")
     assert '"export_tall"' in _kt_main, "App 没读长图标记，>10 圈还是被缩进 9:16"
     assert "private val TALL_MAX_H" in _kt_main, "长图没有高度上限，四十圈会 OOM"
-    assert "fitToFrame(cropped, exportW * k, exportH * k, bg, tall)" in _kt_main, \
-        "出图收框没把长图模式 / 超采样倍数传下去"
+    assert "fitToFrame(cropped, exportW * k, exportH * k, bg," in _kt_main and \
+        "tallReal, maxH * k)" in _kt_main, \
+        "出图收框没把长图模式 / 高度上限 / 超采样倍数传下去"
     # 超采样：控件、initialScale、成品尺寸必须一起乘 k，少一处就白算
     assert "val k = scale.coerceIn(1, 3)" in _kt_main, "没有超采样倍数"
     assert "100.0 * k / density" in _kt_main, "initialScale 没乘倍数"
     assert "FrameLayout.LayoutParams(cw, ch)" in _kt_main, "控件尺寸没乘倍数"
     _api_src = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
-    assert "tall=n_laps > TALL_MIN_LAPS" in _api_src, \
-        "活动图没按分圈数判长图"
+    # 长图按里程分档（用户定稿）：≤10 km 一屏、>10 km 长图，宽度恒 1080。
+    assert "_max_h = 6000 if _km > 10.0 else 2600" in _api_src, \
+        "活动图没按 10 km 里程分「一屏 / 长图」"
+    assert "max_h=_max_h" in _api_src, "高度上限没传给 exportspec"
     for mod in (CARD, ACTCARD):
         assert mod._EXPORT_PROBE == EX.probe()
         assert EX.CANVAS_ATTR in mod._EXPORT_PROBE
@@ -7773,7 +7776,10 @@ def run() -> int:
 
     _css = _u.CSS
     # 竖屏规则单取一份：大屏里也有同名选择器，别让 split 取到后者。
-    _base_css = _SC.SCREEN_CSS.split("@media(min-width:900px)")[0]
+    # _BASE 里可能夹着**单行** @media（如 hero 宽屏 overflow），不先剔掉的话
+    # 第一段在那一行就断了，后面所有选择器都查不到（会 IndexError）。
+    _scss = re.sub(r"@media\(min-width:900px\)\{[^\n]*\}\}", "", _SC.SCREEN_CSS)
+    _base_css = _scss.split("@media(min-width:900px)")[0]
     assert "@media(min-width:900px)" in _css and "grid-template-areas" in _css, \
         "宽屏没有用同一份 DOM 重排成五面板"
     assert "html.rc-big" not in _css and "rc-mode" not in _css, \
@@ -8020,7 +8026,7 @@ def run() -> int:
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
     # 每次发版要同步改这里（本次 2.1.67 → 239：修静默续签把旧 JWT 当新票）。
-    assert 'versionCode = 242' in (
+    assert 'versionCode = 274' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。

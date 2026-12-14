@@ -398,12 +398,47 @@ JS = """
 """
 
 
+# arknights 年报皮肤层：只换变量、切角与强调色，不改 12 屏版式。
+ARK_YEAR_CSS = """
+:root{--bg:#080D11;--surface:#0B1217;--surface-2:#131F27;
+  --line:rgba(126,205,224,.20);--line-strong:rgba(126,205,224,.34);
+  --ink:#EAF2F6;--ink-2:#9DB4C0;--ink-3:#6E8C9A;
+  --brand:#1B8399;--brand-ink:#6FE0EF;--cyan:#4EC4D6;--acc:#4EC4D6;
+  --soft:rgba(27,131,153,.16)}
+.kick{color:#6FE0EF}
+.kick::before{content:"";display:inline-block;width:8px;height:8px;
+  background:#4EC4D6;margin-right:6px;vertical-align:0}
+.tag{border-radius:0!important;
+  clip-path:polygon(0 0,100% 0,100% 100%,6px 100%,0 calc(100% - 6px))}
+.stat3,.mini,.mapbox,.chips{border-radius:0!important;
+  border:1px solid rgba(126,205,224,.18);
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%)}
+.deck *,.deck *::before,.deck *::after,
+.frame *,.frame *::before,.frame *::after,
+.card *,.card *::before,.card *::after{border-radius:0!important}
+.card,.deck,.frame{border-radius:0!important}
+.year{background:linear-gradient(180deg,#EAF2FF,#6FE0EF)!important;
+  -webkit-background-clip:text;background-clip:text}
+"""
+
+
+def _ark_on() -> bool:
+    try:
+        from . import theme as _T
+        return _T.current() == "arknights"
+    except Exception:
+        return False
+
+
+def _ark_year() -> str:
+    return ARK_YEAR_CSS
+
 def _shell(body: str, title: str, cls: str = "deck") -> str:
     return (
         '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,'
         'viewport-fit=cover"><title>' + esc(title) + '</title>'
-        '<style>' + CSS + '</style></head><body>'
+        '<style>' + CSS + (_ark_year() if _ark_on() else '') + '</style></head><body>'
         f'<div class="{cls}">{body}</div>'
         f'<script>{JS}</script></body></html>')
 
@@ -962,7 +997,8 @@ def share_html(store, year: int, idx: int, today: dt.date | None = None,
             return (
                 '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
                 f'<title>{year} 年报 · {idx}</title><style>{CSS}'
-                'html,body{margin:0;background:#070B12;width:1080px;height:1350px;'
+                + (_ark_year() if _ark_on() else '')
+                + 'html,body{margin:0;background:#070B12;width:1080px;height:1350px;'
                 'overflow:hidden}.card{width:1080px;height:1350px;overflow:hidden}'
                 '.card .frame{position:absolute;left:0;top:0;transform:scale(3);'
                 'transform-origin:top left}'

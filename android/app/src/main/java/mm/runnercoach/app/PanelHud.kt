@@ -115,7 +115,7 @@ class PanelHud(private val plan: JSONObject) {
     private val ink2 = 0xFFA6B8CD.toInt()
     private val ink3 = 0xFF7A8DA4.toInt()
     private val ok = 0xFF3FD39A.toInt()
-    private val brand = 0xFF3B82F6.toInt()
+    private val brand = 0xFF1B8399.toInt()
     private val cyan = 0xFF22D3EE.toInt()
     private val violet = 0xFFA78BFA.toInt()
     private val warnC = 0xFFF5A524.toInt()

@@ -43,7 +43,8 @@ from .exportspec import BG_ACT, BG_CARD, TALL_MIN_LAPS
 
 
 def _spec(trim: bool = False, height: int | None = None, *,
-          tall: bool = False, act: bool = False, follow: bool = False) -> dict:
+          tall: bool = False, act: bool = False, follow: bool = False,
+          max_h: int | None = None) -> dict:
     """导出契约：底色跟着当前皮肤走。
 
     活动图与看板的深色底不一样（#0F1319 / #12161B），浅色主题下都取皮肤的
@@ -54,7 +55,7 @@ def _spec(trim: bool = False, height: int | None = None, *,
 
     pal = ET.palette(TH.current())
     return export_spec(pal["bg_act"] if act else pal["bg"],
-                       trim=trim, height=height, tall=tall)
+                       trim=trim, height=height, tall=tall, max_h=max_h)
 from .exportspec import spec as export_spec
 from .metrics import derive
 from .store import Store
@@ -5190,11 +5191,24 @@ def act_card_html(activity_id: str, title: str | None = None,
         # 分圈不再合并之后，十几圈收进 9:16 要缩到 60%，字全糊（用户报过）。
         n_laps = len([l for l in (detail or {}).get("laps") or []
                       if (l.get("pace_s") or 0) > 0])
+        # 长图按**里程**分档（用户定稿）：≤10 km 收成一屏完整版，>10 km 才转长图，
+        # 宽度始终 1080 不变。不再按圈数/估高猜 —— 那套会让 8 km 也被拉长。
+        try:
+            _km = float(row.get("distance_m") or 0) / 1000.0
+        except Exception:
+            _km = 0.0
+        # 宽度始终 1080（按内容铺满，不缩边）；高度上限分两档：
+        # ≤10 km 收在一屏内（现代手机 1080×2300 就是一屏），>10 km 才放长。
+        _tall = True
+        _max_h = 6000 if _km > 10.0 else 2600
+        # 2 倍超采样：1080 宽的成品在高分屏上全屏看要放大 2–3 倍，1 倍栅格就发虚
+        # （月报早就是 render_scale=2，活动图一直漏着 —— 用户报「放大后是糊的」）。
+        # 画布 CSS 尺寸不变，只是让文字/SVG 按更大栅格重绘。
         return {"ok": True, "html": str(out), "name": row.get("name") or "活动",
                 "date": row.get("date"), "width": W, "height": H,
                 "privacy": mode, "privacy_note": PV.note(mode, mask_info),
-                "laps": n_laps,
-                **_spec(tall=n_laps > TALL_MIN_LAPS, act=True)}
+                "laps": n_laps, "render_scale": 2,
+                **_spec(trim=True, tall=_tall, act=True, max_h=_max_h)}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 

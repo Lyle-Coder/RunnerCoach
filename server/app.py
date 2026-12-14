@@ -1487,6 +1487,27 @@ class Handler(BaseHTTPRequestHandler):
             pass
         self.close_connection = True
 
+    def _send_basemap(self, path: str) -> None:
+        """取高德底图 → 风格化 → 原样回 PNG。参数全部白名单校验。"""
+        data = api_basemap(path)
+        if isinstance(data, dict):
+            return self._json(data, 400)
+        etag = '"%s"' % hashlib.sha256(data).hexdigest()[:16]
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.end_headers()
+            self.close_connection = True
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        self.end_headers()
+        self.wfile.write(data)
+
     def _send_code(self, name: str) -> None:
         """代码包下载。只认目录里真实存在的 .zip，不做路径拼接。"""
         base = os.path.basename(name)
@@ -1727,6 +1748,11 @@ class Handler(BaseHTTPRequestHandler):
                     (_q.get("base") or [""])[0]))
             if self.path.split("?")[0].startswith("/v1/code/"):
                 return self._send_code(self.path.split("?")[0][len("/v1/code/"):])
+            if self.path.split("?")[0] == "/v1/basemap":
+                # 底图代理：客户端把「高德 static 图」的原始参数发过来，
+                # 服务端取图 + 转「透明底路网」再回传。手机端没有 Pillow，
+                # 自己做不了这一步（ModuleNotFoundError: No module named 'PIL'）。
+                return self._send_basemap(self.path)
             if self.path.split("?")[0] == "/v1/ui/latest":
                 _q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 return self._json(api_ui_latest((_q.get("base") or [""])[0]))
@@ -2023,6 +2049,78 @@ def api_content_index() -> dict:
     return {"ok": True, "files": [dict(name=k, **v) for k, v in _content_index.items()]}
 
 
+def api_basemap(path: str) -> bytes | dict:
+    """高德底图代理 + 透明化。
+
+    为什么放服务端：手机端的 Chaquopy 里没有 Pillow，`_stylize` 在设备上直接
+    ModuleNotFoundError，于是「有的活动底图深、有的浅灰」。服务端有 PIL，
+    处理一次后客户端把结果缓存到 data/basemaps，后续都走本地缓存。
+
+    参数与 `basemap.static_url` 完全一致（location/zoom/size/scale/key），
+    只放行这些，防止被当成任意 URL 代理。
+    """
+    import urllib.parse as _up
+    import urllib.request as _ur
+    from garmin_cn import basemap as B
+
+    q = _up.parse_qs(_up.urlsplit(path).query)
+    loc = (q.get("location") or [""])[0]
+    zoom = (q.get("zoom") or [""])[0]
+    size = (q.get("size") or [""])[0]
+    scale = (q.get("scale") or ["2"])[0]
+    key = (q.get("key") or [""])[0]
+    try:
+        # 高德 static 的 location 是「经度,纬度」，和 static_url 一致，别写反
+        lon, lat = (float(v) for v in loc.split(","))
+        zoom_n = int(float(zoom))
+        w_txt, h_txt = size.split("*")
+        w_n, h_n = int(w_txt), int(h_txt)
+        scale_n = int(float(scale))
+    except Exception:
+        return {"ok": False, "error": "参数不合法"}
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return {"ok": False, "error": "坐标越界"}
+    if not (1 <= zoom_n <= 19):
+        return {"ok": False, "error": "zoom 越界"}
+    if not (32 <= w_n <= 2048 and 32 <= h_n <= 2048):
+        return {"ok": False, "error": "尺寸越界"}
+    if scale_n not in (1, 2):
+        return {"ok": False, "error": "scale 只能是 1 或 2"}
+    if not key or len(key) < 8:
+        return {"ok": False, "error": "缺少高德 Key"}
+
+    ident = hashlib.sha1(
+        f"{lat:.6f},{lon:.6f},{zoom_n},{w_n},{h_n},{scale_n}".encode()).hexdigest()[:20]
+    # 目录带风格化版本：曲线一改就换目录，旧的那批（偏暗）不会被继续返回
+    cache_dir = B.CACHE / f"proxy-s{B.STYLE_REV}"
+    cache = cache_dir / f"{ident}.png"
+    if cache.is_file():
+        try:
+            return cache.read_bytes()
+        except Exception:
+            pass
+
+    url = (f"{B.API}?location={lon:.6f},{lat:.6f}&zoom={zoom_n}"
+           f"&size={w_n}*{h_n}&scale={scale_n}&key={key}")
+    try:
+        req = _ur.Request(url, headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+        with _ur.urlopen(req, timeout=20) as resp:
+            raw = resp.read()
+    except Exception as e:      # noqa: BLE001
+        return {"ok": False, "error": f"取图失败：{type(e).__name__}"}
+    if not raw.startswith(b"\x89PNG"):
+        return {"ok": False, "error": "高德没返回图片"}
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(raw)
+        # 服务端有 Pillow，就地转透明路网（失败则退回原图，不影响出图）
+        B._stylize(cache)
+        return cache.read_bytes()
+    except Exception as e:      # noqa: BLE001
+        return {"ok": False, "error": f"底图处理失败：{type(e).__name__}"}
+
+
 def api_code_latest(base: str = "") -> dict:
     """最新代码包的元数据。没发布过就 ok=False，客户端按「没有更新」处理。
 
@@ -2049,6 +2147,14 @@ def api_code_latest(base: str = "") -> dict:
     fname = str(meta.get("file") or "")
     if not fname or not (CODEPACK_DIR / fname).is_file():
         return {"ok": False, "error": "代码包文件不存在"}
+    # base 必须严格匹配：没有对应版本的索引时会回落到 latest.json，
+    # 于是「2.1.89 的 App」会被塞一份给 2.1.86 打的包 —— 那边的 Python 更旧，
+    # 相当于把已修好的代码原地降级（底图/模板修复全丢）。没有对应包就当「没更新」。
+    want_base = os.path.basename(base or "")
+    got_base = os.path.basename(str(meta.get("base_version") or ""))
+    if want_base and got_base and want_base != got_base:
+        return {"ok": False,
+                "error": f"没有适配 {want_base} 的代码包（最新是给 {got_base} 的）"}
     return {"ok": True,
             "version": str(meta.get("version") or ""),
             "file": fname,

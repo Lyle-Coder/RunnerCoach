@@ -49,7 +49,7 @@ object WidgetRender {
 
     private const val INK = 0xFFF2F6FA.toInt()
     private const val MUTED = 0xFF9AA7B4.toInt()
-    private const val ACCENT = 0xFF3B82F6.toInt()
+    private const val ACCENT = 0xFF1B8399.toInt()
     private const val CYAN = 0xFF22D3EE.toInt()
     private const val GREEN = 0xFF4FD6A6.toInt()
     private const val YELLOW = 0xFFD6A75A.toInt()

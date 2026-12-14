@@ -1314,6 +1314,20 @@ def page(kicker: str, title: str, lede: str, body: str,
             _gd_js = _GD.GD_JS
     except Exception:      # noqa: BLE001 - 引导挂了不能连累页面
         pass
+    # arknights：页头换成深墨顶带（设计稿 §九），返回链接进带内，副标题收掉。
+    # 其它皮肤一字不改——顶带只在 arknights 下生成。
+    if _TH.current() == _TH.ARKNIGHTS:
+        from . import arkskin as _AKS
+
+        head_html = _AKS.band(kicker, title, back=back, action=action, chips=chips)
+        ark_js = _AKS.js()
+        back_html = ""
+    else:
+        head_html = (f'<header class="page-head{head_cls}">\n  {head_bg}\n  {action}\n'
+                     f'  <div class="brandline"><div class="kicker">{esc(kicker)}</div></div>\n'
+                     f'  {(f"<h1>{esc(title)}</h1>" if title else "")}{lede_html}\n'
+                     f'  <div class="meta">{chips}</div>\n</header>')
+        ark_js = ""
     return I18N.localize_html(f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="{_theme_bg}">
@@ -1321,16 +1335,10 @@ def page(kicker: str, title: str, lede: str, body: str,
 <title>{esc(title)} · RunnerCoach</title>
 <style>{CSS}{_theme_css}{_orn_css}{css}{_gd_css}</style></head><body>{_orn}{_gd_mask}<div class="{app_cls}">
 {back_html}
-<header class="page-head{head_cls}">
-  {head_bg}
-  {action}
-  <div class="brandline"><div class="kicker">{esc(kicker)}</div></div>
-  {(f"<h1>{esc(title)}</h1>" if title else "")}{lede_html}
-  <div class="meta">{chips}</div>
-</header>
+{head_html}
 <main>{_gd_tip}{body}</main>
 <div class="foot">{foot_html}</div>
-</div>{BRIDGE_JS}{I18N.client_js()}{_gd_js}</body></html>""")
+</div>{BRIDGE_JS}{I18N.client_js()}{_gd_js}{ark_js}</body></html>""")
 
 
 def sec(title: str, body: str, more: str = "", anchor: str = "") -> str:
@@ -1468,6 +1476,31 @@ def _src_fold(rows: str, keys: tuple) -> str:
             f'<div class="foldbody">{rows}</div></details>')
 
 
+def _ico(icon: str) -> str:
+    """行/格的图标。arknights 下把「字符图标」换成方头线段 SVG。
+
+    为什么在 row()/act() 里换，而不是改每一处调用：字符（◍ ◐ ⌖ …）在其它皮肤
+    里是既有视觉，一次性全换成 SVG 会连带改掉别的皮肤。这里按皮肤分流，
+    调用点一个字都不用动，也不会出现两套并存。
+    """
+    from . import theme as _TH
+
+    if _TH.current() != _TH.ARKNIGHTS:
+        return esc(icon)
+    from . import icons as _I
+
+    return _I.ark(_ICON_ARK.get(icon, ""), 18) or esc(icon)
+
+
+# 字符 → 方舟图标名。没收录的（品牌 badge 之类）继续用字符。
+_ICON_ARK = {
+    "◍": "ai", "◐": "simple", "◎": "account", "A": "lang", "⌖": "map",
+    "◈": "route", "⚙": "sports", "?": "help", "▤": "layout", "▥": "calendar",
+    "▦": "calendar", "⇪": "export", "✂": "media", "⇧": "import", "⇩": "import",
+    "◔": "alert", "!": "diag", "◫": "files", "⭡": "update",
+}
+
+
 def row(icon: str, title: str, desc: str, *, act: str = "", href: str = "",
         aid: str = "", tone: str = "", go: bool = True,
         on: bool = False, nopush: bool = False,
@@ -1507,7 +1540,7 @@ def row(icon: str, title: str, desc: str, *, act: str = "", href: str = "",
     bg_html = f'<span class="rb" aria-hidden="true">{bg}</span>' if bg else ""
     # `badge` 给的是品牌 SVG（各数据源那张脸）；没给才退回字母底座。
     ic_html = (f'<span class="ic brand" aria-hidden="true">{badge}</span>' if badge
-               else f'<span class="ic {esc(tone)}" aria-hidden="true">{esc(icon)}</span>')
+               else f'<span class="ic {esc(tone)}" aria-hidden="true">{_ico(icon)}</span>')
     return (f'<{tag} class="{cls}"{attr}{a11y}>{bg_html}'
             f'{ic_html}'
             f'<span class="tx"><span class="t">{esc(title)}</span>'
@@ -1531,7 +1564,7 @@ def act(icon: str, title: str, desc: str, action: str = "", href: str = "") -> s
         a11y = ""
         cls = "act flat"
     return (f'<{tag} class="{cls}"{attr}{a11y}>'
-            f'<span class="ai" aria-hidden="true">{esc(icon)}</span>'
+            f'<span class="ai" aria-hidden="true">{_ico(icon)}</span>'
             f'<span class="at">{esc(title)}</span>'
             f'<span class="ad">{esc(desc)}</span></{tag}>')
 
@@ -1622,7 +1655,7 @@ def _spark(pairs, *, w: int = 120, h: int = 30, pad: int = 2) -> str:
             f'<stop offset="1" stop-color="var(--brand)" stop-opacity="0"/>'
             f'</linearGradient></defs>'
             f'<polygon points="{area}" fill="url(#{gid})"/>'
-            f'<polyline points="{line}" fill="none" stroke="#5EA0FF" '
+            f'<polyline points="{line}" fill="none" stroke="var(--brand)" '
             f'stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>'
             f'</svg>')
 
@@ -3691,11 +3724,13 @@ _SKIN_CSS = """
   box-shadow:var(--shadow)}
 .skinopt.on{border-color:var(--line-brand);box-shadow:var(--e2)}
 .skinopt:active{background:var(--surface-2)}
-.skindots{display:flex;gap:5px;flex:0 0 auto}
-.skindots i{width:19px;height:19px;border-radius:50%;
+.skindots{display:grid;grid-template-columns:repeat(3,15px);gap:4px;
+  flex:0 0 auto;align-content:center}
+.skindots i{width:15px;height:15px;border-radius:50%;
   border:1px solid var(--line-strong,var(--line));display:block}
 .skinmeta{flex:1;min-width:0}
-.skinmeta b{display:block;font-size:14px;line-height:1.3}
+.skinmeta b{display:block;font-size:14px;line-height:1.3;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .skinnow{font-size:10px;font-weight:600;color:var(--brand-ink);
   border:1px solid var(--line-brand);border-radius:999px;padding:2px 7px;
   white-space:nowrap;

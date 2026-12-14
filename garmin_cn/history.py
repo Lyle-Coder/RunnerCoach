@@ -181,7 +181,7 @@ def _month_bars(months: list[dict], hot: str = "", link: str = "") -> str:
             f'<rect x="{x:.0f}" y="{y:.0f}" width="{bw:.0f}" height="{h:.0f}" rx="4" '
             f'fill="url(#mb)" opacity="{1 if cur else 0.44}"/>'
             + (f'<text x="{x + bw / 2:.0f}" y="{y - 7:.0f}" text-anchor="middle" '
-               f'font-size="11" fill="{"#8CC2FF" if cur else "#7C8FA8"}">{km:.0f}</text>'
+               f'font-size="11" fill="{"var(--brand-ink)" if cur else "var(--ink-3)"}">{km:.0f}</text>'
                if not dense else "")
             + lab)
         if link and not dense:
@@ -199,7 +199,7 @@ def _month_bars(months: list[dict], hot: str = "", link: str = "") -> str:
             f'xmlns="http://www.w3.org/2000/svg" '
             f'style="display:block;max-width:520px;margin:0 auto">'
             f'<defs><linearGradient id="mb" x1="0" y1="1" x2="0" y2="0">'
-            f'<stop offset="0" stop-color="#2563EB"/><stop offset="1" stop-color="#3B82F6"/>'
+            f'<stop offset="0" stop-color="var(--brand)"/><stop offset="1" stop-color="var(--cyan)"/>'
             f'</linearGradient></defs>{"".join(bars)}</svg>')
 
 

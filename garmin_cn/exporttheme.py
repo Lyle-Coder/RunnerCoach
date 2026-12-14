@@ -247,6 +247,17 @@ ACCENT_DERIVED = {
 }
 
 
+# arknights 的界面是浅色（C 版纸青灰），但**导出图**按设计稿固定深墨。
+# 这里必须显式钉死：否则 palette() 会按 skin["kind"]=="light" 取 WHITE 模板，
+# recolor 把深色卡片整体反成浅色，导出图就「崩」成半透明白卡（踩过）。
+_EXPORT_FIXED = {
+    "arknights": {
+        "bg": "#080D11", "surf": "#0B1217", "surface2": "#131F27",
+        "ink": "#EAF2F6",
+    },
+}
+
+
 def palette(theme: str = "dark") -> dict[str, str]:
     """按当前皮肤生成整套导出配色。
 
@@ -258,12 +269,14 @@ def palette(theme: str = "dark") -> dict[str, str]:
     from . import theme as TH
 
     skin = TH._PALETTES.get(str(theme or "")) or TH._PALETTES[TH.DARK]
-    light = str(skin.get("kind") or "dark") == "light"
+    fx = _EXPORT_FIXED.get(str(theme or ""), {})
+    light = str(skin.get("kind") or "dark") == "light" and not fx
     tpl = dict(WHITE if light else DARK)
 
-    bg = str(skin.get("bg") or tpl["bg"])
-    ink = str(skin.get("ink") or tpl["ink"])
-    surf = str(skin.get("surface") or tpl["surf"])
+    bg = str(fx.get("bg") or skin.get("bg") or tpl["bg"])
+    ink = str(fx.get("ink") or skin.get("ink") or tpl["ink"])
+    surf = str(fx.get("surf") or skin.get("surface") or tpl["surf"])
+    surf2 = str(fx.get("surface2") or skin.get("surface2") or surf)
 
     # 强调色：先定，后面同色系的「淡版」都由它派生
     # 浅色取 brand；深色取 cyan。圣诞例外：它把 cyan 定成了金色，而跑量柱
@@ -290,10 +303,8 @@ def palette(theme: str = "dark") -> dict[str, str]:
             out[key] = mix(src, bg if toward == "bg" else ink, ratio)
         elif key in ("bg", "surf", "cell", "cellrun", "cellrest", "pad", "hero"):
             out[key] = {"bg": bg, "surf": surf, "cell": surf,
-                        "cellrun": str(skin.get("surface2") or surf),
-                        "cellrest": bg,
-                        "pad": str(skin.get("surface2") or bg),
-                        "hero": str(skin.get("surface2") or surf)}[key]
+                        "cellrun": surf2, "cellrest": bg,
+                        "pad": surf2, "hero": surf2}[key]
         elif key in ("line", "line2", "line3", "line4"):
             out[key] = _remap(val, tpl["bg"], tpl["ink"], bg, ink, 0.06, 0.30)
         else:
@@ -541,6 +552,8 @@ def activity_accent(theme: str = "dark") -> dict:
 def is_light(theme: str = "dark") -> bool:
     from . import theme as TH
 
+    if str(theme or "") in _EXPORT_FIXED:
+        return False   # 固定深色的皮肤（arknights 导出图）
     skin = TH._PALETTES.get(str(theme or "")) or TH._PALETTES[TH.DARK]
     return str(skin.get("kind") or "dark") == "light"
 

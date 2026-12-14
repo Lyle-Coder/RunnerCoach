@@ -457,7 +457,12 @@ def build_html(d: dict, theme: str = "dark") -> str:
             '<meta name="viewport" content="width=1080">'
             f'<style>{_mcss(theme, EXTRA_CSS)}</style>'
             f'</head><body>{body}</body></html>')
-    return ET.recolor(html, theme)
+    out = ET.recolor(html, theme)
+    # arknights：在 recolor 之后追加，避免设计稿的青/玻璃色被主题重映射改掉
+    if str(theme) == "arknights":
+        from .actcard import _ARKNIGHTS_CARD
+        out = out.replace("</style>", _ARKNIGHTS_CARD + "</style>", 1)
+    return out
 
 
 def check() -> None:

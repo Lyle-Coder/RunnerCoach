@@ -34,7 +34,7 @@ class PullRefreshLayout(context: Context, attrs: AttributeSet? = null) :
     private val hint = TextView(context).apply {
         text = "↓ 下拉同步"
         textSize = 13f
-        setTextColor(0xFF8CC2FF.toInt())
+        setTextColor(0xFF6FE0EF.toInt())
         gravity = Gravity.CENTER
         setBackgroundColor(0xFF0B1220.toInt())
         elevation = 8f

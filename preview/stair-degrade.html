@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=1080,initial-scale=1,viewport-fit=cover">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+/* 版心宽度必须跟着 Python 侧的常量走：加宽画幅时这里若是写死的旧值，
+   中间几块卡（.mid / .tech）会撑出 body 被裁掉，右侧看着就像「数据溢出边框」。
+   --page-w / --pad / --trk-w / --tw-w 由 build_html 从 W/PAD/TRK_W/TW_W 注入。 */
+:root{--acc:#5CE1D0;--acc2:#3FA9F5;--grad2:#9FD8FF;--tagfg:#5CE1D0;
+  --tagbg:#142234;--tagbd:#2A4056;--page-w:1080px;--pad:36px;
+  --trk-w:468px;--tw-w:537px}
+body{width:var(--page-w);overflow:hidden;background:#0F1319;
+  font-family:"Microsoft YaHei","PingFang SC",sans-serif;color:#EDF1F5}
+.page{width:var(--page-w);padding:30px var(--pad) 40px;
+  display:flex;flex-direction:column;gap:16px}
+/* 底部补 10px：成图正好 1080×1920，和每日看板同一个 9:16 画幅。
+   之前是 1910，各家长图预览/分享缩略图对非标比例的裁切规则不一致，
+   统一到标准竖屏尺寸后，微信/相册/分享面板都不会再多切一刀。 */
+/* 标题与参数都可能很长（比赛名 + 日期 + 时段 + 天气）。旧版 .hleft 没有
+   min-width:0，flex 子项按 max-content 撑开，右侧标签被直接挤出卡片。
+   这里不用 -webkit-line-clamp（个别 WebView 版本上 display:-webkit-box 会让
+   行高/换行表现不一致），改成 max-height + overflow:hidden，行为稳定。
+   0.6.10：抬头的角标去掉（页脚左下角保留），左侧只剩标题与副标题；
+   nowrap + min-width:0 仍让长标题自己收缩/换行，标签固定在原位。 */
+.head{display:flex;align-items:flex-end;justify-content:space-between;
+  gap:16px;flex-wrap:nowrap}
+.hleft{flex:1 1 460px;min-width:0}
+.hname{font-size:36px;font-weight:700;letter-spacing:.5px;line-height:1.3;
+  overflow-wrap:anywhere;word-break:break-word;
+  max-height:calc(36px * 1.3 * 2);overflow:hidden}
+/* 副标题分两级：日期/周几/起跑是一件事，天气是另一件事。
+   原来 7 个字段同为 21px 挤在一行，和 36px 的标题只差 1.7 倍，
+   环境参数抢了「这是什么课」的注意力。 */
+.hsub{font-size:19px;color:#939FAD;margin-top:9px;line-height:1.5;
+  overflow-wrap:anywhere;word-break:break-word;
+  max-height:calc(19px * 1.5 * 2);overflow:hidden}
+.hsub .env{font-size:17px;color:#7C8A99}
+.htag{flex:none;white-space:nowrap;font-size:19px;color:var(--tagfg);
+  border:1px solid var(--tagbd);background:var(--tagbg);
+  padding:7px 16px;border-radius:24px}
+/* hero 内部一律按 --hs 缩放：左上大数字宽度随距离/配速的位数变化，
+   42.54 + 3:14:53 这种长值会把右上六格挤到换行（「步幅 cm」折成两行）。
+   截图前用一小段脚本量一次 scrollWidth，撑了就调小 --hs，见页尾 autofit。 */
+.hero{display:flex;align-items:center;justify-content:space-between;gap:calc(32px * var(--hs,1));
+  background:#121E2C;border:1px solid #23364A;border-radius:18px;padding:22px 30px}
+/* 距离与配速并排两个大数字，左侧一组 */
+.hduo{display:flex;align-items:flex-start;gap:calc(96px * var(--hs,1));flex:none}
+.hval{font-size:calc(88px * var(--hs,1));font-weight:800;line-height:1;letter-spacing:-2px;
+  background:linear-gradient(180deg,#FFFFFF,var(--grad2));-webkit-background-clip:text;
+  -webkit-text-fill-color:transparent}
+.hlab{font-size:calc(21px * var(--hs,1));color:#939FAD;margin-bottom:9px}
+.hsub2{font-size:calc(19px * var(--hs,1));color:#76838F;margin-top:10px}
+/* 右上角六项：用时/爬升/主要益处 一行，步频/步幅/心率 一行。
+   max-content + flex:none：宁可让 autofit 缩字号，也不让轨道被挤到折行。 */
+.hstats{display:grid;grid-template-columns:repeat(3,max-content);
+  gap:calc(14px * var(--hs,1)) calc(26px * var(--hs,1));
+  justify-content:end;align-items:end;flex:none}
+.st{text-align:right}
+.st b{display:block;font-size:calc(37px * var(--hs,1));font-weight:700;line-height:1.1;
+  letter-spacing:-.5px}
+.st span{font-size:calc(19px * var(--hs,1));color:#939FAD;white-space:nowrap}
+/* 两级：k2 = 本次训练的两个锚点（用时 / 平均心率），k3 = 辅助指标。
+   同一排里字号差 1.4 倍，扫屏时先看到「跑了多久、心率多少」。
+   原来六格同字号同灰度，有氧课最该配对看的配速和心率反而离得最远。 */
+.st.k2 b{font-size:calc(44px * var(--hs,1))}
+.st.k3 b{font-size:calc(32px * var(--hs,1))}
+.st.k3 span{font-size:calc(17px * var(--hs,1))}
+/* 文字型取值（主要益处）降一档字号：4 个字按 37px 排会把整列撑开。
+   nowrap 必须有——"乳酸阈值"折成两行会把行高顶起来，下面那一行被挤出卡片。
+   line-height 按 37×1.1 反算，保证行盒高度和数字格一致，基线不会跳。 */
+.st.wd b{font-size:calc(30px * var(--hs,1));font-weight:600;letter-spacing:0;
+  line-height:1.36;white-space:nowrap}
+.mid{display:flex;gap:16px;height:310px}
+.card{background:#121E2C;border:1px solid #23364A;border-radius:18px;padding:20px 24px}
+.trk{width:var(--trk-w);display:flex;flex-direction:column;padding:18px 22px}
+.zc{flex:1;display:flex;flex-direction:column;justify-content:center}
+/* 爬楼课没有轨迹卡，分区卡独占整行：加内边距，5 行不用拉满 1000px */
+.mid.solo .zc{padding:22px 56px}
+.ctitle{font-size:24px;color:#D3DBE4;font-weight:600;margin-bottom:14px;
+  display:flex;justify-content:space-between;align-items:baseline}
+.ctitle span{font-size:18px;color:#76838F;font-weight:400}
+.empty{display:flex;align-items:center;justify-content:center;color:#64707E;font-size:19px}
+.gc-private{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:9px;border:1px dashed #2C3B4A;border-radius:14px;color:#8593A3;
+  font-size:18px;text-align:center;box-sizing:border-box}
+.gc-private b{color:#5CE1D0;font-size:23px;font-weight:600;letter-spacing:1px}
+.gc-private small{font-size:14px;color:#64707E;line-height:1.6}
+.src{font-size:13px;fill:#DCE6F0;opacity:0.75;paint-order:stroke;
+  stroke:#101A26;stroke-width:1.2}
+.pin{font-size:19px;font-weight:700;paint-order:stroke;
+  stroke:#101A26;stroke-width:3.4;stroke-linejoin:round}
+.ch{height:360px}
+.lp{margin-top:0}
+.tech{display:flex;gap:16px;height:344px}
+.tw{width:var(--tw-w);display:flex;flex-direction:column}
+.ld{flex:1;display:flex;flex-direction:column}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:12px 18px}
+.t b{display:block;font-size:38px;font-weight:700;line-height:1.15;letter-spacing:-.5px}
+.t span{font-size:16px;color:#939FAD}
+/* 走势图沉到卡片底部：少几行内容时多出来的空白落在分隔线上方，不会吊在半空 */
+.spkdiv{height:1px;background:#23364A;margin-top:auto}
+.spark{padding-top:12px}
+.spklab{font-size:17px;fill:#939FAD}
+.spkval{font-size:16px;fill:#76838F;font-variant-numeric:tabular-nums}
+/* 与左侧技术卡对齐：底部一段「文字说明」用同一条分隔线起头，
+   两卡并排时结构一致，也不会让负荷卡中间空出一大块 */
+/* 负荷卡的说明区：**一个字号打底**（16px），层级靠字重和颜色。
+   原来参照 15px、TE 14px、漂移 19px 三档字号四行，读起来像三段不相干的话。 */
+.terr .g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px}
+.terr .g b{display:block;font-size:30px;font-weight:700;line-height:1.15;
+  letter-spacing:-.6px}
+.terr .g span{font-size:15px;color:#939FAD}
+.terr .decb{display:flex;align-items:flex-end;gap:7px;height:58px;margin-top:14px}
+.terr .decb i{flex:1 1 0;border-radius:4px 4px 1px 1px;min-width:6px;
+  background:linear-gradient(180deg,rgba(92,225,208,.95),rgba(92,225,208,.35))}
+.terr .decb i.out{background:#2A3543}
+.terr .dnote{font-size:15px;color:#8FA4BF;margin-top:9px}
+.ldnote{font-size:16px;color:#8FA4BF;margin-top:10px;line-height:1.45;
+  font-variant-numeric:tabular-nums}
+.drift{font-size:16px;color:#8FA4BF;line-height:1.5;margin-top:auto;
+  padding-top:12px;border-top:1px solid #23364A}
+.drift b{color:#D3DBE4;font-weight:600}
+.drift.power-note{font-size:16px;line-height:1.35;padding-top:10px}
+.foot{font-size:16px;color:#5A6675;text-align:center;letter-spacing:.4px}
+.zhead{font-size:22px;color:#D3DBE4;font-weight:600;display:flex;justify-content:space-between;
+  margin-bottom:10px}
+.zhead span{font-size:17px;color:#76838F;font-weight:400}
+/* 心率与功率共用同一条堆叠条：同宽、同粗、同圆角，两卡并排才不显得错位 */
+.zbar-stack{display:flex;height:22px;border-radius:7px;overflow:hidden;background:#10161C}
+.zbar-stack i{display:block}
+/* 分区结论：一句分布事实，夹在条和明细之间。字号比明细大一档、颜色比灰字亮
+   一档，让它是「读完条之后的一句话」而不是又一行数据。 */
+.zfoc{display:flex;align-items:center;gap:8px;font-size:19px;color:#EDF1F5;
+  font-weight:600;margin:9px 0 2px}
+.zfoc i{width:9px;height:9px;border-radius:2px;flex:none}
+.zfoc em{font-style:normal;font-weight:400;font-size:16px;color:#8FA4BF;
+  margin-left:auto}
+.znote{font-size:18px;color:#A9B8C9;margin-top:8px;line-height:1.4;
+  font-variant-numeric:tabular-nums}
+.zrow{display:flex;align-items:center;gap:10px;margin-top:10px}
+.zrow.zmute{opacity:.5}
+.zrow.zmute .zname{font-weight:400}
+.zdot{width:12px;height:12px;border-radius:3px;flex:none}
+.zname{width:86px;font-size:20px;color:#D3DBE4;flex:none;white-space:nowrap}
+.zname em{font-style:normal;font-size:15px;color:#76838F;margin-left:5px;
+          display:inline-block;max-width:52px;overflow:hidden;
+          text-overflow:ellipsis;white-space:nowrap}
+.zcoros .zname{width:120px}
+.zcoros .zname em{max-width:none}
+.zbar{flex:1;height:10px;background:#10161C;border-radius:5px;overflow:hidden}
+.zbar i{display:block;height:100%;border-radius:5px}
+.zval{width:74px;text-align:right;font-size:19px;color:#939FAD;font-variant-numeric:tabular-nums}
+.zpct{width:58px;text-align:right;font-size:20px;font-weight:700}
+.zempty{font-size:19px;color:#64707E;padding:12px 0 4px}
+.lhead,.lrow{display:flex;align-items:center;gap:10px}
+.lhead{font-size:16px;color:#76838F;padding-bottom:8px;border-bottom:1px solid #23364A}
+/* 表头里的条形格子只是占位，用来和下面的数据行对齐，不能画成一条空数据条 */
+.lhead .lbar{background:none}
+/* 最快/最慢段：行底色 + 圈号提色。底部那行文字仍给精确值，
+   这里只是让 12 行扫下来能一眼定位到哪一行。 */
+.lrow{padding:5px 0;border-radius:5px}
+/* 11 行（10 公里跑者）时压一点行距：画布高度固定，多一行会顶到页脚 */
+.lrow.tight{padding:2px 0}
+.lrow.fast{background:linear-gradient(90deg,rgba(79,214,166,.07),transparent 52%)}
+.lrow.slow{background:linear-gradient(90deg,rgba(232,132,58,.07),transparent 52%)}
+.lrow.fast .lid{color:#4FD6A6;font-weight:700}
+.lrow.slow .lid{color:#E8843A;font-weight:700}
+.lid{width:64px;text-align:right;font-size:19px;color:#939FAD;flex:none}
+.ldist{width:82px;font-size:19px;color:#939FAD;flex:none}
+.lbar{flex:1;height:12px;background:#10161C;border-radius:6px;overflow:hidden}
+.lbar i{display:block;height:100%;border-radius:6px}
+.lpace{width:80px;text-align:right;font-size:23px;font-weight:600;flex:none}
+.lhr{width:58px;text-align:right;font-size:19px;color:#E8843A;flex:none}
+.lcad{width:64px;text-align:right;font-size:19px;color:#939FAD;flex:none}
+.lrow.partial{opacity:.45}
+.lnote{font-size:16px;color:#76838F;margin-top:10px}
+.axis{font-size:15px;fill:#64707E;font-family:"Microsoft YaHei",sans-serif}
+.axl{font-size:16px;font-family:"Microsoft YaHei",sans-serif;
+  font-variant-numeric:tabular-nums}
+.lg{display:inline-block;width:13px;height:4px;border-radius:2px;margin-right:6px;
+  vertical-align:middle}
+.lg.pace{background:var(--acc)}
+.lg.hr{background:#E8843A}
+.lg.ele{background:#8FA3B8}
+/* 间歇结构：柱 = 一组（间歇 + 组间恢复），柱下三行标注配速/时间/距离。
+   组数是「间歇组数」：15×400 m 是 15 根柱，恢复画成柱底细灰条。 */
+.ivband{background:#10161C;border:1px solid #23364A;border-radius:14px;padding:14px 16px}
+.ivcols{display:flex;gap:5px;align-items:stretch;padding-bottom:10px;
+  border-bottom:1px solid #1C2A38;margin-bottom:12px}
+.ivc{flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:flex-end}
+.ivcb{height:120px;display:flex;flex-direction:column-reverse;align-items:center;
+  gap:3px;justify-content:flex-start}
+.ivcb i{display:block;width:62%;border-radius:4px 4px 2px 2px}
+.ivcb .ivrest{height:7px;background:#3C4956;border-radius:2px}
+.ivcl{margin-top:7px;text-align:center;line-height:1.3;white-space:nowrap;
+  overflow:hidden}
+.ivcl b{display:block;font-size:16px;font-weight:700;color:#D3DBE4;
+  font-variant-numeric:tabular-nums}
+.ivcl span{display:block;font-size:13px;color:#939FAD;
+  font-variant-numeric:tabular-nums}
+.ivcl em{display:block;font-style:normal;font-size:13px;color:#76838F;
+  font-variant-numeric:tabular-nums}
+/* 组数超过 16 时退化为纯结构条（柱宽按时长） */
+.ivstrip{display:flex;align-items:flex-end;gap:4px;height:132px;padding-bottom:10px;
+  border-bottom:1px solid #1C2A38;margin-bottom:12px}
+.ivsb{display:block;border-radius:4px 4px 2px 2px;min-width:5px}
+.ivsb.rest{background:#3C4956;border-radius:2px}
+.ivband{background:#10161C;border:1px solid #23364A;border-radius:14px;padding:14px 16px}
+.ivstrip{display:flex;align-items:flex-end;gap:4px;height:132px;padding-bottom:10px;
+  border-bottom:1px solid #1C2A38;margin-bottom:12px}
+.ivsb{display:block;border-radius:4px 4px 2px 2px;min-width:5px}
+.ivsb.rest{background:#3C4956;border-radius:2px}
+.ivbrows{display:flex;flex-direction:column;gap:9px}
+.ivbr{display:flex;align-items:center;gap:10px;font-size:18px}
+.ivbr>i{width:14px;height:14px;border-radius:4px;flex:none}
+.ivbr>b{width:44px;font-size:20px;font-weight:700;color:#D3DBE4;flex:none}
+.ivbr>span{flex:1;color:#939FAD;min-width:0;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.ivbr>em{width:104px;text-align:right;font-style:normal;font-size:21px;flex:none;
+  font-variant-numeric:tabular-nums}
+.ivbr>em u{display:block;font-size:14px;color:#76838F;text-decoration:none}
+
+/* ---- RunnerCoach 品牌角标 / 水印：ui.py、card.py、actcard.py 共用 ---- */
+.rc-badge{position:relative;display:inline-flex;align-items:center;justify-content:center;
+  flex:none;line-height:0;overflow:hidden;border-radius:30%;
+  background:radial-gradient(120% 120% at 18% 0%,rgba(96,165,250,.30),transparent 62%),
+    linear-gradient(155deg,#16273D,#0B1524 72%);
+  border:1px solid rgba(96,165,250,.36);
+  box-shadow:0 0 20px -6px rgba(59,130,246,.85),inset 0 0 14px rgba(59,130,246,.22)}
+.rc-badge::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(135deg,rgba(255,255,255,.13),transparent 46%)}
+.rc-badge>svg{position:relative;z-index:1;width:80%;height:80%;display:block}
+.rc-wm{position:absolute;pointer-events:none;z-index:0;opacity:.055;
+  filter:drop-shadow(0 0 44px rgba(59,130,246,.7))}
+.rc-wm>svg{display:block;width:100%;height:100%}
+.rc-foot{display:inline-flex;align-items:center;gap:7px;vertical-align:middle}
+.rc-foot .rc-badge{width:22px;height:22px;border-radius:var(--r-1,10px);
+  box-shadow:0 0 10px -3px rgba(59,130,246,.8)}
+.rc-foot .rc-badge>svg{width:82%;height:82%}
+.foot .rc-foot{margin-right:8px;color:#8CC2FF;font-weight:600}
+.rc-about-h{display:flex;align-items:center;gap:12px}
+.rc-about-h .rc-badge{flex:none}
+.rc-surface{position:relative;z-index:1}
+.brandline{display:flex;align-items:center;gap:9px}
+.brandline .kicker{letter-spacing:1.6px}
+.card.brand::before{content:"";position:absolute;
+  right:-24px;top:-40px;width:116px;height:116px;pointer-events:none;
+  background:url("data:image/svg+xml,%3Csvg%20class%3D%22%22%20viewBox%3D%220%200%20130%20130%22%20width%3D%22116%22%20height%3D%22116%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cdefs%3E%3Cfilter%20id%3D%22rc-glow%22%20x%3D%22-45%25%22%20y%3D%22-45%25%22%20width%3D%22190%25%22%20height%3D%22190%25%22%3E%3CfeGaussianBlur%20stdDeviation%3D%224%22%2F%3E%3C%2Ffilter%3E%3C%2Fdefs%3E%3Cg%20filter%3D%22url%28%23rc-glow%29%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M55%2034%20H75%20C92.12%2034%20106%2047.88%20106%2065%20C106%2082.12%2092.12%2096%2075%2096%20H55%20C37.88%2096%2024%2082.12%2024%2065%20C24%2047.88%2037.88%2034%2055%2034%20Z%22%20fill%3D%22none%22%20stroke%3D%22%232E7BBF%22%20stroke-width%3D%2211%22%20stroke-opacity%3D%22.95%22%2F%3E%3Cpath%20d%3D%22M55%2048%20H75%20C84.39%2048%2092%2055.61%2092%2065%20C92%2074.39%2084.39%2082%2075%2082%20H55%20C45.61%2082%2038%2074.39%2038%2065%20C38%2055.61%2045.61%2048%2055%2048%20Z%22%20fill%3D%22none%22%20stroke%3D%22%232E5A80%22%20stroke-width%3D%224%22%20stroke-opacity%3D%22.8%22%2F%3E%3Cpath%20d%3D%22M22%2065%20H48%20L57%2047%20L68%2085%20L78%2056%20L85%2065%20H108%22%20fill%3D%22none%22%20stroke%3D%22%235FA8E0%22%20stroke-width%3D%2210%22%2F%3E%3Ccircle%20cx%3D%2222%22%20cy%3D%2265%22%20r%3D%2210%22%20fill%3D%22%234FD6A6%22%2F%3E%3Crect%20x%3D%2298%22%20y%3D%2255%22%20width%3D%2220%22%20height%3D%2220%22%20rx%3D%224%22%20fill%3D%22%23E06A5F%22%2F%3E%3C%2Fg%3E%3Cg%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M55%2034%20H75%20C92.12%2034%20106%2047.88%20106%2065%20C106%2082.12%2092.12%2096%2075%2096%20H55%20C37.88%2096%2024%2082.12%2024%2065%20C24%2047.88%2037.88%2034%2055%2034%20Z%22%20fill%3D%22none%22%20stroke%3D%22%235FA8E0%22%20stroke-width%3D%225%22%2F%3E%3Cpath%20d%3D%22M55%2048%20H75%20C84.39%2048%2092%2055.61%2092%2065%20C92%2074.39%2084.39%2082%2075%2082%20H55%20C45.61%2082%2038%2074.39%2038%2065%20C38%2055.61%2045.61%2048%2055%2048%20Z%22%20fill%3D%22none%22%20stroke%3D%22%232E5A80%22%20stroke-width%3D%223%22%2F%3E%3Cpath%20d%3D%22M22%2065%20H48%20L57%2047%20L68%2085%20L78%2056%20L85%2065%20H108%22%20fill%3D%22none%22%20stroke%3D%22%23CFE6FF%22%20stroke-width%3D%223.5%22%2F%3E%3Ccircle%20cx%3D%2222%22%20cy%3D%2265%22%20r%3D%228%22%20fill%3D%22%234FD6A6%22%2F%3E%3Crect%20x%3D%22100%22%20y%3D%2257%22%20width%3D%2216%22%20height%3D%2216%22%20rx%3D%223.5%22%20fill%3D%22%23E06A5F%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E") center/contain no-repeat;
+  opacity:.05;filter:drop-shadow(0 0 20px rgba(59,130,246,.45))}
+/* 「今日课表」那张卡不再压品牌水印：它上面是今天唯一要执行的动作，
+   右上角浮一个 5% 的图形只会被当成脏点。品牌水印留给「我的」页的
+   品牌卡（.card.brand）。 */
+.card{background:linear-gradient(180deg,#18202A,#141A22);box-shadow:inset 0 1px 0 rgba(96,165,250,.14),0 18px 40px -30px rgba(0,0,0,.9)}
+/* 品牌化：卡片顶沿高光、抬头角标、右下角水印、页脚字标。
+   背景渐进与辉光由 build_html 按运动主色注入，见 surface_css。 */
+.card{position:relative}
+.card::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(96,165,250,.40),transparent)}
+.page{position:relative;z-index:1}
+.rc-wm{right:36px;bottom:70px;opacity:.055}
+.foot .rc-foot{margin-right:6px;color:#93A3B5}
+.foot .rc-foot .rc-badge{width:18px;height:18px}
+
+/* 「完美渐加速」彩蛋：右上角徽章要给抬头让出位置，避免压住标题/运动标签。
+   .page 是相对定位的 flex 容器，绝对定位子元素不占 flex 间隙。 */
+.egg-badge{position:absolute;right:18px;top:10px;width:146px;height:146px;
+  transform:rotate(9deg);z-index:6;pointer-events:none;
+  filter:drop-shadow(0 10px 16px rgba(0,0,0,.55))}
+.egg-badge svg{display:block;width:100%;height:100%}
+.head.egg{padding-right:160px}
+/* 分圈卡顶沿换成一条彩虹高光；不新增行高，截图裁边不受影响 */
+.lp.egg::before{height:3px;opacity:1;
+  background:linear-gradient(90deg,#FF5D73,#FFD84A,#63E6A0,#4FD8E8,#5C9CFF,#B981FF)}
+.lp.egg{border-color:#3B4A60;box-shadow:0 0 38px -20px rgba(140,190,255,.85)}
+.lp.egg .lrow .lpace{color:#F4F8FF;text-shadow:0 0 14px rgba(150,200,255,.45)}
+.lp.egg .lbar i,.ivband[data-egg] .ivbar,.ivband[data-egg] .ivsb:not(.rest){
+  box-shadow:0 0 12px rgba(255,255,255,.20)}
+.ivband[data-egg]{border-color:#46536B;
+  box-shadow:inset 0 0 40px -24px rgba(150,190,255,.8)}
+.egg-sub{font-style:normal;font-weight:700;
+  background:linear-gradient(90deg,#FF7A8A,#FFD84A,#5CE1A0,#5C9CFF,#B981FF);
+  -webkit-background-clip:text;-webkit-text-fill-color:transparent}
+
+/* 「完美匀速」：同族但换成白→紫，卡片描边也一起转淡紫，两枚一眼分得开 */
+.lp.egg-even::before{height:3px;opacity:1;
+  background:linear-gradient(90deg,#FFFFFF 0%,#DCC9FF 32%,#A46BFF 66%,#6520C9)}
+.lp.egg-even{border-color:#5B3F8F;
+  box-shadow:0 0 42px -18px rgba(150,90,255,.95)}
+.lp.egg-even .lrow .lpace{color:#FBF7FF;
+  text-shadow:0 0 14px rgba(185,140,255,.6)}
+.lp.egg-even .lbar i{box-shadow:0 0 14px rgba(160,110,255,.5)}
+/* 副标题是 13px 小字，压到 #6520C9 会糊在深底上：只用前两档，收在亮紫 */
+.egg-even .egg-sub,
+.egg-sub.even{background:linear-gradient(90deg,#FFFFFF 0%,#D6BEFF 30%,#A46BFF 70%,#8B4DFF);
+  -webkit-background-clip:text;-webkit-text-fill-color:transparent}
+:root{--acc:#5CE1D0;--acc2:#3FA9F5;--grad2:#a9d8fa;--tagfg:#5CE1D0;--tagbg:#1a3033;--tagbd:#347671;--page-w:1080px;--pad:36px;--trk-w:468px;--tw-w:546px}body{position:relative}.rc-glow{position:absolute;inset:30px 36px 40px;z-index:0;pointer-events:none;background:radial-gradient(760px 540px at 82% -6%, rgba(92,225,208,0.16), transparent 62%),radial-gradient(600px 460px at 4% 8%, rgba(63,169,245,0.10), transparent 62%);-webkit-mask-image:linear-gradient(180deg,transparent,#000 72px,#000 calc(100% - 72px),transparent),linear-gradient(90deg,transparent,#000 88px,#000 calc(100% - 88px),transparent);-webkit-mask-composite:source-in;mask-image:linear-gradient(180deg,transparent,#000 72px,#000 calc(100% - 72px),transparent),linear-gradient(90deg,transparent,#000 88px,#000 calc(100% - 88px),transparent);mask-composite:intersect}</style></head>
+<body><div class="rc-glow"></div><div class="rc-wm" aria-hidden="true" style="width:400px;height:400px"><svg class="" viewBox="0 0 130 130" width="400" height="400" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rc-glow" x="-45%" y="-45%" width="190%" height="190%"><feGaussianBlur stdDeviation="4"/></filter></defs><g filter="url(#rc-glow)" stroke-linecap="round" stroke-linejoin="round"><path d="M55 34 H75 C92.12 34 106 47.88 106 65 C106 82.12 92.12 96 75 96 H55 C37.88 96 24 82.12 24 65 C24 47.88 37.88 34 55 34 Z" fill="none" stroke="#2E7BBF" stroke-width="11" stroke-opacity=".95"/><path d="M55 48 H75 C84.39 48 92 55.61 92 65 C92 74.39 84.39 82 75 82 H55 C45.61 82 38 74.39 38 65 C38 55.61 45.61 48 55 48 Z" fill="none" stroke="#2E5A80" stroke-width="4" stroke-opacity=".8"/><path d="M22 65 H48 L57 47 L68 85 L78 56 L85 65 H108" fill="none" stroke="#5FA8E0" stroke-width="10"/><circle cx="22" cy="65" r="10" fill="#4FD6A6"/><rect x="98" y="55" width="20" height="20" rx="4" fill="#E06A5F"/></g><g stroke-linecap="round" stroke-linejoin="round"><path d="M55 34 H75 C92.12 34 106 47.88 106 65 C106 82.12 92.12 96 75 96 H55 C37.88 96 24 82.12 24 65 C24 47.88 37.88 34 55 34 Z" fill="none" stroke="#5FA8E0" stroke-width="5"/><path d="M55 48 H75 C84.39 48 92 55.61 92 65 C92 74.39 84.39 82 75 82 H55 C45.61 82 38 74.39 38 65 C38 55.61 45.61 48 55 48 Z" fill="none" stroke="#2E5A80" stroke-width="3"/><path d="M22 65 H48 L57 47 L68 85 L78 56 L85 65 H108" fill="none" stroke="#CFE6FF" stroke-width="3.5"/><circle cx="22" cy="65" r="8" fill="#4FD6A6"/><rect x="100" y="57" width="16" height="16" rx="3.5" fill="#E06A5F"/></g></svg></div>
+<div class="page" data-gc-canvas data-gc-privacy="none">
+  
+  <div class="head">
+    <div class="hleft">
+      <div class="hname">西安市 - W5 周四 12层×3</div>
+      <div class="hsub">2026-12-03 12:05:00  · 时间已隐藏</div>
+    </div>
+    <div class="htag">跑步</div>
+  </div>
+
+  <div class="hero">
+    <div class="hduo">
+      <div class="hbig"><div class="hlab">距离</div><div class="hval">5.29</div><div class="hsub2">公里</div></div>
+      <div class="hbig">
+        <div class="hlab">平均配速</div>
+        <div class="hval">7'40"</div>
+        <div class="hsub2">每公里</div>
+      </div>
+    </div>
+    <div class="hstats">
+      <div class="st k2"><b>40:36</b><span>用时</span></div><div class="st k2"><b>144</b><span>平均心率 bpm</span></div><div class="st k3"><b>4</b><span>组数</span></div><div class="st k3"><b>2:30</b><span>单组用时</span></div><div class="st k3"><b>3:22</b><span>组间恢复</span></div><div class="st k3"><b>184</b><span>步频 spm</span></div>
+    </div>
+  </div>
+
+  <div class="mid solo">
+    
+    <div class="card zc">
+      <div class="zhead">心率分区<span>占比 / 时长</span></div><div class="zempty">本次未记录分区时长</div>
+    </div>
+  </div>
+
+  <div class="card ch">
+    <div class="ctitle">心率与海拔<span><em class="lg hr"></em>心率　<em class="lg ele"></em>海拔</span></div>
+    
+<svg width="958" height="262" viewBox="0 0 958 262" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="pfill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5CE1D0" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#5CE1D0" stop-opacity="0.02"/>
+    </linearGradient>
+    <clipPath id="plotclip"><rect x="62" y="8" width="884" height="225"/></clipPath>
+  </defs>
+  <line x1="62" y1="8.0" x2="946" y2="8.0" stroke="#23364A" stroke-width="1" stroke-dasharray="2 6"/><text x="50" y="13.0" class="axl" text-anchor="end" fill="#EE9A55">180</text><line x1="62" y1="114.7" x2="946" y2="114.7" stroke="#23364A" stroke-width="1" stroke-dasharray="2 6"/><text x="50" y="119.7" class="axl" text-anchor="end" fill="#EE9A55">102</text><line x1="62" y1="144.7" x2="946" y2="144.7" stroke="#23364A" stroke-width="1" stroke-dasharray="2 6"/><text x="50" y="149.7" class="axl" text-anchor="end" fill="#8FA3B8">474m</text><line x1="62" y1="232.0" x2="946" y2="232.0" stroke="#23364A" stroke-width="1" stroke-dasharray="2 6"/><text x="50" y="237.0" class="axl" text-anchor="end" fill="#8FA3B8">418m</text>
+  <text x="62" y="256" class="axis" text-anchor="start">0:00</text><text x="283" y="256" class="axis" text-anchor="middle">10:09</text><line x1="283" y1="8" x2="283" y2="232" stroke="#23364A" stroke-width="1" stroke-dasharray="3 5"/><text x="504" y="256" class="axis" text-anchor="middle">20:18</text><line x1="504" y1="8" x2="504" y2="232" stroke="#23364A" stroke-width="1" stroke-dasharray="3 5"/><text x="725" y="256" class="axis" text-anchor="middle">30:27</text><line x1="725" y1="8" x2="725" y2="232" stroke="#23364A" stroke-width="1" stroke-dasharray="3 5"/><text x="946" y="256" class="axis" text-anchor="end">40:36</text>
+  <line x1="62" y1="141.7" x2="946" y2="141.7" stroke="#23364A" stroke-width="1"/>
+  <g clip-path="url(#plotclip)">
+  
+  
+  <path d="M62.0,141.7 L63.5,136.0 L64.9,130.1 L66.4,124.2 L67.8,118.7 L69.3,113.6 L70.7,104.2 L72.2,95.0 L73.6,85.9 L75.1,77.3 L76.5,69.3 L78.0,61.8 L79.4,55.7 L80.9,50.7 L82.3,46.6 L84.1,43.1 L85.6,40.1 L87.0,37.6 L88.5,35.4 L89.9,35.8 L91.4,36.6 L92.8,37.9 L94.3,39.5 L95.7,41.4 L97.2,43.2 L98.7,45.4 L100.1,47.6 L101.6,50.0 L103.0,52.3 L104.5,54.8 L106.3,55.1 L107.7,55.3 L109.2,55.7 L110.6,55.8 L112.1,55.9 L113.5,56.1 L115.0,55.9 L116.4,55.8 L117.9,55.6 L119.3,55.4 L120.8,55.2 L122.2,54.9 L123.7,54.9 L125.1,54.7 L127.0,54.7 L128.4,54.7 L129.9,54.8 L131.3,54.7 L132.8,54.4 L134.2,54.3 L135.7,54.2 L137.1,54.1 L138.6,53.9 L140.0,53.3 L141.5,52.7 L142.9,51.8 L144.4,51.0 L145.8,50.0 L147.3,49.5 L149.1,49.1 L150.5,48.7 L152.0,48.6 L153.4,48.8 L154.9,49.3 L156.4,49.8 L157.8,50.6 L159.3,51.5 L160.7,52.3 L162.2,53.4 L163.6,54.4 L165.1,55.6 L166.5,56.7 L168.0,57.6 L169.4,58.1 L171.2,58.2 L172.7,58.4 L174.1,58.5 L175.6,58.8 L177.0,58.9 L178.5,59.0 L179.9,59.2 L181.4,59.2 L182.8,59.2 L184.3,58.4 L185.7,57.7 L187.2,57.2 L188.6,56.7 L190.1,56.2 L191.9,55.4 L193.4,54.7 L194.8,53.7 L196.3,52.7 L197.7,51.7 L199.2,50.7 L200.6,50.5 L202.1,50.3 L203.5,50.0 L205.0,49.5 L206.4,49.0 L207.9,48.6 L209.3,48.5 L210.8,48.5 L212.2,48.6 L214.1,48.8 L215.5,49.2 L217.0,49.3 L218.4,49.5 L219.9,49.7 L221.3,50.1 L222.8,50.5 L224.2,50.8 L225.7,51.0 L227.1,51.1 L228.6,50.7 L230.0,50.2 L231.5,49.6 L232.9,49.1 L234.4,48.6 L236.2,48.2 L237.6,47.7 L239.1,47.3 L240.5,47.0 L242.0,46.7 L243.4,46.5 L244.9,46.7 L246.3,47.0 L247.8,47.2 L249.3,47.5 L250.7,47.7 L252.2,47.8 L253.6,48.0 L255.1,48.0 L256.9,47.8 L258.3,47.6 L259.8,47.5 L261.2,47.3 L262.7,47.2 L264.1,47.1 L265.6,46.8 L267.0,46.7 L268.5,46.6 L269.9,46.6 L271.4,46.6 L272.8,46.6 L274.3,46.7 L275.7,46.7 L277.2,46.6 L279.0,46.1 L280.5,45.4 L281.9,44.6 L283.4,43.9 L284.8,43.1 L286.3,42.5 L287.7,42.0 L289.2,41.7 L290.6,41.6 L292.1,42.2 L293.5,43.4 L295.0,45.4 L296.4,48.3 L297.9,51.7 L299.7,55.2 L301.1,58.8 L302.6,62.5 L304.0,66.5 L305.5,71.0 L307.0,75.5 L308.4,79.5 L309.9,83.0 L311.3,85.8 L312.8,87.9 L314.2,89.6 L315.7,90.8 L317.1,91.8 L318.6,92.2 L320.0,91.8 L321.8,90.5 L323.3,89.2 L324.7,87.4 L326.2,85.8 L327.6,84.2 L329.1,83.0 L330.5,81.7 L332.0,80.5 L333.4,79.1 L334.9,73.4 L336.3,67.3 L337.8,61.3 L339.2,55.4 L340.7,49.8 L342.2,44.0 L344.0,38.3 L345.4,32.3 L346.9,26.3 L348.3,20.3 L349.8,14.5 L351.2,13.5 L352.7,13.0 L354.1,12.5 L355.6,12.1 L357.0,11.7 L358.5,11.5 L359.9,11.4 L361.4,11.5 L362.8,12.5 L364.7,14.0 L366.1,16.1 L367.6,18.6 L369.0,21.4 L370.5,24.8 L371.9,28.0 L373.4,32.3 L374.8,37.3 L376.3,42.9 L377.7,48.5 L379.2,53.3 L380.6,58.1 L382.1,62.8 L383.5,67.3 L385.0,71.6 L386.8,75.7 L388.2,79.6 L389.7,82.5 L391.1,84.8 L392.6,86.6 L394.0,87.9 L395.5,89.3 L396.9,90.5 L398.4,91.5 L399.9,92.4 L401.3,93.5 L402.8,94.8 L404.2,96.5 L405.7,98.1 L407.1,99.5 L408.9,100.8 L410.4,102.1 L411.8,103.4 L413.3,104.6 L414.7,105.7 L416.2,106.6 L417.6,107.2 L419.1,107.9 L420.5,108.2 L422.0,108.7 L423.4,109.2 L424.9,109.5 L426.3,109.6 L427.8,109.8 L429.6,109.8 L431.1,109.6 L432.5,109.2 L434.0,108.5 L435.4,107.0 L436.9,105.0 L438.3,102.7 L439.8,99.9 L441.2,96.6 L442.7,93.3 L444.1,90.0 L445.6,86.7 L447.0,83.8 L448.5,81.1 L449.9,78.3 L451.7,75.7 L453.2,73.4 L454.6,71.0 L456.1,69.3 L457.6,68.0 L459.0,66.9 L460.5,65.5 L461.9,64.3 L463.4,61.3 L464.8,55.4 L466.3,50.2 L467.7,44.9 L469.2,39.7 L470.6,34.6 L472.1,29.4 L473.9,24.2 L475.3,19.7 L476.8,16.0 L478.2,12.5 L479.7,11.0 L481.1,12.9 L482.6,14.7 L484.0,17.3 L485.5,20.1 L486.9,23.1 L488.4,26.3 L489.8,29.8 L491.3,33.0 L492.8,36.4 L494.6,40.2 L496.0,43.7 L497.5,46.8 L498.9,49.7 L500.4,52.6 L501.8,55.3 L503.3,57.7 L504.7,60.0 L506.2,62.4 L507.6,64.6 L509.1,66.4 L510.5,67.6 L512.0,68.8 L513.4,69.9 L514.9,71.0 L516.7,71.9 L518.2,72.4 L519.6,73.2 L521.1,74.1 L522.5,75.0 L524.0,75.7 L525.4,76.6 L526.9,77.3 L528.3,77.8 L529.8,78.5 L531.2,79.3 L532.7,80.5 L534.1,81.7 L535.6,82.6 L537.4,83.3 L538.8,83.7 L540.3,83.7 L541.7,83.3 L543.2,82.7 L544.6,81.7 L546.1,80.3 L547.5,78.6 L549.0,76.6 L550.4,74.4 L551.9,73.1 L553.4,71.6 L554.8,69.9 L556.3,67.8 L557.7,64.9 L559.5,62.4 L561.0,60.5 L562.4,58.9 L563.9,57.8 L565.3,56.9 L566.8,56.3 L568.2,54.4 L569.7,51.9 L571.1,49.7 L572.6,47.7 L574.0,46.8 L575.5,46.1 L576.9,45.2 L578.4,44.2 L579.8,43.1 L581.7,41.9 L583.1,40.6 L584.6,39.7 L586.0,39.9 L587.5,40.1 L588.9,40.5 L590.4,41.0 L591.8,41.5 L593.3,42.1 L594.7,43.4 L596.2,44.7 L597.6,46.5 L599.1,48.7 L600.5,51.3 L602.3,54.3 L603.8,58.1 L605.2,62.0 L606.7,65.8 L608.1,68.1 L609.6,68.9 L611.1,69.1 L612.5,69.0 L614.0,68.5 L615.4,68.1 L616.9,68.0 L618.3,67.3 L619.8,66.0 L621.2,65.0 L622.7,64.0 L624.5,64.4 L625.9,66.4 L627.4,68.4 L628.8,70.4 L630.3,72.1 L631.7,73.4 L633.2,74.1 L634.6,75.0 L636.1,76.0 L637.5,76.9 L639.0,77.8 L640.4,78.7 L641.9,79.5 L643.3,80.3 L644.8,81.3 L646.6,82.6 L648.1,84.1 L649.5,85.7 L651.0,87.2 L652.4,88.4 L653.9,89.4 L655.3,90.2 L656.8,90.5 L658.2,90.4 L659.7,90.3 L661.1,90.2 L662.6,90.0 L664.0,89.9 L665.5,89.9 L667.3,89.3 L668.8,88.2 L670.2,87.4 L671.7,86.6 L673.1,85.2 L674.6,82.2 L676.0,78.3 L677.5,74.0 L678.9,69.5 L680.4,64.5 L681.8,59.2 L683.3,54.7 L684.7,50.2 L686.2,45.1 L687.6,40.1 L689.4,35.8 L690.9,33.5 L692.3,31.2 L693.8,29.0 L695.2,27.3 L696.7,25.2 L698.1,23.4 L699.6,21.6 L701.0,19.8 L702.5,18.2 L704.0,17.0 L705.4,16.1 L706.9,15.2 L708.3,15.7 L709.8,16.5 L711.6,16.5 L713.0,16.8 L714.5,17.0 L715.9,17.3 L717.4,18.1 L718.8,18.8 L720.3,19.3 L721.7,19.5 L723.2,19.7 L724.6,19.6 L726.1,19.5 L727.5,19.8 L729.0,20.5 L730.4,21.3 L732.3,22.1 L733.7,22.9 L735.2,24.1 L736.6,25.7 L738.1,28.0 L739.5,30.5 L741.0,33.1 L742.4,35.8 L743.9,38.5 L745.3,41.5 L746.8,44.5 L748.2,47.7 L749.7,51.3 L751.1,54.7 L752.6,57.3 L754.4,59.4 L755.8,61.4 L757.3,63.3 L758.7,65.3 L760.2,67.0 L761.7,68.6 L763.1,70.3 L764.6,71.6 L766.0,72.2 L767.5,73.2 L768.9,74.4 L770.4,75.5 L771.8,76.5 L773.3,77.5 L775.1,78.2 L776.5,79.0 L778.0,79.7 L779.4,80.5 L780.9,81.2 L782.3,82.2 L783.8,83.0 L785.2,83.7 L786.7,84.4 L788.1,85.1 L789.6,85.7 L791.0,86.2 L792.5,86.8 L793.9,87.1 L795.4,86.9 L797.2,86.9 L798.7,86.8 L800.1,86.6 L801.6,86.4 L803.0,86.2 L804.5,85.8 L805.9,85.2 L807.4,84.7 L808.8,83.9 L810.3,83.0 L811.7,81.8 L813.2,80.3 L814.6,78.8 L816.1,77.2 L817.5,75.4 L819.4,73.1 L820.8,70.9 L822.3,68.5 L823.7,66.0 L825.2,63.4 L826.6,61.2 L828.1,59.0 L829.5,56.8 L831.0,54.7 L832.4,52.8 L833.9,51.0 L835.3,49.5 L836.8,48.1 L838.2,46.8 L840.0,45.7 L841.5,44.7 L842.9,43.9 L844.4,43.2 L845.8,42.9 L847.3,42.5 L848.7,42.1 L850.2,41.9 L851.6,41.9 L853.1,42.1 L854.6,42.4 L856.0,42.7 L857.5,43.1 L858.9,43.5 L860.4,43.7 L862.2,43.9 L863.6,44.0 L865.1,44.1 L866.5,44.2 L868.0,44.0 L869.4,43.6 L870.9,43.5 L872.3,43.2 L873.8,43.1 L875.2,43.0 L876.7,42.9 L878.1,42.7 L879.6,42.7 L881.0,42.7 L882.5,43.0 L884.3,43.4 L885.8,43.7 L887.2,44.0 L888.7,44.2 L890.1,44.4 L891.6,44.5 L893.0,44.5 L894.5,44.6 L895.9,44.6 L897.4,44.6 L898.8,44.4 L900.3,44.1 L901.7,43.7 L903.2,43.4 L905.0,43.1 L906.4,43.0 L907.9,42.9 L909.3,42.9 L910.8,42.7 L912.3,42.6 L913.7,42.4 L915.2,42.1 L916.6,41.9 L918.1,41.7 L919.5,41.6 L921.0,41.4 L922.4,41.1 L923.9,40.9 L925.3,40.7 L927.1,40.7 L928.6,40.7 L930.0,40.9 L931.5,41.1 L932.9,41.4 L934.4,41.6 L935.8,41.9 L937.3,42.0 L938.7,42.0 L940.2,42.2 L941.6,42.2 L943.1,42.3 L944.5,42.3 L946.0,42.4" fill="none" stroke="#E8843A" stroke-width="1.9" stroke-linejoin="round"
+        opacity="0.95"/>
+  <path d="M 62.0,232.0 L 62.0,228.0 L 63.5,228.6 L 64.9,228.6 L 66.4,228.6 L 67.8,228.6 L 69.3,228.0 L 70.7,227.4 L 72.2,227.7 L 73.6,227.7 L 75.1,227.4 L 76.5,227.4 L 78.0,227.4 L 79.4,227.4 L 80.9,227.0 L 82.3,226.7 L 84.1,226.4 L 85.6,226.4 L 87.0,226.1 L 88.5,226.1 L 89.9,226.4 L 91.4,226.4 L 92.8,226.4 L 94.3,226.1 L 95.7,226.4 L 97.2,226.1 L 98.7,226.1 L 100.1,225.8 L 101.6,226.1 L 103.0,226.1 L 104.5,225.8 L 106.3,226.1 L 107.7,225.8 L 109.2,225.8 L 110.6,226.1 L 112.1,225.8 L 113.5,225.8 L 115.0,225.8 L 116.4,225.5 L 117.9,225.5 L 119.3,225.5 L 120.8,225.5 L 122.2,225.2 L 123.7,225.2 L 125.1,224.9 L 127.0,224.9 L 128.4,224.9 L 129.9,224.9 L 131.3,224.6 L 132.8,224.6 L 134.2,224.3 L 135.7,224.3 L 137.1,224.0 L 138.6,224.0 L 140.0,224.0 L 141.5,224.0 L 142.9,223.6 L 144.4,223.3 L 145.8,223.0 L 147.3,223.0 L 149.1,222.4 L 150.5,222.4 L 152.0,222.1 L 153.4,221.8 L 154.9,221.8 L 156.4,221.5 L 157.8,221.2 L 159.3,221.2 L 160.7,220.9 L 162.2,220.5 L 163.6,220.5 L 165.1,220.2 L 166.5,219.9 L 168.0,219.9 L 169.4,219.9 L 171.2,219.9 L 172.7,219.9 L 174.1,220.2 L 175.6,220.5 L 177.0,220.9 L 178.5,220.2 L 179.9,220.5 L 181.4,220.2 L 182.8,220.5 L 184.3,220.2 L 185.7,220.2 L 187.2,220.2 L 188.6,220.5 L 190.1,220.2 L 191.9,220.2 L 193.4,220.2 L 194.8,220.2 L 196.3,219.9 L 197.7,220.2 L 199.2,220.5 L 200.6,220.9 L 202.1,221.2 L 203.5,221.2 L 205.0,221.2 L 206.4,221.5 L 207.9,221.5 L 209.3,221.8 L 210.8,222.1 L 212.2,222.1 L 214.1,222.4 L 215.5,222.4 L 217.0,223.0 L 218.4,223.0 L 219.9,223.0 L 221.3,223.3 L 222.8,223.3 L 224.2,223.6 L 225.7,223.6 L 227.1,223.6 L 228.6,223.6 L 230.0,223.6 L 231.5,224.0 L 232.9,224.3 L 234.4,224.0 L 236.2,224.0 L 237.6,224.0 L 239.1,224.0 L 240.5,224.0 L 242.0,224.3 L 243.4,224.6 L 244.9,224.6 L 246.3,224.6 L 247.8,224.6 L 249.3,224.6 L 250.7,224.3 L 252.2,224.3 L 253.6,224.3 L 255.1,224.3 L 256.9,224.3 L 258.3,224.3 L 259.8,224.3 L 261.2,224.0 L 262.7,224.0 L 264.1,224.0 L 265.6,224.0 L 267.0,223.6 L 268.5,224.0 L 269.9,224.0 L 271.4,224.0 L 272.8,224.0 L 274.3,224.0 L 275.7,224.6 L 277.2,224.9 L 279.0,224.9 L 280.5,224.9 L 281.9,224.9 L 283.4,224.0 L 284.8,224.3 L 286.3,224.3 L 287.7,224.0 L 289.2,223.6 L 290.6,223.3 L 292.1,223.6 L 293.5,223.3 L 295.0,223.3 L 296.4,223.0 L 297.9,223.3 L 299.7,223.3 L 301.1,223.6 L 302.6,223.6 L 304.0,223.3 L 305.5,223.0 L 307.0,223.6 L 308.4,223.6 L 309.9,223.3 L 311.3,223.3 L 312.8,223.3 L 314.2,221.8 L 315.7,219.3 L 317.1,216.8 L 318.6,215.0 L 320.0,212.8 L 321.8,209.1 L 323.3,205.7 L 324.7,203.2 L 326.2,200.7 L 327.6,197.6 L 329.1,194.5 L 330.5,191.8 L 332.0,188.7 L 333.4,185.3 L 334.9,182.5 L 336.3,180.3 L 337.8,178.4 L 339.2,175.7 L 340.7,173.2 L 342.2,171.6 L 344.0,169.2 L 345.4,166.4 L 346.9,164.2 L 348.3,163.3 L 349.8,160.5 L 351.2,159.2 L 352.7,157.1 L 354.1,154.0 L 355.6,152.1 L 357.0,150.3 L 358.5,147.5 L 359.9,144.7 L 361.4,145.0 L 362.8,146.6 L 364.7,148.1 L 366.1,150.0 L 367.6,151.2 L 369.0,152.7 L 370.5,154.3 L 371.9,155.5 L 373.4,157.7 L 374.8,159.2 L 376.3,161.4 L 377.7,162.3 L 379.2,164.5 L 380.6,166.7 L 382.1,168.2 L 383.5,170.4 L 385.0,171.6 L 386.8,174.7 L 388.2,176.0 L 389.7,178.1 L 391.1,180.0 L 392.6,181.5 L 394.0,183.7 L 395.5,185.3 L 396.9,188.0 L 398.4,189.6 L 399.9,191.4 L 401.3,193.6 L 402.8,195.2 L 404.2,197.0 L 405.7,198.6 L 407.1,200.7 L 408.9,202.6 L 410.4,205.1 L 411.8,206.3 L 413.3,208.2 L 414.7,210.3 L 416.2,211.9 L 417.6,214.0 L 419.1,215.3 L 420.5,217.8 L 422.0,218.4 L 423.4,220.2 L 424.9,222.1 L 426.3,223.0 L 427.8,224.6 L 429.6,225.8 L 431.1,224.3 L 432.5,221.5 L 434.0,218.7 L 435.4,216.2 L 436.9,213.4 L 438.3,210.6 L 439.8,207.9 L 441.2,205.1 L 442.7,202.0 L 444.1,198.6 L 445.6,195.8 L 447.0,193.3 L 448.5,190.5 L 449.9,188.3 L 451.7,184.9 L 453.2,181.8 L 454.6,179.4 L 456.1,177.5 L 457.6,175.3 L 459.0,172.3 L 460.5,170.7 L 461.9,168.8 L 463.4,165.8 L 464.8,163.9 L 466.3,162.7 L 467.7,159.9 L 469.2,158.0 L 470.6,155.8 L 472.1,153.1 L 473.9,150.0 L 475.3,148.1 L 476.8,146.6 L 478.2,146.9 L 479.7,148.7 L 481.1,149.7 L 482.6,150.6 L 484.0,152.4 L 485.5,153.4 L 486.9,154.9 L 488.4,156.2 L 489.8,157.7 L 491.3,159.6 L 492.8,161.4 L 494.6,163.3 L 496.0,165.1 L 497.5,166.1 L 498.9,168.5 L 500.4,169.2 L 501.8,169.8 L 503.3,172.3 L 504.7,174.4 L 506.2,176.3 L 507.6,179.1 L 509.1,181.2 L 510.5,183.1 L 512.0,185.3 L 513.4,188.0 L 514.9,189.6 L 516.7,192.1 L 518.2,194.9 L 519.6,196.4 L 521.1,198.3 L 522.5,200.7 L 524.0,202.6 L 525.4,204.8 L 526.9,207.2 L 528.3,208.5 L 529.8,211.3 L 531.2,213.1 L 532.7,215.0 L 534.1,217.5 L 535.6,218.4 L 537.4,220.5 L 538.8,222.1 L 540.3,224.0 L 541.7,224.9 L 543.2,225.8 L 544.6,223.3 L 546.1,220.5 L 547.5,218.4 L 549.0,215.3 L 550.4,212.2 L 551.9,209.7 L 553.4,207.5 L 554.8,204.8 L 556.3,201.4 L 557.7,198.3 L 559.5,195.2 L 561.0,192.7 L 562.4,190.2 L 563.9,188.0 L 565.3,185.3 L 566.8,182.2 L 568.2,180.0 L 569.7,178.4 L 571.1,175.7 L 572.6,173.5 L 574.0,171.9 L 575.5,169.5 L 576.9,167.0 L 578.4,165.4 L 579.8,163.0 L 581.7,159.9 L 583.1,157.4 L 584.6,156.2 L 586.0,153.4 L 587.5,152.1 L 588.9,150.3 L 590.4,147.2 L 591.8,147.2 L 593.3,148.7 L 594.7,150.3 L 596.2,150.9 L 597.6,152.7 L 599.1,153.7 L 600.5,154.9 L 602.3,157.1 L 603.8,158.0 L 605.2,159.9 L 606.7,160.8 L 608.1,162.7 L 609.6,163.9 L 611.1,165.8 L 612.5,167.3 L 614.0,169.5 L 615.4,170.4 L 616.9,172.9 L 618.3,173.8 L 619.8,175.7 L 621.2,176.9 L 622.7,178.8 L 624.5,180.3 L 625.9,182.5 L 627.4,183.7 L 628.8,185.3 L 630.3,186.8 L 631.7,188.7 L 633.2,189.9 L 634.6,191.8 L 636.1,193.3 L 637.5,195.2 L 639.0,196.4 L 640.4,198.3 L 641.9,199.5 L 643.3,201.7 L 644.8,202.9 L 646.6,205.4 L 648.1,206.6 L 649.5,208.2 L 651.0,209.4 L 652.4,211.3 L 653.9,212.8 L 655.3,214.7 L 656.8,215.9 L 658.2,218.1 L 659.7,219.0 L 661.1,220.9 L 662.6,221.8 L 664.0,223.3 L 665.5,224.3 L 667.3,225.5 L 668.8,226.4 L 670.2,227.0 L 671.7,224.9 L 673.1,223.0 L 674.6,221.2 L 676.0,219.3 L 677.5,218.4 L 678.9,215.3 L 680.4,214.0 L 681.8,211.9 L 683.3,209.4 L 684.7,207.9 L 686.2,205.7 L 687.6,204.4 L 689.4,202.3 L 690.9,201.0 L 692.3,199.2 L 693.8,196.4 L 695.2,194.2 L 696.7,192.4 L 698.1,189.3 L 699.6,186.5 L 701.0,184.9 L 702.5,183.1 L 704.0,180.0 L 705.4,177.2 L 706.9,175.3 L 708.3,173.2 L 709.8,170.1 L 711.6,167.0 L 713.0,165.1 L 714.5,163.6 L 715.9,160.8 L 717.4,158.3 L 718.8,156.8 L 720.3,154.3 L 721.7,151.8 L 723.2,150.6 L 724.6,147.8 L 726.1,147.8 L 727.5,149.0 L 729.0,150.6 L 730.4,151.2 L 732.3,152.7 L 733.7,154.3 L 735.2,155.2 L 736.6,156.5 L 738.1,157.7 L 739.5,159.2 L 741.0,160.8 L 742.4,161.7 L 743.9,163.3 L 745.3,164.2 L 746.8,166.1 L 748.2,167.3 L 749.7,168.8 L 751.1,170.7 L 752.6,171.9 L 754.4,173.8 L 755.8,174.7 L 757.3,176.3 L 758.7,177.5 L 760.2,179.4 L 761.7,180.3 L 763.1,181.8 L 764.6,183.4 L 766.0,184.9 L 767.5,186.8 L 768.9,188.0 L 770.4,189.9 L 771.8,191.4 L 773.3,193.3 L 775.1,195.5 L 776.5,196.7 L 778.0,198.6 L 779.4,199.8 L 780.9,201.4 L 782.3,202.9 L 783.8,204.4 L 785.2,206.3 L 786.7,207.5 L 788.1,209.4 L 789.6,210.6 L 791.0,212.8 L 792.5,213.7 L 793.9,215.6 L 795.4,216.5 L 797.2,219.3 L 798.7,219.9 L 800.1,221.5 L 801.6,223.3 L 803.0,224.9 L 804.5,226.1 L 805.9,228.0 L 807.4,228.0 L 808.8,228.3 L 810.3,228.6 L 811.7,228.6 L 813.2,228.6 L 814.6,228.6 L 816.1,228.6 L 817.5,228.6 L 819.4,228.6 L 820.8,228.3 L 822.3,228.3 L 823.7,228.3 L 825.2,228.3 L 826.6,228.3 L 828.1,228.3 L 829.5,228.6 L 831.0,228.6 L 832.4,228.6 L 833.9,228.6 L 835.3,228.6 L 836.8,228.6 L 838.2,228.6 L 840.0,228.6 L 841.5,228.9 L 842.9,228.9 L 844.4,228.9 L 845.8,228.9 L 847.3,228.9 L 848.7,228.9 L 850.2,229.2 L 851.6,229.2 L 853.1,229.2 L 854.6,229.2 L 856.0,229.2 L 857.5,229.2 L 858.9,229.5 L 860.4,229.5 L 862.2,229.8 L 863.6,229.8 L 865.1,229.8 L 866.5,229.8 L 868.0,230.1 L 869.4,230.1 L 870.9,230.1 L 872.3,230.1 L 873.8,230.5 L 875.2,230.8 L 876.7,230.8 L 878.1,230.8 L 879.6,230.8 L 881.0,230.8 L 882.5,231.1 L 884.3,231.1 L 885.8,231.1 L 887.2,231.4 L 888.7,231.4 L 890.1,231.4 L 891.6,231.7 L 893.0,231.7 L 894.5,231.7 L 895.9,231.7 L 897.4,231.7 L 898.8,231.7 L 900.3,231.7 L 901.7,232.0 L 903.2,231.7 L 905.0,231.4 L 906.4,231.4 L 907.9,231.4 L 909.3,231.7 L 910.8,231.7 L 912.3,231.1 L 913.7,231.1 L 915.2,231.1 L 916.6,231.1 L 918.1,231.4 L 919.5,231.1 L 921.0,231.4 L 922.4,231.4 L 923.9,231.1 L 925.3,231.4 L 927.1,232.0 L 928.6,231.4 L 930.0,231.1 L 931.5,230.8 L 932.9,230.8 L 934.4,230.5 L 935.8,230.5 L 937.3,230.1 L 938.7,230.1 L 940.2,230.1 L 941.6,229.8 L 943.1,229.2 L 944.5,228.9 L 946.0,229.2 L 946.0,232.0 Z" fill="#8FA3B8" fill-opacity="0.13"/><path d="M62.0,228.0 L63.5,228.6 L64.9,228.6 L66.4,228.6 L67.8,228.6 L69.3,228.0 L70.7,227.4 L72.2,227.7 L73.6,227.7 L75.1,227.4 L76.5,227.4 L78.0,227.4 L79.4,227.4 L80.9,227.0 L82.3,226.7 L84.1,226.4 L85.6,226.4 L87.0,226.1 L88.5,226.1 L89.9,226.4 L91.4,226.4 L92.8,226.4 L94.3,226.1 L95.7,226.4 L97.2,226.1 L98.7,226.1 L100.1,225.8 L101.6,226.1 L103.0,226.1 L104.5,225.8 L106.3,226.1 L107.7,225.8 L109.2,225.8 L110.6,226.1 L112.1,225.8 L113.5,225.8 L115.0,225.8 L116.4,225.5 L117.9,225.5 L119.3,225.5 L120.8,225.5 L122.2,225.2 L123.7,225.2 L125.1,224.9 L127.0,224.9 L128.4,224.9 L129.9,224.9 L131.3,224.6 L132.8,224.6 L134.2,224.3 L135.7,224.3 L137.1,224.0 L138.6,224.0 L140.0,224.0 L141.5,224.0 L142.9,223.6 L144.4,223.3 L145.8,223.0 L147.3,223.0 L149.1,222.4 L150.5,222.4 L152.0,222.1 L153.4,221.8 L154.9,221.8 L156.4,221.5 L157.8,221.2 L159.3,221.2 L160.7,220.9 L162.2,220.5 L163.6,220.5 L165.1,220.2 L166.5,219.9 L168.0,219.9 L169.4,219.9 L171.2,219.9 L172.7,219.9 L174.1,220.2 L175.6,220.5 L177.0,220.9 L178.5,220.2 L179.9,220.5 L181.4,220.2 L182.8,220.5 L184.3,220.2 L185.7,220.2 L187.2,220.2 L188.6,220.5 L190.1,220.2 L191.9,220.2 L193.4,220.2 L194.8,220.2 L196.3,219.9 L197.7,220.2 L199.2,220.5 L200.6,220.9 L202.1,221.2 L203.5,221.2 L205.0,221.2 L206.4,221.5 L207.9,221.5 L209.3,221.8 L210.8,222.1 L212.2,222.1 L214.1,222.4 L215.5,222.4 L217.0,223.0 L218.4,223.0 L219.9,223.0 L221.3,223.3 L222.8,223.3 L224.2,223.6 L225.7,223.6 L227.1,223.6 L228.6,223.6 L230.0,223.6 L231.5,224.0 L232.9,224.3 L234.4,224.0 L236.2,224.0 L237.6,224.0 L239.1,224.0 L240.5,224.0 L242.0,224.3 L243.4,224.6 L244.9,224.6 L246.3,224.6 L247.8,224.6 L249.3,224.6 L250.7,224.3 L252.2,224.3 L253.6,224.3 L255.1,224.3 L256.9,224.3 L258.3,224.3 L259.8,224.3 L261.2,224.0 L262.7,224.0 L264.1,224.0 L265.6,224.0 L267.0,223.6 L268.5,224.0 L269.9,224.0 L271.4,224.0 L272.8,224.0 L274.3,224.0 L275.7,224.6 L277.2,224.9 L279.0,224.9 L280.5,224.9 L281.9,224.9 L283.4,224.0 L284.8,224.3 L286.3,224.3 L287.7,224.0 L289.2,223.6 L290.6,223.3 L292.1,223.6 L293.5,223.3 L295.0,223.3 L296.4,223.0 L297.9,223.3 L299.7,223.3 L301.1,223.6 L302.6,223.6 L304.0,223.3 L305.5,223.0 L307.0,223.6 L308.4,223.6 L309.9,223.3 L311.3,223.3 L312.8,223.3 L314.2,221.8 L315.7,219.3 L317.1,216.8 L318.6,215.0 L320.0,212.8 L321.8,209.1 L323.3,205.7 L324.7,203.2 L326.2,200.7 L327.6,197.6 L329.1,194.5 L330.5,191.8 L332.0,188.7 L333.4,185.3 L334.9,182.5 L336.3,180.3 L337.8,178.4 L339.2,175.7 L340.7,173.2 L342.2,171.6 L344.0,169.2 L345.4,166.4 L346.9,164.2 L348.3,163.3 L349.8,160.5 L351.2,159.2 L352.7,157.1 L354.1,154.0 L355.6,152.1 L357.0,150.3 L358.5,147.5 L359.9,144.7 L361.4,145.0 L362.8,146.6 L364.7,148.1 L366.1,150.0 L367.6,151.2 L369.0,152.7 L370.5,154.3 L371.9,155.5 L373.4,157.7 L374.8,159.2 L376.3,161.4 L377.7,162.3 L379.2,164.5 L380.6,166.7 L382.1,168.2 L383.5,170.4 L385.0,171.6 L386.8,174.7 L388.2,176.0 L389.7,178.1 L391.1,180.0 L392.6,181.5 L394.0,183.7 L395.5,185.3 L396.9,188.0 L398.4,189.6 L399.9,191.4 L401.3,193.6 L402.8,195.2 L404.2,197.0 L405.7,198.6 L407.1,200.7 L408.9,202.6 L410.4,205.1 L411.8,206.3 L413.3,208.2 L414.7,210.3 L416.2,211.9 L417.6,214.0 L419.1,215.3 L420.5,217.8 L422.0,218.4 L423.4,220.2 L424.9,222.1 L426.3,223.0 L427.8,224.6 L429.6,225.8 L431.1,224.3 L432.5,221.5 L434.0,218.7 L435.4,216.2 L436.9,213.4 L438.3,210.6 L439.8,207.9 L441.2,205.1 L442.7,202.0 L444.1,198.6 L445.6,195.8 L447.0,193.3 L448.5,190.5 L449.9,188.3 L451.7,184.9 L453.2,181.8 L454.6,179.4 L456.1,177.5 L457.6,175.3 L459.0,172.3 L460.5,170.7 L461.9,168.8 L463.4,165.8 L464.8,163.9 L466.3,162.7 L467.7,159.9 L469.2,158.0 L470.6,155.8 L472.1,153.1 L473.9,150.0 L475.3,148.1 L476.8,146.6 L478.2,146.9 L479.7,148.7 L481.1,149.7 L482.6,150.6 L484.0,152.4 L485.5,153.4 L486.9,154.9 L488.4,156.2 L489.8,157.7 L491.3,159.6 L492.8,161.4 L494.6,163.3 L496.0,165.1 L497.5,166.1 L498.9,168.5 L500.4,169.2 L501.8,169.8 L503.3,172.3 L504.7,174.4 L506.2,176.3 L507.6,179.1 L509.1,181.2 L510.5,183.1 L512.0,185.3 L513.4,188.0 L514.9,189.6 L516.7,192.1 L518.2,194.9 L519.6,196.4 L521.1,198.3 L522.5,200.7 L524.0,202.6 L525.4,204.8 L526.9,207.2 L528.3,208.5 L529.8,211.3 L531.2,213.1 L532.7,215.0 L534.1,217.5 L535.6,218.4 L537.4,220.5 L538.8,222.1 L540.3,224.0 L541.7,224.9 L543.2,225.8 L544.6,223.3 L546.1,220.5 L547.5,218.4 L549.0,215.3 L550.4,212.2 L551.9,209.7 L553.4,207.5 L554.8,204.8 L556.3,201.4 L557.7,198.3 L559.5,195.2 L561.0,192.7 L562.4,190.2 L563.9,188.0 L565.3,185.3 L566.8,182.2 L568.2,180.0 L569.7,178.4 L571.1,175.7 L572.6,173.5 L574.0,171.9 L575.5,169.5 L576.9,167.0 L578.4,165.4 L579.8,163.0 L581.7,159.9 L583.1,157.4 L584.6,156.2 L586.0,153.4 L587.5,152.1 L588.9,150.3 L590.4,147.2 L591.8,147.2 L593.3,148.7 L594.7,150.3 L596.2,150.9 L597.6,152.7 L599.1,153.7 L600.5,154.9 L602.3,157.1 L603.8,158.0 L605.2,159.9 L606.7,160.8 L608.1,162.7 L609.6,163.9 L611.1,165.8 L612.5,167.3 L614.0,169.5 L615.4,170.4 L616.9,172.9 L618.3,173.8 L619.8,175.7 L621.2,176.9 L622.7,178.8 L624.5,180.3 L625.9,182.5 L627.4,183.7 L628.8,185.3 L630.3,186.8 L631.7,188.7 L633.2,189.9 L634.6,191.8 L636.1,193.3 L637.5,195.2 L639.0,196.4 L640.4,198.3 L641.9,199.5 L643.3,201.7 L644.8,202.9 L646.6,205.4 L648.1,206.6 L649.5,208.2 L651.0,209.4 L652.4,211.3 L653.9,212.8 L655.3,214.7 L656.8,215.9 L658.2,218.1 L659.7,219.0 L661.1,220.9 L662.6,221.8 L664.0,223.3 L665.5,224.3 L667.3,225.5 L668.8,226.4 L670.2,227.0 L671.7,224.9 L673.1,223.0 L674.6,221.2 L676.0,219.3 L677.5,218.4 L678.9,215.3 L680.4,214.0 L681.8,211.9 L683.3,209.4 L684.7,207.9 L686.2,205.7 L687.6,204.4 L689.4,202.3 L690.9,201.0 L692.3,199.2 L693.8,196.4 L695.2,194.2 L696.7,192.4 L698.1,189.3 L699.6,186.5 L701.0,184.9 L702.5,183.1 L704.0,180.0 L705.4,177.2 L706.9,175.3 L708.3,173.2 L709.8,170.1 L711.6,167.0 L713.0,165.1 L714.5,163.6 L715.9,160.8 L717.4,158.3 L718.8,156.8 L720.3,154.3 L721.7,151.8 L723.2,150.6 L724.6,147.8 L726.1,147.8 L727.5,149.0 L729.0,150.6 L730.4,151.2 L732.3,152.7 L733.7,154.3 L735.2,155.2 L736.6,156.5 L738.1,157.7 L739.5,159.2 L741.0,160.8 L742.4,161.7 L743.9,163.3 L745.3,164.2 L746.8,166.1 L748.2,167.3 L749.7,168.8 L751.1,170.7 L752.6,171.9 L754.4,173.8 L755.8,174.7 L757.3,176.3 L758.7,177.5 L760.2,179.4 L761.7,180.3 L763.1,181.8 L764.6,183.4 L766.0,184.9 L767.5,186.8 L768.9,188.0 L770.4,189.9 L771.8,191.4 L773.3,193.3 L775.1,195.5 L776.5,196.7 L778.0,198.6 L779.4,199.8 L780.9,201.4 L782.3,202.9 L783.8,204.4 L785.2,206.3 L786.7,207.5 L788.1,209.4 L789.6,210.6 L791.0,212.8 L792.5,213.7 L793.9,215.6 L795.4,216.5 L797.2,219.3 L798.7,219.9 L800.1,221.5 L801.6,223.3 L803.0,224.9 L804.5,226.1 L805.9,228.0 L807.4,228.0 L808.8,228.3 L810.3,228.6 L811.7,228.6 L813.2,228.6 L814.6,228.6 L816.1,228.6 L817.5,228.6 L819.4,228.6 L820.8,228.3 L822.3,228.3 L823.7,228.3 L825.2,228.3 L826.6,228.3 L828.1,228.3 L829.5,228.6 L831.0,228.6 L832.4,228.6 L833.9,228.6 L835.3,228.6 L836.8,228.6 L838.2,228.6 L840.0,228.6 L841.5,228.9 L842.9,228.9 L844.4,228.9 L845.8,228.9 L847.3,228.9 L848.7,228.9 L850.2,229.2 L851.6,229.2 L853.1,229.2 L854.6,229.2 L856.0,229.2 L857.5,229.2 L858.9,229.5 L860.4,229.5 L862.2,229.8 L863.6,229.8 L865.1,229.8 L866.5,229.8 L868.0,230.1 L869.4,230.1 L870.9,230.1 L872.3,230.1 L873.8,230.5 L875.2,230.8 L876.7,230.8 L878.1,230.8 L879.6,230.8 L881.0,230.8 L882.5,231.1 L884.3,231.1 L885.8,231.1 L887.2,231.4 L888.7,231.4 L890.1,231.4 L891.6,231.7 L893.0,231.7 L894.5,231.7 L895.9,231.7 L897.4,231.7 L898.8,231.7 L900.3,231.7 L901.7,232.0 L903.2,231.7 L905.0,231.4 L906.4,231.4 L907.9,231.4 L909.3,231.7 L910.8,231.7 L912.3,231.1 L913.7,231.1 L915.2,231.1 L916.6,231.1 L918.1,231.4 L919.5,231.1 L921.0,231.4 L922.4,231.4 L923.9,231.1 L925.3,231.4 L927.1,232.0 L928.6,231.4 L930.0,231.1 L931.5,230.8 L932.9,230.8 L934.4,230.5 L935.8,230.5 L937.3,230.1 L938.7,230.1 L940.2,230.1 L941.6,229.8 L943.1,229.2 L944.5,228.9 L946.0,229.2" fill="none" stroke="#8FA3B8" stroke-width="1.6" stroke-linejoin="round"/>
+  </g>
+</svg>
+  </div>
+
+  <div class="tech">
+    <div class="card tw">
+      <div class="ctitle">爬升效率<span>橙点为校准点</span></div>
+      <div class="grid">
+        <div class="t"><b>18.5</b><span>爬升 m/min</span></div><div class="t"><b>46</b><span>单组爬升 m</span></div><div class="t"><b>144</b><span>平均心率 bpm</span></div><div class="t"><b>184</b><span>步频 spm</span></div>
+      </div>
+      <div class="spkdiv"></div>
+      <div class="spark">
+<svg width="496" height="140" viewBox="0 0 496 140" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <clipPath id="spk1"><rect x="0" y="10" width="496" height="50"/></clipPath>
+    <clipPath id="spk2"><rect x="0" y="80" width="496" height="50"/></clipPath>
+  </defs>
+  <text x="0" y="39" class="spklab">步频</text><text x="496" y="39" class="spkval" text-anchor="end">127–200</text><g clip-path="url(#spk1)"><path d="M46.0,15.7 L46.9,15.7 L47.8,15.6 L48.7,15.7 L49.6,15.8 L50.6,15.8 L51.5,15.9 L52.4,16.0 L53.3,15.8 L54.2,15.9 L55.1,16.0 L56.0,16.0 L56.9,16.0 L57.8,16.0 L58.7,16.0 L59.7,16.0 L60.6,16.0 L61.5,16.0 L62.4,16.0 L63.3,15.8 L64.2,15.8 L65.1,15.7 L66.0,15.5 L66.9,15.4 L67.8,15.4 L68.8,15.3 L69.7,15.2 L70.6,15.2 L71.5,15.3 L72.4,15.4 L73.3,15.4 L74.2,15.5 L75.1,15.6 L76.0,15.6 L77.0,15.7 L77.9,15.7 L78.8,15.6 L79.7,15.7 L80.6,15.7 L81.5,15.7 L82.4,15.7 L83.3,15.8 L84.2,15.8 L85.1,15.9 L86.1,16.0 L87.0,16.1 L87.9,16.2 L88.8,16.2 L89.7,16.2 L90.6,16.3 L91.5,16.3 L92.4,16.4 L93.3,16.4 L94.3,16.5 L95.2,16.6 L96.1,16.7 L97.0,16.9 L97.9,17.0 L98.8,17.2 L99.7,17.2 L100.6,17.3 L101.5,17.4 L102.4,17.4 L103.4,17.6 L104.3,17.7 L105.2,17.8 L106.1,17.9 L107.0,18.1 L107.9,18.2 L108.8,18.3 L109.7,18.3 L110.6,18.1 L111.5,18.0 L112.5,17.8 L113.4,17.6 L114.3,17.4 L115.2,17.2 L116.1,17.2 L117.0,17.2 L117.9,17.2 L118.8,17.2 L119.7,17.2 L120.7,17.3 L121.6,17.3 L122.5,17.4 L123.4,17.5 L124.3,17.6 L125.2,17.8 L126.1,18.0 L127.0,18.2 L127.9,18.4 L128.8,18.5 L129.8,18.6 L130.7,18.7 L131.6,18.8 L132.5,18.9 L133.4,19.0 L134.3,19.1 L135.2,19.2 L136.1,19.4 L137.0,19.4 L138.0,19.4 L138.9,19.4 L139.8,19.5 L140.7,19.6 L141.6,19.8 L142.5,19.9 L143.4,20.0 L144.3,20.2 L145.2,20.4 L146.1,20.6 L147.1,20.7 L148.0,20.8 L148.9,20.6 L149.8,20.5 L150.7,20.5 L151.6,20.5 L152.5,20.4 L153.4,20.5 L154.3,20.5 L155.2,20.5 L156.2,20.4 L157.1,20.4 L158.0,20.2 L158.9,20.1 L159.8,20.0 L160.7,19.9 L161.6,19.9 L162.5,20.0 L163.4,20.1 L164.4,20.3 L165.3,20.5 L166.2,20.7 L167.1,20.8 L168.0,21.0 L168.9,21.1 L169.8,21.2 L170.7,21.4 L171.6,21.6 L172.5,21.8 L173.5,22.0 L174.4,22.2 L175.3,22.3 L176.2,22.5 L177.1,22.7 L178.0,22.8 L178.9,22.9 L179.8,22.9 L180.7,23.0 L181.7,25.5 L182.6,27.9 L183.5,30.3 L184.4,32.8 L185.3,34.0 L186.2,35.1 L187.1,36.3 L188.0,37.4 L188.9,38.4 L189.8,39.3 L190.8,39.9 L191.7,40.6 L192.6,41.2 L193.5,42.0 L194.4,42.7 L195.3,41.1 L196.2,39.4 L197.1,37.6 L198.0,35.8 L198.9,35.7 L199.9,35.5 L200.8,35.4 L201.7,35.2 L202.6,35.2 L203.5,35.4 L204.4,36.8 L205.3,38.3 L206.2,39.8 L207.1,41.1 L208.1,42.0 L209.0,41.6 L209.9,41.2 L210.8,40.8 L211.7,40.3 L212.6,39.4 L213.5,38.2 L214.4,37.1 L215.3,35.9 L216.2,37.0 L217.2,38.4 L218.1,38.6 L219.0,38.9 L219.9,39.2 L220.8,38.8 L221.7,38.8 L222.6,40.1 L223.5,40.1 L224.4,40.2 L225.4,40.3 L226.3,40.5 L227.2,41.3 L228.1,42.2 L229.0,43.0 L229.9,41.6 L230.8,39.9 L231.7,38.1 L232.6,36.3 L233.5,34.6 L234.5,33.6 L235.4,32.8 L236.3,31.9 L237.2,32.4 L238.1,33.0 L239.0,33.6 L239.9,34.2 L240.8,34.4 L241.7,35.4 L242.6,36.4 L243.6,37.9 L244.5,39.5 L245.4,41.0 L246.3,42.1 L247.2,43.5 L248.1,43.9 L249.0,44.3 L249.9,43.5 L250.8,42.3 L251.8,40.8 L252.7,39.3 L253.6,37.8 L254.5,36.4 L255.4,34.2 L256.3,32.3 L257.2,30.1 L258.1,27.8 L259.0,25.6 L259.9,24.1 L260.9,22.3 L261.8,21.3 L262.7,20.4 L263.6,20.6 L264.5,21.7 L265.4,22.9 L266.3,24.2 L267.2,25.4 L268.1,26.9 L269.1,28.0 L270.0,29.0 L270.9,29.9 L271.8,30.9 L272.7,31.9 L273.6,32.6 L274.5,33.5 L275.4,34.6 L276.3,35.4 L277.2,36.2 L278.2,36.7 L279.1,36.5 L280.0,36.3 L280.9,36.1 L281.8,36.4 L282.7,36.9 L283.6,38.6 L284.5,40.2 L285.4,41.7 L286.3,43.3 L287.3,44.8 L288.2,46.1 L289.1,47.1 L290.0,48.5 L290.9,49.6 L291.8,50.8 L292.7,52.0 L293.6,53.2 L294.5,53.6 L295.5,52.7 L296.4,51.2 L297.3,48.6 L298.2,46.0 L299.1,43.4 L300.0,40.8 L300.9,38.6 L301.8,36.8 L302.7,35.1 L303.6,33.3 L304.6,31.7 L305.5,30.1 L306.4,28.9 L307.3,27.4 L308.2,27.6 L309.1,28.4 L310.0,29.6 L310.9,30.8 L311.8,32.1 L312.8,33.6 L313.7,35.1 L314.6,36.4 L315.5,37.4 L316.4,39.0 L317.3,40.7 L318.2,42.4 L319.1,44.1 L320.0,46.0 L320.9,48.1 L321.9,49.5 L322.8,50.9 L323.7,52.3 L324.6,53.7 L325.5,54.6 L326.4,55.4 L327.3,56.1 L328.2,56.5 L329.1,56.4 L330.0,54.3 L331.0,52.2 L331.9,49.6 L332.8,47.0 L333.7,44.4 L334.6,41.7 L335.5,39.0 L336.4,36.2 L337.3,33.4 L338.2,30.6 L339.2,28.1 L340.1,25.7 L341.0,23.2 L341.9,20.8 L342.8,19.0 L343.7,18.4 L344.6,17.8 L345.5,17.6 L346.4,17.5 L347.3,17.4 L348.3,17.2 L349.2,17.0 L350.1,16.9 L351.0,16.7 L351.9,16.6 L352.8,16.5 L353.7,16.4 L354.6,16.3 L355.5,16.3 L356.5,16.3 L357.4,16.4 L358.3,16.5 L359.2,16.6 L360.1,16.7 L361.0,16.7 L361.9,16.9 L362.8,17.0 L363.7,17.2 L364.6,17.4 L365.6,17.5 L366.5,17.7 L367.4,17.8 L368.3,17.9 L369.2,17.9 L370.1,17.9 L371.0,17.9 L371.9,17.8 L372.8,17.8 L373.7,17.8 L374.7,17.8 L375.6,17.8 L376.5,17.8 L377.4,17.9 L378.3,18.0 L379.2,18.1 L380.1,18.2 L381.0,18.2 L381.9,18.3 L382.9,18.4 L383.8,18.5 L384.7,18.6 L385.6,18.7 L386.5,18.9 L387.4,19.1 L388.3,19.2 L389.2,19.4 L390.1,19.6 L391.0,19.8 L392.0,20.0 L392.9,20.2 L393.8,20.4 L394.7,20.5 L395.6,20.6 L396.5,20.7 L397.4,20.8 L398.3,20.8 L399.2,20.8 L400.2,20.8 L401.1,20.8 L402.0,20.8 L402.9,20.9 L403.8,20.8 L404.7,20.8 L405.6,20.8 L406.5,20.8 L407.4,20.8 L408.3,20.9 L409.3,21.0 L410.2,21.0 L411.1,21.0 L412.0,21.0 L412.9,21.0 L413.8,21.0 L414.7,21.0 L415.6,21.1 L416.5,21.0 L417.4,21.1 L418.4,21.1 L419.3,21.0 L420.2,20.9 L421.1,20.8 L422.0,20.7" fill="none" stroke="#5CE1D0" stroke-width="2.2" stroke-linejoin="round" opacity="0.85"/><circle cx="188.0" cy="37.4" r="2.2" fill="#FF7A59" opacity="0.9"/><circle cx="299.1" cy="43.4" r="2.2" fill="#FF7A59" opacity="0.9"/><circle cx="301.8" cy="36.8" r="2.2" fill="#FF7A59" opacity="0.9"/><circle cx="335.5" cy="39.0" r="2.2" fill="#FF7A59" opacity="0.9"/></g><text x="0" y="109" class="spklab">心率</text><text x="496" y="109" class="spkval" text-anchor="end">103–169 bpm</text><g clip-path="url(#spk2)"><path d="M46.0,125.3 L46.9,122.7 L47.8,120.4 L48.7,118.4 L49.6,116.5 L50.6,114.7 L51.5,113.1 L52.4,111.6 L53.3,107.9 L54.2,104.5 L55.1,101.3 L56.0,98.5 L56.9,96.1 L57.8,94.2 L58.7,92.6 L59.7,92.1 L60.6,91.8 L61.5,91.7 L62.4,91.8 L63.3,92.0 L64.2,92.3 L65.1,92.8 L66.0,93.4 L66.9,94.1 L67.8,94.8 L68.8,95.5 L69.7,96.3 L70.6,97.2 L71.5,98.1 L72.4,99.1 L73.3,99.2 L74.2,99.3 L75.1,99.3 L76.0,99.2 L77.0,99.1 L77.9,99.1 L78.8,99.0 L79.7,98.9 L80.6,99.0 L81.5,99.0 L82.4,99.0 L83.3,99.1 L84.2,99.1 L85.1,98.9 L86.1,98.7 L87.0,98.5 L87.9,98.5 L88.8,98.4 L89.7,98.3 L90.6,98.2 L91.5,98.0 L92.4,97.8 L93.3,97.7 L94.3,97.3 L95.2,97.0 L96.1,96.7 L97.0,96.4 L97.9,96.2 L98.8,96.3 L99.7,96.5 L100.6,96.6 L101.5,96.7 L102.4,96.9 L103.4,97.1 L104.3,97.3 L105.2,97.7 L106.1,98.1 L107.0,98.5 L107.9,98.9 L108.8,99.3 L109.7,99.7 L110.6,100.1 L111.5,100.3 L112.5,100.4 L113.4,100.5 L114.3,100.6 L115.2,100.7 L116.1,100.8 L117.0,100.7 L117.9,100.4 L118.8,100.3 L119.7,100.1 L120.7,99.8 L121.6,99.5 L122.5,99.2 L123.4,98.9 L124.3,98.6 L125.2,98.3 L126.1,98.0 L127.0,97.7 L127.9,97.3 L128.8,97.0 L129.8,96.6 L130.7,96.4 L131.6,96.3 L132.5,96.1 L133.4,96.0 L134.3,95.9 L135.2,95.9 L136.1,96.0 L137.0,96.1 L138.0,96.2 L138.9,96.3 L139.8,96.4 L140.7,96.4 L141.6,96.5 L142.5,96.5 L143.4,96.6 L144.3,96.5 L145.2,96.5 L146.1,96.4 L147.1,96.3 L148.0,96.2 L148.9,96.1 L149.8,95.8 L150.7,95.7 L151.6,95.6 L152.5,95.4 L153.4,95.3 L154.3,95.2 L155.2,95.1 L156.2,95.1 L157.1,95.0 L158.0,95.1 L158.9,95.2 L159.8,95.3 L160.7,95.3 L161.6,95.3 L162.5,95.2 L163.4,95.2 L164.4,95.2 L165.3,95.2 L166.2,95.2 L167.1,95.2 L168.0,95.1 L168.9,95.1 L169.8,95.0 L170.7,95.0 L171.6,94.9 L172.5,94.8 L173.5,94.8 L174.4,94.7 L175.3,94.6 L176.2,94.4 L177.1,94.1 L178.0,93.9 L178.9,93.6 L179.8,93.4 L180.7,93.3 L181.7,93.2 L182.6,93.5 L183.5,94.1 L184.4,94.9 L185.3,96.5 L186.2,98.1 L187.1,99.7 L188.0,101.2 L188.9,102.8 L189.8,104.3 L190.8,105.7 L191.7,107.0 L192.6,108.3 L193.5,109.5 L194.4,110.7 L195.3,111.7 L196.2,112.5 L197.1,113.0 L198.0,113.1 L198.9,110.7 L199.9,108.0 L200.8,105.4 L201.7,102.8 L202.6,100.2 L203.5,97.7 L204.4,95.5 L205.3,93.9 L206.2,92.6 L207.1,91.5 L208.1,90.9 L209.0,90.5 L209.9,90.7 L210.8,91.1 L211.7,91.5 L212.6,93.7 L213.5,96.2 L214.4,98.9 L215.3,101.5 L216.2,104.3 L217.2,107.2 L218.1,110.0 L219.0,112.4 L219.9,114.7 L220.8,116.7 L221.7,118.3 L222.6,119.6 L223.5,120.3 L224.4,120.9 L225.4,121.5 L226.3,122.1 L227.2,122.7 L228.1,123.3 L229.0,123.8 L229.9,124.3 L230.8,124.6 L231.7,124.9 L232.6,125.0 L233.5,124.8 L234.5,124.6 L235.4,124.1 L236.3,123.5 L237.2,122.9 L238.1,122.0 L239.0,120.9 L239.9,119.8 L240.8,118.6 L241.7,117.4 L242.6,116.2 L243.6,114.8 L244.5,113.3 L245.4,110.9 L246.3,108.6 L247.2,106.4 L248.1,104.5 L249.0,102.8 L249.9,101.9 L250.8,101.1 L251.8,100.7 L252.7,100.4 L253.6,100.1 L254.5,100.0 L255.4,99.9 L256.3,100.0 L257.2,100.2 L258.1,100.5 L259.0,101.9 L259.9,103.2 L260.9,104.5 L261.8,105.9 L262.7,107.2 L263.6,107.9 L264.5,108.4 L265.4,109.1 L266.3,109.7 L267.2,110.3 L268.1,110.7 L269.1,111.0 L270.0,111.1 L270.9,111.1 L271.8,111.0 L272.7,110.7 L273.6,110.4 L274.5,110.1 L275.4,109.5 L276.3,109.1 L277.2,108.6 L278.2,108.0 L279.1,107.0 L280.0,105.8 L280.9,104.7 L281.8,103.2 L282.7,102.0 L283.6,102.1 L284.5,102.4 L285.4,101.9 L286.3,101.5 L287.3,101.9 L288.2,102.2 L289.1,102.6 L290.0,103.2 L290.9,104.0 L291.8,105.1 L292.7,106.2 L293.6,107.7 L294.5,109.0 L295.5,110.5 L296.4,112.2 L297.3,112.3 L298.2,112.2 L299.1,113.1 L300.0,114.0 L300.9,113.9 L301.8,113.1 L302.7,112.0 L303.6,110.4 L304.6,108.7 L305.5,106.5 L306.4,104.4 L307.3,102.0 L308.2,99.7 L309.1,97.4 L310.0,94.9 L310.9,92.6 L311.8,90.8 L312.8,88.7 L313.7,86.7 L314.6,84.9 L315.5,83.9 L316.4,83.4 L317.3,84.4 L318.2,85.4 L319.1,86.7 L320.0,88.2 L320.9,90.1 L321.9,92.0 L322.8,94.1 L323.7,96.2 L324.6,98.3 L325.5,100.2 L326.4,102.4 L327.3,104.5 L328.2,106.7 L329.1,108.9 L330.0,110.7 L331.0,111.3 L331.9,111.9 L332.8,112.3 L333.7,112.5 L334.6,112.8 L335.5,112.8 L336.4,112.7 L337.3,112.4 L338.2,112.0 L339.2,111.6 L340.1,111.0 L341.0,110.3 L341.9,109.4 L342.8,108.4 L343.7,107.5 L344.6,106.4 L345.5,105.3 L346.4,104.3 L347.3,103.2 L348.3,102.0 L349.2,100.9 L350.1,100.0 L351.0,99.1 L351.9,98.3 L352.8,97.4 L353.7,96.6 L354.6,95.9 L355.5,95.2 L356.5,94.6 L357.4,94.2 L358.3,93.8 L359.2,93.5 L360.1,93.2 L361.0,93.0 L361.9,92.9 L362.8,92.9 L363.7,92.9 L364.6,92.9 L365.6,92.9 L366.5,93.0 L367.4,93.1 L368.3,93.1 L369.2,93.2 L370.1,93.3 L371.0,93.3 L371.9,93.3 L372.8,93.3 L373.7,93.4 L374.7,93.4 L375.6,93.4 L376.5,93.3 L377.4,93.3 L378.3,93.1 L379.2,93.1 L380.1,93.0 L381.0,93.1 L381.9,93.2 L382.9,93.3 L383.8,93.3 L384.7,93.4 L385.6,93.5 L386.5,93.6 L387.4,93.6 L388.3,93.6 L389.2,93.6 L390.1,93.6 L391.0,93.6 L392.0,93.7 L392.9,93.6 L393.8,93.6 L394.7,93.5 L395.6,93.4 L396.5,93.3 L397.4,93.2 L398.3,93.1 L399.2,93.0 L400.2,92.9 L401.1,92.8 L402.0,92.7 L402.9,92.6 L403.8,92.5 L404.7,92.4 L405.6,92.3 L406.5,92.3 L407.4,92.3 L408.3,92.2 L409.3,92.2 L410.2,92.1 L411.1,92.1 L412.0,92.2 L412.9,92.2 L413.8,92.3 L414.7,92.4 L415.6,92.4 L416.5,92.4 L417.4,92.5 L418.4,92.5 L419.3,92.6 L420.2,92.7 L421.1,92.7 L422.0,92.7" fill="none" stroke="#EE9A55" stroke-width="2.2" stroke-linejoin="round" opacity="0.85"/><circle cx="188.0" cy="101.2" r="2.2" fill="#FF7A59" opacity="0.9"/><circle cx="299.1" cy="113.1" r="2.2" fill="#FF7A59" opacity="0.9"/><circle cx="301.8" cy="113.1" r="2.2" fill="#FF7A59" opacity="0.9"/><circle cx="335.5" cy="112.8" r="2.2" fill="#FF7A59" opacity="0.9"/></g>
+</svg></div>
+    </div>
+    <div class="card ld">
+      <div class="ctitle">负荷<span></span></div>
+      <div class="grid2">
+        <div class="t"><b>0</b><span>训练负荷</span></div>
+        <div class="t"><b>300</b><span>千卡</span></div>
+        <div class="t"><b>—</b><span>有氧 TE</span></div>
+        <div class="t"><b>—</b><span>无氧 TE</span></div>
+      </div>
+      <div class="ldnote">近 7 天 794 / 24 次 · 本次 0%</div>
+      <div class="drift"><b>心率稳定</b><br>前 5'20"/146 → 后 6'01"/143，配速放慢</div>
+    </div>
+  </div>
+
+  
+
+  <div class="card lp">
+    <div class="ctitle">间歇结构<span>4 组爬升 · 累计 +185 m · 本地解析</span></div>
+    <div class="ivband"><div class="ivcols"><div class="ivc"><div class="ivcb"><i class="ivbar" style="height:100%;background:#5CE1D0"></i><i class="ivrest"></i></div><div class="ivcl"><b>+48 m</b><span>2:34</span><em>HR 142</em></div></div><div class="ivc"><div class="ivcb"><i class="ivbar" style="height:97%;background:#5CE1D0"></i><i class="ivrest"></i></div><div class="ivcl"><b>+46 m</b><span>2:23</span><em>HR 134</em></div></div><div class="ivc"><div class="ivcb"><i class="ivbar" style="height:97%;background:#5CE1D0"></i><i class="ivrest"></i></div><div class="ivcl"><b>+45 m</b><span>2:22</span><em>HR 144</em></div></div><div class="ivc"><div class="ivcb"><i class="ivbar" style="height:98%;background:#5CE1D0"></i><i class="ivrest"></i></div><div class="ivcl"><b>+47 m</b><span>2:42</span><em>HR 158</em></div></div></div><div class="ivbrows"><div class="ivbr"><i style="background:#5CE1D0"></i><b>爬升</b><span>4 组 · 每组 +46 m</span><em>+185 m<u>累计爬升</u></em><em>144<u>心率</u></em></div><div class="ivbr"><i style="background:#3C4956"></i><b>恢复</b><span>4 组 · 294 m</span><em>3:22<u>平均恢复</u></em><em>136<u>心率</u></em></div></div></div>
+  </div>
+
+  <div class="foot"><span class="rc-foot"><span class="rc-badge " aria-hidden="true" style="width:18px;height:18px"><svg class="" viewBox="0 0 130 130" width="18" height="18" xmlns="http://www.w3.org/2000/svg"><defs><filter id="rc-glow" x="-45%" y="-45%" width="190%" height="190%"><feGaussianBlur stdDeviation="4"/></filter></defs><circle cx="65" cy="65" r="48" fill="#5CE1D0" opacity=".30" filter="url(#rc-glow)"/><g filter="url(#rc-glow)" stroke-linecap="round" stroke-linejoin="round"><path d="M55 34 H75 C92.12 34 106 47.88 106 65 C106 82.12 92.12 96 75 96 H55 C37.88 96 24 82.12 24 65 C24 47.88 37.88 34 55 34 Z" fill="none" stroke="#2E7BBF" stroke-width="11" stroke-opacity=".95"/><path d="M55 48 H75 C84.39 48 92 55.61 92 65 C92 74.39 84.39 82 75 82 H55 C45.61 82 38 74.39 38 65 C38 55.61 45.61 48 55 48 Z" fill="none" stroke="#2E5A80" stroke-width="4" stroke-opacity=".8"/><path d="M22 65 H48 L57 47 L68 85 L78 56 L85 65 H108" fill="none" stroke="#5FA8E0" stroke-width="10"/><circle cx="22" cy="65" r="10" fill="#4FD6A6"/><rect x="98" y="55" width="20" height="20" rx="4" fill="#E06A5F"/></g><g stroke-linecap="round" stroke-linejoin="round"><path d="M55 34 H75 C92.12 34 106 47.88 106 65 C106 82.12 92.12 96 75 96 H55 C37.88 96 24 82.12 24 65 C24 47.88 37.88 34 55 34 Z" fill="none" stroke="#5FA8E0" stroke-width="5"/><path d="M55 48 H75 C84.39 48 92 55.61 92 65 C92 74.39 84.39 82 75 82 H55 C45.61 82 38 74.39 38 65 C38 55.61 45.61 48 55 48 Z" fill="none" stroke="#2E5A80" stroke-width="3"/><path d="M22 65 H48 L57 47 L68 85 L78 56 L85 65 H108" fill="none" stroke="#CFE6FF" stroke-width="3.5"/><circle cx="22" cy="65" r="8" fill="#4FD6A6"/><rect x="100" y="57" width="16" height="16" rx="3.5" fill="#E06A5F"/></g></svg></span>RunnerCoach</span> · 数据 Garmin</div>
+</div>
+<script>
+/* hero 自适应：长距离 + 带小时的用时（42.54 / 3:14:53）会把右上六格挤到换行，
+   与其写死字号，不如量一次——横向放不下就按 4% 一档缩 --hs，直到刚好放得下。
+   注意不能只看 scrollWidth：两块内容溢进卡片 padding 时它仍是 clientWidth，
+   所以要按「子元素宽度和 + gap」跟内容盒宽度比。同步执行，赶在首次绘制前生效。 */
+(function () {
+  var hero = document.querySelector('.hero');
+  if (!hero) return;
+  var root = document.documentElement, cs = getComputedStyle(hero);
+  var inner = hero.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  var gap = parseFloat(cs.columnGap || cs.gap) || 0;
+  var kids = hero.children, n = kids.length;
+  function need() {
+    var t = gap * (n - 1);
+    for (var i = 0; i < n; i++) t += kids[i].getBoundingClientRect().width;
+    return t;
+  }
+  var s = 1;
+  for (var k = 0; k < 12 && s > 0.62; k++) {
+    if (need() <= inner + 0.5) break;
+    s -= 0.04;
+    root.style.setProperty('--hs', s.toFixed(3));
+  }
+})();
+</script>
+<script>
+/* 只读导出探针 + 缩放校正：桌面无头截图不会调用，对版式零影响。 */
+(function () {
+  var el = document.querySelector('[data-gc-canvas]') || document.body;
+  var base = null;
+  function baseSize() {
+    if (!base) {
+      var r = el.getBoundingClientRect();
+      base = [Math.round(r.width), Math.round(r.height)];
+    }
+    return base;
+  }
+  window.__gcExportInfo = function () {
+    var b = baseSize();
+    var vv = window.visualViewport;
+    return [
+      b[0], b[1],
+      window.innerWidth,
+      document.documentElement.scrollHeight,
+      vv ? Math.round(vv.width) : 0,
+      window.devicePixelRatio || 1
+    ].join('|');
+  };
+  /* transform 只改绘制、不改布局，底色/字体/图表仍按原版式栅格化。 */
+  window.__gcFit = function (f) {
+    var b = baseSize();
+    el.style.transformOrigin = '0 0';
+    el.style.transform = 'scale(' + f + ')';
+    return b[0] + '|' + b[1] + '|' + f;
+  };
+})();
+</script>
+</body></html>

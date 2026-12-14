@@ -78,7 +78,7 @@ CSS = """
 .route svg{width:100%;height:auto;display:block;overflow:visible}
 .route .gap{height:3px;border-radius:2px;background:var(--line2);overflow:hidden;margin-top:1px}
 .route .gap i{display:block;height:100%;border-radius:2px;
-  background:linear-gradient(90deg,#3B82F6,#22D3EE)}
+  background:linear-gradient(90deg,var(--brand),var(--cyan))}
 .route .rm{font-size:11px;color:var(--faint);margin-top:7px}
 
 /* ---------- 事件卡 ----------
@@ -87,11 +87,11 @@ CSS = """
   rgba(14,21,33,.95));border:1px solid var(--line2);border-radius:10px;
   overflow:hidden;margin-top:12px}
 .ecard::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;
-  background:var(--ec,#5EA0FF)}
+  background:var(--ec,var(--brand))}
 .ecard.fork{--ec:#C98B4B;border-color:rgba(201,139,75,.30)}
-.ecard.trial{--ec:#22D3EE}
-.ecard.supply{--ec:#5EA0FF}
-.ecard.story{--ec:#8CC2FF}
+.ecard.trial{--ec:var(--cyan)}
+.ecard.supply{--ec:var(--brand)}
+.ecard.story{--ec:var(--brand-ink)}
 /* 遗迹（旧日志）：暖边 + 稍亮的底，让它从一排事件里"跳"一下。
    只让人注意到"这个不一样"，不写有什么用——标成任务清单就不叫探索了。 */
 .ecard.relic{--ec:#C98B4B;border-color:rgba(201,139,75,.34);
@@ -135,7 +135,7 @@ CSS = """
 .tbtns button{flex:1 1 0;min-height:46px;border-radius:10px;font-family:inherit;
   font-size:14px;cursor:pointer;border:1px solid var(--line2);
   background:rgba(19,28,43,.7);color:var(--ink2)}
-.tbtns button.ok{background:linear-gradient(135deg,#3B82F6,#22D3EE);
+.tbtns button.ok{background:linear-gradient(135deg,var(--brand),var(--cyan));
   border-color:transparent;color:#04121F;font-weight:600}
 .tbtns button:active{opacity:.75}
 .treq{display:flex;align-items:center;gap:7px;margin-top:9px;padding:8px 11px;
@@ -419,13 +419,13 @@ def route_svg(stops: list[str], act: int, stage_frac: float) -> str:
         ' stroke-dasharray="3 5" stroke-linecap="round"/>',
     ]
     if done_path:
-        out.append(f'<path d="{done_path}" fill="none" stroke="#8CC2FF" stroke-width="2.2"'
+        out.append(f'<path d="{done_path}" fill="none" stroke="var(--brand-ink)" stroke-width="2.2"'
                    ' stroke-linecap="round" stroke-linejoin="round"/>')
 
     for i, (x, y) in enumerate(pts):
         passed = (i <= at)
         if i == 0 or passed:
-            out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="#8CC2FF"/>')
+            out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="var(--brand-ink)"/>')
         else:
             out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" fill="#070B12"'
                        ' stroke="rgba(124,143,168,.45)" stroke-width="1.4"/>')

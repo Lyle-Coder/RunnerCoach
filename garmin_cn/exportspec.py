@@ -132,7 +132,7 @@ def check() -> None:
 
 
 def spec(bg: str, trim: bool = True, tall: bool = False,
-         height: int | None = None) -> dict:
+         height: int | None = None, max_h: int | None = None) -> dict:
     """给 appapi 的返回值用的导出契约字段（不改动原有 width/height）。
 
     `trim` 表示出图前要不要把页面四周的底色留白裁掉：
@@ -168,7 +168,7 @@ def spec(bg: str, trim: bool = True, tall: bool = False,
         out.update({
             "export_tall": True,
             "export_mode": "width",
-            "export_max_height": TALL_MAX_H,
+            "export_max_height": int(max_h or TALL_MAX_H),
         })
     return out
 

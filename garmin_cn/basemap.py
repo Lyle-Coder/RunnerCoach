@@ -44,6 +44,24 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+# 手机端（Chaquopy）没有 Pillow，`_stylize` 在设备上会 ModuleNotFoundError。
+# 这种情况下把取图地址改到自家服务端 `/v1/basemap`，由服务端取图 + 透明化，
+# 客户端只负责缓存（缓存下来的就是成品，后续不再联网）。
+try:                                    # noqa: SIM105
+    from PIL import Image as _PILImage  # noqa: F401
+    _HAS_PIL = True
+except Exception:                       # noqa: BLE001
+    _HAS_PIL = False
+
+
+def _proxy_base() -> str:
+    try:
+        from . import _buildcfg
+        return str(getattr(_buildcfg, "PLATFORM_BASE", "") or "").rstrip("/")
+    except Exception:                   # noqa: BLE001
+        return ""
+
+
 def _home() -> Path:
     """数据目录：桌面用项目根，APK 里由 Kotlin 侧用 GARMIN_HOME 指到 filesDir。
 
@@ -503,6 +521,51 @@ def _covers(meta: dict, track: list[list[float]],
         return False
 
 
+# 风格化后的路网颜色（淡青灰）。设计稿的底图就是「深底 + 这层线条」。
+# 风格化算法版本。曲线/颜色一改就 +1，调用方拿它拼缓存名强制重取。
+STYLE_REV = 3
+
+_STYLE_RGB = (176, 205, 220)
+
+
+def _stylize(path) -> None:
+    """把高德原图转成「透明底 + 淡青路网」，写回同一路径。
+
+    高德底图 77% 的像素是 240+ 的浅灰底，铺在深色卡片上就是一整块灰；
+    任何 CSS filter 都只能「灰得更暗」。这里按亮度反算 alpha（越暗越不透明），
+    叠在卡片深底上就只剩线条和地名。
+
+    两个必须注意的点（都踩过）：
+    · 不能 `out.save(path)` 直接覆盖正在被 `Image.open` 持有的文件 ——
+      Android 上会静默失败，文件还是原样，于是「有的活动深底、有的浅灰」。
+      改成先读入内存、关掉句柄，再写临时文件 + os.replace 原子替换。
+    · 失败必须留痕：以前 except 里直接 pass，排查时完全看不到。
+    """
+    try:
+        import os
+        from PIL import Image
+        im = Image.open(path)
+        mode = im.mode
+        size = im.size
+        rgb = im.convert("RGB")
+        im.close()
+        if mode == "RGBA":
+            return
+        g = rgb.convert("L")
+        lut = [max(0, min(255, int((242 - v) * 3.6))) for v in range(256)]
+        out = Image.new("RGBA", size, (*_STYLE_RGB, 0))
+        out.putalpha(g.point(lut))
+        tmp = str(path) + ".tmp.png"
+        out.save(tmp)
+        os.replace(tmp, str(path))
+    except Exception as e:      # noqa: BLE001 - 风格化失败就用原图，不能影响出图
+        try:
+            from . import diag
+            diag.log_exc("basemap.stylize", e)
+        except Exception:
+            pass
+
+
 def ensure(track: list[list[float]], w: int, h: int, ident: str = "act",
            timeout: float = 25, extra: list | None = None) -> dict | None:
     """拿一张底图 + 它的取景参数：先看缓存，再打接口。
@@ -527,6 +590,7 @@ def ensure(track: list[list[float]], w: int, h: int, ident: str = "act",
                     meta["region"] = regeo(meta["center"][1], meta["center"][0])
                     meta_f.write_text(
                         json.dumps(meta, ensure_ascii=False, indent=1) + "\n", "utf-8")
+                _stylize(cache)
                 return {"png": cache, "meta": meta}
             # 老缓存没有指纹：点还在画幅内就补上继续用，跑出去了才重取
             if (meta.get("fit") == "fixed" and meta.get("rev") == REV
@@ -534,6 +598,7 @@ def ensure(track: list[list[float]], w: int, h: int, ident: str = "act",
                 meta["fp"] = fp
                 meta_f.write_text(
                     json.dumps(meta, ensure_ascii=False, indent=1) + "\n", "utf-8")
+                _stylize(cache)
                 return {"png": cache, "meta": meta}
         except Exception:
             pass
@@ -544,7 +609,14 @@ def ensure(track: list[list[float]], w: int, h: int, ident: str = "act",
     meta["region"] = regeo(meta["center"][1], meta["center"][0])
     meta["fp"] = fp
     try:
-        req = urllib.request.Request(static_url(meta, k), headers={
+        _u = static_url(meta, k)
+        if not _HAS_PIL:
+            _pb = _proxy_base()
+            if _pb and "?" in _u:
+                # 服务端会用自己的 Pillow 转「透明底路网」再回传，
+                # 参数原样透传（location/zoom/size/scale/key）。
+                _u = _pb + "/v1/basemap?" + _u.split("?", 1)[1]
+        req = urllib.request.Request(_u, headers={
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = resp.read()
@@ -557,4 +629,7 @@ def ensure(track: list[list[float]], w: int, h: int, ident: str = "act",
     CACHE.mkdir(parents=True, exist_ok=True)
     cache.write_bytes(data)
     meta_f.write_text(json.dumps(meta, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    # 新下载的原图必须在这里就转透明路网：这是最常走的路径，漏了就会出现
+    # 「有的活动底图是浅灰、有的是深底」——缓存命中才会走上面那两个分支。
+    _stylize(cache)
     return {"png": cache, "meta": meta}

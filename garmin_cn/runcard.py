@@ -53,7 +53,7 @@ body{font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;
 /* ---------- 抬头：左边是哪一段路，右边是哪一段时间 ---------- */
 .top{display:flex;align-items:baseline;justify-content:space-between;
   padding-bottom:18px;border-bottom:1px solid rgba(120,150,190,.16)}
-.kicker{font-size:22px;font-weight:700;letter-spacing:2.4px;color:#22D3EE}
+.kicker{font-size:22px;font-weight:700;letter-spacing:2.4px;color:var(--cyan)}
 .dates{font-size:22px;letter-spacing:.6px;color:#6B7A8D;
   font-variant-numeric:tabular-nums}
 
@@ -94,7 +94,7 @@ body{font-family:-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;
 .ar .at{font-size:27px;color:#C6D4E6}
 .ab{height:8px;border-radius:5px;background:#1B2A3D;overflow:hidden}
 .ab i{display:block;height:100%;border-radius:5px;
-  background:linear-gradient(90deg,#3B82F6,#22D3EE)}
+  background:linear-gradient(90deg,var(--brand),var(--cyan))}
 .ar.ok .ab i{background:linear-gradient(90deg,#2F7F6B,#4FD6A6)}
 .ar .av{font-size:27px;text-align:right;color:#C6D4E6;
   font-variant-numeric:tabular-nums}

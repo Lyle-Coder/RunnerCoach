@@ -36,6 +36,7 @@ WHITE_GREEN = "white_green"
 STARRY = "starry"
 RAINBOW = "rainbow"
 XMAS = "xmas"
+ARKNIGHTS = "arknights"
 
 
 def _p(**kw) -> dict:
@@ -261,6 +262,40 @@ _PALETTES = {
     ),
 }
 
+# arknights：与活动一图流 v4 / preview/arknights/ark2.css 同一套——
+# 深墨底、单一钢青强调。形状（切角、编号、毛玻璃板）在 _ARKNIGHTS_UI 里补，
+# 这里只给语义 token，组件样式仍走 design.py 的公共实现。
+_PALETTES[ARKNIGHTS] = _p(**{
+    **_PALETTES[DARK],
+    "id": ARKNIGHTS, "kind": "light", "name": "arknights",
+    "desc": "纸青灰底 + 白卡 + 深墨压阵 + 钢青，右下切角",
+    "dots": ("#E7EDF1", "#FFFFFF", "#1B8399"),
+    "bg": "#E7EDF1", "surface": "#FFFFFF", "surface2": "#FBFDFE", "surface3": "#F4F8FB",
+    "line": "rgba(22,42,60,.13)", "line_brand": "rgba(27,131,153,.35)",
+    "line_strong": "rgba(22,42,60,.20)",
+    "ink": "#101820", "ink2": "#5C6B77", "ink3": "#7A93AE", "ink_inv": "#F2F7FF",
+    "brand": "#1B8399", "brand_soft": "rgba(27,131,153,.12)",
+    "brand_ink": "#0E4E5C", "brand_light": "#4EC4D6",
+    "cyan": "#4EC4D6", "cyan_soft": "rgba(78,196,214,.14)",
+    "ok": "#2F9E6E", "warn": "#C98A2E", "bad": "#C0453A",
+    # --blue 被 report/history 等模块引用；设计只许一个强调色，压成钢青
+    "blue": "#1B8399",
+    "map": "#F4F7FC",
+    "e1": "0 1px 2px rgba(16,34,52,.07)",
+    "e2": "0 0 0 1px rgba(22,42,60,.13),0 18px 40px -26px rgba(16,34,52,.35)",
+    "accent_soft": "rgba(27,131,153,.12)", "accent_soft2": "rgba(27,131,153,.08)",
+    "accent_dark": "#0E4E5C", "bg_rgb": "231,237,241",
+    "skel1": "#DFE7EE", "skel2": "#EDF2F6",
+    "bar_rest": "rgba(22,42,60,.10)",
+    # 设计稿的顶带与底栏是深墨压阵，不跟白卡走
+    "native_top": "#121A20", "native_bottom": "#121A20",
+    "native_status": "#121A20", "native_nav": "#121A20",
+    # 底栏是深墨，选中项必须用亮青；brand_ink(#0E4E5C) 在这里不可读
+    "native_accent": "#4EC4D6",
+    "brand_a20": "rgba(27,131,153,.20)", "brand_a75": "rgba(27,131,153,.75)",
+    "brand_a18": "rgba(27,131,153,.18)",
+})
+
 # 皮肤选择页要在右侧画一条「预览」：底色 + 轨迹色 + 强调点。所以除了
 # id/name/desc/dots，还得把 bg/surface/brand/cyan 带出去 —— 只给 dots 的话
 # 预览只能靠猜色，十套皮肤会画成一模一样的蓝（踩过）。
@@ -268,7 +303,7 @@ THEMES = tuple(
     {k: _PALETTES[t][k] for k in ("id", "name", "desc", "dots")}
     | {k: _PALETTES[t].get(k, "") for k in ("bg", "surface", "brand", "cyan")}
     for t in (DARK, FOREST, TWILIGHT, WHITE_ORANGE, FOG_BLUE,
-              WHITE_PURPLE, WHITE_GREEN, STARRY, RAINBOW, XMAS))
+              WHITE_PURPLE, WHITE_GREEN, STARRY, RAINBOW, XMAS, ARKNIGHTS))
 
 
 def _ids() -> set[str]:
@@ -310,7 +345,7 @@ def native_json() -> str:
     out = {"kind": p["kind"]}
     for k in ("bg", "surface", "surface2", "ink", "ink2", "ink3",
               "brand", "brand_ink", "native_top", "native_bottom",
-              "native_status", "native_nav"):
+              "native_status", "native_nav", "native_accent"):
         out[k] = p[k]
     return json.dumps(out, ensure_ascii=False)
 
@@ -333,6 +368,7 @@ _LIGHT_TMPL = Template("""
   --e1:$e1; --e2:$e2;
   --native-top:$native_top; --native-bottom:$native_bottom;
   --native-status:$native_status; --native-nav:$native_nav;
+  --native-accent:$native_accent;
 }
 body{background:radial-gradient(760px 420px at 82% -6%,
   $accent_soft, transparent 62%), var(--bg)}
@@ -385,6 +421,7 @@ _DARK_TMPL = Template("""
   --map-shared:$map; --e1:$e1; --e2:$e2;
   --native-top:$native_top; --native-bottom:$native_bottom;
   --native-status:$native_status; --native-nav:$native_nav;
+  --native-accent:$native_accent;
 }
 body{background:radial-gradient(760px 420px at 82% -6%,
   $accent_soft, transparent 62%), var(--bg)}
@@ -411,6 +448,134 @@ body::before{background:radial-gradient(900px 520px at 78% -8%,
     border-color:var(--line-brand)}
 }
 """)
+
+_ARKNIGHTS_UI = """
+/* arknights 形状层（C 版：纸青灰底 + 白卡 + 切角 + 深墨压阵）。
+   切角描边：边框色铺 border-box、卡面铺 padding-box，clip-path 切角时斜边自然露线。 */
+body{background:
+  radial-gradient(120% 46% at 50% 0%, rgba(255,255,255,.85), rgba(231,237,241,0) 62%),
+  #E7EDF1;}
+body::before{background-image:
+  linear-gradient(to right, rgba(16,44,56,.022) 1px, transparent 1px),
+  linear-gradient(to bottom, rgba(16,44,56,.022) 1px, transparent 1px);
+  background-size:54px 54px;}
+
+.card,.rc-panel{border:1px solid transparent!important;border-radius:0!important;
+  background:linear-gradient(180deg,#FFFFFF,#FBFDFE) padding-box,
+             rgba(22,42,60,.34) border-box!important;
+  box-shadow:0 1px 2px rgba(16,34,52,.07)!important;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 22px),calc(100% - 22px) 100%,0 100%);}
+.rc-cell,.rc-fold,.rc-fold-clip,.rc-panel-hd,.rc-win,.rc-day{border-radius:0!important}
+/* 方舟语言禁圆角：整页清零，圆形图标这类例外由具体组件再补 */
+.app *,.app *::before,.app *::after{border-radius:0!important}
+
+
+/* 区块标题：深墨竖线 + 全大写微标签 */
+.sec h2::before{content:"";display:inline-block;width:4px;height:14px;
+  background:#1B8399;margin-right:9px;vertical-align:-2px}
+/* 佳明 API 页自己写了一套 .ga-h 区块标题（var(--muted) 的蓝灰、字距 .4px），
+   和其他页的深墨 + 青竖线不一致，这里拉到同一套。 */
+.ga-h{color:#101820!important;letter-spacing:2px;font-weight:600}
+.ga-h::before{content:"";display:inline-block;width:4px;height:13px;
+  background:#1B8399;margin-right:9px;vertical-align:-1px}
+/* 这一页的小标签原用 --muted 的蓝灰，浅底上发蓝，统一到中性次级灰 */
+.ga-def b,.ga-form label{color:#5C6B77!important}
+/* 页脚：品牌字原为硬编码 #8CC2FF，徽标是内联蓝 SVG（CSS 改不到内部色）。
+   18px 下图形也看不清，直接只留字，颜色拉回钢青。 */
+.foot .rc-foot{color:#1B8399!important;font-weight:600}
+.foot .rc-badge{display:none!important}
+.sec-head h2{letter-spacing:3px;color:#101820;}
+
+/* 列表行：白底 + 切角 + 发丝线 */
+.row{border:1px solid transparent!important;border-radius:0!important;
+  background:linear-gradient(180deg,#FFFFFF,#FBFDFE) padding-box,
+             rgba(22,42,60,.30) border-box!important;
+  box-shadow:0 1px 2px rgba(16,34,52,.05)!important;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%);}
+.row .t{color:#101820;}
+.row .d{color:#5C6B77;letter-spacing:1px;}
+.row .ic{background:transparent;}
+.row .go{color:#1B8399;}
+.row .sw.on::before{background:#1B8399!important;}
+
+/* 按钮只有一套色：primary 是青底块面，其余是白底 + 钢青描边 + 深青字。
+   原来次按钮沿用 --ink2 的灰，跟主按钮不在一个色系，一屏里看着像两种风格。 */
+.btn{border-radius:0!important;box-shadow:none!important;
+  background:#FFFFFF!important;color:#0E4E5C!important;
+  border-color:rgba(27,131,153,.36)!important;
+  clip-path:polygon(0 0,100% 0,100% 100%,14px 100%,0 calc(100% - 14px));}
+.btn.primary{background:#1B8399!important;color:#FFFFFF!important;
+  border-color:#1B8399!important;}
+.btn.primary:active{background:#146B7D!important;}
+.btn.danger{background:#FFFFFF!important;color:#A83A33!important;
+  border-color:rgba(168,58,51,.38)!important;}
+.chip{border-radius:0!important;background:#FFFFFF;border:1px solid rgba(22,42,60,.13);}
+.chip.ok{border-color:rgba(47,158,110,.35);}
+
+.page-head .kicker{letter-spacing:6px;color:#7A93AE;}
+.page-head .kicker::before{content:"";display:inline-block;width:9px;height:9px;
+  background:#1B8399;margin-right:9px;vertical-align:1px;}
+.page-head h1{letter-spacing:2px;color:#101820;}
+.page-head{border-bottom:1px solid rgba(22,42,60,.13);}
+
+.fold{border-radius:0;background:#FBFDFE;border:1px solid rgba(22,42,60,.13);}
+.fold summary{color:#101820;}
+.hact{border-radius:0!important;border:1px solid rgba(22,42,60,.18);}
+.minirow b{color:#101820;}
+.minirow .lab,.tinyline{letter-spacing:2px;color:#5C6B77;}
+
+/* 皮肤选择行 */
+.skinopt{border:1px solid transparent!important;border-radius:0!important;
+  background:linear-gradient(180deg,#FFFFFF,#FBFDFE) padding-box,
+             rgba(22,42,60,.30) border-box!important;
+  box-shadow:0 1px 2px rgba(16,34,52,.05)!important;min-height:74px;padding:12px 14px;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 18px),calc(100% - 18px) 100%,0 100%);}
+.skinopt.on{background:linear-gradient(180deg,#FFFFFF,#F2F8FA) padding-box,
+             rgba(27,131,153,.55) border-box!important;}
+.skinnow{border-radius:0!important;color:#0E4E5C;
+  clip-path:polygon(0 0,100% 0,100% 100%,6px 100%,0 calc(100% - 6px));}
+.skingap{flex-basis:44%!important}
+.skinpeek{width:44%!important}
+
+/* 表单控件 */
+.app button,.app input,.app select,.app textarea{border-radius:0!important;}
+.app input,.app select,.app textarea{background:#FFFFFF;border:1px solid rgba(22,42,60,.18);
+  color:#101820;}
+.app button{box-shadow:none;}
+/* ---------- 切角斜边描边 ----------
+   clip-path 的斜边处根本没有 border 像素：border 只有矩形四条直边，斜边落在
+   padding box 内部，双层背景在那一块露出的是卡面色，所以永远看不到线。
+   只能在斜边上单独画：右下角一个 --cut 见方的伪元素，用 135° 渐变画那条 1px 斜线。 */
+.card,.rc-panel,.row,.skinopt,.btn{position:relative}
+.card,.rc-panel{--cut:22px}
+/* 首页训练负荷卡是 .rc-load，不含 rc-panel，一直没被切角规则命中 */
+.rc-load{--cut:22px;border:1px solid transparent!important;
+  background:linear-gradient(180deg,#FFFFFF,#FBFDFE) padding-box,
+             rgba(22,42,60,.34) border-box!important;
+  box-shadow:0 1px 2px rgba(16,34,52,.07)!important;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 22px),calc(100% - 22px) 100%,0 100%)}
+.row{--cut:14px}
+.skinopt{--cut:18px}
+.btn{--cut:14px}
+.card::after,.rc-panel::after,.rc-load::after,.row::after,.skinopt::after{
+  content:"";position:absolute;right:0;bottom:0;
+  width:var(--cut,22px);height:var(--cut,22px);z-index:6;pointer-events:none;
+  background:linear-gradient(to bottom right,
+    transparent calc(50% - .5px),rgba(18,36,50,.34) calc(50% - .5px),
+    rgba(18,36,50,.34) calc(50% + .5px),transparent calc(50% + .5px))}
+.btn::after{
+  content:"";position:absolute;left:0;bottom:0;
+  width:var(--cut,14px);height:var(--cut,14px);z-index:6;pointer-events:none;
+  background:linear-gradient(to bottom left,
+    transparent calc(50% - .5px),rgba(27,131,153,.40) calc(50% - .5px),
+    rgba(27,131,153,.40) calc(50% + .5px),transparent calc(50% + .5px))}
+.btn.primary::after{background:linear-gradient(to bottom left,
+    transparent calc(50% - .8px),rgba(255,255,255,.55) calc(50% - .8px),
+    rgba(255,255,255,.55) calc(50% + .8px),transparent calc(50% + .8px))}
+
+.rt-chips a{border-radius:0!important;background:#FFFFFF;border:1px solid rgba(22,42,60,.16);
+  clip-path:polygon(0 0,100% 0,100% 100%,8px 100%,0 calc(100% - 8px));}
+"""
 
 _LIGHT_REPORT = Template("""
 :root{
@@ -440,6 +605,37 @@ h2.sec:before{background:linear-gradient(180deg,var(--blue),var(--cyan));
 .chip{color:var(--green)}
 .tag{color:var(--brand-ink)}
 """)
+
+# 每日看板（report.py）与界面同源但独立渲染：_LIGHT_REPORT 只换了变量和部分底色，
+# 圆角、切角、按钮这些结构还是旧的。这里补上形状层。
+_ARKNIGHTS_REPORT = """
+/* 方舟语言禁圆角 */
+*{border-radius:0!important}
+/* 卡片切角 + 斜边描线（斜边没有 border 像素，只能画） */
+.card{position:relative;border:1px solid transparent!important;
+  background:linear-gradient(180deg,#FFFFFF,#FBFDFE) padding-box,
+             rgba(22,42,60,.34) border-box!important;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 20px),calc(100% - 20px) 100%,0 100%)}
+.card::after{content:"";position:absolute;right:0;bottom:0;width:20px;height:20px;
+  z-index:5;pointer-events:none;
+  background:linear-gradient(to bottom right,transparent calc(50% - .5px),
+    rgba(18,36,50,.34) calc(50% - .5px),rgba(18,36,50,.34) calc(50% + .5px),
+    transparent calc(50% + .5px))}
+.bcell,.kv div,.bcard,.placeholder{background:#FFFFFF!important;
+  border-color:rgba(22,42,60,.16)!important}
+/* .chip 在 report.py 里是绿底绿字，一屏能出现五六个（ACWR/TSB 这种中性指标也是绿），
+   绿色就变成第二强调色了。压成中性钢青，绿色只留给真正的状态（环、增减）。 */
+.chip{background:rgba(27,131,153,.10)!important;color:#0E4E5C!important}
+.tag{background:rgba(27,131,153,.10)!important;color:#0E4E5C!important}
+h2.sec:before{background:#1B8399!important;box-shadow:none!important}
+.top-act{background:#FFFFFF!important;border-color:rgba(27,131,153,.36)!important;
+  color:#0E4E5C!important}
+/* 标题前的品牌徽标是内联 SVG（深蓝跑道），CSS 改不到内部色；
+   换成和界面 kicker 一样的青方块，标题仍站在同一位置。 */
+.ark-mark{display:inline-block;width:15px;height:15px;background:#1B8399;flex:none}
+.brandline svg{display:none!important}
+.top-act:active{background:rgba(27,131,153,.10)!important}
+"""
 
 _DARK_REPORT = Template("""
 :root{
@@ -662,6 +858,10 @@ def _tokens(p: dict) -> dict:
     sub.setdefault("native_bottom", p["surface"])
     sub.setdefault("native_status", sub["native_top"])
     sub.setdefault("native_nav", sub["native_bottom"])
+    # 原生底栏/状态栏上的强调色（tab 选中项）。**不能直接用 brand_ink**：
+    # 浅色皮肤里 brand_ink 是「压在白底上的深青」，画到深墨底栏上等于看不见
+    # （arknights 实机就是这个：选中项 #0E4E5C 贴在 #121A20 上）。
+    sub.setdefault("native_accent", sub["brand_ink"])
     return sub
 
 
@@ -673,6 +873,10 @@ def css() -> str:
         return ""
     sub = _tokens(p)
     style = (_LIGHT_TMPL if p["kind"] == "light" else _DARK_TMPL).substitute(sub)
+    if name == ARKNIGHTS:
+        from . import arkskin as _AK
+
+        return style + _ARKNIGHTS_UI + _AK.CSS
     if name == STARRY:
         return style + _STARRY_UI
     if name == RAINBOW:
@@ -700,4 +904,6 @@ def report_css() -> str:
         return style + _WHITE_PURPLE_REPORT
     if name == WHITE_GREEN:
         return style + _WHITE_GREEN_REPORT
+    if name == ARKNIGHTS:
+        return style + _ARKNIGHTS_REPORT
     return style

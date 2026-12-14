@@ -830,7 +830,11 @@ def build_html(d: dict, theme: str = "dark") -> str:
     html = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=1080">'
             f'<style>{_css(theme)}</style></head><body>{body}</body></html>')
-    return ET.recolor(html, theme)
+    out = ET.recolor(html, theme)
+    if str(theme) == "arknights":
+        from .actcard import _ARKNIGHTS_CARD
+        out = out.replace("</style>", _ARKNIGHTS_CARD + "</style>", 1)
+    return out
 
 
 def check() -> None:

@@ -109,9 +109,9 @@ class MainActivity : Activity() {
 
     // 原生壳颜色：跟随 WebView 里的皮肤（深空蓝 / 白橙 / ...）
     private var shell: LinearLayout? = null
-    private var tabActiveColor = 0xFF9CC6FF.toInt()
-    private var tabInactiveColor = 0xFF7A8DA4.toInt()
-    private var tabActiveBg = 0x243B82F6.toInt()
+    private var tabActiveColor = 0xFF6FE0EF.toInt()
+    private var tabInactiveColor = 0xFF6E8C9A.toInt()
+    private var tabActiveBg = 0x331B8399.toInt()
 
     private var port = 0
     private var activeTab = 0
@@ -122,10 +122,12 @@ class MainActivity : Activity() {
     // 「有没有数据源」——以前下拉同步与首启登录框只认账密，结果配了 key
     // 也照样弹登录框。
     private var garminApiOk = false
-    private val tabRoots = mutableListOf<LinearLayout>()
+    private val tabRoots = mutableListOf<FrameLayout>()
     private val tabIcons = mutableListOf<ImageView>()
     // 简洁模式要藏掉「小组」tab，得留着 nav 本体按索引取子 view
     private var navBar: LinearLayout? = null
+    /** 每个 tab 顶部 3dp 的选中指示线（设计稿是「亮青细线」，不是浅青底块）。 */
+    private val tabLines = ArrayList<View>()
     private var simpleMode = false
     private var simpleLoaded = false
     private val tabLabels = mutableListOf<TextView>()
@@ -445,7 +447,7 @@ class MainActivity : Activity() {
             true          // 取不到签名就放行：校验本身不该拦住正常启动
         }
         if (ok) return
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("这不是官方安装包")
             .setMessage("签名和官方版本对不上，说明这个包被人重新打包过。\n\n" +
                 "可能被加了广告、改过代码，你的训练数据不一定安全。\n\n" +
@@ -518,7 +520,7 @@ class MainActivity : Activity() {
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(0xFF1B3352.toInt(), 0xFF091320.toInt())).apply {
                 cornerRadius = dp(32).toFloat()
-                setStroke(1, 0x6660A5FA.toInt())
+                setStroke(1, 0x666FE0EF.toInt())
             }
         }
         tile.addView(ImageView(this).apply {
@@ -534,7 +536,7 @@ class MainActivity : Activity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             letterSpacing = 0.09f
             gravity = Gravity.CENTER
-            setShadowLayer(20f, 0f, 0f, 0x993B82F6.toInt())
+            setShadowLayer(20f, 0f, 0f, 0x991B8399.toInt())
         }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(24) })
         splashText = TextView(this).apply {
             text = "正在准备今日数据…"
@@ -545,8 +547,8 @@ class MainActivity : Activity() {
         stack.addView(splashText, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         stack.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
-            progressTintList = android.content.res.ColorStateList.valueOf(0xFF3B82F6.toInt())
-            backgroundTintList = android.content.res.ColorStateList.valueOf(0x1A60A5FA)
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFF1B8399.toInt())
+            backgroundTintList = android.content.res.ColorStateList.valueOf(0x1A4EC4D6)
         }, LinearLayout.LayoutParams(dp(186), dp(3)).apply { topMargin = dp(28) })
         f.addView(stack, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
         return f
@@ -898,13 +900,16 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         }
         navBar = nav
         for (i in TAB_NAMES.indices) {
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(dp(2), dp(2), dp(2), dp(2))
+            // 每格用 FrameLayout：内容居中，选中的 3dp 亮青线要**贴底栏顶边**，
+            // LinearLayout 里塞一条线只能跟着内容居中，浮在图标上方而不是压在边上。
+            val cell = FrameLayout(this).apply {
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { goTab(i) }
+            }
+            val inner = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
             }
             val icon = ImageView(this).apply {
                 setImageResource(TAB_ICONS[i])
@@ -915,12 +920,18 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 textSize = 11f
                 gravity = Gravity.CENTER
             }
-            item.addView(icon, LinearLayout.LayoutParams(dp(22), dp(22)))
-            item.addView(label, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            nav.addView(item, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-            tabRoots.add(item)
+            inner.addView(icon, LinearLayout.LayoutParams(dp(22), dp(22)))
+            inner.addView(label, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            cell.addView(inner, FrameLayout.LayoutParams(
+                MATCH_PARENT, MATCH_PARENT))
+            val line = View(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+            cell.addView(line, FrameLayout.LayoutParams(
+                MATCH_PARENT, dp(3), Gravity.TOP))
+            nav.addView(cell, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+            tabRoots.add(cell)
             tabIcons.add(icon)
             tabLabels.add(label)
+            tabLines.add(line)
         }
         applySimpleTabs()
         updateTabs()
@@ -962,7 +973,9 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             tabLabels[i].setTypeface(
                 android.graphics.Typeface.DEFAULT,
                 if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-            tabRoots[i].setBackgroundColor(if (on) tabActiveBg else Color.TRANSPARENT)
+            // 设计稿：选中 = 顶部 3dp 亮青线 + 亮色图标文字，没有填充底块。
+            tabLines.getOrNull(i)?.setBackgroundColor(if (on) c else Color.TRANSPARENT)
+            tabRoots[i].setBackgroundColor(Color.TRANSPARENT)
         }
     }
 
@@ -1003,16 +1016,44 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val surface = col("surface", 0xFF0D141F.toInt())
         val ink = col("ink", 0xFFE9F0F8.toInt())
         val ink3 = col("ink3", 0xFF7A8DA4.toInt())
-        val brand = col("brand", 0xFF3B82F6.toInt())
-        val brandInk = col("brandInk", 0xFF9CC6FF.toInt())
+        val brand = col("brand", 0xFF1B8399.toInt())
+        val brandInk = col("brandInk", 0xFF6FE0EF.toInt())
         val nativeTop = col("nativeTop", bg)
         val nativeBottom = col("nativeBottom", surface)
         val nativeStatus = col("nativeStatus", nativeTop)
         val nativeNav = col("nativeNav", nativeBottom)
+        // 底栏上的强调色（tab 选中项）。浅色皮肤里 brandInk 是「压白底的深青」，
+        // 直接画到深墨底栏上等于看不见，所以单独一个 token。
+        val nativeAccent = col("nativeAccent", brandInk)
 
         fun isLight(color: Int): Boolean =
             (Color.red(color) * 299 + Color.green(color) * 587 +
                 Color.blue(color) * 114) / 1000 > 150
+
+        fun mix(a: Int, b: Int, t: Float): Int = Color.rgb(
+            (Color.red(a) * (1 - t) + Color.red(b) * t).toInt(),
+            (Color.green(a) * (1 - t) + Color.green(b) * t).toInt(),
+            (Color.blue(a) * (1 - t) + Color.blue(b) * t).toInt())
+
+        /**
+         * 保证前景色在给定底色上看得清。
+         *
+         * 皮肤表里的强调色是按**页面底色**挑的（浅色页给深青、深色页给亮青），
+         * 但原生底栏可能和页面明度相反（arknights：浅色页面 + 深墨底栏）。
+         * 直接照搬会把「深青」贴到「近黑」上，字就消失了。这里按亮度差兜底，
+         * 不够就往白/黑推几档，够用就原样保留（不动设计稿指定的颜色）。
+         */
+        fun readableOn(bgColor: Int, fgColor: Int): Int {
+            val darkBg = Color.luminance(bgColor) < 0.35f
+            var c = fgColor
+            repeat(10) {
+                val l = Color.luminance(c)
+                if (darkBg && l > 0.42f) return c
+                if (!darkBg && l < 0.34f) return c
+                c = mix(c, if (darkBg) Color.WHITE else Color.BLACK, 0.14f)
+            }
+            return c
+        }
 
         // 壳与底栏跟页面走；状态栏在后面单独上色（它可能和页面底色不同）。
         shell?.setBackgroundColor(bg)
@@ -1022,10 +1063,20 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val line = Color.argb(38, Color.red(ink), Color.green(ink), Color.blue(ink))
         bottomDivider?.setBackgroundColor(line)
 
-        tabActiveColor = brandInk
+        // 原生弹窗也跟皮肤走：晚于这里创建的 ArkDialog 立刻用新色
+        // 注意 native_json() 只给 snake_case 的 bg/surface/ink/ink3/brand，
+        // brandInk 取不到会落到默认亮青。主按钮按设计稿用 brand（青底白字）。
+        ArkTheme.panel = surface
+        ArkTheme.line = brand
+        ArkTheme.accent = brand
+        ArkTheme.ink = ink
+        ArkTheme.ink2 = ink3
+
+        val tabOn = readableOn(nativeBottom, nativeAccent)
+        tabActiveColor = tabOn
         tabInactiveColor = ink3
-        tabActiveBg = Color.argb(36, Color.red(brand),
-            Color.green(brand), Color.blue(brand))
+        tabActiveBg = Color.argb(30, Color.red(tabOn),
+            Color.green(tabOn), Color.blue(tabOn))
         updateTabs()
         if (this::bar.isInitialized) {
             bar.progressTintList = android.content.res.ColorStateList.valueOf(brandInk)
@@ -1522,7 +1573,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             if (c.isNullOrBlank()) "邮箱密码（Training Hub）· token 自动续期" else "已登录 $c · 查看账号 / 更换"
         ) { openAccount("coros") }
 
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("账号登录")
             .setMessage("选择手表数据来源；两个账号可以都登，数据写进同一套看板。凭据只加密存在本机。")
             .setView(box)
@@ -1574,7 +1625,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val sleepAuthed = mcp?.optBoolean("authorized") == true
         if (source == "coros" && mcp != null)
             lines.add("睡眠    " + if (sleepAuthed) "已授权（官方 MCP）" else "未授权（可选）")
-        val builder = LangDialog(this)
+        val builder = ArkDialog(this)
             .setTitle(r.optString("label", "账号"))
             .setMessage(lines.joinToString("\n"))
             .setPositiveButton("更换其他账号") { _, _ ->
@@ -1603,7 +1654,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             "keep" -> "Keep"
             else -> "佳明"
         }
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("退出$who 账号")
             .setMessage("只清除登录状态，本机历史数据不会被删除。退出后可以换一个${who}账号登录。")
             .setPositiveButton("退出") { _, _ ->
@@ -1727,7 +1778,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
      * 摆出来，让用户自己决定要不要再登一次。
      */
     private fun showLoginFailed(why: String) {
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("佳明登录没生效")
             .setMessage("$why\n\n" +
                 "先用手机浏览器打开 connect.garmin.cn：\n" +
@@ -1790,7 +1841,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             setTextColor(0xFFB7C7DD.toInt())
             setPadding(0, dp(14), 0, dp(6))
             setOnClickListener {
-                LangDialog(this@MainActivity)
+                ArkDialog(this@MainActivity)
                     .setTitle("账号区域")
                     .setSingleChoiceItems(regions, regionIdx) { _, which ->
                         regionIdx = which
@@ -1807,7 +1858,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val tip = if (err.isNullOrBlank())
             "与高驰手表 App 同一个账号，可用邮箱或手机号。凭据只加密存在本机；token 过期后自动续登。\n区域要与注册时一致，国内账号用「国内」。"
         else "上次登录失败：$err\n\n区域要与注册时一致，国内账号用「国内」。"
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle(if (err.isNullOrBlank()) "登录 COROS 高驰" else "重新登录 COROS 高驰")
             .setMessage(tip)
             .setView(box)
@@ -1848,7 +1899,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             "与 Keep App 同一个手机号。只同步运动记录摘要（时间、距离、时长、心率），" +
                 "没有轨迹和分圈；凭据用系统 Keystore 加密，只存本机。"
         else "上次登录失败：$err"
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle(if (err.isNullOrBlank()) "登录 Keep" else "重新登录 Keep")
             .setMessage(tip)
             .setView(box)
@@ -1938,7 +1989,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     /** 「我的 → Language / 语言」：中文 / English，写完配置后刷新页面和 tab。 */
     private fun showLangPicker() {
         val labels = arrayOf("中文", "English")
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle(Lang.t("界面语言", "Interface language"))
             .setSingleChoiceItems(labels, if (Lang.en) 1 else 0) { dlg, which ->
                 val target = if (which == 1) "en" else "zh"
@@ -1979,7 +2030,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     private fun askMealPhoto() {
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("记录一餐")
             .setItems(arrayOf("拍摄食物照片", "从相册选择", "用文字描述")) { _, which ->
                 when (which) {
@@ -2001,12 +2052,12 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             gravity = android.view.Gravity.TOP
         }
         val pad = dp(16)
-        val wrap = android.widget.FrameLayout(this).apply {
+        val wrap = FrameLayout(this).apply {
             setPadding(pad, dp(8), pad, 0)
-            addView(input, android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, dp(120)))
+            addView(input, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, dp(120)))
         }
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("直接描述这一餐")
             .setMessage("写清吃了什么、大概多少；份量说得越具体，估得越准。")
             .setView(wrap)
@@ -2085,12 +2136,12 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             gravity = android.view.Gravity.TOP
         }
         val pad = dp(16)
-        val wrap = android.widget.FrameLayout(this).apply {
+        val wrap = FrameLayout(this).apply {
             setPadding(pad, dp(8), pad, 0)
-            addView(input, android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, dp(96)))
+            addView(input, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, dp(96)))
         }
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("补充一句（可选）")
             .setMessage("照片看不清份量时写一句更准：主食多少、有没有喝汤、几个鸡蛋。留空就直接按照片估。")
             .setView(wrap)
@@ -2143,7 +2194,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         }
         val note = j.optString("note")
         if (note.isNotBlank()) sb.append("\n").append(note)
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("识别结果 · ${total.optInt("kcal")} kcal")
             .setMessage(sb.toString().trim())
             .setPositiveButton("保存饮食记录") { _, _ -> saveMeal(items) }
@@ -2238,7 +2289,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     doSync()
                     return@ui
                 }
-                LangDialog(this)
+                ArkDialog(this)
                     .setTitle("同步高驰睡眠数据？")
                     .setMessage(
                         "活动、HRV、静息心率已经能同步了；睡眠不在高驰的网页接口里，" +
@@ -2270,7 +2321,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 busy(false)
                 val authed = st.optBoolean("authorized")
                 val left = st.optInt("expires_in_min")
-                LangDialog(this)
+                ArkDialog(this)
                     .setTitle("高驰睡眠")
                     .setMessage(
                         if (authed)
@@ -2352,7 +2403,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                         // 授权没问题却没数据时，把接口原样返回给用户看：
                         // 可能账号确实没有睡眠，也可能是字段格式又变了
                         val raw = r.optString("raw")
-                        LangDialog(this)
+                        ArkDialog(this)
                             .setTitle("授权正常，但没有睡眠数据")
                             .setMessage(
                                 "高驰返回的内容里没有可识别的睡眠记录。\n\n" +
@@ -2399,7 +2450,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             setSingleLine()
         }
         box.addView(input)
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("地图底图")
             .setView(box)
             .setPositiveButton("保存") { _, _ -> saveAmapKey(input.text.toString().trim()) }
@@ -2505,7 +2556,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         if (arr.length() == 0) {
             clipSelecting = false
             clipChecked.clear()
-            LangDialog(this)
+            ArkDialog(this)
                 .setTitle("回放素材")
                 .setMessage("还没有素材。\n\n" +
                     "可以加图片或视频：\n" +
@@ -2706,7 +2757,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             toast("先勾选要删的素材")
             return
         }
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("删除 ${ids.size} 个素材")
             .setMessage("成品和「再次剪辑」用的原始片都会一起删掉，不能恢复。")
             .setPositiveButton("删除") { _, _ ->
@@ -2734,7 +2785,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                                 sb.append("· ").append(o.optString("name", o.optString("id")))
                                     .append("：").append(o.optString("error")).append("\n")
                             }
-                            LangDialog(this@MainActivity)
+                            ArkDialog(this@MainActivity)
                                 .setTitle("有 $failN 项素材未能删除")
                                 .setMessage(sb.toString().trim())
                                 .setPositiveButton("知道了", null)
@@ -2890,7 +2941,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         acts.add("重新读取时间")
         if (noTime) acts.add("为什么没有拍摄时间？")
         acts.add("删除")
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle(name)
             .setItems(acts.toTypedArray()) { _, which ->
                 val a = acts[which]
@@ -2998,7 +3049,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     /** 没有拍摄时间不是「显示问题」：回放会退化成按数量均分，位置不准。说清怎么办。 */
     private fun explainMissingTime(o: JSONObject) {
         val why = o.optString("t_why", "").ifBlank { "文件里读不到拍摄时间" }
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("为什么没有拍摄时间")
             .setMessage(
                 "$why\n\n" +
@@ -3585,7 +3636,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     private fun confirmDeleteClip(id: String, name: String) {
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("删除素材")
             .setMessage("删除「$name」？文件也会一起删掉。")
             .setPositiveButton("删除") { _, _ ->
@@ -3611,7 +3662,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     if (it in ids) it else "mi"
                 }
                 val names = arrayOf("小米", "华为")
-                LangDialog(this)
+                ArkDialog(this)
                     .setTitle("首选体重数据来源")
                     .setSingleChoiceItems(names, ids.indexOf(preferred)) { dialog, which ->
                         dialog.dismiss()
@@ -3628,7 +3679,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     // 小米/华为的登录并进来了：三个体重行合成一行后，
                     // 「登录哪个秤」放进同一个选择器，不必再回列表找入口
                     .setNeutralButton("登录账号") { _, _ ->
-                        LangDialog(this)
+                        ArkDialog(this)
                             .setTitle("登录体重秤账号")
                             .setItems(arrayOf("小米运动健康", "华为运动健康")) { _, w ->
                                 if (w == 0) showMiPanel() else showHwPanel()
@@ -3652,7 +3703,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 }
                 val logged = s.optBoolean("logged_in")
                 val uid = s.optString("user_id")
-                val dlg = LangDialog(this)
+                val dlg = ArkDialog(this)
                     .setTitle("小米体重")
                     .setMessage(
                         if (logged)
@@ -3689,7 +3740,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 val logged = s.optBoolean("logged_in")
                 val uid = s.optString("open_id")
                 val refresh = if (s.optBoolean("has_refresh")) "可自动续期" else "过期需重新登录"
-                val dlg = LangDialog(this)
+                val dlg = ArkDialog(this)
                     .setTitle("华为体重")
                     .setMessage(
                         if (logged)
@@ -3744,7 +3795,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     toast("华为账号登录成功")
                     doHwSync()
                 } else {
-                    LangDialog(this)
+                    ArkDialog(this)
                         .setTitle("华为登录未完成")
                         .setMessage(r.optString("error"))
                         .setPositiveButton("重新登录") { _, _ -> askHwLogin() }
@@ -3766,7 +3817,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             minLines = 3
         }
         box.addView(eJson)
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("导入华为会话")
             .setMessage("会话 JSON 只存本机 data/huawei_auth.json；" +
                 "带 refreshToken 的会话可自动续期。")
@@ -3813,7 +3864,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     val g = gates?.optJSONObject(k) ?: return@mapNotNull null
                     "${if (g.optBoolean("ok")) "√" else "×"} $label　${g.optString("detail")}"
                 }
-                LangDialog(this)
+                ArkDialog(this)
                     .setTitle(if (r.optBoolean("all_ok")) "连接检查通过" else "连接检查未通过")
                     .setMessage(lines.joinToString("\n").ifBlank { "没有收到连接检查结果" })
                     .setPositiveButton("关闭", null)
@@ -3859,7 +3910,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         box.addView(eUser)
         box.addView(ePwd)
         addShowPassword(box, ePwd)
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("登录小米健康云")
             .setMessage("秤的数据在「小米运动健康」绑定的账号下；账号密码只用于这一次登录，不会保存。")
             .setView(box)
@@ -4124,7 +4175,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     setPadding(dp(20), dp(8), dp(20), dp(8))
                 }
                 val sv = ScrollView(this).apply { addView(tv) }
-                LangDialog(this)
+                ArkDialog(this)
                     .setTitle("发现新版本 " + tag)
                     .setView(sv)
                     .setPositiveButton(if (r.optString("apk").isBlank()) "查看发布页" else "下载安装包") { _, _ ->
@@ -4191,7 +4242,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     /** 下载失败：说清原因，并给一条「用浏览器打开」的路（浏览器不拦明文）。 */
     private fun tipsDownloadFailed(release: JSONObject, why: String) {
         val http = release.optString("url")
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("下载失败")
             .setMessage(why + "\n\n可以改用浏览器下载：打开链接后点安装即可。")
             .setPositiveButton("用浏览器打开") { _, _ ->
@@ -4272,7 +4323,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 }
             }
         }
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("清空诊断日志？")
             .setMessage("只删本机的日志文件，不影响任何数据。")
             .setPositiveButton("清空") { _, _ -> doClear() }
@@ -4313,7 +4364,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     setPadding(dp(16), dp(12), dp(16), dp(12))
                 }
                 val sv = ScrollView(this).apply { addView(tv) }
-                LangDialog(this)
+                ArkDialog(this)
                     .setTitle("诊断日志")
                     .setView(sv)
                     .setPositiveButton("关闭", null)
@@ -4372,7 +4423,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 val excl = r.optJSONArray("excluded")?.let { a ->
                     (0 until a.length()).joinToString("\n") { "· " + a.optString(it) }
                 } ?: ""
-                LangDialog(this)
+                ArkDialog(this)
                     .setTitle("已导出")
                     .setMessage(
                         "$days 天日汇总 / $acts 条活动，共 $mb MB。\n\n" +
@@ -4440,7 +4491,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     private fun askImportBundle(uri: Uri) {
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("导入数据？")
             .setMessage(
                 "会用数据包里的库覆盖当前数据。\n" +
@@ -4481,7 +4532,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 val days = c?.optInt("daily", 0) ?: 0
                 val acts = c?.optInt("activities", 0) ?: 0
                 val bak = r.optString("backup")
-                LangDialog(this)
+                ArkDialog(this)
                     .setTitle("导入完成")
                     .setMessage(
                         "$days 天日汇总 / $acts 条活动。\n" +
@@ -4559,7 +4610,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
 
     /** 月度回顾有两个产物：一张长图、或九宫格。先问一句再生成。 */
     private fun askMonthly(month: String) {
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("月度回顾")
             .setItems(arrayOf("月报 · 一张长图", "九宫格 · 3×3 分享")) { _, w ->
                 if (w == 0) exportMonthly(month) else exportGrid(month)
@@ -4695,7 +4746,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             chips.add(chip)
         }
 
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("记录疼痛")
             .setView(box)
             .setNegativeButton("取消", null)
@@ -4717,7 +4768,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     private fun showMoreActions(id: String) {
         val prefs = getSharedPreferences("gc_prefs", MODE_PRIVATE)
         val mode = prefs.getString("share_privacy", "trim") ?: "trim"
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("这次活动")
             .setItems(arrayOf("记录疼痛", "生成回放视频")) { _, which ->
                 if (which == 0) showPainDialog(id) else exportMotion(id, mode, 30)
@@ -4735,7 +4786,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val saved = prefs.getString("share_privacy", "trim") ?: "trim"
         val found = PRIVACY_MODES.indexOf(saved)
         var checked = if (found >= 0) found else 1
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("分享时如何显示轨迹")
             .setMessage(
                 "完整轨迹可能暴露住址或常走的路线。活动图会先保存到相册。\n\n" +
@@ -4825,6 +4876,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     r.optBoolean("export_trim", true),
                     // 分圈超过 10 张：宽度铺满、高度随内容延展（长图）
                     r.optBoolean("export_tall", false),
+                    // 2 倍超采样：1080 宽成品在高分屏全屏看会被放大，1 倍栅格发虚
+                    r.optInt("render_scale", 1),
+                    // 高度上限（CSS px）：≤10 km 一屏、>10 km 长图
+                    r.optInt("export_max_height", 6000),
                 )
             }
         }
@@ -5141,7 +5196,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         // 打开就先把第一帧贴出来，别让人对着空框拖
         iv.postDelayed({ loadFrame() }, 120)
 
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("校准视频与轨迹")
             .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setNegativeButton("取消", null)
@@ -5638,7 +5693,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     private fun renderToPng(
         url: String, w: Int, h: Int, prefix: String, shareTitle: String,
         exportW: Int, exportH: Int, bgHex: String, trimSrc: Boolean = true,
-        tall: Boolean = false, scale: Int = 1,
+        tall: Boolean = false, scale: Int = 1, maxH: Int = 6000,
     ) {
         // `scale` 是超采样倍数：画布 CSS 尺寸不变，控件与 initialScale 一起放大，
         // 文字/SVG 按更大的栅格重绘（不是把小图放大）。月报 1080×1350 在长屏上
@@ -5722,7 +5777,17 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                         "内容区域过小（${right - left}x${bottom - top}），疑似没渲染完整")
                 }
                 val cropped = Bitmap.createBitmap(raw, left, top, right - left, bottom - top)
-                val out = fitToFrame(cropped, exportW * k, exportH * k, bg, tall)
+                // 长图由服务端按**里程**决定（≤10 km 一屏、>10 km 长图），这里不抢决策。
+                // 只留一条兜底：内容比画框高出 35% 以上时仍然拉伸成长图 ——
+                // 那说明服务端的判断明显不对（比如短距离但圈数极多），
+                // 硬塞进 9:16 会把字缩到看不清。正常差值（几个百分点）交给 contain。
+                val tallReal = tall || cropped.height > (exportH * k * 1.35).toInt()
+                if (tallReal != tall) {
+                    Log.d(TAG, "auto tall: cropped=${cropped.height} frame=${exportH * k}")
+                }
+                // maxH 是 CSS px，按超采样倍数换成设备像素再比较
+                val out = fitToFrame(cropped, exportW * k, exportH * k, bg,
+                    tallReal, maxH * k)
                 Log.d(TAG, "render view=${vw}x${vh} " +
                     "crop=[$left,$top ${right - left}x${bottom - top}] " +
                     "out=${out.width}x${out.height} bg=$bgHex targetH=$targetH")
@@ -5769,7 +5834,10 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             // 归一之后内容高度 = cssH * vw / cssW，与 density、页面缩放无关。
             val needed = if (cssW > 0)
                 ceil(cssH * vw.toDouble() / cssW).toInt() + 32 else 0
+            // 探针给的是**真实内容高度**：比初始画幅大就延展、小就收紧。
+            // 以前只增不减，短活动就会带着一大片空白出图（页脚下面空一大块）。
             if (needed > targetH) targetH = needed
+            else if (needed > 400) targetH = needed
             Log.d(TAG, "render probe='$raw' view=${vw}x${v.height} " +
                 "visibleCss=$visibleCss f=$f needed=$needed dpr=$dpr")
 
@@ -5934,7 +6002,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
      *   高出屏幕。分圈不再合并之后，十几圈收进 9:16 要缩到 60% 以下，字和柱状图
      *   全糊；宁可图变长、分享预览只露一截，也不把内容压小。
      */
-    private fun fitToFrame(src: Bitmap, dw: Int, dh: Int, bg: Int, tall: Boolean = false): Bitmap {
+    private fun fitToFrame(src: Bitmap, dw: Int, dh: Int, bg: Int,
+                           tall: Boolean = false, maxH: Int = TALL_MAX_H): Bitmap {
         if (tall) {
             // 按**宽度**定标：成品宽度恒为 dw（铺满手机屏），高度随内容延展。
             // 左右各留 24px 深色边——裁掉页面 padding 之后卡片是贴边的，
@@ -5943,11 +6012,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             val boxW = (dw - 2 * pad).coerceAtLeast(1)
             var s = boxW.toDouble() / src.width
             var th = max(1, (src.height * s).roundToInt())
-            if (th > TALL_MAX_H) {
-                // 极端圈数（四十圈以上）才到这里：高度封顶、宽度随之收窄。
-                // 1080×9000 的 ARGB 位图要 39 MB，低端机直接 OOM。
-                s *= TALL_MAX_H.toDouble() / th
-                th = TALL_MAX_H
+            if (maxH > 0 && th > maxH) {
+                // 高度封顶、宽度随之收窄：1080×9000 的 ARGB 位图要 39 MB，
+                // 低端机直接 OOM。上限由服务端按里程给（≤10km 一屏、>10km 放长）。
+                s *= maxH.toDouble() / th
+                th = maxH
             }
             val tw = max(1, (src.width * s).roundToInt())
             val scaled = if (tw == src.width && th == src.height) src
@@ -6104,13 +6173,13 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                         } catch (t: Throwable) {
                             "上传失败（HTTP " + code + "）"
                         }
-                        LangDialog(this).setTitle("上传失败")
+                        ArkDialog(this).setTitle("上传失败")
                             .setMessage(msg).setPositiveButton("好", null).show()
                     }
                 }
             } catch (t: Throwable) {
                 ui {
-                    LangDialog(this).setTitle("上传失败")
+                    ArkDialog(this).setTitle("上传失败")
                         .setMessage(t.message ?: t.javaClass.simpleName)
                         .setPositiveButton("好", null).show()
                 }
@@ -6268,7 +6337,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                     // 用弹窗而不是 toast：识别要等十几秒，用户这期间多半在看别的；
                     // toast 一闪就没了，根本不知道成没成（用户反馈）。
                     if (o.optBoolean("ok")) {
-                        LangDialog(this@MainActivity)
+                        ArkDialog(this@MainActivity)
                             .setTitle("识别完成")
                             .setMessage(
                                 "认出 " + o.optInt("n") + " 个 CP，最远到 " +
@@ -6282,7 +6351,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                             .setNegativeButton("稍后", null)
                             .show()
                     } else {
-                        LangDialog(this@MainActivity)
+                        ArkDialog(this@MainActivity)
                             .setTitle("识别失败")
                             .setMessage(o.optString("error", "识别失败，换个图再试"))
                             .setPositiveButton("好", null)
@@ -6414,14 +6483,14 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                             web.loadUrl("http://127.0.0.1:$p$go")
                         }
                     } else {
-                        LangDialog(this).setTitle("导入失败")
+                        ArkDialog(this).setTitle("导入失败")
                             .setMessage(o.optString("error", "未知错误"))
                             .setPositiveButton("好", null).show()
                     }
                 }
             } catch (t: Throwable) {
                 ui {
-                    LangDialog(this).setTitle("导入失败")
+                    ArkDialog(this).setTitle("导入失败")
                         .setMessage(t.message ?: t.javaClass.simpleName)
                         .setPositiveButton("好", null).show()
                 }
@@ -6501,7 +6570,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
 
     private fun showCalendarDialog() {
         val on = calPrefs().getBoolean("on", false)
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle("系统日历提醒")
             .setMessage(
                 "把「该订了」待办和已填好的航班 / 高铁 / 住宿写进系统日历，" +
@@ -6541,7 +6610,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     }
 
     private fun showCalendarResult(msg: String) {
-        LangDialog(this)
+        ArkDialog(this)
             .setTitle(if (msg.startsWith("失败") || msg.startsWith("系统里"))
                           "日历同步没完成" else "日历同步完成")
             .setMessage(msg)
@@ -6742,7 +6811,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
             startCalendarSync(false)
         } else {
-            LangDialog(this)
+            ArkDialog(this)
                 .setTitle("需要日历权限")
                 .setMessage(
                     "没有日历读写权限就写不进提醒。可以在 系统设置 → 应用 → " +
@@ -6780,7 +6849,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             splash?.let { (it.parent as? ViewGroup)?.removeView(it) }
             splash = null
             splashGone = true
-            LangDialog(this)
+            ArkDialog(this)
                 .setTitle(scope)
                 .setMessage(detail)
                 .setPositiveButton("知道了", null)
@@ -6863,7 +6932,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 ink: g('--ink'), ink2: g('--ink-2'), ink3: g('--ink-3'),
                 brand: g('--brand'), brandInk: g('--brand-ink'),
                 nativeTop: g('--native-top'), nativeBottom: g('--native-bottom'),
-                nativeStatus: g('--native-status'), nativeNav: g('--native-nav')
+                nativeStatus: g('--native-status'), nativeNav: g('--native-nav'),
+                nativeAccent: g('--native-accent')
               });
             })();
         """
