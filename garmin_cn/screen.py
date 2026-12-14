@@ -66,12 +66,15 @@ _BASE = """
 .rc-num{font-variant-numeric:tabular-nums;font-weight:600;
   color:var(--ink,#E8F0FB)}
 
-/* 面板：平底色 + 发丝线，和 app 其它卡片一致。
-   原来叠了两层：168° 渐进底 + 顶部一道蓝色高光，一屏六块就是六道高光，
-   卡片边缘看着发脏。 */
+/* 面板：平底色 + 发丝线 + 轻量浮影，和 app 其它卡片一致。 */
 .rc-panel{position:relative;overflow:hidden;border-radius:var(--r-3,18px);padding:12px;
-  background:var(--surface,#0D141F);
-  border:1px solid var(--line,rgba(255,255,255,.065))}
+  background:var(--surface,#0E1624);
+  border:1px solid var(--line,rgba(255,255,255,.075));
+  box-shadow:var(--e1)}
+.rc-hero-panel{border-color:var(--line-brand);box-shadow:var(--e2);
+  background:
+    radial-gradient(320px 180px at 88% -8%, var(--brand-soft), transparent 70%),
+    var(--surface,#0E1624)}
 .rc-panel>*{position:relative;z-index:1}
 .rc-panel-hd{display:flex;align-items:baseline;justify-content:space-between;
   gap:8px;margin:0 0 8px}
@@ -101,7 +104,7 @@ _BASE = """
   grid-template-areas:"n v" "b b";gap:5px 6px;align-items:center;min-width:0}
 .rc-part .n{grid-area:n;font-size:var(--fs-micro,11px);color:var(--ink-3,#7A8DA4);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rc-part .b{grid-area:b;height:3px;border-radius:999px;background:rgba(255,255,255,.09);
+.rc-part .b{grid-area:b;height:3px;border-radius:999px;background:var(--line-strong);
   overflow:hidden;min-width:0}
 .rc-part .b i{display:block;height:100%;border-radius:999px;
   background:linear-gradient(90deg,var(--brand,#3B82F6),var(--brand-ink,#9CC6FF))}
@@ -127,8 +130,8 @@ _BASE = """
   justify-content:space-between;gap:8px;padding:0 2px 2px}
 .rc-load .item{padding:0 12px;border-right:1px solid var(--line2,var(--line));
   min-width:0}
-.rc-load .item:first-child{padding-left:2px}
-.rc-load .item:last-child{border-right:0}
+.rc-load-hd + .item,.rc-load .item:first-child{padding-left:2px}
+.rc-load .item:nth-child(4),.rc-load .item:last-child{border-right:0}
 .rc-load .k{font-size:11px;color:var(--muted,#7C8FA8)}
 .rc-load .v{font-size:20px;margin-top:1px;line-height:1.25}
 .rc-load .w{font-size:11px;color:var(--faint,#7689A2)}
@@ -151,7 +154,7 @@ _BASE = """
    白占 90px，设计语言里最忌这种空。压成一行 32 高的触控目标，右边给动作词。 */
 .rc-nap{flex-wrap:nowrap;align-items:center;justify-content:space-between;
   min-height:32px;margin-top:6px;padding-top:4px;text-decoration:none;font-size:12px}
-.rc-nap b{font-weight:600;color:var(--acc,#4C8DFF);white-space:nowrap}
+.rc-nap b{font-weight:600;color:var(--brand-ink);white-space:nowrap}
 /* 身体数据 2×2：--surface-2 底、**无边框**。
    原来是「半透明底 + 1px 蓝边」套在大卡里，正是设计语言 §4.3 禁止的
    「卡里套卡」——两层描边叠在一起，边缘会显脏。 */
@@ -189,7 +192,7 @@ _BASE = """
    7 天」才知道是哪场比赛，语序和真正关心的顺序是反的。 */
 .rc-up{display:flex;align-items:center;gap:10px;padding:9px 2px;
   border-top:1px solid var(--line,rgba(255,255,255,.065))}
-.rc-up:first-of-type{border-top:0}
+.rc-up:first-of-type,.rc-panel-hd + .rc-up{border-top:0}
 .rc-up-t{flex:1;min-width:0}
 .rc-up-t .tt{font-size:var(--fs-body,14px);font-weight:600;color:var(--ink,#E9F0F8);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -276,11 +279,14 @@ a.rc-up-t .tt::after{content:" ›";color:var(--ink-3,#7A8DA4);font-weight:400}
 .rc-beian{margin-top:6px;font-size:11px;color:var(--faint,#7689A2);
   text-align:center;line-height:1.7;word-break:break-all}
 .rc-beian a{color:inherit;text-decoration:none;
+  display:inline-flex;align-items:center;min-height:40px;
   border-bottom:1px solid var(--line-strong,var(--line))}
 .rc-beian span{margin:0 6px}
 /* 「关于」里那三条带标签：左对齐、行距松一点，读起来像一份清单 */
-.rc-beian.labeled{text-align:left;line-height:2}
-.rc-beian.labeled div{display:flex;gap:8px}
+.rc-beian.labeled{text-align:left;line-height:1.5}
+.rc-beian.labeled div{display:flex;align-items:center;gap:8px;min-height:40px}
+.rc-beian.labeled a{border-bottom:0;text-decoration:underline;text-underline-offset:3px;
+  text-decoration-color:var(--line-strong,var(--line))}
 .rc-beian.labeled span{color:var(--faint,#7689A2);min-width:56px}
 @media(max-width:380px){
   .rc-hero{gap:10px}
@@ -393,7 +399,7 @@ _LAND = """
   background:var(--surface-2,#111B29)}
 .rc-load .item{display:flex;align-items:baseline;gap:8px;padding:2px 0;
   border-right:0;border-bottom:1px solid var(--line2,var(--line))}
-.rc-load .item:last-child{border-bottom:0}
+.rc-load .item:nth-child(4),.rc-load .item:last-child{border-bottom:0}
 .rc-load .k,.rc-load .w{white-space:nowrap}
 .rc-load .w{margin-left:auto}
 .rc-load .v{font-size:15px}
@@ -525,8 +531,7 @@ _CUSTOM = """
 }
 /* 远程模块懒加载占位：一个会呼吸的骨架，别让首页出现一块死白 */
 .rc-lazy .sk{height:74px;border-radius:14px;
-  background:linear-gradient(90deg,rgba(96,165,250,.07),
-    rgba(96,165,250,.16),rgba(96,165,250,.07));
+  background:linear-gradient(90deg,var(--surface-2) 25%,var(--surface-3) 50%,var(--surface-2) 75%);
   background-size:200% 100%;animation:rc-sk 1.2s linear infinite}
 @keyframes rc-sk{from{background-position:200% 0}to{background-position:-200% 0}}
 /* 自定义模块内部的层级：区块小标比首页一级标题低一档 */
@@ -546,7 +551,7 @@ _CUSTOM = """
 .rc-ai-ul i.yes{color:var(--ok)}
 .rc-ai-ul i.no{color:var(--bad)}
 .rc-ai-warn{margin-top:10px;padding:9px 11px;border-radius:14px;
-  background:rgba(230,160,90,.12);color:#f0c48a;font-size:12px;
+  background:var(--warn-soft);color:var(--warn);font-size:12px;
   line-height:1.55}
 .rc-ai-note{font-size:14px;line-height:1.7;color:var(--ink2);
   margin:2px 0 6px}
@@ -595,8 +600,8 @@ _FOLD = """
 .rc-fold-clip{position:relative;min-width:0}
 .rc-foldbtn{display:none}
 .rc-js .rc-foldbtn{display:flex;align-items:center;justify-content:center;
-  position:absolute;right:8px;bottom:6px;width:26px;height:26px;padding:0;
-  border:0;border-radius:10px;background:transparent;color:var(--ink2);
+  position:absolute;right:4px;bottom:0;width:40px;height:40px;padding:0;
+  border:0;border-radius:10px;background:transparent;color:var(--ink-3);
   font-size:0;line-height:0;cursor:pointer;z-index:3}
 .rc-js .rc-foldbtn:active{background:var(--brand-soft);color:var(--brand-ink)}
 .rc-foldchev{width:8px;height:8px;border-right:1.5px solid currentColor;
@@ -678,15 +683,15 @@ def ring_svg(score, *, alert: bool = False) -> str:
         '<stop offset="0" stop-color="#22D3EE"/>'
         '<stop offset="1" stop-color="#3B82F6"/></linearGradient></defs>'
         '<circle cx="54" cy="54" r="45" fill="none" '
-        'stroke="rgba(96,165,250,.14)" stroke-width="9"/>'
+        'stroke="var(--line-strong,rgba(96,165,250,.14))" stroke-width="9"/>'
         f'<circle cx="54" cy="54" r="45" fill="none" stroke="url(#rc-ring)" '
         f'stroke-width="9" stroke-linecap="round" '
         f'stroke-dasharray="{dash:.2f} {RING_C:.2f}" '
         'transform="rotate(-90 54 54)"/>'
         f'<text x="54" y="59" text-anchor="middle" font-size="26" '
-        f'font-weight="700" fill="#E8F0FB">{txt}</text>'
+        f'font-weight="600" fill="var(--ink,#EDF3FA)">{txt}</text>'
         '<text x="54" y="75" text-anchor="middle" font-size="11" '
-        'fill="#7C8FA8">恢复度</text></svg>')
+        'fill="var(--ink-3,#8296AE)">恢复度</text></svg>')
 
 
 def part_rows(parts: list[dict], n: int = 3) -> str:
@@ -752,8 +757,8 @@ def load_chart(ctl, atl, *, w: int = 360, h: int = 96) -> str:
         'stroke-width="2" stroke-linejoin="round" stroke-linecap="round" '
         'opacity=".75"/>'
         '</svg><div class="lg">'
-        '<span><i style="background:#5EA0FF"></i>CTL · 42 天指数均线</span>'
-        '<span><i style="background:#8CC2FF"></i>ATL · 近 7 天疲劳</span>'
+        '<span><i style="background:var(--brand,#5EA0FF)"></i>长期体能（42 天）</span>'
+        '<span><i style="background:var(--brand-ink,#8CC2FF)"></i>近期疲劳（7 天）</span>'
         '</div>')
 
 

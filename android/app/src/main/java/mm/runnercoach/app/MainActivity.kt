@@ -628,14 +628,14 @@ class MainActivity : Activity() {
         val safe = detail.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         val html = """<!doctype html><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
-<body style="margin:0;background:#070B12;color:#dbe3ee;font:15px/1.7 system-ui,-apple-system,'PingFang SC',sans-serif">
-<div style="padding:56px 24px">
-<div style="font-size:17px;font-weight:600;margin-bottom:8px">这一页没打开</div>
-<p style="color:#8fa4bf;font-size:13px;margin:0 0 20px;word-break:break-all">
-本地服务返回：$safe<br>$url</p>
-<a href="$retry" style="display:inline-block;padding:10px 18px;border-radius:10px;
-background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">重试</a>
-</div></body>"""
+<body style="margin:0;background:#070B12;color:#EDF3FA;font:15px/1.7 system-ui,-apple-system,'PingFang SC',sans-serif">
+<div style="padding:48px 20px"><div style="padding:20px;border-radius:18px;background:#0E1624;border:1px solid rgba(255,255,255,.075)">
+<div style="font-size:18px;font-weight:600;margin-bottom:8px">页面暂时无法打开</div>
+<p style="color:#8296AE;font-size:12px;margin:0 0 20px;word-break:break-all">
+服务响应异常：$safe<br>$url</p>
+<a href="$retry" style="display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:999px;
+background:#2563EB;color:#F4F8FF;font-size:14px;font-weight:600;text-decoration:none">重试</a>
+</div></div></body>"""
         web.loadUrl("data:text/html;charset=utf-8," + android.net.Uri.encode(html))
     }
 
@@ -893,7 +893,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
     private fun buildTabBar(): LinearLayout {
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(0xFF080D15.toInt())
+            setBackgroundColor(0xFF0E1624.toInt())
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
         navBar = nav
@@ -1514,12 +1514,12 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val g = secrets.email()
         val c = secrets.corosEmail()
         row(R.drawable.ic_logo_garmin, "Garmin 佳明国区",
-            if (g.isNullOrBlank()) "邮箱密码 + 邮箱验证码" else "已登录 $g · 查看账号 / 更换"
+            if (g.isNullOrBlank()) "浏览器登录或配置官方 API 密钥" else "已登录 $g · 查看或更换账号"
         ) { openAccount("garmin") }
-        box.addView(View(this).apply { setBackgroundColor(0xFF16202F.toInt()) },
+        box.addView(View(this).apply { setBackgroundColor(0x14FFFFFF) },
             LinearLayout.LayoutParams(MATCH_PARENT, 1))
         row(R.drawable.ic_logo_coros, "COROS 高驰",
-            if (c.isNullOrBlank()) "邮箱密码（Training Hub）· token 自动续期" else "已登录 $c · 查看账号 / 更换"
+            if (c.isNullOrBlank()) "高驰账号登录 · 登录状态自动续期" else "已登录 $c · 查看或更换账号"
         ) { openAccount("coros") }
 
         LangDialog(this)
@@ -2127,8 +2127,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val items = j.optJSONArray("items") ?: JSONArray()
         if (items.length() == 0) {
             toast(if (note.isBlank())
-                "没认出食物。点「拍照记饮食」再加一句描述（主食多少、几个菜）会更准"
-            else "还是没认出食物，换个角度再拍一张")
+                "未能识别出食物，点「拍照 / 描述」并补充份量说明会更准确"
+            else "未能识别出食物，可换个角度再拍一张")
             return
         }
         val total = j.optJSONObject("total") ?: JSONObject()
@@ -2357,8 +2357,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                             .setMessage(
                                 "高驰返回的内容里没有可识别的睡眠记录。\n\n" +
                                     "常见原因：手表没戴过夜 / 没开睡眠监测 / 账号里这段日期确实为空。\n\n" +
-                                    (if (raw.isBlank()) "（接口没有返回任何文本）"
-                                     else "接口原文（可截图发我）：\n$raw")
+                                    (if (raw.isBlank()) "（未返回额外数据）"
+                                     else "原始返回内容（反馈时可附上截图）：\n$raw")
                             )
                             .setPositiveButton("知道了", null)
                             .show()
@@ -3002,15 +3002,11 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
             .setTitle("为什么没有拍摄时间")
             .setMessage(
                 "$why\n\n" +
-                    "影响：回放里这段只能按数量均匀铺开，位置不准。\n\n" +
-                    "常见原因是视频被剪辑、转发或重封装后，拍摄时间" +
-                    "（mvhd.creation_time）被清掉了。很多手机把拍摄时间只写在" +
-                    "相册数据库或视频日期标签里，mp4 文件本身并没有。\n" +
-                    "这一版在选片那一刻就把相册时间、视频日期标签、原始文件名" +
-                    "和剪辑前源文件一起取出来，登记时会写进成品，所以：\n" +
-                    "· 新加的视频会自动显示「拍摄」；\n" +
-                    "· 老素材的时间在当初剪辑时就丢了，点「重新读取时间」再试一次，\n" +
-                    "  仍读不到就删掉这条，重新从相册添加。")
+                    "影响：回放时这段素材只能按数量均匀分布，可能与实际路线位置略有偏差。\n\n" +
+                    "常见原因：视频经过剪辑、转发或压缩后，原拍摄时间信息常会被清除。\n\n" +
+                    "建议处理：\n" +
+                    "· 新添加的视频会自动尝试从相册读取拍摄时间；\n" +
+                    "· 已有素材可点击「重新读取时间」尝试恢复，若仍无法读取，可删除后重新从相册原图/原视频添加。")
             .setPositiveButton("知道了", null)
             .show()
     }
@@ -4119,7 +4115,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 if (silent && prefs.getString("update_skipped", "") == tag) return@ui
                 val notes = r.optString("notes", "")
                 val tv = TextView(this).apply {
-                    text = notes.ifBlank { "本次更新未提供说明。下载完会自动打开发安装器。" }
+                    text = notes.ifBlank { "本次更新未提供说明，下载完成后将自动打开安装器。" }
                     textSize = 13f
                     setPadding(dp(20), dp(8), dp(20), dp(8))
                 }
@@ -4167,8 +4163,8 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
         val dlg = LangDialog(this)
             .setTitle("正在下载 " + release.optString("latest"))
             .setMessage(if (sizeMb > 0.5)
-                String.format("安装包 %.0f MB，请保持网络畅通。下载完会自动打开发安装器。", sizeMb)
-            else "正在下载，下载完会自动打开发安装器。")
+                String.format("安装包约 %.0f MB，请保持网络畅通，下载完成后将自动打开安装器。", sizeMb)
+            else "正在下载安装包，完成后将自动打开安装器。")
             .setCancelable(false)
             .create()
         dlg.show()
@@ -6508,7 +6504,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
                 "由日历在到期时弹出通知，不用打开这个 App。\n\n" +
                 "需要日历读写权限；事件写在你的默认日历里，描述带 " +
                 "#RunnerCoach 标记。改期、填好行程、删行程后会自动同步，" +
-                "手动删掉的事件下次同步会补回；要彻底停止请点「关闭并清除」。\n\n" +
+                "手动删掉的事件下次同步会补回；如需彻底停止请点「关闭并删除提醒」。\n\n" +
                 "当前状态：" + (if (on) "已开启" else "未开启"))
             .setPositiveButton("立即同步") { _, _ -> startCalendarSync(false) }
             .setNegativeButton("关闭并删除提醒") { _, _ -> disableCalendar() }
@@ -6874,7 +6870,7 @@ background:#17325a;border:1px solid #2f5c9e;color:#cfe2ff;text-decoration:none">
               if (window.__gcBound) return;
               window.__gcBound = true;
               var s = document.createElement('style');
-              s.textContent = 'tr[data-aid]{cursor:pointer} tr[data-aid]:active{background:rgba(23,132,95,.08)}';
+              s.textContent = 'tr[data-aid]{cursor:pointer} tr[data-aid]:active{background:var(--brand-soft,rgba(37,99,235,.15))}';
               document.head.appendChild(s);
               document.addEventListener('click', function(e){
                 var n = e.target;

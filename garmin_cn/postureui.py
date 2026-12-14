@@ -61,8 +61,8 @@ CSS = """
   color:var(--brand-ink)}
 .pt-pmvs{margin-top:6px}
 .pt-pmv+.pt-pmv{border-top:1px solid var(--line)}
-.pt-pmv.on{margin:0 -16px;padding:0 16px;border-radius:12px;
-  background:rgba(255,255,255,.025)}
+.pt-pmv.on{margin:0 -16px;padding:0 16px;border-radius:14px;
+  background:var(--surface-2)}
 .pt-pmrow{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;
   gap:1px 8px;padding:9px 0;border:0;background:none;color:inherit;font:inherit;
   text-align:left}
@@ -76,16 +76,16 @@ CSS = """
 .pt-pms{grid-column:1/-1;overflow:hidden;font-size:11px;color:var(--ink-3);
   text-overflow:ellipsis;white-space:nowrap}
 .pt-pmbody{padding:2px 0 14px}
-.pt-pmline{display:flex;gap:8px;margin:8px 0 0;font-size:13px;line-height:1.6;
+.pt-pmline{display:flex;gap:8px;margin:8px 0 0;font-size:14px;line-height:1.6;
   color:var(--ink-2)}
 .pt-pmline>b{flex:none;width:46px;padding-top:2px;font-size:11px;font-weight:500;
   color:var(--ink-3)}
 .pt-partwrap{display:flex;align-items:center;gap:10px;padding:8px 10px;
-  border-radius:12px;background:var(--surface-2);border:1px solid var(--line)}
+  border-radius:14px;background:var(--surface-2);border:1px solid var(--line)}
 .pt-partwrap .part{flex:none;width:132px;height:96px}
 .pt-partwrap>span{font-size:11px;line-height:1.6;color:var(--ink-3)}
 .pt-mini{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
-.pt-mini>summary{cursor:pointer;font-size:13px;color:var(--ink-3);list-style:none}
+.pt-mini>summary{cursor:pointer;font-size:12px;color:var(--ink-3);list-style:none}
 .pt-mini>summary::-webkit-details-marker{display:none}
 .pt-mini>summary::before{content:"＋ ";color:var(--brand-ink)}
 .pt-mini[open]>summary::before{content:"− "}
@@ -93,8 +93,8 @@ CSS = """
 .pt-chklist li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;
   padding:7px 0;border-bottom:1px dashed var(--line)}
 .pt-chklist li:last-child{border-bottom:0}
-.pt-chklist b{font-size:13px;font-weight:600;color:var(--ink)}
-.pt-chklist span,.pt-chklist .rep{font-size:13px;color:var(--ink-3);
+.pt-chklist b{font-size:14px;font-weight:600;color:var(--ink)}
+.pt-chklist span,.pt-chklist .rep{font-size:12px;color:var(--ink-3);
   white-space:nowrap;font-variant-numeric:tabular-nums}
 .pt-chklist em{grid-column:1/-1;font-style:normal;font-size:11px;line-height:1.55;
   color:var(--ink-3)}
@@ -110,17 +110,17 @@ CSS = """
   cursor:pointer;list-style:none}
 .pt-rcitem>summary::-webkit-details-marker{display:none}
 .pt-rcitem b{font-size:15px;font-weight:600}
-.pt-rcitem summary>span{font-size:13px;text-align:right}
+.pt-rcitem summary>span{font-size:12px;text-align:right}
 .pt-rcitem summary>em{grid-column:1/-1;font-style:normal;font-size:11px;
   color:var(--ink-3)}
 .pt-trrow{display:flex;align-items:center;gap:10px;padding:7px 0;
   border-bottom:1px solid var(--line)}
 .pt-trrow:last-of-type{border-bottom:0}
-.pt-trrow>span{flex:1;min-width:0;font-size:13px;overflow:hidden;
+.pt-trrow>span{flex:1;min-width:0;font-size:14px;overflow:hidden;
   text-overflow:ellipsis;white-space:nowrap}
 .pt-trrow em{font-style:normal;font-size:11px;white-space:nowrap}
-.pt-err{margin:10px 0 0;padding:10px 12px;border-radius:10px;font-size:13px;
-  line-height:1.6;border-left:3px solid var(--bad);background:var(--bad-soft,#3a1c1c);
+.pt-err{margin:10px 0 0;padding:10px 12px;border-radius:10px;font-size:12px;
+  line-height:1.6;border-left:3px solid var(--bad);background:var(--bad-soft);
   color:var(--ink-2)}
 """
 
@@ -134,7 +134,14 @@ JS = """<script>
   function showTab(g){
     cur = g;
     $$('.pt-pseg button').forEach(function(b){ b.classList.toggle('on', b.dataset.g === g); });
-    $$('.pt-pmv').forEach(function(el){ el.hidden = el.dataset.group !== g; });
+    var cnt = 0;
+    $$('.pt-pmv').forEach(function(el){
+      var hide = el.dataset.group !== g;
+      el.hidden = hide;
+      if (!hide) cnt++;
+    });
+    var win = $('#moves .pt-win');
+    if (win) win.textContent = cnt + ' 项';
   }
   $$('.pt-pseg button').forEach(function(b){
     b.addEventListener('click', function(){ showTab(b.dataset.g); });
@@ -346,7 +353,7 @@ def _moves(home: dict | None, done: dict, tab: str) -> str:
     rows = []
     for m in moves:
         r = done.get(m["id"])
-        shown = "none" if m["group"] == tab else ""
+        is_hidden = m["group"] != tab
         stat = (f'<span class="pt-pmstat lv-{r["brief"]["level"]}">'
                 f'{STATE.get(r["brief"]["level"], "已评")}</span>'
                 if r else '<span class="pt-pmstat">未评</span>')
@@ -357,8 +364,8 @@ def _moves(home: dict | None, done: dict, tab: str) -> str:
             f'｜明显：{_esc(c["levels"]["clear"])}</em></li>'
             for c in m.get("checks") or [])
         rows.append(
-            f'<div class="pt-pmv{" on" if m["id"] == tab and False else ""}" '
-            f'id="mv-{m["id"]}" data-group="{m["group"]}"{f" hidden" if shown else ""}>'
+            f'<div class="pt-pmv" '
+            f'id="mv-{m["id"]}" data-group="{m["group"]}"{" hidden" if is_hidden else ""}>'
             f'<button type="button" class="pt-pmrow" data-mv="{m["id"]}">'
             f'<span class="pt-pmt">{_esc(m["name"])}</span>{stat}'
             f'<span class="pt-pms">{sub}</span></button>'
@@ -534,9 +541,8 @@ def render(web: bool = False) -> str:
     tab = next((m["group"] for m in moves), "lower")
 
     if home is None:
-        body = ('<section class="card"><b>这一页只在那台手机上能用</b>'
-                '<p class="note">判读要把照片发给你自己配置的模型服务，结果也存在'
-                '手机本机。网页版没有这两样东西，这一页做不了。</p></section>')
+        body = ('<section class="card"><b>暂时无法读取体态评估数据</b>'
+                '<p class="note">请先确认已完成模型服务配置，稍后重试。</p></section>')
         if err:
             body += f'<div class="pt-err">{_esc(err)}</div>'
     else:

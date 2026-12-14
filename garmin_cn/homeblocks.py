@@ -68,8 +68,8 @@ def hist_overview() -> str:
 
     try:
         stats = A.history_stats(None, None, "run") or {}
-    except Exception as e:      # noqa: BLE001 - 首页不能因为一块可选内容变空
-        return _panel("历史概览", _prompt(f"读不到历史统计：{type(e).__name__}",
+    except Exception:      # noqa: BLE001 - 首页不能因为一块可选内容变空
+        return _panel("历史概览", _prompt("暂时无法读取历史统计，请稍后重试。",
                                           "/history", "打开历史"))
     total = stats.get("total") or {}
     if not stats.get("ok") or not int(total.get("count") or 0):
@@ -101,7 +101,7 @@ def hist_overview() -> str:
                  + '</div>')
     more = ('<div class="pager"><a class="btn sm" href="/history">'
             '看全部历史 →</a></div>')
-    return _panel("历史概览", hero + chart + more, win="本机 · 离线")
+    return _panel("历史概览", hero + chart + more, win="跑步 · 近 12 个月")
 
 
 def hist_recent() -> str:
@@ -111,8 +111,8 @@ def hist_recent() -> str:
 
     try:
         r = A.activities(None, None, None, 5, 0) or {}
-    except Exception as e:      # noqa: BLE001
-        return _panel("最近 5 条活动", _prompt(f"读不到活动：{type(e).__name__}",
+    except Exception:      # noqa: BLE001
+        return _panel("最近 5 条活动", _prompt("暂时无法读取活动记录，请稍后重试。",
                                                "/history", "打开历史"))
     if not r.get("ok"):
         return _panel("最近 5 条活动", _prompt(str(r.get("error") or "读取失败"),
@@ -150,7 +150,7 @@ def tools() -> str:
         act("⇧", "导入到高驰", "预览训练课表", href="/training"),
         act("!", "诊断日志", "复制日志排查问题", action="diag"),
     ])
-    return _panel("常用工具", tiles, win="本机动作")
+    return _panel("常用工具", tiles, win="快捷入口")
 
 
 # ---------------------------------------------------------------- 饮食
@@ -205,7 +205,7 @@ _MEAL_JS = """<script>(function(){
   }
   function itemsText(m){
     var its=(m||{}).items||[];
-    if(!its.length)return '今天还没有记录。点上面的快捷食物，或点「拍照 / 描述」。';
+    if(!its.length)return '今天还没有记录，点选上方快捷食物或「拍照 / 描述」即可记下。';
     return its.slice(-4).map(function(x){
       return (x.time?x.time+' ':'')+(x.name||'')+(x.kcal?(' '+Math.round(x.kcal)+' kcal'):'');
     }).join('，')+(its.length>4?' …':'');
@@ -232,14 +232,14 @@ _MEAL_JS = """<script>(function(){
       body:JSON.stringify({items:Array.from(picked.values())})
     }).then(function(r){return r.json();})
       .then(function(j){
-        if(!j||!j.ok)throw new Error((j&&j.error)||'没记上');
+        if(!j||!j.ok)throw new Error((j&&j.error)||'记录失败');
         var m=j.meal||{};
         sum.textContent=mealText(m);
         items.textContent=itemsText(m);
-        note.textContent='已记下';
+        note.textContent='已记录';
         clear();
       })
-      .catch(function(e){note.textContent='没记上：'+(e.message||e);go.disabled=false;});
+      .catch(function(e){note.textContent='记录失败：'+(e.message||e);go.disabled=false;});
   });
   paint();
 })();</script>"""
@@ -282,7 +282,7 @@ def meal() -> str:
         + (f' {int(round(float(x.get("kcal") or 0)))} kcal'
            if x.get("kcal") else "")
         for x in its[-4:]) + (" …" if len(its) > 4 else "")) if its else \
-        "今天还没有记录。点上面的快捷食物，或者去 AI 教练拍照/描述。"
+        "今天还没有记录，点选上方快捷食物或「拍照 / 描述」即可记下。"
     body = (
         '<div class="rc-meal-actions">'
         '<button class="btn sm" type="button" id="rc-meal-shot">'
@@ -310,25 +310,27 @@ _NAP_JS = """<script>(function(){
   if(!root)return;
   var win=document.getElementById('rc-nap-win');
   var note=document.getElementById('rc-nap-note');
+  var del=root.querySelector('[data-del]');
   function paint(m){
     var n=Number((m||{}).minutes)||0;
-    if(win)win.textContent=n?('今天 '+n+' 分'):'还没记';
-    if(note)note.textContent=n?'已记 '+n+' 分，撤销后回到佳明数据。':'点一个时长就记下，不用跳页。';
+    if(win)win.textContent=n?('今天 '+n+' 分'):'尚未记录';
+    if(note)note.textContent=n?'已记录 '+n+' 分钟，点击撤销可恢复手表数据。':'点选时长即可记录。';
+    if(del)del.hidden=!n;
     var line=document.querySelector('[data-key="body"] .rc-nap');
     if(line)line.innerHTML=(n?('今日小睡 '+n+' 分'):'午睡漏记了？')+'<b>补录 →</b>';
   }
-  function send(minutes,del){
+  function send(minutes,delFlag){
     var body={date:root.getAttribute('data-date')};
-    if(del)body.del=true; else body.minutes=minutes;
+    if(delFlag)body.del=true; else body.minutes=minutes;
     Array.prototype.forEach.call(root.querySelectorAll('button'),function(b){b.disabled=true;});
     fetch('/__nap/quick',{
       method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
     }).then(function(r){return r.json();})
       .then(function(j){
-        if(!j||!j.ok)throw new Error((j&&j.error)||'没记上');
+        if(!j||!j.ok)throw new Error((j&&j.error)||'记录失败');
         paint(j);
-      }).catch(function(e){if(note)note.textContent='没记上：'+(e.message||e);})
+      }).catch(function(e){if(note)note.textContent='记录失败：'+(e.message||e);})
       .then(function(){
         Array.prototype.forEach.call(root.querySelectorAll('button'),function(b){b.disabled=false;});
       });
@@ -336,7 +338,6 @@ _NAP_JS = """<script>(function(){
   Array.prototype.forEach.call(root.querySelectorAll('[data-min]'),function(b){
     b.addEventListener('click',function(){send(Number(b.getAttribute('data-min')));});
   });
-  var del=root.querySelector('[data-del]');
   if(del)del.addEventListener('click',function(){send(0,true);});
 })();</script>"""
 
@@ -367,17 +368,16 @@ def nap() -> str:
         bits.append(f"佳明 {g} 分")
     if m:
         bits.append(f"手动 {m} 分")
-    header = " · ".join(bits) or "还没记"
-    note = ("佳明已有记录时，手动补录只在佳明没有该段时生效。"
-            if g else "点一个时长就记下，不用跳页。")
+    header = " · ".join(bits) or "尚未记录"
+    note = ("若手表已有小睡记录，将以手表数据为准，不会重复计算。"
+            if g else "点选时长即可记录。")
     body = (
         '<div class="rc-quickrow">'
         '<span class="rc-quickrow-k">今天</span>'
         '<div class="rc-quickbtns">'
         + "".join(f'<button type="button" class="rc-quickbtn" data-min="{v}">'
                   f'{v}′</button>' for v in (15, 30, 60, 90))
-        + ('<button type="button" class="rc-quickbtn ghost" data-del="1">撤销</button>'
-           if m else "")
+        + f'<button type="button" class="rc-quickbtn ghost" data-del="1"{"" if m else " hidden"}>撤销</button>'
         + '</div></div>'
         f'<div class="rc-quicknote" id="rc-nap-note">{esc(note)}</div>'
         '<div class="pager"><a class="btn sm" href="/nap">近 7 天 →</a></div>')
@@ -459,7 +459,7 @@ def weight() -> str:
         '<button class="btn primary sm" type="button" id="rc-weight-go">保存</button>'
         '</div>'
         '<div class="rc-quicknote" id="rc-weight-note">'
-        '手动记录优先于同日体脂秤数据；只写本机。</div>'
+        '同日若有体脂秤记录，将以手动填写为准；数据仅保存在本机。</div>'
         '<div class="pager"><a class="btn sm" href="/ai#weight">看体重趋势 →</a></div>')
     return (_panel("记体重", body, win=win)
             .replace('class="rc-panel"', 'class="rc-panel" id="rc-weight"', 1)
@@ -485,23 +485,22 @@ _REST_JS = """<script>(function(){
       body:JSON.stringify({rest:rest})
     }).then(function(r){return r.json();})
       .then(function(j){
-        if(!j||!j.ok)throw new Error((j&&j.error)||'没保存');
+        if(!j||!j.ok)throw new Error((j&&j.error)||'保存失败');
         var now=!!j.rest;
         b.setAttribute('data-rest',now?'0':'1');
         b.textContent=now?'恢复课表':'今天改休息';
         if(win)win.textContent='今天 · '+(now?'休息':(j.title||'训练'));
-        note.textContent=now?'已改为休息（本机覆盖，可恢复）':'已恢复来源课表';
-        // 计划卡也在首页时，别让它还显示旧课名
+        note.textContent=now?'今天已改为休息（可随时恢复）':'已恢复原定课表';
         var plan=document.querySelector('[data-key="plan"] .rc-plan');
         if(plan){
           var t=plan.querySelector('.t');
           var d=plan.querySelector('.d');
           var pill=plan.querySelector('.pill');
           if(t)t.textContent=now?'休息':(j.title||'训练');
-          if(d)d.textContent=now?'已改为休息（本机覆盖）':'已恢复来源课表';
-          if(pill)pill.textContent=now?'休息':'';
+          if(d)d.textContent=now?'今天已手动改为休息':'已恢复原定课表';
+          if(pill){pill.textContent=now?'休息':'';pill.hidden=!now;}
         }
-      }).catch(function(e){note.textContent='没保存：'+(e.message||e);})
+      }).catch(function(e){note.textContent='保存失败：'+(e.message||e);})
       .then(function(){b.disabled=false;});
   });
 })();</script>"""
@@ -543,7 +542,7 @@ def rest() -> str:
         '<div class="rc-quickrow">'
         '<span class="rc-quickrow-k">今天</span>'
         '<span class="rc-quickmsg" id="rc-rest-note">'
-        + ("当前是本机覆盖的休息日" if is_rest else "按来源课表执行")
+        + ("今天已手动改为休息" if is_rest else "按原定课表执行")
         + '</span></div>'
         f'<button class="btn {"ghost" if is_rest else "primary"} sm" type="button" '
         f'id="rc-rest-go" data-rest="{0 if is_rest else 1}">'
@@ -575,10 +574,10 @@ def ai_today() -> str:
         return hit
     try:
         j = aicoach.daily_advice()
-    except Exception as e:      # noqa: BLE001 - 只坏这一张卡
+    except Exception:      # noqa: BLE001 - 只坏这一张卡
         return _fail_block("ai_today", _panel(
             "AI 今日建议",
-            _prompt(f"生成失败：{type(e).__name__}", "/ai", "打开 AI 教练")))
+            _prompt("暂时无法生成今日建议，请稍后重试。", "/ai", "打开 AI 教练")))
     if not j.get("ok"):
         html = _panel("AI 今日建议", _ai_unavailable(j))
         # 「没开/没配」不节流：用户去设置一下回来就该能试；
@@ -607,16 +606,17 @@ def ai_today() -> str:
                  f'<span class="fx">›</span></summary>'
                  f'<div class="foldbody"><p class="note">{esc(j.get("why"))}</p>'
                  '</div></details>')
-    meta = ("缓存" if j.get("cached") else "刚刚生成")
-    body += (f'<div class="rc-ai-meta">{esc(str(j.get("model") or ""))}'
-             f' · {esc(meta)}</div>'
+    meta = ("今日已生成" if j.get("cached") else "刚刚生成")
+    _m = str(j.get("model") or "")
+    _meta_txt = f"{_m} · {meta}" if _m else meta
+    body += (f'<div class="rc-ai-meta">{esc(_meta_txt)}</div>'
              '<div class="pager"><a class="btn sm" href="/ai#today">'
              '打开 AI 教练 →</a></div>')
     return _panel("AI 今日建议", body, win=str(j.get("date") or ""))
 
 
 def ai_coach() -> str:
-    """教练点评：只读缓存，不因为这 块去调一次模型（那是按次计费的）。"""
+    """教练点评：只读缓存，不因为这块去调一次模型（那是按次计费的）。"""
     from . import aicoach
 
     try:
@@ -625,7 +625,7 @@ def ai_coach() -> str:
         hit = None
     if not hit or not hit.get("text"):
         return _panel("教练点评",
-                      _prompt("今天还没生成点评。打开教练页会顺手写好。",
+                      _prompt("今天还没有教练点评，前往教练页即可生成。",
                               "/ai#today", "去教练页"))
     body = (f'<p class="rc-ai-note">{esc(hit.get("text"))}</p>'
             f'<div class="rc-ai-meta">{esc(str(hit.get("model") or ""))}'
@@ -688,9 +688,9 @@ def group() -> str:
         return hit
     try:
         r = G.groups()
-    except Exception as e:      # noqa: BLE001
+    except Exception:      # noqa: BLE001
         return _fail_block("group", _panel(
-            "训练小组", _prompt(f"连接组服务失败：{type(e).__name__}",
+            "训练小组", _prompt("暂时连不上小组服务，请稍后重试。",
                                 "/groups", "重试")))
     if not r.get("ok"):
         if r.get("need_login"):
@@ -744,7 +744,7 @@ def group() -> str:
         rank_html += ('<div class="rk-gap" aria-hidden="true">⋯</div>'
                       + _rank_row(my_at, rows[my_at - 1]))
     if not rank_html:
-        rank_html = '<p class="note">本周还没有人上报。打开 App 才会同步。</p>'
+        rank_html = '<p class="note">本周还没有队友同步记录，打开应用即可自动更新。</p>'
     rank_block = ('<div class="rc-g-sub">本周榜</div>'
                   '<div class="flat">' + rank_html + '</div>')
 

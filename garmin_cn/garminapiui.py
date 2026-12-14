@@ -92,27 +92,27 @@ def render(qs: dict | None = None, web: bool = False) -> str:
         hero = _hero(
             "还没连佳明",
             "配一张密钥，之后 90 天到一年不用再管：不要密码，"
-            "也不会半夜被弹「请重新登录」。",
-            "这条通道只读活动和健康数据；写训练计划到手表仍要登录一次。",
-            f'<a class="btn primary" href="{KEY_URL}">打开佳明设置页</a>')
+            "也不会半夜弹出重新登录提示。",
+            "此通道仅用于读取活动与健康数据；如需向手表推送训练计划，仍需浏览器登录一次。",
+            f'<a class="btn primary" href="{KEY_URL}" target="_blank" rel="noopener">打开佳明设置页</a>')
     elif expired:
         hero = _hero(
-            "密钥过期了",
-            "去佳明重新生成一张粘进来就行，历史和设置都不受影响。",
-            "过期期间同步会退回原来的登录通道，不会丢数据。",
-            f'<a class="btn primary" href="{KEY_URL}">重新生成一张</a>')
+            "密钥已过期",
+            "前往佳明重新生成个人 API 密钥并粘贴到下方，历史数据与设置均不受影响。",
+            "过期期间同步会自动回退至原登录通道，不会丢失数据。",
+            f'<a class="btn primary" href="{KEY_URL}" target="_blank" rel="noopener">前往重新生成</a>')
     else:
         life = f"还剩 {left} 天" if left is not None else "有效期未记录"
         warn = left is not None and left <= 7
         hero = _hero(
-            f"已连着佳明 · {life}",
-            "同步走这条通道，不再依赖两小时过期的网页会话。",
+            f"已连接佳明 · {life}",
+            "当前通过官方 API 同步数据，无需频繁重新登录。",
             f"密钥 ••••{_e(st.get('tail'))} · 上次同步 "
-            f"{_e(st.get('last_sync') or '还没跑过')}",
+            f"{_e(st.get('last_sync') or '尚未同步')}",
             ('<form method="post" action="' + form_act + '" style="margin:0">'
              '<button class="btn primary" name="action" value="sync">'
              '立即同步最近 7 天</button></form>'
-             + ('<a class="btn" href="#key">换一张 key</a>' if warn else '')))
+             + ('<a class="btn" href="#key">更换密钥</a>' if warn else '')))
 
     # ---- ② 数据区：三格 ----
     stats = ""
@@ -122,89 +122,83 @@ def render(qs: dict | None = None, web: bool = False) -> str:
         stats = ('<div class="grid three" style="margin-top:12px">'
                  + ui.stat("密钥剩余", _left_txt, "剩 7 天会提醒")
                  + ui.stat("上次同步", st.get("last_sync") or "—",
-                           "还没同步过" if not st.get("last_sync")
-                           else "可以随时手动跑")
+                           "尚未同步过" if not st.get("last_sync")
+                           else "可随时手动同步")
                  + ui.stat("密钥尾号", str(st.get("tail") or "—"), tail_hint)
                  + '</div>')
 
     # ---- ③ 辅助区 ----
-    steps = ('<div class="ga-h">怎么拿到 key</div>' + _steps()
-             + f'<div class="pager"><a class="btn" href="{KEY_URL}">'
+    steps = ('<div class="ga-h">如何获取个人 API 密钥</div>' + _steps()
+             + f'<div class="pager"><a class="btn" href="{KEY_URL}" target="_blank" rel="noopener">'
                '打开佳明「个人 API 令牌」页</a></div>')
 
     form = (
-        '<div class="ga-h" id="key">密钥</div>'
+        '<div class="ga-h" id="key">个人 API 密钥</div>'
         '<div class="card"><form class="ga-form" method="post" action="'
         + form_act + '">'
-        '<label for="gk">API Key</label>'
+        '<label for="gk">个人 API 密钥</label>'
         '<input id="gk" name="key" autocomplete="off" spellcheck="false" '
-        'autocapitalize="off" placeholder="粘贴个人 API Key">'
-        '<label for="gd">这张 key 在佳明那边选了多久</label>'
+        'autocapitalize="off" placeholder="粘贴个人 API 密钥">'
+        '<label for="gd">在佳明页面设置的有效期</label>'
         '<select id="gd" name="days">'
         '<option value="90" selected>90 天（推荐）</option>'
         '<option value="30">30 天</option>'
         '<option value="180">180 天</option>'
         '<option value="365">一年</option>'
         '</select>'
-        '<div class="note">只用来算「还剩几天」并提前提醒。</div>'
+        '<div class="note">仅用于计算剩余天数并提前提醒续期。</div>'
         '<div class="pager">'
         '<button class="btn primary" name="action" value="test">保存并测试</button>'
-        '<button class="btn" name="action" value="save">只保存</button>'
+        '<button class="btn" name="action" value="save">仅保存</button>'
         + ('<button class="btn danger" name="action" value="clear">清除</button>'
            if has else "")
         + '</div></form></div>')
 
     diff = (
-        '<div class="ga-h">它和「浏览器登录」有什么不同</div>'
+        '<div class="ga-h">与浏览器登录的区别</div>'
         '<div class="card"><div class="ga-def">'
-        '<div><b>凭据</b><span>这张 key 用 30 天到一年；换来的访问令牌 24 小时，'
-        '到期用 key 再换一次</span></div>'
-        '<div><b>要密码吗</b><span>不要，也不会弹人机验证或半夜要求重新登录</span></div>'
-        '<div><b>能拿到</b><span>活动（JSON 与原始 FIT）、日汇总、睡眠、HRV、'
-        '身体电量、压力、血氧、体重</span></div>'
-        '<div><b>拿不到</b><span>只读：不能把训练计划写进手表；VO2max 等高阶指标'
-        '佳明不在 API 里给</span></div>'
+        '<div><b>有效期</b><span>30 天至 1 年，期间自动续期无需反复登录</span></div>'
+        '<div><b>登录方式</b><span>无需密码，也不会弹出人机验证</span></div>'
+        '<div><b>可同步数据</b><span>运动记录（含完整轨迹与分圈）、日汇总、睡眠、HRV、'
+        '身体电量、压力、血氧与体重</span></div>'
+        '<div><b>限制</b><span>只读接口，无法向手表推送训练计划；VO2max 等部分高阶指标暂未开放</span></div>'
         '</div></div>')
 
-    legacy_note = ("写训练计划到手表、看课表日历都做不到（只读接口）。"
+    legacy_note = ("官方 API 为只读接口，暂无法向手表推送训练计划或读取课表日历。"
                    if web else
-                   "写训练计划到手表、看课表日历都做不到（只读接口），还是要走浏览器登录。"
-                   "那条通道会周期性过期（令牌两小时），但它是唯一能写的。")
-    legacy_act = ('<a class="btn" href="/app/connect">用密码或登录态连接佳明</a>'
+                   "官方 API 为只读接口，如需向手表推送训练计划或查看课表日历，请使用浏览器登录。")
+    legacy_act = ('<a class="btn" href="/app/connect">用佳明账号密码连接</a>'
                   if web else
                   '<button class="btn" data-act="login:garmin">用浏览器登录佳明</button>')
-    # 数据不全时自己先查一遍：同步只会说「成功」，拿不到睡眠/HRV 时一声不响，
-    # 界面上就是几个空格。这两个按钮把「哪一步没拿到」和「能不能补回来」变成
-    # 一次点击，不用来回猜。
     tools = (
-        '<div class="ga-h">数据不全？</div>'
+        '<div class="ga-h">数据不完整？</div>'
         '<div class="card"><form class="ga-form" method="post" action="'
         + form_act + '">'
-        '<div class="note" style="margin:0 0 4px">体检会逐个问佳明：日汇总 / 睡眠 / '
-        'HRV / 电量各自有没有返回、能解析出哪些字段。只读，不改数据。</div>'
+        '<div class="note" style="margin:0 0 4px">逐项检测佳明是否正常返回日汇总、睡眠、'
+        'HRV 和身体电量数据（仅做读取检测，不会修改数据）。</div>'
         '<div class="pager">'
         '<button class="btn" name="action" value="health">体检一次</button>'
         '<button class="btn" name="action" value="repair">补最近 7 天</button>'
         '</div></form></div>')
 
     legacy = (
-        '<div class="ga-h">另一条通道</div>'
+        '<div class="ga-h">其他连接方式</div>'
         '<div class="card"><div class="note" style="margin:0">'
         + legacy_note + '</div>'
         '<div class="pager">' + legacy_act + '</div></div>')
 
     body = flash + hero + stats + steps + form + tools + diff + legacy
 
-    foot = ("密钥加密后保存在服务器上，只用来读你自己的佳明数据；可随时清除。"
+    foot = ("密钥加密后保存在服务器上，仅用于读取你自己的佳明数据，可随时清除。"
             if web else
-            "密钥只存在这台设备上，直接发给佳明；不经过 RunnerCoach 的服务器。")
+            "密钥仅保存在这台设备中，直接与佳明通信，不经过第三方服务器。")
     return ui.page(
         "数据源 · 佳明",
         "官方 API",
-        "用一张长期密钥读你自己的佳明数据，不再需要反复登录。",
+        "使用长期个人 API 密钥同步佳明数据，免去反复登录。",
         body,
-        ui.chip("只读", "ok") + ui.chip("不需要密码"),
-        back=("返回我的", "/me"),
+        ui.chip("只读", "ok") + ui.chip("免密码"),
+        back=("返回我的", "/app/me" if web else "/me"),
         css=CSS,
         foot=foot,
     )

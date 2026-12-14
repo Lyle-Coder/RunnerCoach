@@ -51,7 +51,7 @@ CSS = """
 
 /* ---------- 状态条：士气 / 补给 / 行程 ---------- */
 .rbar{display:flex;align-items:center;gap:10px;padding:10px 13px;margin-top:16px;
-  border-radius:14px;background:rgba(15,22,34,.82);border:1px solid var(--line2)}
+  border-radius:14px;background:var(--surface);border:1px solid var(--line);box-shadow:var(--e1)}
 .rbar .it{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--ink2)}
 .rbar .it b{font-weight:600;font-variant-numeric:tabular-nums}
 .rbar .sep{width:1px;height:14px;background:var(--line);flex:0 0 auto}
@@ -61,16 +61,13 @@ CSS = """
 .rbar .it.low{color:var(--amber)}
 .rbar .it.zero{color:var(--red)}
 
-/* ---------- 增益 ----------
-   一条小横排，不占卡片位置。写法固定为「名字 + 数值 + 单位」，不解释效果
-   ——效果本来就在事件卡里说过了，这里只提醒「本周你身上还挂着什么」。 */
+/* ---------- 增益 ---------- */
 .buffs{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
 .buffs .b{display:flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;
-  background:rgba(201,139,75,.10);border:1px solid rgba(201,139,75,.22);
-  font-size:11px;color:#DCA269;line-height:1.4}
+  background:var(--warn-soft);border:1px solid var(--warn-line);
+  font-size:11px;color:var(--warn);line-height:1.4}
 .buffs .b b{font-weight:600;font-variant-numeric:tabular-nums}
-/* 营地那类「还没接上」的效果，灰着显示：告诉玩家它在了，但不装作有用 */
-.buffs .b.dim{background:rgba(120,150,190,.07);border-color:var(--line2);color:var(--faint)}
+.buffs .b.dim{background:var(--surface-2);border-color:var(--line);color:var(--faint)}
 
 /* ---------- 四段路 ---------- */
 .route{margin-top:18px}
@@ -78,76 +75,68 @@ CSS = """
 .route svg{width:100%;height:auto;display:block;overflow:visible}
 .route .gap{height:3px;border-radius:2px;background:var(--line2);overflow:hidden;margin-top:1px}
 .route .gap i{display:block;height:100%;border-radius:2px;
-  background:linear-gradient(90deg,#3B82F6,#22D3EE)}
+  background:linear-gradient(90deg,var(--brand),var(--cyan))}
 .route .rm{font-size:11px;color:var(--faint);margin-top:7px}
 
-/* ---------- 事件卡 ----------
-   数据卡是「面板」，叙事卡是「纸条」：圆角更小、边更暗、左侧一道类型色。 */
-.ecard{position:relative;background:linear-gradient(180deg,rgba(19,28,43,.92),
-  rgba(14,21,33,.95));border:1px solid var(--line2);border-radius:10px;
+/* ---------- 事件卡 ---------- */
+.ecard{position:relative;background:var(--surface);
+  border:1px solid var(--line);border-radius:10px;box-shadow:var(--e1);
   overflow:hidden;margin-top:12px}
 .ecard::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;
-  background:var(--ec,#5EA0FF)}
-.ecard.fork{--ec:#C98B4B;border-color:rgba(201,139,75,.30)}
-.ecard.trial{--ec:#22D3EE}
-.ecard.supply{--ec:#5EA0FF}
-.ecard.story{--ec:#8CC2FF}
-/* 遗迹（旧日志）：暖边 + 稍亮的底，让它从一排事件里"跳"一下。
-   只让人注意到"这个不一样"，不写有什么用——标成任务清单就不叫探索了。 */
-.ecard.relic{--ec:#C98B4B;border-color:rgba(201,139,75,.34);
-  background:linear-gradient(180deg,rgba(28,24,19,.92),rgba(18,21,30,.95))}
-.ecard.relic .tag{background:rgba(201,139,75,.18);color:#DCA269}
+  background:var(--ec,var(--brand))}
+.ecard.fork{--ec:var(--warn);border-color:var(--warn-line)}
+.ecard.trial{--ec:var(--cyan)}
+.ecard.supply{--ec:var(--brand)}
+.ecard.story{--ec:var(--brand-ink)}
+.ecard.relic{--ec:var(--warn);border-color:var(--warn-line);
+  background:var(--surface-2)}
+.ecard.relic .tag{background:var(--warn-soft);color:var(--warn)}
 .ecard.done{opacity:.9}
 .ecard .in{padding:14px 15px 14px 18px}
 .ecard .tag{display:inline-block;font-size:11px;line-height:1.5;padding:1px 7px;
-  border-radius:4px;letter-spacing:.4px;background:rgba(94,160,255,.12);color:var(--brand-ink)}
-.ecard.fork .tag{background:rgba(201,139,75,.15);color:#DCA269}
-.ecard.trial .tag{background:rgba(34,211,238,.13);color:#5EE7F5}
+  border-radius:4px;letter-spacing:.4px;background:var(--brand-soft);color:var(--brand-ink)}
+.ecard.fork .tag{background:var(--warn-soft);color:var(--warn)}
+.ecard.trial .tag{background:var(--cyan-soft);color:var(--cyan)}
 .ecard .when{margin-left:6px;font-size:11px;color:var(--faint)}
-.ecard h3{margin:7px 0 0;font-size:15.5px;font-weight:600;line-height:1.4}
-.ecard.fork h3{font-size:16.5px}
-/* 衬线正文：故事用宋，数据用黑。行高放到 1.85——宋体笔画细，挤在一起读不动 */
+.ecard h3{margin:7px 0 0;font-size:15px;font-weight:600;line-height:1.4}
+.ecard.fork h3{font-size:16px}
 .ecard .lit{margin:7px 0 0;font-family:"RC Serif",Georgia,"Songti SC",serif;
-  font-size:14px;line-height:1.85;color:#C6D4E6;
+  font-size:14px;line-height:1.85;color:var(--ink-2);
   text-align:justify;text-justify:inter-ideograph}
-/* 选完之后的结论更暗、更短：是「回望」不是「继续」 */
 .ecard .res{margin:8px 0 0;font-family:"RC Serif",Georgia,"Songti SC",serif;
   font-size:14px;line-height:1.72;color:var(--muted)}
 .ecard .gain{margin-top:9px;display:flex;align-items:center;gap:6px;
-  font-size:11.5px;color:#DCA269}
+  font-size:12px;color:var(--warn)}
 
-/* 选项：不是按钮，是「两条路」——整行可点，右侧一个指向 */
+/* 选项 */
 .opt{display:flex;align-items:center;gap:10px;margin-top:8px;padding:11px 12px;
-  border-radius:10px;background:rgba(19,28,43,.55);border:1px solid var(--line2);
+  border-radius:10px;background:var(--surface-2);border:1px solid var(--line);
   color:inherit;text-decoration:none;min-height:52px}
 .opt.on{background:var(--brand-soft);border-color:var(--line-brand)}
 .opt:active{opacity:.72}
 .opt .tx{flex:1 1 auto;min-width:0}
 .opt .tx b{display:block;font-size:14px;font-weight:600;color:var(--ink)}
-.opt .tx span{display:block;font-size:11.5px;color:var(--muted);margin-top:2px}
+.opt .tx span{display:block;font-size:12px;color:var(--muted);margin-top:2px}
 .opt .ar{flex:0 0 auto;color:var(--faint);font-size:14px;line-height:1}
-/* 带天数成本的选项把代价标出来——「等一晚」的重点就是那一天 */
 .opt .cost{flex:0 0 auto;font-size:11px;color:var(--amber);
   padding:1px 6px;border-radius:4px;background:var(--amber-soft)}
 
-/* 试炼：两个按钮等宽。跑完了 / 没跑成都得报——不报不等于没跑 */
+/* 试炼 */
 .tbtns{display:flex;gap:8px;margin-top:11px}
 .tbtns button{flex:1 1 0;min-height:46px;border-radius:10px;font-family:inherit;
-  font-size:14px;cursor:pointer;border:1px solid var(--line2);
-  background:rgba(19,28,43,.7);color:var(--ink2)}
-.tbtns button.ok{background:linear-gradient(135deg,#3B82F6,#22D3EE);
-  border-color:transparent;color:#04121F;font-weight:600}
+  font-size:14px;cursor:pointer;border:1px solid var(--line-strong);
+  background:var(--surface-2);color:var(--ink)}
+.tbtns button.ok{background:var(--brand);
+  border-color:transparent;color:var(--ink-inv);font-weight:600}
 .tbtns button:active{opacity:.75}
 .treq{display:flex;align-items:center;gap:7px;margin-top:9px;padding:8px 11px;
-  border-radius:10px;background:rgba(34,211,238,.07);
-  border:1px solid rgba(34,211,238,.14);font-size:12px;color:#9FD9E4}
-/* 核验说明：一句话而已，但要放在按钮上面——点完才解释就成了借口 */
+  border-radius:10px;background:var(--cyan-soft);
+  border:1px solid var(--cyan-line);font-size:12px;color:var(--ink-2)}
 .thint{margin-top:7px;font-size:11px;line-height:1.55;color:var(--faint)}
-/* 结论的三种口径。未核验用灰，不是警告色——那不是惩罚，是「这次判断不了」 */
-.lev{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11.5px}
-.lev.verified{color:#6FD2A8}
+.lev{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px}
+.lev.verified{color:var(--ok)}
 .lev.claimed{color:var(--faint)}
-.lev.failed{color:#F58C90}
+.lev.failed{color:var(--bad)}
 /* 奖励那一行：「已拿到 / 完成可得」+ 若干「图标 数值 标签」。
    图标自带语义色（见 GAIN_META），所以这里只管排版不管颜色。 */
 .gains{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:9px;
@@ -174,28 +163,26 @@ CSS = """
 
 /* ---------- 受困 ---------- */
 .stuck{margin-top:14px;padding:13px 14px;border-radius:14px;
-  background:rgba(242,85,90,.08);border:1px solid rgba(242,85,90,.26)}
-.stuck .t{font-size:14px;font-weight:600;color:#F58C90}
+  background:var(--bad-soft);border:1px solid var(--bad-line)}
+.stuck .t{font-size:14px;font-weight:600;color:var(--bad)}
 .stuck .d{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.6}
 .stuck button{margin-top:10px;margin-right:8px;min-height:44px;padding:0 16px;
-  border-radius:999px;border:1px solid rgba(242,85,90,.34);
-  background:rgba(242,85,90,.12);color:#F58C90;font-family:inherit;
+  border-radius:999px;border:1px solid var(--bad-line);
+  background:var(--bad-soft);color:var(--bad);font-family:inherit;
   font-size:14px;cursor:pointer}
 .stuck button:active{opacity:.72}
 
 .empty{text-align:center;padding:40px 16px;color:var(--muted);font-size:14px}
 .empty a{display:inline-block;margin-top:14px}
 
-/* ---------- 空态 ----------
-   三种「打不开」要分开说：没登录、没队、连不上。混成一句「远征还没开始，
-   xxx」的话，玩家不知道该去点哪儿——三种情况要办的事完全不同。 */
+/* ---------- 空态 ---------- */
 .emp{padding:44px 6px 0;text-align:center}
 .emp h2{margin:0;font-size:24px;font-weight:600;letter-spacing:-.2px;
   line-height:1.35;color:var(--ink)}
 .emp .pl{max-width:302px;margin:13px auto 0;text-align:left;
   font-family:"RC Serif",Georgia,"Songti SC",serif;font-size:14px;
-  line-height:1.95;color:#C6D4E6}
-.emp .why{margin:16px auto 0;max-width:290px;font-size:11.5px;
+  line-height:1.95;color:var(--ink-2)}
+.emp .why{margin:16px auto 0;max-width:290px;font-size:12px;
   line-height:1.7;color:var(--faint)}
 .emp .cta{margin-top:22px}
 .emp .cta .btn{display:inline-block;min-width:150px;text-align:center}
@@ -204,7 +191,7 @@ CSS = """
 
 /* 上一季：页脚一句话。不做卡片、不加边框——它是回忆，不是待办 */
 .recap{margin-top:20px;padding-top:14px;border-top:1px solid var(--line2);
-  text-align:center;font-size:11.5px;color:var(--faint);line-height:1.7}
+  text-align:center;font-size:12px;color:var(--faint);line-height:1.7}
 .recap b{color:var(--ink2);font-weight:600;font-variant-numeric:tabular-nums}
 """
 
@@ -774,19 +761,21 @@ def run_page(token: str, message: str = "", data: dict | None = None,
                  '<div class="d">补给见底，走了冒险的路线。这周不产格，'
                  "等队友来救；24 小时内有人到就算数。</div></div>")
     elif stranded:
-        stuck = ('<div class="stuck"><div class="t">有人困在路上了</div>'
-                 f'<div class="d">{len(stranded)} 人在等你。去接他要花掉自己'
-                 " 1 格行程和 1 份补给，换来全队士气 +1。</div>")
+        stuck = ('<div class="stuck"><div class="t">有队友困在路上了</div>'
+                 f'<div class="d">{len(stranded)} 位队友在等待支援。前往接应会消耗'
+                 " 1 格行程与 1 份补给，可为全队士气 +1。</div>")
         for x in stranded[:3]:
             uid = int(x.get("user_id") or 0)
-            stuck += f'<button {_on(f"rcRescue({uid})")}>去接他</button>'
+            who = esc(str(x.get("alias") or "").strip())
+            btn_txt = f"去接应 {who}" if who else "去接应队友"
+            stuck += f'<button {_on(f"rcRescue({uid})")}>{btn_txt}</button>'
         stuck += "</div>"
 
     # ---- 本周目标
     tgt = (f'<div class="card" style="margin-top:18px">'
            '<div class="kvline"><span>本周目标</span>'
            f'<b>{wt:g} km</b></div>'
-           '<p class="note">报一个低于计划的量，这周按它算格数。只能调小。</p>'
+           '<p class="note">若本周行程有变，可在此调低周目标，进度将按新目标折算（仅支持调低）。</p>'
            f'<form action="/__run/target" method="post" style="margin-top:6px">'
            f'<input type="hidden" name="token" value="{esc(token)}">'
            f'<input type="hidden" name="gid" value="{int(gid)}">'
@@ -833,8 +822,8 @@ def run_page(token: str, message: str = "", data: dict | None = None,
                      f'<i> / {_cap}</i></b></div>'
                      '<div class="bar"><i style="width:'
                      f'{(min(100.0, _pool / _cap * 100) if _cap else 0):.0f}%"></i></div>'
-                     '<p class="note">按计划休息一天且当天没练，加 1 点；'
-                     '每人每周最多 4 点，全组共用一个池。</p>'
+                     '<p class="note">按计划完整休息一天可获 1 点休整点；'
+                     '每人每周上限 4 点，全队共享。</p>'
                      + ''.join(_rows) + _up + '</div>')
 
     msg = f'<div class="note-box">{esc(message)}</div>' if message else ""
@@ -1239,11 +1228,11 @@ END_CSS = """
 .endwrap{padding:6px 0 4px;text-align:center}
 .endsvg{width:100%;height:auto;display:block;margin:0 auto}
 .endk{margin-top:14px;font-size:11px;font-weight:600;letter-spacing:2px;color:var(--cyan)}
-.endh{margin:8px 0 0;font-size:26px;font-weight:600;letter-spacing:-.3px;line-height:1.3}
-.endl{margin-top:7px;font-size:12.5px;color:var(--muted)}
-/* 结局正文：整页最重的一段字，所以给它最宽的行距和最慢的颜色 */
+.endh{margin:8px 0 0;font-size:24px;font-weight:600;letter-spacing:-.3px;line-height:1.3}
+.endl{margin-top:7px;font-size:12px;color:var(--muted)}
+/* 结局正文：整页最重的一段字，所以给它最宽的行距和柔和的颜色 */
 .endt{margin:17px auto 0;max-width:330px;text-align:left;
-  font-size:14.5px;line-height:1.95;color:#C6D4E6}
+  font-size:15px;line-height:1.95;color:var(--ink-2)}
 /* ---------- 这一季，谁走了多少：整页最重的一块 ---------- */
 .psect{margin-top:24px;padding-top:18px;border-top:1px solid var(--line2);
   text-align:left}
@@ -1252,11 +1241,9 @@ END_CSS = """
 .psh span{font-size:12px;font-weight:600;letter-spacing:1px;color:var(--ink2)}
 .psh b{font-size:15px;font-weight:600;color:var(--ink);
   font-variant-numeric:tabular-nums;letter-spacing:-.2px}
-.psh b i{font-style:normal;font-size:10px;color:var(--faint);margin-left:2px}
-.psh b em{font-style:normal;font-size:10px;font-weight:400;color:var(--faint);
+.psh b i{font-style:normal;font-size:11px;color:var(--faint);margin-left:2px}
+.psh b em{font-style:normal;font-size:11px;font-weight:400;color:var(--faint);
   margin-right:5px;letter-spacing:.5px}
-/* 每人的一行：名字 + 里程在上，最亮的一点 + 出勤在下。行距留得开一点，
-   五行叠在一起才不会糊成一张表。 */
 .ppl{padding:10px 0;border-bottom:1px solid var(--line2)}
 .ppl:last-of-type{border-bottom:0}
 .ppl .pr{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
@@ -1264,22 +1251,18 @@ END_CSS = """
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ppl .pk{font-size:16px;font-weight:600;color:var(--ink);white-space:nowrap;
   font-variant-numeric:tabular-nums;letter-spacing:-.2px}
-.ppl .pk i{font-style:normal;font-size:10px;font-weight:400;
+.ppl .pk i{font-style:normal;font-size:11px;font-weight:400;
   color:var(--faint);margin-left:2px}
 .ppl .pk em{font-style:normal;font-size:12px;font-weight:400;color:var(--faint)}
-/* 我：名字换色 + 一个小标签。整行反白太重，结算页不需要一个「当前选中」 */
 .ppl.me .pn{color:var(--cyan)}
-.pme{margin-left:6px;font-size:9.5px;font-weight:600;color:#062028;
-  background:var(--cyan);border-radius:4px;padding:1px 4px;vertical-align:1px}
-/* 最后没走出来：琥珀，不是红色。他不是失败，是还留在上面 */
-.pst{margin-left:6px;font-size:9.5px;font-weight:400;color:var(--faint)}
-.pst.bad{color:#F5C26B}
-/* 标签长的时候（「后两段多走 41%」）让出勤那行掉到下一行，
-   而不是把整行撑出屏幕 */
+.pme{margin-left:6px;font-size:11px;font-weight:600;color:var(--ink-inv);
+  background:var(--brand);border-radius:4px;padding:1px 5px;vertical-align:1px}
+.pst{margin-left:6px;font-size:11px;font-weight:400;color:var(--faint)}
+.pst.bad{color:var(--warn)}
 .ppl .ps{display:flex;align-items:center;flex-wrap:wrap;gap:4px 7px;
   margin-top:3px;min-height:15px}
-.ppl .pbg{font-size:11px;color:#F5C26B;background:rgba(245,165,36,.09);
-  border:1px solid rgba(245,165,36,.2);border-radius:999px;padding:1px 7px;
+.ppl .pbg{font-size:11px;color:var(--warn);background:var(--warn-soft);
+  border:1px solid var(--warn-line);border-radius:999px;padding:1px 7px;
   white-space:nowrap}
 .ppl .pd{font-size:11px;color:var(--faint);
   font-variant-numeric:tabular-nums}

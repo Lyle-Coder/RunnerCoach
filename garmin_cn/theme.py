@@ -47,19 +47,19 @@ def _p(**kw) -> dict:
 _PALETTES = {
     DARK: _p(
         id=DARK, kind="dark", name="深空蓝",
-        desc="默认深色，适合夜间和 OLED",
-        dots=("#070B12", "#0D141F", "#2563EB"),
-        bg="#070B12", surface="#0D141F", surface2="#111B29", surface3="#16233A",
-        line="rgba(255,255,255,.065)", line_brand="rgba(96,165,250,.22)",
-        line_strong="rgba(255,255,255,.12)",
-        ink="#E9F0F8", ink2="#A6B8CD", ink3="#7A8DA4", ink_inv="#F2F7FF",
-        brand="#2563EB", brand_soft="rgba(37,99,235,.12)",
+        desc="经典深海蓝底，夜间阅读舒适",
+        dots=("#070B12", "#0E1624", "#2563EB"),
+        bg="#070B12", surface="#0E1624", surface2="#141F32", surface3="#1B2A43",
+        line="rgba(255,255,255,.075)", line_brand="rgba(96,165,250,.28)",
+        line_strong="rgba(255,255,255,.15)",
+        ink="#EDF3FA", ink2="#AFC0D6", ink3="#8296AE", ink_inv="#F4F8FF",
+        brand="#2563EB", brand_soft="rgba(37,99,235,.15)",
         brand_ink="#9CC6FF", brand_light="#8CC2FF",
         cyan="#22D3EE", cyan_soft="rgba(34,211,238,.13)",
         ok="#3FD39A", warn="#F5A524", bad="#F2555A", blue="#5EA0FF",
         map="#F4F7FC",
-        e1="0 1px 0 rgba(255,255,255,.03),0 6px 18px -12px rgba(0,0,0,.9)",
-        e2="0 0 0 1px rgba(96,165,250,.20),0 20px 44px -28px rgba(37,99,235,.45)",
+        e1="0 1px 0 rgba(255,255,255,.05) inset,0 8px 24px -14px rgba(0,0,0,.85)",
+        e2="0 1px 0 rgba(147,197,253,.14) inset,0 0 0 1px rgba(96,165,250,.26),0 20px 44px -26px rgba(37,99,235,.48)",
         accent_soft="rgba(37,99,235,.13)", accent_soft2="rgba(37,99,235,.10)",
         accent_dark="#A9C9FF", bg_rgb="7,11,18",
         skel1="#16202F", skel2="#22304A",
@@ -68,19 +68,19 @@ _PALETTES = {
     ),
     XMAS: _p(
         id=XMAS, kind="dark", name="圣诞夜",
-        desc="酒红底 + 浆果红与金，轨迹是拐杖糖",
+        desc="酒红夜色底，配浆果红与暖金点缀",
         dots=("#1B0A0F", "#261014", "#C8283C"),
         bg="#1B0A0F", surface="#261014", surface2="#301419", surface3="#3A1A20",
         line="rgba(255,236,226,.09)", line_brand="rgba(200,40,60,.30)",
         line_strong="rgba(255,236,226,.15)",
-        ink="#FFF1E8", ink2="#D9BFB4", ink3="#A0867C", ink_inv="#1A1013",
+        ink="#FFF1E8", ink2="#D9BFB4", ink3="#A0867C", ink_inv="#FFF8F5",
         brand="#C8283C", brand_soft="rgba(200,40,60,.16)",
         brand_ink="#F2839A", brand_light="#F5A0B2",
         cyan="#E8B44A", cyan_soft="rgba(232,180,74,.14)",
         ok="#4FB07A", warn="#E8B44A", bad="#E8544F", blue="#7FA6D9",
         map="#FBF4EE",
-        e1="0 1px 0 rgba(255,236,226,.04),0 8px 22px -14px rgba(0,0,0,.95)",
-        e2="0 0 0 1px rgba(200,40,60,.28),0 22px 48px -30px rgba(200,40,60,.55)",
+        e1="0 1px 0 rgba(255,236,226,.05) inset,0 8px 22px -14px rgba(0,0,0,.92)",
+        e2="0 1px 0 rgba(242,131,154,.14) inset,0 0 0 1px rgba(200,40,60,.30),0 22px 48px -30px rgba(200,40,60,.55)",
         accent_soft="rgba(200,40,60,.14)", accent_soft2="rgba(200,40,60,.10)",
         accent_dark="#F2A0AE", bg_rgb="23,10,14",
         skel1="#2A1518", skel2="#3A1D22",
@@ -177,12 +177,12 @@ _PALETTES = {
     ),
     WHITE_PURPLE: _p(
         id=WHITE_PURPLE, kind="light", name="白紫",
-        desc="纯白底 + 紫色色阶，亮紫强调，清爽有层次",
+        desc="纯白底配亮紫点缀，清爽通透",
         dots=("#FFFFFF", "#7C3AED", "#D946EF"),
         bg="#FFFFFF", surface="#FFFFFF", surface2="#F8F7FF", surface3="#F1EDFF",
         line="rgba(91,33,182,.10)", line_brand="rgba(124,58,237,.34)",
         line_strong="rgba(91,33,182,.20)",
-        ink="#1E1B2E", ink2="#4B4563", ink3="#8A84A0", ink_inv="#FFFFFF",
+        ink="#1E1B2E", ink2="#4B4563", ink3="#6B6585", ink_inv="#FFFFFF",
         brand="#7C3AED", brand_soft="rgba(124,58,237,.10)",
         brand_ink="#5B21B6", brand_light="#C4B5FD",
         cyan="#D946EF", cyan_soft="rgba(217,70,239,.10)",
@@ -198,12 +198,12 @@ _PALETTES = {
     ),
     WHITE_GREEN: _p(
         id=WHITE_GREEN, kind="light", name="白底荧光绿",
-        desc="纯白底 + 荧光绿色块，深绿字保证清晰",
+        desc="纯白底配荧光绿，轻快醒目",
         dots=("#FFFFFF", "#34E879", "#0B7A3B"),
         bg="#FFFFFF", surface="#FFFFFF", surface2="#F3FFF7", surface3="#E4FBEC",
         line="rgba(11,122,59,.12)", line_brand="rgba(52,232,121,.46)",
         line_strong="rgba(11,122,59,.22)",
-        ink="#0E1F16", ink2="#3F5A49", ink3="#5F7A69", ink_inv="#0B1F12",
+        ink="#0E1F16", ink2="#3F5A49", ink3="#4E6B5A", ink_inv="#0B1F12",
         brand="#34E879", brand_soft="rgba(52,232,121,.16)",
         brand_ink="#0B7A3B", brand_light="#8BF5AE",
         cyan="#14B8A6", cyan_soft="rgba(20,184,166,.12)",
@@ -219,7 +219,7 @@ _PALETTES = {
     ),
     STARRY: _p(
         id=STARRY, kind="dark", name="深空彩虹",
-        desc="深紫黑底 + 红黄绿青蓝，参考图配色降饱和一档",
+        desc="深紫夜空底，配五色星轨点缀",
         dots=("#10071C", "#E8474F", "#F2C53D", "#34D08C", "#6ED8E0"),
         bg="#10071C", surface="#1B1131", surface2="#251A40", surface3="#30245A",
         line="rgba(220,200,255,.10)", line_brand="rgba(242,197,61,.30)",
@@ -230,7 +230,7 @@ _PALETTES = {
         cyan="#6ED8E0", cyan_soft="rgba(110,216,224,.13)",
         ok="#34D08C", warn="#F2C53D", bad="#E8474F", blue="#2F8FD0",
         map="#F4F7FC",
-        e1="0 1px 0 rgba(255,255,255,.03),0 6px 18px -12px rgba(0,0,0,.9)",
+        e1="0 1px 0 rgba(255,255,255,.04) inset,0 6px 18px -12px rgba(0,0,0,.9)",
         e2="0 0 0 1px rgba(242,197,61,.24),0 20px 44px -28px rgba(232,71,79,.38)",
         accent_soft="rgba(232,71,79,.12)", accent_soft2="rgba(52,208,140,.08)",
         accent_dark="#F2C53D", bg_rgb="16,7,28",
@@ -240,12 +240,12 @@ _PALETTES = {
     ),
     RAINBOW: _p(
         id=RAINBOW, kind="light", name="白底彩虹",
-        desc="纯白底 + 完整六色彩虹色条，文字全用深色保证清晰",
+        desc="纯白底配六色彩虹点缀，明亮清爽",
         dots=("#EF5B5B", "#F79A3E", "#F2C230", "#3DBE8B", "#2BB3C9", "#4A7BE0"),
         bg="#FFFFFF", surface="#FFFFFF", surface2="#F6F8FC", surface3="#EDF1F9",
         line="rgba(30,45,75,.10)", line_brand="rgba(74,123,224,.30)",
         line_strong="rgba(30,45,75,.18)",
-        ink="#1B2233", ink2="#4D5870", ink3="#7B8599", ink_inv="#FFFFFF",
+        ink="#1B2233", ink2="#4D5870", ink3="#5E6A80", ink_inv="#FFFFFF",
         brand="#3B6BD8", brand_soft="rgba(59,107,216,.11)",
         brand_ink="#2A4FA8", brand_light="#9DB8F0",
         cyan="#2BB3C9", cyan_soft="rgba(43,179,201,.12)",
@@ -345,8 +345,9 @@ body::before{background:radial-gradient(900px 520px at 78% -8%,
   radial-gradient(340px 190px at 84% -10%, $accent_soft, transparent 70%),
   linear-gradient(180deg,#FFFFFF,$surface2);
   border-color:var(--line-brand);box-shadow:var(--e2)}
-.rc-panel,.card{border-color:var(--line-brand)}
+.rc-panel,.card{border-color:var(--line)}
 .rc-ring text{fill:var(--ink)}
+.rc-ring text:last-of-type{fill:var(--ink-3)}
 .spark polyline{stroke:var(--brand)}
 #rc-ring stop:first-child{stop-color:$brand_light}
 #rc-ring stop:last-child{stop-color:$brand}
@@ -359,16 +360,16 @@ body::before{background:radial-gradient(900px 520px at 78% -8%,
 .rc-load-chart polyline:last-of-type{stroke:$brand_light}
 @media(min-width:900px){
   .rc-load{background:linear-gradient(168deg,#FFFFFF,$surface2);
-    border-color:var(--line-brand)}
+    border-color:var(--line)}
 }
 .rc-js .rc-fold.rc-collapsed .rc-fold-clip::after{
   background:linear-gradient(180deg,rgba($bg_rgb,0),
     rgba($bg_rgb,.97) 72%)}
-.skel{background:linear-gradient(90deg,$skel1 25%,$skel2 37%,$skel1 63%)}
+.skel,.sk{background:linear-gradient(90deg,$skel1 25%,$skel2 37%,$skel1 63%)}
 .composer{background:linear-gradient(180deg,rgba($bg_rgb,0) 0%,
   var(--bg) 30%)}
-.btn.primary{color:#FFFFFF}
-.msg.u{color:#FFFFFF}
+.btn.primary{color:var(--ink-inv)}
+.msg.u{color:var(--ink-inv)}
 """)
 
 _DARK_TMPL = Template("""
@@ -390,12 +391,16 @@ body{background:radial-gradient(760px 420px at 82% -6%,
   $accent_soft, transparent 62%), var(--bg)}
 body::before{background:radial-gradient(900px 520px at 78% -8%,
   $accent_soft, transparent 62%)}
+.btn{background:var(--surface-2)}
+.chip{background:var(--surface-2)}
+.mm .i{background:var(--surface-2)}
 .card.brand{background:
   radial-gradient(340px 190px at 84% -10%, $accent_soft, transparent 70%),
   linear-gradient(180deg,$surface2,$surface);
   border-color:var(--line-brand);box-shadow:var(--e2)}
-.rc-panel,.card{border-color:var(--line-brand)}
+.rc-panel,.card{border-color:var(--line)}
 .rc-ring text{fill:var(--ink)}
+.rc-ring text:last-of-type{fill:var(--ink-3)}
 .spark polyline{stroke:var(--brand)}
 #rc-ring stop:first-child{stop-color:$brand_light}
 #rc-ring stop:last-child{stop-color:$brand}
@@ -406,9 +411,10 @@ body::before{background:radial-gradient(900px 520px at 78% -8%,
 .rc-ai-warn{color:$accent_dark;background:$accent_soft}
 .rc-load-chart polyline:first-of-type{stroke:$brand}
 .rc-load-chart polyline:last-of-type{stroke:$brand_light}
+.skel,.sk{background:linear-gradient(90deg,$skel1 25%,$skel2 37%,$skel1 63%)}
 @media(min-width:900px){
   .rc-load{background:linear-gradient(168deg,$surface2,$surface);
-    border-color:var(--line-brand)}
+    border-color:var(--line)}
 }
 """)
 
@@ -421,7 +427,7 @@ _LIGHT_REPORT = Template("""
   --green:$ok; --green-soft:rgba(18,128,92,.12);
   --amber:$warn; --amber-soft:rgba(180,83,9,.12);
   --red:$bad; --red-soft:rgba(194,65,59,.12);
-  --blue:$brand; --blue-soft:$brand_soft;
+  --blue:$brand; --blue-soft:$brand_soft; --brand-ink:$brand_ink;
   --cyan:$brand_light;
 }
 body::before{background:
@@ -478,8 +484,8 @@ body::before{
 /* 页头右侧的斜向色块；硬边切换，不做颜色过渡。 */
 .page-head{isolation:isolate}
 .page-head::after{content:"";position:absolute;right:-16px;top:-10px;
-  width:180px;height:calc(100% + 20px);z-index:-1;pointer-events:none;
-  opacity:.9;background:repeating-linear-gradient(135deg,
+  width:148px;height:calc(100% + 20px);z-index:-1;pointer-events:none;
+  opacity:.42;background:repeating-linear-gradient(135deg,
     #E8474F 0 14px,#F2C53D 14px 28px,#34D08C 28px 42px,
     #6ED8E0 42px 56px,#2F8FD0 56px 70px);
   clip-path:polygon(22% 0,100% 0,100% 100%,0 100%);
@@ -588,15 +594,16 @@ body::before{background:none}
 .rc-load{background:var(--surface);border-color:var(--line)}
 @media(min-width:900px){.rc-load{background:var(--surface)}}
 .rc-cell,.rc-body .vital{background:var(--surface2)}
-.rc-cell .k{color:var(--ink3)}
+.rc-cell .k{color:var(--ink-3)}
 .rc-cell .spark polyline{stroke:var(--brand-ink)}
 #rc-ring stop:first-child{stop-color:#8BF5AE}
 #rc-ring stop:last-child{stop-color:#34E879}
 .rc-day .bar{background:rgba(52,232,121,.34)}
 .rc-day.on .bar{background:var(--brand);box-shadow:0 0 16px -3px rgba(52,232,121,.75)}
 .rc-plan-panel .rc-plan .when b{color:var(--brand-ink)}
-.btn.primary{background:var(--brand);color:#0B1F12;font-weight:700}
+.btn.primary{background:var(--brand);color:#0B1F12;font-weight:600}
 .btn.primary:active{background:#22C55E}
+.msg.u{color:#0B1F12}
 """
 
 _WHITE_GREEN_REPORT = """
@@ -614,14 +621,14 @@ body::before{background:none}
 .card.brand,.rc-hero-panel{background:var(--surface);
   box-shadow:0 0 0 1px var(--line-brand),var(--e2)}
 .rc-panel,.card{border-color:var(--line)}
-.rc-panel-hd .rc-win{color:var(--ink3)}
+.rc-panel-hd .rc-win{color:var(--ink-3)}
 .rc-eyebrow{color:var(--brand-ink)}
 .rc-eyebrow::before{background:var(--brand)!important}
 .kicker{color:var(--brand)}
 .rc-load{background:var(--surface);border-color:var(--line)}
 @media(min-width:900px){.rc-load{background:var(--surface)}}
 .rc-cell,.rc-body .vital{background:var(--surface2)}
-.rc-cell .k{color:var(--ink3)}
+.rc-cell .k{color:var(--ink-3)}
 .rc-cell .spark polyline{stroke:var(--brand)}
 #rc-ring stop:first-child{stop-color:#C4B5FD}
 #rc-ring stop:last-child{stop-color:#7C3AED}

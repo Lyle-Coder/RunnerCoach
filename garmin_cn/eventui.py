@@ -59,7 +59,7 @@ CSS = """<style>
   border-bottom:1px solid var(--line);margin:0}
 .grow:last-child{border-bottom:0}
 .gchk{flex:none;width:20px;height:20px;margin:1px 0 0;padding:0;border-radius:6px;
-  border:1.5px solid var(--ink-3,var(--line));background:transparent;color:#070B12;
+  border:1.5px solid var(--ink-3,var(--line));background:transparent;color:var(--bg);
   font-size:14px;line-height:1;font-weight:600;cursor:pointer;
   display:flex;align-items:center;justify-content:center}
 .gchk.on{background:var(--ok);border-color:var(--ok);color:var(--bg)}
@@ -80,9 +80,9 @@ CSS = """<style>
 .frow label.fwide{flex:1 1 100%}
 .frow label.fwide .hms{width:100%}
 .frow label.fwide .hms input{flex:1 1 0;width:auto;max-width:96px}
-.fi{flex:1 1 auto;min-width:0;width:100%;background:var(--line);
-  border:1px solid var(--line);border-radius:7px;color:var(--ink);
-  font-size:12px;padding:5px 7px;font-variant-numeric:tabular-nums}
+.fi{flex:1 1 auto;min-width:0;width:100%;background:var(--surface-2);
+  border:1px solid var(--line-strong);border-radius:10px;color:var(--ink);
+  font-size:14px;padding:8px 10px;font-variant-numeric:tabular-nums}
 .fi:focus{outline:none;border-color:var(--ok)}
 select.fi{cursor:pointer}
 .fbtns{display:flex;align-items:center;gap:10px;margin-top:4px}
@@ -274,7 +274,7 @@ select.fi{cursor:pointer}
   padding-right:22px;font-size:12px;font-weight:600;letter-spacing:.08em}
 .rbg.pass{background:var(--ok-soft);color:var(--ok)}
 .rbg.unpass{background:rgba(224,106,95,.2);color:var(--bad)}
-.rface{position:relative;padding:8px 0;background:#111a26;
+.rface{position:relative;padding:8px 0;background:var(--surface);
   transition:transform .18s ease;will-change:transform;touch-action:pan-y;
   -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .rline1{display:flex;align-items:center;gap:6px}
@@ -285,8 +285,8 @@ select.fi{cursor:pointer}
 .okbar{margin:0 0 12px;padding:9px 12px;border-radius:10px;font-size:12px;
   background:var(--ok-soft);border:1px solid var(--ok-soft);color:var(--ok)}
 .hint{font-size:12px;color:var(--ink-2);line-height:1.75;margin:0 0 10px}
-.ta{width:100%;min-height:118px;background:var(--line);border-radius:10px;
-  border:1px solid var(--line);color:var(--ink);font-size:12px;
+.ta{width:100%;min-height:118px;background:var(--surface-2);border-radius:10px;
+  border:1px solid var(--line-strong);color:var(--ink);font-size:12px;
   padding:8px 10px;line-height:1.7;resize:vertical;font-family:ui-monospace,Menlo,monospace}
 .ta:focus{outline:none;border-color:var(--ok)}
 .ev.add{justify-content:center;border-style:dashed;opacity:.85}
@@ -641,14 +641,10 @@ def _trips_html(slug: str, hid: str = "") -> str:
                     + f'>{ui.esc(v)}</option>' for k, v in E.TRIP_KINDS.items())
     form = (
         '<details class="fold"' + (" open" if not rows else "") + '>'
-        '<summary>＋ 加一条行程 / 住宿（入口就在这里）</summary>'
-        '<p class="hint">机票、高铁、酒店、领物都能加。'
-        '<b>住宿填酒店全名或地址</b>，会自动定位并标到赛道俯视图上，'
-        '点标注可跳高德导航；航班 / 高铁在下面列表里各自带导航按钮，'
-        '不标到赛道图上（离赛道几十公里，画上去会把赛道挤成一小团）。'
-        '所有条目同时进首页「临近」，并写进系统日历按类型提前提醒。'
-        '<b>填了机票 / 高铁 / 住宿，上面「该订了」里对应的一类就自动视为已订，'
-        '不再催你。</b></p>'
+        '<summary>＋ 加一条行程</summary>'
+        '<p class="hint">可记录机票、高铁、酒店与领物安排。'
+        '填写酒店全名或地址后会自动在赛道图上标注位置；'
+        '已添加的机票、高铁或住宿会自动同步到日历提醒，并在待办中标记为已订。</p>'
         '<form class="frm" method="post" action="/__event/trip">' + hid
         + '<input type="hidden" name="act" value="add">'
         '<div class="frow"><label>类型<select class="fi" name="kind">'
@@ -660,7 +656,7 @@ def _trips_html(slug: str, hid: str = "") -> str:
         '<input class="fi" name="place" placeholder="酒店全名 / 车站 / 地址，用来定位">'
         '</label></div>'
         '<div class="fbtns"><button class="btn primary" type="submit">添加行程</button>'
-        '<span class="fhint">没配 Key 也能存，只是地图上不标点</span></div>'
+        '<span class="fhint">未配置高德密钥也可保存，仅暂不在地图标点</span></div>'
         "</form></details>")
 
     head = ('<div class="sub2">航班 / 高铁 / 住宿写在「资料」里也会自动出现在这里；'
@@ -842,8 +838,8 @@ def _first_run() -> str:
     """
     body = (
         CSS
-        + '<p class="hint">还没有赛事。建一场之后，这里会算出每个 CP 的关门余量、'
-          '分段补给计划和装备清单。</p>'
+        + '<p class="hint">还没有添加赛事。创建一场后，系统会自动计算各检查点关门余量、'
+          '分段补给计划与强制装备清单。</p>'
         + '<div class="card"><form class="frm" method="post" action="/__event/new">'
         '<div class="frow"><label>赛事名<input class="fi" name="name" '
         'placeholder="例：2027 崇礼 168 · 70K"></label></div>'
@@ -861,12 +857,12 @@ def _first_run() -> str:
         '<option value="A">A · 重点赛事</option><option value="B">B · 有成绩目标</option>'
         '<option value="C" selected>C · 训练赛</option></select></label></div>'
         '<div class="fbtns"><button class="btn primary" type="submit">创建赛事</button>'
-        '<span class="fhint">目标时间按距离与类型先给个初值，之后能改</span></div>'
+        '<span class="fhint">目标用时会先按距离估算，创建后可随时调整</span></div>'
         '</form></div>'
-        + '<p class="sub2">添加赛事后，可以在「新建 / 导入」粘贴规程中的检查点表，查看各站预计用时和关门时间。'
-          '路线有官方 GPX 的话，在赛事页点「导入轨迹」即可。</p>')
+        + '<p class="sub2">创建赛事后，可粘贴赛事规程中的检查点表，自动计算各站预计到达与关门余量；'
+          '若有官方 GPX 轨迹文件，也可在赛事页直接导入。</p>')
     return ui.page("EVENT · 赛事", "添加第一场赛事",
-                   "只要名字、日期、距离，其它能推就推", body,
+                   "填好名称、日期和距离即可开始，其余项可随时补充", body,
                    back=("AI 教练", "/ai"))
 
 
@@ -977,26 +973,26 @@ def render_page(qs: dict | None = None, web: bool = False) -> str:
         track = (
             '<div class="card">'
             f'<div class="trk"><b>{stats["total_km"]} km</b>'
-            f'<span>滤波爬升 +{stats["ascent_m"]:,} m / -{stats["descent_m"]:,} m</span>'
+            f'<span>累计爬升 +{stats["ascent_m"]:,} m / 下降 -{stats["descent_m"]:,} m</span>'
             f'<span>{stats["points"]} 点 · 海拔 {stats["min_ele"]}–{stats["max_ele"]} m</span>'
             + (f'<span class="tag">{edition} 届参考</span>' if edition else "")
             + "</div>" + warn + note + _spark(stats.get("profile") or [], _tick)
             + _course_map(slug, stats)
             + (('<div class="cmptitle">CP 里程对照（官方 vs 轨迹）</div>' + cmp_tbl)
                if cmp_tbl else "")
-            + '<div class="pager"><div class="btn" data-act="gpx">换一条 GPX</div></div></div>')
+            + ("" if web else '<div class="pager"><div class="btn" data-act="gpx">更换 GPX 轨迹</div></div>')
+            + '</div>')
     else:
         track = (
-            '<div class="card"><div class="empty"><b>还没导入赛道轨迹</b><br>'
-            + ("官方 GPX 从「柴古唐斯」小程序下载后，用下面的按钮选中即可，"
-               "会自动算出滤波爬升与海拔剖面（GPX 是 3D 赛道视频的前提）。"
+            '<div class="card"><div class="empty"><b>尚未导入赛道轨迹</b><br>'
+            + ("下载赛事官方 GPX 文件后点击下方导入，系统将自动计算累计爬升并生成海拔剖面。"
                if cd["has_course"] else
-               "官方 GPX 如果是「只有路线、没有途经点」的也没关系："
-               "会算出距离、滤波爬升和带里程刻度的海拔剖面，只是做不了 CP 对照。")
+               "导入官方 GPX 文件后，即使没有途经点标注，也会自动计算距离、累计爬升与海拔剖面。")
             + "</div>"
             + (_relief(rows) if cd["has_course"] else "")
-            + '<div class="pager"><div class="btn primary" data-act="gpx">选择 GPX 文件</div>'
-            "</div></div>")
+            + ('<div class="sub2">请在手机 App 中导入 GPX 轨迹文件。</div>' if web else
+               '<div class="pager"><div class="btn primary" data-act="gpx">选择 GPX 文件</div></div>')
+            + "</div>")
 
     # ---- 赛中：点一下已过 CP，后面全部按实际时间重算
     # ?now=2027-03-27T15:00 只在调试/预览时用，不写任何状态
@@ -1105,8 +1101,7 @@ def render_page(qs: dict | None = None, web: bool = False) -> str:
         f'<span>{gear["done"]}/{gear["total"]} 已备</span></div>'
         + ('<div class="glist">' + "".join(gear_rows) + "</div>"
            if gear_rows else '<div class="sub2">清单是空的。</div>')
-        + '<div class="sub2">点一下勾选（写回 gear.md）；赛前 7 天没勾满会进看板'
-          "「需要注意」。</div></div>")
+        + '<div class="sub2">点击即可勾选；赛前 7 天若有未备项，首页看板会提前提醒。</div></div>')
 
     # ---- 补给与换装（按分段时间算，参数可改）
     fuel = E.fuel_plan(ev["slug"])
@@ -1151,13 +1146,13 @@ def render_page(qs: dict | None = None, web: bool = False) -> str:
         f'min="200" max="1000" value="{cfg["fluid_ml_h"]}"></label>'
         '<label>钠 mg/h<input class="fi" name="sodium_mg_h" type="number" step="50" '
         f'min="200" max="1500" value="{cfg["sodium_mg_h"]}"></label></div>'
-        '<div class="frow"><label>自带比例<input class="fi" name="carry_ratio" '
+        '<div class="frow"><label>自带比例（0.2–1）<input class="fi" name="carry_ratio" '
         f'type="number" step="0.05" min="0.2" max="1" value="{cfg["carry_ratio"]}"></label>'
         '<label>携水 ml<input class="fi" name="carry_ml" type="number" step="100" '
-        f'min="0" max="3000" value="{cfg["carry_ml"]}"></label>'
-        '<label>停留 min<input class="fi" name="stop_min" type="number" step="1" '
+        f'min="0" max="3000" value="{cfg["carry_ml"]}"></label></div>'
+        '<div class="frow"><label>补给站停留 min<input class="fi" name="stop_min" type="number" step="1" '
         f'min="0" max="30" value="{cfg["stop_min"]}"></label>'
-        '<label>换装停留<input class="fi" name="dropbag_stop_min" type="number" '
+        '<label>换装停留 min<input class="fi" name="dropbag_stop_min" type="number" '
         f'step="1" min="0" max="60" value="{cfg["dropbag_stop_min"]}"></label></div>'
         '<div class="fbtns"><button class="btn primary" type="submit">保存补给设置</button>'
         '<span class="fhint">碳水含胶与能量棒；总时长按目标配速推</span></div>'
@@ -1359,7 +1354,7 @@ def render_page(qs: dict | None = None, web: bool = False) -> str:
             f'inputmode="numeric" aria-label="CP{r["idx"]} 关门"></div>')
 
     prov = course.get("provenance") or {}
-    src_cn = {"poster-2027": "2027 官方海报", "manual": "手工填写",
+    src_cn = {"poster-2027": "官方海报", "manual": "手工填写",
               "text": "从规程文字导入", "gpx": "GPX 解析"}.get(
                   prov.get("source") or "", prov.get("source") or "")
     if (prov.get("source") or "").startswith("copy:"):
@@ -1565,8 +1560,8 @@ def render_page(qs: dict | None = None, web: bool = False) -> str:
     if _q("new"):
         return ui.page("EVENT · 新建", "新建赛事 / 导入赛道",
                        "添加赛事后，可从规程导入检查点。",
-                       import_card,
-                       back=("返回赛事", "/event?slug=" + slug))
+                       CSS + import_card,
+                       back=("返回赛事", ("/app" if web else "") + "/event?slug=" + slug))
 
     body = (CSS + _event_bar(slug) + top_bar + ui.sec("赛事", overview)
             + ui.sec("赛道轨迹", _bar("track") + track, anchor="track")
@@ -1581,12 +1576,13 @@ def render_page(qs: dict | None = None, web: bool = False) -> str:
             + ui.sec("赛事设置", _bar("adjust") + edit_card + danger_card, anchor="adjust"))
 
     subtitle = ev.get("short") or ev.get("name") or "赛事"
-    sub3 = ("看余量 · 赛中打点 · 勾装备 · 每一块都能改"
+    sub3 = ("关门余量、赛中打卡、补给与装备一站管理"
             if cd["has_course"] else
-            "还没有检查点表。可以先查看总用时、补给和装备，也可以从赛事规程导入检查点。")
+            "暂未导入检查点，可先规划目标用时、补给与装备清单。")
     return ui.page("EVENT · 赛事", subtitle,
                    sub3,
-                   body + SWIPE_JS, chips=chips, back=("AI 教练", "/ai"))
+                   body + SWIPE_JS, chips=chips,
+                   back=("AI 教练", "/app/ai" if web else "/ai"))
 
 
 # ---------------------------------------------------------------- CLI
@@ -1833,14 +1829,15 @@ def render_doc_page(qs: dict | None = None, web: bool = False) -> str:
                 f'<a class="btn primary" href="{raw_url}" target="_blank" '
                 'rel="noopener">在新窗口打开</a></div>')
     else:
-        body = ('<div class="dbig">手机里没有内置的 PDF / Office 渲染器，'
-                '点下面用系统应用打开。</div>'
+        body = ('<div class="dbig">当前页面暂不支持直接预览 PDF 或 Office 文件，'
+                '可点击下方使用系统应用打开。</div>'
                 f'<div class="pager" style="justify-content:center">'
                 f'<button class="btn primary" data-act="openUrl:{raw_url}" '
                 'type="button">用系统应用打开</button></div>')
     size = E.human_size(fp.stat().st_size)
+    _ev = E._read(slug, "event.json") or {}
     return ui.page("EVENT · 资料", name,
-                   f"{slug} · {size}",
+                   f"{_ev.get('short') or _ev.get('name') or '赛事资料'} · {size}",
                    '<div class="card">' + _PV_CSS + body + "</div>",
                    chips=ui.chip(suf.lstrip(".").upper()),
                    back=("返回赛事", f"{_base}/event#docs"))

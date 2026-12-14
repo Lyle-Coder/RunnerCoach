@@ -341,10 +341,10 @@ def account_page(token: str, message: str = "", account: str = "",
                   '<div class="pager"><button class="btn primary" type="submit">登录</button></div>'
                   '</form>')
     body = (msg
-            + sec("登录", '<div class="card">' + form_send + '</div>')
-            + (sec("验证码", '<div class="card">' + form_login + '</div>') if account else ""))
-    return page("ACCOUNT", "账号", "登录后可以建组、加入朋友的组", body,
-                foot="登录令牌只存在这台手机里，不会上传到别处。",
+            + sec("登录", form_send)
+            + (sec("验证码", form_login) if account else ""))
+    return page("ACCOUNT", "账号", "登录后可创建或加入训练小组", body,
+                foot="登录状态仅保存在这台手机中。",
                 back=_back)
 
 
@@ -561,11 +561,11 @@ def groups_page(token: str, message: str = "", force_list: bool = False) -> str:
     else:
         # 一个组都没有：这两个表单就是这一页的全部意义，平铺出来
         body = (msg
-                + sec("加入小组", '<div class="card">' + join_form + '</div>')
-                + sec("创建小组", '<div class="card">' + create_form + '</div>'))
+                + sec("加入小组", join_form)
+                + sec("创建小组", create_form))
     body = body + arch_sec
     return page("GROUP", "训练小组", "本周榜只在组内可见", body, chips,
-                foot="只上传里程合计和脱敏轨迹剪影，不含坐标和位置。")
+                foot="仅上传里程合计与不含坐标位置的轨迹轮廓。")
 
 
 # ---------------------------------------------------------------- 设置
@@ -1031,10 +1031,10 @@ def map_page(token: str, gid: int, message: str = "",
             + _map_block
             + _route_sec
             + sec("我的设置", '<div class="flat">' + _sw + '</div>')
-            + '<p class="note">每格的颜色归**跑过这格最多的**那个人，颜色越深说明'
-              '这段时间里跑过的周数越多；两个人跑量接近的格子显示为白色。'
-              '地图上只有 500 米见方的格子和格内里程，没有轨迹线、没有配速、'
-              '没有心率。关掉共享的那一刻，服务端会把这些格子删掉。</p>')
+            + '<p class="note">每格的颜色归<b>跑过这格最多的</b>那个人，颜色越深说明'
+              '这段时间里跑过的周数越多；两人跑量接近的格子显示为白色。'
+              '地图仅含 500 米见方的网格与里程，不含轨迹线、配速与心率；'
+              '关闭共享后服务端会立即清除这些网格。</p>')
 
     _span = ("近 12 周" if int(_weeks) == 12 else
              ("近 4 周" if int(_weeks) == 4 else
@@ -1258,18 +1258,18 @@ RT_CSS = """
 .rt-sheet{position:fixed;inset:0;z-index:60;background:rgba(4,7,12,.78);
   display:flex;align-items:center;justify-content:center;padding:18px}
 .rt-sheet[hidden]{display:none}
-.rt-card{background:#151b26;border:1px solid rgba(128,128,128,.2);border-radius:14px;
-  width:100%;max-width:520px;max-height:82vh;overflow:auto;padding:14px}
+.rt-card{background:var(--surface);border:1px solid var(--line);border-radius:14px;
+  box-shadow:var(--e2);width:100%;max-width:520px;max-height:82vh;overflow:auto;padding:16px}
 .rt-card img{display:block;width:100%;border-radius:10px;margin-bottom:12px}
 .rt-card p{margin:0 0 14px;font-size:15px;line-height:1.7}
 .rt-card .rt-hd{display:flex;justify-content:space-between;align-items:center;
-  margin-bottom:10px;font-size:13px;color:#8a93a3}
+  margin-bottom:10px;font-size:12px;color:var(--ink-3)}
 .rt-bar{margin-top:14px;gap:8px}
 .rt-form{margin-top:12px;padding-top:12px;
   border-top:1px solid var(--line,rgba(255,255,255,.065))}
 .rt-form textarea{width:100%;min-height:56px;margin:0 0 10px;padding:10px 12px;
-  border-radius:12px;border:1px solid var(--line,rgba(255,255,255,.065));
-  background:var(--surface-2,#111B29);color:var(--ink,#E8F0FB);font:inherit;
+  border-radius:10px;border:1px solid var(--line-strong,var(--line));
+  background:var(--surface-2,#141F32);color:var(--ink,#EDF3FA);font:inherit;
   line-height:1.6;resize:vertical}
 /* 原生 file 框在手机上和这套胶囊按钮完全不是一个东西：藏起来，
    用 label 冒充按钮去触发它。opacity:0 而不是 display:none——
@@ -1485,8 +1485,8 @@ def route_page(token: str, gid: int, rid: int, message: str = "") -> str:
                   f'导出 GPX</button></div>') if len(pts) >= 2 else "")
     body = (_msg(message)
             + _map_html
-            + sec("这条路", f'<div class="kvrows">'
-                            f'<span class="k">谁</span><span class="v">{esc(who)}</span>'
+            + sec("路线信息", f'<div class="kvrows">'
+                            f'<span class="k">分享人</span><span class="v">{esc(who)}</span>'
                             f'<span class="k">时间</span>'
                             f'<span class="v">{esc(str(rt.get("date") or ""))}</span>'
                             f'<span class="k">距离</span>'
@@ -1832,15 +1832,15 @@ def challenge_page(token: str, gid: int, cid: int, message: str = "") -> str:
               '</form></div></details>')
 
     body = (_msg(message)
-            + sec("这场怎么算", head)
-            + sec("谁排第几", '<div class="flat">' + lis + '</div>')
+            + sec("赛事进度", head)
+            + sec("成员排名", '<div class="flat">' + lis + '</div>')
             + ('<p class="note">已达成按达成日排，其余按完成度排。</p>'
                if kind != "speed" else
                '<p class="note">配速 = 累计时长 ÷ 累计距离。</p>')
             + close_form)
     return page("GROUP", str(ch.get("title") or "赛事"),
                 f'{len(rows)} 人 · {pct:.0f}%', body,
-                foot="只上传里程合计和脱敏轨迹剪影，不含坐标和位置。",
+                foot="仅上传里程合计与不含坐标位置的轨迹轮廓。",
                 back=("返回小组", f"/groups/{gid}#chal"))
 
 
@@ -2029,7 +2029,7 @@ def feed_page(token: str, gid: int, message: str = "", act: int = 0) -> str:
             cmts += (f'<div class="cm"><span class="cm-b">{_body}</span>'
                      f'{more}</div>')
         body = (_msg(message)
-                + sec("这条", _act_card(one, today, detail=True))
+                + sec("活动详情", _act_card(one, today, detail=True))
                 + (sec("评论", '<div class="flat">' + cmts + '</div>') if cmts else "")
                 + sec("说一句", '<div class="flat">'
                       + _cm_say(gid, act, token, emojis) + '</div>')
@@ -2051,8 +2051,8 @@ def feed_page(token: str, gid: int, message: str = "", act: int = 0) -> str:
     # 会以为功能坏了，而补报是**手动**的（设置页那个「立即」），所以要明说。
     _no_shape = bool(rows) and not any(str(x.get("shape") or "") for x in rows)
     body = (_msg(message)
-            + ('<p class="note">轨迹要补报一次：小组设置 → 上报 → 立即，'
-               '补最近 14 天。</p>'
+            + ('<p class="note">如需显示历史轨迹，请前往「小组设置 → 上报」点击「立即上报」，'
+               '可补齐近 14 天记录。</p>'
                if _no_shape else "")
             + sec("大家最近", items)
             + (f'<p class="note">另有 {hidden} 人关闭了共享，不出现在这里。</p>'
@@ -2090,8 +2090,8 @@ def _jersey(color: str, pattern: str = "", on: bool = True,
     # 上下各留 3px 白边，图标看着比旁边的字还小
     if not on:
         return (f'<svg class="jsh off{extra}" viewBox="1.6 3 20.8 18" aria-hidden="true"{tt}>'
-                f'<path d="{_JERSEY}" fill="none" stroke="rgba(255,255,255,.26)"'
-                ' stroke-width="1" stroke-dasharray="2 1.6" stroke-linejoin="round"/>'
+                f'<path d="{_JERSEY}" fill="none" stroke="var(--ink-3,rgba(255,255,255,.32))"'
+                ' stroke-opacity=".55" stroke-width="1" stroke-dasharray="2 1.6" stroke-linejoin="round"/>'
                 '</svg>')
     pid = "jshDots" if pattern == "dots" else ""
     defs = ""
@@ -2103,7 +2103,7 @@ def _jersey(color: str, pattern: str = "", on: bool = True,
     fill = f"url(#{pid})" if pid else c
     return (f'<svg class="jsh{extra}" viewBox="1.6 3 20.8 18" aria-hidden="true"{tt}>'
             f'{defs}<path d="{_JERSEY}" fill="{fill}"'
-            ' stroke="rgba(255,255,255,.18)" stroke-width=".8" '
+            ' stroke="var(--line-strong,rgba(255,255,255,.22))" stroke-width=".9" '
             'stroke-linejoin="round"/></svg>')
 
 
@@ -2118,7 +2118,7 @@ def _explore_icon(cls: str = "jx", tip: str = "") -> str:
     return (f'<svg class="jsh off{extra}" viewBox="1.6 1.6 20.8 20.8" '
             f'aria-hidden="true"{tt}>'
             '<rect x="2.2" y="2.2" width="19.6" height="19.6" rx="5.6" fill="none"'
-            ' stroke="rgba(255,255,255,.32)" stroke-width="1.3"'
+            ' stroke="var(--ink-3,rgba(255,255,255,.35))" stroke-opacity=".65" stroke-width="1.3"'
             ' stroke-dasharray="2.8 2.2"/>'
             '<circle cx="12" cy="12" r="2" fill="currentColor"/>'
             '<path d="M12 6v2M12 16v2M6 12h2M16 12h2" stroke="currentColor"'
@@ -2716,14 +2716,10 @@ def group_page(token: str, gid: int, message: str = "", feed_n: int = 0,
             _hc = float(_pair.get("handicap_km") or 0) or max(
                 0.0, float(_pair["big"]["target"]) - float(_pair["big"]["km"]))
             if _pair.get("even"):
-                # 标签已经是「结对」了，值里再说一遍「和 xx 结对」就是重复。
                 _ptxt = (f'<b>{esc(_other["alias"])}</b>'
-                         f'<s>目标差不多，不打让分</s>各跑 '
+                         f'<s>目标相近，无让分</s>各跑 '
                          f'{float(_me_side["target"]):g} km')
             else:
-                # 「他 75 km」不说清 75 是怎么来的，看着像系统乱加的数。
-                # 只写「多背 15 km」：怎么算出来的放在「这三个怎么算」里，
-                # 这一行是 nowrap + 省略号，写太长会被截掉最关键的那半句。
                 _ptxt = (f'<b>{esc(_other["alias"])}</b>'
                          f'我 {float(_me_side["target"]):g} km<s>·</s>'
                          f'他 {float(_other["target"]):g} km'
@@ -2732,8 +2728,6 @@ def group_page(token: str, gid: int, message: str = "", feed_n: int = 0,
                 _ptxt += f'<b class="hit">{_res}</b>'
             rows.append(("结对", _ptxt))
 
-        # 预言：猜谁完不成。命中/被打脸都写出来，不然「预言 阿狗 完不成」
-        # 看不出结果是赚了还是亏了。
         _pred = (_wk.get("predict") or {}).get("mine")
         if _pred:
             _pa = next((r.get("target_alias")
@@ -2743,10 +2737,8 @@ def group_page(token: str, gid: int, message: str = "", feed_n: int = 0,
                           for r in (_wk.get("predict") or {}).get("rows") or []
                           if r.get("user_id") == _me_uid), "")
             _ptail = {"hit": f'<b class="hit">猜中 +{float(_rule.get("predict_hit") or 2):g}</b>',
-                      "wrong": f'<b>被打脸，他 +{float(_rule.get("predict_face") or 3):g}</b>',
-                      "unknown": '<s>还没法结算</s>',
-                      # 周内只写「等周末」，不写「猜中」——分还没发，
-                      # 结论也可能翻（用户 2026-11-27 报的就是「没结算就显示猜中加分」）。
+                      "wrong": f'<b>预言落空，对方 +{float(_rule.get("predict_face") or 3):g}</b>',
+                      "unknown": '<s>暂无法结算</s>',
                       "pending": '<s>周结束后结算</s>'}.get(str(_pres or ""), "")
             if _pa:
                 rows.append(("预言", f'猜 <b>{esc(_pa)}</b><s>这周完不成</s>' + _ptail))

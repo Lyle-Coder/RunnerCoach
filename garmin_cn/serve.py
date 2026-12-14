@@ -181,13 +181,18 @@ class _Handler(SimpleHTTPRequestHandler):
         try:
             body = ("<!doctype html><meta charset=utf-8>"
                     "<meta name=viewport content='width=device-width,initial-scale=1'>"
-                    "<body style='font-family:system-ui;padding:30px 20px;"
-                    "line-height:1.75;color:#dbe3ee;background:#0d1117'>"
-                    "<h3 style='margin:0 0 10px'>这个页面没能打开</h3>"
-                    "<p style='color:#8a93a3;margin:0 0 16px;"
+                    "<body style='font-family:-apple-system,BlinkMacSystemFont,\"PingFang SC\",sans-serif;"
+                    "padding:32px 20px;line-height:1.75;color:#EDF3FA;background:#070B12'>"
+                    "<div style='max-width:460px;margin:0 auto;padding:20px;border-radius:18px;"
+                    "background:#0E1624;border:1px solid rgba(255,255,255,.075)'>"
+                    "<h3 style='margin:0 0 10px;font-size:18px'>页面暂时无法打开</h3>"
+                    "<p style='color:#8296AE;margin:0 0 16px;"
                     "word-break:break-word;font-size:13px'>"
                     + _esc(f"{type(e).__name__}: {e}")[:400]
-                    + "</p><p><a href='/' style='color:#e8b06a'>回首页</a></p></body>")
+                    + "</p><p style='margin:0'><a href='/' style='display:inline-flex;align-items:center;"
+                    "min-height:44px;padding:0 16px;border-radius:999px;background:#2563EB;"
+                    "color:#F4F8FF;text-decoration:none;font-size:14px;font-weight:600'>返回首页</a>"
+                    "</p></div></body>")
             b = body.encode("utf-8")
             self.send_response(500)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -3005,10 +3010,13 @@ class _Handler(SimpleHTTPRequestHandler):
         body = (
             '<!doctype html><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<body style="font-family:system-ui;padding:36px 20px;line-height:1.8;color:#333">'
-            "<h3 style=\"margin:0 0 8px\">需要访问码</h3>"
-            "请用电脑上打印出来的<b>完整地址</b>（带 <code>?k=…</code>）打开，"
-            "或用手机扫那个地址。只输 IP 是进不来的。</body>"
+            '<body style="font-family:-apple-system,BlinkMacSystemFont,\'PingFang SC\',sans-serif;'
+            'padding:36px 20px;line-height:1.8;color:#EDF3FA;background:#070B12">'
+            '<div style="max-width:460px;margin:0 auto;padding:20px;border-radius:18px;'
+            'background:#0E1624;border:1px solid rgba(255,255,255,.075)">'
+            '<h3 style="margin:0 0 8px;font-size:18px">需要访问码</h3>'
+            '<p style="margin:0;color:#AFC0D6;font-size:14px">请使用电脑端生成的<b>完整访问链接</b>（含 <code>?k=…</code>）打开，'
+            '或扫码访问，仅输入 IP 地址无法进入。</p></div></body>'
         ).encode("utf-8")
         self.send_response(401)
         self.send_header("Content-Type", "text/html; charset=utf-8")

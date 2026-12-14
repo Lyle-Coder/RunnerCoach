@@ -170,7 +170,7 @@ def render(qs=None, token="", web=False):
             '<label>导入位置<select name="destination">' + options((("calendar", "高驰训练日历"), ("library", "高驰训练库（不指定日期）")), destination) + '</select></label>'
             f'<label id="date-label">高驰日历中的训练日期<input type="date" name="date" value="{esc(date)}" min="{today}" max="{(dt.date.today() + dt.timedelta(days=90)).isoformat()}"></label>'
             '<label class="check"><input type="checkbox" name="no_intensity" value="1"' + (' checked' if no_intensity else '') + '>只保留时间、距离和说明，关闭强度提醒</label>'
-            '<p class="note">今天的训练建议会参考恢复情况。选其他日期时，当天需要已有备赛课程。高驰里已有的课程会保留。</p>'
+            '<p class="note">选择今天时会结合当前恢复度生成建议；选择其他日期需当天已有训练安排。导入不会覆盖高驰中原有课程。</p>'
             '<button class="btn primary" type="submit">预览训练</button></form>')
     status = A.coros_mcp_status()
     authorized = bool(status.get("authorized"))
@@ -179,7 +179,7 @@ def render(qs=None, token="", web=False):
         from .coros_workout import recent_imports
         from .coros_mcp import CorosMcp
         for row in recent_imports(A.HOME, CorosMcp(A.HOME, A._coros_region())):
-            state = "已核验" if row["state"] == "verified" else "结果待核对（不会自动重发）"
+            state = "已核验" if row["state"] == "verified" else "状态待确认（不会重复导入）"
             date_label = row["date"] or "训练库"
             history += (f'<div class="card"><b>{esc(row["name"])}</b><p class="note">{esc(date_label)} · {state}</p>'
                         + (f'<button class="btn recheck" data-import-key="{row["import_key"]}" type="button">核对这条记录</button>' if row["state"] != "verified" else '') + '</div>')
@@ -207,14 +207,12 @@ def render(qs=None, token="", web=False):
                     '<p class="note">在你自己设备的浏览器里打开这条链接并同意授权：</p>'
                     f'<p style="overflow-wrap:anywhere"><a href="{esc(_url)}" target="_blank" '
                     f'rel="noopener noreferrer">{esc(_url)}</a></p>'
-                    '<p class="note">同意后浏览器会跳到 '
-                    '<code>http://127.0.0.1:53682/callback?code=…</code>，'
-                    '那个页面打不开是正常的（那台机器上没有服务）。'
-                    '把地址栏里那一整条复制过来，粘在下面。</p>'
-                    '<form method="post" action="/app/training/finish" class="card-inline">'
-                    '<label>回调地址<input type="text" name="callback" required '
-                    'placeholder="http://127.0.0.1:53682/callback?code=…&amp;state=…"></label>'
-                    '<div class="webrow"><button class="btn primary" type="submit">'
+                    '<p class="note">同意授权后，浏览器会跳转到一个无法打开的页面（属正常现象）。'
+                    '直接复制浏览器地址栏中的完整网址，粘贴到下方即可完成连接。</p>'
+                    '<form method="post" action="/app/training/finish">'
+                    '<label>跳转后的完整网址<input type="text" name="callback" required '
+                    'placeholder="http://127.0.0.1:53682/callback?code=…"></label>'
+                    '<div class="pager"><button class="btn primary" type="submit">'
                     '完成授权</button></div></form>'
                     '<p class="note">链接 15 分钟内有效；过期就刷新这一页重新生成。</p></div>')
     else:
@@ -237,7 +235,7 @@ def render(qs=None, token="", web=False):
                         '</b><p class="note">确认课程和日期后再导入。如果同一天已有训练，记得一起算进当天的训练量。</p>'
                         '<div class="pager"><button class="btn primary" id="coros-submit" type="button"' + ('' if authorized else ' disabled') +
                         '>导入高驰</button><button class="btn" id="coros-check" type="button">检查导入结果</button></div></div>')
-    style = '<style>.training form label{display:block;margin:12px 0}.training input:not([type=checkbox]),.training select{display:block;box-sizing:border-box;width:100%;padding:10px;margin-top:6px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px}.training .check{display:flex;gap:10px;align-items:start}.training .kvline{gap:12px;flex-wrap:wrap}.training .card{overflow-wrap:anywhere}.training button:disabled{opacity:.45}</style>'
+    style = '<style>.training form label{display:block;margin:12px 0}.training form label[hidden]{display:none}.training input:not([type=checkbox]),.training select{display:block;box-sizing:border-box;width:100%;padding:10px 12px;margin-top:6px;background:var(--surface-2);color:var(--ink);border:1px solid var(--line-strong);border-radius:10px}.training .check{display:flex;gap:10px;align-items:start}.training .kvline{gap:12px;flex-wrap:wrap}.training .card{overflow-wrap:anywhere}.training button:disabled{opacity:.45}</style>'
     # Values are escaped into data attributes, never interpolated into JavaScript.
     # `__BASE__` 是 App 的 `/training` / 网页的 `/app/training`：两边的页面代码
     # 一字不差，只有这几个地址不同（下面 replace 一次）。
@@ -261,7 +259,7 @@ b.disabled=true;c.disabled=true;show(check?'正在核对高驰账户…':'正在
 post(check?'check':'submit',{preview_id:root.dataset.preview}).then(function(r){
 var lines=[r.message||r.error||'操作结束'];(r.items||[]).forEach(function(i){lines.push((i.name||'训练')+'：'+(i.ok?(i.duplicate?'已导入，未重复创建':'已核验'):i.error));});
 show(lines.join('\\n'));if(!r.ok&&!r.uncertain)b.disabled=false;c.disabled=false;
-}).catch(function(){show('连接断了，暂时不知道是否已导入。请先点「检查导入结果」，再决定要不要重试。');c.disabled=false;});}
+}).catch(function(){show('网络连接中断，暂无法确认是否导入成功。请先点击「检查导入结果」，确认后再决定是否重试。');c.disabled=false;});}
 var b=document.getElementById('coros-submit'),c=document.getElementById('coros-check');
 if(b)b.onclick=function(){send(false);};if(c)c.onclick=function(){send(true);};
 document.querySelectorAll('.recheck').forEach(function(button){button.onclick=function(){
@@ -275,6 +273,6 @@ var dest=document.querySelector('[name=destination]');function toggle(){var inpu
             (ui.sec("导入预览", content) if content else '') +
             (ui.sec("最近导入", history) if history else '') +
             '<div class="card" id="training-result" role="status" aria-live="polite" style="white-space:pre-wrap">预览后点击「导入高驰」才会提交。</div></div>' + script)
-    return ui.page("TRAINING · 高驰", "导入跑步与骑行训练", "从本机课表选择训练，预览后导入高驰", body,
+    return ui.page("TRAINING · 高驰", "导入跑步与骑行训练", "从训练计划中选择课程，预览后导入高驰", body,
                    foot="仅在点击导入后，将所选训练发送至高驰账户。设备同步由高驰 App 完成。",
                    back=("返回训练计划", "/app/plan" if web else "/plan"))
