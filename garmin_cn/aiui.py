@@ -323,6 +323,15 @@ BODY = """
       <label class="f">模型名称</label>
       <input class="f" id="model" placeholder="deepseek-chat" autocapitalize="off" spellcheck="false">
 
+      <label class="f">Gemini 推理强度（思考模型）</label>
+      <select class="f" id="reasoningEffort">
+        <option value="">自动（Gemini 默认 low）</option>
+        <option value="low">low · 快</option>
+        <option value="medium">medium</option>
+        <option value="high">high</option>
+      </select>
+      <div class="note">gemini-4-hydrogen 等思考模型建议 low；选 high 会更慢、更贵，思考过程可能挤掉正文/JSON。其它服务商不使用此项。</div>
+
       <label class="f">API 密钥</label>
       <input class="f" id="apiKey" type="password" placeholder="sk-…" autocapitalize="off" spellcheck="false">
       <div class="note" id="keyNote">密钥保存在本机，用于连接你选择的服务。当前密钥：<span id="keyHint">无</span></div>
@@ -1474,6 +1483,7 @@ function fillSheet(c) {
   $('#baseUrl').placeholder = c.base_url || '';
   $('#model').value = c.model_custom ? c.model : '';
   $('#model').placeholder = c.model || '';
+  $('#reasoningEffort').value = c.reasoning_effort || '';
   $('#apiKey').value = '';
   $('#proxyUrl').value = c.proxy || '';
   $('#keyHint').textContent = c.api_key_hint || '无';
@@ -1540,6 +1550,7 @@ function collect() {
     provider: $('#provider').value,
     base_url: $('#baseUrl').value.trim(),
     model: $('#model').value.trim(),
+    reasoning_effort: $('#reasoningEffort').value,
     proxy: $('#proxyUrl').value.trim(),
     auth_style: $('#authStyle').value,
     platform_auto: !custom

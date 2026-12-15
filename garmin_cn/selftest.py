@@ -9730,6 +9730,26 @@ def run() -> int:
         except _LG.LLMError as _ep:
             assert _ep.kind == "config", "socks 代理没有报配置错误"
         _LG.save_config(proxy="")
+        _ge = _LG.save_config(mode="own", provider="gemini", api_key="g_demo",
+                              reasoning_effort="", proxy="")
+        assert _LG.effective_reasoning_effort(_ge, _LG.effective_base(_ge)) == "low", \
+            "Gemini 思考模型默认没有用 low"
+        _gh = _LG.save_config(reasoning_effort="high")
+        assert _LG.effective_reasoning_effort(_gh, _LG.effective_base(_gh)) == "high"
+        _gd = _LG.save_config(provider="deepseek", reasoning_effort="high")
+        assert _LG.effective_reasoning_effort(_gd, _LG.effective_base(_gd)) == "", \
+            "非 Gemini 服务不应发送 reasoning_effort"
+        _LG.save_config(provider="gemini", reasoning_effort="")
+        _cap = {}
+        _resp = io.BytesIO(b'{"choices":[{"message":{"content":"{}"},"finish_reason":"stop"}]}')
+        def _fake_chat_post(url, token, payload, **kw):
+            _cap.update(payload)
+            return _resp
+        with _um3.patch.object(_LG, "_post", _fake_chat_post):
+            _LG.chat([{"role": "user", "content": "hi"}], max_tokens=1600, json_mode=True)
+        assert _cap.get("reasoning_effort") == "low", "Gemini 请求没带 reasoning_effort=low"
+        assert _cap.get("max_tokens", 0) >= 2400, "Gemini JSON 模式没给思考 token 留余量"
+        _LG.save_config(reasoning_effort="")
 
         _cfg0 = _LG.save_config(mode="own", provider="opencode_go", api_key="oc_sk_demo")
         assert _LG.effective_base(_cfg0).endswith("/go/openai/v1"), \

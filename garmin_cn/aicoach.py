@@ -149,8 +149,17 @@ def _slist(v, limit: int = 6) -> list[str]:
 
 
 def _ctx_fingerprint(text: str) -> str:
-    # 语言进指纹：切到英文后必须重新生成，不能把中文缓存继续端上来。
-    return hashlib.sha256(f"{I18N.current()}|{text}".encode("utf-8")).hexdigest()[:16]
+    # 语言、供应商、模型、推理强度都进指纹：换模型/切英文后必须重新生成，
+    # 不能让旧模型（或旧模型失败的「没拿到结构化建议」）继续挂在卡片上。
+    try:
+        cfg = llm.load_config()
+        prov = str(cfg.get("provider") or "")
+        model = llm.effective_model(cfg)
+        effort = llm.effective_reasoning_effort(cfg, llm.effective_base(cfg))
+        ver = f"{prov}|{model}|{effort}"
+    except Exception:
+        ver = ""
+    return hashlib.sha256(f"{I18N.current()}|{ver}|{text}".encode("utf-8")).hexdigest()[:16]
 
 
 # 点评的提示词口径一变就加这个号：指纹里带上它，旧缓存会自然失效。
@@ -262,11 +271,17 @@ def daily_advice(date: str | None = None, force: bool = False) -> dict:
     if not obj:
         # 解析不出来也要缓存：否则每次切 tab 都会重新请求，白花钱还慢。
         # 真正的「内心独白」不往卡片里塞，用户要看就点重新生成。
+        fr = str(r.get("finish_reason") or "")
+        why = ("模型这次没按格式返回"
+               + (f"（finish_reason={fr}，可能是思考过程太长被截断）" if fr
+                  else "（多数是思考过程太长被截断）")
+               + "。点下面的「重新生成」再试一次；反复这样就在「模型服务」里"
+                 "把推理强度调到 low 或换个模型。")
         out = {"ok": True, "date": d, "headline": "今日建议",
                "focus": "这次没拿到结构化建议", "dos": [], "donts": [], "watch": "",
-               "why": "模型这次没按格式返回（多数是思考过程太长被截断）。"
-                      "点下面的「重新生成」再试一次；反复这样就在「模型服务」里换个模型。",
-               "fail": True, "model": r.get("model"), "elapsed": r.get("elapsed")}
+               "why": why,
+               "fail": True, "model": r.get("model"), "elapsed": r.get("elapsed"),
+               "finish_reason": fr}
         _cache_write("daily", d, fp, out)
         out["cached"] = False
         return out

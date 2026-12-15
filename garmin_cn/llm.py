@@ -80,8 +80,9 @@ PROVIDERS = {
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
         "model": "gemini-3.8-flash", "key_url": "https://aistudio.google.com/apikey",
         "note": ("Google AI Studio 的 API Key；走 OpenAI 兼容入口，需能访问 "
-                 "googleapis.com（国内需代理或中转）；新项目建议 gemini-3.8-flash "
-                 "或更便宜的 gemini-3.5-flash-lite"),
+                 "googleapis.com（国内需代理或中转）；推荐 gemini-3.8-flash / "
+                 "gemini-4-hydrogen（思考模型，App 默认 low 推理强度），"
+                 "便宜可选 gemini-3.5-flash-lite"),
     },
     "ollama": {
         "label": "本地 Ollama", "base_url": "http://127.0.0.1:11434/v1",
@@ -160,6 +161,7 @@ DEFAULTS = {
     # 鉴权头：空=自动识别（先 Bearer，401/403 再换 x-api-key）；也可强制
     # bearer / x-api-key / both。OpenAI 兼容只约定了请求体，没约定 key 放哪个头。
     "auth_style": "",
+    "reasoning_effort": "",     # ""=自动（Gemini 默认 low）/ low / medium / high；仅思考模型
     "auth_map": {},             # {域名: 实际生效的方式}，自动探测命中后记下来
     "session_id": "",           # OpenCode 网关要求的稳定会话号（ses_…）
 }
@@ -246,6 +248,8 @@ def save_config(**patch) -> dict:
     # 界面上也能立刻看到真正会被请求的地址。
     cfg["base_url"] = normalize_base(cfg.get("base_url") or "", cfg.get("provider") or "")
     cfg["proxy"] = _normalize_proxy(cfg.get("proxy") or "")
+    eff = str(cfg.get("reasoning_effort") or "").strip().lower()
+    cfg["reasoning_effort"] = eff if eff in ("low", "medium", "high") else ""
     _resolve_platform(cfg)
     cfg["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -278,6 +282,7 @@ def public_config() -> dict:
         "model": cfg["model"] or prov["model"],
         "model_custom": bool(cfg["model"]),
         "proxy": cfg.get("proxy") or "",
+        "reasoning_effort": cfg.get("reasoning_effort") or "",
         "api_key_hint": (key[:4] + "…（" + str(len(key)) + " 位）") if key else "",
         "has_key": bool(key),
         "platform_base": cfg["platform_base"],
@@ -473,6 +478,30 @@ def _host_of(url: str) -> str:
         return urllib.parse.urlsplit(url).netloc.lower()
     except Exception:
         return ""
+
+
+def _is_gemini(cfg: dict | None, url: str = "") -> bool:
+    """Gemini 的思考模型需要 reasoning_effort，别的 OpenAI 兼容服务未必认这个字段。"""
+    if (cfg or {}).get("provider") == "gemini":
+        return True
+    host = _host_of(url or effective_base(cfg or {}))
+    if host.endswith("googleapis.com") or host == "generativelanguage.googleapis.com":
+        return True
+    try:
+        model = effective_model(cfg or {}).lower()
+    except Exception:
+        model = ""
+    return model.startswith("gemini")
+
+
+def effective_reasoning_effort(cfg: dict | None, url: str = "") -> str:
+    """只有 Gemini 用这个字段：默认 low（不传时 4 Hydrogen 会按默认思考
+    强度跑，18s+ 且容易把 JSON 挤没）；用户显式设了 low/medium/high 就按用户的。
+    其它 OpenAI 兼容服务不认 reasoning_effort，别把字段发给它们导致 400。"""
+    if (cfg or {}).get("mode") == "platform" or not _is_gemini(cfg, url):
+        return ""
+    eff = str((cfg or {}).get("reasoning_effort") or "").strip().lower()
+    return eff if eff in ("low", "medium", "high") else "low"
 
 
 def _auth_headers(style: str, token: str) -> dict:
@@ -843,6 +872,12 @@ def chat(messages: list[dict], *, temperature: float | None = None,
     }
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
+    effort = effective_reasoning_effort(cfg, url)
+    if effort:
+        payload["reasoning_effort"] = effort
+    if json_mode and cfg.get("mode") != "platform" and _is_gemini(cfg, url):
+        # 思考 token 也算输出额度：给 JSON 留出余量，避免 1600 被思考吃光。
+        payload["max_tokens"] = max(int(max_tokens), 2400)
 
     t0 = time.time()
     try:
@@ -875,6 +910,7 @@ def chat(messages: list[dict], *, temperature: float | None = None,
         text = (msg.get("reasoning_content") or "").strip()
     return {"ok": True, "text": text, "usage": obj.get("usage") or {},
             "model": obj.get("model") or payload["model"],
+            "finish_reason": choices[0].get("finish_reason") or "",
             "elapsed": round(time.time() - t0, 1)}
 
 
@@ -897,6 +933,9 @@ def chat_stream(messages: list[dict], *, temperature: float | None = None,
         "max_tokens": max_tokens,
         "stream": True,
     }
+    effort = effective_reasoning_effort(cfg, url)
+    if effort:
+        payload["reasoning_effort"] = effort
     try:
         resp = _post(url, token, payload, stream=True, extra_headers=extra, cfg=cfg)
     except LLMError:
