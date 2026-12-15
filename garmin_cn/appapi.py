@@ -4951,6 +4951,37 @@ def days_index(limit: int = 400) -> dict:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
+def career() -> dict:
+    """生涯合计：只算跑步。次数 / 里程 / 单次最长 / 累计爬升 / 首末日期。
+
+    为什么要单独一条：`stats()` 只给「有多少天、多少条」，而「我的」页的
+    身份卡要的是「一共跑了多少」——那是用户对账号的第一印象。
+    一条 SQL 聚合，不读明细、不联网，空库也返回 0 而不是报错。
+    口径与今日页一致：只认 `kernel/constants.RUN_TYPES`（骑行/游泳不算跑步里程）。
+    """
+    out = {"ok": False, "runs": 0, "km": 0.0, "best_km": 0.0,
+           "ascent_m": 0.0, "first": "", "last": ""}
+    try:
+        from kernel.constants import RUN_TYPES
+
+        store = Store(DB)
+        marks = ",".join("?" * len(RUN_TYPES))
+        row = store.conn.execute(
+            "SELECT COUNT(*) n, COALESCE(SUM(distance_m),0) d,"
+            " COALESCE(MAX(distance_m),0) best, COALESCE(SUM(ascent),0) asc,"
+            f" MIN(date) f, MAX(date) l FROM activities WHERE type IN ({marks})",
+            tuple(RUN_TYPES)).fetchone()
+        if row is not None:
+            out.update(ok=True, runs=int(row["n"] or 0),
+                       km=round(float(row["d"] or 0) / 1000.0, 1),
+                       best_km=round(float(row["best"] or 0) / 1000.0, 1),
+                       ascent_m=round(float(row["asc"] or 0)),
+                       first=str(row["f"] or ""), last=str(row["l"] or ""))
+    except Exception as e:      # noqa: BLE001 - 空库/老库都照常出页面
+        out["error"] = f"{type(e).__name__}: {e}"
+    return out
+
+
 def _looks_interval(row: dict) -> bool:
     """这节像不像「按组切」的课：名字带层/组/间歇，或 raw 里有间歇标记。"""
     raw = row.get("raw")

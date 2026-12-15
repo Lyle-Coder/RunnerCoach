@@ -2944,6 +2944,50 @@ def plan_page(qs: dict | None = None, web: bool = False) -> str:
     # 旁边写个「今天」比不写更糟（用户会以为日期算错了）。横幅里已经说明
     # 今天是哪一天、快照是哪一天。
     today_iso = None if m.get("stale") else (r.get("today") or {}).get("date")
+    # ---- arknights：周总量卡（大数字 + 周日期条 + 深墨数据带）-------------
+    # 设计稿的「训练」页第一眼是「这周该跑多少 / 完成到哪」，然后才是逐日课表。
+    # 原来只有一张卡片里的竖排 7 行，整周的形状和总量都看不出来。
+    _ak_head = ""
+    from . import theme as _THP
+    if _THP.current() == _THP.ARKNIGHTS and r.get("week"):
+        from . import arkskin as _AKP
+
+        _days = []
+        _planned = _done_km = 0.0
+        for _d in r["week"]:
+            _its = _d.get("items") or []
+            _km = sum(float(x.get("km") or 0) for x in _its)
+            _akm = sum(float(a.get("distance_m") or 0) / 1000.0
+                       for a in (_d.get("acts") or []))
+            _planned += _km
+            _done_km += _akm
+            # 计划 0 km 且当天没练 → REST。不能只看 rest 标记：课表里的「休息」
+            # 有时是一条 km 为空的课，标记是 False，周条就会显示成缺数据的「—」。
+            _rest = _km <= 0.001 and not (_d.get("acts") or [])
+            _txt = (f"{_km:g}" if _km else (f"{_akm:g}" if _akm > 0.05
+                                            else ("REST" if _rest else "—")))
+            _days.append({"date": _d.get("date") or "", "dow": _d.get("dow") or "",
+                          "rest": _rest, "txt": _txt,
+                          "sub": "KM" if (_km or _akm > 0.05) else ""})
+        # 快照可能没给 start/end，就用周条自己的首尾日期，别在卡头留一个孤零零的「~」
+        _s1 = str(r.get("start") or (_days[0]["date"] if _days else ""))
+        _s2 = str(r.get("end") or (_days[-1]["date"] if _days else ""))
+        _range_txt = (f"{_s1[5:]} ~ {_s2[5:]}" if _s1 and _s2 else "") if _s1 == _s2 or (
+            _s1[:4] == _s2[:4]) else f"{_s1} ~ {_s2}"
+        _dn = int(r.get("week_done") or 0)
+        _pn = int(r.get("week_planned") or 0)
+        _pct = round(_dn * 100.0 / _pn) if _pn else 0
+        _ak_head = ('<div class="card">'
+                    '<div class="rc-panel-hd">'
+                    '<span class="rc-eyebrow">WEEK VOLUME</span>'
+                    f'<span class="rc-win">{esc(_range_txt)}</span></div>'
+                    + _AKP.big(f"{_planned:g}", "KM", "本周计划",
+                               f"完成 {_dn}/{_pn} 次 · {_pct}%")
+                    + _AKP.week_strip(_days, str(today_iso or ""))
+                    + _AKP.strip([("PLANNED", f"{_planned:g}", "km", "课表合计"),
+                                  ("DONE", f"{_done_km:.1f}", "km", "实际完成"),
+                                  ("SESSIONS", f"{_dn}/{_pn}", "次", f"完成率 {_pct}%")])
+                    + '</div>')
     rows = ""
     for d in r.get("week") or []:
         is_today = d["date"] == today_iso
@@ -3066,7 +3110,7 @@ def plan_page(qs: dict | None = None, web: bool = False) -> str:
                       f'<b>{_a}</b>（今天是 <b>{_t}</b>）。'
                       '点击下方「刷新计划」同步最新安排；如提示未登录，请先在「我的」连接数据源。</div>'
                       '<div class="pager">' + _btn + '</div>')
-    body = (stale_note +
+    body = (stale_note + _ak_head +
             sec(_today_hd, _today_plan_card(r, _when)) + steps_section + import_link +
             sec(_week_hd, f'<div class="wk">{rows}</div>', more=("编辑课表", "/plan/edit")) +
             next_sec +
@@ -4390,6 +4434,31 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     about = ('<details class="fold"><summary>关于 · v' + esc(VER) +
              '<span class="fx">›</span></summary>' + about_inner + '</details>')
 
+    # ---- arknights：身份卡 + 年度档案入口 ---------------------------------
+    # 设计稿的「我的」是「一个人 + 一串总账」：顶上身份卡（累计里程做主数字），
+    # 卡底一条深墨数据带，再往下才是设置。原来这一页从数据源开始，用户看不到
+    # 「我一共跑了多少」。其它皮肤不渲染这两块，信息层级保持原样。
+    _ak_prof = _ak_year = ""
+    from . import theme as _THME
+    if _THME.current() == _THME.ARKNIGHTS:
+        from . import arkskin as _AKS
+
+        _care = A.career() or {}
+        if _care.get("ok"):
+            _first = str(_care.get("first") or "")
+            _hd = ('<div class="rc-panel-hd">'
+                   '<span class="rc-eyebrow">RUNNER PROFILE</span>'
+                   + (f'<span class="rc-win">自 {esc(_first[:7])}</span>' if _first else "")
+                   + "</div>")
+            _ak_prof = ('<div class="card">' + _hd
+                        + _AKS.big(f"{_care['km']:,.1f}", "KM", "累计里程", "跑步 · 生涯合计")
+                        + _AKS.strip([("RUNS", f"{_care['runs']}", "次", "跑步次数"),
+                                      ("BEST", f"{_care['best_km']:.1f}", "km", "单次最长"),
+                                      ("ASCENT", f"{_care['ascent_m']:.0f}", "m", "累计爬升")])
+                        + "</div>")
+            _ak_year = _AKS.year_card(str(dt.date.today().year), "年报 · 12 屏",
+                                      "查看年报 →", "/year")
+
     if web:
         # 网页版独有的两块：
         # - 数据源下面那排按钮：立即同步（POST /app/sync）+ 管理数据源。App 里
@@ -4407,6 +4476,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         _skin = ('<a class="hact" href="/app/theme" aria-label="选择皮肤" '
                  'title="选择皮肤">' + ico("palette", 18) + '</a>')
         body = ('<div class="me">' +
+                _ak_prof +
                 sources +
                 _sync_row +
                 sec("设置", rest_rows) +
@@ -4419,6 +4489,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                 sec("常用", tool_tiles) +
                 sec("跑完提醒", '<div class="card"><div id="webpush-slot"></div></div>') +
                 sec("训练数据", stat_line) +
+                _ak_year +
                 sec("关于", about) +
                 '<div class="pager">' + _logout + '</div>' +
                 '</div>')
@@ -4426,11 +4497,13 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                     chip("网页版"), action=_skin,
                     foot="训练数据保存在你使用的服务器上；可随时删除。")
     body = ('<div class="me">' +
+            _ak_prof +
             sources +
             sec("设置", rest_rows) +
             sec("常用", tool_tiles) +
             sec("数据与备份", data_tiles) +
             sec("本地数据", stat_line) +
+            _ak_year +
             sec("关于", about) +
             '</div>')
     _skin = ('<a class="hact" href="/theme" aria-label="选择皮肤" '
