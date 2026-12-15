@@ -27,6 +27,7 @@ APK 里是 Chaquopy，每加一个三方包就打进去几 MB，还要处理 ABI
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import time
@@ -338,6 +339,59 @@ def _normalize_proxy(url: str) -> str:
     return p.rstrip("/")
 
 
+def _is_local_url(url: str) -> bool:
+    """本地/局域网地址（Ollama、自建服务）不该被用户代理转发。"""
+    try:
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    except Exception:
+        return False
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_private or ip.is_link_local
+    except ValueError:
+        return False
+
+
+def _display_proxy(proxy: str) -> str:
+    """错误提示里不回显代理 URL 里的账号密码。"""
+    try:
+        sp = urllib.parse.urlsplit(proxy)
+        if sp.username or sp.password:
+            host = sp.hostname or ""
+            if sp.port:
+                host += f":{sp.port}"
+            return f"{sp.scheme}://***@{host}"
+    except Exception:
+        pass
+    return proxy
+
+
+def _effective_proxy(cfg: dict | None, url: str) -> str:
+    """本次模型请求是否走用户配置的 HTTP 代理。
+
+    - 只在自配 API（own）生效：平台额度走 RunnerCoach 网关，不能被模型
+      代理意外带跑；平台同步/登录/充值等也都不走这里。
+    - 本地 Ollama / 局域网服务跳过，避免把 127.0.0.1 交给代理。
+    - 只接受 http://（FlClash/Clash 的混合或 HTTP 端口）；socks 需要额外依赖。
+    """
+    if (cfg or {}).get("mode") == "platform":
+        return ""
+    proxy = ((cfg or {}).get("proxy") or "").strip()
+    if not proxy or _is_local_url(url):
+        return ""
+    if not proxy.lower().startswith("http://"):
+        raise LLMError(
+            "config",
+            "代理地址只支持 http://（如 http://127.0.0.1:7890，FlClash 的混合/HTTP 端口）",
+            _display_proxy(proxy),
+        )
+    return proxy.rstrip("/")
+
+
 def normalize_base(url: str, provider: str = "") -> str:
     """把地址收拾成「以 /v1 结尾、可以直接拼 /chat/completions」的样子。
 
@@ -562,7 +616,7 @@ def _post(url: str, token: str, payload: dict, timeout: int = READ_TIMEOUT,
     headers.update(extra_headers or {})
     styles = _auth_styles(cfg, token, url)
     host = _host_of(url)
-    proxy = ((cfg or {}).get("proxy") or "").strip()
+    proxy = _effective_proxy(cfg, url)
     opener = None
     if proxy:
         # 只给模型请求套代理；Garmin 等其它请求保持直连（见 garmin_api.py）。
@@ -735,11 +789,27 @@ def _http_error_raw(code: int, raw: str) -> LLMError:
     return LLMError("http", f"HTTP {code}：{str(msg)[:160]}", raw)
 
 
-def _net_error(e: Exception) -> LLMError:
+def _net_error(e: Exception, proxy: str = "") -> LLMError:
     text = str(e)
     low = text.lower()
-    if ("errno 103" in low or "software caused connection abort" in low
-            or "connection reset" in low or "connection aborted" in low):
+    refused = ("connection refused" in low or "errno 111" in low
+               or "errno 61" in low or "connect call failed" in low)
+    aborted = ("errno 103" in low or "software caused connection abort" in low
+               or "connection reset" in low or "connection aborted" in low)
+    if proxy and refused:
+        return LLMError(
+            "net",
+            f"连不上本地代理 {_display_proxy(proxy)}：确认 FlClash 已启动、混合/HTTP 端口填对",
+            text)
+    if proxy and aborted:
+        return LLMError(
+            "net",
+            f"经代理 {_display_proxy(proxy)} 连接在握手时被中断（errno 103）——检查 FlClash 节点、"
+            "全局模式或换一个节点",
+            text)
+    if proxy and ("timed out" in low or "timeout" in low):
+        return LLMError("net", f"经代理 {_display_proxy(proxy)} 连接超时，检查节点或端口", text)
+    if aborted:
         return LLMError(
             "net",
             "连接在握手时被中断（errno 103）——通常是代理/VPN 没接管或节点被重置；"
@@ -783,7 +853,7 @@ def chat(messages: list[dict], *, temperature: float | None = None,
     except urllib.error.HTTPError as e:
         raise _http_error(e) from None
     except Exception as e:
-        raise _net_error(e) from None
+        raise _net_error(e, (cfg.get("proxy") or "") if cfg.get("mode") != "platform" else "") from None
 
     try:
         obj = json.loads(raw)
@@ -834,7 +904,7 @@ def chat_stream(messages: list[dict], *, temperature: float | None = None,
     except urllib.error.HTTPError as e:
         raise _http_error(e) from None
     except Exception as e:
-        raise _net_error(e) from None
+        raise _net_error(e, (cfg.get("proxy") or "") if cfg.get("mode") != "platform" else "") from None
 
     with resp:
         for line in resp:

@@ -329,7 +329,7 @@ BODY = """
 
       <label class="f">代理地址（可选）</label>
       <input class="f" id="proxyUrl" placeholder="http://127.0.0.1:7890" autocapitalize="off" spellcheck="false">
-      <div class="note">只给模型请求走这个 HTTP 代理（Clash / FlClash 的混合端口）；留空则直连或跟随系统 VPN。</div>
+      <div class="note">只给「自配 API」的模型请求走这个 HTTP 代理（Clash / FlClash 的混合端口）；本地 Ollama、平台额度、Garmin 同步不走；留空则直连或跟随系统 VPN。</div>
 
       <details class="adv">
         <summary>高级选项 · 鉴权方式（默认自动识别）</summary>

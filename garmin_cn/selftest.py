@@ -9656,6 +9656,18 @@ def run() -> int:
                               proxy="127.0.0.1:7890")
         assert _cp["proxy"] == "http://127.0.0.1:7890", "代理地址没补 http://"
         assert _LG.public_config().get("proxy") == "http://127.0.0.1:7890"
+        _gu = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        assert _LG._effective_proxy(_cp, _gu) == "http://127.0.0.1:7890", \
+            "自配 API 的 Gemini 请求没走代理"
+        assert _LG._effective_proxy(_cp, "http://127.0.0.1:11434/v1/chat/completions") == "", \
+            "本地 Ollama 请求被错误地送去代理"
+        assert _LG._effective_proxy({**_cp, "mode": "platform"}, _gu) == "", \
+            "平台额度模式被本地代理带跑了"
+        try:
+            _LG._effective_proxy({**_cp, "proxy": "socks5://127.0.0.1:7891"}, _gu)
+            assert False, "socks 代理应该报配置错误"
+        except _LG.LLMError as _ep:
+            assert _ep.kind == "config", "socks 代理没有报配置错误"
         _LG.save_config(proxy="")
 
         _cfg0 = _LG.save_config(mode="own", provider="opencode_go", api_key="oc_sk_demo")
