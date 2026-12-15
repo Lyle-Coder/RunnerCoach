@@ -136,6 +136,7 @@ DEFAULTS = {
     "base_url": "",             # 留空则用预设
     "model": "",                # 留空则用预设
     "api_key": "",
+    "proxy": "",                # 可选 HTTP 代理（如 http://127.0.0.1:7890），仅模型请求
     "platform_auto": True,      # True=用官方服务（内置/服务端下发）；False=自定义地址
     "platform_base": "",        # 当前生效的平台地址（由 _resolve_platform 计算）
     "platform_share_code": "",  # 当前生效的分享码
@@ -243,6 +244,7 @@ def save_config(**patch) -> dict:
     # 地址在保存时就纠成可用形态（少 /openai/v1、多贴 /chat/completions 都会 404），
     # 界面上也能立刻看到真正会被请求的地址。
     cfg["base_url"] = normalize_base(cfg.get("base_url") or "", cfg.get("provider") or "")
+    cfg["proxy"] = _normalize_proxy(cfg.get("proxy") or "")
     _resolve_platform(cfg)
     cfg["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -274,6 +276,7 @@ def public_config() -> dict:
                        or "opencode.ai" in _host_of(effective_base(cfg))),
         "model": cfg["model"] or prov["model"],
         "model_custom": bool(cfg["model"]),
+        "proxy": cfg.get("proxy") or "",
         "api_key_hint": (key[:4] + "…（" + str(len(key)) + " 位）") if key else "",
         "has_key": bool(key),
         "platform_base": cfg["platform_base"],
@@ -323,6 +326,16 @@ _OPENCODE_PATHS = {
     "/zen": "/inference/openai/v1",
     "/zen/go": "/inference/go/openai/v1",
 }
+
+
+def _normalize_proxy(url: str) -> str:
+    """代理地址收拾成 http://host:port；留空表示直连/跟随系统 VPN。"""
+    p = (url or "").strip()
+    if not p:
+        return ""
+    if "://" not in p:
+        p = "http://" + p
+    return p.rstrip("/")
 
 
 def normalize_base(url: str, provider: str = "") -> str:
@@ -549,6 +562,12 @@ def _post(url: str, token: str, payload: dict, timeout: int = READ_TIMEOUT,
     headers.update(extra_headers or {})
     styles = _auth_styles(cfg, token, url)
     host = _host_of(url)
+    proxy = ((cfg or {}).get("proxy") or "").strip()
+    opener = None
+    if proxy:
+        # 只给模型请求套代理；Garmin 等其它请求保持直连（见 garmin_api.py）。
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
     errs: list[tuple[int, str]] = []
     for idx, style in enumerate(styles):
         req = urllib.request.Request(url, data=body, method="POST")
@@ -558,7 +577,10 @@ def _post(url: str, token: str, payload: dict, timeout: int = READ_TIMEOUT,
             req.add_header(k, v)
         try:
             _install_ca()
-            resp = urllib.request.urlopen(req, timeout=timeout)
+            if opener is not None:
+                resp = opener.open(req, timeout=timeout)
+            else:
+                resp = urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.HTTPError as e:
             try:
                 raw = e.read().decode("utf-8", "replace")

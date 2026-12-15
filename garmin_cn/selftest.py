@@ -9652,6 +9652,11 @@ def run() -> int:
         assert _LG._endpoint(_cg)[0] == \
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", \
             "Gemini 的 chat/completions 地址拼错了"
+        _cp = _LG.save_config(mode="own", provider="gemini", api_key="g_demo",
+                              proxy="127.0.0.1:7890")
+        assert _cp["proxy"] == "http://127.0.0.1:7890", "代理地址没补 http://"
+        assert _LG.public_config().get("proxy") == "http://127.0.0.1:7890"
+        _LG.save_config(proxy="")
 
         _cfg0 = _LG.save_config(mode="own", provider="opencode_go", api_key="oc_sk_demo")
         assert _LG.effective_base(_cfg0).endswith("/go/openai/v1"), \
