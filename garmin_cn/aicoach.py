@@ -63,29 +63,37 @@ def _lang_rule() -> str:
 
 # ---------------------------------------------------------------- 工具
 def _parse_json(text: str) -> dict:
-    """从模型输出里抠 JSON。容忍 ```json 围栏、前后废话、单引号。"""
+    """从模型输出里抠 JSON。容忍 ```json 围栏、思考过程里带 { }、前后废话。"""
     t = (text or "").strip()
     t = re.sub(r"^```(?:json)?\s*", "", t)
     t = re.sub(r"\s*```$", "", t)
+
+    def _scan(src: str) -> dict:
+        # 用 JSONDecoder 从每个 { 起尝试解析；思考正文里出现大括号也不会
+        # 把「第一个 { 到最后一个 }」整段当成一个 JSON。
+        dec = json.JSONDecoder()
+        for i, ch in enumerate(src):
+            if ch != "{":
+                continue
+            try:
+                obj, _ = dec.raw_decode(src, i)
+                if isinstance(obj, dict):
+                    return obj
+            except Exception:
+                continue
+        return {}
+
     try:
         obj = json.loads(t)
-        return obj if isinstance(obj, dict) else {}
+        if isinstance(obj, dict):
+            return obj
     except Exception:
         pass
-    i, j = t.find("{"), t.rfind("}")
-    if i >= 0 and j > i:
-        chunk = t[i:j + 1]
-        try:
-            obj = json.loads(chunk)
-            return obj if isinstance(obj, dict) else {}
-        except Exception:
-            # 尾逗号是模型最常见的笔误，清一遍再试
-            try:
-                obj = json.loads(re.sub(r",\s*([}\]])", r"\1", chunk))
-                return obj if isinstance(obj, dict) else {}
-            except Exception:
-                pass
-    return {}
+    hit = _scan(t)
+    if hit:
+        return hit
+    # 尾逗号是模型最常见的笔误，清一遍再扫
+    return _scan(re.sub(r",\s*([}\]])", r"\1", t))
 
 
 # 有的模型（deepseek 系）会把思考过程写进正文再来 JSON，一旦被 max_tokens
@@ -156,9 +164,10 @@ def _ctx_fingerprint(text: str) -> str:
         prov = str(cfg.get("provider") or "")
         model = llm.effective_model(cfg)
         effort = llm.effective_reasoning_effort(cfg, llm.effective_base(cfg))
-        ver = f"{prov}|{model}|{effort}"
+        # 生成参数/解析逻辑变更时递增，旧失败缓存自然失效。
+        ver = f"v3|{prov}|{model}|{effort}"
     except Exception:
-        ver = ""
+        ver = "v3"
     return hashlib.sha256(f"{I18N.current()}|{ver}|{text}".encode("utf-8")).hexdigest()[:16]
 
 
