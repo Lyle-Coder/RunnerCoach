@@ -5026,6 +5026,24 @@ def _spl_state(store, aid: str) -> tuple[float, int, bool]:
     return 0.0, 0, False
 
 
+def _laps_series_based(detail: dict) -> bool:
+    """这份明细的分圈是不是「按 1 km 从时序切出来的」（没有课表步骤/强度）。
+
+    官方 API key 通道没有 splits 端点，`fetch_api` 只能用 `_laps_by_km` 切，
+    并标 `laps_source="series"`；老缓存没标来源，就看圈是不是清一色整公里
+    且没有强度标记。这种圈对间歇课是**倒退**：不能拿它覆盖登录态抓的真分圈。
+    """
+    d = detail or {}
+    if d.get("laps_source") == "series":
+        return True
+    laps = d.get("laps") or []
+    if not laps:
+        return False
+    if any(l.get("step") is not None or l.get("intensity") for l in laps):
+        return False
+    return all(abs((l.get("dist_m") or 0) - 1000) <= 60 for l in laps)
+
+
 def _spl_need(store, aid: str, detail: dict, row: dict) -> bool:
     """这份明细的分圈要不要再抓一次。"""
     from kernel import interval as IV
@@ -5113,6 +5131,10 @@ def act_card_html(activity_id: str, title: str | None = None,
                     abs((l.get("dist_m") or 0) - 1000) <= 60
                     for l in (detail.get("laps") or []))
         before_detail = detail
+        # 已有「真分圈」（登录态抓的、带强度/步骤）的老明细，补抓时先留着；
+        # 官方 API key 通道只能按 1 km 切圈，不能用它把真分圈写坏。
+        _old_real = bool(detail) and bool(detail.get("laps")) \
+            and not _laps_series_based(detail)
         did_fetch = False
         spl_login = False
         if provider == "coros":
@@ -5152,7 +5174,12 @@ def act_card_html(activity_id: str, title: str | None = None,
             # 先走官方 API key：它是「iPhone 上唯一的接入口」，而活动明细以前
             # 只认登录态，于是配了 key 的人点开活动图还是被弹「登录佳明」。
             # API 拿不到（没 key / 没额度 / 接口变了）再退回登录态通道。
-            if GA.usable():
+            # 老明细已经带真分圈、只是版本落后（要补 step 字段）时，不能先走
+            # API 通道强制覆盖：登录失效时会把 23 个带强度的圈换成 17 个无强度
+            # 的整公里圈（2026-12-15 真机：先 ensure_api(force) 写坏旧缓存，再
+            # 登录 401 → 卡片退回 17 圈）。这种情况直接走下面的登录态补抓，
+            # 抓不到就保留旧分圈。
+            if GA.usable() and not (_old_real and _looks_interval(row)):
                 detail = act.ensure_api(store, aid, sport=str(row.get("type") or ""),
                                        force=_force) or detail
             # 官方 API key 档位没有 splits 端点：那份分圈是按 1 km 从时序切的，
@@ -5214,6 +5241,16 @@ def act_card_html(activity_id: str, title: str | None = None,
                                 "error": f"获取佳明活动明细失败：{e}"}
         if not detail:
             return {"ok": False, "error": "没拿到活动明细"}
+        # 兜底：任何路径都不能用「按 1 km 切的时序圈」覆盖已有的真分圈。
+        # 登录通道失败时，API 通道那份可能已经被 ensure_api 落库了，这里把
+        # 旧的那份写回去（分圈是用户看「分组对不对」唯一的依据）。
+        if (detail is not before_detail and before_detail
+                and _laps_series_based(detail) and not _laps_series_based(before_detail)):
+            try:
+                store.save_detail(aid, before_detail)
+            except Exception:      # noqa: BLE001 - 回写失败不挡住出图
+                pass
+            detail = before_detail
         # 只有真抓回来一份新的才记账：登录失败/断网时 detail 还是原对象，
         # 记次数会把 12 次配额白白用光——用户重登之后再也不会补抓。
         if did_fetch and detail is not before_detail and _looks_interval(row):

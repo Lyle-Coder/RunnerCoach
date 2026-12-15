@@ -469,9 +469,22 @@ def run() -> int:
     assert _st.get_meta("spl:b") == "done", "真分圈没记成 done"
     assert not _API._spl_need(_st, "c", _autod, {"name": "晨跑"}), \
         "普通跑步的自动圈不该补抓"
+    # 官方 API key 通道的分圈是按 1 km 从时序切的（无强度/步骤）：登录态
+    # 抓来的真分圈不能补抓时被它覆盖（2026-12-15 真机：先 ensure_api(force)
+    # 写坏旧缓存，再登录 401 → 卡片从 23 圈退回 17 个整公里圈）。
+    assert _API._laps_series_based({"laps_source": "series", "laps": _laps12}), \
+        "按 1 km 切的时序圈没被认出来"
+    assert not _API._laps_series_based(_reald), "带强度的真分圈被误判成时序圈"
+    assert not _API._laps_series_based({"laps": _laps12}), \
+        "带强度的老明细（无 laps_source）被误判成时序圈"
 
     _apsrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     assert "_spl_need(store, aid, detail, row)" in _apsrc, "补抓判断没接上"
+    assert "_laps_series_based" in _apsrc and \
+        "not (_old_real and _looks_interval(row))" in _apsrc, \
+        "API 通道还会覆盖已有的真分圈（老明细补抓前没拦住）"
+    assert "_laps_series_based(detail) and not _laps_series_based(before_detail)" in _apsrc, \
+        "登录失败后没把旧的真分圈写回去"
     # force 的参数从 spl_retry 扩成 `_force = spl_retry or 缓存版本落后`：
     # 只改外层 `< 4` 而不 force，ensure 会原样返回旧明细，合并逻辑跑不到。
     assert "force=_force" in _apsrc and "_stale = bool(detail)" in _apsrc, \
