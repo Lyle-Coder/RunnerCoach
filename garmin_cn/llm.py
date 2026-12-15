@@ -74,6 +74,14 @@ PROVIDERS = {
         "model": "gpt-4o-mini", "key_url": "https://platform.openai.com/api-keys",
         "note": "需要可用的网络出口",
     },
+    "gemini": {
+        "label": "Google Gemini",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-3.8-flash", "key_url": "https://aistudio.google.com/apikey",
+        "note": ("Google AI Studio 的 API Key；走 OpenAI 兼容入口，需能访问 "
+                 "googleapis.com（国内需代理或中转）；新项目建议 gemini-3.8-flash "
+                 "或更便宜的 gemini-3.5-flash-lite"),
+    },
     "ollama": {
         "label": "本地 Ollama", "base_url": "http://127.0.0.1:11434/v1",
         "model": "qwen2.5:7b", "key_url": "https://ollama.com",

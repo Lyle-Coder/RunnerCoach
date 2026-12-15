@@ -9643,6 +9643,15 @@ def run() -> int:
             "粘贴整条接口地址时没去掉尾部，会拼成 /chat/completions/chat/completions"
         assert _LG.normalize_base("https://api.deepseek.com/v1") == \
             "https://api.deepseek.com/v1", "普通 OpenAI 兼容地址被纠坏了"
+        assert _LG.normalize_base(
+            "https://generativelanguage.googleapis.com/v1beta/openai") == \
+            "https://generativelanguage.googleapis.com/v1beta/openai", \
+            "Gemini 的 OpenAI 兼容地址被纠坏了"
+        _cg = _LG.save_config(mode="own", provider="gemini", api_key="g_demo")
+        assert _LG.effective_model(_cg) == "gemini-3.8-flash", "Gemini 默认模型不对"
+        assert _LG._endpoint(_cg)[0] == \
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", \
+            "Gemini 的 chat/completions 地址拼错了"
 
         _cfg0 = _LG.save_config(mode="own", provider="opencode_go", api_key="oc_sk_demo")
         assert _LG.effective_base(_cfg0).endswith("/go/openai/v1"), \
