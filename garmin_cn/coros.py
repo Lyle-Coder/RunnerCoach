@@ -678,11 +678,18 @@ def _window(store, cloud, start: dt.date, end: dt.date,
         d = str(r.get("date") or "")[:10]
         if d and not store.day(d):
             new_days += 1
-    for r in daily_rows:
-        store.upsert_daily(r, merge=True)
+    # 批量事务：手机上逐行 commit 是一次 fsync，90 天日汇总 + 活动会拖成分钟级
+    if hasattr(store, "upsert_dailies"):
+        store.upsert_dailies(daily_rows, merge=True)
+    else:
+        for r in daily_rows:
+            store.upsert_daily(r, merge=True)
     acts = cloud.activities(start.isoformat(), end.isoformat(), limit=activity_limit)
-    for a in acts:
-        store.upsert_activity(a)
+    if hasattr(store, "upsert_activities"):
+        store.upsert_activities(acts)
+    else:
+        for a in acts:
+            store.upsert_activity(a)
     store.set_meta("last_sync_coros",
                    dt.datetime.now().strftime("%Y-%m-%d %H:%M"))
     return {"daily": len(daily_rows), "new_days": new_days,

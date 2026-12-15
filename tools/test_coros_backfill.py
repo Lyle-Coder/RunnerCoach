@@ -32,11 +32,11 @@ class FakeStore:
     def day(self, d):
         return {"date": d} if d in self.days else None
 
-    def upsert_daily(self, row, merge=True):
+    def upsert_daily(self, row, merge=True, **kw):
         self.daily.append(row)
         self.days.add(str(row.get("date"))[:10])
 
-    def upsert_activity(self, a):
+    def upsert_activity(self, a, **kw):
         self.acts.append(a)
 
     def set_meta(self, k, v):

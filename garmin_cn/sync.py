@@ -300,6 +300,7 @@ class SyncService:
                 return total
             reached = False
             n = 0
+            rows = []
             for a in items:
                 if not isinstance(a, dict) or not a.get("activityId"):
                     continue
@@ -309,9 +310,15 @@ class SyncService:
                     self.earliest_activity = day
                 if oldest and day and day < oldest:
                     reached = True
-                self.store.upsert_activity(parse_activity(a))
+                rows.append(parse_activity(a))
                 n += 1
                 total += 1
+            if rows:
+                if hasattr(self.store, "upsert_activities"):
+                    self.store.upsert_activities(rows)
+                else:
+                    for r in rows:
+                        self.store.upsert_activity(r)
             # 不满一页 = 列表到底了，这时 earliest_activity 才是真的第一条
             if n == 0 or len(items) < limit:
                 self.activities_exhausted = True

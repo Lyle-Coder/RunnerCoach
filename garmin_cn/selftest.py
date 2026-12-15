@@ -8670,10 +8670,36 @@ def run() -> int:
                       ("2026-11-10 07:00:00", "2026-11-10"),
                       ("2026/11/10", "2026-11-10"), (None, None), ("x", None)):
         assert _CO4._any_day(_v) == _want, f"活动日期形状 {_v!r} 没归一化"
-    assert 'except Exception as e:' in (
-        ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8").split(
-            "def _backfill_coros")[1].split("def backfill_next")[0], \
+    _bcsrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8").split(
+        "def _backfill_coros")[1].split("def backfill_next")[0]
+    assert 'except Exception as e:' in _bcsrc, \
         "高驰最早活动探测失败没兜住，会拖垮整段补历史"
+    # 双源：daily 是两源共用的，高驰的「空区间」判据不能数佳明写进去的行，
+    # 否则双源用户高驰回填永远不收手，一路空跑到 8 年硬下限。
+    assert "_coros_has_data(store" in _bcsrc and "_days_in(store" not in _bcsrc, \
+        "高驰回填的空区间判据又用回共享 daily 表了（双源会空跑 8 年）"
+    assert "def _coros_has_data(" in (ROOT / "garmin_cn/appapi.py").read_text(
+        encoding="utf-8"), "缺 _coros_has_data"
+    from garmin_cn.store import Store as _CHStore
+
+    _chdb = Path(tempfile.mkdtemp()) / "coros_has_data.db"
+    _chs = _CHStore(_chdb)
+    _chs.conn.execute(
+        "INSERT INTO daily (date, steps, raw) VALUES (?,?,?)",
+        ("2025-01-01", 8000, '{"steps":8000,"restingHeartRate":50}'))
+    _chs.conn.commit()
+    assert not _AA._coros_has_data(_chs, "2025-01-01", "2025-03-31"), \
+        "只有佳明日数据时被当成高驰有数据（双源回填会空跑到 8 年）"
+    _chs.conn.execute(
+        "UPDATE daily SET raw=? WHERE date=?", ('{"rhr":50}', "2025-01-01"))
+    _chs.conn.commit()
+    assert _AA._coros_has_data(_chs, "2025-01-01", "2025-03-31"), \
+        "高驰自己写过的日数据没认出来"
+    try:
+        _chs.conn.close()
+        _chdb.unlink(missing_ok=True)
+    except OSError:
+        pass
 
     # 诊断日志的「未找到跑步动态」必须带上候选键的值，否则下次还是查不出
     # 到底是值为 0 还是量纲不同；触地类键名不含 vert/osc/vib，别漏掉

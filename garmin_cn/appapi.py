@@ -4173,6 +4173,28 @@ def _days_in(store, start: str, end: str) -> int:
         return 0
 
 
+def _coros_has_data(store, start: str, end: str) -> bool:
+    """区间里有没有**高驰自己**的数据。
+
+    不能复用 `_days_in`：`daily` 是两个源共用的表，佳明补历史写进去的行也
+    会计数。双源用户（尤其高驰账号没有那一段历史、或最早活动探测失败退回
+    8 年硬下限）会被判成「高驰有数据」，`empty_segments` 永远不触发，高驰
+    回填就一直往 8 年前空跑 32 个 90 天段，每轮刷新都拖很久。
+    """
+    try:
+        r = store.conn.execute(
+            "SELECT 1 FROM daily WHERE date BETWEEN ? AND ? "
+            "AND raw LIKE '%\"rhr\"%' LIMIT 1", (start, end)).fetchone()
+        if r:
+            return True
+        a = store.conn.execute(
+            "SELECT 1 FROM activities WHERE date BETWEEN ? AND ? "
+            "AND source = 'coros' LIMIT 1", (start, end)).fetchone()
+        return bool(a)
+    except Exception:      # noqa: BLE001 - 读不了就保守当有数据
+        return True
+
+
 def _backfill_coros(span_days: int = COROS_SPAN_DAYS) -> dict:
     """高驰的历史补全：与佳明同一套游标，区间 90 天。
 
@@ -4243,11 +4265,11 @@ def _backfill_coros(span_days: int = COROS_SPAN_DAYS) -> dict:
     reason = ""
     try:
         out = C.sync_range(store, HOME, start.isoformat(), end.isoformat())
-        if _days_in(store, start.isoformat(), end.isoformat()) > 0:
+        if _coros_has_data(store, start.isoformat(), end.isoformat()):
             streak = 0
         else:
             streak += 1
-            if streak >= 2 and cached is None:
+            if streak >= 2 and not cached:
                 done = True
                 reason = "empty_segments"
         store.set_meta(COROS_EMPTY_META, str(streak))
@@ -4295,8 +4317,12 @@ def backfill_next(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
                     "start": "", "end": "", "fetched": 0, "skipped": 0,
                     "error": f"{type(e).__name__}: {e}"}
 
+    _t0 = time.time()
     g = _guard("garmin", lambda: _backfill_garmin(span_days))
+    _gt = round(time.time() - _t0, 1)
+    _t1 = time.time()
     c = _guard("coros", lambda: _backfill_coros())
+    _ct = round(time.time() - _t1, 1)
     parts = [p for p in (g, c) if p.get("ran")]
     failed = [p for p in parts if not p.get("ok")]
     if failed:
@@ -4310,10 +4336,10 @@ def backfill_next(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
                 "error": f.get("error") or "补全失败",
                 "garmin": {"done": g.get("done"), "ran": g.get("ran"),
                            "ok": g.get("ok"), "start": g.get("start"),
-                           "end": g.get("end")},
+                           "end": g.get("end"), "sec": _gt},
                 "coros": {"done": c.get("done"), "ran": c.get("ran"),
                           "ok": c.get("ok"), "start": c.get("start"),
-                          "end": c.get("end")}}
+                          "end": c.get("end"), "sec": _ct}}
     done = bool(g.get("done", True)) and bool(c.get("done", True))
     ran = parts[0] if parts else {}
     return {
@@ -4327,9 +4353,10 @@ def backfill_next(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
         "reason": ",".join(x for x in (g.get("reason"), c.get("reason"))
                            if x and not str(x).startswith("no_")),
         "garmin": {"done": g.get("done"), "ran": g.get("ran"),
-                   "start": g.get("start"), "end": g.get("end")},
+                   "start": g.get("start"), "end": g.get("end"), "sec": _gt},
         "coros": {"done": c.get("done"), "ran": c.get("ran"),
-                  "start": c.get("start"), "end": c.get("end")},
+                  "start": c.get("start"), "end": c.get("end"), "sec": _ct},
+        "seconds": round(_gt + _ct, 1),
     }
 
 

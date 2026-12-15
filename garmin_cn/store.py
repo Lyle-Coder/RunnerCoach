@@ -177,7 +177,8 @@ class Store:
         self.conn.commit()
 
     # ---------- 写入 ----------
-    def upsert_daily(self, row: dict, merge: bool = False) -> None:
+    def upsert_daily(self, row: dict, merge: bool = False,
+                     commit: bool = True) -> None:
         """`merge=True` 只更新非 None 的列（高驰/佳明双源共用 daily 表时，
         一边缺的字段不能把另一边写过的值抹成 NULL）。Garmin 全量同步仍走
         默认的整行覆盖，保证同源重拉时删掉的字段也会被清掉。
@@ -212,7 +213,8 @@ class Store:
                 f"ON CONFLICT(date) DO UPDATE SET {','.join(sets)}",
                 [data[c] for c in cols],
             )
-            self.conn.commit()
+            if commit:
+                self.conn.commit()
             return
         cols = ",".join(DAILY_COLS)
         ph = ",".join("?" * len(DAILY_COLS))
@@ -222,7 +224,22 @@ class Store:
             f"ON CONFLICT(date) DO UPDATE SET {updates}",
             [data[c] for c in DAILY_COLS],
         )
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
+
+    def upsert_dailies(self, rows: list[dict], merge: bool = False) -> None:
+        """批量写日汇总：一条事务提交一次。
+
+        手机上每行 commit 都是一次 fsync；高驰一次区间 90 天、佳明补历史
+        一天一行，逐行提交会把纯 I/O 的时间拖成分钟级。
+        """
+        try:
+            for r in rows or []:
+                self.upsert_daily(r, merge=merge, commit=False)
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
 
     def set_weight(self, date: str, kg: float, body_fat: float | None = None,
                    fill_only: bool = True) -> None:
@@ -268,7 +285,7 @@ class Store:
         if not cur:
             return False
         return '"rhr"' in str(cur["raw"] or "")
-    def upsert_activity(self, row: dict) -> None:
+    def upsert_activity(self, row: dict, commit: bool = True) -> None:
         data = {k: row.get(k) for k in ACT_COLS}
         data["activity_id"] = str(data["activity_id"])
         if isinstance(data.get("raw"), (dict, list)):
@@ -281,7 +298,18 @@ class Store:
             f"ON CONFLICT(activity_id) DO UPDATE SET {updates}",
             [data[c] for c in ACT_COLS],
         )
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
+
+    def upsert_activities(self, rows: list[dict]) -> None:
+        """批量写活动：一条事务提交一次（逐行 commit 在高驰 400 条/次时会拖死）。"""
+        try:
+            for r in rows or []:
+                self.upsert_activity(r, commit=False)
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
 
     def add_note(self, text: str, date: str | None = None, source: str = "agent") -> None:
         self.conn.execute(
