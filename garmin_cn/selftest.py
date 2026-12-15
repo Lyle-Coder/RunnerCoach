@@ -8001,8 +8001,14 @@ def run() -> int:
         assert "--bg:#FFFFFF" in _rcss and "color-scheme:light" in _rcss \
             and "background-clip:text" not in _rcss, \
             "白底彩虹皮肤没有覆盖浅色 token/仍有渐变标题"
+        _TH.save(_TH.CYBERPUNK)
+        _ccss = _TH.css()
+        assert "--bg:#08090F" in _ccss and "--brand:#FCEE0A" in _ccss \
+            and "--cyan:#00F0FF" in _ccss and _TH.meta_color() == "#08090F", \
+            "赛博朋克皮肤没有覆盖深色霓虹 token/主题色"
+        assert "#FCEE0A" in _TH.report_css(), "看板页没有赛博朋克覆盖"
         _thpage = U.theme_page()
-        assert "深空蓝" in _thpage and "白橙" in _thpage \
+        assert "深空蓝" in _thpage and "赛博朋克" in _thpage and "白橙" in _thpage \
             and "白紫" in _thpage and "白底荧光绿" in _thpage and "深空彩虹" in _thpage \
             and "白底彩虹" in _thpage and "圣诞夜" in _thpage \
             and "当前" in _thpage, "皮肤选择页缺选项"
@@ -9716,7 +9722,7 @@ def run() -> int:
             "https://generativelanguage.googleapis.com/v1beta/openai", \
             "Gemini 的 OpenAI 兼容地址被纠坏了"
         _cg = _LG.save_config(mode="own", provider="gemini", api_key="g_demo")
-        assert _LG.effective_model(_cg) == "gemini-3.8-flash", "Gemini 默认模型不对"
+        assert _LG.effective_model(_cg) == "gemini-4-hydrogen", "Gemini 默认模型不对"
         assert _LG._endpoint(_cg)[0] == \
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", \
             "Gemini 的 chat/completions 地址拼错了"
@@ -9737,6 +9743,26 @@ def run() -> int:
         except _LG.LLMError as _ep:
             assert _ep.kind == "config", "socks 代理没有报配置错误"
         _LG.save_config(proxy="")
+        _ge = _LG.save_config(mode="own", provider="gemini", api_key="g_demo",
+                              reasoning_effort="", proxy="")
+        assert _LG.effective_reasoning_effort(_ge, _LG.effective_base(_ge)) == "high", \
+            "Gemini 思考模型默认没有用 high"
+        _gh = _LG.save_config(reasoning_effort="high")
+        assert _LG.effective_reasoning_effort(_gh, _LG.effective_base(_gh)) == "high"
+        _gd = _LG.save_config(provider="deepseek", reasoning_effort="high")
+        assert _LG.effective_reasoning_effort(_gd, _LG.effective_base(_gd)) == "", \
+            "非 Gemini 服务不应发送 reasoning_effort"
+        _LG.save_config(provider="gemini", reasoning_effort="")
+        _cap = {}
+        _resp = io.BytesIO(b'{"choices":[{"message":{"content":"{}"},"finish_reason":"stop"}]}')
+        def _fake_chat_post(url, token, payload, **kw):
+            _cap.update(payload)
+            return _resp
+        with _um3.patch.object(_LG, "_post", _fake_chat_post):
+            _LG.chat([{"role": "user", "content": "hi"}], max_tokens=1600, json_mode=True)
+        assert _cap.get("reasoning_effort") == "high", "Gemini 请求没带 reasoning_effort=high"
+        assert _cap.get("max_tokens", 0) >= 24576, "Gemini high 模式没给思考 token 留够上限"
+        _LG.save_config(reasoning_effort="")
 
         _cfg0 = _LG.save_config(mode="own", provider="opencode_go", api_key="oc_sk_demo")
         assert _LG.effective_base(_cfg0).endswith("/go/openai/v1"), \

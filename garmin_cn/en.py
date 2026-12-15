@@ -488,6 +488,7 @@ TEXT = {
     "深空彩虹": "Deep Space Rainbow",
     "白底彩虹": "White Rainbow",
     "圣诞夜": "Christmas Eve",
+    "赛博朋克": "Cyberpunk",
 
     # 导出文件
     "本机导出文件 · RunnerCoach": "FILES · RunnerCoach",

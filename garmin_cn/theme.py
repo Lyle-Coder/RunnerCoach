@@ -37,6 +37,7 @@ STARRY = "starry"
 RAINBOW = "rainbow"
 XMAS = "xmas"
 ARKNIGHTS = "arknights"
+CYBERPUNK = "cyberpunk"
 
 
 def _p(**kw) -> dict:
@@ -296,13 +297,40 @@ _PALETTES[ARKNIGHTS] = _p(**{
     "brand_a18": "rgba(27,131,153,.18)",
 })
 
+# cyberpunk：夜之城 HUD 风格——深曜黑紫底 + 赛博电黄 + 霓虹青 + 赛博洋红，
+# 搭配 45° 切角面板与微网格扫描光晕，保持高对比度与夜间长时间可读性。
+_PALETTES[CYBERPUNK] = _p(
+    id=CYBERPUNK, kind="dark", name="赛博朋克",
+    desc="夜城暗黑底，配赛博电黄、霓虹青与洋红切角",
+    dots=("#08090F", "#FCEE0A", "#00F0FF", "#FF2A6D"),
+    bg="#08090F", surface="#10121E", surface2="#171A2B", surface3="#20243B",
+    line="rgba(0,240,255,.15)", line_brand="rgba(252,238,10,.42)",
+    line_strong="rgba(0,240,255,.28)",
+    ink="#F2F6FF", ink2="#B8C5E0", ink3="#8393B3", ink_inv="#090A0F",
+    brand="#FCEE0A", brand_soft="rgba(252,238,10,.14)",
+    brand_ink="#FCEE0A", brand_light="#FFF66B",
+    cyan="#00F0FF", cyan_soft="rgba(0,240,255,.13)",
+    ok="#05FFA1", warn="#FF9F1C", bad="#FF2A6D", blue="#00F0FF",
+    map="#F2F6FF",
+    e1="0 1px 0 rgba(0,240,255,.10) inset,0 10px 26px -14px rgba(0,0,0,.94)",
+    e2="0 1px 0 rgba(252,238,10,.22) inset,0 0 0 1px rgba(252,238,10,.34),0 20px 44px -26px rgba(255,42,109,.44)",
+    accent_soft="rgba(255,42,109,.14)", accent_soft2="rgba(0,240,255,.11)",
+    accent_dark="#FCEE0A", bg_rgb="8,9,15",
+    skel1="#16192A", skel2="#232842",
+    bar_rest="rgba(0,240,255,.20)", brand_a20="rgba(252,238,10,.22)",
+    brand_a75="rgba(252,238,10,.78)", brand_a18="rgba(0,240,255,.14)",
+    native_top="#08090F", native_bottom="#10121E",
+    native_status="#08090F", native_nav="#10121E",
+    native_accent="#FCEE0A",
+)
+
 # 皮肤选择页要在右侧画一条「预览」：底色 + 轨迹色 + 强调点。所以除了
 # id/name/desc/dots，还得把 bg/surface/brand/cyan 带出去 —— 只给 dots 的话
 # 预览只能靠猜色，十套皮肤会画成一模一样的蓝（踩过）。
 THEMES = tuple(
     {k: _PALETTES[t][k] for k in ("id", "name", "desc", "dots")}
     | {k: _PALETTES[t].get(k, "") for k in ("bg", "surface", "brand", "cyan")}
-    for t in (DARK, FOREST, TWILIGHT, WHITE_ORANGE, FOG_BLUE,
+    for t in (DARK, CYBERPUNK, FOREST, TWILIGHT, WHITE_ORANGE, FOG_BLUE,
               WHITE_PURPLE, WHITE_GREEN, STARRY, RAINBOW, XMAS, ARKNIGHTS))
 
 
@@ -841,6 +869,150 @@ body::before{background:none}
 h2.sec:before{background:var(--brand)!important;box-shadow:none!important}
 """
 
+# 赛博朋克：夜城暗黑底 + 微青网格 + 赛博电黄主焦点 + 霓虹青/洋红双色描边 + 45° 切角 HUD。
+_CYBERPUNK_UI = """
+body{background:
+  radial-gradient(620px 360px at 92% -4%,rgba(255,42,109,.15),transparent 62%),
+  radial-gradient(540px 380px at 4% 96%,rgba(0,240,255,.10),transparent 65%),
+  var(--bg)}
+body::before{background:
+  linear-gradient(to right,rgba(0,240,255,.032) 1px,transparent 1px),
+  linear-gradient(to bottom,rgba(0,240,255,.032) 1px,transparent 1px);
+  background-size:42px 42px}
+.page-head{isolation:isolate;border-bottom:1px solid rgba(0,240,255,.16);padding-bottom:10px}
+.page-head::after{content:"";position:absolute;right:-12px;top:-6px;
+  width:132px;height:calc(100% + 12px);z-index:-1;pointer-events:none;opacity:.34;
+  background:repeating-linear-gradient(135deg,
+    #FCEE0A 0 6px,transparent 6px 14px,
+    #00F0FF 14px 17px,transparent 17px 26px,
+    #FF2A6D 26px 30px,transparent 30px 42px);
+  clip-path:polygon(26% 0,100% 0,100% 100%,0 100%);
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 44%);
+  mask-image:linear-gradient(90deg,transparent,#000 44%)}
+.page-head h1,.top h1{color:#FCEE0A;letter-spacing:.6px;
+  text-shadow:1.5px 0 0 rgba(0,240,255,.45),-1.5px 0 0 rgba(255,42,109,.38)}
+.kicker{color:#00F0FF;letter-spacing:2.4px}
+.kicker::before{content:"";display:inline-block;width:7px;height:7px;
+  background:#FF2A6D;margin-right:7px;vertical-align:1px;
+  box-shadow:0 0 8px rgba(255,42,109,.8)}
+.rc-eyebrow{color:#00F0FF;letter-spacing:1.4px}
+.rc-eyebrow::before,.sec-head h2::before{background:#FCEE0A!important;
+  box-shadow:0 0 8px rgba(252,238,10,.7)}
+
+/* 45° 切角 HUD 面板与顶沿霓虹扫描线 */
+.card,.rc-panel,.rc-load,.row,.skinopt{position:relative;border-radius:2px!important}
+.card,.rc-panel,.rc-load{--cut:14px;
+  background:linear-gradient(180deg,#121524,#0D0F1A);
+  border-color:rgba(0,240,255,.20);
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%)}
+.card.brand,.rc-hero-panel{
+  background:
+    radial-gradient(340px 190px at 88% -12%,rgba(255,42,109,.17),transparent 66%),
+    radial-gradient(280px 170px at 8% 104%,rgba(0,240,255,.11),transparent 68%),
+    linear-gradient(180deg,#15182B,#0E101C);
+  border-color:rgba(252,238,10,.42)}
+.card::before,.rc-panel::before,.rc-load::before{content:"";position:absolute;
+  left:0;right:0;top:0;height:2px;z-index:2;pointer-events:none;
+  background:linear-gradient(90deg,#00F0FF 0%,#FCEE0A 52%,#FF2A6D 100%);opacity:.85}
+.card.flat::before,.card.flat::after{display:none!important}
+.row,.skinopt{--cut:10px;border-color:rgba(0,240,255,.16);
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%)}
+.row.on,.skinopt.on{border-color:rgba(252,238,10,.52);
+  box-shadow:inset 2px 0 0 #FCEE0A}
+.card::after,.rc-panel::after,.rc-load::after,.row::after,.skinopt::after{
+  content:"";position:absolute;right:0;bottom:0;
+  width:var(--cut,14px);height:var(--cut,14px);z-index:6;pointer-events:none;
+  background:linear-gradient(to bottom right,
+    transparent calc(50% - .6px),rgba(0,240,255,.42) calc(50% - .6px),
+    rgba(0,240,255,.42) calc(50% + .6px),transparent calc(50% + .6px))}
+.card.brand::after,.rc-hero-panel::after,.skinopt.on::after{
+  background:linear-gradient(to bottom right,
+    transparent calc(50% - .6px),rgba(252,238,10,.65) calc(50% - .6px),
+    rgba(252,238,10,.65) calc(50% + .6px),transparent calc(50% + .6px))}
+
+/* 按钮、标签、分段控件与输入框 */
+.btn{border-radius:2px!important;background:#171A2B;color:#00F0FF;
+  border-color:rgba(0,240,255,.34);
+  clip-path:polygon(0 0,100% 0,100% 100%,10px 100%,0 calc(100% - 10px))}
+.btn.primary{background:#FCEE0A;color:#090A0F;border-color:#FCEE0A;font-weight:700;
+  box-shadow:0 0 18px -4px rgba(252,238,10,.48)}
+.btn.primary:active{background:#00F0FF;border-color:#00F0FF;color:#08090F}
+.btn.ghost{background:transparent;border-color:rgba(0,240,255,.28);color:#B8C5E0}
+.btn.danger{background:rgba(255,42,109,.12);border-color:rgba(255,42,109,.48);color:#FF2A6D}
+.chip,.pill,.gaprow,.gd-tip,.gd-card,.gd-go,.gear,.skinbtn,.plan-hero,.wrow,.panel{border-radius:2px!important}
+.plan-hero{position:relative;border-color:rgba(0,240,255,.22)!important;
+  background:linear-gradient(180deg,#131626,#0E101C)!important;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%)}
+.plan-hero::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;pointer-events:none;
+  background:linear-gradient(90deg,#00F0FF 0%,#FCEE0A 52%,#FF2A6D 100%);opacity:.85}
+.wrow{border-color:rgba(0,240,255,.15)!important;background:linear-gradient(180deg,#121524,#0D0F1A)!important}
+.wrow.today{border-color:rgba(252,238,10,.52)!important;box-shadow:inset 2px 0 0 #FCEE0A}
+.pill.brand{background:#FCEE0A!important;color:#090A0F!important;font-weight:700}
+.gd-card{border-color:rgba(252,238,10,.42)!important;background:linear-gradient(180deg,#141728,#0C0E18)!important;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%)}
+.gd-go{background:#FCEE0A!important;color:#090A0F!important;font-weight:700!important}
+.gear,.skinbtn{background:#171A2B!important;border-color:rgba(0,240,255,.28)!important;color:#00F0FF!important}
+.chip{background:#171A2B;border-color:rgba(0,240,255,.22);color:#B8C5E0}
+.chip.ok{border-color:rgba(5,255,161,.38);color:#05FFA1}
+.seg{border-radius:2px;background:#10121E;border-color:rgba(0,240,255,.18)}
+.seg a{border-radius:2px}
+.seg a.ok{background:#FCEE0A;color:#090A0F;font-weight:600}
+.tabs button{border-radius:2px;background:#10121E;border-color:rgba(0,240,255,.18)}
+.tabs button.on{background:#FCEE0A;color:#090A0F;border-color:#FCEE0A;font-weight:700}
+.msg.u{background:#FCEE0A;color:#090A0F;border-radius:2px}
+.composer .send{background:#FCEE0A;color:#090A0F;border-radius:2px;font-weight:700}
+.act{border-radius:2px;background:linear-gradient(180deg,#121524,#0D0F1A);
+  border-color:rgba(0,240,255,.16)}
+.act .ai,.row .ic{border-radius:2px;color:#00F0FF;border-color:rgba(0,240,255,.24)}
+.row .go{color:#00F0FF}
+.row .sw.on::before{background:#05FFA1!important;box-shadow:0 0 10px -2px rgba(5,255,161,.65)}
+.skinnow{border-radius:2px!important;background:#FCEE0A!important;color:#090A0F!important;
+  border-color:#FCEE0A!important;font-weight:700!important}
+.rc-cell,.rc-body .vital,.fold,.ovrow{border-radius:2px;border-color:rgba(0,240,255,.14)}
+.bar{border-radius:2px;background:rgba(0,240,255,.14)}
+.bar i{border-radius:2px;background:linear-gradient(90deg,#00F0FF,#FCEE0A)}
+input,select,textarea{border-radius:2px;background:#0C0E18;border-color:rgba(0,240,255,.24);color:#F2F6FF}
+input:focus,select:focus,textarea:focus{border-color:#FCEE0A;box-shadow:0 0 0 2px rgba(252,238,10,.18)}
+
+/* 恢复度环、趋势线与周跑量柱 */
+#rc-ring stop:first-child{stop-color:#00F0FF}
+#rc-ring stop:last-child{stop-color:#FCEE0A}
+.rc-cell:nth-child(1) .spark polyline{stroke:#00F0FF}
+.rc-cell:nth-child(2) .spark polyline{stroke:#FCEE0A}
+.rc-cell:nth-child(3) .spark polyline{stroke:#FF2A6D}
+.rc-cell:nth-child(4) .spark polyline{stroke:#05FFA1}
+.rc-day .bar{background:rgba(0,240,255,.22);border-radius:2px}
+.rc-day.on .bar{background:#FCEE0A;box-shadow:0 0 16px -3px rgba(252,238,10,.78)}
+.rc-day.zero .bar{background:rgba(0,240,255,.10)}
+.rc-load-chart polyline:first-of-type{stroke:#00F0FF}
+.rc-load-chart polyline:last-of-type{stroke:#FF2A6D}
+.rc-plan-panel .rc-plan .when b,.rc-nap b{color:#FCEE0A}
+.rc-ai-warn{color:#FCEE0A;background:rgba(255,42,109,.14);border:1px solid rgba(255,42,109,.30)}
+.foot .rc-foot{color:#00F0FF}
+@media(min-width:900px){
+  .rc-load{background:linear-gradient(168deg,#15182B,#0D0F1A);border-color:rgba(0,240,255,.20)}
+}
+"""
+
+_CYBERPUNK_REPORT = """
+body{background:
+  radial-gradient(640px 360px at 90% -4%,rgba(255,42,109,.15),transparent 62%),
+  radial-gradient(540px 360px at 4% 96%,rgba(0,240,255,.10),transparent 65%),
+  #08090F}
+body::before{background:
+  linear-gradient(to right,rgba(0,240,255,.03) 1px,transparent 1px),
+  linear-gradient(to bottom,rgba(0,240,255,.03) 1px,transparent 1px);
+  background-size:42px 42px}
+h1{color:#FCEE0A;text-shadow:1.5px 0 0 rgba(0,240,255,.45),-1.5px 0 0 rgba(255,42,109,.38)}
+h2.sec:before{background:#FCEE0A!important;box-shadow:0 0 8px rgba(252,238,10,.7)!important}
+.card{border-radius:2px!important;border-color:rgba(0,240,255,.22);
+  background:linear-gradient(180deg,#141728,#0E101C);
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%)}
+.top-act{border-radius:2px;background:rgba(252,238,10,.14);border-color:rgba(252,238,10,.42);color:#FCEE0A}
+.chip{border-radius:2px;color:#05FFA1}
+.tag{border-radius:2px;color:#00F0FF}
+"""
+
 
 def _rgba(color: str, alpha: float) -> str:
     """把 #RRGGBB 转成带透明度的 rgba()，用于跟着皮肤走的描边。"""
@@ -892,6 +1064,8 @@ def css() -> str:
         return style + _WHITE_PURPLE_UI
     if name == WHITE_GREEN:
         return style + _WHITE_GREEN_UI
+    if name == CYBERPUNK:
+        return style + _CYBERPUNK_UI
     return style
 
 
@@ -913,4 +1087,6 @@ def report_css() -> str:
         return style + _WHITE_GREEN_REPORT
     if name == ARKNIGHTS:
         return style + _ARKNIGHTS_REPORT
+    if name == CYBERPUNK:
+        return style + _CYBERPUNK_REPORT
     return style

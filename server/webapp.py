@@ -1927,6 +1927,13 @@ def _ai_settings_page(handler, me, qs: dict) -> None:
                     f'<input type="text" name="model" value="{H.escape(str(cfg.get("model") or ""))}" '
                     f'placeholder="{H.escape(str(p0.get("model") or ""))}" '
                     'autocapitalize=off autocomplete=off spellcheck=false>'
+                    '<label>Gemini 推理强度（思考模型）</label>'
+                    '<select name="reasoning_effort">'
+                    + ''.join(
+                        f'<option value="{v}"{" selected" if (cfg.get("reasoning_effort") or "") == v else ""}>{lbl}</option>'
+                        for v, lbl in (("", "自动（默认 high）"), ("low", "low · 快"),
+                                       ("medium", "medium"), ("high", "high")))
+                    + '</select>'
                     '<label>API Key'
                     + (f'（现在：{H.escape(str(cfg.get("api_key_hint") or ""))}，'
                        '不填就不改）' if cfg.get("has_key") else "（还没填）")
@@ -1988,7 +1995,7 @@ def _ai_settings_post(handler, form: dict, me) -> None:
 
     patch = {"provider": s("provider") or "custom",
              "base_url": s("base_url"), "model": s("model"),
-             "proxy": s("proxy")}
+             "proxy": s("proxy"), "reasoning_effort": s("reasoning_effort")}
     key = s("api_key")
     if key:
         patch["api_key"] = key
