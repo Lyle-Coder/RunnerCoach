@@ -418,6 +418,7 @@ object NativeEn {
         "深空彩虹" to "Deep Space Rainbow",
         "白底彩虹" to "White Rainbow",
         "圣诞夜" to "Christmas Eve",
+        "赛博朋克" to "Cyberpunk",
         "本机导出文件 · RunnerCoach" to "FILES · RunnerCoach",
         "本机导出文件" to "Exported files",
         "看板、图片、视频都只存在这台设备上" to "Dashboards, images and videos stay on this device",

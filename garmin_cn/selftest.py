@@ -7988,8 +7988,14 @@ def run() -> int:
         assert "--bg:#FFFFFF" in _rcss and "color-scheme:light" in _rcss \
             and "background-clip:text" not in _rcss, \
             "白底彩虹皮肤没有覆盖浅色 token/仍有渐变标题"
+        _TH.save(_TH.CYBERPUNK)
+        _ccss = _TH.css()
+        assert "--bg:#08090F" in _ccss and "--brand:#FCEE0A" in _ccss \
+            and "--cyan:#00F0FF" in _ccss and _TH.meta_color() == "#08090F", \
+            "赛博朋克皮肤没有覆盖深色霓虹 token/主题色"
+        assert "#FCEE0A" in _TH.report_css(), "看板页没有赛博朋克覆盖"
         _thpage = U.theme_page()
-        assert "深空蓝" in _thpage and "白橙" in _thpage \
+        assert "深空蓝" in _thpage and "赛博朋克" in _thpage and "白橙" in _thpage \
             and "白紫" in _thpage and "白底荧光绿" in _thpage and "深空彩虹" in _thpage \
             and "白底彩虹" in _thpage and "圣诞夜" in _thpage \
             and "当前" in _thpage, "皮肤选择页缺选项"
