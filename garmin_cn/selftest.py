@@ -9714,6 +9714,14 @@ def run() -> int:
     assert _fe.kind == "model", "免费模型 403 被误判成密钥无效，用户会去换 key"
     _pe = _LG._http_error_raw(401, '{"error":"invalid api key"}')
     assert _pe.kind == "auth", "真·密钥错误没有归到 auth"
+    _gk = _LG._http_error_raw(
+        400, '{"error":{"message":"Please pass a valid API key","status":"INVALID_ARGUMENT"}}')
+    assert _gk.kind == "auth", "Gemini 400 无效 key 没归到 auth"
+    _gl = _LG._http_error_raw(
+        400, '{"error":{"message":"User location is not supported for the API use"}}')
+    assert _gl.kind == "auth", "Gemini 地区不支持没归到 auth"
+    _e103 = _LG._net_error(OSError("[Errno 103] Software caused connection abort"))
+    assert _e103.kind == "net" and "103" in _e103.message, "errno 103 没给出代理排查提示"
     _se = _LG._http_error_raw(400, '{"type":"error","error":{"type":"MissingSessionID"}}')
     assert _se.kind == "session", "缺会话头被当成普通参数错误，用户会去乱改模型名"
     # 实测：urllib 默认 UA 打 OpenCode 会被 Cloudflare 回 403 text/plain "error code: 1010"，

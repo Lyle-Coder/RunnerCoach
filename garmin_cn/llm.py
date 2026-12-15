@@ -668,6 +668,19 @@ def _http_error_raw(code: int, raw: str) -> LLMError:
     if code == 429:
         return LLMError("rate", "请求太频繁或额度用尽，等一会儿再试", raw)
     if code in (400, 422):
+        # Gemini 对无效 key 返回 400（不是 401），要把「key 无效」和「参数写错」分开
+        if any(k in low for k in ("please pass a valid api key", "api key not valid",
+                                  "api_key_invalid", "invalid api key")):
+            return LLMError("auth", "API Key 无效，检查是否复制完整、是否在 AI Studio 生成", raw)
+        if "location is not supported" in low or "user location" in low:
+            return LLMError("auth", "当前出口地区不支持 Gemini API，换美国/日本/新加坡等节点", raw)
+        if "model" in low and any(k in low for k in (
+                "not found", "not supported", "does not exist", "not available",
+                "invalid model")):
+            return LLMError(
+                "model",
+                "模型名不对或当前 Key 没有该模型权限，换 gemini-3.8-flash 或 gemini-3.5-flash-lite",
+                raw)
         # OpenCode Go 的会话头缺失是 400 + MissingSessionID，和「参数写错」不是一回事
         if "missingsessionid" in low or "x-opencode-session" in low:
             return LLMError(
@@ -682,6 +695,13 @@ def _http_error_raw(code: int, raw: str) -> LLMError:
                 "当前模型不支持图片输入，换一个多模态模型（如 deepseek-v4.1-flash / mimo-v2.5 / kimi-k3）",
                 raw)
         return LLMError("request", f"请求被拒绝：{str(msg)[:160]}", raw)
+    if code == 404:
+        if "model" in low:
+            return LLMError(
+                "model",
+                "模型不存在或当前 Key 没权限，换 gemini-3.8-flash / gemini-3.5-flash-lite",
+                raw)
+        return LLMError("request", "接口地址不对（404），检查 API 地址是否为 .../v1beta/openai", raw)
     if code >= 500:
         # 中转站 504 表示本机隧道没应答，不是上游模型故障——提示要指向「电脑没开」
         if code == 504 or "隧道未连通" in raw or "网关响应超时" in raw:
@@ -695,7 +715,15 @@ def _http_error_raw(code: int, raw: str) -> LLMError:
 
 def _net_error(e: Exception) -> LLMError:
     text = str(e)
-    if "timed out" in text.lower() or "timeout" in text.lower():
+    low = text.lower()
+    if ("errno 103" in low or "software caused connection abort" in low
+            or "connection reset" in low or "connection aborted" in low):
+        return LLMError(
+            "net",
+            "连接在握手时被中断（errno 103）——通常是代理/VPN 没接管或节点被重置；"
+            "检查 VPN 全局模式、分应用代理是否包含 RunnerCoach，或换一个节点",
+            text)
+    if "timed out" in low or "timeout" in low:
         return LLMError("net", "连接超时，检查网络或服务地址", text)
     return LLMError("net", f"连不上模型服务：{text[:120]}", text)
 
