@@ -589,6 +589,83 @@ def marked_laps(laps: list[dict] | None) -> bool:
             and any(k in INTENSITY_REST for k in kinds))
 
 
+def step_laps(laps: list[dict] | None) -> bool:
+    """这组圈带不带「课表步骤」标记（`step`，来自佳明的 wktStepIndex）。
+
+    结构化训练里手表常按 1 km 自动圈记，但**每一圈都记着自己在哪个训练
+    步骤**（wktIndex/wktStepIndex）。两个以上不同步骤才叫有结构：普通跑步
+    的圈全是 step=0，不能当成「4 步课」。
+    """
+    steps = {l.get("step") for l in (laps or []) if l.get("step") is not None}
+    return len(steps) >= 2
+
+
+def _fnum(v) -> float:
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _absorb_lap(a: dict, b: dict) -> None:
+    """把 b 并进 a（同一训练步骤里的下一段）。用时加权，里程/爬升直接累加。"""
+    dur_a, dur_b = _fnum(a.get("dur_s")), _fnum(b.get("dur_s"))
+    dist = _fnum(a.get("dist_m")) + _fnum(b.get("dist_m"))
+    dur = dur_a + dur_b
+    for key in ("hr_avg", "cad", "stride"):
+        va, vb = a.get(key), b.get(key)
+        if va is None or vb is None:
+            continue
+        a[key] = round((_fnum(va) * dur_a + _fnum(vb) * dur_b) / dur, 1) if dur else va
+    if a.get("hr_max") is None or _fnum(b.get("hr_max")) > _fnum(a.get("hr_max")):
+        a["hr_max"] = b.get("hr_max") or a.get("hr_max")
+    a["ele_gain"] = round(_fnum(a.get("ele_gain")) + _fnum(b.get("ele_gain")), 1)
+    a["dist_m"] = round(dist, 1)
+    a["dur_s"] = round(dur, 1)
+    a["pace_s"] = round(dur / (dist / 1000)) if dist > 50 else None
+    a["is_partial"] = False
+    a["parts"] = int(a.get("parts") or 1) + 1
+
+
+def merge_steps(laps: list[dict] | None) -> list[dict]:
+    """1 km 自动圈 → 课表步骤圈：**一圈 = 一个训练步骤**。
+
+    为什么必须按步骤合并
+    --------------------
+    结构化课（4×10min@T、12层×3 这类）里手表往往按 1 km 自动圈记，
+    `lapDTOs` 于是有 20 多圈；但每圈都带 `wktStepIndex`，佳明 App 的
+    「间歇训练」页就是按它归组算的（4×10min 显示 4 段）。只读 lapDTOs
+    不做归组，分圈表就成了「每公里 17 圈」，图上也是一格一公里——这就是
+    用户报的「间歇总是画不对」。
+
+    为什么按「连续的相同 step」切，而不是按 intensity
+    -------------------------------------------------
+    4 组工作段的 intensity 都是 ACTIVE：按强度并会把四组并成一段。
+    只有「连续且同 step」才是同一段（steps 会这样交替：1,2,1,2,1,2）。
+
+    不适用时原样返回（普通跑步全是 step=0，或没有 step 字段）。
+    """
+    real = [l for l in (laps or []) if _fnum(l.get("dist_m")) > 0]
+    if len(real) < 2 or not step_laps(real):
+        return laps
+    out: list[dict] = []
+    cur: dict | None = None
+    key_cur = None
+    for l in real:
+        key = (l.get("wkt"), l.get("step"))
+        if cur is not None and key == key_cur:
+            _absorb_lap(cur, l)
+            continue
+        cur = dict(l)
+        cur["idx"] = len(out) + 1
+        cur["parts"] = 1
+        cur["step"] = l.get("step")
+        cur["wkt"] = l.get("wkt")
+        out.append(cur)
+        key_cur = key
+    return out
+
+
 def manual_laps(laps: list[dict] | None, lap_m: float | None = None) -> bool:
     """这组圈是不是「手动计圈」（间歇课的组），而不是 1 km 自动圈。"""
     laps = laps or []
@@ -900,16 +977,26 @@ def detect(detail: dict | None) -> dict | None:
     """
     d = detail or {}
     t = training_mode(d)
-    if not t.get("interval"):
+    laps = d.get("laps") or []
+    # 第二证据：分圈自带「课表步骤」（wktStepIndex）。单活动接口
+    # `/activity-service/activity/{id}` 不返回 hasIntensityIntervals，这个
+    # 标记只在活动列表 raw 里；本地缓存没 raw（离线、老库、换机）时，
+    # 只认标记就等于「间歇结构永远出不来」。步骤标记在分圈上，跟 raw 无关。
+    steps = step_laps(laps)
+    if not t.get("interval") and not steps:
         return None
     atype = str(t.get("type") or "").lower()
     if atype and atype not in RUN_TYPES:
         return None
     points = ((d.get("series") or {}).get("points")) or []
-    got = from_series(points, forced=True) or from_laps(d.get("laps") or [], forced=True)
+    # 有步骤标记就按分圈切：步骤圈比按速度切的段更接近佳明 App 的间歇页。
+    got = (from_laps(laps, forced=True) if steps
+           else (from_series(points, forced=True) or from_laps(laps, forced=True)))
     if got:
-        got["source"] = "garmin:" + str(got.get("source") or "series")
-        got["mode"] = "garmin-interval"
+        got["source"] = ("garmin:steps" if steps
+                         else "garmin:" + str(got.get("source") or "series"))
+        got["mode"] = "garmin-steps" if steps else "garmin-interval"
+        got["step_marked"] = bool(steps)
     return attach_bands(got, d)
 
 

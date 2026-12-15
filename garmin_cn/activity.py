@@ -271,12 +271,20 @@ def build_laps(splits: dict, points: list[dict], sport: str = "") -> list[dict]:
             # 也正是之前漏读的那个 —— 所以爬楼/间歇课会在图上退化成
             # 「每公里 6 圈」（2026-12-03 用户报的「分圈标记丢了」）。
             "intensity": (l.get("intensityType") or None),
+            # 课表步骤：结构化课里手表常按 1 km 自动圈记，但每圈都知道自己
+            # 属于哪个训练步骤（wktIndex/wktStepIndex）。`build_laps` 末尾按
+            # 它归组成「步骤圈」，分圈表与配速图才对得上佳明 App 的间歇页。
+            "wkt": l.get("wktIndex"),
+            "step": l.get("wktStepIndex"),
             "cad_server": num(l.get("averageBikeCadence" if bike else "averageRunCadence")),
             "pwr_avg": num(l.get("averagePower")),
             "stride_server": num(l.get("strideLength")),
             "is_partial": d < 100,
         })
-    return laps
+    # 1 km 自动圈 + 课表步骤 → 合并成「一圈 = 一个步骤」；不适用时原样返回
+    from kernel import interval as _IV
+
+    return _IV.merge_steps(laps)
 
 
 def _parse_gmt(s: str | None) -> float | None:
@@ -518,8 +526,9 @@ def fetch(client, activity_id: int | str, *, with_track: bool = True, sport: str
         "fetched_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "summary": summary,
         "laps": build_laps(splits, points, sport=sport),
+        "laps_source": "splits",
         "sport": sport,
-        "adapter_version": 3,
+        "adapter_version": 4,
         **({"cycling": analyze(points, profile("bike").get("ftp_w"))} if family(sport) == "bike" else {}),
         "series": {"points": _thin(points, SERIES_POINTS)},
         # 心率另存一份 5 秒网格：series 抽稀到 600 点后，4.5 小时的活动
@@ -645,8 +654,12 @@ def fetch_api(activity_id: int | str, *, sport: str = "",
         "fetched_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "summary": summary,
         "laps": _laps_by_km(points, sport=sport),
+        # 官方 API key 档位没有 splits 端点（个人档 404），这里的分圈是按 1 km
+        # 从时序切出来的：没有 wktStepIndex、也没有 intensityType，间歇课的
+        # 结构在这条通道上**根本不存在**。标记出来，让调用方能用登录态再抓一次。
+        "laps_source": "series",
         "sport": sport,
-        "adapter_version": 3,
+        "adapter_version": 4,
         **({"cycling": analyze(points, profile("bike").get("ftp_w"))}
            if family(sport) == "bike" else {}),
         "series": {"points": _thin(points, SERIES_POINTS)},

@@ -5099,6 +5099,19 @@ def act_card_html(activity_id: str, title: str | None = None,
         # 分圈还没长出来（佳明事后补）：这一轮要不要再抓一次。放在分支外，
         # 抓完用它决定记「done」还是「还是自动圈，过会儿再来」。
         spl_retry = bool(detail) and _spl_need(store, aid, detail, row)
+        # 官方 API key 通道没有 splits：那份分圈是按 1 km 从时序切的，
+        # 没有 wktStepIndex/intensity，间歇结构在数据层面就不存在。
+        # 这类课要单独触发一次「用登录态补抓真实分圈」，否则卡片永远是
+        # 23 个整公里圈（2026-12-15 用户报「间歇总是画不对」的真因）。
+        # 老缓存没有 `laps_source`：分圈全是整公里就同样当作按 1 km 切的。
+        _laps_need_real = False
+        if detail and _looks_interval(row) and (detail.get("laps") or []):
+            if detail.get("laps_source") == "series":
+                _laps_need_real = True
+            elif detail.get("laps_source") is None:
+                _laps_need_real = all(
+                    abs((l.get("dist_m") or 0) - 1000) <= 60
+                    for l in (detail.get("laps") or []))
         before_detail = detail
         did_fetch = False
         spl_login = False
@@ -5116,7 +5129,7 @@ def act_card_html(activity_id: str, title: str | None = None,
                         "error": f"抓高驰明细失败（需要联网）：{type(e).__name__}: {e}"}
         elif (not detail
               or (sport_family(row.get("type")) == "bike"
-                  and detail.get("adapter_version", 0) < 3)
+                  and detail.get("adapter_version", 0) < 4)
               # 老缓存里没有 `intensity` 标记（那是 2.1.49 才开始存的）。
               # 分圈是佳明**事后补全**的：刚跑完只给 1 km 自动圈，过一阵才
               # 换成按组的短圈。只要还是自动圈就隔 10 分钟再抓（`_spl_need`），
@@ -5124,21 +5137,61 @@ def act_card_html(activity_id: str, title: str | None = None,
               or spl_retry
               # v3 起 lap 用时改用 movingDuration（佳明口径）：有分圈的老明细
               # 重抓一次，否则「分圈配速和佳明不一样」修了也看不到效果。
-              or (detail.get("laps") and detail.get("adapter_version", 0) < 3)):
+              or (detail.get("laps") and detail.get("adapter_version", 0) < 4)
+              or _laps_need_real):
             did_fetch = True
             from . import activity as act
             from . import garmin_api as GA
+
+            # 缓存版本落后就**必须 force**：两条通道的 ensure 都是「库里有旧的
+            # 就先信旧的」，只把外层条件改成 `< 4` 的话，这里还是原样返回旧明细，
+            # 合并逻辑永远跑不到（2026-12-15 真机：17 个 1 km 圈一直不合并）。
+            _stale = bool(detail) and detail.get("adapter_version", 0) < 4
+            _force = bool(spl_retry or _stale)
 
             # 先走官方 API key：它是「iPhone 上唯一的接入口」，而活动明细以前
             # 只认登录态，于是配了 key 的人点开活动图还是被弹「登录佳明」。
             # API 拿不到（没 key / 没额度 / 接口变了）再退回登录态通道。
             if GA.usable():
                 detail = act.ensure_api(store, aid, sport=str(row.get("type") or ""),
-                                       force=spl_retry) or detail
-            if not detail or spl_retry:
+                                       force=_force) or detail
+            # 官方 API key 档位没有 splits 端点：那份分圈是按 1 km 从时序切的，
+            # 没有 wktStepIndex / intensityType，间歇结构根本不存在。
+            # 这一类课只要有登录态，就再用 splits 抓一次——只有那条通道能拿到
+            # 「4×10min 是 4 段还是 23 个 1 km」的真相。
+            # 老缓存没有 `laps_source`（这一版才写）：分圈全是整公里就当成
+            # 「按 1 km 切的」，一样补抓——否则升级后老活动永远停在 17 个圈。
+            _laps_auto = bool(detail) and all(
+                abs((l.get("dist_m") or 0) - 1000) <= 60
+                for l in (detail.get("laps") or [])) if (detail or {}).get("laps") else False
+            if (detail and (detail.get("laps_source") == "series"
+                            or (detail.get("laps_source") is None and _laps_auto))
+                    and _looks_interval(row)):
+                _real = None
+                try:
+                    _real = act.ensure(store, _client(email, password), aid, force=True)
+                except (AuthError, SessionExpired):
+                    # 票过期但 SSO 会话还在：免密续一次再抓。splits 只有登录态
+                    # 通道有，API key 档位是 404——续不上就真的拿不到分圈。
+                    try:
+                        _rc = _renew_client()
+                        _real = (act.ensure(store, _rc, aid, force=True)
+                                 if _rc is not None else None)
+                    except Exception:      # noqa: BLE001
+                        _real = None
+                    if not _real:
+                        # 续签也失败：卡片上要说「重登」，别只说「待补全」——
+                        # 分圈在登录态通道，API key 那条永远补不出来。
+                        spl_login = True
+                except Exception:          # noqa: BLE001 - 断网等
+                    _real = None
+                if _real and _real.get("laps_source") != "series":
+                    detail = _real
+                    _force = False
+            if not detail or _force:
                 try:
                     detail = act.ensure(store, _client(email, password), aid,
-                                        force=spl_retry)
+                                        force=_force)
                 except (AuthError, SessionExpired):
                     # 点开活动图才走到这里：票死了但 SSO 会话多半还在，
                     # 续一次再抓，别一上来就弹「需要登录」。续不上才提示。

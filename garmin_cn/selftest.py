@@ -422,6 +422,29 @@ def run() -> int:
               {"dist_m": 400.0, "intensity": "RECOVERY"}] * 3
     assert not _IV.auto_laps(_rep1k), "带强度标记的 1 km 重复跑被误判成自动圈"
 
+    # 4×10min@T 的真机形态：手表按 1 km 自动圈记，但每圈都带 wktStepIndex。
+    # 只读 lapDTOs 会画成「每公里 23 圈」；按步骤合并后必须正好 10 圈
+    # （热身 1 + 4 组工作 + 4 段恢复 + 缓和 1），组数与佳明 App 的间歇页一致。
+    _steps = ([{"dist_m": 1000.0, "dur_s": 300, "intensity": "WARMUP", "step": 0}] * 3
+              + [{"dist_m": 1000.0, "dur_s": 300, "intensity": "WARMUP", "step": 0}]
+              + [{"dist_m": 1000.0, "dur_s": 233, "intensity": "ACTIVE", "step": 1}] * 2
+              + [{"dist_m": 567.0, "dur_s": 132, "intensity": "ACTIVE", "step": 1}]
+              + [{"dist_m": 430.0, "dur_s": 180, "intensity": "RECOVERY", "step": 2}])
+    for _i in range(3):
+        _steps += ([{"dist_m": 1000.0, "dur_s": 240, "intensity": "ACTIVE", "step": 1}] * 2
+                   + [{"dist_m": 514.0, "dur_s": 122, "intensity": "ACTIVE", "step": 1},
+                      {"dist_m": 382.0, "dur_s": 180, "intensity": "RECOVERY", "step": 2}])
+    _steps += [{"dist_m": 1000.0, "dur_s": 318, "intensity": "COOLDOWN", "step": 4}] * 2
+    assert _IV.step_laps(_steps), "带 wktStepIndex 的分圈没被认出来"
+    _merged = _IV.merge_steps(_steps)
+    assert len(_merged) == 10, f"按步骤合并后应是 10 圈，实得 {len(_merged)}"
+    assert [l["idx"] for l in _merged] == list(range(1, 11)), "合并后圈号没重排"
+    _work = [l for l in _merged if l.get("intensity") == "ACTIVE"]
+    assert len(_work) == 4 and all(590 <= l["dur_s"] <= 610 for l in _work), \
+        f"4 组工作段的时长不对：{[round(l['dur_s']) for l in _work]}"
+    assert _IV.merge_steps([{"dist_m": 1000.0, "dur_s": 300, "step": 0}] * 5) == [
+        {"dist_m": 1000.0, "dur_s": 300, "step": 0}] * 5, "全是 step=0 的普通跑被合并了"
+
     class _MemStore:
         def __init__(self):
             self.m = {}
@@ -449,7 +472,10 @@ def run() -> int:
 
     _apsrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     assert "_spl_need(store, aid, detail, row)" in _apsrc, "补抓判断没接上"
-    assert "force=spl_retry" in _apsrc, "补抓时没有强制重抓（缓存会把新分圈挡住）"
+    # force 的参数从 spl_retry 扩成 `_force = spl_retry or 缓存版本落后`：
+    # 只改外层 `< 4` 而不 force，ensure 会原样返回旧明细，合并逻辑跑不到。
+    assert "force=_force" in _apsrc and "_stale = bool(detail)" in _apsrc, \
+        "补抓时没有强制重抓（缓存会把新分圈挡住）"
     assert "laps_pending=laps_pending" in _apsrc, "卡片没拿到「分圈待补全」状态"
     assert "laps_login=spl_login" in _apsrc, "登录失效没传到卡片上"
     _ccsrc = (ROOT / "garmin_cn/actcard.py").read_text(encoding="utf-8")
@@ -8030,7 +8056,7 @@ def run() -> int:
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
     # 每次发版要同步改这里（本次 2.1.67 → 239：修静默续签把旧 JWT 当新票）。
-    assert 'versionCode = 276' in (
+    assert 'versionCode = 277' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。
@@ -11711,8 +11737,8 @@ def run() -> int:
     _act25 = (ROOT / "garmin_cn/activity.py").read_text(encoding="utf-8")
     assert "movingDuration" in _act25, \
         "lap 用时没优先用移动时间：有停顿的那一段配速会比佳明 App 慢（差过 77 秒）"
-    assert '"adapter_version": 3' in _act25, \
-        "明细版本没 bump 到 3：老活动不会重抓 laps，修了也看不到"
+    assert '"adapter_version": 4' in _act25, \
+        "明细版本没 bump 到 4：老活动不会重抓 laps，按步骤合并就看不到了"
     _ac25 = (ROOT / "garmin_cn/actcard.py").read_text(encoding="utf-8")
     assert "max_rows: int = 11" in _ac25, \
         "分段行数上限不是 11：10 公里跑者（11 圈）会被合并成「每 2 圈」，和佳明对不上"

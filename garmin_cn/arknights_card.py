@@ -381,6 +381,24 @@ def build(row: dict, detail: dict | None, photo=None, basemap=None,
     row = row or {}
     d = detail or {}
     laps = [l for l in (d.get("laps") or [])]
+    # 合并过课表步骤的圈：一行 = 一个训练步骤（热身/工作/恢复/缓和），
+    # 说「圈」会和佳明的「每公里」对不上，改用「段」
+    try:
+        from kernel import interval as _IV
+
+        _lap_unit = "段" if _IV.step_laps(laps) else "圈"
+    except Exception:      # noqa: BLE001 - 内核缺失时退回「圈」，不影响出图
+        _lap_unit = "圈"
+    # 间歇课却只拿到整公里的圈：说明这份分圈是「按 1 km 切的」或设备没下发，
+    # 标题上直说，别让用户对着 23 个「1.00 km」以为分组丢了。
+    _lap_note = ""
+    if _lap_unit == "圈" and len(laps) >= 3 and not any(l.get("intensity") for l in laps):
+        if all(abs((l.get("dist_m") or 0) - 1000) <= 60 for l in laps[:-1]):
+            import re as _re
+
+            if _re.search(r"间歇|组|层[x×*]|楼梯|爬楼|\d+\s*[x×]\s*\d+",
+                          str(row.get("name") or "")):
+                _lap_note = " · 佳明未下发分圈"
     ser = d.get("series") or {}
     pts = ser.get("points") or []
     summ = d.get("summary") or {}
@@ -700,10 +718,11 @@ def build(row: dict, detail: dict | None, photo=None, basemap=None,
         f'<span class="n">每 5 km {bpct}</span></div>'
         f'<div class="bars plate">{bars}</div>'
         f'<div class="btxt">{block_txt}</div></div>'
-        # 分圈
+        # 分圈：按课表步骤合并过的圈要说「段」，否则用户拿 2.5 km 一行去
+        # 对佳明的「每公里」，会以为我们算错了
         '<div class="card" style="margin-bottom:12px">'
         f'<div class="hd2"><span class="t">分圈</span>'
-        f'<span class="n">{len(laps)} 圈</span></div>'
+        f'<span class="n">{len(laps)} {_lap_unit}{_lap_note}</span></div>'
         '<div class="plate lapwrap">'
         '<div class="lh"><span class="i">圈</span><span class="d">距离</span>'
         '<span class="b"></span><span class="p">配速</span>'
