@@ -327,6 +327,10 @@ BODY = """
       <input class="f" id="apiKey" type="password" placeholder="sk-…" autocapitalize="off" spellcheck="false">
       <div class="note" id="keyNote">密钥保存在本机，用于连接你选择的服务。当前密钥：<span id="keyHint">无</span></div>
 
+      <label class="f">代理地址（可选）</label>
+      <input class="f" id="proxyUrl" placeholder="http://127.0.0.1:7890" autocapitalize="off" spellcheck="false">
+      <div class="note">只给「自配 API」的模型请求走这个 HTTP 代理（Clash / FlClash 的混合端口）；本地 Ollama、平台额度、Garmin 同步不走；留空则直连或跟随系统 VPN。</div>
+
       <details class="adv">
         <summary>高级选项 · 鉴权方式（默认自动识别）</summary>
         <label class="f">鉴权方式</label>
@@ -1471,6 +1475,7 @@ function fillSheet(c) {
   $('#model').value = c.model_custom ? c.model : '';
   $('#model').placeholder = c.model || '';
   $('#apiKey').value = '';
+  $('#proxyUrl').value = c.proxy || '';
   $('#keyHint').textContent = c.api_key_hint || '无';
   $('#authStyle').value = c.auth_style || '';
   const _authLabel = {bearer: 'Authorization: Bearer', 'x-api-key': 'x-api-key', both: '同时使用两种验证方式'};
@@ -1535,6 +1540,7 @@ function collect() {
     provider: $('#provider').value,
     base_url: $('#baseUrl').value.trim(),
     model: $('#model').value.trim(),
+    proxy: $('#proxyUrl').value.trim(),
     auth_style: $('#authStyle').value,
     platform_auto: !custom
   };

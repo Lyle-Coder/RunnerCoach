@@ -8030,7 +8030,7 @@ def run() -> int:
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
     # 每次发版要同步改这里（本次 2.1.67 → 239：修静默续签把旧 JWT 当新票）。
-    assert 'versionCode = 275' in (
+    assert 'versionCode = 276' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。
@@ -9643,6 +9643,32 @@ def run() -> int:
             "粘贴整条接口地址时没去掉尾部，会拼成 /chat/completions/chat/completions"
         assert _LG.normalize_base("https://api.deepseek.com/v1") == \
             "https://api.deepseek.com/v1", "普通 OpenAI 兼容地址被纠坏了"
+        assert _LG.normalize_base(
+            "https://generativelanguage.googleapis.com/v1beta/openai") == \
+            "https://generativelanguage.googleapis.com/v1beta/openai", \
+            "Gemini 的 OpenAI 兼容地址被纠坏了"
+        _cg = _LG.save_config(mode="own", provider="gemini", api_key="g_demo")
+        assert _LG.effective_model(_cg) == "gemini-3.8-flash", "Gemini 默认模型不对"
+        assert _LG._endpoint(_cg)[0] == \
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", \
+            "Gemini 的 chat/completions 地址拼错了"
+        _cp = _LG.save_config(mode="own", provider="gemini", api_key="g_demo",
+                              proxy="127.0.0.1:7890")
+        assert _cp["proxy"] == "http://127.0.0.1:7890", "代理地址没补 http://"
+        assert _LG.public_config().get("proxy") == "http://127.0.0.1:7890"
+        _gu = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        assert _LG._effective_proxy(_cp, _gu) == "http://127.0.0.1:7890", \
+            "自配 API 的 Gemini 请求没走代理"
+        assert _LG._effective_proxy(_cp, "http://127.0.0.1:11434/v1/chat/completions") == "", \
+            "本地 Ollama 请求被错误地送去代理"
+        assert _LG._effective_proxy({**_cp, "mode": "platform"}, _gu) == "", \
+            "平台额度模式被本地代理带跑了"
+        try:
+            _LG._effective_proxy({**_cp, "proxy": "socks5://127.0.0.1:7891"}, _gu)
+            assert False, "socks 代理应该报配置错误"
+        except _LG.LLMError as _ep:
+            assert _ep.kind == "config", "socks 代理没有报配置错误"
+        _LG.save_config(proxy="")
 
         _cfg0 = _LG.save_config(mode="own", provider="opencode_go", api_key="oc_sk_demo")
         assert _LG.effective_base(_cfg0).endswith("/go/openai/v1"), \
@@ -9705,6 +9731,14 @@ def run() -> int:
     assert _fe.kind == "model", "免费模型 403 被误判成密钥无效，用户会去换 key"
     _pe = _LG._http_error_raw(401, '{"error":"invalid api key"}')
     assert _pe.kind == "auth", "真·密钥错误没有归到 auth"
+    _gk = _LG._http_error_raw(
+        400, '{"error":{"message":"Please pass a valid API key","status":"INVALID_ARGUMENT"}}')
+    assert _gk.kind == "auth", "Gemini 400 无效 key 没归到 auth"
+    _gl = _LG._http_error_raw(
+        400, '{"error":{"message":"User location is not supported for the API use"}}')
+    assert _gl.kind == "auth", "Gemini 地区不支持没归到 auth"
+    _e103 = _LG._net_error(OSError("[Errno 103] Software caused connection abort"))
+    assert _e103.kind == "net" and "103" in _e103.message, "errno 103 没给出代理排查提示"
     _se = _LG._http_error_raw(400, '{"type":"error","error":{"type":"MissingSessionID"}}')
     assert _se.kind == "session", "缺会话头被当成普通参数错误，用户会去乱改模型名"
     # 实测：urllib 默认 UA 打 OpenCode 会被 Cloudflare 回 403 text/plain "error code: 1010"，

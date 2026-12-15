@@ -27,6 +27,7 @@ APK 里是 Chaquopy，每加一个三方包就打进去几 MB，还要处理 ABI
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import time
@@ -73,6 +74,14 @@ PROVIDERS = {
         "label": "OpenAI", "base_url": "https://api.openai.com/v1",
         "model": "gpt-4o-mini", "key_url": "https://platform.openai.com/api-keys",
         "note": "需要可用的网络出口",
+    },
+    "gemini": {
+        "label": "Google Gemini",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-3.8-flash", "key_url": "https://aistudio.google.com/apikey",
+        "note": ("Google AI Studio 的 API Key；走 OpenAI 兼容入口，需能访问 "
+                 "googleapis.com（国内需代理或中转）；新项目建议 gemini-3.8-flash "
+                 "或更便宜的 gemini-3.5-flash-lite"),
     },
     "ollama": {
         "label": "本地 Ollama", "base_url": "http://127.0.0.1:11434/v1",
@@ -128,6 +137,7 @@ DEFAULTS = {
     "base_url": "",             # 留空则用预设
     "model": "",                # 留空则用预设
     "api_key": "",
+    "proxy": "",                # 可选 HTTP 代理（如 http://127.0.0.1:7890），仅模型请求
     "platform_auto": True,      # True=用官方服务（内置/服务端下发）；False=自定义地址
     "platform_base": "",        # 当前生效的平台地址（由 _resolve_platform 计算）
     "platform_share_code": "",  # 当前生效的分享码
@@ -235,6 +245,7 @@ def save_config(**patch) -> dict:
     # 地址在保存时就纠成可用形态（少 /openai/v1、多贴 /chat/completions 都会 404），
     # 界面上也能立刻看到真正会被请求的地址。
     cfg["base_url"] = normalize_base(cfg.get("base_url") or "", cfg.get("provider") or "")
+    cfg["proxy"] = _normalize_proxy(cfg.get("proxy") or "")
     _resolve_platform(cfg)
     cfg["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -266,6 +277,7 @@ def public_config() -> dict:
                        or "opencode.ai" in _host_of(effective_base(cfg))),
         "model": cfg["model"] or prov["model"],
         "model_custom": bool(cfg["model"]),
+        "proxy": cfg.get("proxy") or "",
         "api_key_hint": (key[:4] + "…（" + str(len(key)) + " 位）") if key else "",
         "has_key": bool(key),
         "platform_base": cfg["platform_base"],
@@ -315,6 +327,69 @@ _OPENCODE_PATHS = {
     "/zen": "/inference/openai/v1",
     "/zen/go": "/inference/go/openai/v1",
 }
+
+
+def _normalize_proxy(url: str) -> str:
+    """代理地址收拾成 http://host:port；留空表示直连/跟随系统 VPN。"""
+    p = (url or "").strip()
+    if not p:
+        return ""
+    if "://" not in p:
+        p = "http://" + p
+    return p.rstrip("/")
+
+
+def _is_local_url(url: str) -> bool:
+    """本地/局域网地址（Ollama、自建服务）不该被用户代理转发。"""
+    try:
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    except Exception:
+        return False
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or ip.is_private or ip.is_link_local
+    except ValueError:
+        return False
+
+
+def _display_proxy(proxy: str) -> str:
+    """错误提示里不回显代理 URL 里的账号密码。"""
+    try:
+        sp = urllib.parse.urlsplit(proxy)
+        if sp.username or sp.password:
+            host = sp.hostname or ""
+            if sp.port:
+                host += f":{sp.port}"
+            return f"{sp.scheme}://***@{host}"
+    except Exception:
+        pass
+    return proxy
+
+
+def _effective_proxy(cfg: dict | None, url: str) -> str:
+    """本次模型请求是否走用户配置的 HTTP 代理。
+
+    - 只在自配 API（own）生效：平台额度走 RunnerCoach 网关，不能被模型
+      代理意外带跑；平台同步/登录/充值等也都不走这里。
+    - 本地 Ollama / 局域网服务跳过，避免把 127.0.0.1 交给代理。
+    - 只接受 http://（FlClash/Clash 的混合或 HTTP 端口）；socks 需要额外依赖。
+    """
+    if (cfg or {}).get("mode") == "platform":
+        return ""
+    proxy = ((cfg or {}).get("proxy") or "").strip()
+    if not proxy or _is_local_url(url):
+        return ""
+    if not proxy.lower().startswith("http://"):
+        raise LLMError(
+            "config",
+            "代理地址只支持 http://（如 http://127.0.0.1:7890，FlClash 的混合/HTTP 端口）",
+            _display_proxy(proxy),
+        )
+    return proxy.rstrip("/")
 
 
 def normalize_base(url: str, provider: str = "") -> str:
@@ -541,6 +616,12 @@ def _post(url: str, token: str, payload: dict, timeout: int = READ_TIMEOUT,
     headers.update(extra_headers or {})
     styles = _auth_styles(cfg, token, url)
     host = _host_of(url)
+    proxy = _effective_proxy(cfg, url)
+    opener = None
+    if proxy:
+        # 只给模型请求套代理；Garmin 等其它请求保持直连（见 garmin_api.py）。
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
     errs: list[tuple[int, str]] = []
     for idx, style in enumerate(styles):
         req = urllib.request.Request(url, data=body, method="POST")
@@ -550,7 +631,10 @@ def _post(url: str, token: str, payload: dict, timeout: int = READ_TIMEOUT,
             req.add_header(k, v)
         try:
             _install_ca()
-            resp = urllib.request.urlopen(req, timeout=timeout)
+            if opener is not None:
+                resp = opener.open(req, timeout=timeout)
+            else:
+                resp = urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.HTTPError as e:
             try:
                 raw = e.read().decode("utf-8", "replace")
@@ -660,6 +744,19 @@ def _http_error_raw(code: int, raw: str) -> LLMError:
     if code == 429:
         return LLMError("rate", "请求太频繁或额度用尽，等一会儿再试", raw)
     if code in (400, 422):
+        # Gemini 对无效 key 返回 400（不是 401），要把「key 无效」和「参数写错」分开
+        if any(k in low for k in ("please pass a valid api key", "api key not valid",
+                                  "api_key_invalid", "invalid api key")):
+            return LLMError("auth", "API Key 无效，检查是否复制完整、是否在 AI Studio 生成", raw)
+        if "location is not supported" in low or "user location" in low:
+            return LLMError("auth", "当前出口地区不支持 Gemini API，换美国/日本/新加坡等节点", raw)
+        if "model" in low and any(k in low for k in (
+                "not found", "not supported", "does not exist", "not available",
+                "invalid model")):
+            return LLMError(
+                "model",
+                "模型名不对或当前 Key 没有该模型权限，换 gemini-3.8-flash 或 gemini-3.5-flash-lite",
+                raw)
         # OpenCode Go 的会话头缺失是 400 + MissingSessionID，和「参数写错」不是一回事
         if "missingsessionid" in low or "x-opencode-session" in low:
             return LLMError(
@@ -674,6 +771,13 @@ def _http_error_raw(code: int, raw: str) -> LLMError:
                 "当前模型不支持图片输入，换一个多模态模型（如 deepseek-v4.1-flash / mimo-v2.5 / kimi-k3）",
                 raw)
         return LLMError("request", f"请求被拒绝：{str(msg)[:160]}", raw)
+    if code == 404:
+        if "model" in low:
+            return LLMError(
+                "model",
+                "模型不存在或当前 Key 没权限，换 gemini-3.8-flash / gemini-3.5-flash-lite",
+                raw)
+        return LLMError("request", "接口地址不对（404），检查 API 地址是否为 .../v1beta/openai", raw)
     if code >= 500:
         # 中转站 504 表示本机隧道没应答，不是上游模型故障——提示要指向「电脑没开」
         if code == 504 or "隧道未连通" in raw or "网关响应超时" in raw:
@@ -685,9 +789,33 @@ def _http_error_raw(code: int, raw: str) -> LLMError:
     return LLMError("http", f"HTTP {code}：{str(msg)[:160]}", raw)
 
 
-def _net_error(e: Exception) -> LLMError:
+def _net_error(e: Exception, proxy: str = "") -> LLMError:
     text = str(e)
-    if "timed out" in text.lower() or "timeout" in text.lower():
+    low = text.lower()
+    refused = ("connection refused" in low or "errno 111" in low
+               or "errno 61" in low or "connect call failed" in low)
+    aborted = ("errno 103" in low or "software caused connection abort" in low
+               or "connection reset" in low or "connection aborted" in low)
+    if proxy and refused:
+        return LLMError(
+            "net",
+            f"连不上本地代理 {_display_proxy(proxy)}：确认 FlClash 已启动、混合/HTTP 端口填对",
+            text)
+    if proxy and aborted:
+        return LLMError(
+            "net",
+            f"经代理 {_display_proxy(proxy)} 连接在握手时被中断（errno 103）——检查 FlClash 节点、"
+            "全局模式或换一个节点",
+            text)
+    if proxy and ("timed out" in low or "timeout" in low):
+        return LLMError("net", f"经代理 {_display_proxy(proxy)} 连接超时，检查节点或端口", text)
+    if aborted:
+        return LLMError(
+            "net",
+            "连接在握手时被中断（errno 103）——通常是代理/VPN 没接管或节点被重置；"
+            "检查 VPN 全局模式、分应用代理是否包含 RunnerCoach，或换一个节点",
+            text)
+    if "timed out" in low or "timeout" in low:
         return LLMError("net", "连接超时，检查网络或服务地址", text)
     return LLMError("net", f"连不上模型服务：{text[:120]}", text)
 
@@ -725,7 +853,7 @@ def chat(messages: list[dict], *, temperature: float | None = None,
     except urllib.error.HTTPError as e:
         raise _http_error(e) from None
     except Exception as e:
-        raise _net_error(e) from None
+        raise _net_error(e, (cfg.get("proxy") or "") if cfg.get("mode") != "platform" else "") from None
 
     try:
         obj = json.loads(raw)
@@ -776,7 +904,7 @@ def chat_stream(messages: list[dict], *, temperature: float | None = None,
     except urllib.error.HTTPError as e:
         raise _http_error(e) from None
     except Exception as e:
-        raise _net_error(e) from None
+        raise _net_error(e, (cfg.get("proxy") or "") if cfg.get("mode") != "platform" else "") from None
 
     with resp:
         for line in resp:

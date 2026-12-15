@@ -1933,6 +1933,11 @@ def _ai_settings_page(handler, me, qs: dict) -> None:
                     + '</label>'
                     '<input type="password" name="api_key" value="" '
                     'autocomplete=new-password placeholder="sk-...">'
+                    '<label>代理地址（可选，仅自配 API 模型请求）</label>'
+                    f'<input type="text" name="proxy" value="{H.escape(str(cfg.get("proxy") or ""))}" '
+                    'placeholder="http://127.0.0.1:7890" '
+                    'autocapitalize=off autocomplete=off spellcheck=false>'
+                    '<div class="note">Clash / FlClash 的混合 HTTP 端口；本地 Ollama、平台额度不走。</div>'
                     '<div class="webrow">'
                     '<button class="btn primary" type="submit" name="act" value="save">'
                     '保存</button>'
@@ -1982,7 +1987,8 @@ def _ai_settings_post(handler, form: dict, me) -> None:
             ("已开启" if on else "已关掉") if r.get("ok") else str(r.get("error") or "没改成")))
 
     patch = {"provider": s("provider") or "custom",
-             "base_url": s("base_url"), "model": s("model")}
+             "base_url": s("base_url"), "model": s("model"),
+             "proxy": s("proxy")}
     key = s("api_key")
     if key:
         patch["api_key"] = key
