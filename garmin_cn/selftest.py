@@ -4598,6 +4598,35 @@ def run() -> int:
     assert 'fill="url(#pfill)"' in _c1, "正常曲线图没有配速面积"
     assert 'fill="url(#pfill)"' not in _c2, "关掉配速后还在画配速面积"
     assert _c2.count("<text") < _c1.count("<text"), "关掉配速后刻度没减少"
+
+    # 10b) 方舟活动卡的配速曲线：以前把瞬时配速夹在 280~800 s/km 且 y 轴反向，
+    #      间歇课的高位快段被压成一条平底直线、慢段反成尖峰（用户报「曲线不对」）。
+    #      这里合成一节「轻松 → 快 40 分钟 → 恢复 → 停顿 → 快」验证：
+    #      快段不能被夹平，快段要画在上面，停顿处要断开，不同配速要拉开高度。
+    from . import arknights_card as _AK
+    _ak_row = {"date": "2026-12-15", "type": "running", "name": "间歇测试",
+               "distance_m": 9000.0, "duration_s": 3000.0, "avg_hr": 160.0}
+    _ak_pts, _dd = [], 0.0
+    for _i in range(600):
+        _s = 3.2 if _i < 150 else (4.5 if _i < 400 else
+                                    (2.4 if _i < 450 else (0.3 if _i < 500 else 4.5)))
+        if _s > 0.5:
+            _dd += _s * 8.0
+        _ak_pts.append({"t": 1000.0 + _i * 8.0, "spd": _s,
+                        "hr": 150 if _s < 4 else 180, "ele": 420.0, "dist": _dd})
+    _ak_det = {"series": {"points": _ak_pts}, "laps": [], "summary": {}, "hrgrid": {},
+               "weather": {}, "training": {}}
+    _ak_html = _AK.build(_ak_row, _ak_det, None, basemap=None, privacy="none")
+    _pm = re.search(r'<path d="([^"]*)" fill="none" stroke="#6FE0EF"', _ak_html)
+    assert _pm, "方舟活动卡没有画出配速曲线"
+    assert _pm.group(1).count("M ") >= 2, "配速曲线在停顿处没有断开（夹到边界成了尖峰）"
+    _xy = [(float(_a), float(_b)) for _a, _b in re.findall(r'([\d.]+),([\d.]+)', _pm.group(1))]
+    _easy_y = [_y for _x, _y in _xy if 60 <= _x <= 260]
+    _fast_y = [_y for _x, _y in _xy if 320 <= _x <= 640]
+    _rec_y = [_y for _x, _y in _xy if 690 <= _x <= 756]
+    assert _easy_y and _fast_y and _rec_y, "合成数据的三段没都画出来"
+    assert max(_fast_y) < min(_easy_y), "快段没有画在轻松段上面（y 轴方向反了）"
+    assert max(_easy_y) < min(_rec_y), "恢复段没有画在轻松段下面（量程被夹平）"
     # 11) 爬楼版式只对跑步类生效：徒步/骑行有真实配速，不能被套上爬楼口径。
     #     判据有两条入口：结构首档叫「爬升」，或者活动名明说是爬楼（手动计圈
     #     的爬楼课佳明不打间歇标记）。两条都必须 && th["is_run"]。

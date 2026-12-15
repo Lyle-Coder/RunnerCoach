@@ -47,7 +47,45 @@ def _smooth(seq, win=7):
     return out
 
 
-def _segs(seq, lo, hi, y0, y1, x0=44, x1=1000):
+def _dist_pace(pts, win: int = 8):
+    """按**距离窗口**算配速（秒/公里）：窗口内的耗时 ÷ 窗口内的位移。
+
+    和旧模板同一个口径。不能用瞬时速度 1000/spd：GPS 每秒里程有 ±3 m 抖动，
+    单点速度直接除会把抖动放大成 ±25 秒/公里的假尖峰；摊到 240 m 上才稳。
+    """
+    out = []
+    if not pts:
+        return out
+    meters = float(win) * 30.0
+    k = 0
+    for i, p in enumerate(pts):
+        d_i = p.get("dist") or 0.0
+        while k < i and (d_i - (pts[k].get("dist") or 0.0)) > meters:
+            k += 1
+        dd = d_i - (pts[k].get("dist") or 0.0)
+        dt = (p.get("t") or 0) - (pts[k].get("t") or 0)
+        # 位移太小（原地待着、起跑头几十米）不给值：宁可断线也不画假数
+        out.append(dt / (dd / 1000.0) if dt >= 10 and dd >= 40 else None)
+    return out
+
+
+def _median_filter(vals, window: int = 3):
+    """中值滤波：干掉单点跳变，保留真实起伏。None 保持为 None。"""
+    if window <= 1 or len(vals) < window:
+        return vals
+    half = window // 2
+    out = []
+    for i in range(len(vals)):
+        if vals[i] is None:
+            out.append(None)
+            continue
+        seg = [v for v in vals[max(0, i - half): i + half + 1] if v is not None]
+        out.append(sorted(seg)[len(seg) // 2] if seg else None)
+    return out
+
+
+def _segs(seq, lo, hi, y0, y1, x0=44, x1=1000, flip: bool = False):
+    """把数值序列映射成折线段。`flip=True` 时 lo 落在顶部（配速用：小=快=高）。"""
     out, cur = [], []
     n = max(1, len(seq) - 1)
     for i, v in enumerate(seq):
@@ -57,7 +95,8 @@ def _segs(seq, lo, hi, y0, y1, x0=44, x1=1000):
             cur = []
             continue
         x = x0 + i / n * (x1 - x0)
-        y = y1 - (min(max(v, lo), hi) - lo) / max(1e-6, hi - lo) * (y1 - y0)
+        t = (min(max(v, lo), hi) - lo) / max(1e-6, hi - lo)
+        y = y0 + t * (y1 - y0) if flip else y1 - t * (y1 - y0)
         cur.append((x, y))
     if len(cur) > 1:
         out.append(cur)
@@ -466,22 +505,42 @@ def build(row: dict, detail: dict | None, photo=None, basemap=None,
         N = 240
         npts = len(pts)
         idx = [round(i * (npts - 1) / (N - 1)) for i in range(N)] if npts > 1 else [0]
-        spds = [(pts[i].get("spd") if (pts[i].get("spd") or 0) > 0.5 else None)
-                for i in idx]
+        # 配速 = 距离窗口的「耗时 ÷ 位移」（旧模板同口径）。原来用瞬时速度
+        # 1000/spd 再夹在 280~800 s/km：4'40"/km 以内的课（间歇、节奏）全被
+        # 压平成 280 的直线，慢段却顶到 800 变成尖峰——图上就是「平底 + 几根
+        # 尖刺」，跟实际分段对不上；而且 y 轴把小值画在底部（标签却是上快下慢）。
+        # 现在不夹、不反：快在上，超量程（停顿）断开。
+        _rawp = [1000.0 / p["spd"] if (p.get("spd") or 0) > 0.5 else None for p in pts]
+        _paces = _median_filter(_rawp, 3) if str(pts[0].get("source") or "") == "coros" \
+            else _median_filter(_dist_pace(pts, win=8), 3)
         hrs = [pts[i].get("hr") for i in idx]
         eles = [pts[i].get("ele") for i in idx]
         dists = [pts[i].get("dist") for i in idx]
-        paced = _smooth([None if not s else min(max(1000.0 / s, 280), 800) for s in spds], 7)
+        paced = [_paces[i] for i in idx]
+        vp = sorted([p for p in paced if p])
+        if vp:
+            p_lo = vp[int(len(vp) * 0.02)]
+            p_hi = vp[min(len(vp) - 1, int(len(vp) * 0.97))]
+            # 量程上限不超过中位数的 2.4 倍：长时间停顿/走路会把轴拉到几十分钟，
+            # 正常跑段就被压成一条线（同旧模板的 2.2 倍护栏）。
+            _med = vp[len(vp) // 2]
+            if _med > 0 and p_hi > _med * 2.4:
+                p_hi = _med * 2.4
+            if p_hi - p_lo < 20:
+                _mid = (p_hi + p_lo) / 2
+                p_lo, p_hi = _mid - 10, _mid + 10
+            _pad = (p_hi - p_lo) * 0.08
+            p_lo, p_hi = max(0.0, p_lo - _pad), p_hi + _pad
+        else:
+            p_lo, p_hi = 280.0, 600.0
+        paced = [p if (p and p_lo <= p <= p_hi) else None for p in paced]
         hr_s = _smooth([h if h else None for h in hrs], 5)
         ele_s = _smooth([e for e in eles], 9)
-        vp = sorted([p for p in paced if p]) or [300, 600]
-        p_lo = vp[int(len(vp) * 0.02)] - 10
-        p_hi = vp[min(len(vp) - 1, int(len(vp) * 0.985))] + 18
         vh = [h for h in hrs if h] or [100, 150]
         hr_lo, hr_hi = max(60, min(vh) - 5), min(200, max(vh) + 5)
         ve = [e for e in ele_s if e] or [0, 100]
         e_lo, e_hi = min(ve) - 3, max(ve) + 3
-        p_seg = _segs(paced, p_lo, p_hi, *Y1)
+        p_seg = _segs(paced, p_lo, p_hi, *Y1, flip=True)
         h_seg = _segs(hr_s, hr_lo, hr_hi, *Y2)
         e_seg = _segs(ele_s, e_lo, e_hi, *Y3)
         pace_line, hr_line, ele_line = _line(p_seg), _line(h_seg), _line(e_seg)
@@ -490,10 +549,12 @@ def build(row: dict, detail: dict | None, photo=None, basemap=None,
             f'<line x1="44" y1="{y}" x2="1000" y2="{y}" stroke="rgba(126,205,224,.075)"/>'
             for y in (Y1[0], Y1[1], Y2[0], Y2[1], Y3[0], Y3[1]))
         ticks = []
-        for km in (0, 10, 20, 30):
-            if km <= dist_km:
-                i = min(range(N), key=lambda k: abs((dists[k] or 0) - km * 1000))
-                ticks.append((44 + i / max(1, N - 1) * 956, km))
+        _step = 1 if dist_km < 4 else (5 if dist_km < 25 else (10 if dist_km < 60 else 20))
+        km = 0
+        while km <= dist_km:
+            i = min(range(N), key=lambda k: abs((dists[k] or 0) - km * 1000))
+            ticks.append((44 + i / max(1, N - 1) * 956, km))
+            km += _step
         axis_html = "".join(
             f'<span style="left:{x / CW * 100:.1f}%">{km} km</span>' for x, km in ticks)
 
@@ -598,6 +659,7 @@ def build(row: dict, detail: dict | None, photo=None, basemap=None,
     ytxt_p = f'{_mmss(p_lo)} / {_mmss(p_hi)}' if has_curve else ""
     ytxt_h = f'{hr_hi:.0f} / {hr_lo:.0f}' if has_curve else ""
     ytxt_e = f'{e_hi:.0f}m / {e_lo:.0f}m' if has_curve else ""
+    curve_note = (f"整段 · {len(pts)} 采样点抽稀至 240" if has_curve else "整段")
 
     return (
         '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
@@ -658,7 +720,7 @@ def build(row: dict, detail: dict | None, photo=None, basemap=None,
         # 曲线
         '<div class="card" style="margin-bottom:12px">'
         '<div class="hd2"><span class="t">配速与心率</span>'
-        '<span class="n">整段 · 600 采样点抽稀至 240</span></div>'
+        f'<span class="n">{curve_note}</span></div>'
         '<div class="leg"><span><i style="background:#6FE0EF"></i>配速</span>'
         '<span><i style="background:#C98A2E"></i>心率</span>'
         '<span><i style="background:#8FA6B4"></i>海拔</span></div>'
