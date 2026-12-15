@@ -505,8 +505,9 @@ def effective_reasoning_effort(cfg: dict | None, url: str = "") -> str:
 
 
 def _gemini_token_floor(effort: str) -> int:
-    """思考 token 也算输出额度；high 思考可能上万 token，给足上限避免正文被截。"""
-    return {"low": 4096, "medium": 8192, "high": 24576}.get(effort, 8192)
+    """思考 token 也计入 max_output_tokens。Gemini 4 Hydrogen high 默认思考很重，
+    单次同步上限 65,536；官方建议给思考留 32k-65k，否则正文/JSON 会被截掉。"""
+    return {"low": 8192, "medium": 32768, "high": 65536}.get(effort, 32768)
 
 
 def _auth_headers(style: str, token: str) -> dict:
@@ -883,6 +884,8 @@ def chat(messages: list[dict], *, temperature: float | None = None,
         payload["reasoning_effort"] = eff
     if cfg.get("mode") != "platform" and _is_gemini(cfg, url):
         payload["max_tokens"] = max(int(max_tokens), _gemini_token_floor(eff))
+        if timeout == READ_TIMEOUT:
+            timeout = 600 if eff == "high" else (300 if eff == "medium" else timeout)
 
     t0 = time.time()
     try:
@@ -941,10 +944,16 @@ def chat_stream(messages: list[dict], *, temperature: float | None = None,
     effort = effective_reasoning_effort(cfg, url)
     if effort:
         payload["reasoning_effort"] = effort
+    stream_timeout = READ_TIMEOUT
     if cfg.get("mode") != "platform" and _is_gemini(cfg, url):
         payload["max_tokens"] = max(int(max_tokens), _gemini_token_floor(effort))
+        if effort == "high":
+            stream_timeout = 600
+        elif effort == "medium":
+            stream_timeout = 300
     try:
-        resp = _post(url, token, payload, stream=True, extra_headers=extra, cfg=cfg)
+        resp = _post(url, token, payload, stream=True, extra_headers=extra,
+                     timeout=stream_timeout, cfg=cfg)
     except LLMError:
         raise
     except urllib.error.HTTPError as e:

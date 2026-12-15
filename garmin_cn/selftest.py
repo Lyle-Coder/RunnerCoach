@@ -9761,7 +9761,7 @@ def run() -> int:
         with _um3.patch.object(_LG, "_post", _fake_chat_post):
             _LG.chat([{"role": "user", "content": "hi"}], max_tokens=1600, json_mode=True)
         assert _cap.get("reasoning_effort") == "high", "Gemini 请求没带 reasoning_effort=high"
-        assert _cap.get("max_tokens", 0) >= 24576, "Gemini high 模式没给思考 token 留够上限"
+        assert _cap.get("max_tokens", 0) >= 65536, "Gemini high 模式没给思考 token 留够上限"
         _LG.save_config(reasoning_effort="")
 
         _cfg0 = _LG.save_config(mode="own", provider="opencode_go", api_key="oc_sk_demo")
