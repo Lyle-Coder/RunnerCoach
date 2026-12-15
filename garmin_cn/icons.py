@@ -83,6 +83,12 @@ _ARK: dict[str, str] = {
             '<path d="M11.1 16h1.8v1.8h-1.8Z" class="f"/>',
     # 文件：相框 + 实心角
     "files": '<path d="M4 5h16v14H4Z"/><path d="M4 5h6v6H4Z" class="f"/>',
+    # 标尺（单位与显示）：刻度块 + 底线
+    "ruler": '<path d="M3 9h18v6H3Z"/><path d="M7 9v3M11 9v3M15 9v3M19 9v3"/>'
+             '<path d="M3 9h4v6H3Z" class="f"/>',
+    # 锁（隐私与分享）：锁体实心 + 方弧锁梁
+    "lock": '<path d="M6 11h12v9H6Z"/><path d="M8.6 11V8.4a3.4 3.4 0 0 1 6.8 0V11"/>'
+            '<path d="M11 13.6h2v3.2h-2Z" class="f"/>',
     # 更新：向上箭头（细框）
     "update": '<path d="M4 4h16v16H4Z"/><path d="M12 16V8"/><path d="M8.6 11.4 12 8l3.4 3.4"/>',
 }

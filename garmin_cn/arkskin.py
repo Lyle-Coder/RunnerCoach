@@ -193,6 +193,9 @@ body .sheet .panel-x{background:none!important;border:1px solid #33454F!importan
 /* ================= 我的页：图标统一钢青、去掉图标方框 ================= */
 .row .ic{background:none!important;border:0!important;color:#0E4E5C!important;
   font-size:17px!important}
+/* 行右侧的当前值：终端读数语气（微字 + 宽字距），不是第二个副标题 */
+.row .rv{font-size:10px!important;letter-spacing:1.2px;color:#5A7080!important;
+  font-variant-numeric:tabular-nums}
 .row[class*=tone] .ic,.row .ic[class]{color:#0E4E5C!important}
 .act .ico,.tx .ico{color:#0E4E5C!important}
 /* 常用网格的图标也去掉描边方框：设计稿里图标直接落在纸上，没有「图标容器」 */

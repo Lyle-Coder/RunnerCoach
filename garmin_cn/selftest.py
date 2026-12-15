@@ -7672,7 +7672,11 @@ def run() -> int:
     # 必须常驻可见，再往上加行得先想清楚是不是该并进别的地方。
     # 7 → 8：「账号」从网格挪进来——它和数据源一样在回答「这台机器连着谁」，
     # 放网格里反而像个工具；同时删掉了网格里重复的「训练小组」入口。
-    assert _me.count('class="row') <= 8, f"我的页还是长列表：{_me.count('class=\"row')} 行"
+    # 8 → 11：设计稿的「偏好」三行（单位与显示 / 通知与提醒 / 隐私与分享）。
+    # 这三行不是新入口的堆叠：单位与显示接运动设置、隐私接隐私说明，
+    # 通知与提醒**收编了**原来网格里的「跑完提醒」磁贴（同一个 data-act），
+    # 所以网格反而少了一张。再往上加行仍然要先并进别处。
+    assert _me.count('class="row') <= 11, f"我的页还是长列表：{_me.count('class=\"row')} 行"
     assert _me.count('class="acts"') == 2, "常用/数据两组没有排成网格"
     assert "体重数据" in _me and ">小米体重<" not in _me, "体重三行没有合并"
     # AI 模型服务从「只读卡片」升级成可点的行（行尾带开关），所以网格里不该
@@ -8026,7 +8030,7 @@ def run() -> int:
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
     # 每次发版要同步改这里（本次 2.1.67 → 239：修静默续签把旧 JWT 当新票）。
-    assert 'versionCode = 274' in (
+    assert 'versionCode = 275' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。

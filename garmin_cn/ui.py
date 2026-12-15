@@ -212,6 +212,11 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
 .row .ic.b{color:var(--brand-ink)}
 .row .ic.a{color:var(--warn)}
 .row .tx{min-width:0;flex:1}
+/* 行右侧的「当前值」：和标题同一行、贴右，扫一列能看出每项现在的状态 */
+.row .rv{flex:0 0 auto;font-size:12px;color:var(--ink3);white-space:nowrap;
+  margin-right:2px}
+/* 只有标题、没有副标题的行（偏好几行）：空的 .d 不要再占一行高度 */
+.row .d:empty{display:none}
 /* 标题最多两行：活动名是「日期 时间 · 名称」拼出来的，长一点就被截成
    省略号，看不出是哪次。参数行本来就会换行，不用 nowrap。 */
 .row .t{font-size:14px;font-weight:600;line-height:1.35;
@@ -1507,6 +1512,7 @@ _ICON_ARK = {
     "◈": "route", "⚙": "sports", "?": "help", "▤": "layout", "▥": "calendar",
     "▦": "calendar", "⇪": "export", "✂": "media", "⇧": "import", "⇩": "import",
     "◔": "alert", "!": "diag", "◫": "files", "⭡": "update",
+    "⌗": "ruler", "⌾": "lock",
 }
 
 
@@ -1514,7 +1520,7 @@ def row(icon: str, title: str, desc: str, *, act: str = "", href: str = "",
         aid: str = "", tone: str = "", go: bool = True,
         on: bool = False, nopush: bool = False,
         switch: str = "", sw_act: str = "", bg: str = "",
-        badge: str = "") -> str:
+        badge: str = "", value: str = "") -> str:
     """列表行。
 
     `on=True` 表示「当前选中的那一条」，左侧加一道蓝条；
@@ -1550,10 +1556,13 @@ def row(icon: str, title: str, desc: str, *, act: str = "", href: str = "",
     # `badge` 给的是品牌 SVG（各数据源那张脸）；没给才退回字母底座。
     ic_html = (f'<span class="ic brand" aria-hidden="true">{badge}</span>' if badge
                else f'<span class="ic {esc(tone)}" aria-hidden="true">{_ico(icon)}</span>')
+    # `value` 是行右侧的当前值（设计稿的「公里 / 配速」「训练日 07:00」）：
+    # 放在标题右边、箭头左边，扫一列就能看出每项现在是什么状态。
+    rv = f'<span class="rv">{esc(value)}</span>' if value else ""
     return (f'<{tag} class="{cls}"{attr}{a11y}>{bg_html}'
             f'{ic_html}'
             f'<span class="tx"><span class="t">{esc(title)}</span>'
-            f'<span class="d">{esc(desc)}</span></span>{sw}{arrow}</{tag}>')
+            f'<span class="d">{esc(desc)}</span></span>{rv}{sw}{arrow}</{tag}>')
 
 
 def act(icon: str, title: str, desc: str, action: str = "", href: str = "") -> str:
@@ -4335,6 +4344,20 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         _n_tile = "系统通知已关闭"
     else:
         _n_tile = ("上次同步 " + _bg[5:16]) if _bg else "点击发送测试通知"
+    # 设计稿的「偏好」三行：单位与显示 / 通知与提醒 / 隐私与分享。
+    # 每行都接真实页面或真实状态（单位本机固定、通知给系统权限的开/关、
+    # 隐私给分享时默认打码的距离），不做点了没反应的行。
+    _pref_unit = "公里 · 配速"
+    _pref_priv = "首尾各藏 200 m"
+    pref_rows = (
+        row("⌗", "单位与显示", "", href=("/app/sports" if web else "/sports"),
+            tone="a", value=_pref_unit) +
+        # 网页版没有系统通知这件事（跑完提醒是下面那张 webpush 卡），这一行只给 App
+        (("" if web else
+          row("◔", "通知与提醒", "", act="notifyTest", tone="a", go=False,
+              value=_n_tile))) +
+        row("⌾", "隐私与分享", "", href="/privacy", tone="a", value=_pref_priv))
+
     # 常用动作走 2 列网格：每张卡固定 68px，和账号行一样高。
     # 说明文字一律控制在一行内（≤14 字），长文案改去别处说。
     if web:
@@ -4370,8 +4393,6 @@ def me_page(web: bool = False, group_row: str = "") -> str:
             act("⚙", "运动设置", "心率区间 / FTP", href="/sports"),
             act("⇧", "导入到高驰", "预览训练课表", href="/training"),
             act("▦", "日历提醒", "同步到日历", action="calendarSync"),
-            # 跑完提醒：点一下发一条测试通知，顺便告诉你通知到底开没开
-            act("◔", "跑完提醒", _n_tile, action="notifyTest"),
             # 帮助与诊断放一起：都是「出问题/看不懂时去哪」。帮助在前——
             # 大部分人是「不会用」而不是「有 bug」（2026-12-08 用户反馈）。
             act("?", "使用帮助", "常见问题与上手指南", href="/help"),
@@ -4480,6 +4501,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                 sources +
                 _sync_row +
                 sec("设置", rest_rows) +
+                sec("偏好", pref_rows) +
                 # 训练小组：底部 tab 只有一格，而**一个用户可能同时在几个组**，
                 # 单组时那一格还会直接被送进组页（2026-11-28 用户报「我的小组
                 # 进不去、没有对应路径」）。网页版在这里再给一条明确的路，
@@ -4500,6 +4522,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
             _ak_prof +
             sources +
             sec("设置", rest_rows) +
+            sec("偏好", pref_rows) +
             sec("常用", tool_tiles) +
             sec("数据与备份", data_tiles) +
             sec("本地数据", stat_line) +
