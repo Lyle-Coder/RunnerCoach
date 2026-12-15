@@ -5131,10 +5131,6 @@ def act_card_html(activity_id: str, title: str | None = None,
                     abs((l.get("dist_m") or 0) - 1000) <= 60
                     for l in (detail.get("laps") or []))
         before_detail = detail
-        # 已有「真分圈」（登录态抓的、带强度/步骤）的老明细，补抓时先留着；
-        # 官方 API key 通道只能按 1 km 切圈，不能用它把真分圈写坏。
-        _old_real = bool(detail) and bool(detail.get("laps")) \
-            and not _laps_series_based(detail)
         did_fetch = False
         spl_login = False
         if provider == "coros":
@@ -5169,19 +5165,25 @@ def act_card_html(activity_id: str, title: str | None = None,
             # 就先信旧的」，只把外层条件改成 `< 4` 的话，这里还是原样返回旧明细，
             # 合并逻辑永远跑不到（2026-12-15 真机：17 个 1 km 圈一直不合并）。
             _stale = bool(detail) and detail.get("adapter_version", 0) < 4
-            _force = bool(spl_retry or _stale)
+            # `_laps_need_real` 也必须 force：否则 ensure_api 会把缓存里的
+            # 时序圈原样返回，FIT/splits 重抓永远跑不到。
+            _force = bool(spl_retry or _stale or _laps_need_real)
 
             # 先走官方 API key：它是「iPhone 上唯一的接入口」，而活动明细以前
             # 只认登录态，于是配了 key 的人点开活动图还是被弹「登录佳明」。
             # API 拿不到（没 key / 没额度 / 接口变了）再退回登录态通道。
-            # 老明细已经带真分圈、只是版本落后（要补 step 字段）时，不能先走
-            # API 通道强制覆盖：登录失效时会把 23 个带强度的圈换成 17 个无强度
-            # 的整公里圈（2026-12-15 真机：先 ensure_api(force) 写坏旧缓存，再
-            # 登录 401 → 卡片退回 17 圈）。这种情况直接走下面的登录态补抓，
-            # 抓不到就保留旧分圈。
-            if GA.usable() and not (_old_real and _looks_interval(row)):
+            # API 通道的分圈现在来自原始 FIT（自带强度/步骤），已经够出卡；
+            # 万一下载/解析失败退回按 1 km 切的时序圈，下面的登录块仍会补
+            # splits，且最终有「时序圈不能覆盖真分圈」的回写兜底。
+            if GA.usable():
                 detail = act.ensure_api(store, aid, sport=str(row.get("type") or ""),
                                        force=_force) or detail
+                # API key 通道现在的 FIT 分圈自带强度（FIT lap 消息），间歇课
+                # 拿到的就是「步骤圈」，不用再依赖网页登录态补 splits；只有
+                # 仍是按 1 km 切的时序圈时才继续找登录通道。
+                if (detail and detail.get("adapter_version", 0) >= 4
+                        and not (_looks_interval(row) and _laps_series_based(detail))):
+                    _force = False
             # 官方 API key 档位没有 splits 端点：那份分圈是按 1 km 从时序切的，
             # 没有 wktStepIndex / intensityType，间歇结构根本不存在。
             # 这一类课只要有登录态，就再用 splits 抓一次——只有那条通道能拿到

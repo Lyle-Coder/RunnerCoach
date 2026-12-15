@@ -649,15 +649,28 @@ def fetch_api(activity_id: int | str, *, sport: str = "",
     from .cycling import analyze
     from .sports import family, profile
 
+    # 分圈：官方 API 数据面没有 /splits（404），但 `/download-service/files/
+    # activity/{id}` 能下原始 FIT（只要长期 API key，不用登录态）。FIT 的 lap
+    # 消息自带每圈强度与 workout_step，间歇/节奏课合并成「步骤圈」；拿不到
+    # FIT 才退回按 1 km 从时序切（无强度/步骤，间歇结构不存在）。
+    laps, laps_source = None, "series"
+    try:
+        from . import fitlaps as _FL
+
+        laps = _FL.build_laps(aid, sport=sport)
+        if laps:
+            laps_source = "fit"
+    except Exception:      # noqa: BLE001 - 解析失败不挡出卡
+        laps = None
+    if not laps:
+        laps = _laps_by_km(points, sport=sport)
+
     return {
         "activity_id": aid,
         "fetched_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "summary": summary,
-        "laps": _laps_by_km(points, sport=sport),
-        # 官方 API key 档位没有 splits 端点（个人档 404），这里的分圈是按 1 km
-        # 从时序切出来的：没有 wktStepIndex、也没有 intensityType，间歇课的
-        # 结构在这条通道上**根本不存在**。标记出来，让调用方能用登录态再抓一次。
-        "laps_source": "series",
+        "laps": laps,
+        "laps_source": laps_source,
         "sport": sport,
         "adapter_version": 4,
         **({"cycling": analyze(points, profile("bike").get("ftp_w"))}

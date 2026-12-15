@@ -270,6 +270,33 @@ def get(path: str, params: dict | None = None, force: bool = False) -> dict:
         raise ApiError(f"返回不是 JSON：{text[:80]}") from e
 
 
+def download(path: str, *, timeout: float = 45.0) -> bytes:
+    """带 Bearer 的原始字节 GET（下载原始 FIT 用，不走 JSON 解析）。"""
+    d = _load()
+    base = DATA_INTL if d.get("region") == "intl" else DATA_CN
+    url = base + path
+    headers = {"Authorization": f"Bearer {token()}", "User-Agent": UA,
+               "Accept": "application/zip, application/octet-stream, */*"}
+    for attempt in range(2):
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with _opener().open(req, timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 401 and attempt == 0:
+                # token 可能被提前吊销：换一张再试一次
+                headers["Authorization"] = f"Bearer {token(force=True)}"
+                continue
+            try:
+                msg = e.read(160).decode("utf-8", "replace").strip()
+            except Exception:      # noqa: BLE001
+                msg = ""
+            raise ApiError(f"HTTP {e.code}：{msg[:140]}", e.code) from None
+        except Exception as e:      # noqa: BLE001
+            raise ApiError(f"{type(e).__name__}: {e}") from e
+    raise ApiError("HTTP 401：令牌重试后仍被拒绝", 401)
+
+
 def probe() -> dict:
     """连通性自检：换 token → 读一次资料 → 读一条最近活动。
 

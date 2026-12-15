@@ -481,9 +481,7 @@ def run() -> int:
     _apsrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     assert "_spl_need(store, aid, detail, row)" in _apsrc, "补抓判断没接上"
     assert "_laps_series_based" in _apsrc and \
-        "not (_old_real and _looks_interval(row))" in _apsrc, \
-        "API 通道还会覆盖已有的真分圈（老明细补抓前没拦住）"
-    assert "_laps_series_based(detail) and not _laps_series_based(before_detail)" in _apsrc, \
+        "store.save_detail(aid, before_detail)" in _apsrc, \
         "登录失败后没把旧的真分圈写回去"
     # force 的参数从 spl_retry 扩成 `_force = spl_retry or 缓存版本落后`：
     # 只改外层 `< 4` 而不 force，ensure 会原样返回旧明细，合并逻辑跑不到。
@@ -12237,6 +12235,69 @@ def run() -> int:
         "活动明细没有 API 通道（只配 key 的人看不了活动图）"
     assert "ensure_api" in _aa2, "活动图没接 API 明细"
     assert "_laps_by_km" in _act2, "API 通道没兜底分圈（个人档位没有 splits 接口）"
+    # 分圈一劳永逸：官方 API key 能下原始 FIT（/download-service/files/activity/
+    # {id}），FIT 的 lap 消息自带强度与 workout_step；结构化课按连续同强度段
+    # 合并成「步骤圈」，普通跑保持整公里圈。不再依赖网页登录态/续签。
+    assert "def download(" in _ga2, "API key 通道没有原始字节下载，分圈仍依赖登录态"
+    assert "fitlaps" in _act2 and 'laps_source = "fit"' in _act2, \
+        "fetch_api 没接 FIT 分圈（间歇课断签就会退回整公里圈）"
+    from . import fitlaps as _FL
+
+    def _fit_rec(dist_m, dur_s, inten, hr=150, cad=92):
+        return (int(dur_s * 1000).to_bytes(4, "little")
+                + int(dist_m * 100).to_bytes(4, "little")
+                + bytes([hr, 180, cad, inten]))
+
+    def _fit_blob(rows, workout=True):
+        body = bytearray()
+        # 定义消息：local0 = lap(19)，字段 8/9/15/16/17/23
+        body += bytes([0x40, 0x00, 0x00]) + (19).to_bytes(2, "little")
+        _ff = [(8, 4), (9, 4), (15, 1), (16, 1), (17, 1), (23, 1)]
+        body.append(len(_ff))
+        for _fn, _sz in _ff:
+            body += bytes([_fn, _sz, 0x02])
+        if workout:
+            # local1 = workout_step(27)，无字段；有一条就代表是结构化训练
+            body += bytes([0x41, 0x00, 0x00]) + (27).to_bytes(2, "little") + b"\x00"
+            body += bytes([0x01])
+        for _r in rows:
+            body += bytes([0x00]) + _r
+        return (bytes([12, 0x10, 0x00, 0x00]) + len(body).to_bytes(4, "little")
+                + b".FIT" + bytes(body))
+
+    _fr = [_fit_rec(1000, 300, 2), _fit_rec(1000, 310, 2),    # 热身 2 圈 1 km
+           _fit_rec(400, 180, 4),                              # 恢复
+           _fit_rec(1000, 240, 0), _fit_rec(1000, 245, 0),     # 工作 2 圈 1 km
+           _fit_rec(1000, 340, 3)]                             # 缓和
+    _flaps = _FL.parse_fit_laps(_fit_blob(_fr), sport="running")
+    assert _flaps and len(_flaps) == 6, f"FIT lap 解析条数不对：{_flaps and len(_flaps)}"
+    assert [l["intensity"] for l in _flaps] == [
+        "WARMUP", "WARMUP", "RECOVERY", "ACTIVE", "ACTIVE", "COOLDOWN"], \
+        "FIT 强度枚举没映射成佳明口径"
+    assert [l["step"] for l in _flaps] == [0, 0, 1, 2, 2, 3], \
+        f"结构化 FIT 分圈没按连续同强度分组：{[l['step'] for l in _flaps]}"
+    assert abs((_flaps[0]["cad"] or 0) - 184.0) < 0.01, "跑步 FIT 步频没 ×2 换成 spm"
+    assert _flaps[0]["stride"] and _flaps[0]["stride"] > 80, "FIT 步幅没从步频/用时算出来"
+    _fmerged = _IV.merge_steps(_flaps)
+    assert len(_fmerged) == 4 and [l["intensity"] for l in _fmerged] == [
+        "WARMUP", "RECOVERY", "ACTIVE", "COOLDOWN"], \
+        f"FIT 步骤圈合并后不是 4 段：{[(l['intensity'], l.get('parts')) for l in _fmerged]}"
+    assert _fmerged[0]["dist_m"] == 2000.0 and _fmerged[0]["parts"] == 2, \
+        "FIT 同步骤分圈没并成一段（里程/圈数不对）"
+    # 普通跑步（无 workout_step、全 ACTIVE）保持整公里圈，不能被并成一大段
+    _fplain = _FL.parse_fit_laps(
+        _fit_blob([_fit_rec(1000, 320, 0) for _ in range(5)], workout=False),
+        sport="running")
+    assert len(_fplain) == 5 and all(l["step"] is None for l in _fplain), \
+        "普通跑步的整公里圈被 FIT 当成步骤圈合并了"
+    assert len(_IV.merge_steps(_fplain)) == 5, "普通跑步的整公里圈被 merge_steps 合并了"
+    # fetch_api 里 FIT 拿不到时必须回落按 1 km 切圈，不能直接没分圈
+    assert "if not laps:" in _act2 and "_laps_by_km(points, sport=sport)" in _act2, \
+        "FIT 下载/解析失败时没有回落按 1 km 切圈"
+    assert "_force = bool(spl_retry or _stale or _laps_need_real)" in _apsrc, \
+        "时序圈缓存没触发强制重抓（FIT 分圈更新不到）"
+    assert "not (_looks_interval(row) and _laps_series_based(detail))" in _apsrc, \
+        "拿到 FIT 分圈后还会去走登录态补 splits"
     # 数据不全时要有可点的排查路径：体检（逐端点）+ 补数（强制重拉 7 天），
     # 以及首页三格为空时的一句话。否则用户只能看到几个「—」。
     assert "def health(" in _ga2 and "def health_text(" in _ga2, \
