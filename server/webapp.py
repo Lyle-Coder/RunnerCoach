@@ -1931,7 +1931,7 @@ def _ai_settings_page(handler, me, qs: dict) -> None:
                     '<select name="reasoning_effort">'
                     + ''.join(
                         f'<option value="{v}"{" selected" if (cfg.get("reasoning_effort") or "") == v else ""}>{lbl}</option>'
-                        for v, lbl in (("", "自动（默认 low）"), ("low", "low · 快"),
+                        for v, lbl in (("", "自动（默认 high）"), ("low", "low · 快"),
                                        ("medium", "medium"), ("high", "high")))
                     + '</select>'
                     '<label>API Key'

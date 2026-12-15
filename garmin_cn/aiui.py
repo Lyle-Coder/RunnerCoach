@@ -325,12 +325,12 @@ BODY = """
 
       <label class="f">Gemini 推理强度（思考模型）</label>
       <select class="f" id="reasoningEffort">
-        <option value="">自动（Gemini 默认 low）</option>
+        <option value="">自动（Gemini 默认 high）</option>
         <option value="low">low · 快</option>
         <option value="medium">medium</option>
         <option value="high">high</option>
       </select>
-      <div class="note">gemini-4-hydrogen 等思考模型建议 low；选 high 会更慢、更贵，思考过程可能挤掉正文/JSON。其它服务商不使用此项。</div>
+      <div class="note">默认 high：gemini-4-hydrogen 会思考更久、更慢、更贵；App 会按强度提高 max_tokens，避免思考挤掉正文/JSON。需要更快可改 low / medium；其它服务商不使用此项。</div>
 
       <label class="f">API 密钥</label>
       <input class="f" id="apiKey" type="password" placeholder="sk-…" autocapitalize="off" spellcheck="false">
