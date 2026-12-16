@@ -348,6 +348,11 @@ def run() -> int:
     # 没有动作组（瑜伽、或没登录）就不画人体，别凭空多一张图
     _hnobody = CARD.build_html(dict(res, activities=[dict(_nofar[0])]))
     assert 'class="aact-mu"' not in _hnobody
+    # 底纹是 absolute，文字三层必须建立定位上下文绘制在图之上，否则半栏窄
+    # 方块（2×2 网格）的人体图会盖住标题「17:31 · W7 周三力量」（12-16 反馈
+    # 「图放在文字上方了」）。这条断言守住层级，别让 CSS 调整把它改回去。
+    assert ".aact-h,.aact-v,.aact-m{position:relative;z-index:1}" in _hbody, \
+        "今日训练方块的文字层没抬到底纹之上，人体图又会盖住标题"
 
     # ---- 底纹三处共用一份渲染 -------------------------------------------
     # 今日页最近活动、历史页活动列表要跟一图流同款，但三处各写一份的话

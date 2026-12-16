@@ -1082,6 +1082,11 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
    34 刚好让最后几个字不压在线上，其余靠 opacity 分区（底纹 .26）。 */
 .aact.has-tr .aact-h,.aact.has-tr .aact-v,.aact.has-tr .aact-m{{padding-right:34px}}
 .aact.has-mu .aact-h,.aact.has-mu .aact-v,.aact.has-mu .aact-m{{padding-right:32px}}
+/* 底纹是 absolute，文字三层原本在普通流里 —— CSS 绘制顺序里定位元素压在
+   流内容之上，于是半栏窄方块（2×2 网格）的人体图会盖住标题「17:31 · W7
+   周三力量」（2026-12-16 反馈「图放在文字上方了」）。给文字三层建立定位
+   上下文，让它们绘制在底纹之上：图退回背景，文字始终清晰可读。 */
+.aact-h,.aact-v,.aact-m{{position:relative;z-index:1}}
 /* 50% 比轨迹（100% 铺满）窄：肌肉图是「两个小人」，铺满会有一人压在字上。
    46% 时人形只有 35 px，腹部那两块亮起来也看不出是腹肌，所以再放宽一点。 */
 .aact-mu{{position:absolute;top:6px;right:4px;bottom:6px;width:50%;
