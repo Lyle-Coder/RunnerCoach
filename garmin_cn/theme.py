@@ -33,11 +33,12 @@ TWILIGHT = "twilight"
 FOG_BLUE = "fog_blue"
 WHITE_PURPLE = "white_purple"
 WHITE_GREEN = "white_green"
-STARRY = "starry"
-RAINBOW = "rainbow"
 XMAS = "xmas"
 ARKNIGHTS = "arknights"
-CYBERPUNK = "cyberpunk"
+OBSIDIAN_BLUE = "obsidian_blue"
+CLOUD_BLUE = "cloud_blue"
+AURORA_DUSK = "aurora_dusk"
+WARM_QUARTZ = "warm_quartz"
 
 
 def _p(**kw) -> dict:
@@ -219,47 +220,101 @@ _PALETTES = {
         bar_rest="rgba(52,232,121,.22)", brand_a20="rgba(52,232,121,.22)",
         brand_a75="rgba(52,232,121,.75)", brand_a18="rgba(52,232,121,.18)",
     ),
-    STARRY: _p(
-        id=STARRY, kind="dark", name="深空彩虹",
-        desc="深紫夜空底，配五色星轨点缀",
-        dots=("#10071C", "#E8474F", "#F2C53D", "#34D08C", "#6ED8E0"),
-        bg="#10071C", surface="#1B1131", surface2="#251A40", surface3="#30245A",
-        line="rgba(220,200,255,.10)", line_brand="rgba(242,197,61,.30)",
-        line_strong="rgba(220,200,255,.16)",
-        ink="#FFF6E8", ink2="#D8CCE8", ink3="#9C8FB5", ink_inv="#FFFFFF",
-        brand="#E8474F", brand_soft="rgba(232,71,79,.15)",
-        brand_ink="#F2C53D", brand_light="#6ED8E0",
-        cyan="#6ED8E0", cyan_soft="rgba(110,216,224,.13)",
-        ok="#34D08C", warn="#F2C53D", bad="#E8474F", blue="#2F8FD0",
-        map="#F4F7FC",
-        e1="0 1px 0 rgba(255,255,255,.04) inset,0 6px 18px -12px rgba(0,0,0,.9)",
-        e2="0 0 0 1px rgba(242,197,61,.24),0 20px 44px -28px rgba(232,71,79,.38)",
-        accent_soft="rgba(232,71,79,.12)", accent_soft2="rgba(52,208,140,.08)",
-        accent_dark="#F2C53D", bg_rgb="16,7,28",
-        skel1="#241A3D", skel2="#2E2350",
-        bar_rest="rgba(46,35,80,.95)", brand_a20="rgba(232,71,79,.20)",
-        brand_a75="rgba(232,71,79,.75)", brand_a18="rgba(232,71,79,.18)",
+    OBSIDIAN_BLUE: _p(
+        id=OBSIDIAN_BLUE, kind="dark", name="星曜灰蓝",
+        desc="曜石炭灰底，配柔亮天蓝与淡紫微光",
+        dots=("#131314", "#1E1F20", "#8AB4F8", "#C58AF9"),
+        bg="#131314", surface="#1E1F20", surface2="#282A2C", surface3="#333537",
+        line="rgba(255,255,255,.08)", line_brand="rgba(138,180,248,.34)",
+        line_strong="rgba(255,255,255,.16)",
+        ink="#E3E3E3", ink2="#C4C7C5", ink3="#9AA0A6", ink_inv="#062E6F",
+        brand="#8AB4F8", brand_soft="rgba(138,180,248,.16)",
+        brand_ink="#A8C7FA", brand_light="#D2E3FC",
+        cyan="#C58AF9", cyan_soft="rgba(197,138,249,.14)",
+        ok="#81C995", warn="#FDD663", bad="#F28B82", blue="#8AB4F8",
+        map="#E3E3E3",
+        e1="0 1px 0 rgba(255,255,255,.04) inset,0 6px 20px -12px rgba(0,0,0,.88)",
+        e2="0 1px 0 rgba(168,199,250,.14) inset,0 0 0 1px rgba(138,180,248,.28),0 20px 44px -26px rgba(66,133,244,.34)",
+        accent_soft="rgba(66,133,244,.12)", accent_soft2="rgba(197,138,249,.09)",
+        accent_dark="#A8C7FA", bg_rgb="19,19,20",
+        skel1="#252729", skel2="#303235",
+        bar_rest="rgba(138,180,248,.18)", brand_a20="rgba(138,180,248,.22)",
+        brand_a75="rgba(138,180,248,.75)", brand_a18="rgba(138,180,248,.16)",
+        native_top="#131314", native_bottom="#1E1F20",
+        native_status="#131314", native_nav="#1E1F20",
+        native_accent="#A8C7FA",
     ),
-    RAINBOW: _p(
-        id=RAINBOW, kind="light", name="白底彩虹",
-        desc="纯白底配六色彩虹点缀，明亮清爽",
-        dots=("#EF5B5B", "#F79A3E", "#F2C230", "#3DBE8B", "#2BB3C9", "#4A7BE0"),
-        bg="#FFFFFF", surface="#FFFFFF", surface2="#F6F8FC", surface3="#EDF1F9",
-        line="rgba(30,45,75,.10)", line_brand="rgba(74,123,224,.30)",
-        line_strong="rgba(30,45,75,.18)",
-        ink="#1B2233", ink2="#4D5870", ink3="#5E6A80", ink_inv="#FFFFFF",
-        brand="#3B6BD8", brand_soft="rgba(59,107,216,.11)",
-        brand_ink="#2A4FA8", brand_light="#9DB8F0",
-        cyan="#2BB3C9", cyan_soft="rgba(43,179,201,.12)",
-        ok="#2E9E74", warn="#C27A12", bad="#D9485C", blue="#4A7BE0",
-        map="#2A4FA8",
-        e1="0 1px 0 rgba(255,255,255,.9),0 4px 14px -8px rgba(30,45,75,.16)",
-        e2="0 0 0 1px rgba(59,107,216,.20),0 18px 40px -26px rgba(59,107,216,.26)",
-        accent_soft="rgba(59,107,216,.09)", accent_soft2="rgba(43,179,201,.08)",
-        accent_dark="#2A4FA8", bg_rgb="255,255,255",
-        skel1="#E7EDF8", skel2="#F6F8FC",
-        bar_rest="rgba(30,45,75,.08)", brand_a20="rgba(59,107,216,.20)",
-        brand_a75="rgba(59,107,216,.70)", brand_a18="rgba(59,107,216,.18)",
+    AURORA_DUSK: _p(
+        id=AURORA_DUSK, kind="dark", name="极光暮蓝",
+        desc="深邃暮蓝炭底，配电蓝、薰衣紫与微霞渐变",
+        dots=("#0E1018", "#7C9EFF", "#B692F6", "#E57385"),
+        bg="#0E1018", surface="#161925", surface2="#1F2334", surface3="#2A2F45",
+        line="rgba(196,204,255,.09)", line_brand="rgba(143,168,255,.34)",
+        line_strong="rgba(196,204,255,.17)",
+        ink="#EEF1FA", ink2="#BDC4DC", ink3="#8D95B5", ink_inv="#FFFFFF",
+        brand="#7C9EFF", brand_soft="rgba(124,158,255,.15)",
+        brand_ink="#A9C2FF", brand_light="#C4A7FF",
+        cyan="#B692F6", cyan_soft="rgba(182,146,246,.14)",
+        ok="#5CD6A4", warn="#F6B756", bad="#E57385", blue="#7C9EFF",
+        map="#EEF1FA",
+        e1="0 1px 0 rgba(255,255,255,.04) inset,0 8px 24px -14px rgba(0,0,0,.90)",
+        e2="0 1px 0 rgba(196,167,255,.16) inset,0 0 0 1px rgba(143,168,255,.30),0 20px 44px -26px rgba(155,114,203,.42)",
+        accent_soft="rgba(66,133,244,.13)", accent_soft2="rgba(217,101,112,.09)",
+        accent_dark="#C4A7FF", bg_rgb="14,16,24",
+        skel1="#1E2232", skel2="#2A2F46",
+        bar_rest="rgba(124,158,255,.20)", brand_a20="rgba(124,158,255,.22)",
+        brand_a75="rgba(182,146,246,.78)", brand_a18="rgba(124,158,255,.16)",
+        native_top="#0E1018", native_bottom="#161925",
+        native_status="#0E1018", native_nav="#161925",
+        native_accent="#A9C2FF",
+    ),
+    CLOUD_BLUE: _p(
+        id=CLOUD_BLUE, kind="light", name="云瓷蓝",
+        desc="柔和瓷蓝雾底 + 纯白浮卡，清透耐看",
+        dots=("#F0F4F9", "#FFFFFF", "#0B57D0", "#7CACF8"),
+        bg="#F0F4F9", surface="#FFFFFF", surface2="#E9EEF6", surface3="#D3E3FD",
+        line="rgba(31,31,31,.08)", line_brand="rgba(11,87,208,.28)",
+        line_strong="rgba(31,31,31,.16)",
+        ink="#1F1F1F", ink2="#444746", ink3="#5F6368", ink_inv="#FFFFFF",
+        brand="#0B57D0", brand_soft="rgba(11,87,208,.10)",
+        brand_ink="#0B57D0", brand_light="#7CACF8",
+        cyan="#6F5CE6", cyan_soft="rgba(111,92,230,.11)",
+        ok="#146C2E", warn="#B06000", bad="#B3261E", blue="#0B57D0",
+        map="#0B57D0",
+        e1="0 1px 2px rgba(31,31,31,.05),0 6px 18px -12px rgba(11,87,208,.12)",
+        e2="0 0 0 1px rgba(11,87,208,.20),0 18px 40px -26px rgba(11,87,208,.24)",
+        accent_soft="rgba(11,87,208,.08)", accent_soft2="rgba(111,92,230,.06)",
+        accent_dark="#0842A0", bg_rgb="240,244,249",
+        skel1="#DCE5F2", skel2="#E9EEF6",
+        bar_rest="rgba(11,87,208,.12)", brand_a20="rgba(11,87,208,.20)",
+        brand_a75="rgba(11,87,208,.72)", brand_a18="rgba(11,87,208,.15)",
+        native_top="#F0F4F9", native_bottom="#FFFFFF",
+        native_status="#F0F4F9", native_nav="#FFFFFF",
+        native_accent="#0B57D0",
+    ),
+    WARM_QUARTZ: _p(
+        id=WARM_QUARTZ, kind="light", name="暖玉雾白",
+        desc="温润石白底 + 暖砂格面，配沉静靛紫点缀",
+        dots=("#F8F5F0", "#FFFFFF", "#4958C8", "#8B5CF6"),
+        bg="#F8F5F0", surface="#FFFFFF", surface2="#EFEAE3", surface3="#E5DFD7",
+        line="rgba(48,42,36,.09)", line_brand="rgba(73,88,200,.28)",
+        line_strong="rgba(48,42,36,.17)",
+        ink="#211E1B", ink2="#524C46", ink3="#6D655E", ink_inv="#FFFFFF",
+        brand="#4958C8", brand_soft="rgba(73,88,200,.10)",
+        brand_ink="#3946A8", brand_light="#9AA5F5",
+        cyan="#8B5CF6", cyan_soft="rgba(139,92,246,.11)",
+        ok="#1E7E4E", warn="#B46209", bad="#C93636", blue="#4958C8",
+        map="#3946A8",
+        e1="0 1px 2px rgba(48,42,36,.05),0 6px 18px -12px rgba(73,88,200,.12)",
+        e2="0 0 0 1px rgba(73,88,200,.20),0 18px 40px -26px rgba(73,88,200,.24)",
+        accent_soft="rgba(73,88,200,.08)", accent_soft2="rgba(139,92,246,.07)",
+        accent_dark="#3946A8", bg_rgb="248,245,240",
+        skel1="#E5DFD7", skel2="#EFEAE3",
+        bar_rest="rgba(73,88,200,.12)", brand_a20="rgba(73,88,200,.20)",
+        brand_a75="rgba(73,88,200,.72)", brand_a18="rgba(73,88,200,.15)",
+        native_top="#F8F5F0", native_bottom="#FFFFFF",
+        native_status="#F8F5F0", native_nav="#FFFFFF",
+        native_accent="#4958C8",
     ),
 }
 
@@ -297,41 +352,15 @@ _PALETTES[ARKNIGHTS] = _p(**{
     "brand_a18": "rgba(27,131,153,.18)",
 })
 
-# cyberpunk：夜之城 HUD 风格——深曜黑紫底 + 赛博电黄 + 霓虹青 + 赛博洋红，
-# 搭配 45° 切角面板与微网格扫描光晕，保持高对比度与夜间长时间可读性。
-_PALETTES[CYBERPUNK] = _p(
-    id=CYBERPUNK, kind="dark", name="赛博朋克",
-    desc="夜城暗黑底，配赛博电黄、霓虹青与洋红切角",
-    dots=("#08090F", "#FCEE0A", "#00F0FF", "#FF2A6D"),
-    bg="#08090F", surface="#10121E", surface2="#171A2B", surface3="#20243B",
-    line="rgba(0,240,255,.15)", line_brand="rgba(252,238,10,.42)",
-    line_strong="rgba(0,240,255,.28)",
-    ink="#F2F6FF", ink2="#B8C5E0", ink3="#8393B3", ink_inv="#090A0F",
-    brand="#FCEE0A", brand_soft="rgba(252,238,10,.14)",
-    brand_ink="#FCEE0A", brand_light="#FFF66B",
-    cyan="#00F0FF", cyan_soft="rgba(0,240,255,.13)",
-    ok="#05FFA1", warn="#FF9F1C", bad="#FF2A6D", blue="#00F0FF",
-    map="#F2F6FF",
-    e1="0 1px 0 rgba(0,240,255,.10) inset,0 10px 26px -14px rgba(0,0,0,.94)",
-    e2="0 1px 0 rgba(252,238,10,.22) inset,0 0 0 1px rgba(252,238,10,.34),0 20px 44px -26px rgba(255,42,109,.44)",
-    accent_soft="rgba(255,42,109,.14)", accent_soft2="rgba(0,240,255,.11)",
-    accent_dark="#FCEE0A", bg_rgb="8,9,15",
-    skel1="#16192A", skel2="#232842",
-    bar_rest="rgba(0,240,255,.20)", brand_a20="rgba(252,238,10,.22)",
-    brand_a75="rgba(252,238,10,.78)", brand_a18="rgba(0,240,255,.14)",
-    native_top="#08090F", native_bottom="#10121E",
-    native_status="#08090F", native_nav="#10121E",
-    native_accent="#FCEE0A",
-)
-
 # 皮肤选择页要在右侧画一条「预览」：底色 + 轨迹色 + 强调点。所以除了
 # id/name/desc/dots，还得把 bg/surface/brand/cyan 带出去 —— 只给 dots 的话
 # 预览只能靠猜色，十套皮肤会画成一模一样的蓝（踩过）。
 THEMES = tuple(
     {k: _PALETTES[t][k] for k in ("id", "name", "desc", "dots")}
     | {k: _PALETTES[t].get(k, "") for k in ("bg", "surface", "brand", "cyan")}
-    for t in (DARK, CYBERPUNK, FOREST, TWILIGHT, WHITE_ORANGE, FOG_BLUE,
-              WHITE_PURPLE, WHITE_GREEN, STARRY, RAINBOW, XMAS, ARKNIGHTS))
+    for t in (DARK, OBSIDIAN_BLUE, AURORA_DUSK, FOREST, TWILIGHT,
+              CLOUD_BLUE, WARM_QUARTZ, WHITE_ORANGE, FOG_BLUE,
+              WHITE_PURPLE, WHITE_GREEN, XMAS, ARKNIGHTS))
 
 
 def _ids() -> set[str]:
@@ -687,123 +716,6 @@ h2.sec:before{background:linear-gradient(180deg,var(--blue),var(--cyan));
 .placeholder{border-color:var(--line-brand)}
 """)
 
-# 深空彩虹：直接使用参考图的颜色：深紫黑底 + 红/黄/绿/青/蓝实色块。
-_STARRY_UI = """
-:root{
-  --rainbow-red:#E8474F; --rainbow-yellow:#F2C53D;
-  --rainbow-green:#34D08C; --rainbow-cyan:#6ED8E0;
-  --rainbow-blue:#2F8FD0;
-}
-body{background:var(--bg)}
-body::before{
-  background:
-    radial-gradient(circle at 12% 12%,rgba(255,255,255,.62) 0 1px,transparent 1.6px),
-    radial-gradient(circle at 27% 7%,rgba(255,255,255,.48) 0 1px,transparent 1.5px),
-    radial-gradient(circle at 44% 16%,rgba(255,255,255,.58) 0 1px,transparent 1.6px),
-    radial-gradient(circle at 63% 8%,rgba(255,255,255,.42) 0 1px,transparent 1.4px),
-    radial-gradient(circle at 78% 21%,rgba(255,255,255,.55) 0 1px,transparent 1.5px),
-    radial-gradient(circle at 91% 13%,rgba(255,255,255,.46) 0 1px,transparent 1.5px),
-    radial-gradient(circle at 36% 34%,rgba(255,255,255,.32) 0 1px,transparent 1.4px),
-    radial-gradient(circle at 86% 38%,rgba(255,255,255,.34) 0 1px,transparent 1.4px)}
-/* 页头右侧的斜向色块；硬边切换，不做颜色过渡。 */
-.page-head{isolation:isolate}
-.page-head::after{content:"";position:absolute;right:-16px;top:-10px;
-  width:148px;height:calc(100% + 20px);z-index:-1;pointer-events:none;
-  opacity:.42;background:repeating-linear-gradient(135deg,
-    #E8474F 0 14px,#F2C53D 14px 28px,#34D08C 28px 42px,
-    #6ED8E0 42px 56px,#2F8FD0 56px 70px);
-  clip-path:polygon(22% 0,100% 0,100% 100%,0 100%);
-  -webkit-mask-image:linear-gradient(90deg,transparent,#000 38%);
-  mask-image:linear-gradient(90deg,transparent,#000 38%)}
-.page-head h1,.top h1{color:#F2C53D}
-.kicker{color:#6ED8E0}
-.rc-eyebrow::before{background:#E8474F!important}
-.rc-panel,.card,.rc-load{border-color:var(--line-brand)}
-.rc-panel::before,.card::before,.rc-load::before{content:"";position:absolute;left:0;right:0;
-  top:0;height:4px;pointer-events:none;z-index:2;
-  opacity:1;background:repeating-linear-gradient(90deg,
-    #E8474F 0 20%,#F2C53D 20% 40%,#34D08C 40% 60%,
-    #6ED8E0 60% 80%,#2F8FD0 80% 100%)}
-.card.brand,.rc-hero-panel{background:var(--surface)}
-@media(min-width:900px){.rc-load{background:var(--surface2)}}
-.btn.primary{background:#F2C53D;color:#1A0B24;font-weight:700}
-.rc-cell:nth-child(1) .spark polyline{stroke:#E8474F}
-.rc-cell:nth-child(2) .spark polyline{stroke:#F2C53D}
-.rc-cell:nth-child(3) .spark polyline{stroke:#34D08C}
-.rc-cell:nth-child(4) .spark polyline{stroke:#6ED8E0}
-.rc-day:nth-child(1) .bar{background:#E8474F}
-.rc-day:nth-child(2) .bar{background:#F2C53D}
-.rc-day:nth-child(3) .bar{background:#34D08C}
-.rc-day:nth-child(4) .bar{background:#6ED8E0}
-.rc-day:nth-child(5) .bar{background:#2F8FD0}
-.rc-day:nth-child(6) .bar{background:#E8474F}
-.rc-day:nth-child(7) .bar{background:#F2C53D}
-.rc-day.on .bar{background:#F2C53D}
-#rc-ring stop:first-child{stop-color:#F2C53D}
-#rc-ring stop:last-child{stop-color:#F2C53D}
-.rc-nap b{color:#F2C53D}
-.rc-ai-warn{color:#F2C53D;background:rgba(232,71,79,.12)}
-"""
-
-_STARRY_REPORT = """
-h1{color:#F2C53D}
-h2.sec:before{background:#E8474F!important;box-shadow:none!important}
-.top-act{background:rgba(232,71,79,.14);border-color:var(--line-brand);
-  color:#F2C53D}
-.card{border-color:var(--line-brand)}
-"""
-
-# 白底彩虹：六色按彩虹顺序排（红→橙→黄→绿→青→蓝）。色只用在色条、
-# 柱子、趋势线和装饰上，文字一律用深色 ink，所以浅色底的黄色也不会糊。
-_RAINBOW_UI = """
-:root{
-  --rb-red:#EF5B5B; --rb-orange:#F79A3E; --rb-yellow:#F2C230;
-  --rb-green:#3DBE8B; --rb-cyan:#2BB3C9; --rb-blue:#4A7BE0;
-}
-body{background:var(--bg)}
-body::before{background:none}
-.page-head h1,.top h1{color:var(--ink)}
-.kicker{color:var(--brand-ink)}
-.rc-eyebrow::before{background:var(--brand)!important}
-.rc-panel,.card,.rc-load{border-color:var(--line)}
-.rc-panel::before,.card::before,.rc-load::before{content:"";position:absolute;left:0;right:0;
-  top:0;height:4px;pointer-events:none;z-index:2;
-  opacity:1;background:repeating-linear-gradient(90deg,
-    #EF5B5B 0 16.66%,#F79A3E 16.66% 33.32%,#F2C230 33.32% 49.98%,
-    #3DBE8B 49.98% 66.64%,#2BB3C9 66.64% 83.3%,#4A7BE0 83.3% 100%)}
-.card.brand,.rc-hero-panel{background:var(--surface)}
-@media(min-width:900px){.rc-load{background:var(--surface2)}}
-.btn.primary{background:var(--brand);color:#FFFFFF;font-weight:600}
-.rc-cell{background:var(--surface2)}
-.rc-cell:nth-child(1) .spark polyline{stroke:var(--rb-red)}
-.rc-cell:nth-child(2) .spark polyline{stroke:var(--rb-orange)}
-.rc-cell:nth-child(3) .spark polyline{stroke:var(--rb-green)}
-.rc-cell:nth-child(4) .spark polyline{stroke:var(--rb-blue)}
-.rc-day:nth-child(1) .bar{background:var(--rb-red);opacity:.55}
-.rc-day:nth-child(2) .bar{background:var(--rb-orange);opacity:.55}
-.rc-day:nth-child(3) .bar{background:var(--rb-yellow);opacity:.55}
-.rc-day:nth-child(4) .bar{background:var(--rb-green);opacity:.55}
-.rc-day:nth-child(5) .bar{background:var(--rb-cyan);opacity:.55}
-.rc-day:nth-child(6) .bar{background:var(--rb-blue);opacity:.55}
-.rc-day:nth-child(7) .bar{background:#8B6FE0;opacity:.55}
-.rc-day.on .bar{background:var(--brand);opacity:1}
-.rc-ring circle:first-of-type{stroke:var(--line)}
-#rc-ring stop:first-child{stop-color:#4A7BE0}
-#rc-ring stop:last-child{stop-color:#3B6BD8}
-.rc-ring text:last-of-type{fill:var(--ink-3)}
-.rc-nap b{color:var(--brand-ink)}
-.rc-ai-warn{color:#7A4A08;background:rgba(242,194,48,.18)}
-.rc-js .rc-fold.rc-collapsed .rc-fold-clip::after{display:none}
-"""
-
-_RAINBOW_REPORT = """
-h1{color:var(--ink)}
-h2.sec:before{background:var(--brand)!important;box-shadow:none!important}
-.top-act{background:var(--brand-soft);border-color:var(--line-brand);
-  color:var(--brand-ink)}
-.card{border-color:var(--line)}
-"""
-
 # 白底荧光绿：荧光色只做填充、柱子、高亮和光晕；文字全部用深绿或深色，
 # 所以白底上不会出现荧光字发虚的问题。主按钮用荧光底 + 近黑字（10:1）。
 _WHITE_GREEN_UI = """
@@ -869,148 +781,155 @@ body::before{background:none}
 h2.sec:before{background:var(--brand)!important;box-shadow:none!important}
 """
 
-# 赛博朋克：夜城暗黑底 + 微青网格 + 赛博电黄主焦点 + 霓虹青/洋红双色描边 + 45° 切角 HUD。
-_CYBERPUNK_UI = """
+# 星曜灰蓝：柔顺中性曜石灰底 + 淡蓝紫星光微晕 + 高对比浅蓝主按钮（Material 3 暗色质感）
+_OBSIDIAN_BLUE_UI = """
 body{background:
-  radial-gradient(620px 360px at 92% -4%,rgba(255,42,109,.15),transparent 62%),
-  radial-gradient(540px 380px at 4% 96%,rgba(0,240,255,.10),transparent 65%),
+  radial-gradient(680px 380px at 84% -8%,rgba(66,133,244,.12),transparent 62%),
+  radial-gradient(560px 340px at 12% 2%,rgba(197,138,249,.08),transparent 64%),
   var(--bg)}
-body::before{background:
-  linear-gradient(to right,rgba(0,240,255,.032) 1px,transparent 1px),
-  linear-gradient(to bottom,rgba(0,240,255,.032) 1px,transparent 1px);
-  background-size:42px 42px}
-.page-head{isolation:isolate;border-bottom:1px solid rgba(0,240,255,.16);padding-bottom:10px}
-.page-head::after{content:"";position:absolute;right:-12px;top:-6px;
-  width:132px;height:calc(100% + 12px);z-index:-1;pointer-events:none;opacity:.34;
-  background:repeating-linear-gradient(135deg,
-    #FCEE0A 0 6px,transparent 6px 14px,
-    #00F0FF 14px 17px,transparent 17px 26px,
-    #FF2A6D 26px 30px,transparent 30px 42px);
-  clip-path:polygon(26% 0,100% 0,100% 100%,0 100%);
-  -webkit-mask-image:linear-gradient(90deg,transparent,#000 44%);
-  mask-image:linear-gradient(90deg,transparent,#000 44%)}
-.page-head h1,.top h1{color:#FCEE0A;letter-spacing:.6px;
-  text-shadow:1.5px 0 0 rgba(0,240,255,.45),-1.5px 0 0 rgba(255,42,109,.38)}
-.kicker{color:#00F0FF;letter-spacing:2.4px}
-.kicker::before{content:"";display:inline-block;width:7px;height:7px;
-  background:#FF2A6D;margin-right:7px;vertical-align:1px;
-  box-shadow:0 0 8px rgba(255,42,109,.8)}
-.rc-eyebrow{color:#00F0FF;letter-spacing:1.4px}
-.rc-eyebrow::before,.sec-head h2::before{background:#FCEE0A!important;
-  box-shadow:0 0 8px rgba(252,238,10,.7)}
-
-/* 45° 切角 HUD 面板与顶沿霓虹扫描线 */
-.card,.rc-panel,.rc-load,.row,.skinopt{position:relative;border-radius:2px!important}
-.card,.rc-panel,.rc-load{--cut:14px;
-  background:linear-gradient(180deg,#121524,#0D0F1A);
-  border-color:rgba(0,240,255,.20);
-  clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%)}
+body::before{background:none}
 .card.brand,.rc-hero-panel{
   background:
-    radial-gradient(340px 190px at 88% -12%,rgba(255,42,109,.17),transparent 66%),
-    radial-gradient(280px 170px at 8% 104%,rgba(0,240,255,.11),transparent 68%),
-    linear-gradient(180deg,#15182B,#0E101C);
-  border-color:rgba(252,238,10,.42)}
-.card::before,.rc-panel::before,.rc-load::before{content:"";position:absolute;
-  left:0;right:0;top:0;height:2px;z-index:2;pointer-events:none;
-  background:linear-gradient(90deg,#00F0FF 0%,#FCEE0A 52%,#FF2A6D 100%);opacity:.85}
-.card.flat::before,.card.flat::after{display:none!important}
-.row,.skinopt{--cut:10px;border-color:rgba(0,240,255,.16);
-  clip-path:polygon(0 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%)}
-.row.on,.skinopt.on{border-color:rgba(252,238,10,.52);
-  box-shadow:inset 2px 0 0 #FCEE0A}
-.card::after,.rc-panel::after,.rc-load::after,.row::after,.skinopt::after{
-  content:"";position:absolute;right:0;bottom:0;
-  width:var(--cut,14px);height:var(--cut,14px);z-index:6;pointer-events:none;
-  background:linear-gradient(to bottom right,
-    transparent calc(50% - .6px),rgba(0,240,255,.42) calc(50% - .6px),
-    rgba(0,240,255,.42) calc(50% + .6px),transparent calc(50% + .6px))}
-.card.brand::after,.rc-hero-panel::after,.skinopt.on::after{
-  background:linear-gradient(to bottom right,
-    transparent calc(50% - .6px),rgba(252,238,10,.65) calc(50% - .6px),
-    rgba(252,238,10,.65) calc(50% + .6px),transparent calc(50% + .6px))}
-
-/* 按钮、标签、分段控件与输入框 */
-.btn{border-radius:2px!important;background:#171A2B;color:#00F0FF;
-  border-color:rgba(0,240,255,.34);
-  clip-path:polygon(0 0,100% 0,100% 100%,10px 100%,0 calc(100% - 10px))}
-.btn.primary{background:#FCEE0A;color:#090A0F;border-color:#FCEE0A;font-weight:700;
-  box-shadow:0 0 18px -4px rgba(252,238,10,.48)}
-.btn.primary:active{background:#00F0FF;border-color:#00F0FF;color:#08090F}
-.btn.ghost{background:transparent;border-color:rgba(0,240,255,.28);color:#B8C5E0}
-.btn.danger{background:rgba(255,42,109,.12);border-color:rgba(255,42,109,.48);color:#FF2A6D}
-.chip,.pill,.gaprow,.gd-tip,.gd-card,.gd-go,.gear,.skinbtn,.plan-hero,.wrow,.panel{border-radius:2px!important}
-.plan-hero{position:relative;border-color:rgba(0,240,255,.22)!important;
-  background:linear-gradient(180deg,#131626,#0E101C)!important;
-  clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%)}
-.plan-hero::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;pointer-events:none;
-  background:linear-gradient(90deg,#00F0FF 0%,#FCEE0A 52%,#FF2A6D 100%);opacity:.85}
-.wrow{border-color:rgba(0,240,255,.15)!important;background:linear-gradient(180deg,#121524,#0D0F1A)!important}
-.wrow.today{border-color:rgba(252,238,10,.52)!important;box-shadow:inset 2px 0 0 #FCEE0A}
-.pill.brand{background:#FCEE0A!important;color:#090A0F!important;font-weight:700}
-.gd-card{border-color:rgba(252,238,10,.42)!important;background:linear-gradient(180deg,#141728,#0C0E18)!important;
-  clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%)}
-.gd-go{background:#FCEE0A!important;color:#090A0F!important;font-weight:700!important}
-.gear,.skinbtn{background:#171A2B!important;border-color:rgba(0,240,255,.28)!important;color:#00F0FF!important}
-.chip{background:#171A2B;border-color:rgba(0,240,255,.22);color:#B8C5E0}
-.chip.ok{border-color:rgba(5,255,161,.38);color:#05FFA1}
-.seg{border-radius:2px;background:#10121E;border-color:rgba(0,240,255,.18)}
-.seg a{border-radius:2px}
-.seg a.ok{background:#FCEE0A;color:#090A0F;font-weight:600}
-.tabs button{border-radius:2px;background:#10121E;border-color:rgba(0,240,255,.18)}
-.tabs button.on{background:#FCEE0A;color:#090A0F;border-color:#FCEE0A;font-weight:700}
-.msg.u{background:#FCEE0A;color:#090A0F;border-radius:2px}
-.composer .send{background:#FCEE0A;color:#090A0F;border-radius:2px;font-weight:700}
-.act{border-radius:2px;background:linear-gradient(180deg,#121524,#0D0F1A);
-  border-color:rgba(0,240,255,.16)}
-.act .ai,.row .ic{border-radius:2px;color:#00F0FF;border-color:rgba(0,240,255,.24)}
-.row .go{color:#00F0FF}
-.row .sw.on::before{background:#05FFA1!important;box-shadow:0 0 10px -2px rgba(5,255,161,.65)}
-.skinnow{border-radius:2px!important;background:#FCEE0A!important;color:#090A0F!important;
-  border-color:#FCEE0A!important;font-weight:700!important}
-.rc-cell,.rc-body .vital,.fold,.ovrow{border-radius:2px;border-color:rgba(0,240,255,.14)}
-.bar{border-radius:2px;background:rgba(0,240,255,.14)}
-.bar i{border-radius:2px;background:linear-gradient(90deg,#00F0FF,#FCEE0A)}
-input,select,textarea{border-radius:2px;background:#0C0E18;border-color:rgba(0,240,255,.24);color:#F2F6FF}
-input:focus,select:focus,textarea:focus{border-color:#FCEE0A;box-shadow:0 0 0 2px rgba(252,238,10,.18)}
-
-/* 恢复度环、趋势线与周跑量柱 */
-#rc-ring stop:first-child{stop-color:#00F0FF}
-#rc-ring stop:last-child{stop-color:#FCEE0A}
-.rc-cell:nth-child(1) .spark polyline{stroke:#00F0FF}
-.rc-cell:nth-child(2) .spark polyline{stroke:#FCEE0A}
-.rc-cell:nth-child(3) .spark polyline{stroke:#FF2A6D}
-.rc-cell:nth-child(4) .spark polyline{stroke:#05FFA1}
-.rc-day .bar{background:rgba(0,240,255,.22);border-radius:2px}
-.rc-day.on .bar{background:#FCEE0A;box-shadow:0 0 16px -3px rgba(252,238,10,.78)}
-.rc-day.zero .bar{background:rgba(0,240,255,.10)}
-.rc-load-chart polyline:first-of-type{stroke:#00F0FF}
-.rc-load-chart polyline:last-of-type{stroke:#FF2A6D}
-.rc-plan-panel .rc-plan .when b,.rc-nap b{color:#FCEE0A}
-.rc-ai-warn{color:#FCEE0A;background:rgba(255,42,109,.14);border:1px solid rgba(255,42,109,.30)}
-.foot .rc-foot{color:#00F0FF}
-@media(min-width:900px){
-  .rc-load{background:linear-gradient(168deg,#15182B,#0D0F1A);border-color:rgba(0,240,255,.20)}
-}
+    radial-gradient(360px 200px at 88% -12%,rgba(138,180,248,.14),transparent 68%),
+    radial-gradient(280px 160px at 10% 100%,rgba(197,138,249,.09),transparent 68%),
+    linear-gradient(180deg,#232528,#1E1F20);
+  border-color:rgba(138,180,248,.28)}
+.rc-eyebrow::before,.sec-head h2::before{
+  background:linear-gradient(180deg,#8AB4F8,#C58AF9)!important}
+.kicker{color:#A8C7FA}
+.btn.primary,.composer .send{background:#A8C7FA;color:#062E6F;font-weight:600}
+.btn.primary:active,.composer .send:active{background:#8AB4F8}
+.seg a.ok,.tabs button.on,.pill.brand{background:#004A77;color:#C2E7FF;border-color:rgba(138,180,248,.34)}
+.msg.u{background:#004A77;color:#C2E7FF}
+.bar i{background:linear-gradient(90deg,#8AB4F8,#C58AF9)}
+#rc-ring stop:first-child{stop-color:#8AB4F8}
+#rc-ring stop:last-child{stop-color:#C58AF9}
+.rc-day.on .bar{background:#8AB4F8;box-shadow:0 0 16px -4px rgba(138,180,248,.70)}
+.rc-load-chart polyline:first-of-type{stroke:#8AB4F8}
+.rc-load-chart polyline:last-of-type{stroke:#C58AF9}
+.rc-cell:nth-child(1) .spark polyline{stroke:#8AB4F8}
+.rc-cell:nth-child(2) .spark polyline{stroke:#C58AF9}
+.rc-cell:nth-child(3) .spark polyline{stroke:#81C995}
+.rc-cell:nth-child(4) .spark polyline{stroke:#7FCFFF}
 """
 
-_CYBERPUNK_REPORT = """
+_OBSIDIAN_BLUE_REPORT = """
 body{background:
-  radial-gradient(640px 360px at 90% -4%,rgba(255,42,109,.15),transparent 62%),
-  radial-gradient(540px 360px at 4% 96%,rgba(0,240,255,.10),transparent 65%),
-  #08090F}
-body::before{background:
-  linear-gradient(to right,rgba(0,240,255,.03) 1px,transparent 1px),
-  linear-gradient(to bottom,rgba(0,240,255,.03) 1px,transparent 1px);
-  background-size:42px 42px}
-h1{color:#FCEE0A;text-shadow:1.5px 0 0 rgba(0,240,255,.45),-1.5px 0 0 rgba(255,42,109,.38)}
-h2.sec:before{background:#FCEE0A!important;box-shadow:0 0 8px rgba(252,238,10,.7)!important}
-.card{border-radius:2px!important;border-color:rgba(0,240,255,.22);
-  background:linear-gradient(180deg,#141728,#0E101C);
-  clip-path:polygon(0 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%)}
-.top-act{border-radius:2px;background:rgba(252,238,10,.14);border-color:rgba(252,238,10,.42);color:#FCEE0A}
-.chip{border-radius:2px;color:#05FFA1}
-.tag{border-radius:2px;color:#00F0FF}
+  radial-gradient(720px 400px at 86% -8%,rgba(66,133,244,.12),transparent 62%),
+  #131314}
+.card{background:linear-gradient(180deg,#222427,#1E1F20);border-color:rgba(138,180,248,.22)}
+h2.sec:before{background:linear-gradient(180deg,#8AB4F8,#C58AF9)!important;box-shadow:none!important}
+"""
+
+# 极光暮蓝：深邃暮蓝底 + 蓝/紫/微霞三色柔光星芒渐变
+_AURORA_DUSK_UI = """
+body{background:
+  radial-gradient(640px 360px at 86% -6%,rgba(66,133,244,.15),transparent 62%),
+  radial-gradient(540px 320px at 14% -4%,rgba(155,114,203,.13),transparent 64%),
+  radial-gradient(480px 300px at 90% 96%,rgba(217,101,112,.09),transparent 66%),
+  var(--bg)}
+body::before{background:none}
+.card.brand,.rc-hero-panel{
+  background:
+    radial-gradient(360px 210px at 88% -14%,rgba(124,158,255,.18),transparent 68%),
+    radial-gradient(280px 180px at 8% 106%,rgba(229,115,133,.12),transparent 68%),
+    linear-gradient(180deg,#1B1F30,#161925);
+  border-color:rgba(143,168,255,.32)}
+.rc-hero-panel::before,.card.brand::before{content:"";position:absolute;left:0;right:0;top:0;
+  height:2px;pointer-events:none;z-index:2;opacity:.88;
+  background:linear-gradient(90deg,#5B8DEF 0%,#B692F6 54%,#E57385 100%)}
+.rc-eyebrow::before,.sec-head h2::before{
+  background:linear-gradient(180deg,#7C9EFF,#B692F6)!important}
+.kicker{color:#B692F6}
+.btn.primary,.composer .send{
+  background:linear-gradient(135deg,#4C7EFF,#8B5CF6);color:#FFFFFF;font-weight:600;border-color:transparent}
+.seg a.ok,.tabs button.on,.pill.brand{
+  background:linear-gradient(135deg,#4C7EFF,#8B5CF6);color:#FFFFFF;border-color:transparent}
+.msg.u{background:linear-gradient(135deg,#3B66DC,#754CE0);color:#FFFFFF}
+.bar i{background:linear-gradient(90deg,#5B8DEF,#B692F6,#E57385)}
+#rc-ring stop:first-child{stop-color:#7C9EFF}
+#rc-ring stop:last-child{stop-color:#E57385}
+.rc-day.on .bar{background:linear-gradient(180deg,#B692F6,#7C9EFF);
+  box-shadow:0 0 16px -4px rgba(182,146,246,.75)}
+.rc-load-chart polyline:first-of-type{stroke:#7C9EFF}
+.rc-load-chart polyline:last-of-type{stroke:#E57385}
+.rc-cell:nth-child(1) .spark polyline{stroke:#7C9EFF}
+.rc-cell:nth-child(2) .spark polyline{stroke:#B692F6}
+.rc-cell:nth-child(3) .spark polyline{stroke:#E57385}
+.rc-cell:nth-child(4) .spark polyline{stroke:#5CD6A4}
+"""
+
+_AURORA_DUSK_REPORT = """
+body{background:
+  radial-gradient(680px 380px at 86% -6%,rgba(66,133,244,.14),transparent 62%),
+  radial-gradient(540px 320px at 14% -4%,rgba(155,114,203,.12),transparent 64%),
+  #0E1018}
+.card{background:linear-gradient(180deg,#1B1F30,#161925);border-color:rgba(143,168,255,.26)}
+h2.sec:before{background:linear-gradient(180deg,#7C9EFF,#B692F6)!important;box-shadow:none!important}
+"""
+
+# 云瓷蓝：柔瓷雾蓝底 + 纯白浮卡 + 冰蓝选中态（Material 3 浅色质感）
+_CLOUD_BLUE_UI = """
+body{background:
+  radial-gradient(720px 380px at 86% -8%,rgba(11,87,208,.07),transparent 62%),
+  radial-gradient(520px 300px at 8% 0%,rgba(111,92,230,.05),transparent 64%),
+  var(--bg)}
+body::before{background:none}
+.card.brand,.rc-hero-panel{
+  background:
+    radial-gradient(360px 200px at 88% -12%,rgba(124,172,248,.16),transparent 68%),
+    linear-gradient(180deg,#FFFFFF,#F8FAFD);
+  border-color:rgba(11,87,208,.20)}
+.rc-eyebrow::before,.sec-head h2::before{
+  background:linear-gradient(180deg,#1A73E8,#6F5CE6)!important}
+.kicker{color:#0B57D0}
+.seg{background:#E9EEF6;border-color:rgba(31,31,31,.07)}
+.seg a.ok,.tabs button.on,.pill.brand{background:#D3E3FD;color:#041E49;border-color:rgba(11,87,208,.22);font-weight:600}
+.msg.u{background:#D3E3FD;color:#041E49}
+.bar i{background:linear-gradient(90deg,#1A73E8,#6F5CE6)}
+#rc-ring stop:first-child{stop-color:#7CACF8}
+#rc-ring stop:last-child{stop-color:#0B57D0}
+.rc-day.on .bar{background:#0B57D0;box-shadow:0 0 14px -4px rgba(11,87,208,.55)}
+.rc-load-chart polyline:first-of-type{stroke:#0B57D0}
+.rc-load-chart polyline:last-of-type{stroke:#6F5CE6}
+"""
+
+_CLOUD_BLUE_REPORT = """
+body::before{background:none}
+.card{background:#FFFFFF;border-color:rgba(31,31,31,.09)}
+h2.sec:before{background:linear-gradient(180deg,#1A73E8,#6F5CE6)!important;box-shadow:none!important}
+"""
+
+# 暖玉雾白：温润石白底 + 暖砂次级底 + 沉静靛紫强调
+_WARM_QUARTZ_UI = """
+body{background:
+  radial-gradient(720px 380px at 86% -8%,rgba(73,88,200,.07),transparent 62%),
+  radial-gradient(520px 300px at 10% 0%,rgba(139,92,246,.05),transparent 64%),
+  var(--bg)}
+body::before{background:none}
+.card.brand,.rc-hero-panel{
+  background:
+    radial-gradient(360px 200px at 88% -12%,rgba(139,92,246,.11),transparent 68%),
+    linear-gradient(180deg,#FFFFFF,#FAF8F5);
+  border-color:rgba(73,88,200,.22)}
+.rc-eyebrow::before,.sec-head h2::before{
+  background:linear-gradient(180deg,#4958C8,#8B5CF6)!important}
+.kicker{color:#3946A8}
+.seg{background:#EFEAE3;border-color:rgba(48,42,36,.08)}
+.seg a.ok,.tabs button.on,.pill.brand{background:#E3E6FC;color:#1D2466;border-color:rgba(73,88,200,.24);font-weight:600}
+.msg.u{background:#E3E6FC;color:#1D2466}
+.bar i{background:linear-gradient(90deg,#4958C8,#8B5CF6)}
+#rc-ring stop:first-child{stop-color:#9AA5F5}
+#rc-ring stop:last-child{stop-color:#4958C8}
+.rc-day.on .bar{background:#4958C8;box-shadow:0 0 14px -4px rgba(73,88,200,.52)}
+.rc-load-chart polyline:first-of-type{stroke:#4958C8}
+.rc-load-chart polyline:last-of-type{stroke:#8B5CF6}
+"""
+
+_WARM_QUARTZ_REPORT = """
+body::before{background:none}
+.card{background:#FFFFFF;border-color:rgba(48,42,36,.09)}
+h2.sec:before{background:linear-gradient(180deg,#4958C8,#8B5CF6)!important;box-shadow:none!important}
 """
 
 
@@ -1056,16 +975,18 @@ def css() -> str:
         from . import arkskin as _AK
 
         return style + _ARKNIGHTS_UI + _AK.CSS
-    if name == STARRY:
-        return style + _STARRY_UI
-    if name == RAINBOW:
-        return style + _RAINBOW_UI
     if name == WHITE_PURPLE:
         return style + _WHITE_PURPLE_UI
     if name == WHITE_GREEN:
         return style + _WHITE_GREEN_UI
-    if name == CYBERPUNK:
-        return style + _CYBERPUNK_UI
+    if name == OBSIDIAN_BLUE:
+        return style + _OBSIDIAN_BLUE_UI
+    if name == AURORA_DUSK:
+        return style + _AURORA_DUSK_UI
+    if name == CLOUD_BLUE:
+        return style + _CLOUD_BLUE_UI
+    if name == WARM_QUARTZ:
+        return style + _WARM_QUARTZ_UI
     return style
 
 
@@ -1077,16 +998,18 @@ def report_css() -> str:
         return ""
     sub = _tokens(p)
     style = (_LIGHT_REPORT if p["kind"] == "light" else _DARK_REPORT).substitute(sub)
-    if name == STARRY:
-        return style + _STARRY_REPORT
-    if name == RAINBOW:
-        return style + _RAINBOW_REPORT
     if name == WHITE_PURPLE:
         return style + _WHITE_PURPLE_REPORT
     if name == WHITE_GREEN:
         return style + _WHITE_GREEN_REPORT
     if name == ARKNIGHTS:
         return style + _ARKNIGHTS_REPORT
-    if name == CYBERPUNK:
-        return style + _CYBERPUNK_REPORT
+    if name == OBSIDIAN_BLUE:
+        return style + _OBSIDIAN_BLUE_REPORT
+    if name == AURORA_DUSK:
+        return style + _AURORA_DUSK_REPORT
+    if name == CLOUD_BLUE:
+        return style + _CLOUD_BLUE_REPORT
+    if name == WARM_QUARTZ:
+        return style + _WARM_QUARTZ_REPORT
     return style

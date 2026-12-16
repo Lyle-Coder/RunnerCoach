@@ -485,10 +485,11 @@ TEXT = {
     "白橙": "White Orange",
     "雾蓝": "Mist Blue",
     "白紫": "White Purple",
-    "深空彩虹": "Deep Space Rainbow",
-    "白底彩虹": "White Rainbow",
+    "星曜灰蓝": "Obsidian Blue",
+    "极光暮蓝": "Aurora Dusk",
+    "云瓷蓝": "Cloud Porcelain",
+    "暖玉雾白": "Warm Quartz",
     "圣诞夜": "Christmas Eve",
-    "赛博朋克": "Cyberpunk",
 
     # 导出文件
     "本机导出文件 · RunnerCoach": "FILES · RunnerCoach",

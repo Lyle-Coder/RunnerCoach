@@ -8102,28 +8102,30 @@ def run() -> int:
         _pcss = _TH.css()
         assert "--bg:#FFFFFF" in _pcss and "--brand:#7C3AED" in _pcss \
             and _TH.meta_color() == "#FFFFFF", "白紫皮肤没有覆盖 token/主题色"
-        _TH.save(_TH.STARRY)
-        _vcss = _TH.css()
-        assert "--bg:#10071C" in _vcss and "#E8474F" in _vcss \
-            and "repeating-linear-gradient(135deg" in _vcss \
-            and "background-clip:text" not in _vcss, \
-            "深空彩虹皮肤没有使用参考图色块"
-        _TH.save(_TH.RAINBOW)
-        _rcss = _TH.css()
-        assert "--bg:#FFFFFF" in _rcss and "color-scheme:light" in _rcss \
-            and "background-clip:text" not in _rcss, \
-            "白底彩虹皮肤没有覆盖浅色 token/仍有渐变标题"
-        _TH.save(_TH.CYBERPUNK)
-        _ccss = _TH.css()
-        assert "--bg:#08090F" in _ccss and "--brand:#FCEE0A" in _ccss \
-            and "--cyan:#00F0FF" in _ccss and _TH.meta_color() == "#08090F", \
-            "赛博朋克皮肤没有覆盖深色霓虹 token/主题色"
-        assert "#FCEE0A" in _TH.report_css(), "看板页没有赛博朋克覆盖"
+        _TH.save(_TH.OBSIDIAN_BLUE)
+        _obcss = _TH.css()
+        assert "--bg:#131314" in _obcss and "--brand:#8AB4F8" in _obcss \
+            and _TH.meta_color() == "#131314", "星曜灰蓝皮肤没有覆盖深色 token/主题色"
+        _TH.save(_TH.AURORA_DUSK)
+        _adcss = _TH.css()
+        assert "--bg:#0E1018" in _adcss and "--brand:#7C9EFF" in _adcss \
+            and _TH.meta_color() == "#0E1018", "极光暮蓝皮肤没有覆盖深色 token/主题色"
+        _TH.save(_TH.CLOUD_BLUE)
+        _cbcss = _TH.css()
+        assert "--bg:#F0F4F9" in _cbcss and "color-scheme:light" in _cbcss \
+            and _TH.meta_color() == "#F0F4F9", "云瓷蓝皮肤没有覆盖浅色 token/主题色"
+        _TH.save(_TH.WARM_QUARTZ)
+        _wqcss = _TH.css()
+        assert "--bg:#F8F5F0" in _wqcss and "color-scheme:light" in _wqcss \
+            and _TH.meta_color() == "#F8F5F0", "暖玉雾白皮肤没有覆盖浅色 token/主题色"
+        assert "color-scheme:light" in _TH.report_css(), "看板页没有暖玉雾白浅色覆盖"
         _thpage = U.theme_page()
-        assert "深空蓝" in _thpage and "赛博朋克" in _thpage and "白橙" in _thpage \
-            and "白紫" in _thpage and "白底荧光绿" in _thpage and "深空彩虹" in _thpage \
-            and "白底彩虹" in _thpage and "圣诞夜" in _thpage \
+        assert "深空蓝" in _thpage and "星曜灰蓝" in _thpage and "极光暮蓝" in _thpage \
+            and "云瓷蓝" in _thpage and "暖玉雾白" in _thpage and "白橙" in _thpage \
+            and "白紫" in _thpage and "白底荧光绿" in _thpage and "圣诞夜" in _thpage \
             and "当前" in _thpage, "皮肤选择页缺选项"
+        for _removed in ("深空彩虹", "白底彩虹", "赛博朋克"):
+            assert _removed not in _thpage, f"已移除的主题还在皮肤选择页里：{_removed}"
         # 当前角标必须绝对定位在预览块右上角：一旦被共用规则改回 relative，
         # 它就回到 flex 流里挤住标题，把「白橙」折成两行并盖住前一个字。
         _skin_css = U._SKIN_CSS
