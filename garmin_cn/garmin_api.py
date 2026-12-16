@@ -620,7 +620,7 @@ def sync_weight(store, days: int = 30, end: str | None = None) -> dict:
 
 def sync(days: int = 30, end: str | None = None, force: bool = False,
          activity_pages: int = 1, progress=None, bulk: bool = False,
-         incremental: bool = True) -> dict:
+         incremental: bool = True, deep: bool = False) -> dict:
     """用 API key 跑一轮同步。只写 `garmin.db`，不碰 `plan.json`。
 
     「只写库」是刻意的：课表属于另一条通道（日历接口），这条通道拿不到；
@@ -641,7 +641,7 @@ def sync(days: int = 30, end: str | None = None, force: bool = False,
         svc = SyncService(ApiClient(), store)
         res = svc.sync(days=days, end=end, extras=False, progress=progress,
                        force=force, activity_pages=activity_pages, bulk=bulk,
-                       incremental=incremental)
+                       incremental=incremental, deep=deep)
         # 体重单独拉一次：日汇总里没有体重（`daily.weight_kg` 一直是空），
         # 而个人 API 有 `/weight-service/weight/range`。不拉这一步，网页版
         # 和教练页的「体重」就永远是「还没有体重记录」。

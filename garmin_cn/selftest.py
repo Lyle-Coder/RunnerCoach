@@ -4692,6 +4692,28 @@ def run() -> int:
     _sy_src = (ROOT / "garmin_cn/sync.py").read_text(encoding="utf-8")
     assert "activity_pages: int = 1,\n             bulk: bool = False" in _sy_src, \
         "SyncService.sync 没有 bulk 参数"
+    # 深补参数必须一路贯通：_backfill_garmin → sync_range → appapi.sync →
+    # GA.sync / svc.sync → SyncService.sync。以前 appapi.sync 少了 deep，
+    # _backfill_garmin 传 deep=True 抛 TypeError，被 _guard 吞掉后补历史空转。
+    _ga_src = (ROOT / "garmin_cn/garmin_api.py").read_text(encoding="utf-8")
+    assert "bulk: bool = False, incremental: bool = True,\n         deep: bool = False" in _aa_src, \
+        "appapi.sync 缺 deep 参数，补历史传 deep=True 会 TypeError 被吞"
+    assert "incremental: bool = True, deep: bool = False" in _ga_src, \
+        "garmin_api.sync 缺 deep 参数"
+    assert "incremental: bool = True,\n             deep: bool = False" in _sy_src, \
+        "SyncService.sync 缺 deep 参数"
+    assert _aa_src.count("incremental=incremental, deep=deep") >= 3, \
+        "appapi.sync 没把 deep 传给 GA.sync / svc.sync / 续期重试"
+    assert "bulk=bulk,\n                       incremental=incremental, deep=deep" in _ga_src, \
+        "garmin_api.sync 没把 deep 传给 SyncService.sync"
+    # 并发补历史只能开在无状态通道（ApiClient, supports_plan=False）：
+    # 会话通道的 Net 共用 CookieJar/限速时钟/session.json，跨线程会踩坏会话。
+    assert "_parallel = getattr(self.client, \"supports_plan\", True) is False" in _sy_src, \
+        "并发没有按通道判定，会话通道也可能被并行化"
+    assert "if bulk and len(todo) >= 6 and _parallel:" in _sy_src, \
+        "并发补历史没有同时要求 bulk + 无状态通道"
+    assert "self.client._token_or_raise()" in _sy_src, \
+        "并发前没有先暖 token，多线程可能同时写坏 key 文件"
     # 历史页要及时更新：停在历史 tab 时，每补完一段就 reload
     _kt6 = (KT / "MainActivity.kt").read_text(encoding="utf-8")
     # ---- 账号卡片：已登录不再要求重输密码 -------------------------------
@@ -4753,6 +4775,49 @@ def run() -> int:
     _st_src = (ROOT / "garmin_cn/sync.py").read_text(encoding="utf-8")
     assert "light=bool(light_from and d < light_from)" in _st_src, \
         "补历史没有按日期切到 light 模式"
+
+    # 并发补历史（bulk + 无状态通道）：8 天必须全部落库，且每天只拉一次；
+    # 落库集中在主线程、一次 commit，SQLite 连接不跨线程。用一个假的
+    # ApiClient（supports_plan=False）跑真实并发路径，验证结果完整无遗漏。
+    import threading as _thr
+
+    class _ParallelClient(_FakeSyncClient):
+        supports_plan = False       # 无状态通道标记
+        class _Net:
+            count = 0
+        net = _Net()
+        def _token_or_raise(self):
+            return "fake-token"
+
+        def activities(self, limit=60, start=0):
+            return []
+
+        def hrv_range(self, a, b):
+            return {}
+
+    _pdb = _Path(tempfile.mkdtemp()) / "par.db"
+    _pst = _Store(_pdb)
+    _pc = _ParallelClient()
+    _plock = _thr.Lock()
+    _pc.seen = []
+
+    def _pc_daily(d):
+        with _plock:
+            _pc.seen.append(d)
+        return {"totalSteps": 8000}
+
+    _pc.daily_summary = _pc_daily
+    _pres = _SY.SyncService(_pc, _pst).sync(
+        days=8, end="2026-11-30", bulk=True, force=True, activity_pages=1)
+    assert len(_pc.seen) == 8, f"并发补历史漏拉了日期：{_pc.seen}"
+    assert _pres["fetched"] == 8, f"并发补历史 fetched 不对：{_pres['fetched']}"
+    for _d in _pc.seen:
+        assert _pst.day(_d).get("steps") == 8000, f"并发落库漏了 {_d}"
+
+    # 会话通道（supports_plan 缺省 True）必须走串行：_parallel 判据钉死。
+    _sc = _FakeSyncClient()
+    assert getattr(_sc, "supports_plan", True) is not False, \
+        "会话通道的 supports_plan 判据被改坏，可能被误判成可并发"
 
     # 日汇总为空时**不许写库**：整行覆盖会把已有睡眠/HRV/静息心率抹成 NULL。
     # 线上报障「首页的 HRV、睡眠、心率都没了」就是配了 API key 之后走这条通道，

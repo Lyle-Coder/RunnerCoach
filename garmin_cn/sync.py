@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import threading
 from typing import Any
 
 from .client import GarminCNClient, SessionExpired
@@ -218,12 +219,13 @@ class SyncService:
         # 抹成 NULL——线上「配了 key 之后睡眠/HRV/静息心率全空」就是这么来的。
         self.partial = bool(getattr(client, "partial", False))
 
-    def sync_day(self, date: str, extras: bool = False,
-                 hrv: dict | None = None, light: bool = False) -> dict:
-        """拉一天。`hrv` 可传入区间接口预取的当日 HRV，省掉每段一次请求。
+    def _fetch_day(self, date: str, extras: bool = False,
+                   hrv: dict | None = None, light: bool = False):
+        """只做网络拉取与解析、**不写库**：返回 (row, bb_row)。
 
-        `light=True` 只拉日汇总（1 次请求），跳过睡眠与 HRV——补历史时对
-        分析窗口之外的老日期用这个，请求数减半。
+        `sync_day` 与并发补历史共用它——补历史（bulk）时 8 年要按天发几千个
+        请求，单个 1.5s 的往返串行下来就是一个多小时；拆出纯拉取才能安全地
+        用线程池并发，落库仍统一在主线程做。
         """
         row = {"date": date, "synced_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M")}
         bb_row: dict | None = None
@@ -240,13 +242,12 @@ class SyncService:
             # 已有的睡眠、HRV、静息心率、身体电量全抹成 NULL——线上表现就是
             # 「首页的 HRV、睡眠、心率突然都没了」，而且从此再也补不回来。
             self.errors.append(f"{date}: 日汇总为空，跳过写库")
-            return row
+            return None, None
 
         try:
             if light:
                 # 老日期只补日汇总：睡眠/HRV 不参与那段时间的任何判断
-                self.store.upsert_daily(row, merge=self.partial)
-                return row
+                return row, None
             sleep = self.client.sleep(date)
             if sleep:
                 row.update(parse_sleep(sleep))
@@ -267,13 +268,30 @@ class SyncService:
             raise
         except Exception as e:
             self.errors.append(f"{date}: {type(e).__name__} {e}")
+        return row, bb_row
 
-        self.store.upsert_daily(row, merge=self.partial)
+    def _save_day(self, row: dict, bb_row: dict | None = None,
+                  commit: bool = True) -> None:
+        self.store.upsert_daily(row, merge=self.partial, commit=commit)
         # bb_now / bb_series 不在 DAILY_COLS 里（upsert 会忽略），单独回写一次：
         # 否则「此刻电量」永远只能看 daily summary 里那个早上的数。
         if bb_row:
             from . import live
-            live.save_bb(self.store, date, bb_row)
+            live.save_bb(self.store, row.get("date") or "", bb_row)
+
+    def sync_day(self, date: str, extras: bool = False,
+                 hrv: dict | None = None, light: bool = False) -> dict:
+        """拉一天。`hrv` 可传入区间接口预取的当日 HRV，省掉每段一次请求。
+
+        `light=True` 只拉日汇总（1 次请求），跳过睡眠与 HRV——补历史时对
+        分析窗口之外的老日期用这个，请求数减半。
+        """
+        row, bb_row = self._fetch_day(date, extras=extras, hrv=hrv, light=light)
+        if row is None:
+            # 保留原返回值形状：没拉到日汇总时调用方拿到的仍是带日期的空壳
+            return {"date": date,
+                    "synced_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M")}
+        self._save_day(row, bb_row)
         return row
 
     def sync_activities(self, limit: int = 60, max_pages: int = 1,
@@ -382,16 +400,67 @@ class SyncService:
                 self.errors.append(f"hrv range: {type(e).__name__} {e}")
 
         ok = 0
-        for i, d in enumerate(todo, 1):
-            # 区间接口拿到过数据就信它：区间里没有的日期 = 那天真的没测到，
-            # 不必再逐日补一次（只会拿到空结果，白花一次请求）。
-            # 区间整体失败（空 dict）才回落到逐日。
-            self.sync_day(d, extras=extras,
-                          hrv=hrv_map.get(d, {}) if hrv_map else None,
-                          light=bool(light_from and d < light_from))
-            ok += 1
-            if progress:
-                progress(i, len(todo), d)
+        # 补历史（bulk）一次要按天拉上百天：单个往返 ~1.5s，串行下来一个
+        # 180 天的段要四五分钟，8 年就是一个多小时（用户报的「双源同步
+        # 一小时」就是这个）。日与日之间没有依赖，用 4 个线程并发拉取，
+        # 落库集中在主线程（SQLite 连接不跨线程）。日常增量 todo 通常就
+        # 一两天，仍走原来的串行路径，行为不变。
+        #
+        # **只能并发无状态通道**：官方 API 的 `ApiClient` 每次请求自带完整
+        # Bearer 头、现建 opener，没有共享可变状态。浏览器会话通道的 `Net`
+        # 却共用一个 CookieJar、限速时钟 `_last` 和 session.json 落盘——跨线程
+        # 会互相踩限速、还可能把会话文件写坏（半截 Cookie 更糟）。会话通道
+        # 保持串行，正确性优先。判定复用 `supports_plan`：只有 ApiClient 是 False。
+        _parallel = getattr(self.client, "supports_plan", True) is False
+        if _parallel:
+            # 先暖一次 token：24h token 有「过期前 10 分钟」的刷新窗口，若
+            # 恰好在并发补历史的几分钟里撞上，多线程会同时写同一个 key 文件
+            # （write_text 非原子）。主线程先取一次，缓存有效后各线程只读不写。
+            try:
+                self.client._token_or_raise()
+            except Exception:      # noqa: BLE001 - 暖失败就让它走请求内的正常刷新
+                pass
+        if bulk and len(todo) >= 6 and _parallel:
+            from concurrent.futures import ThreadPoolExecutor
+
+            pool = ThreadPoolExecutor(max_workers=min(4, len(todo)))
+            futs = []
+            for d in todo:
+                futs.append((d, pool.submit(
+                    self._fetch_day, d, extras,
+                    (hrv_map.get(d, {}) if hrv_map else None),
+                    bool(light_from and d < light_from))))
+            try:
+                for i, (d, fut) in enumerate(futs, 1):
+                    # 区间接口拿到过数据就信它：区间里没有的日期 = 那天真的没测到，
+                    # 不必再逐日补一次（只会拿到空结果，白花一次请求）。
+                    # 区间整体失败（空 dict）才回落到逐日。
+                    row, bb_row = fut.result()
+                    if row is not None:
+                        self._save_day(row, bb_row, commit=False)
+                    ok += 1
+                    if progress:
+                        progress(i, len(todo), d)
+                self.store.conn.commit()
+            except Exception:
+                try:
+                    self.store.conn.rollback()
+                except Exception:
+                    pass
+                try:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                except Exception:
+                    pass
+                raise
+            pool.shutdown(wait=True)
+        else:
+            for i, d in enumerate(todo, 1):
+                self.sync_day(d, extras=extras,
+                              hrv=hrv_map.get(d, {}) if hrv_map else None,
+                              light=bool(light_from and d < light_from))
+                ok += 1
+                if progress:
+                    progress(i, len(todo), d)
         # 日常增量往往只有今天一天：活动列表拉最近 20 条就够覆盖，
         # 60 条的响应体大两三倍、解析也慢。补历史仍按一页 60 条翻。
         near = len(todo) <= 7

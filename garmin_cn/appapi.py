@@ -2204,7 +2204,8 @@ def coros_sync(days: int = 30, email: str = "", password: str = "") -> dict:
 def sync(days: int = 30, email: str | None = None, password: str | None = None,
          with_body: bool = True, progress=None, force: bool = False,
          end: str | None = None, activity_pages: int = 1,
-         bulk: bool = False, incremental: bool = True) -> dict:
+         bulk: bool = False, incremental: bool = True,
+         deep: bool = False) -> dict:
     """拉数据。`email/password` 只在会话过期时用来续一次，不会被写盘。
 
     增量是默认行为：已有数据且早已过完的日子不会再请求一遍，
@@ -2241,7 +2242,7 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
         try:
             got = GA.sync(days=days, end=end, force=force,
                           activity_pages=activity_pages, progress=cb, bulk=bulk,
-                          incremental=incremental)
+                          incremental=incremental, deep=deep)
         except GA.ApiAuthError as e:
             from . import diag as _dg2
 
@@ -2310,7 +2311,7 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
     try:
         res = svc.sync(days=days, end=end, extras=False, progress=cb,
                        force=force, activity_pages=activity_pages, bulk=bulk,
-                       incremental=incremental)
+                       incremental=incremental, deep=deep)
     except SessionExpired:
         # 会话在同步途中过期：**先试免密码续期**，再决定是否让用户登录。
         #
@@ -2334,7 +2335,8 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
             client = _client(email, password, min_interval=_gap)
             res = SyncService(client, store).sync(
                 days=days, end=end, extras=False, progress=cb,
-                force=force, activity_pages=activity_pages, bulk=bulk)
+                force=force, activity_pages=activity_pages, bulk=bulk,
+                incremental=incremental, deep=deep)
         except MfaRequired:
             return {"ok": False, "need_mfa": True, "error": "续期需要验证码"}
         except Exception as e:
