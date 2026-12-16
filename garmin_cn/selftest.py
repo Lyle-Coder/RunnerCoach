@@ -354,6 +354,26 @@ def run() -> int:
     assert ".aact-h,.aact-v,.aact-m{position:relative;z-index:1}" in _hbody, \
         "今日训练方块的文字层没抬到底纹之上，人体图又会盖住标题"
 
+    # ---- 一图流的方舟皮肤形状层 ----------------------------------------
+    # 换色（recolor_export）早在做，缺的是形状：切角 / 准星 / 网格 / 禁圆角。
+    # 形状层必须挂在换色**之后**，否则那套固定钢青会被整篇重映射改掉。
+    assert CARD.ark_skin_css("dark") == "", "非方舟皮肤不该挂形状层"
+    _ak_skin = CARD.ark_skin_css("arknights")
+    for _need in ('*{border-radius:0!important}',
+                  'clip-path:polygon(0 0,100% 0,100% calc(100% - 22px)',
+                  '.card::after', '.card::before', '.card h3::before'):
+        assert _need in _ak_skin, f"方舟形状层缺 {_need}"
+    from . import exporttheme as _ET
+    _ak_html = _ET.recolor_export(_hbody, "arknights").replace(
+        "</style>", _ak_skin + "</style>", 1)
+    assert "#6FE0EF" in _ak_html and "#080D11" in _ak_html, \
+        "方舟形状层的固定色值被换色吃掉了（注入顺序反了）"
+    _apisrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    _i = _apisrc.index("def card_html(")
+    _chunk = _apisrc[_i:_apisrc.index("\ndef ", _i + 10)]
+    assert _chunk.index("_ET.recolor_export(html, _th)") < _chunk.index(
+        "ark_skin_css(_th)"), "card_html 里形状层必须挂在换色之后"
+
     # ---- 底纹三处共用一份渲染 -------------------------------------------
     # 今日页最近活动、历史页活动列表要跟一图流同款，但三处各写一份的话
     # 颜色/比例/抽稀点数迟早分叉。渲染统一在 artbg，页面只给尺寸。

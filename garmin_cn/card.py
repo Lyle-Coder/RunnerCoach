@@ -461,6 +461,83 @@ def bb_state(t: dict) -> dict:
             "label": "恢复程度" if kind == "recovery" else "身体电量"}
 
 
+# arknights 皮肤的形状层：与 actcard._ARKNIGHTS_CARD 同一套语言（深墨 #080D11、
+# 钢青 #1B8399 / #6FE0EF、四角准星、右下 22px 切角、卡内网格），只是选择器
+# 对着一图流自己的类名。换色由 exporttheme.recolor_export 负责，这里只管形状。
+# **必须在 recolor_export 之后注入**：那段按色值整篇重映射，先注入会把这里的
+# 固定色值一起改掉（monthly / weekly 注入 _ARKNIGHTS_CARD 也是这个顺序）。
+# 网格只铺在 .card 内部：body / .wrap 必须保持纯色，pngutil.trim_bg 与 App
+# 端靠「四边整行纯色」裁 padding、填画幅留白，给 .wrap 铺纹会让裁边失效。
+_ARKNIGHTS_SKIN = """
+/* 方舟语言禁圆角，语义色（轨迹 / 肌肉 / 心率）不跟着改 */
+*{border-radius:0!important}
+body{background:#080D11!important}
+.rc-glow{opacity:.32}
+/* 双层背景：卡面铺 padding-box、边框色铺 border-box；clip-path 切角后
+   斜边没有 border 像素，只能由 ::after 单独画那条 1px 线。 */
+.card{background:
+  linear-gradient(#6FE0EF,#6FE0EF) left 9px top 9px/10px 1px no-repeat,
+  linear-gradient(#6FE0EF,#6FE0EF) left 9px top 9px/1px 10px no-repeat,
+  linear-gradient(#6FE0EF,#6FE0EF) right 9px top 9px/10px 1px no-repeat,
+  linear-gradient(#6FE0EF,#6FE0EF) right 9px top 9px/1px 10px no-repeat,
+  linear-gradient(#6FE0EF,#6FE0EF) left 9px bottom 9px/10px 1px no-repeat,
+  linear-gradient(#6FE0EF,#6FE0EF) left 9px bottom 9px/1px 10px no-repeat,
+  linear-gradient(#6FE0EF,#6FE0EF) right 9px bottom 9px/10px 1px no-repeat,
+  linear-gradient(#6FE0EF,#6FE0EF) right 9px bottom 9px/1px 10px no-repeat,
+  repeating-linear-gradient(0deg,rgba(126,205,224,.045) 0 1px,transparent 1px 3px) padding-box,
+  linear-gradient(to right,rgba(126,205,224,.030) 1px,transparent 1px) padding-box,
+  linear-gradient(to bottom,rgba(126,205,224,.030) 1px,transparent 1px) padding-box,
+  radial-gradient(120% 130% at 50% -20%,rgba(43,78,92,.55),rgba(10,16,21,.95) 70%) padding-box,
+  rgba(126,205,224,.34) border-box !important;
+  background-size:10px 1px,1px 10px,10px 1px,1px 10px,10px 1px,1px 10px,10px 1px,1px 10px,
+    auto,46px 46px,46px 46px,auto,auto !important;
+  border:1px solid transparent!important;
+  box-shadow:inset 0 2px 0 rgba(27,131,153,.85)!important;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 22px),calc(100% - 22px) 100%,0 100%)}
+.card::after{content:"";position:absolute;right:0;bottom:0;width:22px;height:22px;
+  z-index:5;pointer-events:none;
+  background:linear-gradient(to bottom right,
+    transparent calc(50% - .7px),rgba(126,205,224,.55) calc(50% - .7px),
+    rgba(126,205,224,.55) calc(50% + .7px),transparent calc(50% + .7px))}
+/* 原来的顶沿 1px 高光线换成四角准星 */
+.card::before{content:"";position:absolute;inset:8px;left:8px;right:8px;top:8px;
+  height:auto;width:auto;z-index:4;pointer-events:none;opacity:.55;
+  background:
+    linear-gradient(#6FE0EF,#6FE0EF) left top/10px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left top/1px 10px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right top/10px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right top/1px 10px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left bottom/10px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left bottom/1px 10px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right bottom/10px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right bottom/1px 10px no-repeat}
+/* 卡头：青色竖条 + 字距，等价界面的编号带 */
+.card h3,.plan-title,.chart-h{color:#C9DFE7!important;letter-spacing:2px}
+.card h3::before,.plan-title::before{content:"";display:inline-block;flex:none;
+  width:4px;height:18px;background:#1B8399;margin-right:10px;vertical-align:-3px}
+.plan-title b{color:#EAF2F6!important}
+/* 子面板：半透明青灰板 + 直角细线，别再是深空蓝的渐变小卡 */
+.kpi,.bkpi,.aact,.wkd,.mini4 div,.coach,.b7t,.ntrack,.bar-track{
+  background:rgba(126,205,224,.055)!important;
+  border-color:rgba(126,205,224,.22)!important}
+.wkd.today{background:rgba(27,131,153,.18)!important;border-color:#1B8399!important}
+.wrow.today{background:rgba(27,131,153,.12)!important;border-color:#1B8399!important}
+.sess .sr,.top,.foot,.rd,.last,.aline,.rplan{border-color:rgba(126,205,224,.22)!important}
+.date small,.meta,.meta .m2,.score small,.level span,.kpi span,.bkpi span,
+.chart-h,.b7goal,.chw,.wd,.empty{color:#7E9AA8!important}
+.chip{background:rgba(27,131,153,.14)!important;color:#9FD8E8!important;
+  clip-path:polygon(0 0,100% 0,100% 100%,8px 100%,0 calc(100% - 8px))}
+.chip.main{background:#4EC4D6!important;color:#08151B!important}
+.chip.gray{background:rgba(126,205,224,.08)!important;color:#A8C4CE!important}
+.coach,.coach em,.wbody,.tv{color:#C9DFE7!important}
+"""
+
+
+def ark_skin_css(theme: str = "dark") -> str:
+    """一图流的方舟形状层；非 arknights 皮肤返回空串。"""
+    return _ARKNIGHTS_SKIN if str(theme or "") == "arknights" else ""
+
+
 def build_html(res: dict, sync_at: str | None = None,
                src: str = "Garmin 国区", ai_note: str = "") -> str:
     d = dt.date.fromisoformat(res["date"])

@@ -2872,7 +2872,7 @@ def card_html(date: str | None = None) -> dict:
         return {"ok": False, "error": "还没有数据，先同步一次"}
 
     d = date or dt.date.today().isoformat()
-    from .card import build_html
+    from .card import ark_skin_css, build_html
     from .plan import attach
 
     _refresh_live(store, d)
@@ -2902,6 +2902,12 @@ def card_html(date: str | None = None) -> dict:
 
         _th = _TH.current()
         html = _ET.recolor_export(html, _th)
+        # 方舟皮肤的形状层（切角/准星/网格/禁圆角）必须挂在换色之后：
+        # recolor_export 会按色值整篇重映射，先挂会把形状层的固定钢青改掉。
+        # 与活动图 actcard._ARKNIGHTS_CARD、月度/周报的注入顺序一致。
+        _skin = ark_skin_css(_th)
+        if _skin:
+            html = html.replace("</style>", _skin + "</style>", 1)
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
