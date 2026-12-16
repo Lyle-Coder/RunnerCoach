@@ -254,6 +254,10 @@ _EXPORT_FIXED = {
     "arknights": {
         "bg": "#080D11", "surf": "#0B1217", "surface2": "#131F27",
         "ink": "#EAF2F6",
+        # 导出图单一钢青：界面里的状态绿（#2F9E6E）在深墨上偏暗，和钢青边框
+        # 并排就是两种主色（用户 2026-12-16 反馈「不太协调一致」）。导出图
+        # 的「良好/正常」统一走亮钢青 #4EC4D6，琥珀/红仍留给警示。
+        "ok": "#4EC4D6", "am": "#D6A75A", "bad": "#E06A5F",
     },
 }
 
@@ -283,14 +287,14 @@ def palette(theme: str = "dark") -> dict[str, str]:
     # 要的是红——从 brand 取，金留给「爬升」。
     _tr_tok = "brand" if (light or str(theme or "") == "xmas") else "cyan"
     tr = str(skin.get(_tr_tok)) or tpl["tr"]
-    ok = str(skin.get("ok") or tpl["ok"])
-    am = str(skin.get("warn") or tpl["am"])
+    ok = str(fx.get("ok") or skin.get("ok") or tpl["ok"])
+    am = str(fx.get("am") or skin.get("warn") or tpl["am"])
     # 配速蓝 / 心率红是**功能色**，不跟皮肤的主色走：白橙的主色是橙，
     # 若 blue 也取皮肤的橙，状态卡两条线（配速橙 + 心率红）会糊成一片。
     # 这两条线必须一眼分得开，所以固定成对比色。
     # 圣诞下配速线用淡金：红金主题里一条蓝线太跳，金又能和心率红分开
     blue = "#F0C460" if str(theme or "") == "xmas" else ("#1D4ED8" if light else "#5FA8E0")
-    bad = "#C0392B" if light else "#E06A5F"
+    bad = str(fx.get("bad") or ("#C0392B" if light else "#E06A5F"))
     accents = {"tr": tr, "ok": ok, "am": am, "blue": blue, "bad": bad}
 
     out: dict[str, str] = {}

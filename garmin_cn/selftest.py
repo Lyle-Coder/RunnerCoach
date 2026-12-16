@@ -360,14 +360,22 @@ def run() -> int:
     assert CARD.ark_skin_css("dark") == "", "非方舟皮肤不该挂形状层"
     _ak_skin = CARD.ark_skin_css("arknights")
     for _need in ('*{border-radius:0!important}',
-                  'clip-path:polygon(0 0,100% 0,100% calc(100% - 22px)',
-                  '.card::after', '.card::before', '.card h3::before'):
+                  'clip-path:polygon(0 0,100% 0,100% calc(100% - 20px)',
+                  '.card::after', '.card::before', '.card h3::before',
+                  '.rc-glow{opacity:0!important}',
+                  '.b7:not(.on) .b7t i', '.wkd .act.ok{background:rgba(78,196,214,.14)'):
         assert _need in _ak_skin, f"方舟形状层缺 {_need}"
     from . import exporttheme as _ET
     _ak_html = _ET.recolor_export(_hbody, "arknights").replace(
         "</style>", _ak_skin + "</style>", 1)
     assert "#6FE0EF" in _ak_html and "#080D11" in _ak_html, \
         "方舟形状层的固定色值被换色吃掉了（注入顺序反了）"
+    # 方舟导出图单一钢青：界面里的状态绿 #2F9E6E 在深墨上和钢青并成两种主色
+    # （用户 12-16 反馈「不太协调一致」），导出统一走 #4EC4D6，界面绿不能动。
+    assert _ET.palette("arknights")["ok"] == "#4EC4D6", "方舟导出图应统一钢青"
+    from . import theme as _TH
+    assert _TH._PALETTES[_TH.ARKNIGHTS]["ok"] != "#4EC4D6", \
+        "导出图统一钢青时不能把界面状态绿一起改掉"
     _apisrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     _i = _apisrc.index("def card_html(")
     _chunk = _apisrc[_i:_apisrc.index("\ndef ", _i + 10)]

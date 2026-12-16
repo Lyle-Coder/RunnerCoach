@@ -472,57 +472,68 @@ _ARKNIGHTS_SKIN = """
 /* 方舟语言禁圆角，语义色（轨迹 / 肌肉 / 心率）不跟着改 */
 *{border-radius:0!important}
 body{background:#080D11!important}
-.rc-glow{opacity:.32}
-/* 双层背景：卡面铺 padding-box、边框色铺 border-box；clip-path 切角后
-   斜边没有 border 像素，只能由 ::after 单独画那条 1px 线。 */
+/* 品牌辉光是深空蓝调，会和钢青边框打架：方舟下整页统一深墨，直接摘掉 */
+.rc-glow{opacity:0!important}
+/* 卡面：深墨微渐变 + 46px 网格，描边只留一档细线。切角后斜边没有 border
+   像素，只能由 ::after 单独画那条 1px 线。 */
 .card{background:
-  linear-gradient(#6FE0EF,#6FE0EF) left 9px top 9px/10px 1px no-repeat,
-  linear-gradient(#6FE0EF,#6FE0EF) left 9px top 9px/1px 10px no-repeat,
-  linear-gradient(#6FE0EF,#6FE0EF) right 9px top 9px/10px 1px no-repeat,
-  linear-gradient(#6FE0EF,#6FE0EF) right 9px top 9px/1px 10px no-repeat,
-  linear-gradient(#6FE0EF,#6FE0EF) left 9px bottom 9px/10px 1px no-repeat,
-  linear-gradient(#6FE0EF,#6FE0EF) left 9px bottom 9px/1px 10px no-repeat,
-  linear-gradient(#6FE0EF,#6FE0EF) right 9px bottom 9px/10px 1px no-repeat,
-  linear-gradient(#6FE0EF,#6FE0EF) right 9px bottom 9px/1px 10px no-repeat,
-  repeating-linear-gradient(0deg,rgba(126,205,224,.045) 0 1px,transparent 1px 3px) padding-box,
-  linear-gradient(to right,rgba(126,205,224,.030) 1px,transparent 1px) padding-box,
-  linear-gradient(to bottom,rgba(126,205,224,.030) 1px,transparent 1px) padding-box,
-  radial-gradient(120% 130% at 50% -20%,rgba(43,78,92,.55),rgba(10,16,21,.95) 70%) padding-box,
-  rgba(126,205,224,.34) border-box !important;
-  background-size:10px 1px,1px 10px,10px 1px,1px 10px,10px 1px,1px 10px,10px 1px,1px 10px,
-    auto,46px 46px,46px 46px,auto,auto !important;
+  repeating-linear-gradient(0deg,rgba(126,205,224,.026) 0 1px,transparent 1px 3px) padding-box,
+  linear-gradient(to right,rgba(126,205,224,.022) 1px,transparent 1px) padding-box,
+  linear-gradient(to bottom,rgba(126,205,224,.022) 1px,transparent 1px) padding-box,
+  radial-gradient(130% 150% at 50% -30%,rgba(24,48,60,.40),rgba(9,14,19,.97) 72%) padding-box,
+  rgba(126,205,224,.22) border-box !important;
+  background-size:auto,46px 46px,46px 46px,auto,auto !important;
   border:1px solid transparent!important;
-  box-shadow:inset 0 2px 0 rgba(27,131,153,.85)!important;
-  clip-path:polygon(0 0,100% 0,100% calc(100% - 22px),calc(100% - 22px) 100%,0 100%)}
-.card::after{content:"";position:absolute;right:0;bottom:0;width:22px;height:22px;
+  box-shadow:inset 0 1px 0 rgba(78,196,214,.38)!important;
+  clip-path:polygon(0 0,100% 0,100% calc(100% - 20px),calc(100% - 20px) 100%,0 100%)}
+.card::after{content:"";position:absolute;right:0;bottom:0;width:20px;height:20px;
   z-index:5;pointer-events:none;
   background:linear-gradient(to bottom right,
-    transparent calc(50% - .7px),rgba(126,205,224,.55) calc(50% - .7px),
-    rgba(126,205,224,.55) calc(50% + .7px),transparent calc(50% + .7px))}
-/* 原来的顶沿 1px 高光线换成四角准星 */
-.card::before{content:"";position:absolute;inset:8px;left:8px;right:8px;top:8px;
-  height:auto;width:auto;z-index:4;pointer-events:none;opacity:.55;
+    transparent calc(50% - .7px),rgba(126,205,224,.42) calc(50% - .7px),
+    rgba(126,205,224,.42) calc(50% + .7px),transparent calc(50% + .7px))}
+/* 四角准星：只留这一套角饰（背景里再铺一层 10px 角块会叠成双线，显花） */
+.card::before{content:"";position:absolute;inset:9px;left:9px;right:9px;top:9px;
+  height:auto;width:auto;z-index:4;pointer-events:none;opacity:.38;
   background:
-    linear-gradient(#6FE0EF,#6FE0EF) left top/10px 1px no-repeat,
-    linear-gradient(#6FE0EF,#6FE0EF) left top/1px 10px no-repeat,
-    linear-gradient(#6FE0EF,#6FE0EF) right top/10px 1px no-repeat,
-    linear-gradient(#6FE0EF,#6FE0EF) right top/1px 10px no-repeat,
-    linear-gradient(#6FE0EF,#6FE0EF) left bottom/10px 1px no-repeat,
-    linear-gradient(#6FE0EF,#6FE0EF) left bottom/1px 10px no-repeat,
-    linear-gradient(#6FE0EF,#6FE0EF) right bottom/10px 1px no-repeat,
-    linear-gradient(#6FE0EF,#6FE0EF) right bottom/1px 10px no-repeat}
-/* 卡头：青色竖条 + 字距，等价界面的编号带 */
-.card h3,.plan-title,.chart-h{color:#C9DFE7!important;letter-spacing:2px}
+    linear-gradient(#6FE0EF,#6FE0EF) left top/8px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left top/1px 8px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right top/8px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right top/1px 8px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left bottom/8px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left bottom/1px 8px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right bottom/8px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right bottom/1px 8px no-repeat}
+/* 卡头：青色竖条 + 一点字距；图表小标题不跟着拉散 */
+.card h3,.plan-title{color:#CFE3EC!important;letter-spacing:1.5px}
+.chart-h{color:#7E9AA8!important;letter-spacing:.3px}
 .card h3::before,.plan-title::before{content:"";display:inline-block;flex:none;
-  width:4px;height:18px;background:#1B8399;margin-right:10px;vertical-align:-3px}
+  width:3px;height:16px;background:#1B8399;margin-right:9px;vertical-align:-2px}
 .plan-title b{color:#EAF2F6!important}
 /* 子面板：半透明青灰板 + 直角细线，别再是深空蓝的渐变小卡 */
 .kpi,.bkpi,.aact,.wkd,.mini4 div,.coach,.b7t,.ntrack,.bar-track{
-  background:rgba(126,205,224,.055)!important;
-  border-color:rgba(126,205,224,.22)!important}
-.wkd.today{background:rgba(27,131,153,.18)!important;border-color:#1B8399!important}
-.wrow.today{background:rgba(27,131,153,.12)!important;border-color:#1B8399!important}
-.sess .sr,.top,.foot,.rd,.last,.aline,.rplan{border-color:rgba(126,205,224,.22)!important}
+  background:rgba(126,205,224,.040)!important;
+  border-color:rgba(126,205,224,.15)!important}
+.wkd.today{background:rgba(27,131,153,.14)!important;
+  border-color:rgba(78,196,214,.70)!important}
+.wrow.today{background:rgba(27,131,153,.10)!important;
+  border-color:rgba(27,131,153,.55)!important}
+/* 这几处绿是 rgba，导出换色只管 hex，不覆盖就会和钢青并成两种主色 */
+.wkd .act.ok{background:rgba(78,196,214,.14)!important;color:#4EC4D6!important}
+.wkd .act.part{background:rgba(214,167,90,.14)!important;color:#D6A75A!important}
+.now{color:#4EC4D6!important;border-color:rgba(78,196,214,.45)!important}
+/* 睡眠柱图的非今日柱/图例是内联 #3B4C5E，换色会把低饱和灰压得更暗，
+   在深墨卡面上几乎看不见 —— 用 !important 盖回可见的一档灰青；小睡统一青 */
+.b7:not(.on) .b7t i{background:rgba(126,205,224,.22)!important}
+.b7legend span:first-child i{background:rgba(126,205,224,.22)!important}
+.b7legend span:last-child i{background:#4EC4D6!important}
+.b7:not(.on) span{color:#7E9AA8!important}
+/* 最后剩的蓝色（HRV 折线 / 小睡段 / AI 角标）也是第二强调色，统一到钢青：
+   折线用 SVG 属性写死，CSS 覆写 presentation attribute 要 !important */
+[stroke="#5FA8E0"]{stroke:#4EC4D6!important}
+[fill="#5FA8E0"]{fill:#4EC4D6!important}
+.b7t i[style*="5FA8E0"],.b7legend i[style*="5FA8E0"]{background:#4EC4D6!important}
+.sess .ai span{color:#4EC4D6!important}
+.sess .sr,.top,.foot,.rd,.last,.aline,.rplan{border-color:rgba(126,205,224,.16)!important}
 .date small,.meta,.meta .m2,.score small,.level span,.kpi span,.bkpi span,
 .chart-h,.b7goal,.chw,.wd,.empty{color:#7E9AA8!important}
 .chip{background:rgba(27,131,153,.14)!important;color:#9FD8E8!important;
