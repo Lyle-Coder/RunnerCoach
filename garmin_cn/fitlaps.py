@@ -30,6 +30,26 @@ _INTENSITY = {0: "ACTIVE", 1: "REST", 2: "WARMUP", 3: "COOLDOWN",
 
 _LAP_MSG = 19
 _WORKOUT_STEP_MSG = 27
+_SET_MSG = 225
+
+# FIT ExerciseCategory（Profile.xlsx，u16）→ 我们 exercise.py 的枚举 key。
+# 只列到 53，65534=UNKNOWN 跳过；加新类别时不用改这里以外的地方。
+_EX_CATEGORY = {
+    0: "BENCH_PRESS", 1: "CALF_RAISE", 2: "CARDIO", 3: "CARRY", 4: "CHOP",
+    5: "CORE", 6: "CRUNCH", 7: "CURL", 8: "DEADLIFT", 9: "FLYE",
+    10: "HIP_RAISE", 11: "HIP_STABILITY", 12: "HIP_SWING",
+    13: "HYPEREXTENSION", 14: "LATERAL_RAISE", 15: "LEG_CURL",
+    16: "LEG_RAISE", 17: "LUNGE", 18: "OLYMPIC_LIFT", 19: "PLANK",
+    20: "PLYO", 21: "PULL_UP", 22: "PUSH_UP", 23: "ROW",
+    24: "SHOULDER_PRESS", 25: "SHOULDER_STABILITY", 26: "SHRUG",
+    27: "SIT_UP", 28: "SQUAT", 29: "TOTAL_BODY", 30: "TRICEPS_EXTENSION",
+    31: "WARM_UP", 32: "RUN", 33: "BIKE", 34: "CARDIO_SENSORS",
+    35: "MOVE", 36: "POSE", 37: "BANDED_EXERCISES", 38: "BATTLE_ROPE",
+    39: "ELLIPTICAL", 40: "FLOOR_CLIMB", 41: "INDOOR_BIKE", 42: "INDOOR_ROW",
+    43: "LADDER", 44: "SANDBAG", 45: "SLED", 46: "SLEDGE_HAMMER",
+    47: "STAIR_STEPPER", 49: "SUSPENSION", 50: "TIRE", 52: "RUN_INDOOR",
+    53: "BIKE_OUTDOOR",
+}
 
 
 def iter_messages(data: bytes):
@@ -215,3 +235,47 @@ def build_laps(activity_id, sport: str = "") -> list[dict] | None:
     from kernel import interval as IV
 
     return IV.merge_steps(laps)
+
+
+def build_sets(fit: bytes) -> dict | None:
+    """FIT set 消息（global 225）→ 动作摘要，供力量课人体图兜底。
+
+    字段按 Profile.xlsx：`3` repetitions(u16)、`5` set_type(u8)、
+    `7` category(u16 ExerciseCategory)、`8` category_subtype(u16)。
+    只认有次数的组——休息组没有 reps，计时型动作（平板）也没法从次数判断，
+    宁可少算一组也不要把休息当地亮。Connect 里后来改过的动作不在这里，
+    所以只在活动明细没给 summarizedExerciseSets 时才用。
+    """
+    from . import exercise as EX
+
+    rows = []
+    for gmt, vals, endian in iter_messages(fit):
+        if gmt != _SET_MSG:
+            continue
+        reps = _uint(vals, 3, endian)
+        if reps is None or reps in (0, 0xFFFF):
+            continue
+        cat_raw = _uint(vals, 7, endian)
+        rows.append({"sets": 1, "reps": reps,
+                     "category": _EX_CATEGORY.get(cat_raw),
+                     "subCategory": None})
+    return EX.from_summary(rows)
+
+
+def check() -> None:
+    """合成一个只有 set 消息的最小 FIT，确认无会话兜底通道能读出组数/动作。"""
+    import struct
+
+    fields = [(3, 2, 0x84), (7, 2, 0x84)]      # repetitions / category，都是 u16
+    body = bytearray([0x40, 0, 0]) + struct.pack("<H", _SET_MSG) + bytes([len(fields)])
+    for fnum, size, btype in fields:
+        body += bytes([fnum, size, btype])
+    for reps, cat in ((12, 28), (10, 17), (0, 28)):   # 最后一组是休息，不算
+        body += bytes([0x00]) + struct.pack("<H", reps) + struct.pack("<H", cat)
+    hdr = bytearray(12)
+    hdr[0] = 12
+    struct.pack_into("<I", hdr, 4, len(body))
+    hdr[8:12] = b".FIT"
+    got = build_sets(bytes(hdr) + bytes(body))
+    assert got and got["sets"] == 2 and got["reps"] == 22, got
+    assert sorted(got["cats"]) == [["LUNGE", 1], ["SQUAT", 1]], got

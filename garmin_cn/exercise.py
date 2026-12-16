@@ -1,17 +1,24 @@
 # -*- coding: utf-8 -*-
-"""力量课的动作组：**唯一入口**。
+"""力量课的动作组：**唯一入口**，三条通道都不依赖网页登录。
 
-为什么单独一个模块：动作组不在活动明细里，是另一个端点
-(`/activity-service/activity/{id}/exerciseSets`)，而且只有**登录态**通道有
-——官方 API key 档位是 404（见 `activity.fetch_api` 的注释）。所以只取明细
-的路径（fetch_api、早先缓存下来的 payload）天然没有动作，而一图流里力量课
-的方块恰恰只有它有意义：距离恒为 0，说「0.00 km」等于什么都没说。
+2026-12-16 之前这里只有一条路：网页登录态的
+`/activity-service/activity/{id}/exerciseSets`。JWT_WEB 几小时就过期，续签
+失败人体图就断供——和分圈是同一个病根。现在按可靠性排三条：
+
+1. **官方 API key 的活动明细**：`summarizedExerciseSets`。佳明 Personal API
+   的 detail/list 都带它，而且**含用户在 Connect 里改过的动作**（比 FIT 准）。
+   只有按动作的汇总（sets/reps/volume），没有逐组明细，但底纹只需要这些。
+2. **原始 FIT 的 set 消息**（global 225）：逐组 category/reps，key 通道的
+   `/download-service/files/activity/{id}` 就能下。是手表当时的识别结果，
+   Connect 里的更正不在里面；detail 没给汇总时兜底。
+3. **网页登录态的 `/exerciseSets`**：逐组明细最全，但票会过期。只作为前两条
+   都没数据时的兼容（没配 key 的老用户仍能出图）。
 
 散在各处写 try/except 的后果已经见过了（天气那回）：请求 401 被吞掉，界面
 少一块，用户以为数据丢了。所以也收成一个函数，失败一律返回 None——
 少一行字而已，不该打断出图。
 
-取不到不算错：没登录、没网、佳明那次返回空 DTO，都是 None。
+取不到不算错：没配 key、没网、佳明那次返回空 DTO，都是 None。
 """
 from __future__ import annotations
 
@@ -38,6 +45,9 @@ CAT_LABEL = {
     "RUN": "跑", "WALK": "走", "BIKE": "骑", "SWIM": "游",
     "YOGA": "瑜伽", "STRETCH": "拉伸", "MOBILITY": "灵活性",
     "BREATHWORK": "呼吸", "MEDITATION": "冥想",
+    # FIT ExerciseCategory 里常见、但原先只在网页端点见过的几个
+    "HYPEREXTENSION": "下背伸展", "SHRUG": "耸肩", "CHOP": "砍劈",
+    "PLYO": "爆发跳", "TOTAL_BODY": "全身",
 }
 # 动作 → 练到的肌肉分区。key 与 `card._body_svg()` 里的 data-m 一一对应：
 # chest 胸 / abs 腹 / shoulders 三角 / biceps 二头 / triceps 三头 /
@@ -79,6 +89,14 @@ CAT_MUSCLES = {
     "SHOULDER_STABILITY": ("shoulders",),
     "CARRY": ("abs", "shoulders"),
     "FARMERS_WALK": ("abs", "shoulders"),
+    # FIT summary 会直接给这些类别：不补肌肉映射，人体图还是画不出来
+    "HYPEREXTENSION": ("lower_back", "glutes"),
+    "SHRUG": ("shoulders",), "CHOP": ("abs", "shoulders"),
+    "PLYO": ("quads", "calves"), "TOTAL_BODY": ("chest", "abs", "quads"),
+    "BANDED_EXERCISES": ("glutes", "shoulders"),
+    "BATTLE_ROPE": ("shoulders", "abs"),
+    "BOX_JUMP": ("quads", "glutes"), "JUMP_ROPE": ("calves", "quads"),
+    "SLED": ("quads", "glutes"), "KETTLEBELL_SWING": ("glutes", "hams"),
 }
 
 # 这些不算「动作」：佳明没识别出来（UNKNOWN），或只是过渡
@@ -86,6 +104,132 @@ _SKIP = {"", "UNKNOWN", "NONE", "OTHER", "TOTAL", "REST"}
 
 # 一图流方块里最多写几个动作：半栏宽约 170 px，12 px 字大概装 3 个两字词。
 TOP_N = 3
+
+# summarizedExerciseSets 的 category 通常是 FIT 类别（BENCH_PRESS），但 Connect
+# 也会回具体动作名（BARBELL_BENCH_PRESS / LAT_PULLDOWN）。剥掉器械/体位前缀
+# 再认一次，认不出就跳过这个动作——组数仍然计入，只是不写动作名。
+_PREFIX = ("BARBELL_", "DUMBBELL_", "CABLE_", "SMITH_", "PLATE_", "KB_",
+           "WEIGHTED_", "ASSISTED_", "BODYWEIGHT_", "MACHINE_", "LEVERAGE_",
+           "INCLINE_", "DECLINE_", "SEATED_", "STANDING_", "LYING_",
+           "SINGLE_ARM_", "ALTERNATING_", "TWO_ARM_")
+_ALIAS = {
+    "LATPULLDOWN": "PULL_DOWN", "LAT_PULLDOWN": "PULL_DOWN",
+    "PULLDOWN": "PULL_DOWN", "PUSHUP": "PUSH_UP", "PULLUP": "PULL_UP",
+    "OVERHEAD_PRESS": "SHOULDER_PRESS", "SHOULDER_PRESS": "SHOULDER_PRESS",
+    "FACE_PULL": "ROW", "ROMANIAN_DEADLIFT": "DEADLIFT",
+    "GOOD_MORNING": "DEADLIFT", "GLUTE_BRIDGE": "GLUTE_BRIDGE",
+    "BACK_EXTENSION": "HYPEREXTENSION", "LOWER_BACK_EXTENSION": "HYPEREXTENSION",
+    "LEG_PRESS": "LEG_PRESS", "LEG_EXTENSION": "LEG_EXTENSION",
+}
+
+
+def norm_cat(cat, sub=None) -> str:
+    """动作类别/具体动作名 → 我们枚举里的 key；认不出返回空串。"""
+    import re
+
+    def canon(x):
+        return re.sub(r"[^A-Z0-9]+", "_", str(x or "").upper()).strip("_")
+
+    for raw in (canon(cat), canon(sub)):
+        if not raw:
+            continue
+        if raw in CAT_LABEL:
+            return raw
+        if raw in _ALIAS:
+            return _ALIAS[raw]
+        t = raw
+        while True:                      # 可能叠着前缀：INCLINE_DUMBBELL_BENCH_PRESS
+            nxt = t
+            for p in _PREFIX:
+                if nxt.startswith(p):
+                    nxt = nxt[len(p):]
+                    break
+            if nxt == t:
+                break
+            t = nxt
+        if t in CAT_LABEL:
+            return t
+        if t in _ALIAS:
+            return _ALIAS[t]
+    return ""
+
+
+def from_summary(items) -> dict | None:
+    """`summarizedExerciseSets` / FIT set 聚合 → 界面用的动作摘要。
+
+    每项是「一个动作的总计」而不是逐组，所以 `sets` 直接相加；认不出的动作
+    只贡献组数/次数，不进 `cats`（底纹上宁可少亮一块，也不要写错动作）。
+    """
+    sets = reps = 0
+    cats: dict[str, int] = {}
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        try:
+            n = max(0, int(it.get("sets") or 0))
+            r = max(0, int(it.get("reps") or it.get("repetitions") or 0))
+        except (TypeError, ValueError):
+            continue
+        if n <= 0 and r <= 0:
+            continue
+        sets += n
+        reps += r
+        cat = norm_cat(it.get("category") or it.get("exerciseCategory"),
+                       it.get("subCategory") or it.get("exerciseName"))
+        if cat:
+            cats[cat] = cats.get(cat, 0) + n
+    if sets <= 0:
+        return None
+    top = sorted(cats.items(), key=lambda kv: -kv[1])[:TOP_N]
+    return {"sets": sets, "reps": reps, "cats": [[k, v] for k, v in top]}
+
+
+def _summary_items(payload) -> list | None:
+    """活动明细里翻 `summarizedExerciseSets`，兼容套了一层 activity 的返回。"""
+    if isinstance(payload, list):
+        for x in payload[:3]:
+            got = _summary_items(x)
+            if got:
+                return got
+        return None
+    if not isinstance(payload, dict):
+        return None
+    for key in ("summarizedExerciseSets", "exerciseSetsSummary"):
+        v = payload.get(key)
+        if isinstance(v, list) and v:
+            return v
+    for key in ("activity", "activityDetail", "activitySummary"):
+        got = _summary_items(payload.get(key))
+        if got:
+            return got
+    return None
+
+
+def fetch_api_key(activity_id) -> dict | None:
+    """官方 API key 通道：活动明细里的 `summarizedExerciseSets`（含 Connect 更正）。"""
+    from . import garmin_api as GA
+
+    try:
+        detail = GA.get(f"/activity-service/activity/{activity_id}")
+    except Exception:      # noqa: BLE001 - 没配 key / 404 / 断网都走下一条
+        return None
+    items = _summary_items(detail)
+    return from_summary(items) if items else None
+
+
+def fetch_fit(activity_id) -> dict | None:
+    """官方 API key 通道兜底：原始 FIT 的 set 消息（global 225）。"""
+    try:
+        from . import fitlaps as F
+        fit = F.fetch_fit(activity_id)
+    except Exception:      # noqa: BLE001
+        return None
+    if not fit:
+        return None
+    try:
+        return F.build_sets(fit)
+    except Exception:      # noqa: BLE001 - 解析失败不该打断出图
+        return None
 
 
 def label(cat) -> str:
@@ -138,14 +282,27 @@ def summarize(sets: list | None) -> dict | None:
 
 
 def fetch(activity_id) -> dict | None:
-    """取一次动作组摘要。票死了就续签重试（和天气、同步同一套口径）。
+    """取一次动作组摘要：API key 明细 → FIT set → 网页登录态。
 
-    **必须兜 `_renew_client()`**：`JWT_WEB` 只有几小时有效，票过期但 SSO 还
-    在时 `_client()` 照样返回一个能发请求的 client，只是每个请求都 401。
+    前两条只要配了长期 key 就永远可用；登录态那条留作没配 key 的老用户兼容。
+    票死了它还会续签重试一次（`JWT_WEB` 过期但 SSO 还在时 `_client()` 照样
+    返回能发请求的 client，只是每个请求都 401）。
     """
+    aid = str(activity_id)
+    for getter in (fetch_api_key, fetch_fit, _fetch_web):
+        try:
+            got = getter(aid)
+        except Exception:      # noqa: BLE001 - 一条断了换下一条
+            continue
+        if got is not None:
+            return got
+    return None
+
+
+def _fetch_web(aid) -> dict | None:
+    """网页登录态的逐组明细（最后一条兼容通道）。"""
     from . import appapi
 
-    aid = str(activity_id)
     for getter in (appapi._client, appapi._renew_client):
         try:
             client = getter()
@@ -250,3 +407,33 @@ def check() -> None:
     blind = summarize([{"setType": "ACTIVE", "repetitionCount": 10,
                         "exercises": [{"category": "UNKNOWN"}]}])
     assert blind and blind["sets"] == 1 and text(blind) == ""
+
+    # ---- 无会话通道：API key 明细的 summarizedExerciseSets ----
+    assert norm_cat("BARBELL_BENCH_PRESS") == "BENCH_PRESS", norm_cat("BARBELL_BENCH_PRESS")
+    assert norm_cat("LAT_PULLDOWN") == "PULL_DOWN"
+    assert norm_cat("INCLINE_DUMBBELL_BENCH_PRESS") == "BENCH_PRESS"
+    assert norm_cat("UNKNOWN") == "" and norm_cat("") == ""
+    summary = [
+        {"category": "BENCH_PRESS", "sets": 4, "reps": 32},
+        {"category": "BARBELL_BENCH_PRESS", "subCategory": "BARBELL_BENCH_PRESS",
+         "sets": 2, "reps": 16},
+        {"category": "SQUAT", "sets": 2, "reps": 16},
+        {"category": "UNKNOWN", "sets": 1, "reps": 0},
+    ]
+    got2 = from_summary(summary)
+    assert got2["sets"] == 9 and got2["reps"] == 64, got2
+    assert dict(got2["cats"]) == {"BENCH_PRESS": 6, "SQUAT": 2}, got2
+    assert text(got2) == "卧推 · 深蹲", text(got2)
+    assert from_summary([]) is None
+    assert _summary_items({"activity": {"summarizedExerciseSets": summary}}) == summary
+    assert _summary_items({"summarizedExerciseSets": summary}) == summary
+    # 认不出的动作仍算组数，只是不写名字
+    assert from_summary([{"category": "POSE", "sets": 3, "reps": 0}])["sets"] == 3
+
+    # 通道顺序钉死：key 明细 → FIT set → 登录态，前两条坏了也不影响第三条
+    _src = (__import__("pathlib").Path(__file__).with_name("exercise.py")
+            .read_text(encoding="utf-8"))
+    assert "for getter in (fetch_api_key, fetch_fit, _fetch_web):" in _src, \
+        "动作组通道顺序被改了，可能重新依赖登录态"
+    from . import fitlaps as _F
+    _F.check()

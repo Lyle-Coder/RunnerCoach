@@ -2821,7 +2821,8 @@ def decorate_art(items, *, store: Store | None = None, day: str | None = None,
         if isinstance(ex, dict) and ex.get("cats"):
             a["exercise"] = ex
         elif online and family(a.get("type")) not in ("run", "bike", "swim"):
-            # 只有登录态通道有动作组（官方 API key 档位 404），且只在出图时补。
+            # 动作组走 EX.fetch()：官方 key 的活动明细 → FIT set → 登录态，
+            # 前两条不依赖网页会话。只在出图时补。
             #
             # **明细不在也要抓**：力量课刚练完、还没点开过活动图，这时候库里
             # 没有 detail，以前 `if not det: continue` 直接跳过，肌肉图永远
