@@ -4167,6 +4167,8 @@ background:#2563EB;color:#F4F8FF;font-size:14px;font-weight:600;text-decoration:
                 val notes = r.optString("notes", "")
                 val tv = TextView(this).apply {
                     text = notes.ifBlank { "本次更新未提供说明，下载完成后将自动打开安装器。" }
+                    // 同诊断日志：面板随皮肤变白，正文必须跟着主题色走。
+                    setTextColor(ArkTheme.ink)
                     textSize = 13f
                     setPadding(dp(20), dp(8), dp(20), dp(8))
                 }
@@ -4354,6 +4356,10 @@ background:#2563EB;color:#F4F8FF;font-size:14px;font-weight:600;text-decoration:
                 val txt = head + r.optString("text", "（读不出来）")
                 val tv = TextView(this).apply {
                     text = txt
+                    // ArkDialog 的面板跟着皮肤走：浅色皮肤下是白底。这里不显式
+                    // 设色就会继承 App 主题的 textColorPrimary（近白），白字白底
+                    // 整个正文区看不见——标题和按钮都用了 ArkTheme.ink，就这里漏了。
+                    setTextColor(ArkTheme.ink)
                     setTextIsSelectable(true)
                     textSize = 11.5f
                     typeface = android.graphics.Typeface.MONOSPACE
