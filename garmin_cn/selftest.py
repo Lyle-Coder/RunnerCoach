@@ -641,6 +641,22 @@ def run() -> int:
         "decorate_art 默认必须只读本地"
     assert "elif online and family" in _apisrc3, \
         "动作组补抓没受 online 开关约束，历史页会逐条打网络"
+    # 力量课人体图必须先从本地 raw 解析（同步时活动列表就带
+    # summarizedExerciseSets），再谈联网。没配 key 的 App 用户靠这条出图：
+    # 一旦退化成只走 API key / 登录态，App 首屏和没登录用户就永远没人体图。
+    _exsrc = (ROOT / "garmin_cn/exercise.py").read_text(encoding="utf-8")
+    assert "def from_raw(" in _exsrc and "_summary_items(raw)" in _exsrc, \
+        "缺本地 raw 解析入口：没配 key 的 App 用户画不出力量课人体图"
+    assert "EX.from_raw(obj)" in _apisrc3, \
+        "decorate_art 没先从本地 raw 解析动作组，退化为只走联网通道"
+    # 运行时验：raw 里的 summarizedExerciseSets 能解析出组数（纸面守卫不够）
+    from . import exercise as _EXR
+    _raw_item = {"summarizedExerciseSets": [
+        {"category": "SQUAT", "sets": 4, "reps": 40},
+        {"category": "LUNGE", "sets": 3, "reps": 30}]}
+    _parsed = _EXR.from_raw(_raw_item)
+    assert _parsed and _parsed["sets"] == 7 and _parsed["cats"], \
+        f"从 raw 解析动作组失败：{_parsed}"
     # 行布局：底纹单独一层 span，不直接塞进 flex 流（那样会挤窄标题）
     from . import ui as _UIR
 

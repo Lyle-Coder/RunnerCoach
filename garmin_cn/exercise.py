@@ -1,10 +1,14 @@
 # -*- coding: utf-8 -*-
-"""力量课的动作组：**唯一入口**，三条通道都不依赖网页登录。
+"""力量课的动作组：**唯一入口**，全部通道都不依赖网页登录。
 
 2026-12-16 之前这里只有一条路：网页登录态的
 `/activity-service/activity/{id}/exerciseSets`。JWT_WEB 几小时就过期，续签
-失败人体图就断供——和分圈是同一个病根。现在按可靠性排三条：
+失败人体图就断供——和分圈是同一个病根。现在按成本/可靠性排队：
 
+0. **本地活动行的 `raw`**（`from_raw`）：同步时佳明活动列表就带
+   `summarizedExerciseSets`，`parse_activity` 把整条存进了 `activities.raw`。
+   零网络、零 key、零登录态——没配 key 的 App 用户靠这条出图。首页首屏也
+   只读这里，不为了一行剪影去联网。由 `decorate_art` 直接调，不进下面的 fetch。
 1. **官方 API key 的活动明细**：`summarizedExerciseSets`。佳明 Personal API
    的 detail/list 都带它，而且**含用户在 Connect 里改过的动作**（比 FIT 准）。
    只有按动作的汇总（sets/reps/volume），没有逐组明细，但底纹只需要这些。
@@ -12,7 +16,7 @@
    `/download-service/files/activity/{id}` 就能下。是手表当时的识别结果，
    Connect 里的更正不在里面；detail 没给汇总时兜底。
 3. **网页登录态的 `/exerciseSets`**：逐组明细最全，但票会过期。只作为前两条
-   都没数据时的兼容（没配 key 的老用户仍能出图）。
+   都没数据时的兼容。
 
 散在各处写 try/except 的后果已经见过了（天气那回）：请求 401 被吞掉，界面
 少一块，用户以为数据丢了。所以也收成一个函数，失败一律返回 None——
@@ -203,6 +207,21 @@ def _summary_items(payload) -> list | None:
         if got:
             return got
     return None
+
+
+def from_raw(raw) -> dict | None:
+    """从本地缓存的活动行 `raw` 里解析动作组——**第一通道，零网络**。
+
+    佳明活动列表接口 `search/activities` 每条就带 `summarizedExerciseSets`，
+    同步时 `parse_activity` 把整条原始对象存进了 `activities.raw`。所以动作组
+    早在本地库里了，只是以前没人去读。这一条不依赖 API key、不依赖登录态，
+    App（没配 key 的普通用户）也能用——正是「摆脱会话依赖」要的那条路。
+
+    配合 `decorate_art`：它拿不到 detail 时先看这里，拿到的组数标进 detail
+    缓存，下次首页首屏只读缓存就能画出人体图。
+    """
+    items = _summary_items(raw)
+    return from_summary(items) if items else None
 
 
 def fetch_api_key(activity_id) -> dict | None:

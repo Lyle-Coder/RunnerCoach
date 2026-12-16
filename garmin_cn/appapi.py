@@ -2818,6 +2818,22 @@ def decorate_art(items, *, store: Store | None = None, day: str | None = None,
             if len(tr) >= 8:
                 a["track"] = tr
         ex = (det or {}).get("exercise")
+        # 动作组**优先从本地活动行 raw 解析**：同步时佳明列表就带
+        # summarizedExerciseSets，parse_activity 存进了 activities.raw。这条
+        # 零网络、不依赖 key/登录态——App 没配 key 的普通用户也画得出人体图。
+        # 首页只读缓存（online=False）也靠它，不必为了一行剪影去联网。
+        if not (isinstance(ex, dict) and ex.get("cats")):
+            try:
+                row = st.get_activity(activity_id=aid) or {}
+                raw = row.get("raw")
+                if raw:
+                    import json as _json
+                    obj = _json.loads(raw) if isinstance(raw, str) else raw
+                    got_local = EX.from_raw(obj)
+                    if got_local:
+                        ex = got_local
+            except Exception:      # noqa: BLE001 - raw 坏了就走下面的联网通道
+                pass
         if isinstance(ex, dict) and ex.get("cats"):
             a["exercise"] = ex
         elif online and family(a.get("type")) not in ("run", "bike", "swim"):
