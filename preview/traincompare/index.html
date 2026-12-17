@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>同类训练对比 · 周四爬楼间歇</title>
+<title>同类训练对比 · 样例</title>
 <style>
 :root{
   --bg:#080D11; --card:#0C151B; --card2:#0F1A21; --line:rgba(126,205,224,.18);
@@ -31,6 +31,10 @@ h1 em{font-style:normal;color:var(--cyan);font-weight:600}
 h2{font-size:15px;font-weight:600;letter-spacing:.5px;color:#D5E6EE}
 .muted{color:var(--ink3);font-size:11.5px}
 .row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.gtabs{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.gtabs button{background:transparent;border:1px solid var(--line2);color:var(--ink2);
+  font-family:inherit;font-size:11.5px;line-height:1;padding:6px 9px;cursor:pointer}
+.gtabs button.on{background:var(--cyan-a);border-color:rgba(78,196,214,.55);color:var(--cyan);font-weight:600}
 .card{background:var(--card);border:1px solid var(--line);margin-top:10px;padding:13px 13px 12px;
   position:relative}
 .card.cut{clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%)}
@@ -71,7 +75,7 @@ h2{font-size:15px;font-weight:600;letter-spacing:.5px;color:#D5E6EE}
 .note b{color:var(--ink2);font-weight:600}
 .abl{display:flex;align-items:center;gap:8px;margin:10px 0 8px;font-size:12px;color:var(--ink2)}
 .abl select{flex:1;min-width:0;background:var(--card2);color:var(--ink);border:1px solid var(--line);
-  font-family:inherit;font-size:12px;line-height:1.4;padding:5px 6px;outline:none;appearance:none;
+  font-family:inherit;font-size:12px;line-height:1.4;padding:5px 18px 5px 6px;outline:none;appearance:none;
   background-image:linear-gradient(45deg,transparent 50%,var(--ink3) 50%),
     linear-gradient(135deg,var(--ink3) 50%,transparent 50%);
   background-position:calc(100% - 12px) 50%,calc(100% - 8px) 50%;background-size:4px 4px;background-repeat:no-repeat}
@@ -81,7 +85,7 @@ h2{font-size:15px;font-weight:600;letter-spacing:.5px;color:#D5E6EE}
   padding:5px 8px;cursor:pointer}
 .seg button.on{background:var(--cyan-a);border-color:rgba(78,196,214,.55);color:var(--cyan);font-weight:600}
 .chart{margin-top:4px}
-.chart svg,#trV svg,#trHR svg,#scatter svg{display:block;width:100%;height:auto;overflow:visible}
+.chart svg,#trV svg,#trHR svg,#scatter svg,#distro svg{display:block;width:100%;height:auto;overflow:visible}
 .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:11px;color:var(--ink3);margin-top:2px}
 .legend i{display:inline-block;width:14px;height:3px;vertical-align:2px;margin-right:5px;border-radius:0}
 .legend i.d{width:8px;height:8px;vertical-align:0;border-radius:50%}
@@ -91,17 +95,18 @@ h2{font-size:15px;font-weight:600;letter-spacing:.5px;color:#D5E6EE}
 .mini-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
 .mini-h{font-size:11.5px;color:var(--ink2);margin:2px 0 2px}
 .mini-h em{font-style:normal;color:var(--ink3);font-size:10.5px;margin-left:4px}
-.tbl-h{display:flex;align-items:baseline;gap:6px;font-size:11.5px;color:var(--ink2);margin:10px 0 4px}
+.tbl-h{display:flex;align-items:baseline;gap:6px;font-size:11.5px;color:var(--ink2);margin:10px 0 4px;flex-wrap:wrap}
 .tbl-h b{color:var(--cyan);font-size:13px}
 .tbl-h span{color:var(--ink3);font-size:10.5px}
 table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11.5px}
 th,td{text-align:right;padding:4px 1px;border-bottom:1px solid var(--line2);white-space:nowrap}
 th{color:var(--ink3);font-weight:500;font-size:10px;border-bottom-color:var(--line)}
-th:first-child,td:first-child{text-align:left;width:36px}
+th:first-child,td:first-child{text-align:left}
 td{color:#D7E6ED}
 td.dim{color:var(--ink3)}
 td.best{color:var(--cyan);font-weight:700}
 table tr:last-child td{border-bottom:none}
+table tfoot td{color:var(--ink2);border-top:1px solid var(--line);border-bottom:none;padding-top:5px}
 .cond{display:grid;grid-template-columns:1.15fr 1fr 1fr;font-size:12px;margin-top:6px}
 .cond>div{padding:4px 2px;border-bottom:1px solid var(--line2)}
 .cond .k{color:var(--ink3);font-size:11px}
@@ -118,12 +123,15 @@ details.fold[open]>summary::after{content:"－"}
 .fold-body .it{display:grid;grid-template-columns:56px 1fr;gap:8px;padding:4px 0;
   border-bottom:1px solid var(--line2)}
 .fold-body .it b{color:var(--ink2);font-weight:600;font-size:11px}
-.fold-body .it code{font-family:inherit;color:#B8CED8;background:rgba(126,205,224,.07);padding:0 3px}
 .fold-body h4{color:var(--ink2);font-size:11px;font-weight:600;margin:8px 0 2px}
 .fold-body .ex{color:var(--ink3)}
-.fold-body .ex s{text-decoration:none;color:var(--amber)}
+.notes .it{display:grid;grid-template-columns:62px 1fr;gap:8px;padding:4px 0;border-bottom:1px solid var(--line2)}
+.notes .it b{color:var(--ink2);font-weight:600;font-size:11px}
+.wklist{font-size:11.5px;line-height:1.7;color:var(--ink3)}
+.wklist div{padding:3px 0;border-bottom:1px solid var(--line2)}
+.wklist b{color:var(--cyan);font-weight:600;margin-right:5px}
+.wklist span{color:var(--ink2);margin-right:6px}
 .foot{margin-top:16px;color:var(--ink3);font-size:10.5px;line-height:1.7;text-align:center}
-.foot a{color:var(--ink2);text-decoration:none}
 @media (max-width:380px){
   .page{padding:12px 10px 36px}
   h1{font-size:22px}
@@ -133,33 +141,58 @@ details.fold[open]>summary::after{content:"－"}
 </head>
 <body>
 <div class="page" id="app"></div>
-<script id="data" type="application/json">{"generated": "2026-12-17 20:44", "title": "爬楼间歇", "topic": "12层", "dows": ["周四"], "head": "周四 · 爬楼间歇 12层", "subtitle": "每次 4–6 趟 · 每趟约 38–48 m 爬升 · 趟间下楼恢复", "range": "11/19 → 12/17", "range_long": "2026-11-19 → 2026-12-17", "n": 5, "how": {"topic": "12层", "group_med": 44.0, "gain_min": 38.0, "gain_max": 48.0, "sets_min": 4, "sets_max": 6, "items": [{"k": "结构指纹", "v": "每趟爬升 38–48 m（≈ 12层 楼梯），每趟后跟下楼恢复段；5 次都是「4–6 趟 + 恢复」的间歇结构。"}, {"k": "名称归一", "v": "「西安市 - W7 周四 12层×6」去掉 城市 / W7 / 周四 → 主题「12层」；组内 5 次主题一致。"}, {"k": "同星期", "v": "5 次全部落在周四，间隔约 7 天 → 自动命名为「周四 · 12层 爬楼间歇」。"}, {"k": "单位校验", "v": "每趟爬升中位数相差 ≤ 25% 才并入一组（组内中位 ≈ 44 m），不同长度的楼梯/混合课不混在一起。"}], "excluded": [{"date": "12/01", "name": "爬楼", "why": "只有 1 趟，不构成间歇组"}, {"date": "12/06", "name": "西安市 - W5 周日 楼梯4趟+跑步机15", "why": "每趟中位 68 m，比本组（≈44 m）大 53% → 单位不同，另立一组"}]}, "sessions": [{"id": "663877405", "date": "2026-11-19", "week": "W3", "dow": "周四", "name": "西安市 - W3 周四 12层×3", "short": "12层×3", "sets": 4, "work_dur": 572.9, "work_gain": 177.0, "per_gain": 44.2, "v": 18.54, "front_v": 20.3, "back_v": 17.01, "decay": 0.838, "avg_hr": 142.0, "max_hr": 181.0, "load": 79.8, "dur_s": 2434.0, "dist_m": 4693.0, "asc_m": 200.0, "cal": 422.0, "steps": 6650, "te_aero": 2.5, "te_anaero": 2.0, "te_label": "有氧基础", "sleep_score": 68, "sleep_h": 6.5, "hrv": 79.0, "rhr": 53, "temp_c": 12.8, "weather": "晴", "drift_first": 141.0, "drift_second": 141.0, "laps": [{"n": 1, "dur": 125.7, "gain": 47.0, "v": 22.4, "hr": 117.0, "hrmax": 176.0, "pwr": 258.0, "cad": 168.5, "rest_dur": 159.0, "rest_hr": 143.0}, {"n": 2, "dur": 140.3, "gain": 43.0, "v": 18.4, "hr": 126.0, "hrmax": 173.0, "pwr": 217.0, "cad": 173.5, "rest_dur": 174.1, "rest_hr": 136.0}, {"n": 3, "dur": 157.5, "gain": 40.0, "v": 15.2, "hr": 136.0, "hrmax": 178.0, "pwr": 174.0, "cad": 180.1, "rest_dur": 183.3, "rest_hr": 147.0}, {"n": 4, "dur": 149.4, "gain": 47.0, "v": 18.9, "hr": 139.0, "hrmax": 179.0, "pwr": 227.0, "cad": 166.1, "rest_dur": 205.5, "rest_hr": 132.0}]}, {"id": "666304491", "date": "2026-11-26", "week": "W4", "dow": "周四", "name": "西安市 - W4 周四 12层×2", "short": "12层×2", "sets": 4, "work_dur": 552.4, "work_gain": 178.0, "per_gain": 44.5, "v": 19.33, "front_v": 22.35, "back_v": 16.8, "decay": 0.752, "avg_hr": 135.0, "max_hr": 170.0, "load": 63.6, "dur_s": 2620.0, "dist_m": 5004.0, "asc_m": 206.0, "cal": 445.0, "steps": 6832, "te_aero": 2.6, "te_anaero": 0.4, "te_label": "有氧基础", "sleep_score": 81, "sleep_h": 6.8, "hrv": 91.0, "rhr": 49, "temp_c": 18.9, "weather": "多云", "drift_first": 143.0, "drift_second": 139.0, "laps": [{"n": 1, "dur": 117.3, "gain": 48.0, "v": 24.6, "hr": 127.0, "hrmax": 141.0, "pwr": 342.0, "cad": 160.3, "rest_dur": 199.2, "rest_hr": 114.0}, {"n": 2, "dur": 135.1, "gain": 46.0, "v": 20.4, "hr": 118.0, "hrmax": 150.0, "pwr": 236.0, "cad": 161.8, "rest_dur": 249.6, "rest_hr": 127.0}, {"n": 3, "dur": 143.9, "gain": 46.0, "v": 19.2, "hr": 125.0, "hrmax": 159.0, "pwr": 258.0, "cad": 163.4, "rest_dur": 244.6, "rest_hr": 131.0}, {"n": 4, "dur": 156.1, "gain": 38.0, "v": 14.6, "hr": 133.0, "hrmax": 169.0, "pwr": 195.0, "cad": 175.8, "rest_dur": 540.9, "rest_hr": 146.0}]}, {"id": "668838449", "date": "2026-12-03", "week": "W5", "dow": "周四", "name": "西安市 - W5 周四 12层×3", "short": "12层×3", "sets": 4, "work_dur": 403.0, "work_gain": 179.0, "per_gain": 44.8, "v": 26.65, "front_v": 25.21, "back_v": 28.37, "decay": 1.126, "avg_hr": 143.0, "max_hr": 183.0, "load": 72.3, "dur_s": 2440.0, "dist_m": 5302.0, "asc_m": 203.0, "cal": 425.0, "steps": 6506, "te_aero": 2.5, "te_anaero": 1.0, "te_label": "有氧基础", "sleep_score": 80, "sleep_h": 6.6, "hrv": 76.0, "rhr": 50, "temp_c": 12.8, "weather": "晴", "drift_first": 146.0, "drift_second": 143.0, "laps": [{"n": 1, "dur": 109.0, "gain": 47.0, "v": 25.9, "hr": 137.0, "hrmax": 178.0, "pwr": 349.0, "cad": 163.0, "rest_dur": 125.0, "rest_hr": 128.0}, {"n": 2, "dur": 110.0, "gain": 45.0, "v": 24.5, "hr": 116.0, "hrmax": 179.0, "pwr": 321.0, "cad": 163.6, "rest_dur": 120.0, "rest_hr": 142.0}, {"n": 3, "dur": 93.0, "gain": 44.0, "v": 28.4, "hr": 135.0, "hrmax": 161.0, "pwr": 265.0, "cad": 160.8, "rest_dur": 151.0, "rest_hr": 149.0}, {"n": 4, "dur": 91.0, "gain": 43.0, "v": 28.4, "hr": 144.0, "hrmax": 180.0, "pwr": 224.0, "cad": 175.3, "rest_dur": 418.0, "rest_hr": 147.0}]}, {"id": "671093579", "date": "2026-12-10", "week": "W6", "dow": "周四", "name": "西安市 - W6 周四 12层×6", "short": "12层×6", "sets": 6, "work_dur": 672.0, "work_gain": 274.0, "per_gain": 45.7, "v": 24.46, "front_v": 23.52, "back_v": 25.5, "decay": 1.084, "avg_hr": 143.0, "max_hr": 196.0, "load": 140.0, "dur_s": 4150.0, "dist_m": 8614.0, "asc_m": 294.0, "cal": 740.0, "steps": 10470, "te_aero": 3.2, "te_anaero": 2.2, "te_label": "节奏", "sleep_score": 76, "sleep_h": 6.1, "hrv": 77.0, "rhr": 50, "temp_c": 7.8, "weather": "多云", "drift_first": 141.0, "drift_second": 155.0, "laps": [{"n": 1, "dur": 109.0, "gain": 48.0, "v": 26.4, "hr": 119.0, "hrmax": 142.0, "pwr": 312.0, "cad": 159.7, "rest_dur": 137.0, "rest_hr": 124.0}, {"n": 2, "dur": 117.0, "gain": 44.0, "v": 22.6, "hr": 119.0, "hrmax": 176.0, "pwr": 245.0, "cad": 157.9, "rest_dur": 121.0, "rest_hr": 134.0}, {"n": 3, "dur": 126.0, "gain": 46.0, "v": 21.9, "hr": 144.0, "hrmax": 174.0, "pwr": 200.0, "cad": 134.0, "rest_dur": 158.0, "rest_hr": 142.0}, {"n": 4, "dur": 127.0, "gain": 46.0, "v": 21.7, "hr": 138.0, "hrmax": 174.0, "pwr": 239.0, "cad": 166.2, "rest_dur": 127.0, "rest_hr": 147.0}, {"n": 5, "dur": 97.0, "gain": 44.0, "v": 27.2, "hr": 136.0, "hrmax": 176.0, "pwr": 220.0, "cad": 161.6, "rest_dur": 110.0, "rest_hr": 155.0}, {"n": 6, "dur": 96.0, "gain": 46.0, "v": 28.8, "hr": 135.0, "hrmax": 179.0, "pwr": 276.0, "cad": 158.1, "rest_dur": 366.0, "rest_hr": 158.0}]}, {"id": "673190797", "date": "2026-12-17", "week": "W7", "dow": "周四", "name": "西安市 - W7 周四 12层×6", "short": "12层×6", "sets": 6, "work_dur": 638.0, "work_gain": 267.0, "per_gain": 44.5, "v": 25.11, "front_v": 23.22, "back_v": 27.46, "decay": 1.183, "avg_hr": 135.0, "max_hr": 186.0, "load": 128.2, "dur_s": 4117.0, "dist_m": 8728.0, "asc_m": 290.0, "cal": 634.0, "steps": 11102, "te_aero": 2.7, "te_anaero": 2.6, "te_label": "有氧基础", "sleep_score": 68, "sleep_h": 6.4, "hrv": 81.0, "rhr": 52, "temp_c": 2.2, "weather": "多云", "drift_first": 145.0, "drift_second": 133.0, "laps": [{"n": 1, "dur": 120.0, "gain": 47.0, "v": 23.5, "hr": 142.0, "hrmax": 164.0, "pwr": 303.0, "cad": null, "rest_dur": 123.0, "rest_hr": 124.0}, {"n": 2, "dur": 120.0, "gain": 46.0, "v": 23.0, "hr": 102.0, "hrmax": 168.0, "pwr": 261.0, "cad": 151.9, "rest_dur": 130.0, "rest_hr": 119.0}, {"n": 3, "dur": 114.0, "gain": 44.0, "v": 23.2, "hr": 157.0, "hrmax": 176.0, "pwr": 208.0, "cad": 156.8, "rest_dur": 189.0, "rest_hr": 121.0}, {"n": 4, "dur": 94.0, "gain": 42.0, "v": 26.8, "hr": 104.0, "hrmax": 138.0, "pwr": 179.0, "cad": 158.2, "rest_dur": 168.0, "rest_hr": 105.0}, {"n": 5, "dur": 96.0, "gain": 44.0, "v": 27.5, "hr": 115.0, "hrmax": 169.0, "pwr": 183.0, "cad": 150.0, "rest_dur": 132.0, "rest_hr": 141.0}, {"n": 6, "dur": 94.0, "gain": 44.0, "v": 28.1, "hr": 126.0, "hrmax": 186.0, "pwr": 342.0, "cad": 167.3, "rest_dur": 600.0, "rest_hr": 137.0}]}]}</script>
+<script id="data" type="application/json">{"generated": "2026-12-17 22:11", "groups": [{"id": "stair", "kind": "stair", "chips": "爬楼 · 12层", "head": "周四 · 爬楼间歇 12层", "hl": "12层", "subline": "5 次课 · 11/19 → 12/17 · 每次 4–6 趟 · 每趟约 38–48 m 爬升 · 趟间下楼恢复", "n": 5, "unitName": "趟", "outName": "垂直速度", "speedWord": "垂直速度", "axisTpl": "第{n}趟", "metrics": ["v", "dur", "hr", "hrmax", "pwr", "cad"], "metric_default": "v", "focusHint": "垂直速度 = 单趟爬升 ÷ 单趟用时 × 60。同趟序对齐后，两条线的垂直距离就是「同疲劳下的效率差」。", "scatter": "趟均垂直速度 m/min", "scatterYAxis": "v", "scatterTip": "越靠左上 = 用更低心率跑出更高垂直速度", "hollowTip": "空心点 = 4 趟课 · 实心点 = 6 趟课", "trend": [{"key": "v", "label": "趟均垂直速度", "unit": "m/min", "dp": 1}, {"key": "avg_hr", "label": "平均心率", "unit": "bpm", "dp": 0}], "notes": [{"k": "垂直速度", "v": "单趟爬升 ÷ 单趟用时 × 60（m/min）。爬楼课的距离是楼层折算的，配速/步幅没有意义，所以用垂速作为「输出」。"}, {"k": "效率指数", "v": "趟均垂直速度 ÷ 课程平均心率。越高 = 同样心率产出越多，同结构课之间可比。"}, {"k": "判读规则", "v": "趟数相同才做「同样 N 趟」直接对比：垂速 ≥ +1.5% 且心率不升 → 进步·效率提升；垂速 ≤ −1.5% 且心率不降 → 退步；其余按心率/负荷变化归到持平或强度变化。趟数不同只做趟均趋势参考。"}, {"k": "局限", "v": "单次数据受睡眠、气温、饮水、手表心率采样影响；建议连续 2–3 次同向变化再下结论。旧课的分圈可能由手表事后补全，与课表标记不一致时按实测结构（每趟爬升）识别；名字里的 ×N 与实测趟数对不上（如 ×3 实测 4 趟），一律按实测。"}], "how": {"items": [{"k": "结构指纹", "v": "每趟爬升 38–48 m（≈ 12层 楼梯），每趟后跟下楼恢复段；5 次都是「4–6 趟 + 恢复」的间歇结构。"}, {"k": "名称归一", "v": "「西安市 - W7 周四 12层×6」去掉 城市 / W7 / 周四 → 主题「12层」；组内 5 次主题一致。"}, {"k": "同星期", "v": "5 次全部落在周四，间隔约 7 天 → 自动命名为「周四 · 爬楼间歇 12层」。"}, {"k": "单位校验", "v": "每趟爬升中位数相差 ≤ 25% 才并入一组（组内中位 ≈ 44 m），不同长度的楼梯/混合课不混在一起。"}], "excluded": [{"date": "12/01", "name": "爬楼", "why": "只有 1 趟，不构成间歇组"}, {"date": "12/06", "name": "西安市 - W5 周日 楼梯4趟+跑步机15", "why": "每趟中位 68 m，比本组（≈44 m）大 53% → 单位不同，另立一组"}]}, "sessions": [{"id": "663877405", "date": "2026-11-19", "week": "W3", "dow": "周四", "name": "西安市 - W3 周四 12层×3", "short": "12层×3", "avg_hr": 142.0, "max_hr": 181.0, "load": 79.8, "dur_s": 2434.0, "dist_m": 4693.0, "asc_m": 200.0, "cal": 422.0, "steps": 6650, "te_aero": 2.5, "te_anaero": 2.0, "te_label": "有氧基础", "sleep_score": 68, "sleep_h": 6.5, "hrv": 79.0, "rhr": 53, "temp_c": 12.8, "weather": "晴", "sets": 4, "units": [{"n": 1, "dur": 125.7, "gain": 47.0, "v": 22.4, "hr": 117.0, "hrmax": 176.0, "pwr": 258.0, "cad": 168.5, "rest_dur": 159.0, "rest_hr": 143.0}, {"n": 2, "dur": 140.3, "gain": 43.0, "v": 18.4, "hr": 126.0, "hrmax": 173.0, "pwr": 217.0, "cad": 173.5, "rest_dur": 174.1, "rest_hr": 136.0}, {"n": 3, "dur": 157.5, "gain": 40.0, "v": 15.2, "hr": 136.0, "hrmax": 178.0, "pwr": 174.0, "cad": 180.1, "rest_dur": 183.3, "rest_hr": 147.0}, {"n": 4, "dur": 149.4, "gain": 47.0, "v": 18.9, "hr": 139.0, "hrmax": 179.0, "pwr": 227.0, "cad": 166.1, "rest_dur": 205.5, "rest_hr": 132.0}], "work_dur": 572.9, "work_gain": 177.0, "per_gain": 44.2, "v": 18.54, "front_v": 20.3, "back_v": 17.01, "decay": 0.838}, {"id": "666304491", "date": "2026-11-26", "week": "W4", "dow": "周四", "name": "西安市 - W4 周四 12层×2", "short": "12层×2", "avg_hr": 135.0, "max_hr": 170.0, "load": 63.6, "dur_s": 2620.0, "dist_m": 5004.0, "asc_m": 206.0, "cal": 445.0, "steps": 6832, "te_aero": 2.6, "te_anaero": 0.4, "te_label": "有氧基础", "sleep_score": 81, "sleep_h": 6.8, "hrv": 91.0, "rhr": 49, "temp_c": 18.9, "weather": "多云", "sets": 4, "units": [{"n": 1, "dur": 117.3, "gain": 48.0, "v": 24.6, "hr": 127.0, "hrmax": 141.0, "pwr": 342.0, "cad": 160.3, "rest_dur": 199.2, "rest_hr": 114.0}, {"n": 2, "dur": 135.1, "gain": 46.0, "v": 20.4, "hr": 118.0, "hrmax": 150.0, "pwr": 236.0, "cad": 161.8, "rest_dur": 249.6, "rest_hr": 127.0}, {"n": 3, "dur": 143.9, "gain": 46.0, "v": 19.2, "hr": 125.0, "hrmax": 159.0, "pwr": 258.0, "cad": 163.4, "rest_dur": 244.6, "rest_hr": 131.0}, {"n": 4, "dur": 156.1, "gain": 38.0, "v": 14.6, "hr": 133.0, "hrmax": 169.0, "pwr": 195.0, "cad": 175.8, "rest_dur": 540.9, "rest_hr": 146.0}], "work_dur": 552.4, "work_gain": 178.0, "per_gain": 44.5, "v": 19.33, "front_v": 22.35, "back_v": 16.8, "decay": 0.752}, {"id": "668838449", "date": "2026-12-03", "week": "W5", "dow": "周四", "name": "西安市 - W5 周四 12层×3", "short": "12层×3", "avg_hr": 143.0, "max_hr": 183.0, "load": 72.3, "dur_s": 2440.0, "dist_m": 5302.0, "asc_m": 203.0, "cal": 425.0, "steps": 6506, "te_aero": 2.5, "te_anaero": 1.0, "te_label": "有氧基础", "sleep_score": 80, "sleep_h": 6.6, "hrv": 76.0, "rhr": 50, "temp_c": 12.8, "weather": "晴", "sets": 4, "units": [{"n": 1, "dur": 109.0, "gain": 47.0, "v": 25.9, "hr": 137.0, "hrmax": 178.0, "pwr": 349.0, "cad": 163.0, "rest_dur": 125.0, "rest_hr": 128.0}, {"n": 2, "dur": 110.0, "gain": 45.0, "v": 24.5, "hr": 116.0, "hrmax": 179.0, "pwr": 321.0, "cad": 163.6, "rest_dur": 120.0, "rest_hr": 142.0}, {"n": 3, "dur": 93.0, "gain": 44.0, "v": 28.4, "hr": 135.0, "hrmax": 161.0, "pwr": 265.0, "cad": 160.8, "rest_dur": 151.0, "rest_hr": 149.0}, {"n": 4, "dur": 91.0, "gain": 43.0, "v": 28.4, "hr": 144.0, "hrmax": 180.0, "pwr": 224.0, "cad": 175.3, "rest_dur": 418.0, "rest_hr": 147.0}], "work_dur": 403.0, "work_gain": 179.0, "per_gain": 44.8, "v": 26.65, "front_v": 25.21, "back_v": 28.37, "decay": 1.126}, {"id": "671093579", "date": "2026-12-10", "week": "W6", "dow": "周四", "name": "西安市 - W6 周四 12层×6", "short": "12层×6", "avg_hr": 143.0, "max_hr": 196.0, "load": 140.0, "dur_s": 4150.0, "dist_m": 8614.0, "asc_m": 294.0, "cal": 740.0, "steps": 10470, "te_aero": 3.2, "te_anaero": 2.2, "te_label": "节奏", "sleep_score": 76, "sleep_h": 6.1, "hrv": 77.0, "rhr": 50, "temp_c": 7.8, "weather": "多云", "sets": 6, "units": [{"n": 1, "dur": 109.0, "gain": 48.0, "v": 26.4, "hr": 119.0, "hrmax": 142.0, "pwr": 312.0, "cad": 159.7, "rest_dur": 137.0, "rest_hr": 124.0}, {"n": 2, "dur": 117.0, "gain": 44.0, "v": 22.6, "hr": 119.0, "hrmax": 176.0, "pwr": 245.0, "cad": 157.9, "rest_dur": 121.0, "rest_hr": 134.0}, {"n": 3, "dur": 126.0, "gain": 46.0, "v": 21.9, "hr": 144.0, "hrmax": 174.0, "pwr": 200.0, "cad": 134.0, "rest_dur": 158.0, "rest_hr": 142.0}, {"n": 4, "dur": 127.0, "gain": 46.0, "v": 21.7, "hr": 138.0, "hrmax": 174.0, "pwr": 239.0, "cad": 166.2, "rest_dur": 127.0, "rest_hr": 147.0}, {"n": 5, "dur": 97.0, "gain": 44.0, "v": 27.2, "hr": 136.0, "hrmax": 176.0, "pwr": 220.0, "cad": 161.6, "rest_dur": 110.0, "rest_hr": 155.0}, {"n": 6, "dur": 96.0, "gain": 46.0, "v": 28.8, "hr": 135.0, "hrmax": 179.0, "pwr": 276.0, "cad": 158.1, "rest_dur": 366.0, "rest_hr": 158.0}], "work_dur": 672.0, "work_gain": 274.0, "per_gain": 45.7, "v": 24.46, "front_v": 23.52, "back_v": 25.5, "decay": 1.084}, {"id": "673190797", "date": "2026-12-17", "week": "W7", "dow": "周四", "name": "西安市 - W7 周四 12层×6", "short": "12层×6", "avg_hr": 135.0, "max_hr": 186.0, "load": 128.2, "dur_s": 4117.0, "dist_m": 8728.0, "asc_m": 290.0, "cal": 634.0, "steps": 11102, "te_aero": 2.7, "te_anaero": 2.6, "te_label": "有氧基础", "sleep_score": 68, "sleep_h": 6.4, "hrv": 81.0, "rhr": 52, "temp_c": 2.2, "weather": "多云", "sets": 6, "units": [{"n": 1, "dur": 120.0, "gain": 47.0, "v": 23.5, "hr": 142.0, "hrmax": 164.0, "pwr": 303.0, "cad": null, "rest_dur": 123.0, "rest_hr": 124.0}, {"n": 2, "dur": 120.0, "gain": 46.0, "v": 23.0, "hr": 102.0, "hrmax": 168.0, "pwr": 261.0, "cad": 151.9, "rest_dur": 130.0, "rest_hr": 119.0}, {"n": 3, "dur": 114.0, "gain": 44.0, "v": 23.2, "hr": 157.0, "hrmax": 176.0, "pwr": 208.0, "cad": 156.8, "rest_dur": 189.0, "rest_hr": 121.0}, {"n": 4, "dur": 94.0, "gain": 42.0, "v": 26.8, "hr": 104.0, "hrmax": 138.0, "pwr": 179.0, "cad": 158.2, "rest_dur": 168.0, "rest_hr": 105.0}, {"n": 5, "dur": 96.0, "gain": 44.0, "v": 27.5, "hr": 115.0, "hrmax": 169.0, "pwr": 183.0, "cad": 150.0, "rest_dur": 132.0, "rest_hr": 141.0}, {"n": 6, "dur": 94.0, "gain": 44.0, "v": 28.1, "hr": 126.0, "hrmax": 186.0, "pwr": 342.0, "cad": 167.3, "rest_dur": 600.0, "rest_hr": 137.0}], "work_dur": 638.0, "work_gain": 267.0, "per_gain": 44.5, "v": 25.11, "front_v": 23.22, "back_v": 27.46, "decay": 1.183}]}, {"id": "steady", "kind": "steady", "chips": "轻松跑 · 8km@E", "head": "巡航跑 8km@E", "hl": "8km@E", "subline": "7 次课 · 11/04 → 12/11 · 每次 8–10 个整公里 · 按每公里自动圈对齐 · 配速 / 心率 / 步频", "n": 7, "unitName": "公里", "outName": "速度", "speedWord": "速度", "axisTpl": "第{n}km", "metrics": ["pace", "hr", "hrmax", "cad", "stride", "pwr"], "metric_default": "pace", "focusHint": "按每公里自动圈对齐：同一公里序上比配速 / 心率 / 步频——同一位置的纵向差就是同路段的效率差。尾段不足 1 km 的零头不计入单元。", "scatter": "均速 km/h", "scatterYAxis": "v", "scatterTip": "越靠左上 = 用更低心率跑出更高均速", "hollowTip": "空心点 = 8 公里课 · 实心点 = 10 公里课", "trend": [{"key": "v", "label": "均速", "unit": "km/h", "dp": 1}, {"key": "avg_hr", "label": "平均心率", "unit": "bpm", "dp": 0}], "notes": [{"k": "均配速", "v": "整课 距离 ÷ 用时（含最后不足 1 km 的尾段）；逐公里单元只取自动圈 1000 m 整圈（dist ≥ 950 m 且非 partial）。"}, {"k": "判读规则", "v": "公里数相同才做「同样 N 公里」直接对比：配速更快（速度 ≥ +1.5%）且心率不升 → 进步·效率提升；更快但心率升 → 能力提升；更慢且心率升 → 退步；其余按心率 / 负荷变化给强度提示。公里数不同（如 8 vs 10）只给单元均值作趋势参考。"}, {"k": "效率指数", "v": "均速（km/h）÷ 平均心率：每 bpm 跑多快，同结构、相近配速区间才可比。"}, {"k": "局限", "v": "E 配速课偶尔会被跑成加速跑（样例里 W2 周三那次均配速 4′55″、TE 进了 TEMPO、负荷 165）——看 TE / 心率标签就能识别；单次受睡眠、气温、风影响，连续 2–3 次同向再下结论。"}], "how": {"items": [{"k": "名称归一", "v": "「西安市 - W5 周五 8km@E」去掉 城市 / W 周次 / 周几 → 主题「8km@E」；精确匹配，41.8km@E（长距离）不会被当成 8km。"}, {"k": "结构指纹", "v": "每公里一个自动圈（1000 m 整圈）× 8–10 圈 → 按「第 1 公里 → 第 N 公里」对齐；同周两次（周三 / 周五）用周次+星期区分。"}, {"k": "同主题", "v": "7 次全是「8km@E」（W1–W6，11/04 起），周与周间隔 1–7 天 → 一组；6km / 10km / 12km@E 是别的长度，各自成组。"}, {"k": "排除", "v": "不同长度的 E 跑各自成组，不混进 8km 的比较；同组里跑超的（如 12-11 实际 10.0 km）会在对比时因公里数不同自动判「结构不同 · 仅看单元均值」。"}], "excluded": [{"date": "11/15", "name": "西安市 - W2 周日 5km@E", "why": "主题是 5km@E（共 2 次），长度与 8km@E 不同 → 另立一组"}, {"date": "12/09", "name": "西安市 - W6 周三 10km@E", "why": "主题是 10km@E（共 4 次），长度与 8km@E 不同 → 另立一组"}, {"date": "12/13", "name": "西安市 - W6 周日 6km@E", "why": "主题是 6km@E（共 4 次），长度与 8km@E 不同 → 另立一组"}, {"date": "12/16", "name": "西安市 - W7 周三 12km@E", "why": "主题是 12km@E（共 3 次），长度与 8km@E 不同 → 另立一组"}]}, "sessions": [{"id": "658651797", "date": "2026-11-04", "week": "W1", "dow": "周三", "name": "西安市 - W1 周三 8km@E", "short": "8km@E", "avg_hr": 148.0, "max_hr": 163.0, "load": 77.0, "dur_s": 2675.0, "dist_m": 8009.0, "asc_m": 9.0, "cal": 543.0, "steps": 8522, "te_aero": 3.0, "te_anaero": 0.0, "te_label": "有氧基础", "sleep_score": 48, "sleep_h": 3.6, "hrv": 59.0, "rhr": 53, "temp_c": 13.9, "weather": "晴", "sets": 8, "units": [{"n": 1, "pace": 334, "hr": 139.0, "hrmax": 146.0, "cad": 194.7, "stride": 92.6, "pwr": 264.0, "gain": 0.0}, {"n": 2, "pace": 335, "hr": 146.0, "hrmax": 151.0, "cad": 192.5, "stride": 93.1, "pwr": 269.0, "gain": 0.0}, {"n": 3, "pace": 343, "hr": 147.0, "hrmax": 154.0, "cad": 193.1, "stride": 90.9, "pwr": 262.0, "gain": 0.0}, {"n": 4, "pace": 339, "hr": 149.0, "hrmax": 155.0, "cad": 195.8, "stride": 90.4, "pwr": 264.0, "gain": 1.0}, {"n": 5, "pace": 343, "hr": 147.0, "hrmax": 152.0, "cad": 191.4, "stride": 90.7, "pwr": 263.0, "gain": 2.0}, {"n": 6, "pace": 340, "hr": 149.0, "hrmax": 158.0, "cad": 191.7, "stride": 92.3, "pwr": 271.0, "gain": 4.0}, {"n": 7, "pace": 323, "hr": 153.0, "hrmax": 163.0, "cad": 188.9, "stride": 97.4, "pwr": 279.0, "gain": 1.0}, {"n": 8, "pace": 314, "hr": 156.0, "hrmax": 159.0, "cad": 187.1, "stride": 102.3, "pwr": 291.0, "gain": 0.0}], "dist_km": 8.0, "pace": 334, "gap": 335, "cad": 192, "v": 10.78}, {"id": "661127920", "date": "2026-11-11", "week": "W2三", "dow": "周三", "name": "西安市 - W2 周三 8km@E", "short": "8km@E", "avg_hr": 161.0, "max_hr": 196.0, "load": 165.0, "dur_s": 2451.0, "dist_m": 8318.0, "asc_m": 9.0, "cal": 543.0, "steps": 7844, "te_aero": 3.5, "te_anaero": 2.0, "te_label": "节奏", "sleep_score": 83, "sleep_h": 6.9, "hrv": 67.0, "rhr": 51, "temp_c": 11.1, "weather": "多云", "sets": 8, "units": [{"n": 1, "pace": 331, "hr": 144.0, "hrmax": 160.0, "cad": 194.5, "stride": 93.2, "pwr": 422.0, "gain": 1.0}, {"n": 2, "pace": 317, "hr": 139.0, "hrmax": 164.0, "cad": 193.1, "stride": 97.7, "pwr": 246.0, "gain": 2.0}, {"n": 3, "pace": 308, "hr": 155.0, "hrmax": 160.0, "cad": 195.4, "stride": 100.0, "pwr": 264.0, "gain": 1.0}, {"n": 4, "pace": 306, "hr": 158.0, "hrmax": 163.0, "cad": 191.8, "stride": 102.8, "pwr": 290.0, "gain": 1.0}, {"n": 5, "pace": 296, "hr": 165.0, "hrmax": 171.0, "cad": 192.6, "stride": 105.3, "pwr": 291.0, "gain": 0.0}, {"n": 6, "pace": 286, "hr": 164.0, "hrmax": 168.0, "cad": 191.1, "stride": 110.3, "pwr": 306.0, "gain": 0.0}, {"n": 7, "pace": 284, "hr": 173.0, "hrmax": 179.0, "cad": 189.4, "stride": 111.6, "pwr": 300.0, "gain": 1.0}, {"n": 8, "pace": 258, "hr": 187.0, "hrmax": 196.0, "cad": 189.4, "stride": 123.6, "pwr": 357.0, "gain": 2.0}], "dist_km": 8.3, "pace": 295, "gap": 296, "cad": 192, "v": 12.2}, {"id": "661815362", "date": "2026-11-13", "week": "W2五", "dow": "周五", "name": "西安市 - W2 周五 8km@E", "short": "8km@E", "avg_hr": 140.0, "max_hr": 158.0, "load": 59.5, "dur_s": 2756.0, "dist_m": 8396.0, "asc_m": 7.0, "cal": 521.0, "steps": 8920, "te_aero": 2.6, "te_anaero": 0.0, "te_label": "有氧基础", "sleep_score": 72, "sleep_h": 6.3, "hrv": 78.0, "rhr": 53, "temp_c": 16.1, "weather": "晴", "sets": 8, "units": [{"n": 1, "pace": 345, "hr": 130.0, "hrmax": 144.0, "cad": 193.3, "stride": 89.9, "pwr": 253.0, "gain": 1.0}, {"n": 2, "pace": 331, "hr": 140.0, "hrmax": 149.0, "cad": 197.7, "stride": 91.9, "pwr": 233.0, "gain": 2.0}, {"n": 3, "pace": 328, "hr": 139.0, "hrmax": 146.0, "cad": 196.9, "stride": 92.4, "pwr": 231.0, "gain": 1.0}, {"n": 4, "pace": 329, "hr": 142.0, "hrmax": 147.0, "cad": 193.7, "stride": 95.0, "pwr": 237.0, "gain": 1.0}, {"n": 5, "pace": 326, "hr": 141.0, "hrmax": 145.0, "cad": 193.1, "stride": 94.8, "pwr": 223.0, "gain": 0.0}, {"n": 6, "pace": 320, "hr": 142.0, "hrmax": 146.0, "cad": 194.5, "stride": 96.6, "pwr": 252.0, "gain": 0.0}, {"n": 7, "pace": 334, "hr": 142.0, "hrmax": 146.0, "cad": 193.2, "stride": 93.6, "pwr": 229.0, "gain": 1.0}, {"n": 8, "pace": 317, "hr": 146.0, "hrmax": 157.0, "cad": 194.7, "stride": 97.1, "pwr": 232.0, "gain": 1.0}], "dist_km": 8.4, "pace": 328, "gap": 328, "cad": 195, "v": 10.98}, {"id": "665953792", "date": "2026-11-25", "week": "W4", "dow": "周三", "name": "西安市 - W4 周三 8km@E", "short": "8km@E", "avg_hr": 147.0, "max_hr": 168.0, "load": 79.6, "dur_s": 2567.0, "dist_m": 8005.0, "asc_m": 11.0, "cal": 523.0, "steps": 8002, "te_aero": 3.0, "te_anaero": 0.0, "te_label": "有氧基础", "sleep_score": 80, "sleep_h": 7.0, "hrv": 84.0, "rhr": 52, "temp_c": 17.8, "weather": "晴", "sets": 8, "units": [{"n": 1, "pace": 339, "hr": 137.0, "hrmax": 148.0, "cad": 188.8, "stride": 93.5, "pwr": 270.0, "gain": 4.0}, {"n": 2, "pace": 332, "hr": 145.0, "hrmax": 154.0, "cad": 187.2, "stride": 97.7, "pwr": 263.0, "gain": 0.0}, {"n": 3, "pace": 325, "hr": 144.0, "hrmax": 149.0, "cad": 187.0, "stride": 98.6, "pwr": 270.0, "gain": 0.0}, {"n": 4, "pace": 324, "hr": 146.0, "hrmax": 151.0, "cad": 186.9, "stride": 99.2, "pwr": 266.0, "gain": 0.0}, {"n": 5, "pace": 323, "hr": 147.0, "hrmax": 157.0, "cad": 187.2, "stride": 99.4, "pwr": 266.0, "gain": 0.0}, {"n": 6, "pace": 319, "hr": 148.0, "hrmax": 155.0, "cad": 187.2, "stride": 100.4, "pwr": 270.0, "gain": 3.0}, {"n": 7, "pace": 311, "hr": 151.0, "hrmax": 158.0, "cad": 189.8, "stride": 101.1, "pwr": 275.0, "gain": 2.0}, {"n": 8, "pace": 293, "hr": 159.0, "hrmax": 168.0, "cad": 188.5, "stride": 108.4, "pwr": 304.0, "gain": 2.0}], "dist_km": 8.0, "pace": 321, "gap": 321, "cad": 188, "v": 11.21}, {"id": "668463618", "date": "2026-12-02", "week": "W5三", "dow": "周三", "name": "西安市 - W5 周三 8km@E", "short": "8km@E", "avg_hr": 145.0, "max_hr": 157.0, "load": 66.7, "dur_s": 2579.0, "dist_m": 8017.0, "asc_m": 9.0, "cal": 513.0, "steps": 8042, "te_aero": 2.7, "te_anaero": 0.0, "te_label": "有氧基础", "sleep_score": 83, "sleep_h": 6.9, "hrv": 69.0, "rhr": 49, "temp_c": 15.0, "weather": "晴", "sets": 8, "units": [{"n": 1, "pace": 322, "hr": 144.0, "hrmax": 152.0, "cad": 189.6, "stride": 98.3, "pwr": 276.0, "gain": 1.0}, {"n": 2, "pace": 321, "hr": 149.0, "hrmax": 157.0, "cad": 188.5, "stride": 99.3, "pwr": 277.0, "gain": 2.0}, {"n": 3, "pace": 322, "hr": 143.0, "hrmax": 151.0, "cad": 188.5, "stride": 98.9, "pwr": 253.0, "gain": 0.0}, {"n": 4, "pace": 322, "hr": 145.0, "hrmax": 150.0, "cad": 187.1, "stride": 99.2, "pwr": 252.0, "gain": 1.0}, {"n": 5, "pace": 322, "hr": 143.0, "hrmax": 148.0, "cad": 186.8, "stride": 99.7, "pwr": 231.0, "gain": 0.0}, {"n": 6, "pace": 322, "hr": 145.0, "hrmax": 148.0, "cad": 188.2, "stride": 99.3, "pwr": 236.0, "gain": 1.0}, {"n": 7, "pace": 320, "hr": 146.0, "hrmax": 149.0, "cad": 188.0, "stride": 99.1, "pwr": 242.0, "gain": 1.0}, {"n": 8, "pace": 321, "hr": 143.0, "hrmax": 150.0, "cad": 187.5, "stride": 100.1, "pwr": 228.0, "gain": 2.0}], "dist_km": 8.0, "pace": 322, "gap": 322, "cad": 188, "v": 11.18}, {"id": "669182478", "date": "2026-12-04", "week": "W5五", "dow": "周五", "name": "西安市 - W5 周五 8km@E", "short": "8km@E", "avg_hr": 151.0, "max_hr": 180.0, "load": 108.7, "dur_s": 2600.0, "dist_m": 8378.0, "asc_m": 10.0, "cal": 551.0, "steps": 7912, "te_aero": 3.1, "te_anaero": 0.7, "te_label": "有氧基础", "sleep_score": 78, "sleep_h": 6.7, "hrv": 72.0, "rhr": 52, "temp_c": 12.2, "weather": "多云", "sets": 8, "units": [{"n": 1, "pace": 322, "hr": 146.0, "hrmax": 164.0, "cad": 189.2, "stride": 98.4, "pwr": 281.0, "gain": 2.0}, {"n": 2, "pace": 323, "hr": 148.0, "hrmax": 158.0, "cad": 188.5, "stride": 100.2, "pwr": 287.0, "gain": 4.0}, {"n": 3, "pace": 320, "hr": 144.0, "hrmax": 154.0, "cad": 187.9, "stride": 98.5, "pwr": 273.0, "gain": 1.0}, {"n": 4, "pace": 316, "hr": 148.0, "hrmax": 155.0, "cad": 186.6, "stride": 102.9, "pwr": 279.0, "gain": 0.0}, {"n": 5, "pace": 313, "hr": 147.0, "hrmax": 154.0, "cad": 185.3, "stride": 103.2, "pwr": 267.0, "gain": 0.0}, {"n": 6, "pace": 309, "hr": 155.0, "hrmax": 159.0, "cad": 183.1, "stride": 108.4, "pwr": 287.0, "gain": 1.0}, {"n": 7, "pace": 307, "hr": 153.0, "hrmax": 164.0, "cad": 183.4, "stride": 106.0, "pwr": 283.0, "gain": 0.0}, {"n": 8, "pace": 275, "hr": 165.0, "hrmax": 177.0, "cad": 184.5, "stride": 119.0, "pwr": 289.0, "gain": 2.0}], "dist_km": 8.4, "pace": 310, "gap": 310, "cad": 186, "v": 11.61}, {"id": "671399767", "date": "2026-12-11", "week": "W6", "dow": "周五", "name": "西安市 - W6 周五 8km@E", "short": "8km@E", "avg_hr": 147.0, "max_hr": 187.0, "load": 114.9, "dur_s": 3160.0, "dist_m": 10013.0, "asc_m": 11.0, "cal": 663.0, "steps": 9760, "te_aero": 3.3, "te_anaero": 0.4, "te_label": "有氧基础", "sleep_score": 70, "sleep_h": 6.3, "hrv": 78.0, "rhr": 51, "temp_c": 5.0, "weather": "多云", "sets": 10, "units": [{"n": 1, "pace": 316, "hr": 127.0, "hrmax": 135.0, "cad": 192.1, "stride": 98.6, "pwr": 283.0, "gain": 1.0}, {"n": 2, "pace": 319, "hr": 145.0, "hrmax": 155.0, "cad": 188.7, "stride": 100.1, "pwr": 274.0, "gain": 1.0}, {"n": 3, "pace": 315, "hr": 142.0, "hrmax": 153.0, "cad": 187.1, "stride": 101.2, "pwr": 283.0, "gain": 0.0}, {"n": 4, "pace": 330, "hr": 146.0, "hrmax": 154.0, "cad": 186.5, "stride": 97.5, "pwr": 273.0, "gain": 1.0}, {"n": 5, "pace": 340, "hr": 142.0, "hrmax": 147.0, "cad": 185.6, "stride": 94.6, "pwr": 260.0, "gain": 0.0}, {"n": 6, "pace": 345, "hr": 145.0, "hrmax": 148.0, "cad": 183.7, "stride": 94.2, "pwr": 266.0, "gain": 0.0}, {"n": 7, "pace": 353, "hr": 147.0, "hrmax": 153.0, "cad": 185.9, "stride": 92.5, "pwr": 259.0, "gain": 0.0}, {"n": 8, "pace": 312, "hr": 150.0, "hrmax": 160.0, "cad": 188.2, "stride": 106.4, "pwr": 294.0, "gain": 2.0}, {"n": 9, "pace": 283, "hr": 161.0, "hrmax": 170.0, "cad": 186.4, "stride": 114.1, "pwr": 332.0, "gain": 4.0}, {"n": 10, "pace": 243, "hr": 181.0, "hrmax": 187.0, "cad": 187.5, "stride": 127.0, "pwr": 377.0, "gain": 1.0}], "dist_km": 10.0, "pace": 316, "gap": 316, "cad": 187, "v": 11.39}]}, {"id": "strength", "kind": "strength", "chips": "力量A · 臀腿", "head": "周三 · 力量A 臀腿", "hl": "力量A", "subline": "5 次课 · 11/18 → 12/16 · 每次 22–42 组 · 按动作类别对齐 · 容量（组数 / 次数）", "n": 5, "unitName": "动作", "outName": "容量", "speedWord": "容量", "axisTpl": "{n}", "metrics": ["sets", "reps"], "metric_default": "sets", "focusHint": "按动作类别并排：A 灰 / B 青。「未识别动作」= 手表没分类的组（多是器械热身、拉伸、核心），单列一项，不算错。", "scatter": "", "scatterYAxis": "v", "scatterTip": "", "hollowTip": "按周次看容量", "trend": [{"key": "sets_total", "label": "总组数", "unit": "组", "dp": 0}, {"key": "reps_total", "label": "总次数", "unit": "次", "dp": 0}], "notes": [{"k": "总组数 / 次数", "v": "activities.raw.summarizedExerciseSets 逐项求和（含未识别项）；重量字段为空（maxWeight=0），没有「吨位」，容量只算组数与次数。"}, {"k": "内容重叠", "v": "两次课动作类别集合的 Jaccard 重叠：≥ 50% 才算同一内容、才比容量；否则判「内容不同 · 不可比」——样例 12-09 名字写力量A 臀腿，实际内容是俯卧撑 / 侧平举，自动拦住。"}, {"k": "判读规则", "v": "内容相近时看总组数：≥ +10% → 容量提升 · 加量；≤ −10% → 容量下降 · 减量；其间为容量持平（再看次数）。力量课的心率/负荷不代表好坏，只展示不评判。"}, {"k": "局限", "v": "没有重量与 RPE，强度只能看心率/时长/次数；动作类别按手表分类，细分子动作（弓步 vs 行走弓步）合并到类别；未识别动作占比高时容量口径偏粗。"}], "how": {"items": [{"k": "名称归一", "v": "「W7 周三 力量A 臀腿」去掉 W7 / 周三 → 主题「力量A 臀腿」；力量B 核心、早期未按计划命名的力量课各自成组。"}, {"k": "结构指纹", "v": "按 raw.summarizedExerciseSets 的动作类别聚合（组数 / 次数 / 时长），不靠趟也不靠公里——每节课的「单元」是动作类别。"}, {"k": "内容校验", "v": "对比前先算两次动作类别的重叠率（Jaccard ≥ 50% 才算同一内容）：12-09 虽名为力量A 臀腿，内容却是俯卧撑 3 组 / 侧平举 3 组 → 对比时自动判「内容不同 · 不可比」。"}, {"k": "排除", "v": "不同主题的力量课（力量B 核心等）另立一组；同一主题内的课都会展示在组里，内容差异交给对比时的「内容重叠」规则处理。"}], "excluded": [{"date": "09/08", "name": "力量训练", "why": "主题是「力量训练」（共 1 次），与本组「力量A 臀腿」不同 → 另成一组"}, {"date": "10/20", "name": "臀腿力量训练", "why": "主题是「臀腿力量训练」（共 1 次），与本组「力量A 臀腿」不同 → 另成一组"}, {"date": "12/11", "name": "W6 周五 力量B 核心", "why": "主题是「力量B 核心」（共 4 次），与本组「力量A 臀腿」不同 → 另成一组"}]}, "sessions": [{"id": "663623524", "date": "2026-11-18", "week": "W3", "dow": "周三", "name": "W3 周三 力量A 臀腿", "short": "32 组", "avg_hr": 117.0, "max_hr": 147.0, "load": 15.1, "dur_s": 2302.0, "dist_m": 0.0, "asc_m": 0.0, "cal": 258.0, "steps": 546, "te_aero": 1.1, "te_anaero": 0.0, "te_label": "有氧基础", "sleep_score": 80, "sleep_h": 7.0, "hrv": 83.0, "rhr": 50, "temp_c": null, "weather": "", "sets": 5, "units": [{"cat": "UNKNOWN", "name": "未识别动作", "sets": 17, "reps": 63, "dur": 1118, "n": 1}, {"cat": "LUNGE", "name": "弓步", "sets": 6, "reps": 78, "dur": 410, "n": 2}, {"cat": "CALF_RAISE", "name": "提踵", "sets": 3, "reps": 73, "dur": 187, "n": 3}, {"cat": "SQUAT", "name": "深蹲", "sets": 3, "reps": 35, "dur": 130, "n": 4}, {"cat": "DEADLIFT", "name": "硬拉", "sets": 3, "reps": 24, "dur": 446, "n": 5}], "sets_total": 32, "reps_total": 273, "dur_total": 2291}, {"id": "666045672", "date": "2026-11-25", "week": "W4", "dow": "周三", "name": "W4 周三 力量A 臀腿", "short": "32 组", "avg_hr": 109.0, "max_hr": 211.0, "load": 31.3, "dur_s": 2207.0, "dist_m": 0.0, "asc_m": 0.0, "cal": 219.0, "steps": 510, "te_aero": 1.0, "te_anaero": 1.4, "te_label": "ANAEROBIC_CAPACITY", "sleep_score": 80, "sleep_h": 7.0, "hrv": 84.0, "rhr": 52, "temp_c": null, "weather": "", "sets": 6, "units": [{"cat": "UNKNOWN", "name": "未识别动作", "sets": 15, "reps": 28, "dur": 937, "n": 1}, {"cat": "LUNGE", "name": "弓步", "sets": 6, "reps": 77, "dur": 378, "n": 2}, {"cat": "SQUAT", "name": "深蹲", "sets": 4, "reps": 22, "dur": 214, "n": 3}, {"cat": "CALF_RAISE", "name": "提踵", "sets": 3, "reps": 84, "dur": 206, "n": 4}, {"cat": "DEADLIFT", "name": "硬拉", "sets": 3, "reps": 43, "dur": 260, "n": 5}, {"cat": "CURL", "name": "弯举", "sets": 1, "reps": 1, "dur": 28, "n": 6}], "sets_total": 32, "reps_total": 255, "dur_total": 2023}, {"id": "668562016", "date": "2026-12-02", "week": "W5", "dow": "周三", "name": "W5 周三 力量A 臀腿", "short": "32 组", "avg_hr": 105.0, "max_hr": 139.0, "load": 8.1, "dur_s": 2125.0, "dist_m": 0.0, "asc_m": 0.0, "cal": 197.0, "steps": 298, "te_aero": 0.6, "te_anaero": 0.0, "te_label": "有氧基础", "sleep_score": 83, "sleep_h": 6.9, "hrv": 69.0, "rhr": 49, "temp_c": null, "weather": "", "sets": 5, "units": [{"cat": "UNKNOWN", "name": "未识别动作", "sets": 17, "reps": 13, "dur": 1063, "n": 1}, {"cat": "LUNGE", "name": "弓步", "sets": 6, "reps": 68, "dur": 399, "n": 2}, {"cat": "DEADLIFT", "name": "硬拉", "sets": 3, "reps": 25, "dur": 219, "n": 3}, {"cat": "SQUAT", "name": "深蹲", "sets": 3, "reps": 24, "dur": 196, "n": 4}, {"cat": "CALF_RAISE", "name": "提踵", "sets": 3, "reps": 19, "dur": 238, "n": 5}], "sets_total": 32, "reps_total": 149, "dur_total": 2115}, {"id": "670873750", "date": "2026-12-09", "week": "W6", "dow": "周三", "name": "W6 周三 力量A 臀腿", "short": "22 组", "avg_hr": 107.0, "max_hr": 154.0, "load": 13.8, "dur_s": 1688.0, "dist_m": 0.0, "asc_m": 0.0, "cal": 221.0, "steps": 236, "te_aero": 0.8, "te_anaero": 0.2, "te_label": "有氧基础", "sleep_score": 86, "sleep_h": 6.3, "hrv": 87.0, "rhr": 48, "temp_c": null, "weather": "", "sets": 3, "units": [{"cat": "UNKNOWN", "name": "未识别动作", "sets": 16, "reps": 77, "dur": 1008, "n": 1}, {"cat": "PUSH_UP", "name": "俯卧撑", "sets": 3, "reps": 25, "dur": 100, "n": 2}, {"cat": "LATERAL_RAISE", "name": "侧平举", "sets": 3, "reps": 16, "dur": 100, "n": 3}], "sets_total": 22, "reps_total": 118, "dur_total": 1208}, {"id": "672880005", "date": "2026-12-16", "week": "W7", "dow": "周三", "name": "W7 周三 力量A 臀腿", "short": "42 组", "avg_hr": 110.0, "max_hr": 140.0, "load": 10.5, "dur_s": 2331.0, "dist_m": 0.0, "asc_m": 0.0, "cal": 240.0, "steps": 532, "te_aero": 0.7, "te_anaero": 0.0, "te_label": "有氧基础", "sleep_score": 80, "sleep_h": 5.8, "hrv": 86.0, "rhr": 50, "temp_c": null, "weather": "", "sets": 6, "units": [{"cat": "UNKNOWN", "name": "未识别动作", "sets": 20, "reps": 25, "dur": 750, "n": 1}, {"cat": "LUNGE", "name": "弓步", "sets": 8, "reps": 61, "dur": 477, "n": 2}, {"cat": "DEADLIFT", "name": "硬拉", "sets": 5, "reps": 62, "dur": 312, "n": 3}, {"cat": "SQUAT", "name": "深蹲", "sets": 4, "reps": 78, "dur": 250, "n": 4}, {"cat": "CALF_RAISE", "name": "提踵", "sets": 4, "reps": 37, "dur": 232, "n": 5}, {"cat": "CURL", "name": "弯举", "sets": 1, "reps": 3, "dur": 300, "n": 6}], "sets_total": 42, "reps_total": 266, "dur_total": 2321}]}]}</script>
 <script>
 (function(){
   'use strict';
   var DATA = JSON.parse(document.getElementById('data').textContent);
-  var S = DATA.sessions || [];
+  var GROUPS = DATA.groups || [];
   var $ = function(id){ return document.getElementById(id); };
   var qs = new URLSearchParams(location.search);
 
-  function idxOr(v, d){
-    var n = parseInt(v, 10);
-    return (isNaN(n) || n < 0 || n >= S.length) ? d : n;
+  function findGroup(id){
+    for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i].id === id) return i;
+    return 0;
   }
-  var state = {
-    a: idxOr(qs.get('a'), Math.max(0, S.length - 2)),
-    b: idxOr(qs.get('b'), S.length - 1),
-    metric: qs.get('metric') || 'v'
-  };
+  function idxOr(v, n, d){
+    var k = parseInt(v, 10);
+    return (isNaN(k) || k < 0 || k >= n) ? d : k;
+  }
+  function namesOf(s){ return s.units.map(function(u){ return u.name || String(u.n); }); }
+  function jaccard(a, b){
+    var A = {}, B = {}, inter = 0, uni = 0;
+    a.forEach(function(x){ A[x] = 1; }); b.forEach(function(x){ B[x] = 1; });
+    Object.keys(A).forEach(function(x){ if (B[x]) inter++; });
+    Object.keys(A).forEach(function(x){ uni++; });
+    Object.keys(B).forEach(function(x){ if (!A[x]) uni++; });
+    return uni ? inter / uni : 0;
+  }
+  function compat(x, y, kind){
+    if (kind === 'strength') return jaccard(namesOf(x), namesOf(y)) >= 0.5;
+    return x.sets === y.sets;
+  }
+  function pickPair(G){
+    var S = G.sessions, n = S.length;
+    for (var i = n - 1; i > 0; i--)
+      for (var j = i - 1; j >= 0; j--)
+        if (compat(S[j], S[i], G.kind)) return [j, i];
+    return [Math.max(0, n - 2), n - 1];
+  }
 
-  var METRICS = {
-    v:    {label:'垂直速度', unit:'m/min', dp:1, better:'up',   hint:'单趟爬升 ÷ 用时，爬楼的「速度」'},
-    dur:  {label:'用时',     unit:'s',     dp:0, better:'down', hint:'单趟从一楼爬到顶层的耗时'},
-    hr:   {label:'趟均心率', unit:'bpm',   dp:0, better:'down', hint:'单趟平均心率（手表 lap 采样，看趋势）'},
-    hrmax:{label:'峰值心率', unit:'bpm',   dp:0, better:'down', hint:'单趟最高心率，反映该趟的极限强度'},
-    pwr:  {label:'功率',     unit:'W',     dp:0, better:'up',   hint:'单趟平均功率（需手表支持跑步功率）'},
-    cad:  {label:'步频',     unit:'spm',   dp:0, better:'up',   hint:'单趟步频（爬楼步频）'}
+  var gi = findGroup(qs.get('g') || (GROUPS[0] && GROUPS[0].id));
+  var dflt = pickPair(GROUPS[gi]);
+  var state = {
+    g: gi,
+    a: idxOr(qs.get('a'), GROUPS[gi].sessions.length, dflt[0]),
+    b: idxOr(qs.get('b'), GROUPS[gi].sessions.length, dflt[1]),
+    metric: qs.get('metric') || ''
   };
+  function curGroup(){ return GROUPS[state.g]; }
+  function SS(){ return curGroup().sessions; }
+  function curMetric(G){
+    if (G.metrics.indexOf(state.metric) >= 0) return state.metric;
+    return G.metric_default || G.metrics[0];
+  }
 
   function f1(n){ return (n === null || n === undefined || isNaN(n)) ? '—' : Number(n).toFixed(1); }
   function f0(n){ return (n === null || n === undefined || isNaN(n)) ? '—' : Math.round(Number(n)).toFixed(0); }
@@ -170,57 +203,41 @@ details.fold[open]>summary::after{content:"－"}
     s = Math.round(s);
     return Math.floor(s / 60) + '′' + String(s % 60).padStart(2, '0') + '″';
   }
+  function fmtPace(sec){
+    if (sec === null || sec === undefined || isNaN(sec)) return '—';
+    sec = Math.round(Number(sec));
+    return Math.floor(sec / 60) + '′' + String(sec % 60).padStart(2, '0') + '″';
+  }
   function esc(s){
     return String(s === null || s === undefined ? '' : s)
       .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
-  function eff(s){  // 效率指数 = 趟均垂速 / 平均心率
-    return (s && s.v && s.avg_hr) ? s.v / s.avg_hr : null;
-  }
-  function sessLabel(s, i){
-    return s.week + ' · ' + s.date.slice(5).replace('-', '/') + ' · ' + s.short;
-  }
+  function eff(s){ return (s && s.v && s.avg_hr) ? s.v / s.avg_hr : null; }
 
-  /* ---------- 判读：A(对照) → B(本次) ---------- */
-  function judge(A, B){
-    var dv = pct(B.v, A.v), dh = (B.avg_hr || 0) - (A.avg_hr || 0);
-    var dl = pct(B.load, A.load);
-    var de = pct(eff(B), eff(A));
-    var same = A.sets === B.sets;
-    var tag, cls, s;
-    var pctTxt = dv === null ? '—' : (sgn(dv, 1) + '%');
-    if (!same){
-      tag = '结构不同 · 仅看趟均'; cls = 'warn';
-      s = '两次课趟数不同（' + A.sets + ' 趟 vs ' + B.sets + ' 趟），总量不可直接比；' +
-          '趟均垂直速度 ' + pctTxt + '、平均心率 ' + sgn(dh, 0) + ' bpm，仅作趋势参考。';
-    } else if (dv >= 1.5 && dh <= 0){
-      tag = '进步 · 效率提升'; cls = 'good';
-      s = '同样 ' + A.sets + ' 趟，用时更短、心率更低、负荷更轻 —— 在更低的生理成本下完成相同刺激。';
-    } else if (dv >= 1.5 && dh > 0){
-      tag = '进步 · 能力提升'; cls = 'good';
-      s = '同样 ' + A.sets + ' 趟，垂速更快（' + pctTxt + '），但平均心率高 ' + sgn(dh, 0) +
-          ' bpm → 强度也更高，留意恢复。';
-    } else if (dv <= -1.5 && dh >= 0){
-      tag = '退步 · 需恢复'; cls = 'bad';
-      s = '同样 ' + A.sets + ' 趟，垂速慢了 ' + Math.abs(dv).toFixed(1) + '%，心率还没降（' +
-          sgn(dh, 0) + ' bpm）→ 可能疲劳或状态欠佳，先睡够再练。';
-    } else if (dv <= -1.5 && dh < 0){
-      tag = '降量 · 主动控强度'; cls = 'warn';
-      s = '垂速慢 ' + Math.abs(dv).toFixed(1) + '%，但心率低 ' + Math.abs(dh).toFixed(0) +
-          ' bpm → 更像刻意控强度；看同期睡眠 / HRV 再判断。';
-    } else if (dh <= -3){
-      tag = '强度下降 · 更轻松'; cls = 'warn';
-      s = '垂速基本持平（' + pctTxt + '），心率低 ' + Math.abs(dh).toFixed(0) +
-          ' bpm → 同样速度更轻松。';
-    } else if (dh >= 3){
-      tag = '强度升高 · 更吃力'; cls = 'warn';
-      s = '垂速基本持平（' + pctTxt + '），心率高 ' + sgn(dh, 0) + ' bpm → 同样速度更吃力。';
-    } else {
-      tag = '持平'; cls = 'flat';
-      s = '同样 ' + A.sets + ' 趟，垂速 ' + pctTxt + '、心率 ' + sgn(dh, 0) + ' bpm → 基本持平。';
-    }
-    return {tag: tag, cls: cls, text: s, dv: dv, dh: dh, dl: dl, de: de, same: same};
+  /* ---------- 指标定义（所有训练类型共用，组里用 metrics[] 挑） ---------- */
+  var METRICS = {
+    v:     {label:'垂直速度', unit:'m/min', dp:1, hint:'单趟爬升 ÷ 用时，爬楼的「速度」'},
+    dur:   {label:'用时',     unit:'s',     dp:0, hint:'单趟从一楼爬到顶层的耗时'},
+    pace:  {label:'配速',     unit:'/km',   dp:0, fmt:fmtPace, axisFmt:fmtPace, hint:'每公里用时（自动圈），越低越快'},
+    hr:    {label:'均心率',   unit:'bpm',   dp:0, hint:'单元平均心率：看趋势，不追单点'},
+    hrmax: {label:'峰值心率', unit:'bpm',   dp:0, hint:'单元最高心率，反映最吃力处'},
+    pwr:   {label:'功率',     unit:'W',     dp:0, hint:'单元平均功率（需手表支持跑步功率）'},
+    cad:   {label:'步频',     unit:'spm',   dp:0, hint:'爬楼步频 150–170；巡航跑约 185–190'},
+    stride:{label:'步幅',     unit:'cm',    dp:0, hint:'步幅 = 速度 ÷ 步频，变大不一定好，要看配速'},
+    sets:  {label:'组数',     unit:'组',    dp:0, hint:'该动作类别的力量组数'},
+    reps:  {label:'次数',     unit:'次',    dp:0, hint:'该动作类别的总次数（reps）'}
+  };
+  function mfmt(key, v){
+    var m = METRICS[key] || {};
+    if (v === null || v === undefined || isNaN(v)) return '—';
+    if (m.fmt) return m.fmt(v);
+    return m.dp ? Number(v).toFixed(m.dp) : String(Math.round(v));
   }
+  function axisFmt(key, t){
+    var m = METRICS[key] || {};
+    return (m.axisFmt || fmtTick)(t);
+  }
+  function unitLabel(G, n){ return String(G.axisTpl || '{n}').replace('{n}', n); }
 
   /* ---------- 小工具：SVG ---------- */
   function niceTicks(min, max, n){
@@ -228,7 +245,7 @@ details.fold[open]>summary::after{content:"－"}
     var span = max - min;
     var mag = Math.pow(10, Math.floor(Math.log10(span / n)));
     var cand = [1, 2, 5];
-    var best = mag * 10;              // 兜底：不满足密度就退一档（10×mag），避免 1 步长刷满刻度
+    var best = mag * 10;
     for (var i = 0; i < cand.length; i++){
       var st = cand[i] * mag;
       if (span / st <= n * 1.35){ best = st; break; }
@@ -243,19 +260,152 @@ details.fold[open]>summary::after{content:"－"}
     return '<svg viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '" ' +
       'role="img" preserveAspectRatio="xMidYMid meet">' + inner + '</svg>';
   }
-  /* ---------- 逐趟对比折线图 ---------- */
-  function drawFocus(){
-    var A = S[state.a], B = S[state.b];
-    var m = METRICS[state.metric] || METRICS.v;
-    var key = state.metric;
+
+  /* ---------- 通用判读（爬楼 / 巡航跑）：同单元数才直接比 ---------- */
+  function judgeGeneral(A, B, G){
+    var dv = pct(B.v, A.v), dh = (B.avg_hr || 0) - (A.avg_hr || 0);
+    var dl = pct(B.load, A.load), de = pct(eff(B), eff(A));
+    var same = A.sets === B.sets;
+    var U = G.unitName, W = G.speedWord || '速度';
+    var tag, cls, s;
+    var pctTxt = dv === null ? '—' : (sgn(dv, 1) + '%');
+    if (!same){
+      tag = '结构不同 · 仅看单元均值'; cls = 'warn';
+      s = '两次课' + U + '数不同（' + A.sets + ' vs ' + B.sets + '），总量不可直接比；单元平均' +
+          (G.outName || '输出') + ' ' + pctTxt + '、平均心率 ' + sgn(dh, 0) + ' bpm，仅作趋势参考。';
+    } else if (dv >= 1.5 && dh <= 0){
+      tag = '进步 · 效率提升'; cls = 'good';
+      s = '同样 ' + A.sets + ' ' + U + '，' + W + '更快且心率不升 —— 在更低的生理成本下完成相同刺激。';
+    } else if (dv >= 1.5 && dh > 0){
+      tag = '进步 · 能力提升'; cls = 'good';
+      s = '同样 ' + A.sets + ' ' + U + '，' + W + ' +' + Math.abs(dv).toFixed(1) + '%，但平均心率高 ' +
+          Math.abs(dh).toFixed(0) + ' bpm → 强度也更高，留意恢复' + (G.kind === 'steady' ? '（若不是刻意加速，也可能是没压住 E 配速）' : '') + '。';
+    } else if (dv <= -1.5 && dh >= 0){
+      tag = '退步 · 需恢复'; cls = 'bad';
+      s = '同样 ' + A.sets + ' ' + U + '，' + W + '慢了 ' + Math.abs(dv).toFixed(1) + '%，心率还没降（' +
+          sgn(dh, 0) + ' bpm）→ 可能疲劳或状态欠佳，先睡够再练。';
+    } else if (dv <= -1.5 && dh < 0){
+      tag = '降量 · 主动控强度'; cls = 'warn';
+      s = W + '慢 ' + Math.abs(dv).toFixed(1) + '%，但心率低 ' + Math.abs(dh).toFixed(0) +
+          ' bpm → 更像刻意控强度；看同期睡眠 / HRV 再判断。';
+    } else if (dh <= -3){
+      tag = '强度下降 · 更轻松'; cls = 'warn';
+      s = W + '基本持平（' + pctTxt + '），心率低 ' + Math.abs(dh).toFixed(0) + ' bpm → 同样' + (G.kind === 'steady' ? '配速' : '速度') + '更轻松。';
+    } else if (dh >= 3){
+      tag = '强度升高 · 更吃力'; cls = 'warn';
+      s = W + '基本持平（' + pctTxt + '），心率高 ' + Math.abs(dh).toFixed(0) + ' bpm → 同样' + (G.kind === 'steady' ? '配速' : '速度') + '更吃力。';
+    } else {
+      tag = '持平'; cls = 'flat';
+      s = '同样 ' + A.sets + ' ' + U + '，' + (G.outName || '输出') + ' ' + pctTxt + '、心率 ' + sgn(dh, 0) + ' bpm → 基本持平。';
+    }
+    return {tag: tag, cls: cls, text: s, dv: dv, dh: dh, dl: dl, de: de, same: same};
+  }
+
+  /* ---------- 力量课判读：看内容重叠 + 容量 ---------- */
+  function topCats(s, k){
+    return s.units.slice().sort(function(x, y){ return (y.sets || 0) - (x.sets || 0); })
+      .slice(0, k || 2).map(function(u){ return u.name + ' ' + (u.sets || 0); }).join(' · ');
+  }
+  function judgeStrength(A, B){
+    var j = jaccard(namesOf(A), namesOf(B));
+    var dSets = pct(B.sets_total, A.sets_total), dReps = pct(B.reps_total, A.reps_total);
+    var dDur = pct(B.dur_s, A.dur_s);
+    if (j < 0.5){
+      return {tag: '内容不同 · 不可比', cls: 'warn', overlap: j, dSets: dSets, dReps: dReps,
+        text: '两次课的动作构成差异大（重叠 ' + Math.round(j * 100) + '%）：A 以 ' + topCats(A) +
+              ' 为主，B 以 ' + topCats(B) + ' 为主 → 不做容量对比，只看时长 / 心率。'};
+    }
+    var tag, cls, tail;
+    if (dSets !== null && dSets >= 10){
+      tag = '容量提升 · 加量'; cls = 'good';
+      tail = '是一次加量课：总量上升了，接下来 48 小时留意恢复（静息心率 / 睡眠）。';
+    } else if (dSets !== null && dSets <= -10){
+      tag = '容量下降 · 减量'; cls = 'warn';
+      tail = '总量下降，若刻意减量属正常；否则可能是时间被压缩或没练完。';
+    } else {
+      tag = '容量持平'; cls = 'flat';
+      tail = '组数基本持平' + (dReps !== null ? '，次数 ' + sgn(dReps, 1) + '%' : '') + '。';
+    }
+    return {tag: tag, cls: cls, overlap: j, dSets: dSets, dReps: dReps,
+      text: '动作构成相近（重叠 ' + Math.round(j * 100) + '%）：总组数 ' + A.sets_total + ' → ' + B.sets_total +
+            '、总次数 ' + A.reps_total + ' → ' + B.reps_total + '、时长 ' + Math.round(A.dur_s / 60) + ' → ' +
+            Math.round(B.dur_s / 60) + ' 分 → ' + tail};
+  }
+
+  /* ---------- 截图工具 ---------- */
+  function kpiTmpl(label, a, b, fmtShow, unit, pctVal, betterUp){
+    var d = pctVal;
+    var cls = (betterUp === null || betterUp === undefined || d === null) ? 'neu'
+      : (d > 0.05 ? (betterUp ? 'up' : 'down') : (d < -0.05 ? (betterUp ? 'down' : 'up') : 'neu'));
+    var arrow = (d === null) ? '' : (d > 0 ? '↑' : (d < 0 ? '↓' : '→'));
+    return '<div class="kpi"><div class="kl"><span>' + label + '</span>' +
+      (d === null ? '' : '<em class="dl ' + cls + '">' + arrow + ' ' + Math.abs(d).toFixed(1) + '%</em>') +
+      '</div><b>' + fmtShow(a) + ' <i>→</i> ' + fmtShow(b) + '</b> <small>' + (unit || '') + '</small></div>';
+  }
+
+  function renderJudge(A, B, G){
+    var html = '';
+    if (G.kind === 'strength'){
+      var js = judgeStrength(A, B);
+      html += '<div class="row"><div class="muted" style="color:var(--ink2);font-size:12px">对比 ' +
+        '<b style="color:var(--ink)">' + esc(A.week) + '</b> → <b style="color:var(--ink)">' + esc(B.week) + '</b>' +
+        ' <span class="muted">' + esc(A.date.slice(5).replace('-', '/')) + ' → ' + esc(B.date.slice(5).replace('-', '/')) + '</span></div>' +
+        '<span class="pill ' + js.cls + '">' + esc(js.tag) + '</span></div>' +
+        '<p class="verdict">' + esc(js.text) + '</p>' +
+        '<div class="kpis">' +
+          kpiTmpl('总组数', A.sets_total, B.sets_total, f0, '组', pct(B.sets_total, A.sets_total), null) +
+          kpiTmpl('总次数', A.reps_total, B.reps_total, f0, '次', pct(B.reps_total, A.reps_total), null) +
+          kpiTmpl('训练时长', A.dur_s, B.dur_s, function(x){ return Math.round(x / 60) + ' 分'; }, '', pct(B.dur_s, A.dur_s), null) +
+          kpiTmpl('平均心率', A.avg_hr, B.avg_hr, f0, 'bpm', pct(B.avg_hr, A.avg_hr), null) +
+        '</div>' +
+        '<p class="note">动作重叠 <b>' + Math.round(js.overlap * 100) + '%</b>（Jaccard：共有动作类别 ÷ 并集）。' +
+          '力量课没有重量/体重字段（手表只记录组数·次数·类别），所以「容量」= 组数与次数，不折算「吨位」。</p>';
+      return html;
+    }
+    var j = judgeGeneral(A, B, G);
+    html += '<div class="row"><div class="muted" style="color:var(--ink2);font-size:12px">对比 ' +
+      '<b style="color:var(--ink)">' + esc(A.week) + '</b> → <b style="color:var(--ink)">' + esc(B.week) + '</b>' +
+      ' <span class="muted">' + esc(A.date.slice(5).replace('-', '/')) + ' → ' + esc(B.date.slice(5).replace('-', '/')) + '</span></div>' +
+      '<span class="pill ' + j.cls + '">' + esc(j.tag) + '</span></div>' +
+      '<p class="verdict">' + esc(j.text) + '</p>';
+    if (G.kind === 'steady'){
+      html += '<div class="kpis">' +
+        kpiTmpl('均配速', A.v, B.v, function(x){ return fmtPace(3600 / x); }, '/km', pct(B.v, A.v), true) +
+        kpiTmpl('平均心率', A.avg_hr, B.avg_hr, f0, 'bpm', pct(B.avg_hr, A.avg_hr), false) +
+        kpiTmpl('训练负荷', A.load, B.load, f0, '', pct(B.load, A.load), null) +
+        kpiTmpl('平均步频', A.cad, B.cad, f0, 'spm', pct(B.cad, A.cad), null) +
+      '</div>' +
+      '<p class="note">效率指数（均速 ÷ 心率）：<b>' + (eff(A) ? eff(A).toFixed(3) : '—') + ' → ' +
+        (eff(B) ? eff(B).toFixed(3) : '—') + '</b>' +
+        (j.de !== null ? '（' + (j.de >= 0 ? '+' : '') + j.de.toFixed(1) + '%）' : '') +
+        '。' + esc(condLine(A, B)) + '</p>';
+    } else {
+      html += '<div class="kpis">' +
+        kpiTmpl('趟均垂直速度', A.v, B.v, f1, 'm/min', pct(B.v, A.v), true) +
+        kpiTmpl('趟均用时', A.work_dur / A.sets, B.work_dur / B.sets, f0, 's', pct(B.work_dur / B.sets, A.work_dur / A.sets), false) +
+        kpiTmpl('平均心率', A.avg_hr, B.avg_hr, f0, 'bpm', pct(B.avg_hr, A.avg_hr), false) +
+        kpiTmpl('训练负荷', A.load, B.load, f0, '', pct(B.load, A.load), null) +
+      '</div>' +
+      '<p class="note">效率指数（垂速 ÷ 心率）：<b>' + (eff(A) ? eff(A).toFixed(3) : '—') + ' → ' +
+        (eff(B) ? eff(B).toFixed(3) : '—') + '</b>' +
+        (j.de !== null ? '（' + (j.de >= 0 ? '+' : '') + j.de.toFixed(1) + '%）' : '') +
+        '。' + esc(condLine(A, B)) + '</p>';
+    }
+    return html;
+  }
+
+  /* ---------- 逐单元折线图（爬楼 / 巡航跑） ---------- */
+  function drawFocus(A, B, G){
+    var key = curMetric(G);
+    var m = METRICS[key] || METRICS.v;
     var W = 480, H = 226, L = 34, R = 8, T = 26, Bm = 26;
     var pw = W - L - R, ph = H - T - Bm;
-    var nMax = Math.max(A.laps.length, B.laps.length);
+    var nMax = Math.max(A.units.length, B.units.length);
     var vals = [];
-    A.laps.concat(B.laps).forEach(function(l){
-      if (l[key] !== null && l[key] !== undefined) vals.push(Number(l[key]));
+    A.units.concat(B.units).forEach(function(u){
+      if (u[key] !== null && u[key] !== undefined) vals.push(Number(u[key]));
     });
-    if (!vals.length){ $('focusChart').innerHTML = '<p class="empty">该指标没有数据</p>'; return; }
+    if (!vals.length){ $('focusChart').innerHTML = '<p class="hint">该指标没有数据</p>'; return; }
     var vmin = Math.min.apply(null, vals), vmax = Math.max.apply(null, vals);
     var pad = Math.max((vmax - vmin) * 0.14, vmax * 0.025 || 1);
     var nt = niceTicks(vmin - pad, vmax + pad, 3);
@@ -267,20 +417,21 @@ details.fold[open]>summary::after{content:"－"}
       var y = Y(t);
       s += '<line x1="' + L + '" y1="' + y.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y.toFixed(1) + '" stroke="rgba(126,205,224,.10)" stroke-width="1"/>';
       s += '<text x="' + (L - 5) + '" y="' + (y + 3).toFixed(1) + '" font-size="9.5" fill="#6F8A99" text-anchor="end">' +
-        fmtTick(t) + '</text>';
+        axisFmt(key, t) + '</text>';
     });
     for (var i = 0; i < nMax; i++){
-      s += '<text x="' + X(i).toFixed(1) + '" y="' + (H - 7) + '" font-size="9.5" fill="#6F8A99" text-anchor="middle">第' + (i + 1) + '趟</text>';
+      s += '<text x="' + X(i).toFixed(1) + '" y="' + (H - 7) + '" font-size="9.5" fill="#6F8A99" text-anchor="middle">' +
+        esc(unitLabel(G, i + 1)) + '</text>';
     }
     s += '<text x="' + L + '" y="11" font-size="9.5" fill="#6F8A99">' + m.label + ' · ' + m.unit + '</text>';
 
     function drawSess(sess, color, isA){
       var out = '', path = '', pts = [];
-      sess.laps.forEach(function(l, i){
-        var v = l[key];
+      sess.units.forEach(function(u, i){
+        var v = u[key];
         if (v === null || v === undefined) return;
         var x = X(i), y = Y(Number(v));
-        pts.push({x: x, y: y, v: Number(v), i: i, l: l});
+        pts.push({x: x, y: y, v: Number(v), i: i, u: u});
         path += (path ? ' L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1);
       });
       if (!path) return out;
@@ -288,16 +439,13 @@ details.fold[open]>summary::after{content:"－"}
         (isA ? '1.8' : '2.3') + '"' + (isA ? ' stroke-dasharray="4 3"' : '') +
         ' stroke-linejoin="round" stroke-linecap="round"/>';
       pts.forEach(function(p){
-        var val = m.dp ? p.v.toFixed(m.dp) : Math.round(p.v);
-        var tip = '第 ' + (p.i + 1) + ' 趟 · ' + sess.week + ' ' + sess.date.slice(5) + '：' + val + ' ' + m.unit +
-          ' · 用时 ' + f0(p.l.dur) + ' s · 爬升 ' + f0(p.l.gain) + ' m';
+        var val = mfmt(key, p.v);
+        var tip = unitLabel(G, p.i + 1) + ' · ' + sess.week + ' ' + sess.date.slice(5) + '：' + val + ' ' + m.unit;
         out += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (isA ? '3.1' : '3.5') +
           '" fill="' + (isA ? '#0C151B' : color) + '" stroke="' + color + '" stroke-width="1.7"><title>' +
           esc(tip) + '</title></circle>';
-        // 只给 B（本次）标数值：两条线接近时双标签会互相压字，A 的数值看 hover 与明细表
-        if (!isA){
+        if (!isA)
           out += '<text x="' + p.x.toFixed(1) + '" y="' + (p.y - 9).toFixed(1) + '" font-size="9.5" fill="#8FE4EF" text-anchor="middle">' + val + '</text>';
-        }
       });
       return out;
     }
@@ -308,37 +456,80 @@ details.fold[open]>summary::after{content:"－"}
       '<span><i style="background:#7F98A8"></i>A · ' + esc(A.week) + ' ' + esc(A.date.slice(5)) + '</span>' +
       '<span><i style="background:var(--cyan)"></i>B · ' + esc(B.week) + ' ' + esc(B.date.slice(5)) + '</span>' +
       '<span style="color:var(--ink3)">' + esc(m.hint) + '</span>';
-    var hint = '';
-    if (key === 'v' || key === 'dur'){
-      hint = '垂直速度 = 单趟爬升 ÷ 单趟用时 × 60。同趟序对齐后，两条线的垂直距离就是「同疲劳下的效率差」。';
-    } else if (key === 'hr'){
-      hint = '单趟心率来自手表 lap 统计，个别趟可能偏低（采样/起步延迟）—— 看整条趋势与课程平均心率，不追单点。';
-    } else if (key === 'hrmax'){
-      hint = '峰值心率反映单趟最吃力处；它高不一定是坏事，结合垂速看「更快是否更省」。';
-    } else if (key === 'pwr'){
-      hint = '功率是需要手表支持跑步功率的通道；没有功率的课会留空。';
-    } else if (key === 'cad'){
-      hint = '爬楼步频通常 150–170 spm；步子快而稳说明节奏没散。';
-    }
-    $('focusHint').innerHTML = esc(hint);
+    $('focusHint').innerHTML = esc(G.focusHint || '');
   }
 
-  /* ---------- 趋势小图 ---------- */
-  function miniLine(vals, labels, unit, accentIdx, opt){
-    opt = opt || {};
-    var W = 226, H = 152, L = 30, R = 8, T = 20, Bm = 20;
+  /* ---------- 力量：逐动作分组柱状图 ---------- */
+  function drawFocusBars(A, B, G){
+    var key = curMetric(G);
+    var m = METRICS[key] || METRICS.sets;
+    var cats = [], seen = {};
+    [A, B].forEach(function(s){
+      s.units.forEach(function(u){ if (!seen[u.name]){ seen[u.name] = 1; cats.push(u.name); } });
+    });
+    var W = 480, H = 252, L = 30, R = 6, T = 28, Bm = 52;
     var pw = W - L - R, ph = H - T - Bm;
-    var vmin = Math.min.apply(null, vals), vmax = Math.max.apply(null, vals);
-    var pad = Math.max((vmax - vmin) * 0.22, vmax * 0.02);
-    var nt = niceTicks(vmin - pad, vmax + pad, 2);
-    var lo = nt.lo, hi = nt.hi;
-    function X(i){ return L + (vals.length === 1 ? pw / 2 : i / (vals.length - 1) * pw); }
-    function Y(v){ return T + (1 - (v - lo) / (hi - lo)) * ph; }
+    function val(s, name){
+      for (var i = 0; i < s.units.length; i++) if (s.units[i].name === name) return Number(s.units[i][key] || 0);
+      return 0;
+    }
+    var vmax = 1;
+    cats.forEach(function(c){ vmax = Math.max(vmax, val(A, c), val(B, c)); });
+    var nt = niceTicks(0, vmax * 1.15, 3);
+    var hi = nt.hi;
+    var slot = pw / cats.length, bw = Math.min(16, slot * 0.3), gap = Math.min(3, slot * 0.08);
+    function Y(v){ return T + (1 - v / hi) * ph; }
     var s = '';
     nt.ticks.forEach(function(t){
       var y = Y(t);
       s += '<line x1="' + L + '" y1="' + y.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y.toFixed(1) + '" stroke="rgba(126,205,224,.10)" stroke-width="1"/>';
-      s += '<text x="' + (L - 4) + '" y="' + (y + 3).toFixed(1) + '" font-size="9" fill="#6F8A99" text-anchor="end">' + fmtTick(t) + '</text>';
+      s += '<text x="' + (L - 5) + '" y="' + (y + 3).toFixed(1) + '" font-size="9.5" fill="#6F8A99" text-anchor="end">' + fmtTick(t) + '</text>';
+    });
+    s += '<text x="' + L + '" y="11" font-size="9.5" fill="#6F8A99">' + m.label + ' · ' + m.unit + '</text>';
+    cats.forEach(function(c, i){
+      var cx = L + slot * i + slot / 2;
+      var va = val(A, c), vb = val(B, c);
+      var xa = cx - bw - gap / 2, xb = cx + gap / 2;
+      function bar(x, v, color, isA){
+        if (v <= 0) return '';
+        var y = Y(v), h = Math.max(1, T + ph - y);
+        var out = '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" fill="' +
+          (isA ? 'rgba(127,152,168,.55)' : color) + '"><title>' + esc(c) + ' · ' + (isA ? A.week : B.week) + '：' + v + ' ' + m.unit + '</title></rect>';
+        out += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (y - 4).toFixed(1) + '" font-size="9" fill="' +
+          (isA ? '#8FA9B6' : '#8FE4EF') + '" text-anchor="middle">' + (m.dp ? v.toFixed(m.dp) : Math.round(v)) + '</text>';
+        return out;
+      }
+      s += bar(xa, va, '#4EC4D6', true);
+      s += bar(xb, vb, '#4EC4D6', false);
+      s += '<text x="' + cx.toFixed(1) + '" y="' + (H - 32) + '" font-size="9.5" fill="#8FA9B6" text-anchor="middle">' + esc(c) + '</text>';
+    });
+    // 图例
+    s += '<rect x="' + (L) + '" y="' + (H - 15) + '" width="8" height="8" fill="rgba(127,152,168,.55)"/>' +
+         '<text x="' + (L + 12) + '" y="' + (H - 8) + '" font-size="9" fill="#8FA9B6">A · ' + esc(A.week) + '</text>' +
+         '<rect x="' + (L + 76) + '" y="' + (H - 15) + '" width="8" height="8" fill="#4EC4D6"/>' +
+         '<text x="' + (L + 88) + '" y="' + (H - 8) + '" font-size="9" fill="#8FE4EF">B · ' + esc(B.week) + '</text>';
+    $('focusChart').innerHTML = svgEl(W, H, s);
+    $('focusLegend').innerHTML = '<span style="color:var(--ink3)">' + esc(m.hint) + '</span>';
+    $('focusHint').innerHTML = esc(G.focusHint || '');
+  }
+
+  /* ---------- 趋势小图 ---------- */
+  function miniLine(vals, labels, T, opt){
+    opt = opt || {};
+    var W = 226, H = 152, L = 30, R = 8, Tp = 20, Bm = 20;
+    var pw = W - L - R, ph = H - Tp - Bm;
+    var vmin = Math.min.apply(null, vals), vmax = Math.max.apply(null, vals);
+    var pad = Math.max((vmax - vmin) * 0.22, Math.abs(vmax) * 0.02);
+    var nt = niceTicks(vmin - pad, vmax + pad, 2);
+    var lo = nt.lo, hi = nt.hi;
+    function X(i){ return L + (vals.length === 1 ? pw / 2 : i / (vals.length - 1) * pw); }
+    function Y(v){ return Tp + (1 - (v - lo) / (hi - lo)) * ph; }
+    var s = '';
+    nt.ticks.forEach(function(t){
+      var y = Y(t);
+      s += '<line x1="' + L + '" y1="' + y.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y.toFixed(1) + '" stroke="rgba(126,205,224,.10)" stroke-width="1"/>';
+      s += '<text x="' + (L - 4) + '" y="' + (y + 3).toFixed(1) + '" font-size="9" fill="#6F8A99" text-anchor="end">' +
+        (opt.axisFmt ? opt.axisFmt(t) : fmtTick(t)) + '</text>';
     });
     var path = '';
     for (var i = 0; i < vals.length; i++){
@@ -356,14 +547,14 @@ details.fold[open]>summary::after{content:"－"}
     return svgEl(W, H, s);
   }
 
-  function drawScatter(){
+  function drawScatter(S, G){
     var W = 480, H = 212, L = 38, R = 16, T = 22, Bm = 26;
     var pw = W - L - R, ph = H - T - Bm;
     var xs = S.map(function(s){ return Number(s.avg_hr); });
     var ys = S.map(function(s){ return Number(s.v); });
     var xmin = Math.min.apply(null, xs), xmax = Math.max.apply(null, xs);
     var ymin = Math.min.apply(null, ys), ymax = Math.max.apply(null, ys);
-    var xp = Math.max((xmax - xmin) * 0.18, 2), yp = Math.max((ymax - ymin) * 0.22, 0.8);
+    var xp = Math.max((xmax - xmin) * 0.18, 2), yp = Math.max((ymax - ymin) * 0.22, Math.abs(ymax) * 0.02);
     var ntx = niceTicks(xmin - xp, xmax + xp, 3), nty = niceTicks(ymin - yp, ymax + yp, 3);
     function X(v){ return L + (v - ntx.lo) / (ntx.hi - ntx.lo) * pw; }
     function Y(v){ return T + (1 - (v - nty.lo) / (nty.hi - nty.lo)) * ph; }
@@ -371,160 +562,99 @@ details.fold[open]>summary::after{content:"－"}
     nty.ticks.forEach(function(t){
       var y = Y(t);
       s += '<line x1="' + L + '" y1="' + y.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y.toFixed(1) + '" stroke="rgba(126,205,224,.10)" stroke-width="1"/>';
-      s += '<text x="' + (L - 5) + '" y="' + (y + 3).toFixed(1) + '" font-size="9.5" fill="#6F8A99" text-anchor="end">' + fmtTick(t) + '</text>';
+      s += '<text x="' + (L - 5) + '" y="' + (y + 3).toFixed(1) + '" font-size="9.5" fill="#6F8A99" text-anchor="end">' + axisFmt(G.scatterYAxis || 'v', t) + '</text>';
     });
     ntx.ticks.forEach(function(t){
       var x = X(t);
       s += '<text x="' + x.toFixed(1) + '" y="' + (H - 8) + '" font-size="9.5" fill="#6F8A99" text-anchor="middle">' + fmtTick(t) + '</text>';
     });
-    s += '<text x="' + (L + 2) + '" y="11" font-size="9.5" fill="#6F8A99">趟均垂直速度 m/min ↑</text>';
+    s += '<text x="' + (L + 2) + '" y="11" font-size="9.5" fill="#6F8A99">' + esc(G.scatter || '输出') + ' ↑</text>';
     s += '<text x="' + (W - R) + '" y="' + (H - 2) + '" font-size="9.5" fill="#6F8A99" text-anchor="end">平均心率 bpm →</text>';
-    // 时间连线
     var lp = '';
-    S.forEach(function(sc, i){
+    S.forEach(function(sc){
       var x = X(Number(sc.avg_hr)), y = Y(Number(sc.v));
       lp += (lp ? ' L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1);
     });
     s += '<path d="' + lp + '" fill="none" stroke="rgba(126,205,224,.28)" stroke-width="1.2" stroke-dasharray="3 3"/>';
+    var lpts = [];
     S.forEach(function(sc, i){
       var x = X(Number(sc.avg_hr)), y = Y(Number(sc.v));
-      var hollow = sc.sets <= 4;
+      var hollow = G.kind === 'steady' ? sc.sets < 9 : sc.sets <= 4;
       var isLast = i === S.length - 1;
       s += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (isLast ? 5 : 4) + '" fill="' +
-        (hollow ? '#0C151B' : (isLast ? '#4EC4D6' : '#2B6E7C')) + '" stroke="#4EC4D6" stroke-width="1.8"/>';
-      s += '<text x="' + (x + 7).toFixed(1) + '" y="' + (y - 6).toFixed(1) + '" font-size="9.5" fill="' +
-        (isLast ? '#8FE4EF' : '#8FA9B6') + '">' + esc(sc.week) + (isLast ? ' · ' + sc.date.slice(5).replace('-', '/') : '') + '</text>';
-      s += '<title>' + esc(sc.week) + ' ' + esc(sc.date) + ' · 平均心率 ' + f0(sc.avg_hr) + ' bpm · 趟均垂速 ' + f1(sc.v) + ' m/min · ' + sc.sets + ' 趟</title>';
+        (hollow ? '#0C151B' : (isLast ? '#4EC4D6' : '#2B6E7C')) + '" stroke="#4EC4D6" stroke-width="1.8"><title>' +
+        esc(sc.week) + ' ' + esc(sc.date) + ' · 平均心率 ' + f0(sc.avg_hr) + ' bpm · ' + esc(G.scatter || '') + ' ' +
+        esc(mfmt('v', sc.v)) + '</title></circle>';
+      lpts.push({x: x, y: y, isLast: isLast,
+                 lab: sc.week + (isLast ? ' · ' + sc.date.slice(5).replace('-', '/') : '')});
+    });
+    // 标签避让：依次尝试 右上/右下/左上/左下/上/下，避开已放标签与数据点（多点聚拢时很关键）
+    var placed = [];
+    function _hit(r){
+      for (var q = 0; q < placed.length; q++){
+        var b = placed[q];
+        if (!(r.x + r.w < b.x || b.x + b.w < r.x || r.y + r.h < b.y || b.y + b.h < r.y)) return true;
+      }
+      return false;
+    }
+    lpts.forEach(function(p){
+      var w = p.lab.length * 5.7 + 2, h = 11;
+      var cand = [[p.x + 7, p.y - 16], [p.x + 7, p.y + 4], [p.x - 7 - w, p.y - 16],
+                  [p.x - 7 - w, p.y + 4], [p.x - w / 2, p.y - 22], [p.x - w / 2, p.y + 12]];
+      var chosen = null;
+      for (var k = 0; k < cand.length && !chosen; k++){
+        var rx = Math.max(L, Math.min(W - R - w, cand[k][0]));
+        var ry = Math.max(12, Math.min(H - Bm - h, cand[k][1]));
+        var r = {x: rx, y: ry, w: w, h: h};
+        var bad = _hit(r);
+        for (var q2 = 0; q2 < lpts.length && !bad; q2++){
+          if (Math.abs(lpts[q2].x - (rx + w / 2)) < w / 2 + 5 && ry - 3 <= lpts[q2].y && lpts[q2].y <= ry + h + 3) bad = true;
+        }
+        if (!bad) chosen = r;
+      }
+      if (!chosen) chosen = {x: Math.max(L, Math.min(W - R - w, p.x + 7)),
+                             y: Math.max(12, Math.min(H - Bm - h, p.y - 16)), w: w, h: h};
+      placed.push(chosen);
+      s += '<text x="' + chosen.x.toFixed(1) + '" y="' + (chosen.y + 9).toFixed(1) + '" font-size="9.5" fill="' +
+        (p.isLast ? '#8FE4EF' : '#8FA9B6') + '">' + esc(p.lab) + '</text>';
     });
     $('scatter').innerHTML = svgEl(W, H, s);
   }
 
-  /* ---------- 页面渲染 ---------- */
-  function render(){
-    var A = S[state.a], B = S[state.b];
-    var j = judge(A, B);
-    var m = METRICS[state.metric];
-    var html = '';
-
-    /* 头部 */
-    html += '<header class="hd">' +
-      '<div class="kicker">同类训练对比 · 样例</div>' +
-      '<h1>' + esc(DATA.head).replace(esc(DATA.topic), '<em>' + esc(DATA.topic) + '</em>') + '</h1>' +
-      '<p class="sub">' + DATA.n + ' 次课 · ' + esc(DATA.range) + ' · ' + esc(DATA.subtitle) + '</p>' +
-      '</header>';
-
-    /* 判断卡 */
-    function kpi(label, a, b, goodWhenUp, unit, fmt){
-      var d = pct(b, a);
-      var cls = (goodWhenUp === null || goodWhenUp === undefined || d === null) ? 'neu'
-        : (d > 0.05 ? (goodWhenUp ? 'up' : 'down') : (d < -0.05 ? (goodWhenUp ? 'down' : 'up') : 'neu'));
-      var arrow = d === null ? '' : (d > 0 ? '↑' : (d < 0 ? '↓' : '→'));
-      return '<div class="kpi"><div class="kl"><span>' + label + '</span>' +
-        (d === null ? '' : '<em class="dl ' + cls + '">' + arrow + ' ' + Math.abs(d).toFixed(1) + '%</em>') +
-        '</div><b>' + fmt(a) + ' <i>→</i> ' + fmt(b) + '</b> <small>' + unit + '</small></div>';
+  function drawTrends(S, G){
+    var labels = S.map(function(s){ return s.week; });
+    var specs = G.trend || [];
+    var boxes = ['trV', 'trHR'];
+    var heads = ['trH1', 'trH2'];
+    for (var i = 0; i < 2; i++){
+      var sp = specs[i];
+      if (!sp){ $(boxes[i]).innerHTML = ''; continue; }
+      var vals = S.map(function(s){ return Number(s[sp.key]); });
+      var hollow = S.map(function(s){ return (G.kind === 'steady' ? s.sets < 9 : s.sets <= 4); });
+      if (G.kind === 'strength') hollow = S.map(function(){ return false; });
+      var isPace = sp.key === 'pace';
+      var opt = {hollow: hollow,
+                 fmt: isPace ? fmtPace : function(v){ return sp.dp ? Number(v).toFixed(sp.dp) : Math.round(v); },
+                 axisFmt: isPace ? fmtPace : sp.axisFmt};
+      $(boxes[i]).innerHTML = miniLine(vals, labels, 0, opt);
+      if (heads[i]) $(heads[i]).innerHTML = esc(sp.label) + (sp.unit ? '<em>' + esc(sp.unit) + '</em>' : '');
     }
-    html += '<section class="card cut">' +
-      '<div class="row"><div class="muted" style="color:var(--ink2);font-size:12px">对比 ' +
-        '<b style="color:var(--ink)">' + esc(A.week) + '</b> → <b style="color:var(--ink)">' + esc(B.week) + '</b>' +
-        ' <span class="muted">' + esc(A.date.slice(5).replace('-', '/')) + ' → ' + esc(B.date.slice(5).replace('-', '/')) + '</span></div>' +
-        '<span class="pill ' + j.cls + '">' + esc(j.tag) + '</span></div>' +
-      '<p class="verdict">' + esc(j.text).replace(esc(B.week), '<b>' + esc(B.week) + '</b>') + '</p>' +
-      '<div class="kpis">' +
-        kpi('趟均垂直速度', A.v, B.v, true, 'm/min', f1) +
-        kpi('趟均用时', A.work_dur / A.sets, B.work_dur / B.sets, false, 's', f0) +
-        kpi('平均心率', A.avg_hr, B.avg_hr, false, 'bpm', f0) +
-        kpi('训练负荷', A.load, B.load, null, '', f0) +
-      '</div>' +
-      '<p class="note">效率指数（垂速 ÷ 心率）：<b>' + (eff(A) ? eff(A).toFixed(3) : '—') + ' → ' +
-        (eff(B) ? eff(B).toFixed(3) : '—') + '</b>' +
-        (j.de !== null ? '（' + (j.de >= 0 ? '+' : '') + j.de.toFixed(1) + '%）' : '') +
-        '。' + esc(condLine(A, B)) + '</p>' +
-      '</section>';
-
-    /* 逐趟对比 */
-    html += '<section class="card"><div class="row"><h2>逐趟对比</h2>' +
-      '<span class="muted">按趟序对齐，看后程掉没掉</span></div>' +
-      '<div class="abl"><span>A</span><select id="selA" onchange="window.CMP.setA(this.value)">' +
-      opts(state.a) + '</select><span class="to">→</span><span>B</span>' +
-      '<select id="selB" onchange="window.CMP.setB(this.value)">' + opts(state.b) + '</select></div>' +
-      '<div class="seg" id="seg">' + segButtons() + '</div>' +
-      '<div class="chart" id="focusChart"></div>' +
-      '<div class="legend" id="focusLegend"></div>' +
-      '<p class="hint" id="focusHint"></p>' +
-      '<div class="row" style="margin-top:8px;justify-content:flex-start;gap:6px">' +
-        quickBtn('最近两次', S.length - 2, S.length - 1) +
-        quickBtn('首尾对比', 0, S.length - 1) +
-        '<span class="muted">快速对比</span></div>' +
-      '</section>';
-
-    /* 趋势 */
-    html += '<section class="card"><div class="row"><h2>全部 ' + DATA.n + ' 次 · 趋势</h2>' +
-      '<span class="muted">空心点 = 4 趟课 · 实心点 = 6 趟课</span></div>' +
-      '<div class="mini-grid">' +
-        '<div><div class="mini-h">趟均垂直速度<em>m/min</em></div><div id="trV"></div></div>' +
-        '<div><div class="mini-h">平均心率<em>bpm</em></div><div id="trHR"></div></div>' +
-      '</div>' +
-      '<div class="mini-h" style="margin-top:10px">效率图<em>越靠左上 = 用更低心率跑出更高垂直速度</em></div>' +
-      '<div id="scatter"></div>' +
-      '</section>';
-
-    /* 明细表 */
-    html += '<section class="card"><div class="row"><h2>每趟明细</h2>' +
-      '<span class="muted">选中对比的 A / B 两次</span></div>' + tableFor(A, 'A') + tableFor(B, 'B') +
-      '</section>';
-
-    /* 条件 */
-    html += '<section class="card"><h2>当次条件</h2>' + condTable(A, B) +
-      '<p class="hint">判断训练效果前先看条件：如果本次睡眠/HRV 更差却练得更好，提升更可信；' +
-      '如果条件明显更好，进步可能要打折扣。</p></section>';
-
-    /* 识别说明 */
-    html += '<details class="card fold"><summary>这 ' + DATA.n + ' 次是怎么归到一组的？</summary>' +
-      '<div class="fold-body">' + howBody() + '</div></details>';
-
-    /* 口径 */
-    html += '<details class="card fold"><summary>判定口径与局限</summary><div class="fold-body">' +
-      '<div class="it"><b>垂直速度</b><span>单趟爬升 ÷ 单趟用时 × 60（m/min）。爬楼课的距离是楼层折算的，' +
-        '配速/步幅没有意义，所以用垂速作为「输出」。</span></div>' +
-      '<div class="it"><b>效率指数</b><span>趟均垂直速度 ÷ 课程平均心率。越高 = 同样心率产出越多，' +
-        '同结构课之间可比。</span></div>' +
-      '<div class="it"><b>判读规则</b><span>趟数相同才做「同样 N 趟」直接对比：垂速 ≥ +1.5% 且心率不升 → ' +
-        '进步·效率提升；垂速 ≤ −1.5% 且心率不降 → 退步；其余按心率/负荷变化归到持平或强度变化。' +
-        '趟数不同只做趟均趋势参考。</span></div>' +
-      '<div class="it"><b>后程稳定</b><span>把趟按前后半程分组，后半程垂速 ÷ 前半程垂速 = 衰减比（&gt;1 表示后程更快）。</span></div>' +
-      '<div class="it"><b>局限</b><span>单次数据受睡眠、气温、饮水、手表心率采样影响；建议连续 2–3 次同向变化再下结论。' +
-        '旧课的分圈可能由手表事后补全，与课表标记不一致时按实测结构（每趟爬升）识别。</span></div>' +
-      '</div></details>';
-
-    html += '<p class="foot">样例原型 · 真实数据来自本机 garmin.db（' + DATA.n + ' 次课）· 生成于 ' +
-      esc(DATA.generated) + '</p>';
-
-    $('app').innerHTML = html;
-
-    /* 渲染后填图 */
-    drawFocus();
-    drawTrends();
-    drawScatter();
   }
 
-  function opts(sel){
-    return S.map(function(s, i){
-      return '<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' +
-        esc(sessLabel(s, i)) + '</option>';
-    }).join('');
-  }
-  function segButtons(){
-    return Object.keys(METRICS).map(function(k){
-      return '<button type="button" class="' + (k === state.metric ? 'on' : '') +
-        '" onclick="window.CMP.setMetric(\'' + k + '\')">' + METRICS[k].label + '</button>';
-    }).join('');
-  }
-  function quickBtn(label, a, b){
-    return '<button type="button" class="seg-btn" style="background:transparent;border:1px solid var(--line2);' +
-      'color:var(--ink2);font-family:inherit;font-size:11px;line-height:1;padding:4px 8px;cursor:pointer" ' +
-      'onclick="window.CMP.setPair(' + a + ',' + b + ')">' + label + '</button>';
+  /* 力量：每次课练了什么（按周列动作） */
+  function drawStrengthWeeks(S){
+    var html = '<div class="wklist">';
+    S.forEach(function(s){
+      var cats = s.units.slice().sort(function(x, y){ return (y.sets || 0) - (x.sets || 0); })
+        .slice(0, 4).map(function(u){ return u.name + ' ' + u.sets; }).join(' · ');
+      html += '<div><b>' + esc(s.week) + '</b><span>' + esc(s.date.slice(5).replace('-', '/')) + '</span>' + esc(cats) +
+        (s.units.length > 4 ? ' …' : '') + '</div>';
+    });
+    html += '</div>';
+    $('scatter').innerHTML = html;
   }
 
+  /* ---------- 条件 ---------- */
   function condLine(A, B){
     var a = [], b = [];
     if (A.sleep_score != null) a.push('睡眠 ' + A.sleep_score + ' 分');
@@ -536,28 +666,6 @@ details.fold[open]>summary::after{content:"－"}
     if (!a.length) return '';
     return '当次条件｜A：' + a.join(' · ') + '；B：' + b.join(' · ') + '。';
   }
-
-  function tableFor(sess, side){
-    var rows = sess.laps.map(function(l){
-      return '<tr><td>第 ' + l.n + ' 趟</td>' +
-        '<td>' + f0(l.dur) + '</td>' +
-        '<td>' + f0(l.gain) + '</td>' +
-        '<td class="' + (l.v === sess.bestV ? 'best' : '') + '">' + f1(l.v) + '</td>' +
-        '<td>' + f0(l.hr) + '</td>' +
-        '<td>' + f0(l.hrmax) + '</td>' +
-        '<td>' + f0(l.pwr) + '</td>' +
-        '<td class="dim">' + (l.rest_dur == null ? '—' : f0(l.rest_dur) + 's') + '</td></tr>';
-    }).join('');
-    return '<div class="tbl-h"><b>' + side + ' · ' + esc(sess.week) + '</b>' +
-      '<span>' + esc(sess.date.slice(5).replace('-', '/')) + ' · ' + sess.sets + ' 趟 · 总趟时 ' +
-      fmtDur(sess.work_dur) + ' · 垂速 ' + f1(sess.v) + ' m/min · 均心率 ' + f0(sess.avg_hr) + '</span></div>' +
-      '<table><colgroup><col style="width:15%"><col style="width:11%"><col style="width:11%">' +
-      '<col style="width:14%"><col style="width:11%"><col style="width:11%"><col style="width:11%">' +
-      '<col style="width:14%"></colgroup>' +
-      '<thead><tr><th>趟</th><th>用时 s</th><th>爬升 m</th><th>垂速</th><th>均心率</th>' +
-      '<th>峰值</th><th>功率 W</th><th>恢复</th></tr></thead><tbody>' + rows + '</tbody></table>';
-  }
-
   function condTable(A, B){
     function row(k, fn){
       return '<div class="k">' + k + '</div><div class="a">' + fn(A) + '</div><div class="b">' + fn(B) + '</div>';
@@ -575,8 +683,56 @@ details.fold[open]>summary::after{content:"－"}
       '</div>';
   }
 
-  function howBody(){
-    var h = DATA.how || {};
+  /* ---------- 明细表 ---------- */
+  function sectxt(sec){ return sec || '—'; }
+  function tableFor(sess, side, G){
+    var head = '', rows = '', cols = '', ncol = 0;
+    var title = '';
+    if (G.kind === 'strength'){
+      title = '<div class="tbl-h"><b>' + side + ' · ' + esc(sess.week) + '</b><span>' +
+        esc(sess.date.slice(5).replace('-', '/')) + ' · ' + sess.sets_total + ' 组 · 总次数 ' + sess.reps_total +
+        ' · ' + Math.round(sess.dur_s / 60) + ' 分 · 均心率 ' + f0(sess.avg_hr) + '</span></div>';
+      cols = '<colgroup><col style="width:34%"><col style="width:20%"><col style="width:22%"><col style="width:24%"></colgroup>';
+      head = '<thead><tr><th>动作类别</th><th>组数</th><th>次数</th><th>总时长 s</th></tr></thead>';
+      rows = sess.units.map(function(u){
+        return '<tr><td>' + esc(u.name) + '</td><td>' + f0(u.sets) + '</td><td>' + f0(u.reps) +
+          '</td><td class="dim">' + f0(u.dur) + '</td></tr>';
+      }).join('');
+      rows += '<tfoot><tr><td>合计</td><td>' + f0(sess.sets_total) + '</td><td>' + f0(sess.reps_total) +
+        '</td><td>' + f0(sess.dur_total) + '</td></tr></tfoot>';
+      return title + '<table>' + cols + head + '<tbody>' + rows + '</tbody></table>';
+    }
+    if (G.kind === 'steady'){
+      title = '<div class="tbl-h"><b>' + side + ' · ' + esc(sess.week) + '</b><span>' +
+        esc(sess.date.slice(5).replace('-', '/')) + ' · ' + sess.sets + ' 个整公里 · 均配速 ' + fmtPace(sess.pace) +
+        ' · 均心率 ' + f0(sess.avg_hr) + ' · 距离 ' + f1(sess.dist_km) + ' km</span></div>';
+      cols = '<colgroup><col style="width:14%"><col style="width:15%"><col style="width:12%"><col style="width:12%">' +
+        '<col style="width:12%"><col style="width:12%"><col style="width:11%"><col style="width:12%"></colgroup>';
+      head = '<thead><tr><th>公里</th><th>配速</th><th>均心率</th><th>峰值</th><th>步频</th><th>步幅</th><th>功率</th><th>爬升 m</th></tr></thead>';
+      rows = sess.units.map(function(u){
+        return '<tr><td>第 ' + u.n + ' km</td><td class="' + (u.pace === sess.bestPace ? 'best' : '') + '">' + fmtPace(u.pace) +
+          '</td><td>' + f0(u.hr) + '</td><td>' + f0(u.hrmax) + '</td><td>' + f0(u.cad) +
+          '</td><td>' + f0(u.stride) + '</td><td>' + f0(u.pwr) + '</td><td class="dim">' + f0(u.gain) + '</td></tr>';
+      }).join('');
+      return title + '<table>' + cols + head + '<tbody>' + rows + '</tbody></table>';
+    }
+    title = '<div class="tbl-h"><b>' + side + ' · ' + esc(sess.week) + '</b><span>' +
+      esc(sess.date.slice(5).replace('-', '/')) + ' · ' + sess.sets + ' 趟 · 总趟时 ' + fmtDur(sess.work_dur) +
+      ' · 垂速 ' + f1(sess.v) + ' m/min · 均心率 ' + f0(sess.avg_hr) + '</span></div>';
+    cols = '<colgroup><col style="width:15%"><col style="width:11%"><col style="width:11%"><col style="width:14%">' +
+      '<col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:14%"></colgroup>';
+    head = '<thead><tr><th>趟</th><th>用时 s</th><th>爬升 m</th><th>垂速</th><th>均心率</th><th>峰值</th><th>功率 W</th><th>恢复</th></tr></thead>';
+    rows = sess.units.map(function(u){
+      return '<tr><td>第 ' + u.n + ' 趟</td><td>' + f0(u.dur) + '</td><td>' + f0(u.gain) +
+        '</td><td class="' + (u.v === sess.bestV ? 'best' : '') + '">' + f1(u.v) + '</td><td>' + f0(u.hr) +
+        '</td><td>' + f0(u.hrmax) + '</td><td>' + f0(u.pwr) + '</td><td class="dim">' +
+        (u.rest_dur == null ? '—' : f0(u.rest_dur) + 's') + '</td></tr>';
+    }).join('');
+    return title + '<table>' + cols + head + '<tbody>' + rows + '</tbody></table>';
+  }
+
+  function howBody(G){
+    var h = G.how || {};
     var out = (h.items || []).map(function(it){
       return '<div class="it"><b>' + esc(it.k) + '</b><span>' + esc(it.v) + '</span></div>';
     }).join('');
@@ -587,29 +743,148 @@ details.fold[open]>summary::after{content:"－"}
     }
     return out;
   }
-
-  function drawTrends(){
-    var labels = S.map(function(s){ return s.week; });
-    var hollow = S.map(function(s){ return s.sets <= 4; });
-    var vs = S.map(function(s){ return Number(s.v); });
-    var hr = S.map(function(s){ return Number(s.avg_hr); });
-    $('trV').innerHTML = miniLine(vs, labels, 'm/min', S.length - 1, {fmt: function(v){ return v.toFixed(1); }, hollow: hollow});
-    $('trHR').innerHTML = miniLine(hr, labels, 'bpm', S.length - 1, {fmt: function(v){ return Math.round(v); }, hollow: hollow});
+  function notesBody(GOut){
+    return (GOut.notes || []).map(function(n){
+      return '<div class="it"><b>' + esc(n.k) + '</b><span>' + esc(n.v) + '</span></div>';
+    }).join('');
   }
 
-  /* 交互入口 */
+  /* ---------- 整页渲染 ---------- */
+  function render(){
+    var G = curGroup(), S = G.sessions;
+    var A = S[state.a], B = S[state.b];
+    var key = curMetric(G);
+    var html = '';
+
+    html += '<header><div class="kicker">同类训练对比 · 样例</div>' +
+      '<h1>' + h1Html(G) + '</h1>' +
+      '<p class="sub">' + esc(G.subline) + '</p>' +
+      '<div class="gtabs">' + GROUPS.map(function(g, i){
+        return '<button type="button" class="' + (i === state.g ? 'on' : '') + '" onclick="window.CMP.setG(' + i + ')">' + esc(g.chips) + '</button>';
+      }).join('') + '</div></header>';
+
+    html += '<section class="card cut">' + renderJudge(A, B, G) + '</section>';
+
+    /* 逐单元对比 */
+    var title = G.kind === 'strength' ? '逐动作对比' : '逐' + esc(G.unitName) + '对比';
+    var side = G.kind === 'strength' ? '按动作类别对齐：A 灰 · B 青（组数 / 次数）' : '按' + esc(G.unitName) + '序对齐，看后程掉没掉';
+    html += '<section class="card"><div class="row"><h2>' + title + '</h2>' +
+      '<span class="muted">' + side + '</span></div>' +
+      '<div class="abl"><span>A</span><select id="selA" onchange="window.CMP.setA(this.value)">' + opts(state.a, G) + '</select>' +
+      '<span class="to">→</span><span>B</span><select id="selB" onchange="window.CMP.setB(this.value)">' + opts(state.b, G) + '</select></div>' +
+      '<div class="seg" id="seg">' + segButtons(G) + '</div>' +
+      '<div class="chart" id="focusChart"></div>' +
+      '<div class="legend" id="focusLegend"></div>' +
+      '<p class="hint" id="focusHint"></p>' +
+      '<div class="row" style="margin-top:8px;justify-content:flex-start;gap:6px">' +
+        quickBtn('最近两次', Math.max(0, S.length - 2), S.length - 1) +
+        quickBtn('首尾对比', 0, S.length - 1) +
+        '<span class="muted">快速对比</span></div>' +
+      '</section>';
+
+    /* 趋势 */
+    html += '<section class="card"><div class="row"><h2>全部 ' + G.n + ' 次 · 趋势</h2>' +
+      '<span class="muted">' + esc(G.hollowTip || '') + '</span></div>' +
+      '<div class="mini-grid">' +
+        '<div><div class="mini-h" id="trH1"></div><div id="trV"></div></div>' +
+        '<div><div class="mini-h" id="trH2"></div><div id="trHR"></div></div>' +
+      '</div>' +
+      '<div class="mini-h" style="margin-top:10px">' + (G.kind === 'strength' ? '每周练了什么' : '效率图') +
+      (G.kind === 'strength' ? '<em>动作类别 + 组数（前 4）</em>' : '<em>' + esc(G.scatterTip || '越靠左上 = 用更低心率跑出更高输出') + '</em>') + '</div>' +
+      '<div id="scatter"></div>' +
+      '</section>';
+
+    /* 明细表 */
+    html += '<section class="card"><div class="row"><h2>' + (G.kind === 'strength' ? '动作明细' : '每' + esc(G.unitName) + '明细') + '</h2>' +
+      '<span class="muted">选中对比的 A / B 两次</span></div>' + tableFor(A, 'A', G) + tableFor(B, 'B', G) + '</section>';
+
+    /* 条件 */
+    html += '<section class="card"><h2>当次条件</h2>' + condTable(A, B) +
+      '<p class="hint">判断训练效果前先看条件：如果本次睡眠/HRV 更差却练得更好，提升更可信；' +
+      '如果条件明显更好，进步可能要打折扣。</p></section>';
+
+    html += '<details class="card fold"><summary>这 ' + G.n + ' 次是怎么归到一组的？</summary>' +
+      '<div class="fold-body">' + howBody(G) + '</div></details>';
+
+    html += '<details class="card fold"><summary>判定口径与局限</summary><div class="fold-body notes">' +
+      notesBody(G) + '</div></details>';
+
+    html += '<p class="foot">样例原型 · 真实数据来自本机 garmin.db（' + G.n + ' 次课）· 生成于 ' +
+      esc(DATA.generated) + '</p>';
+
+    $('app').innerHTML = html;
+
+    if (G.kind === 'strength'){
+      drawFocusBars(A, B, G);
+      drawTrends(S, G);
+      drawStrengthWeeks(S);
+    } else {
+      drawFocus(A, B, G);
+      drawTrends(S, G);
+      drawScatter(S, G);
+    }
+  }
+
+  function h1Html(G){
+    var h = esc(G.head || '');
+    if (G.hl){
+      var e = esc(G.hl);
+      if (h.indexOf(e) >= 0) return h.replace(e, '<em>' + e + '</em>');
+    }
+    return h;
+  }
+  function opts(sel, G){
+    var S = G.sessions, out = [];
+    for (var i = 0; i < S.length; i++){
+      out.push('<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' + esc(sessLabel(S[i])) + '</option>');
+    }
+    return out.join('');
+  }
+  function sessLabel(s){
+    return s.week + ' · ' + s.date.slice(5).replace('-', '/') + ' · ' + s.short;
+  }
+  function segButtons(G){
+    var cur = curMetric(G);
+    return G.metrics.map(function(k){
+      var m = METRICS[k] || {};
+      return '<button type="button" class="' + (k === cur ? 'on' : '') +
+        '" onclick="window.CMP.setMetric(\'' + k + '\')">' + esc(m.label || k) + '</button>';
+    }).join('');
+  }
+  function quickBtn(label, a, b){
+    return '<button type="button" style="background:transparent;border:1px solid var(--line2);' +
+      'color:var(--ink2);font-family:inherit;font-size:11px;line-height:1;padding:4px 8px;cursor:pointer" ' +
+      'onclick="window.CMP.setPair(' + a + ',' + b + ')">' + label + '</button>';
+  }
+
   window.CMP = {
-    setA: function(v){ state.a = idxOr(v, state.a); render(); },
-    setB: function(v){ state.b = idxOr(v, state.b); render(); },
-    setMetric: function(k){ if (METRICS[k]){ state.metric = k; render(); } },
-    setPair: function(a, b){ state.a = idxOr(a, state.a); state.b = idxOr(b, state.b); render(); }
+    setG: function(i){
+      i = idxOr(i, GROUPS.length, 0);
+      if (i === state.g) return;
+      state.g = i;
+      var p = pickPair(GROUPS[i]);
+      state.a = p[0]; state.b = p[1]; state.metric = '';
+      try { history.replaceState(null, '', '?g=' + GROUPS[i].id); } catch (e) {}
+      render();
+    },
+    setA: function(v){ state.a = idxOr(v, SS().length, state.a); render(); },
+    setB: function(v){ state.b = idxOr(v, SS().length, state.b); render(); },
+    setMetric: function(k){ if (curGroup().metrics.indexOf(k) >= 0){ state.metric = k; render(); } },
+    setPair: function(a, b){ state.a = idxOr(a, SS().length, state.a); state.b = idxOr(b, SS().length, state.b); render(); }
   };
 
-  // 每趟最快垂速标记（用于表格高亮）
-  S.forEach(function(s){
-    var best = null;
-    s.laps.forEach(function(l){ if (l.v != null && (best === null || l.v > best)) best = l.v; });
-    s.bestV = best;
+  // 每组每课的最佳值（表格高亮）：爬楼取最大垂速、巡航取最小配速
+  GROUPS.forEach(function(G){
+    G.sessions.forEach(function(s){
+      var best = null;
+      if (G.kind === 'steady'){
+        s.units.forEach(function(u){ if (u.pace != null && (best === null || u.pace < best)) best = u.pace; });
+        s.bestPace = best;
+      } else if (G.kind !== 'strength'){
+        s.units.forEach(function(u){ if (u.v != null && (best === null || u.v > best)) best = u.v; });
+        s.bestV = best;
+      }
+    });
   });
 
   render();

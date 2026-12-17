@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>同类训练对比 · 样例</title>
+<style>
+:root{
+  --bg:#080D11; --card:#0C151B; --card2:#0F1A21; --line:rgba(126,205,224,.18);
+  --line2:rgba(126,205,224,.10); --ink:#EAF2F6; --ink2:#9FB6C2; --ink3:#6F8A99;
+  --cyan:#4EC4D6; --cyan-d:#1B8399; --cyan-a:rgba(78,196,214,.12);
+  --amber:#D6A75A; --red:#E06A5F; --blue:#5FA8E0;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{background:var(--bg);color:var(--ink);
+  font:14px/1.5 -apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  -webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+.page{max-width:520px;margin:0 auto;padding:16px 14px 44px;position:relative}
+.page::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background-image:linear-gradient(to right,rgba(126,205,224,.028) 1px,transparent 1px),
+                   linear-gradient(to bottom,rgba(126,205,224,.028) 1px,transparent 1px);
+  background-size:54px 54px}
+.page>*{position:relative;z-index:1}
+.kicker{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:2px;
+  color:var(--cyan);text-transform:uppercase;font-weight:600}
+.kicker::before{content:"";width:3px;height:12px;background:var(--cyan)}
+h1{font-size:25px;line-height:1.25;margin:8px 0 4px;font-weight:700;letter-spacing:.5px}
+h1 em{font-style:normal;color:var(--cyan);font-weight:600}
+.sub{color:var(--ink2);font-size:12.5px;line-height:1.6}
+h2{font-size:15px;font-weight:600;letter-spacing:.5px;color:#D5E6EE}
+.muted{color:var(--ink3);font-size:11.5px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.gtabs{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.gtabs button{background:transparent;border:1px solid var(--line2);color:var(--ink2);
+  font-family:inherit;font-size:11.5px;line-height:1;padding:6px 9px;cursor:pointer}
+.gtabs button.on{background:var(--cyan-a);border-color:rgba(78,196,214,.55);color:var(--cyan);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);margin-top:10px;padding:13px 13px 12px;
+  position:relative}
+.card.cut{clip-path:polygon(0 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%)}
+.card.cut::after{content:"";position:absolute;right:0;bottom:0;width:16px;height:16px;z-index:5;
+  pointer-events:none;
+  background:linear-gradient(to bottom right,transparent calc(50% - .6px),
+    rgba(126,205,224,.45) calc(50% - .6px),rgba(126,205,224,.45) calc(50% + .6px),
+    transparent calc(50% + .6px))}
+.card.cut::before{content:"";position:absolute;inset:7px;z-index:4;pointer-events:none;opacity:.32;
+  background:
+    linear-gradient(#6FE0EF,#6FE0EF) left top/8px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left top/1px 8px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right top/8px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right top/1px 8px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left bottom/8px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) left bottom/1px 8px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right bottom/8px 1px no-repeat,
+    linear-gradient(#6FE0EF,#6FE0EF) right bottom/1px 8px no-repeat}
+.pill{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;white-space:nowrap;
+  clip-path:polygon(0 0,100% 0,100% 100%,6px 100%,0 calc(100% - 6px))}
+.pill.good{background:var(--cyan);color:#08151B}
+.pill.warn{background:rgba(214,167,90,.16);color:var(--amber)}
+.pill.bad{background:rgba(224,106,95,.16);color:var(--red)}
+.pill.flat{background:rgba(126,205,224,.12);color:var(--ink2)}
+.verdict{font-size:14px;line-height:1.6;color:#D2E4EC;margin:9px 0 10px}
+.verdict b{color:var(--cyan);font-weight:600}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.kpi{background:var(--card2);border:1px solid var(--line2);padding:7px 9px 6px}
+.kpi .kl{display:flex;justify-content:space-between;align-items:baseline;gap:4px}
+.kpi .kl span{display:block;font-size:11px;color:var(--ink3);white-space:nowrap}
+.kpi b{display:inline;font-size:17px;font-weight:700;letter-spacing:-.2px;white-space:nowrap}
+.kpi b i{font-style:normal;color:var(--ink3);font-weight:400;font-size:12px;margin:0 2px}
+.kpi .dl{font-size:11px;font-weight:600;white-space:nowrap;font-style:normal}
+.kpi small{font-size:10.5px;color:var(--ink3);font-weight:400;margin-left:2px}
+.up{color:var(--cyan)} .down{color:var(--red)} .neu{color:var(--ink2)}
+.note{font-size:11px;color:var(--ink3);line-height:1.55;margin-top:9px;padding-top:8px;
+  border-top:1px solid var(--line2)}
+.note b{color:var(--ink2);font-weight:600}
+.abl{display:flex;align-items:center;gap:8px;margin:10px 0 8px;font-size:12px;color:var(--ink2)}
+.abl select{flex:1;min-width:0;background:var(--card2);color:var(--ink);border:1px solid var(--line);
+  font-family:inherit;font-size:12px;line-height:1.4;padding:5px 18px 5px 6px;outline:none;appearance:none;
+  background-image:linear-gradient(45deg,transparent 50%,var(--ink3) 50%),
+    linear-gradient(135deg,var(--ink3) 50%,transparent 50%);
+  background-position:calc(100% - 12px) 50%,calc(100% - 8px) 50%;background-size:4px 4px;background-repeat:no-repeat}
+.abl .to{color:var(--cyan);flex:none}
+.seg{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 2px}
+.seg button{background:transparent;border:1px solid var(--line2);color:var(--ink2);font-family:inherit;font-size:11.5px;line-height:1;
+  padding:5px 8px;cursor:pointer}
+.seg button.on{background:var(--cyan-a);border-color:rgba(78,196,214,.55);color:var(--cyan);font-weight:600}
+.chart{margin-top:4px}
+.chart svg,#trV svg,#trHR svg,#scatter svg,#distro svg{display:block;width:100%;height:auto;overflow:visible}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:11px;color:var(--ink3);margin-top:2px}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:2px;margin-right:5px;border-radius:0}
+.legend i.d{width:8px;height:8px;vertical-align:0;border-radius:50%}
+.legend i.d.hollow{background:transparent;border:1.5px solid var(--cyan)}
+.hint{font-size:11.5px;color:var(--ink3);line-height:1.55;margin-top:8px}
+.hint b{color:var(--ink2);font-weight:600}
+.mini-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
+.mini-h{font-size:11.5px;color:var(--ink2);margin:2px 0 2px}
+.mini-h em{font-style:normal;color:var(--ink3);font-size:10.5px;margin-left:4px}
+.tbl-h{display:flex;align-items:baseline;gap:6px;font-size:11.5px;color:var(--ink2);margin:10px 0 4px;flex-wrap:wrap}
+.tbl-h b{color:var(--cyan);font-size:13px}
+.tbl-h span{color:var(--ink3);font-size:10.5px}
+table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11.5px}
+th,td{text-align:right;padding:4px 1px;border-bottom:1px solid var(--line2);white-space:nowrap}
+th{color:var(--ink3);font-weight:500;font-size:10px;border-bottom-color:var(--line)}
+th:first-child,td:first-child{text-align:left}
+td{color:#D7E6ED}
+td.dim{color:var(--ink3)}
+td.best{color:var(--cyan);font-weight:700}
+table tr:last-child td{border-bottom:none}
+table tfoot td{color:var(--ink2);border-top:1px solid var(--line);border-bottom:none;padding-top:5px}
+.cond{display:grid;grid-template-columns:1.15fr 1fr 1fr;font-size:12px;margin-top:6px}
+.cond>div{padding:4px 2px;border-bottom:1px solid var(--line2)}
+.cond .k{color:var(--ink3);font-size:11px}
+.cond .a{color:var(--ink2);text-align:right}
+.cond .b{color:var(--ink);text-align:right;font-weight:600}
+.cond .h{font-size:10.5px;color:var(--ink3);padding-bottom:2px;border-bottom:1px solid var(--line)}
+.cond .h.b{color:var(--cyan);font-weight:600}
+details.fold>summary{list-style:none;cursor:pointer;font-size:13px;font-weight:600;color:#C6DAE3;
+  display:flex;justify-content:space-between;align-items:center}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::after{content:"＋";color:var(--ink3);font-weight:400}
+details.fold[open]>summary::after{content:"－"}
+.fold-body{padding-top:9px;font-size:11.5px;color:var(--ink3);line-height:1.65}
+.fold-body .it{display:grid;grid-template-columns:56px 1fr;gap:8px;padding:4px 0;
+  border-bottom:1px solid var(--line2)}
+.fold-body .it b{color:var(--ink2);font-weight:600;font-size:11px}
+.fold-body h4{color:var(--ink2);font-size:11px;font-weight:600;margin:8px 0 2px}
+.fold-body .ex{color:var(--ink3)}
+.notes .it{display:grid;grid-template-columns:62px 1fr;gap:8px;padding:4px 0;border-bottom:1px solid var(--line2)}
+.notes .it b{color:var(--ink2);font-weight:600;font-size:11px}
+.wklist{font-size:11.5px;line-height:1.7;color:var(--ink3)}
+.wklist div{padding:3px 0;border-bottom:1px solid var(--line2)}
+.wklist b{color:var(--cyan);font-weight:600;margin-right:5px}
+.wklist span{color:var(--ink2);margin-right:6px}
+.foot{margin-top:16px;color:var(--ink3);font-size:10.5px;line-height:1.7;text-align:center}
+@media (max-width:380px){
+  .page{padding:12px 10px 36px}
+  h1{font-size:22px}
+  .mini-grid{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="page" id="app"></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+(function(){
+  'use strict';
+  var DATA = JSON.parse(document.getElementById('data').textContent);
+  var GROUPS = DATA.groups || [];
+  var $ = function(id){ return document.getElementById(id); };
+  var qs = new URLSearchParams(location.search);
+
+  function findGroup(id){
+    for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i].id === id) return i;
+    return 0;
+  }
+  function idxOr(v, n, d){
+    var k = parseInt(v, 10);
+    return (isNaN(k) || k < 0 || k >= n) ? d : k;
+  }
+  function namesOf(s){ return s.units.map(function(u){ return u.name || String(u.n); }); }
+  function jaccard(a, b){
+    var A = {}, B = {}, inter = 0, uni = 0;
+    a.forEach(function(x){ A[x] = 1; }); b.forEach(function(x){ B[x] = 1; });
+    Object.keys(A).forEach(function(x){ if (B[x]) inter++; });
+    Object.keys(A).forEach(function(x){ uni++; });
+    Object.keys(B).forEach(function(x){ if (!A[x]) uni++; });
+    return uni ? inter / uni : 0;
+  }
+  function compat(x, y, kind){
+    if (kind === 'strength') return jaccard(namesOf(x), namesOf(y)) >= 0.5;
+    return x.sets === y.sets;
+  }
+  function pickPair(G){
+    var S = G.sessions, n = S.length;
+    for (var i = n - 1; i > 0; i--)
+      for (var j = i - 1; j >= 0; j--)
+        if (compat(S[j], S[i], G.kind)) return [j, i];
+    return [Math.max(0, n - 2), n - 1];
+  }
+
+  var gi = findGroup(qs.get('g') || (GROUPS[0] && GROUPS[0].id));
+  var dflt = pickPair(GROUPS[gi]);
+  var state = {
+    g: gi,
+    a: idxOr(qs.get('a'), GROUPS[gi].sessions.length, dflt[0]),
+    b: idxOr(qs.get('b'), GROUPS[gi].sessions.length, dflt[1]),
+    metric: qs.get('metric') || ''
+  };
+  function curGroup(){ return GROUPS[state.g]; }
+  function SS(){ return curGroup().sessions; }
+  function curMetric(G){
+    if (G.metrics.indexOf(state.metric) >= 0) return state.metric;
+    return G.metric_default || G.metrics[0];
+  }
+
+  function f1(n){ return (n === null || n === undefined || isNaN(n)) ? '—' : Number(n).toFixed(1); }
+  function f0(n){ return (n === null || n === undefined || isNaN(n)) ? '—' : Math.round(Number(n)).toFixed(0); }
+  function pct(b, a){ return (a === null || a === undefined || b === null || b === undefined || !a) ? null : (b / a - 1) * 100; }
+  function sgn(n, dp){ var v = Number(n).toFixed(dp); return (v > 0 ? '+' : '') + v; }
+  function fmtDur(s){
+    if (s === null || s === undefined) return '—';
+    s = Math.round(s);
+    return Math.floor(s / 60) + '′' + String(s % 60).padStart(2, '0') + '″';
+  }
+  function fmtPace(sec){
+    if (sec === null || sec === undefined || isNaN(sec)) return '—';
+    sec = Math.round(Number(sec));
+    return Math.floor(sec / 60) + '′' + String(sec % 60).padStart(2, '0') + '″';
+  }
+  function esc(s){
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+  function eff(s){ return (s && s.v && s.avg_hr) ? s.v / s.avg_hr : null; }
+
+  /* ---------- 指标定义（所有训练类型共用，组里用 metrics[] 挑） ---------- */
+  var METRICS = {
+    v:     {label:'垂直速度', unit:'m/min', dp:1, hint:'单趟爬升 ÷ 用时，爬楼的「速度」'},
+    dur:   {label:'用时',     unit:'s',     dp:0, hint:'单趟从一楼爬到顶层的耗时'},
+    pace:  {label:'配速',     unit:'/km',   dp:0, fmt:fmtPace, axisFmt:fmtPace, hint:'每公里用时（自动圈），越低越快'},
+    hr:    {label:'均心率',   unit:'bpm',   dp:0, hint:'单元平均心率：看趋势，不追单点'},
+    hrmax: {label:'峰值心率', unit:'bpm',   dp:0, hint:'单元最高心率，反映最吃力处'},
+    pwr:   {label:'功率',     unit:'W',     dp:0, hint:'单元平均功率（需手表支持跑步功率）'},
+    cad:   {label:'步频',     unit:'spm',   dp:0, hint:'爬楼步频 150–170；巡航跑约 185–190'},
+    stride:{label:'步幅',     unit:'cm',    dp:0, hint:'步幅 = 速度 ÷ 步频，变大不一定好，要看配速'},
+    sets:  {label:'组数',     unit:'组',    dp:0, hint:'该动作类别的力量组数'},
+    reps:  {label:'次数',     unit:'次',    dp:0, hint:'该动作类别的总次数（reps）'}
+  };
+  function mfmt(key, v){
+    var m = METRICS[key] || {};
+    if (v === null || v === undefined || isNaN(v)) return '—';
+    if (m.fmt) return m.fmt(v);
+    return m.dp ? Number(v).toFixed(m.dp) : String(Math.round(v));
+  }
+  function axisFmt(key, t){
+    var m = METRICS[key] || {};
+    return (m.axisFmt || fmtTick)(t);
+  }
+  function unitLabel(G, n){ return String(G.axisTpl || '{n}').replace('{n}', n); }
+
+  /* ---------- 小工具：SVG ---------- */
+  function niceTicks(min, max, n){
+    if (min === max){ min -= 1; max += 1; }
+    var span = max - min;
+    var mag = Math.pow(10, Math.floor(Math.log10(span / n)));
+    var cand = [1, 2, 5];
+    var best = mag * 10;
+    for (var i = 0; i < cand.length; i++){
+      var st = cand[i] * mag;
+      if (span / st <= n * 1.35){ best = st; break; }
+    }
+    var lo = Math.floor(min / best) * best, hi = Math.ceil(max / best) * best;
+    var out = [];
+    for (var v = lo; v <= hi + best * 0.001; v += best) out.push(+v.toFixed(6));
+    return {lo: lo, hi: hi, ticks: out};
+  }
+  function fmtTick(t){ return Number.isInteger(t) ? String(t) : Number(t).toFixed(1); }
+  function svgEl(w, h, inner){
+    return '<svg viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '" ' +
+      'role="img" preserveAspectRatio="xMidYMid meet">' + inner + '</svg>';
+  }
+
+  /* ---------- 通用判读（爬楼 / 巡航跑）：同单元数才直接比 ---------- */
+  function judgeGeneral(A, B, G){
+    var dv = pct(B.v, A.v), dh = (B.avg_hr || 0) - (A.avg_hr || 0);
+    var dl = pct(B.load, A.load), de = pct(eff(B), eff(A));
+    var same = A.sets === B.sets;
+    var U = G.unitName, W = G.speedWord || '速度';
+    var tag, cls, s;
+    var pctTxt = dv === null ? '—' : (sgn(dv, 1) + '%');
+    if (!same){
+      tag = '结构不同 · 仅看单元均值'; cls = 'warn';
+      s = '两次课' + U + '数不同（' + A.sets + ' vs ' + B.sets + '），总量不可直接比；单元平均' +
+          (G.outName || '输出') + ' ' + pctTxt + '、平均心率 ' + sgn(dh, 0) + ' bpm，仅作趋势参考。';
+    } else if (dv >= 1.5 && dh <= 0){
+      tag = '进步 · 效率提升'; cls = 'good';
+      s = '同样 ' + A.sets + ' ' + U + '，' + W + '更快且心率不升 —— 在更低的生理成本下完成相同刺激。';
+    } else if (dv >= 1.5 && dh > 0){
+      tag = '进步 · 能力提升'; cls = 'good';
+      s = '同样 ' + A.sets + ' ' + U + '，' + W + ' +' + Math.abs(dv).toFixed(1) + '%，但平均心率高 ' +
+          Math.abs(dh).toFixed(0) + ' bpm → 强度也更高，留意恢复' + (G.kind === 'steady' ? '（若不是刻意加速，也可能是没压住 E 配速）' : '') + '。';
+    } else if (dv <= -1.5 && dh >= 0){
+      tag = '退步 · 需恢复'; cls = 'bad';
+      s = '同样 ' + A.sets + ' ' + U + '，' + W + '慢了 ' + Math.abs(dv).toFixed(1) + '%，心率还没降（' +
+          sgn(dh, 0) + ' bpm）→ 可能疲劳或状态欠佳，先睡够再练。';
+    } else if (dv <= -1.5 && dh < 0){
+      tag = '降量 · 主动控强度'; cls = 'warn';
+      s = W + '慢 ' + Math.abs(dv).toFixed(1) + '%，但心率低 ' + Math.abs(dh).toFixed(0) +
+          ' bpm → 更像刻意控强度；看同期睡眠 / HRV 再判断。';
+    } else if (dh <= -3){
+      tag = '强度下降 · 更轻松'; cls = 'warn';
+      s = W + '基本持平（' + pctTxt + '），心率低 ' + Math.abs(dh).toFixed(0) + ' bpm → 同样' + (G.kind === 'steady' ? '配速' : '速度') + '更轻松。';
+    } else if (dh >= 3){
+      tag = '强度升高 · 更吃力'; cls = 'warn';
+      s = W + '基本持平（' + pctTxt + '），心率高 ' + Math.abs(dh).toFixed(0) + ' bpm → 同样' + (G.kind === 'steady' ? '配速' : '速度') + '更吃力。';
+    } else {
+      tag = '持平'; cls = 'flat';
+      s = '同样 ' + A.sets + ' ' + U + '，' + (G.outName || '输出') + ' ' + pctTxt + '、心率 ' + sgn(dh, 0) + ' bpm → 基本持平。';
+    }
+    return {tag: tag, cls: cls, text: s, dv: dv, dh: dh, dl: dl, de: de, same: same};
+  }
+
+  /* ---------- 力量课判读：看内容重叠 + 容量 ---------- */
+  function topCats(s, k){
+    return s.units.slice().sort(function(x, y){ return (y.sets || 0) - (x.sets || 0); })
+      .slice(0, k || 2).map(function(u){ return u.name + ' ' + (u.sets || 0); }).join(' · ');
+  }
+  function judgeStrength(A, B){
+    var j = jaccard(namesOf(A), namesOf(B));
+    var dSets = pct(B.sets_total, A.sets_total), dReps = pct(B.reps_total, A.reps_total);
+    var dDur = pct(B.dur_s, A.dur_s);
+    if (j < 0.5){
+      return {tag: '内容不同 · 不可比', cls: 'warn', overlap: j, dSets: dSets, dReps: dReps,
+        text: '两次课的动作构成差异大（重叠 ' + Math.round(j * 100) + '%）：A 以 ' + topCats(A) +
+              ' 为主，B 以 ' + topCats(B) + ' 为主 → 不做容量对比，只看时长 / 心率。'};
+    }
+    var tag, cls, tail;
+    if (dSets !== null && dSets >= 10){
+      tag = '容量提升 · 加量'; cls = 'good';
+      tail = '是一次加量课：总量上升了，接下来 48 小时留意恢复（静息心率 / 睡眠）。';
+    } else if (dSets !== null && dSets <= -10){
+      tag = '容量下降 · 减量'; cls = 'warn';
+      tail = '总量下降，若刻意减量属正常；否则可能是时间被压缩或没练完。';
+    } else {
+      tag = '容量持平'; cls = 'flat';
+      tail = '组数基本持平' + (dReps !== null ? '，次数 ' + sgn(dReps, 1) + '%' : '') + '。';
+    }
+    return {tag: tag, cls: cls, overlap: j, dSets: dSets, dReps: dReps,
+      text: '动作构成相近（重叠 ' + Math.round(j * 100) + '%）：总组数 ' + A.sets_total + ' → ' + B.sets_total +
+            '、总次数 ' + A.reps_total + ' → ' + B.reps_total + '、时长 ' + Math.round(A.dur_s / 60) + ' → ' +
+            Math.round(B.dur_s / 60) + ' 分 → ' + tail};
+  }
+
+  /* ---------- 截图工具 ---------- */
+  function kpiTmpl(label, a, b, fmtShow, unit, pctVal, betterUp){
+    var d = pctVal;
+    var cls = (betterUp === null || betterUp === undefined || d === null) ? 'neu'
+      : (d > 0.05 ? (betterUp ? 'up' : 'down') : (d < -0.05 ? (betterUp ? 'down' : 'up') : 'neu'));
+    var arrow = (d === null) ? '' : (d > 0 ? '↑' : (d < 0 ? '↓' : '→'));
+    return '<div class="kpi"><div class="kl"><span>' + label + '</span>' +
+      (d === null ? '' : '<em class="dl ' + cls + '">' + arrow + ' ' + Math.abs(d).toFixed(1) + '%</em>') +
+      '</div><b>' + fmtShow(a) + ' <i>→</i> ' + fmtShow(b) + '</b> <small>' + (unit || '') + '</small></div>';
+  }
+
+  function renderJudge(A, B, G){
+    var html = '';
+    if (G.kind === 'strength'){
+      var js = judgeStrength(A, B);
+      html += '<div class="row"><div class="muted" style="color:var(--ink2);font-size:12px">对比 ' +
+        '<b style="color:var(--ink)">' + esc(A.week) + '</b> → <b style="color:var(--ink)">' + esc(B.week) + '</b>' +
+        ' <span class="muted">' + esc(A.date.slice(5).replace('-', '/')) + ' → ' + esc(B.date.slice(5).replace('-', '/')) + '</span></div>' +
+        '<span class="pill ' + js.cls + '">' + esc(js.tag) + '</span></div>' +
+        '<p class="verdict">' + esc(js.text) + '</p>' +
+        '<div class="kpis">' +
+          kpiTmpl('总组数', A.sets_total, B.sets_total, f0, '组', pct(B.sets_total, A.sets_total), null) +
+          kpiTmpl('总次数', A.reps_total, B.reps_total, f0, '次', pct(B.reps_total, A.reps_total), null) +
+          kpiTmpl('训练时长', A.dur_s, B.dur_s, function(x){ return Math.round(x / 60) + ' 分'; }, '', pct(B.dur_s, A.dur_s), null) +
+          kpiTmpl('平均心率', A.avg_hr, B.avg_hr, f0, 'bpm', pct(B.avg_hr, A.avg_hr), null) +
+        '</div>' +
+        '<p class="note">动作重叠 <b>' + Math.round(js.overlap * 100) + '%</b>（Jaccard：共有动作类别 ÷ 并集）。' +
+          '力量课没有重量/体重字段（手表只记录组数·次数·类别），所以「容量」= 组数与次数，不折算「吨位」。</p>';
+      return html;
+    }
+    var j = judgeGeneral(A, B, G);
+    html += '<div class="row"><div class="muted" style="color:var(--ink2);font-size:12px">对比 ' +
+      '<b style="color:var(--ink)">' + esc(A.week) + '</b> → <b style="color:var(--ink)">' + esc(B.week) + '</b>' +
+      ' <span class="muted">' + esc(A.date.slice(5).replace('-', '/')) + ' → ' + esc(B.date.slice(5).replace('-', '/')) + '</span></div>' +
+      '<span class="pill ' + j.cls + '">' + esc(j.tag) + '</span></div>' +
+      '<p class="verdict">' + esc(j.text) + '</p>';
+    if (G.kind === 'steady'){
+      html += '<div class="kpis">' +
+        kpiTmpl('均配速', A.v, B.v, function(x){ return fmtPace(3600 / x); }, '/km', pct(B.v, A.v), true) +
+        kpiTmpl('平均心率', A.avg_hr, B.avg_hr, f0, 'bpm', pct(B.avg_hr, A.avg_hr), false) +
+        kpiTmpl('训练负荷', A.load, B.load, f0, '', pct(B.load, A.load), null) +
+        kpiTmpl('平均步频', A.cad, B.cad, f0, 'spm', pct(B.cad, A.cad), null) +
+      '</div>' +
+      '<p class="note">效率指数（均速 ÷ 心率）：<b>' + (eff(A) ? eff(A).toFixed(3) : '—') + ' → ' +
+        (eff(B) ? eff(B).toFixed(3) : '—') + '</b>' +
+        (j.de !== null ? '（' + (j.de >= 0 ? '+' : '') + j.de.toFixed(1) + '%）' : '') +
+        '。' + esc(condLine(A, B)) + '</p>';
+    } else {
+      html += '<div class="kpis">' +
+        kpiTmpl('趟均垂直速度', A.v, B.v, f1, 'm/min', pct(B.v, A.v), true) +
+        kpiTmpl('趟均用时', A.work_dur / A.sets, B.work_dur / B.sets, f0, 's', pct(B.work_dur / B.sets, A.work_dur / A.sets), false) +
+        kpiTmpl('平均心率', A.avg_hr, B.avg_hr, f0, 'bpm', pct(B.avg_hr, A.avg_hr), false) +
+        kpiTmpl('训练负荷', A.load, B.load, f0, '', pct(B.load, A.load), null) +
+      '</div>' +
+      '<p class="note">效率指数（垂速 ÷ 心率）：<b>' + (eff(A) ? eff(A).toFixed(3) : '—') + ' → ' +
+        (eff(B) ? eff(B).toFixed(3) : '—') + '</b>' +
+        (j.de !== null ? '（' + (j.de >= 0 ? '+' : '') + j.de.toFixed(1) + '%）' : '') +
+        '。' + esc(condLine(A, B)) + '</p>';
+    }
+    return html;
+  }
+
+  /* ---------- 逐单元折线图（爬楼 / 巡航跑） ---------- */
+  function drawFocus(A, B, G){
+    var key = curMetric(G);
+    var m = METRICS[key] || METRICS.v;
+    var W = 480, H = 226, L = 34, R = 8, T = 26, Bm = 26;
+    var pw = W - L - R, ph = H - T - Bm;
+    var nMax = Math.max(A.units.length, B.units.length);
+    var vals = [];
+    A.units.concat(B.units).forEach(function(u){
+      if (u[key] !== null && u[key] !== undefined) vals.push(Number(u[key]));
+    });
+    if (!vals.length){ $('focusChart').innerHTML = '<p class="hint">该指标没有数据</p>'; return; }
+    var vmin = Math.min.apply(null, vals), vmax = Math.max.apply(null, vals);
+    var pad = Math.max((vmax - vmin) * 0.14, vmax * 0.025 || 1);
+    var nt = niceTicks(vmin - pad, vmax + pad, 3);
+    var lo = nt.lo, hi = nt.hi;
+    function X(i){ return L + (i + 0.5) / nMax * pw; }
+    function Y(v){ return T + (1 - (v - lo) / (hi - lo)) * ph; }
+    var s = '';
+    nt.ticks.forEach(function(t){
+      var y = Y(t);
+      s += '<line x1="' + L + '" y1="' + y.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y.toFixed(1) + '" stroke="rgba(126,205,224,.10)" stroke-width="1"/>';
+      s += '<text x="' + (L - 5) + '" y="' + (y + 3).toFixed(1) + '" font-size="9.5" fill="#6F8A99" text-anchor="end">' +
+        axisFmt(key, t) + '</text>';
+    });
+    for (var i = 0; i < nMax; i++){
+      s += '<text x="' + X(i).toFixed(1) + '" y="' + (H - 7) + '" font-size="9.5" fill="#6F8A99" text-anchor="middle">' +
+        esc(unitLabel(G, i + 1)) + '</text>';
+    }
+    s += '<text x="' + L + '" y="11" font-size="9.5" fill="#6F8A99">' + m.label + ' · ' + m.unit + '</text>';
+
+    function drawSess(sess, color, isA){
+      var out = '', path = '', pts = [];
+      sess.units.forEach(function(u, i){
+        var v = u[key];
+        if (v === null || v === undefined) return;
+        var x = X(i), y = Y(Number(v));
+        pts.push({x: x, y: y, v: Number(v), i: i, u: u});
+        path += (path ? ' L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1);
+      });
+      if (!path) return out;
+      out += '<path d="' + path + '" fill="none" stroke="' + color + '" stroke-width="' +
+        (isA ? '1.8' : '2.3') + '"' + (isA ? ' stroke-dasharray="4 3"' : '') +
+        ' stroke-linejoin="round" stroke-linecap="round"/>';
+      pts.forEach(function(p){
+        var val = mfmt(key, p.v);
+        var tip = unitLabel(G, p.i + 1) + ' · ' + sess.week + ' ' + sess.date.slice(5) + '：' + val + ' ' + m.unit;
+        out += '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (isA ? '3.1' : '3.5') +
+          '" fill="' + (isA ? '#0C151B' : color) + '" stroke="' + color + '" stroke-width="1.7"><title>' +
+          esc(tip) + '</title></circle>';
+        if (!isA)
+          out += '<text x="' + p.x.toFixed(1) + '" y="' + (p.y - 9).toFixed(1) + '" font-size="9.5" fill="#8FE4EF" text-anchor="middle">' + val + '</text>';
+      });
+      return out;
+    }
+    s += drawSess(A, '#7F98A8', true);
+    s += drawSess(B, '#4EC4D6', false);
+    $('focusChart').innerHTML = svgEl(W, H, s);
+    $('focusLegend').innerHTML =
+      '<span><i style="background:#7F98A8"></i>A · ' + esc(A.week) + ' ' + esc(A.date.slice(5)) + '</span>' +
+      '<span><i style="background:var(--cyan)"></i>B · ' + esc(B.week) + ' ' + esc(B.date.slice(5)) + '</span>' +
+      '<span style="color:var(--ink3)">' + esc(m.hint) + '</span>';
+    $('focusHint').innerHTML = esc(G.focusHint || '');
+  }
+
+  /* ---------- 力量：逐动作分组柱状图 ---------- */
+  function drawFocusBars(A, B, G){
+    var key = curMetric(G);
+    var m = METRICS[key] || METRICS.sets;
+    var cats = [], seen = {};
+    [A, B].forEach(function(s){
+      s.units.forEach(function(u){ if (!seen[u.name]){ seen[u.name] = 1; cats.push(u.name); } });
+    });
+    var W = 480, H = 252, L = 30, R = 6, T = 28, Bm = 52;
+    var pw = W - L - R, ph = H - T - Bm;
+    function val(s, name){
+      for (var i = 0; i < s.units.length; i++) if (s.units[i].name === name) return Number(s.units[i][key] || 0);
+      return 0;
+    }
+    var vmax = 1;
+    cats.forEach(function(c){ vmax = Math.max(vmax, val(A, c), val(B, c)); });
+    var nt = niceTicks(0, vmax * 1.15, 3);
+    var hi = nt.hi;
+    var slot = pw / cats.length, bw = Math.min(16, slot * 0.3), gap = Math.min(3, slot * 0.08);
+    function Y(v){ return T + (1 - v / hi) * ph; }
+    var s = '';
+    nt.ticks.forEach(function(t){
+      var y = Y(t);
+      s += '<line x1="' + L + '" y1="' + y.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y.toFixed(1) + '" stroke="rgba(126,205,224,.10)" stroke-width="1"/>';
+      s += '<text x="' + (L - 5) + '" y="' + (y + 3).toFixed(1) + '" font-size="9.5" fill="#6F8A99" text-anchor="end">' + fmtTick(t) + '</text>';
+    });
+    s += '<text x="' + L + '" y="11" font-size="9.5" fill="#6F8A99">' + m.label + ' · ' + m.unit + '</text>';
+    cats.forEach(function(c, i){
+      var cx = L + slot * i + slot / 2;
+      var va = val(A, c), vb = val(B, c);
+      var xa = cx - bw - gap / 2, xb = cx + gap / 2;
+      function bar(x, v, color, isA){
+        if (v <= 0) return '';
+        var y = Y(v), h = Math.max(1, T + ph - y);
+        var out = '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" fill="' +
+          (isA ? 'rgba(127,152,168,.55)' : color) + '"><title>' + esc(c) + ' · ' + (isA ? A.week : B.week) + '：' + v + ' ' + m.unit + '</title></rect>';
+        out += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (y - 4).toFixed(1) + '" font-size="9" fill="' +
+          (isA ? '#8FA9B6' : '#8FE4EF') + '" text-anchor="middle">' + (m.dp ? v.toFixed(m.dp) : Math.round(v)) + '</text>';
+        return out;
+      }
+      s += bar(xa, va, '#4EC4D6', true);
+      s += bar(xb, vb, '#4EC4D6', false);
+      s += '<text x="' + cx.toFixed(1) + '" y="' + (H - 32) + '" font-size="9.5" fill="#8FA9B6" text-anchor="middle">' + esc(c) + '</text>';
+    });
+    // 图例
+    s += '<rect x="' + (L) + '" y="' + (H - 15) + '" width="8" height="8" fill="rgba(127,152,168,.55)"/>' +
+         '<text x="' + (L + 12) + '" y="' + (H - 8) + '" font-size="9" fill="#8FA9B6">A · ' + esc(A.week) + '</text>' +
+         '<rect x="' + (L + 76) + '" y="' + (H - 15) + '" width="8" height="8" fill="#4EC4D6"/>' +
+         '<text x="' + (L + 88) + '" y="' + (H - 8) + '" font-size="9" fill="#8FE4EF">B · ' + esc(B.week) + '</text>';
+    $('focusChart').innerHTML = svgEl(W, H, s);
+    $('focusLegend').innerHTML = '<span style="color:var(--ink3)">' + esc(m.hint) + '</span>';
+    $('focusHint').innerHTML = esc(G.focusHint || '');
+  }
+
+  /* ---------- 趋势小图 ---------- */
+  function miniLine(vals, labels, T, opt){
+    opt = opt || {};
+    var W = 226, H = 152, L = 30, R = 8, Tp = 20, Bm = 20;
+    var pw = W - L - R, ph = H - Tp - Bm;
+    var vmin = Math.min.apply(null, vals), vmax = Math.max.apply(null, vals);
+    var pad = Math.max((vmax - vmin) * 0.22, Math.abs(vmax) * 0.02);
+    var nt = niceTicks(vmin - pad, vmax + pad, 2);
+    var lo = nt.lo, hi = nt.hi;
+    function X(i){ return L + (vals.length === 1 ? pw / 2 : i / (vals.length - 1) * pw); }
+    function Y(v){ return Tp + (1 - (v - lo) / (hi - lo)) * ph; }
+    var s = '';
+    nt.ticks.forEach(function(t){
+      var y = Y(t);
+      s += '<line x1="' + L + '" y1="' + y.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y.toFixed(1) + '" stroke="rgba(126,205,224,.10)" stroke-width="1"/>';
+      s += '<text x="' + (L - 4) + '" y="' + (y + 3).toFixed(1) + '" font-size="9" fill="#6F8A99" text-anchor="end">' +
+        (opt.axisFmt ? opt.axisFmt(t) : fmtTick(t)) + '</text>';
+    });
+    var path = '';
+    for (var i = 0; i < vals.length; i++){
+      var x = X(i), y = Y(vals[i]);
+      path += (path ? ' L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1);
+    }
+    s += '<path d="' + path + '" fill="none" stroke="#4EC4D6" stroke-width="2" stroke-linejoin="round"/>';
+    for (var i = 0; i < vals.length; i++){
+      var x = X(i), y = Y(vals[i]);
+      var hollow = opt.hollow && opt.hollow[i];
+      s += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.3" fill="' + (hollow ? '#0C151B' : '#4EC4D6') + '" stroke="#4EC4D6" stroke-width="1.6"/>';
+      s += '<text x="' + x.toFixed(1) + '" y="' + (y - 8).toFixed(1) + '" font-size="9" fill="#9FD8E2" text-anchor="middle">' + opt.fmt(vals[i]) + '</text>';
+      s += '<text x="' + x.toFixed(1) + '" y="' + (H - 6) + '" font-size="9" fill="#6F8A99" text-anchor="middle">' + esc(labels[i]) + '</text>';
+    }
+    return svgEl(W, H, s);
+  }
+
+  function drawScatter(S, G){
+    var W = 480, H = 212, L = 38, R = 16, T = 22, Bm = 26;
+    var pw = W - L - R, ph = H - T - Bm;
+    var xs = S.map(function(s){ return Number(s.avg_hr); });
+    var ys = S.map(function(s){ return Number(s.v); });
+    var xmin = Math.min.apply(null, xs), xmax = Math.max.apply(null, xs);
+    var ymin = Math.min.apply(null, ys), ymax = Math.max.apply(null, ys);
+    var xp = Math.max((xmax - xmin) * 0.18, 2), yp = Math.max((ymax - ymin) * 0.22, Math.abs(ymax) * 0.02);
+    var ntx = niceTicks(xmin - xp, xmax + xp, 3), nty = niceTicks(ymin - yp, ymax + yp, 3);
+    function X(v){ return L + (v - ntx.lo) / (ntx.hi - ntx.lo) * pw; }
+    function Y(v){ return T + (1 - (v - nty.lo) / (nty.hi - nty.lo)) * ph; }
+    var s = '';
+    nty.ticks.forEach(function(t){
+      var y = Y(t);
+      s += '<line x1="' + L + '" y1="' + y.toFixed(1) + '" x2="' + (W - R) + '" y2="' + y.toFixed(1) + '" stroke="rgba(126,205,224,.10)" stroke-width="1"/>';
+      s += '<text x="' + (L - 5) + '" y="' + (y + 3).toFixed(1) + '" font-size="9.5" fill="#6F8A99" text-anchor="end">' + axisFmt(G.scatterYAxis || 'v', t) + '</text>';
+    });
+    ntx.ticks.forEach(function(t){
+      var x = X(t);
+      s += '<text x="' + x.toFixed(1) + '" y="' + (H - 8) + '" font-size="9.5" fill="#6F8A99" text-anchor="middle">' + fmtTick(t) + '</text>';
+    });
+    s += '<text x="' + (L + 2) + '" y="11" font-size="9.5" fill="#6F8A99">' + esc(G.scatter || '输出') + ' ↑</text>';
+    s += '<text x="' + (W - R) + '" y="' + (H - 2) + '" font-size="9.5" fill="#6F8A99" text-anchor="end">平均心率 bpm →</text>';
+    var lp = '';
+    S.forEach(function(sc){
+      var x = X(Number(sc.avg_hr)), y = Y(Number(sc.v));
+      lp += (lp ? ' L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1);
+    });
+    s += '<path d="' + lp + '" fill="none" stroke="rgba(126,205,224,.28)" stroke-width="1.2" stroke-dasharray="3 3"/>';
+    var lpts = [];
+    S.forEach(function(sc, i){
+      var x = X(Number(sc.avg_hr)), y = Y(Number(sc.v));
+      var hollow = G.kind === 'steady' ? sc.sets < 9 : sc.sets <= 4;
+      var isLast = i === S.length - 1;
+      s += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (isLast ? 5 : 4) + '" fill="' +
+        (hollow ? '#0C151B' : (isLast ? '#4EC4D6' : '#2B6E7C')) + '" stroke="#4EC4D6" stroke-width="1.8"><title>' +
+        esc(sc.week) + ' ' + esc(sc.date) + ' · 平均心率 ' + f0(sc.avg_hr) + ' bpm · ' + esc(G.scatter || '') + ' ' +
+        esc(mfmt('v', sc.v)) + '</title></circle>';
+      lpts.push({x: x, y: y, isLast: isLast,
+                 lab: sc.week + (isLast ? ' · ' + sc.date.slice(5).replace('-', '/') : '')});
+    });
+    // 标签避让：依次尝试 右上/右下/左上/左下/上/下，避开已放标签与数据点（多点聚拢时很关键）
+    var placed = [];
+    function _hit(r){
+      for (var q = 0; q < placed.length; q++){
+        var b = placed[q];
+        if (!(r.x + r.w < b.x || b.x + b.w < r.x || r.y + r.h < b.y || b.y + b.h < r.y)) return true;
+      }
+      return false;
+    }
+    lpts.forEach(function(p){
+      var w = p.lab.length * 5.7 + 2, h = 11;
+      var cand = [[p.x + 7, p.y - 16], [p.x + 7, p.y + 4], [p.x - 7 - w, p.y - 16],
+                  [p.x - 7 - w, p.y + 4], [p.x - w / 2, p.y - 22], [p.x - w / 2, p.y + 12]];
+      var chosen = null;
+      for (var k = 0; k < cand.length && !chosen; k++){
+        var rx = Math.max(L, Math.min(W - R - w, cand[k][0]));
+        var ry = Math.max(12, Math.min(H - Bm - h, cand[k][1]));
+        var r = {x: rx, y: ry, w: w, h: h};
+        var bad = _hit(r);
+        for (var q2 = 0; q2 < lpts.length && !bad; q2++){
+          if (Math.abs(lpts[q2].x - (rx + w / 2)) < w / 2 + 5 && ry - 3 <= lpts[q2].y && lpts[q2].y <= ry + h + 3) bad = true;
+        }
+        if (!bad) chosen = r;
+      }
+      if (!chosen) chosen = {x: Math.max(L, Math.min(W - R - w, p.x + 7)),
+                             y: Math.max(12, Math.min(H - Bm - h, p.y - 16)), w: w, h: h};
+      placed.push(chosen);
+      s += '<text x="' + chosen.x.toFixed(1) + '" y="' + (chosen.y + 9).toFixed(1) + '" font-size="9.5" fill="' +
+        (p.isLast ? '#8FE4EF' : '#8FA9B6') + '">' + esc(p.lab) + '</text>';
+    });
+    $('scatter').innerHTML = svgEl(W, H, s);
+  }
+
+  function drawTrends(S, G){
+    var labels = S.map(function(s){ return s.week; });
+    var specs = G.trend || [];
+    var boxes = ['trV', 'trHR'];
+    var heads = ['trH1', 'trH2'];
+    for (var i = 0; i < 2; i++){
+      var sp = specs[i];
+      if (!sp){ $(boxes[i]).innerHTML = ''; continue; }
+      var vals = S.map(function(s){ return Number(s[sp.key]); });
+      var hollow = S.map(function(s){ return (G.kind === 'steady' ? s.sets < 9 : s.sets <= 4); });
+      if (G.kind === 'strength') hollow = S.map(function(){ return false; });
+      var isPace = sp.key === 'pace';
+      var opt = {hollow: hollow,
+                 fmt: isPace ? fmtPace : function(v){ return sp.dp ? Number(v).toFixed(sp.dp) : Math.round(v); },
+                 axisFmt: isPace ? fmtPace : sp.axisFmt};
+      $(boxes[i]).innerHTML = miniLine(vals, labels, 0, opt);
+      if (heads[i]) $(heads[i]).innerHTML = esc(sp.label) + (sp.unit ? '<em>' + esc(sp.unit) + '</em>' : '');
+    }
+  }
+
+  /* 力量：每次课练了什么（按周列动作） */
+  function drawStrengthWeeks(S){
+    var html = '<div class="wklist">';
+    S.forEach(function(s){
+      var cats = s.units.slice().sort(function(x, y){ return (y.sets || 0) - (x.sets || 0); })
+        .slice(0, 4).map(function(u){ return u.name + ' ' + u.sets; }).join(' · ');
+      html += '<div><b>' + esc(s.week) + '</b><span>' + esc(s.date.slice(5).replace('-', '/')) + '</span>' + esc(cats) +
+        (s.units.length > 4 ? ' …' : '') + '</div>';
+    });
+    html += '</div>';
+    $('scatter').innerHTML = html;
+  }
+
+  /* ---------- 条件 ---------- */
+  function condLine(A, B){
+    var a = [], b = [];
+    if (A.sleep_score != null) a.push('睡眠 ' + A.sleep_score + ' 分');
+    if (B.sleep_score != null) b.push('睡眠 ' + B.sleep_score + ' 分');
+    if (A.hrv != null) a.push('HRV ' + A.hrv);
+    if (B.hrv != null) b.push('HRV ' + B.hrv);
+    if (A.temp_c != null) a.push('气温 ' + A.temp_c + '℃');
+    if (B.temp_c != null) b.push('气温 ' + B.temp_c + '℃');
+    if (!a.length) return '';
+    return '当次条件｜A：' + a.join(' · ') + '；B：' + b.join(' · ') + '。';
+  }
+  function condTable(A, B){
+    function row(k, fn){
+      return '<div class="k">' + k + '</div><div class="a">' + fn(A) + '</div><div class="b">' + fn(B) + '</div>';
+    }
+    return '<div class="cond">' +
+      '<div class="h">指标</div>' +
+      '<div class="h a" style="text-align:right">A · ' + esc(A.week) + '</div>' +
+      '<div class="h b" style="text-align:right">B · ' + esc(B.week) + '</div>' +
+      row('睡眠评分', function(s){ return s.sleep_score == null ? '—' : s.sleep_score + ' 分'; }) +
+      row('睡眠时长', function(s){ return s.sleep_h == null ? '—' : s.sleep_h + ' h'; }) +
+      row('夜间 HRV', function(s){ return s.hrv == null ? '—' : f0(s.hrv); }) +
+      row('静息心率', function(s){ return s.rhr == null ? '—' : s.rhr + ' bpm'; }) +
+      row('气温', function(s){ return s.temp_c == null ? '—' : s.temp_c + ' ℃ ' + (s.weather || ''); }) +
+      row('训练效果', function(s){ return (s.te_aero == null ? '—' : '有氧 ' + s.te_aero + ' / 无氧 ' + s.te_anaero); }) +
+      '</div>';
+  }
+
+  /* ---------- 明细表 ---------- */
+  function sectxt(sec){ return sec || '—'; }
+  function tableFor(sess, side, G){
+    var head = '', rows = '', cols = '', ncol = 0;
+    var title = '';
+    if (G.kind === 'strength'){
+      title = '<div class="tbl-h"><b>' + side + ' · ' + esc(sess.week) + '</b><span>' +
+        esc(sess.date.slice(5).replace('-', '/')) + ' · ' + sess.sets_total + ' 组 · 总次数 ' + sess.reps_total +
+        ' · ' + Math.round(sess.dur_s / 60) + ' 分 · 均心率 ' + f0(sess.avg_hr) + '</span></div>';
+      cols = '<colgroup><col style="width:34%"><col style="width:20%"><col style="width:22%"><col style="width:24%"></colgroup>';
+      head = '<thead><tr><th>动作类别</th><th>组数</th><th>次数</th><th>总时长 s</th></tr></thead>';
+      rows = sess.units.map(function(u){
+        return '<tr><td>' + esc(u.name) + '</td><td>' + f0(u.sets) + '</td><td>' + f0(u.reps) +
+          '</td><td class="dim">' + f0(u.dur) + '</td></tr>';
+      }).join('');
+      rows += '<tfoot><tr><td>合计</td><td>' + f0(sess.sets_total) + '</td><td>' + f0(sess.reps_total) +
+        '</td><td>' + f0(sess.dur_total) + '</td></tr></tfoot>';
+      return title + '<table>' + cols + head + '<tbody>' + rows + '</tbody></table>';
+    }
+    if (G.kind === 'steady'){
+      title = '<div class="tbl-h"><b>' + side + ' · ' + esc(sess.week) + '</b><span>' +
+        esc(sess.date.slice(5).replace('-', '/')) + ' · ' + sess.sets + ' 个整公里 · 均配速 ' + fmtPace(sess.pace) +
+        ' · 均心率 ' + f0(sess.avg_hr) + ' · 距离 ' + f1(sess.dist_km) + ' km</span></div>';
+      cols = '<colgroup><col style="width:14%"><col style="width:15%"><col style="width:12%"><col style="width:12%">' +
+        '<col style="width:12%"><col style="width:12%"><col style="width:11%"><col style="width:12%"></colgroup>';
+      head = '<thead><tr><th>公里</th><th>配速</th><th>均心率</th><th>峰值</th><th>步频</th><th>步幅</th><th>功率</th><th>爬升 m</th></tr></thead>';
+      rows = sess.units.map(function(u){
+        return '<tr><td>第 ' + u.n + ' km</td><td class="' + (u.pace === sess.bestPace ? 'best' : '') + '">' + fmtPace(u.pace) +
+          '</td><td>' + f0(u.hr) + '</td><td>' + f0(u.hrmax) + '</td><td>' + f0(u.cad) +
+          '</td><td>' + f0(u.stride) + '</td><td>' + f0(u.pwr) + '</td><td class="dim">' + f0(u.gain) + '</td></tr>';
+      }).join('');
+      return title + '<table>' + cols + head + '<tbody>' + rows + '</tbody></table>';
+    }
+    title = '<div class="tbl-h"><b>' + side + ' · ' + esc(sess.week) + '</b><span>' +
+      esc(sess.date.slice(5).replace('-', '/')) + ' · ' + sess.sets + ' 趟 · 总趟时 ' + fmtDur(sess.work_dur) +
+      ' · 垂速 ' + f1(sess.v) + ' m/min · 均心率 ' + f0(sess.avg_hr) + '</span></div>';
+    cols = '<colgroup><col style="width:15%"><col style="width:11%"><col style="width:11%"><col style="width:14%">' +
+      '<col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:14%"></colgroup>';
+    head = '<thead><tr><th>趟</th><th>用时 s</th><th>爬升 m</th><th>垂速</th><th>均心率</th><th>峰值</th><th>功率 W</th><th>恢复</th></tr></thead>';
+    rows = sess.units.map(function(u){
+      return '<tr><td>第 ' + u.n + ' 趟</td><td>' + f0(u.dur) + '</td><td>' + f0(u.gain) +
+        '</td><td class="' + (u.v === sess.bestV ? 'best' : '') + '">' + f1(u.v) + '</td><td>' + f0(u.hr) +
+        '</td><td>' + f0(u.hrmax) + '</td><td>' + f0(u.pwr) + '</td><td class="dim">' +
+        (u.rest_dur == null ? '—' : f0(u.rest_dur) + 's') + '</td></tr>';
+    }).join('');
+    return title + '<table>' + cols + head + '<tbody>' + rows + '</tbody></table>';
+  }
+
+  function howBody(G){
+    var h = G.how || {};
+    var out = (h.items || []).map(function(it){
+      return '<div class="it"><b>' + esc(it.k) + '</b><span>' + esc(it.v) + '</span></div>';
+    }).join('');
+    if (h.excluded && h.excluded.length){
+      out += '<h4>没有并进这组的课</h4>' + h.excluded.map(function(x){
+        return '<div class="it"><b>' + esc(x.date) + '</b><span>' + esc(x.name) + ' —— <span class="ex">' + esc(x.why) + '</span></span></div>';
+      }).join('');
+    }
+    return out;
+  }
+  function notesBody(GOut){
+    return (GOut.notes || []).map(function(n){
+      return '<div class="it"><b>' + esc(n.k) + '</b><span>' + esc(n.v) + '</span></div>';
+    }).join('');
+  }
+
+  /* ---------- 整页渲染 ---------- */
+  function render(){
+    var G = curGroup(), S = G.sessions;
+    var A = S[state.a], B = S[state.b];
+    var key = curMetric(G);
+    var html = '';
+
+    html += '<header><div class="kicker">同类训练对比 · 样例</div>' +
+      '<h1>' + h1Html(G) + '</h1>' +
+      '<p class="sub">' + esc(G.subline) + '</p>' +
+      '<div class="gtabs">' + GROUPS.map(function(g, i){
+        return '<button type="button" class="' + (i === state.g ? 'on' : '') + '" onclick="window.CMP.setG(' + i + ')">' + esc(g.chips) + '</button>';
+      }).join('') + '</div></header>';
+
+    html += '<section class="card cut">' + renderJudge(A, B, G) + '</section>';
+
+    /* 逐单元对比 */
+    var title = G.kind === 'strength' ? '逐动作对比' : '逐' + esc(G.unitName) + '对比';
+    var side = G.kind === 'strength' ? '按动作类别对齐：A 灰 · B 青（组数 / 次数）' : '按' + esc(G.unitName) + '序对齐，看后程掉没掉';
+    html += '<section class="card"><div class="row"><h2>' + title + '</h2>' +
+      '<span class="muted">' + side + '</span></div>' +
+      '<div class="abl"><span>A</span><select id="selA" onchange="window.CMP.setA(this.value)">' + opts(state.a, G) + '</select>' +
+      '<span class="to">→</span><span>B</span><select id="selB" onchange="window.CMP.setB(this.value)">' + opts(state.b, G) + '</select></div>' +
+      '<div class="seg" id="seg">' + segButtons(G) + '</div>' +
+      '<div class="chart" id="focusChart"></div>' +
+      '<div class="legend" id="focusLegend"></div>' +
+      '<p class="hint" id="focusHint"></p>' +
+      '<div class="row" style="margin-top:8px;justify-content:flex-start;gap:6px">' +
+        quickBtn('最近两次', Math.max(0, S.length - 2), S.length - 1) +
+        quickBtn('首尾对比', 0, S.length - 1) +
+        '<span class="muted">快速对比</span></div>' +
+      '</section>';
+
+    /* 趋势 */
+    html += '<section class="card"><div class="row"><h2>全部 ' + G.n + ' 次 · 趋势</h2>' +
+      '<span class="muted">' + esc(G.hollowTip || '') + '</span></div>' +
+      '<div class="mini-grid">' +
+        '<div><div class="mini-h" id="trH1"></div><div id="trV"></div></div>' +
+        '<div><div class="mini-h" id="trH2"></div><div id="trHR"></div></div>' +
+      '</div>' +
+      '<div class="mini-h" style="margin-top:10px">' + (G.kind === 'strength' ? '每周练了什么' : '效率图') +
+      (G.kind === 'strength' ? '<em>动作类别 + 组数（前 4）</em>' : '<em>' + esc(G.scatterTip || '越靠左上 = 用更低心率跑出更高输出') + '</em>') + '</div>' +
+      '<div id="scatter"></div>' +
+      '</section>';
+
+    /* 明细表 */
+    html += '<section class="card"><div class="row"><h2>' + (G.kind === 'strength' ? '动作明细' : '每' + esc(G.unitName) + '明细') + '</h2>' +
+      '<span class="muted">选中对比的 A / B 两次</span></div>' + tableFor(A, 'A', G) + tableFor(B, 'B', G) + '</section>';
+
+    /* 条件 */
+    html += '<section class="card"><h2>当次条件</h2>' + condTable(A, B) +
+      '<p class="hint">判断训练效果前先看条件：如果本次睡眠/HRV 更差却练得更好，提升更可信；' +
+      '如果条件明显更好，进步可能要打折扣。</p></section>';
+
+    html += '<details class="card fold"><summary>这 ' + G.n + ' 次是怎么归到一组的？</summary>' +
+      '<div class="fold-body">' + howBody(G) + '</div></details>';
+
+    html += '<details class="card fold"><summary>判定口径与局限</summary><div class="fold-body notes">' +
+      notesBody(G) + '</div></details>';
+
+    html += '<p class="foot">样例原型 · 真实数据来自本机 garmin.db（' + G.n + ' 次课）· 生成于 ' +
+      esc(DATA.generated) + '</p>';
+
+    $('app').innerHTML = html;
+
+    if (G.kind === 'strength'){
+      drawFocusBars(A, B, G);
+      drawTrends(S, G);
+      drawStrengthWeeks(S);
+    } else {
+      drawFocus(A, B, G);
+      drawTrends(S, G);
+      drawScatter(S, G);
+    }
+  }
+
+  function h1Html(G){
+    var h = esc(G.head || '');
+    if (G.hl){
+      var e = esc(G.hl);
+      if (h.indexOf(e) >= 0) return h.replace(e, '<em>' + e + '</em>');
+    }
+    return h;
+  }
+  function opts(sel, G){
+    var S = G.sessions, out = [];
+    for (var i = 0; i < S.length; i++){
+      out.push('<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' + esc(sessLabel(S[i])) + '</option>');
+    }
+    return out.join('');
+  }
+  function sessLabel(s){
+    return s.week + ' · ' + s.date.slice(5).replace('-', '/') + ' · ' + s.short;
+  }
+  function segButtons(G){
+    var cur = curMetric(G);
+    return G.metrics.map(function(k){
+      var m = METRICS[k] || {};
+      return '<button type="button" class="' + (k === cur ? 'on' : '') +
+        '" onclick="window.CMP.setMetric(\'' + k + '\')">' + esc(m.label || k) + '</button>';
+    }).join('');
+  }
+  function quickBtn(label, a, b){
+    return '<button type="button" style="background:transparent;border:1px solid var(--line2);' +
+      'color:var(--ink2);font-family:inherit;font-size:11px;line-height:1;padding:4px 8px;cursor:pointer" ' +
+      'onclick="window.CMP.setPair(' + a + ',' + b + ')">' + label + '</button>';
+  }
+
+  window.CMP = {
+    setG: function(i){
+      i = idxOr(i, GROUPS.length, 0);
+      if (i === state.g) return;
+      state.g = i;
+      var p = pickPair(GROUPS[i]);
+      state.a = p[0]; state.b = p[1]; state.metric = '';
+      try { history.replaceState(null, '', '?g=' + GROUPS[i].id); } catch (e) {}
+      render();
+    },
+    setA: function(v){ state.a = idxOr(v, SS().length, state.a); render(); },
+    setB: function(v){ state.b = idxOr(v, SS().length, state.b); render(); },
+    setMetric: function(k){ if (curGroup().metrics.indexOf(k) >= 0){ state.metric = k; render(); } },
+    setPair: function(a, b){ state.a = idxOr(a, SS().length, state.a); state.b = idxOr(b, SS().length, state.b); render(); }
+  };
+
+  // 每组每课的最佳值（表格高亮）：爬楼取最大垂速、巡航取最小配速
+  GROUPS.forEach(function(G){
+    G.sessions.forEach(function(s){
+      var best = null;
+      if (G.kind === 'steady'){
+        s.units.forEach(function(u){ if (u.pace != null && (best === null || u.pace < best)) best = u.pace; });
+        s.bestPace = best;
+      } else if (G.kind !== 'strength'){
+        s.units.forEach(function(u){ if (u.v != null && (best === null || u.v > best)) best = u.v; });
+        s.bestV = best;
+      }
+    });
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
