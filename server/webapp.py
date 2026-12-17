@@ -680,6 +680,9 @@ def _webify(html: str) -> str:
         ('action="/history"', 'action="/app/history"'),
         ('href="/history?', 'href="/app/history?'),
         ('href="/history"', 'href="/app/history"'),
+        ('action="/compare"', 'action="/app/compare"'),
+        ('href="/compare?', 'href="/app/compare?'),
+        ('href="/compare"', 'href="/app/compare"'),
         ('href="/view?', 'href="/app/view?'),
         ('action="/view"', 'action="/app/view"'),
         ('href="/plan?', 'href="/app/plan?'),
@@ -5379,6 +5382,11 @@ def handle_get(handler) -> None:
         return _today_page(handler, me, qs)
     if path == "/app/history":
         return _history_page(handler, me, qs)
+    if path == "/app/compare":
+        # 同类训练对比（二级页）：整页走 web_render 的 compare，返回入口是历史。
+        uid = int(me["user_id"])
+        html = _render(uid, "compare", qs)
+        return _send_html(handler, _shell(html, "/app/history", _banner(uid)))
     if path == "/app/monthly":
         return _monthly_page(handler, me, qs)
     if path == "/app/weekly":

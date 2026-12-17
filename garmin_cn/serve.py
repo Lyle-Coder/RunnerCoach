@@ -370,6 +370,13 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._html(cached_page(
                 "history?" + (u.query or ""),
                 lambda: history.history_page(parse_qs(u.query))))
+        if u.path in ("/compare", "/compare.html"):
+            # 同类训练对比：A/B/指标走查询参数，纯服务端渲染；同页切参数缓存按整串区分
+            from . import compare as _CMP
+
+            return self._html(cached_page(
+                "compare?" + (u.query or ""),
+                lambda: _CMP.compare_page(parse_qs(u.query))))
         if u.path in ("/me", "/me.html"):
             # 2.1.12 起 `/me` 就是这一页本身（以前会 303 到 SPA 的我的页）。
             return self._html(cached_page("me", ui.me_page))

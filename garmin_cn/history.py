@@ -356,7 +356,7 @@ def history_page(qs: dict) -> str:
     sport_name = "骑行" if stats_kind == "bike" else "运动" if stats_kind == "all" else "跑步"
     volume_name = "骑行里程" if stats_kind == "bike" else "运动距离" if stats_kind == "all" else "跑量"
     mode = _one(qs, "mode", "list")
-    if mode not in ("list", "week", "month", "year"):
+    if mode not in ("list", "week", "month", "year", "compare"):
         mode = "list"
     try:
         offset = max(0, int(_one(qs, "offset", "0") or 0))
@@ -445,11 +445,13 @@ def history_page(qs: dict) -> str:
     # 原来是两排散装 chip，选中态靠加个绿点，看不出「这是一组单选」。
     switch = ('<div class="seg">' + mchip("活动列表", "list") +
               mchip("按周", "week") + mchip("按月", "month") +
-              mchip("按年", "year") + '</div>')
-    switch += '<div class="seg">' + ''.join(
-        f'<a class="{"ok" if stats_kind == key else ""}" '
-        f'href="/history?{_q(mode=mode, type=key)}" data-nopush>{label}</a>'
-        for key, label in (("run", "跑步"), ("bike", "骑行"), ("all", "全部运动"))) + '</div>'
+              mchip("按年", "year") + mchip("同类", "compare") + '</div>')
+    if mode != "compare":
+        # 「同类」看的是课程主题维度，和 跑步/骑行 的运动类型筛选无关
+        switch += '<div class="seg">' + ''.join(
+            f'<a class="{"ok" if stats_kind == key else ""}" '
+            f'href="/history?{_q(mode=mode, type=key)}" data-nopush>{label}</a>'
+            for key, label in (("run", "跑步"), ("bike", "骑行"), ("all", "全部运动"))) + '</div>'
 
     # ---- 分组视图
     # `sel` 是「当前选中的周期 key」。点下面任意一行都会带着它回到本粒度，
@@ -522,6 +524,12 @@ def history_page(qs: dict) -> str:
              for y in years], "year", kind, sel)
         grouping = ui.sec("按年份", switch + chart
                           + '<div style="margin-top:10px">' + groups + '</div>')
+    elif mode == "compare":
+        # 同类训练对比：按课程主题自动归组，点卡片进 /compare?g=…
+        # 口径与判读都在 similar.py，页面在 compare.py；这里只摆入口卡片。
+        from . import compare as _CMP
+
+        grouping = ui.sec("同类训练", switch + _CMP.groups_list_html())
     else:
         grouping = ui.sec("按周期查看", switch)
 
@@ -641,5 +649,10 @@ def history_page(qs: dict) -> str:
         gap_note = ""
 
     body = ui.sec("概览", hero + gap_note) + grouping + detail
+    page_css = ""
+    if mode == "compare":
+        from . import compare as _CMP
+
+        page_css = _CMP.CSS
     return ui.page("HISTORY · 历史", "历史数据",
-                   "按周、月、年回顾你的训练与里程", body, chips)
+                   "按周、月、年回顾你的训练与里程", body, chips, css=page_css)

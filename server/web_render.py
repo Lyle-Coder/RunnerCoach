@@ -34,6 +34,11 @@ def main() -> int:
         html = history.history_page(qs)
     elif kind == "view":
         html = history.view_page(qs)
+    elif kind == "compare":
+        # 同类训练对比：和 App 同一份（compare.compare_page，纯服务端渲染 + inline SVG）。
+        from garmin_cn import compare
+
+        html = compare.compare_page(qs)
     elif kind == "monthly":
         # 月度回顾画报：和 App 同一份 build_html。这里直接返回整页 HTML
         # （自带 <html>），不落盘——服务器上没有 WebView 去截它，

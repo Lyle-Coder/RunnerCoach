@@ -1055,6 +1055,129 @@ def run() -> int:
     assert "planRefresh" in pp
     assert ('class="plan-hero"' in pp) or ("还没读到训练计划" in pp)
 
+    # ---- 同类训练对比（similar 归组/判读 + compare 页面 + 历史「同类」分段） --------
+    # 口径：爬楼按上行趟垂速、巡航跑按整公里配速、力量按动作类别容量；
+    # 页面是服务端渲染（A/B/指标走查询参数）。这里用合成库把三条链路都跑一遍，
+    # 防止改动把「内容不同的力量课」误判成退步、或把 /compare 路由弄丢。
+    from garmin_cn import compare as CMP
+    from garmin_cn import similar as SM
+
+    _cdir = Path(tempfile.mkdtemp())
+    _cdb = _cdir / "garmin.db"
+    _cst = Store(_cdb)
+    _ctoday = dt.date.today()
+    try:
+        def _add_act(aid, days_ago, name, typ, dur, hr, load, raw, dist=0.0, laps=None):
+            d = (_ctoday - dt.timedelta(days=days_ago)).isoformat()
+            _cst.conn.execute(
+                "insert or replace into activities(activity_id,date,start_ts,type,name,"
+                "duration_s,distance_m,avg_hr,max_hr,load,raw) values(?,?,?,?,?,?,?,?,?,?,?)",
+                (aid, d, f"{d} 12:00", typ, name, dur, dist, hr, hr + 20, load,
+                 json.dumps(raw, ensure_ascii=False)))
+            if laps is not None:
+                _cst.conn.execute(
+                    "insert or replace into activity_detail(activity_id,payload) values(?,?)",
+                    (aid, json.dumps({"laps": laps}, ensure_ascii=False)))
+
+        def _stair_laps(n, up_dur=100.0):
+            out = []
+            for i in range(n):
+                out.append({"dist_m": 240.0, "dur_s": up_dur, "ele_gain": 46.0,
+                            "hr_avg": 150 + i, "hr_max": 172, "pwr_avg": 300, "cad": 160})
+                out.append({"dist_m": 240.0, "dur_s": 120.0, "ele_gain": 2.0,
+                            "hr_avg": 135, "hr_max": 150})
+            return out
+
+        def _km_laps(pace_s=300):
+            return [{"dist_m": 1000.0, "dur_s": pace_s, "pace_s": pace_s,
+                     "hr_avg": 145, "hr_max": 160, "cad": 185, "stride": 110,
+                     "pwr_avg": 250, "ele_gain": 5} for _ in range(2)]
+
+        _add_act("c_s1", 21, "西安市 - W5 周四 12层×2", "running", 440, 148, 80,
+                 {"calories": 210}, laps=_stair_laps(2, 100.0))
+        _add_act("c_s2", 14, "西安市 - W6 周四 12层×2", "running", 430, 146, 78,
+                 {"calories": 205}, laps=_stair_laps(2, 95.0))
+        _add_act("c_s3", 7, "西安市 - W7 周四 12层×1", "running", 220, 140, 40,
+                 {}, laps=_stair_laps(1, 100.0))
+        _add_act("c_e1", 21, "西安市 - W5 周五 8km@E", "running", 2400, 145, 67,
+                 {"averageSpeed": 3.33}, dist=8000.0, laps=_km_laps(300))
+        _add_act("c_e2", 14, "西安市 - W6 周五 8km@E", "running", 2300, 147, 70,
+                 {"averageSpeed": 3.48}, dist=8000.0, laps=_km_laps(287))
+        # 力量：W5 / W7 同内容（后者加量），W6 名为力量A 但只有俯卧撑 → 不可比
+        _add_act("c_t1", 21, "W5 周三 力量A 臀腿", "strength_training", 2100, 105, 20,
+                 {"summarizedExerciseSets": [
+                     {"category": "SQUAT", "sets": 4, "reps": 40, "duration": 600000},
+                     {"category": "LUNGE", "sets": 4, "reps": 40, "duration": 600000}]})
+        _add_act("c_t2", 14, "W6 周三 力量A 臀腿", "strength_training", 900, 100, 10,
+                 {"summarizedExerciseSets": [
+                     {"category": "PUSH_UP", "sets": 3, "reps": 30, "duration": 300000}]})
+        _add_act("c_t3", 7, "W7 周三 力量A 臀腿", "strength_training", 2400, 108, 24,
+                 {"summarizedExerciseSets": [
+                     {"category": "SQUAT", "sets": 6, "reps": 60, "duration": 700000},
+                     {"category": "LUNGE", "sets": 5, "reps": 50, "duration": 700000}]})
+        _cst.conn.commit()
+    finally:
+        _cst.conn.close()
+
+    _cg = SM.groups(_cdb, _ctoday)
+    _by = {g["id"]: g for g in (_cg.get("groups") or [])}
+    assert set(_by) == {"stair", "steady", "strength"}, f"三类型没全部归组：{_cg.get('errors')}"
+    # 爬楼：46 m / 100 s → 垂速 27.6；只有 1 趟的课要进「没并进这组」并写明理由
+    _sg = _by["stair"]
+    assert _sg["n"] == 2 and _sg["sessions"][0]["v"] == 27.6, _sg["sessions"][0]
+    assert any("只有 1 趟" in x["why"] for x in _sg["how"]["excluded"]), \
+        "只有 1 趟的爬楼课没被排除出对比组"
+    _sa, _sb = SM.find_indexes(_sg)
+    assert SM.judge(_sg["sessions"][_sa], _sg["sessions"][_sb], _sg)["tag"] == "进步 · 效率提升"
+    # 巡航跑：按整公里自动圈对齐，配速格式 mm′ss″
+    _eg = _by["steady"]
+    _ea, _eb = SM.find_indexes(_eg)
+    assert _eg["sessions"][_ea]["sets"] == 2 and _eg["sessions"][_ea]["pace"] == 300
+    assert CMP._fmt_pace(300) == "5′00″"
+    # 力量：内容不同（Jaccard<50%）不可比；同内容才比容量，且默认配对跳过不可比的课
+    _tg = _by["strength"]
+    _ts = _tg["sessions"]
+    assert SM.judge_strength(_ts[0], _ts[1])["tag"] == "内容不同 · 不可比", \
+        "内容不同的力量课没被拦住（会误报容量退步）"
+    _ta, _tb = SM.find_indexes(_tg)
+    assert (_ta, _tb) == (0, 2), f"力量默认配对没跳过内容不同的课：{(_ta, _tb)}"
+    assert SM.judge_strength(_ts[_ta], _ts[_tb])["tag"] == "容量提升 · 加量"
+
+    # 页面：只读临时库（GARMIN_HOME 指过去），服务端渲染出图表/表格/返回链接
+    _old_home = os.environ.get("GARMIN_HOME")
+    _chome = Path(tempfile.mkdtemp())
+    (_chome / "data").mkdir(parents=True)
+    shutil.copyfile(_cdb, _chome / "data" / "garmin.db")
+    os.environ["GARMIN_HOME"] = str(_chome)
+    try:
+        _ch = CMP.compare_page({"g": ["stair"]})
+        assert "同类训练" in _ch and "<svg" in _ch and "cmp-best" in _ch, "对比页没渲染出图表/表格"
+        assert 'href="/history?mode=compare"' in _ch, "对比页返回没回「同类」分段"
+        _ch2 = CMP.compare_page({"g": ["stair"], "a": ["0"], "b": ["1"], "metric": ["hr"]})
+        assert 'class="ok" href="/compare?' in _ch2 and "均心率" in _ch2
+        _hl = CMP.groups_list_html()
+        assert "/compare?g=stair" in _hl and "cmp-gcard" in _hl
+        _ch3 = CMP.compare_page({"g": ["strength"]})
+        assert "逐动作对比" in _ch3, "力量组没走逐动作柱状图"
+    finally:
+        if _old_home is None:
+            os.environ.pop("GARMIN_HOME", None)
+        else:
+            os.environ["GARMIN_HOME"] = _old_home
+        shutil.rmtree(_chome, ignore_errors=True)
+        shutil.rmtree(_cdir, ignore_errors=True)
+    _hcmp = HW.history_page({"mode": ["compare"]})
+    assert "同类" in _hcmp and "mode=compare" in _hcmp, "历史页缺「同类」分段"
+    if "/compare?g=" in _hcmp:
+        assert "查看对比" in _hcmp
+    _srvsrc2 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert '"/compare"' in _srvsrc2 and "compare_page" in _srvsrc2, "服务端没有 /compare 路由"
+    _wb2 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert '"/app/compare"' in _wb2 and "href=\"/compare?" in _wb2, \
+        "网页版没接住 /compare（历史页点「查看对比」会 404）"
+    _wr2 = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
+    assert 'kind == "compare"' in _wr2, "网页版渲染子进程没有 compare 分支"
+
     # 训练计划：「计划」和「已完成」必须分开。
     # workout / race = 计划；带 activityId 的 activity = 完成证据；
     # 没有 activityId 的 activity 是「计划活动」，日期在过去也不能算完成。
