@@ -30,6 +30,36 @@ ICONS: dict[str, str] = {
         '<path d="M10 20a2.2 2.2 0 0 0 4 0"/>'
         '<path d="M4 4l16 16"/>'
     ),
+    # 运动类型：历史活动列表左侧分类图标
+    "run": (
+        '<circle cx="15" cy="5.5" r="2"/>'
+        '<path d="M9 11l3-2 3 2 2.5-1.5"/>'
+        '<path d="M12 9l-2 5.5 4 2.5-1.5 4.5"/>'
+        '<path d="M10 14.5l-4.5 2.5"/>'
+    ),
+    "bike": (
+        '<circle cx="6.5" cy="16.5" r="3.5"/>'
+        '<circle cx="17.5" cy="16.5" r="3.5"/>'
+        '<path d="M6.5 16.5L10.5 9.5h4.5l2.5 7"/>'
+        '<path d="M10.5 9.5l2 7h-6"/>'
+        '<path d="M13 6.5h3"/>'
+    ),
+    "swim": (
+        '<circle cx="15.5" cy="7.5" r="2"/>'
+        '<path d="M6 12.5l4-2.5 4 2.5 3-1.5"/>'
+        '<path d="M3.5 17.5c1.5-1 3-1 4.5 0s3 1 4.5 0 3-1 4.5 0 3 1 3.5 0"/>'
+    ),
+    "strength": (
+        '<path d="M6 9v6M18 9v6M3.5 10.5v3M20.5 10.5v3M6 12h12"/>'
+    ),
+    "walk": (
+        '<circle cx="13" cy="5.5" r="2"/>'
+        '<path d="M10.5 20l1.5-5.5 2.5 2 1 3.5"/>'
+        '<path d="M12 10l-2.5 2.5M12 10l3 2.5"/>'
+    ),
+    "sport": (
+        '<path d="M3 13h4l2.2-6 3.2 12 2.4-7.5H21"/>'
+    ),
 }
 
 
@@ -119,3 +149,21 @@ def ico(name: str, size: int = 18, cls: str = "") -> str:
         'stroke="currentColor" stroke-width="1.7" stroke-linecap="round" '
         'stroke-linejoin="round" aria-hidden="true">' + path + "</svg>"
     )
+
+
+def sport_ico(kind: str, size: int = 18) -> str:
+    """按活动 type 返回对应运动分类线性 SVG 图标。"""
+    k = str(kind or "").lower()
+    if any(x in k for x in ("run", "trail", "treadmill", "track")):
+        name = "run"
+    elif any(x in k for x in ("cycl", "bik", "ride")):
+        name = "bike"
+    elif "swim" in k:
+        name = "swim"
+    elif any(x in k for x in ("strength", "gym", "weight", "hiit", "train")):
+        name = "strength"
+    elif any(x in k for x in ("walk", "hik")):
+        name = "walk"
+    else:
+        name = "sport"
+    return ico(name, size)

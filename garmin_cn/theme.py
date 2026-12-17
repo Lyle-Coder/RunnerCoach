@@ -463,6 +463,10 @@ body::before{background:radial-gradient(900px 520px at 78% -8%,
   var(--bg) 30%)}
 .btn.primary{color:var(--ink-inv)}
 .msg.u{color:var(--ink-inv)}
+.rb .rb-mu .sil{fill:rgba(15,23,42,.12)}
+.rb .rb-mu .ms{fill:rgba(15,23,42,.22)}
+.rb .rb-mu .m2{fill:var(--brand);opacity:.40}
+.rb .rb-mu .m1{fill:var(--brand);opacity:.82}
 """)
 
 _DARK_TMPL = Template("""
@@ -513,6 +517,7 @@ body::before{background:radial-gradient(900px 520px at 78% -8%,
 """)
 
 _ARKNIGHTS_UI = """
+:root{--native-chamfer:1}
 /* arknights 形状层（C 版：纸青灰底 + 白卡 + 切角 + 深墨压阵）。
    切角描边：边框色铺 border-box、卡面铺 padding-box，clip-path 切角时斜边自然露线。 */
 body{background:
@@ -643,14 +648,17 @@ body::before{background-image:
 _LIGHT_REPORT = Template("""
 :root{
   color-scheme:light;
-  --bg:$bg; --card:$surface;
+  --bg:$bg; --card:$surface; --surface:$surface; --surface-2:$surface2;
   --line:$line; --line-2:$line; --line-brand:$line_brand;
-  --ink:$ink; --ink-2:$ink2; --muted:$ink3; --faint:$ink3;
+  --ink:$ink; --ink-2:$ink2; --muted:$ink3; --faint:$ink3; --ink-3:$ink3;
   --green:$ok; --green-soft:rgba(18,128,92,.12);
   --amber:$warn; --amber-soft:rgba(180,83,9,.12);
   --red:$bad; --red-soft:rgba(194,65,59,.12);
-  --blue:$brand; --blue-soft:$brand_soft; --brand-ink:$brand_ink;
-  --cyan:$brand_light;
+  --blue:$brand; --blue-soft:$brand_soft; --brand:$brand; --brand-soft:$brand_soft;
+  --brand-ink:$brand_ink; --cyan:$brand_light;
+  --native-top:$native_top; --native-bottom:$native_bottom;
+  --native-status:$native_status; --native-nav:$native_nav;
+  --native-accent:$native_accent;
 }
 body::before{background:
   radial-gradient(900px 520px at 88% -8%,$accent_soft,transparent 60%),
@@ -702,8 +710,15 @@ h2.sec:before{background:#1B8399!important;box-shadow:none!important}
 
 _DARK_REPORT = Template("""
 :root{
-  --line-brand:$line_brand;
-  --blue:$brand; --blue-soft:$brand_soft; --cyan:$brand_light;
+  --bg:$bg; --card:$surface; --surface:$surface; --surface-2:$surface2;
+  --line:$line; --line-2:$line; --line-brand:$line_brand;
+  --ink:$ink; --ink-2:$ink2; --muted:$ink3; --faint:$ink3; --ink-3:$ink3;
+  --green:$ok; --amber:$warn; --red:$bad;
+  --blue:$brand; --blue-soft:$brand_soft; --brand:$brand; --brand-soft:$brand_soft;
+  --brand-ink:$brand_ink; --cyan:$brand_light;
+  --native-top:$native_top; --native-bottom:$native_bottom;
+  --native-status:$native_status; --native-nav:$native_nav;
+  --native-accent:$native_accent;
 }
 body::before{background:
   radial-gradient(900px 520px at 88% -8%,$accent_soft,transparent 60%),

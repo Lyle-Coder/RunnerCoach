@@ -406,6 +406,7 @@ class MainActivity : Activity() {
         splash = sp
         root.addView(sp, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
+        applyCachedNativeTheme()
         refreshNativeTheme()
         // 冷启动就可能已经是横屏（平板、折叠屏、上锁定的设备），先按当前方向收一次。
         applyChromeForOrientation()
@@ -628,15 +629,23 @@ class MainActivity : Activity() {
     private fun showLoadError(detail: String, url: String) {
         val retry = "http://127.0.0.1:$port/"
         val safe = detail.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        fun hex(c: Int): String = String.format("#%06X", c and 0xFFFFFF)
+        val bgH = hex(ArkTheme.bg)
+        val panelH = hex(ArkTheme.panel)
+        val inkH = hex(ArkTheme.ink)
+        val ink2H = hex(ArkTheme.ink2)
+        val accH = hex(ArkTheme.accent)
+        val onAccH = hex(ArkTheme.onAccent)
+        val bdH = if (ArkTheme.isLight) "rgba(0,0,0,.10)" else "rgba(255,255,255,.10)"
         val html = """<!doctype html><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
-<body style="margin:0;background:#070B12;color:#EDF3FA;font:15px/1.7 system-ui,-apple-system,'PingFang SC',sans-serif">
-<div style="padding:48px 20px"><div style="padding:20px;border-radius:18px;background:#0E1624;border:1px solid rgba(255,255,255,.075)">
+<body style="margin:0;background:$bgH;color:$inkH;font:15px/1.7 system-ui,-apple-system,'PingFang SC',sans-serif">
+<div style="padding:48px 20px"><div style="padding:20px;border-radius:18px;background:$panelH;border:1px solid $bdH">
 <div style="font-size:18px;font-weight:600;margin-bottom:8px">页面暂时无法打开</div>
-<p style="color:#8296AE;font-size:12px;margin:0 0 20px;word-break:break-all">
+<p style="color:$ink2H;font-size:12px;margin:0 0 20px;word-break:break-all">
 服务响应异常：$safe<br>$url</p>
 <a href="$retry" style="display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:999px;
-background:#2563EB;color:#F4F8FF;font-size:14px;font-weight:600;text-decoration:none">重试</a>
+background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:none">重试</a>
 </div></div></body>"""
         web.loadUrl("data:text/html;charset=utf-8," + android.net.Uri.encode(html))
     }
@@ -973,9 +982,23 @@ background:#2563EB;color:#F4F8FF;font-size:14px;font-weight:600;text-decoration:
             tabLabels[i].setTypeface(
                 android.graphics.Typeface.DEFAULT,
                 if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-            // 设计稿：选中 = 顶部 3dp 亮青线 + 亮色图标文字，没有填充底块。
+            // 设计稿：选中 = 顶部 3dp 亮青线 + 亮色图标文字，按压时给柔和底色反馈。
             tabLines.getOrNull(i)?.setBackgroundColor(if (on) c else Color.TRANSPARENT)
-            tabRoots[i].setBackgroundColor(Color.TRANSPARENT)
+            val press = android.graphics.drawable.ColorDrawable(tabActiveBg)
+            tabRoots[i].background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), press)
+                addState(intArrayOf(), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            }
+        }
+    }
+
+    /** 冷启动先套用上次缓存的主题色，避免浅色皮肤切进界面前闪一下深黑底。 */
+    private fun applyCachedNativeTheme() {
+        try {
+            val raw = getSharedPreferences("rc_native_theme", MODE_PRIVATE)
+                .getString("json", null)
+            if (!raw.isNullOrBlank()) applyNativeTheme(JSONObject(raw), persist = false)
+        } catch (_: Throwable) {
         }
     }
 
@@ -1005,7 +1028,14 @@ background:#2563EB;color:#F4F8FF;font-size:14px;font-weight:600;text-decoration:
         }
     }
 
-    private fun applyNativeTheme(c: JSONObject) {
+    private fun applyNativeTheme(c: JSONObject, persist: Boolean = true) {
+        if (persist) {
+            try {
+                getSharedPreferences("rc_native_theme", MODE_PRIVATE)
+                    .edit().putString("json", c.toString()).apply()
+            } catch (_: Throwable) {
+            }
+        }
         fun col(k: String, fallback: Int): Int = try {
             Color.parseColor(c.optString(k))
         } catch (_: Throwable) {
@@ -1014,6 +1044,7 @@ background:#2563EB;color:#F4F8FF;font-size:14px;font-weight:600;text-decoration:
 
         val bg = col("bg", 0xFF070B12.toInt())
         val surface = col("surface", 0xFF0D141F.toInt())
+        val surface2 = col("surface2", surface)
         val ink = col("ink", 0xFFE9F0F8.toInt())
         val ink3 = col("ink3", 0xFF7A8DA4.toInt())
         val brand = col("brand", 0xFF1B8399.toInt())
@@ -1055,31 +1086,38 @@ background:#2563EB;color:#F4F8FF;font-size:14px;font-weight:600;text-decoration:
             return c
         }
 
-        // 壳与底栏跟页面走；状态栏在后面单独上色（它可能和页面底色不同）。
+        // 壳、WebView 底色、下拉刷新与底栏全部跟皮肤走，切页不再闪黑。
         shell?.setBackgroundColor(bg)
+        if (this::web.isInitialized) web.setBackgroundColor(bg)
         navBar?.setBackgroundColor(nativeBottom)
 
         // 分割线用正文色压到很低的不透明度：跟着主题走，深色/浅色都自然。
         val line = Color.argb(38, Color.red(ink), Color.green(ink), Color.blue(ink))
         bottomDivider?.setBackgroundColor(line)
 
-        // 原生弹窗也跟皮肤走：晚于这里创建的 ArkDialog 立刻用新色
-        // 注意 native_json() 只给 snake_case 的 bg/surface/ink/ink3/brand，
-        // brandInk 取不到会落到默认亮青。主按钮按设计稿用 brand（青底白字）。
+        // 原生弹窗与登录顶栏也跟皮肤走：晚于这里创建的 ArkDialog 立刻用新色
+        ArkTheme.bg = bg
         ArkTheme.panel = surface
+        ArkTheme.surface2 = surface2
         ArkTheme.line = brand
         ArkTheme.accent = brand
         ArkTheme.ink = ink
         ArkTheme.ink2 = ink3
+        ArkTheme.chamfered = c.optString("chamfered") == "1"
 
         val tabOn = readableOn(nativeBottom, nativeAccent)
+        if (this::pull.isInitialized) {
+            pull.applyTheme(bg, surface, readableOn(surface, brandInk))
+        }
         tabActiveColor = tabOn
         tabInactiveColor = ink3
         tabActiveBg = Color.argb(30, Color.red(tabOn),
             Color.green(tabOn), Color.blue(tabOn))
         updateTabs()
         if (this::bar.isInitialized) {
-            bar.progressTintList = android.content.res.ColorStateList.valueOf(brandInk)
+            bar.progressTintList = android.content.res.ColorStateList.valueOf(readableOn(bg, brandInk))
+            bar.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                Color.argb(46, Color.red(ink), Color.green(ink), Color.blue(ink)))
         }
 
         val statusLight = isLight(nativeStatus)
@@ -1550,13 +1588,13 @@ background:#2563EB;color:#F4F8FF;font-size:14px;font-weight:600;text-decoration:
                 addView(TextView(this@MainActivity).apply {
                     text = title
                     textSize = 15f
-                    setTextColor(0xFFE8F0FB.toInt())
+                    setTextColor(ArkTheme.ink)
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
                 })
                 addView(TextView(this@MainActivity).apply {
                     text = sub
                     textSize = 11.5f
-                    setTextColor(0xFF7C8FA8.toInt())
+                    setTextColor(ArkTheme.ink2)
                 })
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             box.addView(r)
@@ -1567,7 +1605,7 @@ background:#2563EB;color:#F4F8FF;font-size:14px;font-weight:600;text-decoration:
         row(R.drawable.ic_logo_garmin, "Garmin 佳明国区",
             if (g.isNullOrBlank()) "浏览器登录或配置官方 API 密钥" else "已登录 $g · 查看或更换账号"
         ) { openAccount("garmin") }
-        box.addView(View(this).apply { setBackgroundColor(0x14FFFFFF) },
+        box.addView(View(this).apply { setBackgroundColor(ArkTheme.alpha(ArkTheme.ink, 0.12f)) },
             LinearLayout.LayoutParams(MATCH_PARENT, 1))
         row(R.drawable.ic_logo_coros, "COROS 高驰",
             if (c.isNullOrBlank()) "高驰账号登录 · 登录状态自动续期" else "已登录 $c · 查看或更换账号"
@@ -6935,7 +6973,7 @@ background:#2563EB;color:#F4F8FF;font-size:14px;font-weight:600;text-decoration:
                 brand: g('--brand'), brandInk: g('--brand-ink'),
                 nativeTop: g('--native-top'), nativeBottom: g('--native-bottom'),
                 nativeStatus: g('--native-status'), nativeNav: g('--native-nav'),
-                nativeAccent: g('--native-accent')
+                nativeAccent: g('--native-accent'), chamfered: g('--native-chamfer')
               });
             })();
         """

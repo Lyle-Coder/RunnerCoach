@@ -11,7 +11,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.json.JSONArray
@@ -48,25 +47,14 @@ class GarminLoginActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        address = TextView(this).apply {
-            text = "佳明账号登录 · 密码只提交给佳明"
-            textSize = 13f
-            setPadding(24, 20, 24, 8)
-        }
-        layout.addView(address)
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bar.addView(Button(this).apply {
-            text = "取消"
-            layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
-            setOnClickListener { finish() }
-        })
-        bar.addView(Button(this).apply {
-            text = "登录完成"
-            layoutParams = LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
-            setOnClickListener { if (!completed) finishWithCookies() }
-        })
-        layout.addView(bar)
+        val shell = OAuthHeaderBar.build(
+            this,
+            "佳明账号登录 · 密码只提交给佳明",
+            actionLabel = "登录完成",
+            onAction = { if (!completed) finishWithCookies() },
+        )
+        val layout = shell.root
+        address = shell.address
         browser = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -132,6 +120,7 @@ class GarminLoginActivity : Activity() {
                 }
             }
         }
+        shell.bindProgress(browser)
         layout.addView(browser, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         setContentView(layout)
         // 手动登录页必须是干净起点：上一次登录留下的 SSO/JWT Cookie

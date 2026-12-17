@@ -563,6 +563,7 @@ def history_page(qs: dict) -> str:
       </div></form>"""
 
         from . import artbg as _AB
+        from . import icons as _IC
 
         def _art(i: dict) -> str:
             """一行活动的底纹：有轨迹给路线，力量课给肌肉图，其余留空。"""
@@ -571,7 +572,8 @@ def history_page(qs: dict) -> str:
             return svg
 
         rows = "".join(
-            ui.row("▶", f"{i.get('date')} {i.get('start')} · {i.get('name')}",
+            ui.row(_IC.sport_ico(str(i.get("type") or i.get("kind") or "")),
+                   f"{i.get('date')} {i.get('start')} · {i.get('name')}",
                    f"{i.get('dist', 0):.2f} km · {i.get('metric_text') or i.get('pace')} · "
                    f"时长 {i.get('dur')} · 心率 {i.get('hr') or '—'}",
                    aid=str(i.get("id") or ""), tone="b", bg=_art(i))
@@ -611,9 +613,12 @@ def history_page(qs: dict) -> str:
                            hot=str((stats.get("month") or {}).get("key") or ""),
                            foot='<div class="note" style="margin-top:6px">点击柱子查看对应月份</div>',
                            link="/history?mode=month&type=" + kind + "&sel={key}")
+        _total_n = int(r.get("total") or 0)
+        _range_txt = (f"当前 {offset + 1}~{offset + len(items)} 条 · 共 {_total_n} 条"
+                      if items else f"共 {_total_n} 条")
         detail = (ui.sec("活动", chart + rows + pager +
                          '<div class="note" style="margin-top:8px">'
-                         f'当前 {offset + 1}~{offset + len(items)} 条 · 共 {r.get("total", 0)} 条 · {_esc(scope)}'
+                         f'{_range_txt} · {_esc(scope)}'
                          '</div>') +
                   '<details class="fold"><summary>按日期或类型筛选'
                   '<span class="fx">›</span></summary>' + form + '</details>')

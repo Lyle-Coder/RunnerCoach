@@ -121,8 +121,11 @@ def hist_recent() -> str:
     if not items:
         return _panel("最近 5 条活动",
                       _prompt("还没有活动记录，先同步一次。", "/me", "去连接数据源"))
+    from . import icons as _IC
+
     rows = "".join(
-        row("▶", f"{i.get('date')} {i.get('start')} · {i.get('name')}",
+        row(_IC.sport_ico(str(i.get("type") or i.get("kind") or "")),
+            f"{i.get('date')} {i.get('start')} · {i.get('name')}",
             f"{i.get('dist', 0):.2f} km · {i.get('metric_text') or i.get('pace')}"
             f" · 时长 {i.get('dur')} · 心率 {i.get('hr') or '—'}",
             aid=str(i.get("id") or ""), tone="b")

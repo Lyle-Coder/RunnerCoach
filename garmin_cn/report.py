@@ -24,14 +24,18 @@ WEEK_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 CSS = """
 :root{
   color-scheme:dark;
-  --bg:#070B12; --card:#0F1622; --line:rgba(96,165,250,.16);
-  --line-2:rgba(96,165,250,.09); --line-brand:rgba(77,163,255,.34);
-  --ink:#E8F0FB; --ink-2:#B7C7DD; --muted:#7C8FA8; --faint:#5C6C82;
+  --bg:#070B12; --card:#0F1622; --surface:#0F1622; --surface-2:#141F32;
+  --line:rgba(96,165,250,.16); --line-2:rgba(96,165,250,.09);
+  --line-brand:rgba(77,163,255,.34);
+  --ink:#E8F0FB; --ink-2:#B7C7DD; --muted:#7C8FA8; --faint:#5C6C82; --ink-3:#7C8FA8;
   --green:#34D399; --green-soft:rgba(52,211,153,.14);
   --amber:#F5C26B; --amber-soft:rgba(245,194,107,.14);
   --red:#F87171; --red-soft:rgba(248,113,113,.14);
   --blue:#4DA3FF; --blue-soft:rgba(77,163,255,.14);
+  --brand:#4DA3FF; --brand-soft:rgba(77,163,255,.14); --brand-ink:#8CC2FF;
   --cyan:#22D3EE;
+  --native-top:#070B12; --native-bottom:#0F1622;
+  --native-status:#070B12; --native-nav:#0F1622; --native-accent:#8CC2FF;
 }
 *{box-sizing:border-box}
 /* 背景的两层径向渐变是整页「科技感」的底色：右上蓝、左上青。

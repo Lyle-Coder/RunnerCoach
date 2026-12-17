@@ -10,7 +10,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -32,16 +31,12 @@ class HuaweiLoginActivity : Activity() {
             finish()
             return
         }
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        address = TextView(this).apply {
-            text = "华为账号登录 · 密码仅提交给华为"
-            setPadding(24, 20, 24, 12)
-        }
-        layout.addView(address)
-        layout.addView(Button(this).apply {
-            text = "取消登录"
-            setOnClickListener { finish() }
-        })
+        val shell = OAuthHeaderBar.build(
+            this,
+            "华为账号登录 · 密码仅提交给华为",
+        )
+        val layout = shell.root
+        address = shell.address
         browser = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -70,6 +65,7 @@ class HuaweiLoginActivity : Activity() {
                 }
             }
         }
+        shell.bindProgress(browser)
         layout.addView(browser, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         setContentView(layout)
         // 重新创建时重新加载同一授权请求，不把含授权票据的页面状态写入 Bundle。

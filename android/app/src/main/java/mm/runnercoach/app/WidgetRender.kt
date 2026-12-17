@@ -114,20 +114,35 @@ object WidgetRender {
         val brand = parseColor(rd?.optString("color"), ACCENT)
         drawGlow(c, w, h, brand)
 
+        // 按实际逻辑画布与版式基准的比例缩放基准字号，避免异常宽高比或小画布时字号越界。
+        val effSp = size.sp * min(
+            w / size.pxW.toFloat(),
+            h / size.pxH.toFloat(),
+        ).coerceIn(0.45f, 1.12f)
+
         val pad = min(w, h) * 0.042f
         val area = B(pad, pad, w - pad, h - pad)
         // 库里没数据 / Python 还没起来时，别摆一屏空卡片
         if (!data.optBoolean("ok", true)) {
-            drawEmpty(c, area, size.sp, data.optString("error"))
+            drawEmpty(c, area, effSp, data.optString("error"))
             return bmp
         }
-        // 单张卡出错不能让整个小组件留白：其余卡片照常出
+        // 单张卡出错不能让整个小组件留白：其余卡片照常出；每张卡强制按圆角矩形裁切，
+        // 兜底杜绝任何长文本或系统粗体字「呲出」卡片边界。
         val compact = size == Size.TALL
         for ((type, box) in layout(size, area)) {
+            val clip = Path().apply {
+                val rad = min(box.w, box.h) * 0.10f
+                addRoundRect(RectF(box.l, box.t, box.r, box.bot), rad, rad, Path.Direction.CW)
+            }
+            val saved = c.save()
+            c.clipPath(clip)
             try {
-                drawCard(c, data, type, box, size.sp, brand, compact)
+                drawCard(c, data, type, box, effSp, brand, compact)
             } catch (t: Throwable) {
                 // 忽略这一张，继续画下一张
+            } finally {
+                c.restoreToCount(saved)
             }
         }
         return bmp
@@ -167,26 +182,27 @@ object WidgetRender {
         }
         c.drawRoundRect(rr, rad, rad, edge)
 
-        val ins = min(b.w, b.h) * 0.10f
-        val tf = sp * 0.74f
-        val base = b.t + ins + tf
+        val ins = min(b.w, b.h) * 0.09f
+        val tf = min(sp * 0.72f, min(b.h * 0.24f, b.w * 0.14f)).coerceAtLeast(10f)
+        val base = b.t + ins + tf * 0.92f
         val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = tint }
         c.drawCircle(b.l + ins + tf * 0.14f, base - tf * 0.32f, tf * 0.15f, dot)
         val titleP = tp(tf, INK, true)
-        val noteP = tp(tf * 0.88f, noteTint)
+        val noteP = tp(tf * 0.86f, noteTint)
         val tx = b.l + ins + tf * 0.48f
-        // 标题最多占卡片一半多一点，剩下的宽度才给右侧角标。
-        // 之前两者各自按 b.w*0.46 截断，在 4×2 的 1/3 宽卡上会实打实压在一起。
-        val titleW = min(titleP.measureText(title), b.w * 0.58f)
-        val noteMax = (b.r - ins - tx - titleW - sp * 0.24f).coerceAtLeast(0f)
+        val availTitle = (b.r - ins - tx).coerceAtLeast(0f)
+        // 标题最多占可用宽度 60%（无角标时吃满），剩下的宽度留给右侧角标，绝不重叠。
+        val titleCap = if (note.isBlank()) availTitle else availTitle * 0.60f
+        val titleW = min(titleP.measureText(title), titleCap)
+        val noteMax = (b.r - ins - tx - titleW - tf * 0.32f).coerceAtLeast(0f)
         val noteS = if (note.isBlank()) "" else ellip(noteP, note, noteMax)
         txt(c, ellip(titleP, title, titleW), tx, base, titleP)
         if (noteS.isNotEmpty()) {
             txt(c, noteS, b.r - ins, base, noteP, Paint.Align.RIGHT)
         }
-        // 标题下缘约在 base + 0.20*tf，内容区再让出 0.28*tf 才不会贴脸
-        return B(b.l + ins, base + ins * 0.34f + tf * 0.28f,
-            b.r - ins, b.bot - ins * 0.70f)
+        // 标题下缘约在 base + 0.22*tf，内容区再让出呼吸间距
+        return B(b.l + ins, base + ins * 0.28f + tf * 0.30f,
+            b.r - ins, b.bot - ins * 0.72f)
     }
 
     // ---------------------------------------------------------------- 恢复度：环形仪表 + 分项条
@@ -214,26 +230,28 @@ object WidgetRender {
         val cy = (body.t + body.bot) / 2f
         ring(c, cx, cy, ringR, if (sc.isNaN()) 0f else (sc / 100.0).toFloat().coerceIn(0f, 1f), tint)
 
-        val big = tp(ringR * 0.78f, INK, true)
-        big.setShadowLayer(sp * 0.24f, 0f, sp * 0.10f, 0x66000000)
-        // 分数往上提、等级往下放：按字形高度算，两行之间留 0.15r 的净空
-        txt(c, if (sc.isNaN()) "—" else sc.toInt().toString(), cx,
-            cy + big.textSize * 0.16f, big, Paint.Align.CENTER)
+        val big = tp(ringR * 0.72f, INK, true)
+        big.setShadowLayer(sp * 0.20f, 0f, sp * 0.08f, 0x66000000)
+        // 分数与等级都收在圆环内径（0.80*ringR）里，避免等级字压住底弧或撞出左边界
+        val scoreStr = if (sc.isNaN()) "—" else sc.toInt().toString()
+        txt(c, ellip(big, scoreStr, ringR * 1.48f), cx,
+            cy + big.textSize * 0.08f, big, Paint.Align.CENTER)
         val lv = tp(
-            if (compact) min(sp * 0.62f, ringR * 0.44f)
-            else min(sp * 0.58f, ringR * 0.30f),
+            min(if (compact) sp * 0.48f else sp * 0.44f, ringR * 0.32f).coerceAtLeast(9f),
             alpha(tint, 0.98f), true,
         )
-        txt(c, level, cx, cy + ringR * 0.70f, lv, Paint.Align.CENTER)
+        txt(c, ellip(lv, level, ringR * 1.46f), cx,
+            cy + ringR * 0.48f, lv, Paint.Align.CENTER)
 
         if (n == 0 || parts == null) return
-        val px = body.l + 2f * ringR + sp * 0.55f
+        val px = body.l + 2f * ringR + sp * 0.45f
         if (px >= body.r - sp * 2f) return
         val rowH = body.h / n
-        val fs = if (compact) min(sp * 0.66f, rowH * 0.52f)
-        else min(sp * 0.60f, rowH * 0.40f)
+        val fs = if (compact) min(sp * 0.60f, rowH * 0.44f)
+        else min(sp * 0.56f, rowH * 0.38f)
         val lp = tp(fs, MUTED)
         val vp = tp(fs, INK, true)
+        val barH = min(sp * 0.18f, rowH * 0.18f).coerceAtLeast(3f)
         for (i in 0 until n) {
             val p = parts.optJSONObject(i) ?: continue
             val v = p.optDouble("score", 0.0).toFloat()
@@ -245,10 +263,9 @@ object WidgetRender {
             } else raw
             val top = body.t + i * rowH + rowH * 0.04f
             pair(c, name, v.toInt().toString(),
-                px, body.r, top + fs, lp, vp, fs * 0.40f)
-            bar(c, px, top + fs * 1.35f, body.r - px,
-                min(sp * 0.20f, rowH * 0.20f).coerceAtLeast(3f),
-                v / 100f, scoreColor(v))
+                px, body.r, top + fs * 0.95f, lp, vp, fs * 0.36f)
+            val barTop = min(top + fs * 1.26f, top + rowH - barH - 2f)
+            bar(c, px, barTop, body.r - px, barH, v / 100f, scoreColor(v))
         }
     }
 
@@ -258,30 +275,33 @@ object WidgetRender {
         val goal = m?.optString("goal")?.takeIf { it.isNotBlank() } ?: ""
         val body = panel(c, b, sp, "三大营养素", PROTEIN, goal)
         if (m == null) {
-            txt(c, "还没有体重数据", body.l, body.t + sp, tp(sp * 0.8f, MUTED))
+            val ep = tp(min(sp * 0.74f, body.h * 0.32f), MUTED)
+            txt(c, ellip(ep, "还没有体重数据", body.w), body.l,
+                min(body.t + ep.textSize * 1.15f, body.bot - ep.descent()), ep)
             return
         }
         val kcal = m.optInt("kcal", 0)
         val kt = m.optInt("kcal_target", 0)
-        val fs = min(sp * 0.80f, body.h * 0.17f)
+        val fs = min(sp * 0.76f, body.h * 0.17f)
         val kcalP = tp(fs, INK, true)
-        val stateP = tp(fs * 0.82f, MUTED)
+        val stateP = tp(fs * 0.80f, MUTED)
         pair(c, "$kcal / $kt kcal",
-            if (m.optBoolean("logged", false)) "已记录饮食" else "未记录",
-            body.l, body.r, body.t + fs, kcalP, stateP, fs * 0.35f)
+            if (m.optBoolean("logged", false)) "已记饮食" else "未记录",
+            body.l, body.r, body.t + fs * 0.96f, kcalP, stateP, fs * 0.32f)
 
-        val top = body.t + fs * 1.45f
-        val rowH = (body.bot - top) / 3f
-        val lab = min(sp * 0.66f, rowH * 0.42f)
+        val top = body.t + fs * 1.38f
+        val rowH = ((body.bot - top) / 3f).coerceAtLeast(1f)
+        val lab = min(sp * 0.62f, rowH * 0.42f)
         val lp = tp(lab, MUTED)
         val vp = tp(lab, INK, true)
+        val barH = min(sp * 0.22f, rowH * 0.26f).coerceAtLeast(3f)
         val rows = arrayOf(
             Triple("蛋白质", m.optJSONArray("protein"), PROTEIN),
             Triple("碳水", m.optJSONArray("carb"), CARB),
             Triple("脂肪", m.optJSONArray("fat"), FAT),
         )
         rows.forEachIndexed { i, row ->
-            val (label, arr, tint) = row
+            val (label, arr, _) = row
             val v = arr?.optDouble(0, 0.0)?.toFloat() ?: 0f
             val tgt = arr?.optDouble(1, 0.0)?.toFloat() ?: 0f
             val ratio = if (tgt > 0f) v / tgt else 0f
@@ -294,10 +314,10 @@ object WidgetRender {
                 else -> YELLOW
             }
             val y = top + i * rowH
-            pair(c, label, "${f0(v.toDouble())} / ${f0(tgt.toDouble())} g",
-                body.l, body.r, y + lab, lp, vp, lab * 0.50f)
-            bar(c, body.l, y + lab * 1.30f, body.w,
-                min(sp * 0.24f, rowH * 0.30f).coerceAtLeast(3f), ratio, col)
+            pair(c, label, "${f0(v.toDouble())}/${f0(tgt.toDouble())}g",
+                body.l, body.r, y + lab * 0.95f, lp, vp, lab * 0.36f)
+            val barTop = min(y + lab * 1.24f, y + rowH - barH - 2f)
+            bar(c, body.l, barTop, body.w, barH, ratio, col)
         }
     }
 
@@ -329,16 +349,18 @@ object WidgetRender {
             else -> ""
         }
 
-        val big = tp(sp * 0.92f, INK, true)
-        val sp0 = tp(sp * 0.62f, MUTED)
+        val big = tp(min(sp * 0.88f, body.h * 0.38f), INK, true)
+        val sp0 = tp(min(sp * 0.58f, body.h * 0.24f), MUTED)
         val hasSub = sub.isNotBlank()
-        val lineGap = if (hasSub) sp0.textSize * 1.35f else 0f
-        val t1 = body.t + (body.h - big.textSize - lineGap) / 2f +
-            big.textSize * 0.85f
+        val lineGap = if (hasSub) sp0.textSize * 1.32f else 0f
+        val t1 = (body.t + (body.h - big.textSize - lineGap) / 2f + big.textSize * 0.85f)
+            .coerceIn(body.t + big.textSize * 0.90f, body.bot - big.descent())
         txt(c, ellip(big, title, body.w), body.l, t1, big)
         if (hasSub) {
-            txt(c, ellip(sp0, sub, body.w), body.l,
-                t1 + sp0.textSize * 1.35f, sp0)
+            val t2 = t1 + sp0.textSize * 1.32f
+            if (t2 + sp0.descent() <= body.bot + 1f) {
+                txt(c, ellip(sp0, sub, body.w), body.l, t2, sp0)
+            }
         }
     }
 
@@ -359,7 +381,7 @@ object WidgetRender {
         // "今日已训练 · 放松恢复" 的前半截是状态，卡片头已经写了「已完成」，
         // 正文只留动作名，才放得下大字。
         val action = full.split(" · ").lastOrNull()?.takeIf { it.isNotBlank() } ?: full
-        val big = tp(sp * 0.78f, INK, true)
+        val big = tp(min(sp * 0.76f, body.h * 0.28f), INK, true)
         val titleBase = body.t + big.textSize * 0.95f
         txt(c, ellip(big, action, body.w), body.l, titleBase, big)
 
@@ -369,26 +391,32 @@ object WidgetRender {
             val mins = p?.optInt("minutes", 0) ?: 0
             val sub = if (mins > 0) "预计 $mins 分钟" else ""
             if (sub.isNotBlank()) {
-                val sp0 = tp(sp * 0.55f, MUTED)
-                txt(c, ellip(sp0, sub, body.w), body.l,
-                    titleBase + sp0.textSize * 1.5f, sp0)
+                val sp0 = tp(min(sp * 0.54f, body.h * 0.20f), MUTED)
+                val subY = titleBase + sp0.textSize * 1.45f
+                if (subY + sp0.descent() <= body.bot + 1f) {
+                    txt(c, ellip(sp0, sub, body.w), body.l, subY, sp0)
+                }
             }
             return
         }
 
-        val fs = sp * 0.56f
+        val fs = min(sp * 0.54f, body.h * 0.20f).coerceAtLeast(10f)
         val p2 = tp(fs, alpha(INK, 0.92f))
         val prefix = if (ai?.optString("kind") == "ai") "✦ " else ""
         val plain = text.replace(Regex("\\s+"), " ")
-        val lines = wrap(p2, prefix + plain, body.w, 2)
-        val lineH = fs * 1.32f
+        val lineH = fs * 1.30f
+        val startMin = titleBase + big.descent() + fs * 1.10f
+        val avail = (body.bot - p2.descent() - startMin + fs).coerceAtLeast(0f)
+        val maxLines = (avail / lineH).toInt().coerceIn(0, 2)
+        if (maxLines <= 0) return
+        val lines = wrap(p2, prefix + plain, body.w, maxLines)
         val first = max(
-            titleBase + fs * 1.6f,
-            body.bot - (lines.size - 1) * lineH - fs * 0.4f,
+            startMin,
+            body.bot - p2.descent() - (lines.size - 1) * lineH,
         )
         for (i in lines.indices) {
             val y = first + i * lineH
-            if (y > body.bot + fs * 0.2f) break
+            if (y + p2.descent() > body.bot + 1f) break
             txt(c, lines[i], body.l, y, p2)
         }
     }
@@ -406,52 +434,59 @@ object WidgetRender {
         val n = min(acts?.length() ?: 0, 3)
 
         if (compact) {
-            // 2×4 只留一条活动：步数放大，目标百分比放标题行。
-            val bigSize = sp * 1.00f
-            val big = tp(bigSize, INK, true)
+            // 2×4 只留一条活动：步数按宽高自适应缩放，绝不超出右缘或底边。
+            var bigSize = min(sp * 0.96f, body.h * 0.36f)
             val stepsText = String.format(Locale.US, "%,d", steps.toInt())
-            txt(c, stepsText, body.l, body.t + bigSize, big)
-            val unit = tp(sp * 0.60f, MUTED, true)
-            txt(c, "步", body.l + big.measureText(stepsText) + sp * 0.10f,
-                body.t + bigSize, unit)
-            val barY = body.t + bigSize * 1.22f
-            bar(c, body.l, barY, body.w,
-                min(sp * 0.22f, body.h * 0.10f).coerceAtLeast(4f),
-                pct / 100f, ACCENT)
+            var big = tp(bigSize, INK, true)
+            var unit = tp(bigSize * 0.58f, MUTED, true)
+            val needW = big.measureText(stepsText) + sp * 0.10f + unit.measureText("步")
+            if (needW > body.w && needW > 0f) {
+                bigSize *= (body.w / needW)
+                big = tp(bigSize, INK, true)
+                unit = tp(bigSize * 0.58f, MUTED, true)
+            }
+            val numBase = body.t + bigSize * 0.96f
+            txt(c, stepsText, body.l, numBase, big)
+            txt(c, "步", body.l + big.measureText(stepsText) + sp * 0.10f, numBase, unit)
+            val barH = min(sp * 0.20f, body.h * 0.09f).coerceAtLeast(4f)
+            val barY = numBase + bigSize * 0.24f
+            bar(c, body.l, barY, body.w, barH, pct / 100f, ACCENT)
 
-            val fs = min(sp * 0.62f, body.h * 0.26f)
+            val fs = min(sp * 0.58f, (body.bot - barY - barH) * 0.50f).coerceAtLeast(10f)
             val lp = tp(fs, MUTED)
             val vp = tp(fs, INK, true)
-            if (n > 0 && acts != null) {
-                val a = acts.optJSONObject(0)
-                val y = barY + fs * 1.55f
-                val km = f1(a.optDouble("km", 0.0))
-                val time = a.optInt("min", 0)
-                val value = if (narrow) "$km" + "km · ${time}′"
-                else "$km km · ${time}′"
-                pair(c, a.optString("name").trim(), value,
-                    body.l, body.r, y, lp, vp, fs * 0.40f)
-            } else {
-                txt(c, "今天还没有训练记录", body.l, barY + fs * 1.55f, lp)
+            val y = min(barY + barH + fs * 1.25f, body.bot - lp.descent())
+            if (y >= barY + barH + fs * 0.70f) {
+                if (n > 0 && acts != null) {
+                    val a = acts.optJSONObject(0)
+                    val km = f1(a.optDouble("km", 0.0))
+                    val time = a.optInt("min", 0)
+                    val value = if (narrow) "${km}km·${time}′" else "$km km · ${time}′"
+                    pair(c, a.optString("name").trim(), value,
+                        body.l, body.r, y, lp, vp, fs * 0.36f)
+                } else {
+                    txt(c, ellip(lp, "今天还没有训练记录", body.w), body.l, y, lp)
+                }
             }
             return
         }
 
-        val footH = sp * 1.35f
+        val footH = min(sp * 1.28f, body.h * 0.34f)
         val areaBot = body.bot - footH
         if (n == 0 || acts == null) {
-            val ep = tp(sp * 0.78f, alpha(INK, 0.68f))
-            txt(c, "今天还没有训练记录", body.l,
-                (body.t + areaBot) / 2f + ep.textSize * 0.3f, ep)
+            val ep = tp(min(sp * 0.72f, (areaBot - body.t) * 0.42f).coerceAtLeast(10f), alpha(INK, 0.68f))
+            txt(c, ellip(ep, "今天还没有训练记录", body.w), body.l,
+                (body.t + areaBot) / 2f + ep.textSize * 0.30f, ep)
         } else {
             var maxKm = 0.01f
             for (i in 0 until n) {
                 maxKm = max(maxKm, acts.optJSONObject(i)?.optDouble("km", 0.0)?.toFloat() ?: 0f)
             }
-            val rowH = (areaBot - body.t) / n
-            val fs = min(sp * 0.68f, rowH * 0.42f)
+            val rowH = ((areaBot - body.t) / n).coerceAtLeast(1f)
+            val fs = min(sp * 0.64f, rowH * 0.42f)
             val lp = tp(fs, MUTED)
             val vp = tp(fs, INK, true)
+            val barH = min(sp * 0.20f, rowH * 0.24f).coerceAtLeast(3f)
             for (i in 0 until n) {
                 val a = acts.optJSONObject(i) ?: continue
                 val km = a.optDouble("km", 0.0).toFloat()
@@ -462,18 +497,18 @@ object WidgetRender {
                     "${f1(km.toDouble())} km · ${a.optInt("min", 0)}′"
                 }
                 pair(c, a.optString("name").trim(), value,
-                    body.l, body.r, y + fs, lp, vp, fs * 0.40f)
-                bar(c, body.l, y + fs * 1.32f, body.w,
-                    min(sp * 0.22f, rowH * 0.26f).coerceAtLeast(3f),
-                    km / maxKm, CYAN)
+                    body.l, body.r, y + fs * 0.95f, lp, vp, fs * 0.36f)
+                val barTop = min(y + fs * 1.24f, y + rowH - barH - 2f)
+                bar(c, body.l, barTop, body.w, barH, km / maxKm, CYAN)
             }
         }
-        val fs2 = min(sp * 0.60f, footH * 0.40f)
+        val fs2 = min(sp * 0.56f, footH * 0.42f).coerceAtLeast(9f)
         val lp2 = tp(fs2, MUTED)
-        val base = areaBot + fs2
-        txt(c, "步数 ${steps.toInt()} / ${goal.toInt()}", body.l, base, lp2)
-        bar(c, body.l, base + fs2 * 0.55f, body.w,
-            min(sp * 0.20f, footH * 0.18f).coerceAtLeast(3f), pct / 100f, ACCENT)
+        val base = areaBot + fs2 * 0.96f
+        txt(c, ellip(lp2, "步数 ${steps.toInt()} / ${goal.toInt()}", body.w), body.l, base, lp2)
+        val fBarH = min(sp * 0.18f, footH * 0.18f).coerceAtLeast(3f)
+        bar(c, body.l, min(base + fs2 * 0.42f, body.bot - fBarH), body.w,
+            fBarH, pct / 100f, ACCENT)
     }
 
     // ---------------------------------------------------------------- 备赛：倒计时大数 + 周量进度
@@ -485,34 +520,46 @@ object WidgetRender {
         val body = panel(c, b, sp, "备赛", FAT, note)
 
         val leftW = body.w * 0.46f
-        val bigFs = min(sp * 2.0f, body.h * 0.60f)
-        val big = tp(bigFs, INK, true)
-        big.setShadowLayer(sp * 0.28f, 0f, sp * 0.10f, 0x66000000)
         val num = if (days > 0) days.toString() else if (days == 0) "今日" else "—"
-        txt(c, num, body.l, body.t + bigFs * 0.90f, big)
+        var bigFs = min(sp * 1.85f, body.h * 0.52f)
+        var big = tp(bigFs, INK, true)
+        var unitP = tp(min(sp * 0.68f, bigFs * 0.42f), FAT)
+        val needLeft = big.measureText(num) + if (days > 0) sp * 0.10f + unitP.measureText("天") else 0f
+        if (needLeft > leftW && needLeft > 0f) {
+            bigFs *= (leftW / needLeft)
+            big = tp(bigFs, INK, true)
+            unitP = tp(min(sp * 0.68f, bigFs * 0.42f), FAT)
+        }
+        big.setShadowLayer(sp * 0.22f, 0f, sp * 0.08f, 0x66000000)
+        val numBase = body.t + bigFs * 0.90f
+        txt(c, num, body.l, numBase, big)
         if (days > 0) {
-            txt(c, "天", body.l + big.measureText(num) + sp * 0.12f,
-                body.t + bigFs * 0.90f, tp(sp * 0.72f, FAT))
+            txt(c, "天", body.l + big.measureText(num) + sp * 0.10f, numBase, unitP)
         }
         val sub = if (days >= 0) "距 ${r?.optString("name") ?: ""}" else "未设置赛事"
-        val sp0 = tp(sp * 0.62f, MUTED)
-        txt(c, ellip(sp0, sub, leftW), body.l, body.t + bigFs * 1.55f, sp0)
+        val sp0 = tp(min(sp * 0.58f, body.h * 0.22f), MUTED)
+        val subY = min(numBase + sp0.textSize * 1.35f, body.bot - sp0.descent())
+        txt(c, ellip(sp0, sub, leftW), body.l, subY, sp0)
 
-        val x = body.l + leftW + sp * 0.25f
-        if (x >= body.r - sp * 2f) return
+        val x = body.l + leftW + sp * 0.24f
+        val rw = body.r - x
+        if (rw < sp * 2f) return
         val wk = r?.optDouble("week_km", 0.0)?.toFloat() ?: 0f
         val tgt = r?.optDouble("week_target", 0.0)?.toFloat() ?: 0f
-        val fs = min(sp * 0.62f, body.h * 0.22f)
-        val head = if (tgt > 0f) "本周 ${f1(wk.toDouble())} / ${f0(tgt.toDouble())} km"
-        else "本周 ${f1(wk.toDouble())} km"
+        val fs = min(sp * 0.58f, body.h * 0.22f)
+        val head = if (tgt > 0f) "本周 ${f1(wk.toDouble())}/${f0(tgt.toDouble())}km"
+        else "本周 ${f1(wk.toDouble())}km"
         val lp = tp(fs, MUTED)
-        txt(c, ellip(lp, head, body.r - x), x, body.t + fs * 1.10f, lp)
+        val headY = body.t + fs * 1.05f
+        txt(c, ellip(lp, head, rw), x, headY, lp)
         val ratio = if (tgt > 0f) wk / tgt else 0f
-        bar(c, x, body.t + fs * 1.85f, body.r - x,
-            min(sp * 0.26f, body.h * 0.14f).coerceAtLeast(3f),
-            ratio, if (ratio >= 1f) GREEN else ACCENT)
+        val barH = min(sp * 0.24f, body.h * 0.14f).coerceAtLeast(3f)
+        val barY = headY + fs * 0.55f
+        bar(c, x, barY, rw, barH, ratio, if (ratio >= 1f) GREEN else ACCENT)
         val foot = if (tgt > 0f) "完成 ${(ratio * 100f).toInt()}%" else "按计划推进"
-        txt(c, foot, x, body.t + fs * 3.45f, tp(fs * 0.92f, alpha(INK, 0.82f)))
+        val fp = tp(fs * 0.90f, alpha(INK, 0.82f))
+        val footY = min(barY + barH + fp.textSize * 1.25f, body.bot - fp.descent())
+        txt(c, ellip(fp, foot, rw), x, footY, fp)
     }
 
     // ---------------------------------------------------------------- 近 7 天柱状图
@@ -527,19 +574,26 @@ object WidgetRender {
         val body = panel(c, b, sp, label, ACCENT,
             if (avg > 0f) "平均 ${f1(avg.toDouble())}" else "")
         if (vals.isEmpty() || vals.none { it > 0.05f }) {
-            txt(c, "暂无数据", body.l, body.t + sp, tp(sp * 0.78f, MUTED))
+            val ep = tp(min(sp * 0.74f, body.h * 0.34f), MUTED)
+            txt(c, ellip(ep, "暂无数据", body.w), body.l,
+                min(body.t + ep.textSize * 1.15f, body.bot - ep.descent()), ep)
             return
         }
-        val labelH = sp * 0.70f
+        val labelH = min(sp * 0.68f, body.h * 0.24f)
         drawBars(c, vals, body.l, body.t, body.r, body.bot - labelH, brand)
         val arr = data.optJSONArray("days")
-            if (arr != null && arr.length() > 0) {
-                val dp = tp(min(sp * 0.55f, labelH * 0.8f), MUTED)
-                val db = body.bot - dp.textSize * 0.20f
-                txt(c, arr.optJSONObject(0)?.optString("d") ?: "", body.l, db, dp)
-                txt(c, arr.optJSONObject(arr.length() - 1)?.optString("d") ?: "",
-                    body.r, db, dp, Paint.Align.RIGHT)
+        if (arr != null && arr.length() > 0) {
+            val dp = tp(min(sp * 0.52f, labelH * 0.78f).coerceAtLeast(9f), MUTED)
+            val db = body.bot - dp.descent()
+            val d0 = arr.optJSONObject(0)?.optString("d") ?: ""
+            val d1 = arr.optJSONObject(arr.length() - 1)?.optString("d") ?: ""
+            if (dp.measureText(d0) + dp.measureText(d1) + 6f <= body.w) {
+                txt(c, d0, body.l, db, dp)
+                txt(c, d1, body.r, db, dp, Paint.Align.RIGHT)
+            } else {
+                txt(c, ellip(dp, d1, body.w), body.r, db, dp, Paint.Align.RIGHT)
             }
+        }
     }
 
     private fun drawBars(
@@ -596,19 +650,25 @@ object WidgetRender {
         val stale = data.optInt("stale", 0)
         val body = panel(c, b, sp, title, CYAN,
             if (stale > 0) "数据 $stale 天前" else "", if (stale > 3) YELLOW else MUTED)
-        // 按内容区实际高度决定字号与行数：矮卡（4×2 底部通栏）只放一行，
-        // 之前字号被 coerceAtLeast 顶到 0.55sp，标题下缘和正文上缘几乎贴在一起。
-        val fs = min(sp * 0.82f, body.h * 0.30f).coerceAtLeast(sp * 0.52f)
+        // 按内容区实际高度决定字号与行数：矮通栏优先 1 行且不强行顶大字号，避免压底裁切。
+        val avail = (body.bot - body.t).coerceAtLeast(1f)
+        val twoLineFs = min(sp * 0.72f, avail / 2.68f)
+        val singleLine = avail < sp * 1.45f
+        val fs = (if (singleLine) min(sp * 0.72f, avail * 0.62f) else twoLineFs).coerceAtLeast(10f)
         val p = tp(fs, alpha(INK, 0.94f))
-        val lineH = fs * 1.32f
-        val avail = (body.bot - body.t).coerceAtLeast(0f)
-        val maxLines = (avail / lineH).toInt().coerceIn(1, 2)
+        val lineH = fs * 1.30f
+        val maxLines = if (singleLine) 1 else (avail / lineH).toInt().coerceIn(1, 2)
         val plain = text.replace(Regex("\\s+"), " ")
-        val lines = if (plain.isBlank()) listOf("打开 App 同步后，这里会有当天建议")
-        else wrap(p, plain, body.w, maxLines)
-        val first = body.t + fs * 1.02f
-        val fit = min(lines.size, maxOf(1, ((body.bot - first) / lineH).toInt() + 1))
-        for (i in 0 until fit) txt(c, lines[i], body.l, first + i * lineH, p)
+        val rawText = if (plain.isBlank()) "打开 App 同步后，这里会有当天建议" else plain
+        val lines = wrap(p, rawText, body.w, maxLines)
+        val totalH = fs + (lines.size - 1) * lineH + p.descent()
+        val first = (body.t + max(0f, (avail - totalH) / 2f) + fs * 0.88f)
+            .coerceAtMost(body.bot - p.descent())
+        for (i in lines.indices) {
+            val y = first + i * lineH
+            if (y + p.descent() > body.bot + 1f) break
+            txt(c, lines[i], body.l, y, p)
+        }
     }
 
     /** 还没同步过：一块提示卡，不摆一屏「待同步」的空图表。 */
@@ -620,12 +680,12 @@ object WidgetRender {
         c.drawRoundRect(rr, min(b.w, b.h) * 0.09f, min(b.w, b.h) * 0.09f, p)
         val cx = (b.l + b.r) / 2f
         val cy = (b.t + b.bot) / 2f
-        val t1 = tp(sp * 1.15f, INK, true)
-        txt(c, "今日数据看板", cx, cy - sp * 0.3f, t1, Paint.Align.CENTER)
+        val t1 = tp(min(sp * 1.10f, b.w * 0.14f), INK, true)
+        txt(c, ellip(t1, "今日数据看板", b.w * 0.88f), cx, cy - t1.textSize * 0.25f, t1, Paint.Align.CENTER)
         val line = msg.takeIf { it.isNotBlank() } ?: "打开 App 同步一次就有数据了"
-        val t2 = tp(sp * 0.78f, MUTED)
-        txt(c, ellip(t2, line, b.w * 0.85f), cx,
-            cy + sp * 1.1f, t2, Paint.Align.CENTER)
+        val t2 = tp(min(sp * 0.74f, b.w * 0.09f), MUTED)
+        txt(c, ellip(t2, line, b.w * 0.86f), cx,
+            cy + t2.textSize * 1.35f, t2, Paint.Align.CENTER)
     }
 
     // ---------------------------------------------------------------- 版式
@@ -709,27 +769,32 @@ object WidgetRender {
     }
 
     /**
-     * 同一行「左标签 + 右数值」，按右侧实际字宽给左侧留位置。
-     * 之前左侧一律按 56% 截断，右侧数值一长（100、2552 g）就会撞上。
+     * 同一行「左标签 + 右数值」，左右双向限宽，绝不互撞或超出卡片边界。
      */
     private fun pair(
         c: Canvas, left: String, right: String,
         x0: Float, x1: Float, baseline: Float,
         lp: Paint, rp: Paint, gap: Float,
     ) {
+        val totalW = (x1 - x0).coerceAtLeast(0f)
+        if (totalW <= 0f) return
         lp.textAlign = Paint.Align.LEFT
-        val rw = if (right.isEmpty()) 0f else rp.measureText(right)
-        val lw = (x1 - x0 - rw - gap).coerceAtLeast(0f)
-        txt(c, ellip(lp, left, lw), x0, baseline, lp)
-        if (right.isNotEmpty()) txt(c, right, x1, baseline, rp, Paint.Align.RIGHT)
+        val rCap = if (left.isBlank()) totalW else totalW * 0.66f
+        val rStr = if (right.isEmpty()) "" else ellip(rp, right, rCap)
+        val rw = if (rStr.isEmpty()) 0f else rp.measureText(rStr)
+        val lw = (totalW - rw - if (rStr.isEmpty()) 0f else gap).coerceAtLeast(0f)
+        val lStr = ellip(lp, left, lw)
+        if (lStr.isNotEmpty()) txt(c, lStr, x0, baseline, lp)
+        if (rStr.isNotEmpty()) txt(c, rStr, x1, baseline, rp, Paint.Align.RIGHT)
     }
 
     private fun ellip(p: Paint, s: String, maxW: Float): String {
-        if (maxW <= 0f) return ""
+        if (maxW <= 0f || s.isEmpty()) return ""
         if (p.measureText(s) <= maxW) return s
+        if (p.measureText("…") > maxW) return ""
         var end = s.length
         while (end > 0 && p.measureText(s.substring(0, end) + "…") > maxW) end--
-        return s.substring(0, end) + "…"
+        return if (end == 0) "" else s.substring(0, end) + "…"
     }
 
     private fun wrap(p: Paint, s: String, maxW: Float, maxLines: Int): List<String> {

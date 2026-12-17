@@ -32,11 +32,11 @@ class PullRefreshLayout(context: Context, attrs: AttributeSet? = null) :
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
     private val hint = TextView(context).apply {
-        text = "↓ 下拉同步"
+        text = Lang.t("↓ 下拉同步", "↓ Pull to sync")
         textSize = 13f
         setTextColor(0xFF6FE0EF.toInt())
         gravity = Gravity.CENTER
-        setBackgroundColor(0xFF0B1220.toInt())
+        setBackgroundColor(0xFF0E1624.toInt())
         elevation = 8f
         translationY = -hintH.toFloat()
     }
@@ -63,6 +63,16 @@ class PullRefreshLayout(context: Context, attrs: AttributeSet? = null) :
     init {
         setBackgroundColor(0xFF070B12.toInt())
         addView(hint, LayoutParams(LayoutParams.MATCH_PARENT, hintH, Gravity.TOP))
+    }
+
+    /** 跟随当前皮肤更新底色与提示条配色，避免浅色主题下下拉闪黑。 */
+    fun applyTheme(bg: Int, surface: Int, accent: Int) {
+        setBackgroundColor(bg)
+        hint.setBackgroundColor(surface)
+        hint.setTextColor(accent)
+        if (!refreshing && !finishing) {
+            hint.text = Lang.t("↓ 下拉同步", "↓ Pull to sync")
+        }
     }
 
     /** 告诉容器哪个子 View 是会被下移的内容（避免和指示器、进度圈混淆）。 */
@@ -117,7 +127,7 @@ class PullRefreshLayout(context: Context, attrs: AttributeSet? = null) :
     private fun beginRefresh() {
         refreshing = true
         finishing = false
-        hint.text = "正在同步…"
+        hint.text = Lang.t("正在同步…", "Syncing…")
         settle(hintH)
         onRefresh?.invoke()
     }
@@ -128,16 +138,16 @@ class PullRefreshLayout(context: Context, attrs: AttributeSet? = null) :
             if (refreshing) return
             finishing = false
             refreshing = true
-            hint.text = "正在同步…"
+            hint.text = Lang.t("正在同步…", "Syncing…")
             settle(hintH)
         } else if (refreshing) {
             refreshing = false
             finishing = true
-            hint.text = "√ 已更新"
+            hint.text = Lang.t("√ 已更新", "√ Updated")
             // 立即回弹：留着位移会干扰下一次手势的起点计算
             settle(0) {
                 finishing = false
-                hint.text = "↓ 下拉同步"
+                hint.text = Lang.t("↓ 下拉同步", "↓ Pull to sync")
             }
         }
     }
@@ -154,7 +164,8 @@ class PullRefreshLayout(context: Context, attrs: AttributeSet? = null) :
         target?.translationY = offset.toFloat()
         hint.translationY = offset - hintH.toFloat()
         if (!refreshing && !finishing) {
-            hint.text = if (offset >= trigger) "↑ 松开立即同步" else "↓ 下拉同步"
+            hint.text = if (offset >= trigger) Lang.t("↑ 松开立即同步", "↑ Release to sync")
+            else Lang.t("↓ 下拉同步", "↓ Pull to sync")
         }
     }
 

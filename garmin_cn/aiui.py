@@ -174,7 +174,7 @@ svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
   border-radius:var(--r-pill);padding:7px 12px;font-size:12px;color:var(--ink-2);
   font-family:inherit;cursor:pointer;min-height:40px;display:inline-flex;
   align-items:center}
-.composer{position:sticky;bottom:0;background:linear-gradient(180deg,rgba(7,11,18,0) 0%,var(--bg) 30%);
+.composer{position:sticky;bottom:0;background:linear-gradient(180deg,transparent 0%,var(--bg) 32%);
   padding:10px 0 calc(10px + env(safe-area-inset-bottom))}
 .composer .row{display:flex;gap:8px;align-items:flex-end;background:var(--surface);
   border:1px solid var(--line);border-radius:14px;padding:7px 7px 7px 12px}
@@ -197,9 +197,10 @@ svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
 .panel-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;
   margin:0 0 4px}
 .panel-hd h2{margin:0}
-.panel-x{flex:none;width:32px;height:32px;line-height:28px;text-align:center;
-  font-size:20px;background:none;border:1px solid var(--line);color:var(--ink-2);
-  border-radius:0;cursor:pointer;padding:0}
+.panel-x{flex:none;width:44px;height:44px;display:inline-flex;align-items:center;
+  justify-content:center;font-size:20px;background:var(--surface-2);
+  border:1px solid var(--line);color:var(--ink-2);
+  border-radius:var(--r-1,10px);cursor:pointer;padding:0}
 .panel h2{margin:0 0 4px;font-size:16px;font-weight:600}
 .panel .hint{font-size:12px;color:var(--ink-3);line-height:1.6;margin-bottom:14px}
 .seg{display:flex;gap:4px;background:var(--surface-2);border:1px solid var(--line);

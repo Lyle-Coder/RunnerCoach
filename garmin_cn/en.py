@@ -476,8 +476,8 @@ TEXT = {
     "皮肤 · RunnerCoach": "THEME · RunnerCoach",
     "皮肤": "Theme",
     "选择界面配色": "Choose colors",
-    "选一个界面配色，立即生效并记住。只影响界面；导出的图片和视频配色不变。":
-        "Pick a theme; it applies immediately and is remembered. It only affects the UI, not exported images or videos.",
+    "选一个配色，立即生效并记住，界面与分享图都会随之换色。":
+        "Pick a theme; it applies immediately and is remembered across the app and exported cards.",
     "深空蓝": "Deep Space Blue",
     "当前": "Current",
     "松林绿": "Pine Green",

@@ -1125,41 +1125,29 @@ table{display:block;overflow-x:auto;white-space:nowrap}
 /* nav 挂在 <body> 下（不是 .wrap 里），本身已经是整屏宽；
    以前用 -14px 抵消 .wrap 的内边距，结果在 body 上反而多出 14px，
    整页能横向拖动一小截。 */
-#gc-nav{margin:0 0 16px;padding:9px 14px;position:sticky;top:0;z-index:99;
-  background:var(--bg);border-bottom:1px solid var(--line-brand);
+#gc-nav{margin:0 0 16px;padding:8px 14px;position:sticky;top:0;z-index:99;
+  background:var(--surface,var(--bg));border-bottom:1px solid var(--line,var(--line-brand));
   display:flex;gap:7px;align-items:center;flex-wrap:wrap;
   font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
-#gc-nav a,#gc-nav span,#gc-nav button{font-size:12px;text-decoration:none;padding:5px 10px;
-  border-radius:999px;background:var(--surface);border:1px solid var(--line-brand);
+#gc-nav a,#gc-nav span,#gc-nav button{font-size:12px;text-decoration:none;
+  display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 12px;
+  border-radius:999px;background:var(--surface-2,var(--surface));border:1px solid var(--line,var(--line-brand));
   color:var(--ink);font-family:inherit;cursor:pointer;white-space:nowrap}
-#gc-nav a.back{border:0;background:none;color:var(--brand-ink);font-weight:600;padding-left:0}
-#gc-nav button{background:var(--brand-soft);border-color:var(--line-brand);
-  color:var(--brand-ink);font-weight:600}
+#gc-nav a.back{border:0;background:none;color:var(--brand-ink,var(--blue));font-weight:600;padding-left:0}
+#gc-nav button{background:var(--brand-soft,var(--blue-soft));border-color:var(--line-brand);
+  color:var(--brand-ink,var(--blue));font-weight:600}
 #gc-nav span.off{opacity:.38}
-#gc-nav input{font-size:12px;padding:5px 7px;border:1px solid var(--line-brand);
-  border-radius:10px;background:var(--surface-2);color:var(--ink);font-family:inherit}
-#gc-nav form{display:inline-flex;gap:5px;align-items:center;margin:0}
-#gc-nav .tag{margin-left:auto;border:0;background:none;color:var(--ink-3)}
+#gc-nav input{font-size:12px;min-height:40px;padding:0 10px;border:1px solid var(--line,var(--line-brand));
+  border-radius:10px;background:var(--surface-2,var(--surface));color:var(--ink);font-family:inherit}
+#gc-nav form{display:inline-flex;gap:6px;align-items:center;margin:0}
+#gc-nav .tag{margin-left:auto;border:0;background:none;color:var(--ink-3,var(--muted));min-height:auto;padding:0}
 """
 
-# AI 页自带完整 CSS，只统一外框、卡片层次与标题节奏，不动它内部的交互。
+# AI 页自带完整 CSS，只统一最大宽度与底部安全区；不再覆盖卡片阴影或注入旧蓝标。
 AI_FIX = """
-.wrap{max-width:820px;padding:0 14px calc(30px + env(safe-area-inset-bottom))}
+.wrap{max-width:820px;padding:0 16px calc(30px + env(safe-area-inset-bottom))}
 .top{padding-top:16px;margin-bottom:12px}
-.top h1{font-size:20px}
-.card{border-radius:18px;border-color:var(--line-brand);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.035),
-    0 14px 34px -22px rgba(0,0,0,.9)}
-""" + BR.BRAND_CSS + """
-/* AI 页自带 CSS，用 h1 的角标伪元素补上同一枚品牌图标，不改它的 DOM。 */
-.top>div:first-child h1{display:flex;align-items:center;gap:9px}
-.top>div:first-child h1::before{content:"";flex:none;width:26px;height:26px;
-  border-radius:10px;
-  background:url("__RC_MARK_URI__") center/80% no-repeat,
-    linear-gradient(155deg,#16273D,#091320);
-  border:1px solid var(--line-brand);
-  box-shadow:0 0 16px -5px rgba(59,130,246,.9)}
-""".replace("__RC_MARK_URI__", BR.mark_uri(26))
+""" + BR.BRAND_CSS
 
 BRIDGE_JS = """<script>
 (function(){
@@ -1491,12 +1479,9 @@ def _src_fold(rows: str, keys: tuple) -> str:
 
 
 def _ico(icon: str) -> str:
-    """行/格的图标。arknights 下把「字符图标」换成方头线段 SVG。
-
-    为什么在 row()/act() 里换，而不是改每一处调用：字符（◍ ◐ ⌖ …）在其它皮肤
-    里是既有视觉，一次性全换成 SVG 会连带改掉别的皮肤。这里按皮肤分流，
-    调用点一个字都不用动，也不会出现两套并存。
-    """
+    """行/格的图标。已传入内联 SVG 时直接输出；arknights 下把字符图标换成方头线段 SVG。"""
+    if str(icon).lstrip().startswith("<svg"):
+        return icon
     from . import theme as _TH
 
     if _TH.current() != _TH.ARKNIGHTS:
@@ -3828,7 +3813,7 @@ def _skin_peek(t: dict) -> str:
     dots = t.get("dots") or ()
     d1 = esc(str(dots[1] if len(dots) > 1 else br))
     act = _ET.ACTIVITY.get(tid) or {}
-    track = esc(str(act.get("acc") or _ET.ACCENT.get("dark", {}).get("tr") or "#4FD6A6"))
+    track = esc(str(act.get("acc") or t.get("cyan") or br))
     candy = str(act.get("trail") or "") == "candy"
 
     path = "M6 68 C 40 60, 58 64, 82 46 S 126 38, 158 12"
@@ -3902,8 +3887,7 @@ def theme_page(message: str = "") -> str:
             f'{badge}<span class="skingap" aria-hidden="true"></span>'
             f'{_skin_peek(t)}</button></form>')
     msg = f'<p class="note">{esc(message)}</p>' if message else ""
-    body = (msg + '<p class="note">选一个界面配色，立即生效并记住。'
-            '只影响界面；导出的图片和视频配色不变。</p>'
+    body = (msg + '<p class="note">选一个配色，立即生效并记住，界面与分享图都会随之换色。</p>'
             '<div class="theme-list">' + "".join(opts) + '</div>')
     return page("THEME · 皮肤", "皮肤", "选择界面配色", body,
                 back=("返回我的", "/me"), css=_SKIN_CSS)

@@ -10,7 +10,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -35,16 +34,12 @@ class CorosLoginActivity : Activity() {
             finish()
             return
         }
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        address = TextView(this).apply {
-            text = "高驰授权 · 睡眠与 HRV / 训练导入，密码只提交给高驰"
-            setPadding(24, 20, 24, 12)
-        }
-        layout.addView(address)
-        layout.addView(Button(this).apply {
-            text = "取消授权"
-            setOnClickListener { finish() }
-        })
+        val shell = OAuthHeaderBar.build(
+            this,
+            "高驰授权 · 睡眠与 HRV / 训练导入，密码只提交给高驰",
+        )
+        val layout = shell.root
+        address = shell.address
         browser = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -73,6 +68,7 @@ class CorosLoginActivity : Activity() {
                 }
             }
         }
+        shell.bindProgress(browser)
         layout.addView(browser, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         setContentView(layout)
         // 重建时重新加载同一授权请求，不把带票据的页面状态写进 Bundle

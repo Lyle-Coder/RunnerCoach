@@ -146,6 +146,18 @@ class TodayWidget : AppWidgetProvider() {
         }
     }
 
+    override fun onDeleted(ctx: Context, appWidgetIds: IntArray) {
+        val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        appWidgetIds.forEach { id ->
+            OPT_KEYS.forEach { (_, name) -> sp.remove(optKey(id, name)) }
+            try {
+                File(ctx.filesDir, "widget_$id.png").delete()
+            } catch (_: Throwable) {
+            }
+        }
+        sp.apply()
+    }
+
     private fun update(
         ctx: Context, mgr: AppWidgetManager, id: Int,
         opts: Bundle? = null,
@@ -159,10 +171,10 @@ class TodayWidget : AppWidgetProvider() {
         val hDp = minH.coerceAtLeast(1)
 
         val ratio = wDp.toFloat() / hDp
-        // 逻辑画布按宽高比选：宽版用 840，竖版/方形用 560。字号是画布
-        // 绝对像素，画布太大竖版字会变小；分成两档才能同时保证宽版不裁切、
-        // 竖版字够大。输出分辨率再按格子 dp×density 放大，最多 1400px。
-        val designMax = if (ratio >= 1.3f) 840f else 560f
+        // 逻辑画布长边统一按 840（与 WidgetRender.Size 的 840 基准一致），
+        // 之前竖版/方形用 560 却仍沿用 840 基准的字号，导致文字放大 1.5 倍溢出卡片。
+        // 输出分辨率仍按格子 dp×density 放大，最多 1400px。
+        val designMax = 840f
         val designW: Float
         val designH: Float
         if (ratio >= 1f) {
@@ -189,12 +201,18 @@ class TodayWidget : AppWidgetProvider() {
             return
         }
         val file = File(ctx.filesDir, "widget_$id.png")
+        val tmp = File(ctx.filesDir, "widget_$id.png.tmp")
         try {
-            FileOutputStream(file).use { out ->
+            FileOutputStream(tmp).use { out ->
                 raw.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
             }
         } catch (t: Throwable) {
             Log.w(TAG, "png", t)
+            tmp.delete()
             raw.recycle()
             return
         }

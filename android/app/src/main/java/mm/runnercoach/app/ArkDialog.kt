@@ -3,52 +3,59 @@ package mm.runnercoach.app
 import android.app.Dialog
 import android.content.Context
 import android.content.DialogInterface
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import kotlin.math.abs
 
 /**
- * 弹窗调色板：跟随当前皮肤，由 MainActivity 应用主题时写入。
+ * 弹窗与原生壳调色板：跟随当前皮肤，由 MainActivity 应用主题时写入。
  *
- * 原来这里写死 arknights 的深墨/钢青，切到别的皮肤后弹窗还是那一套，
- * 和页面配色打架。所有颜色集中在这里，弹窗内部只引用字段。
+ * 所有颜色集中在这里，弹窗、登录页顶栏和下拉刷新只引用字段，
+ * 避免浅色皮肤下出现深色写死文字或青色硬描边。
  */
 object ArkTheme {
-    @Volatile var panel: Int = 0xFF0B1217.toInt()   // 面板底
-    @Volatile var line: Int = 0xFF1B8399.toInt()    // 1dp 描边 / 顶部线
-    @Volatile var accent: Int = 0xFF4EC4D6.toInt()  // 主按钮底、标题方块
-    @Volatile var ink: Int = 0xFFEAF2F6.toInt()     // 正文
-    @Volatile var ink2: Int = 0xFF9DB4C0.toInt()    // 次级文字
+    @Volatile var bg: Int = 0xFF070B12.toInt()      // 页面底
+    @Volatile var panel: Int = 0xFF0E1624.toInt()   // 面板底
+    @Volatile var surface2: Int = 0xFF141F32.toInt() // 输入框/次级底
+    @Volatile var line: Int = 0xFF2563EB.toInt()    // 强调描边 / 顶部线
+    @Volatile var accent: Int = 0xFF2563EB.toInt()  // 主按钮底、标题点缀
+    @Volatile var ink: Int = 0xFFEDF3FA.toInt()     // 正文
+    @Volatile var ink2: Int = 0xFF8296AE.toInt()    // 次级文字
+    @Volatile var chamfered: Boolean = false        // 仅 arknights 皮肤使用切角几何
 
-    private fun luma(c: Int): Int =
+    fun luma(c: Int): Int =
         (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
 
+    val isLight: Boolean get() = luma(panel) > 150
+
     /** 压在 accent 上的字：亮底用深字，深底用白字。 */
-    val onAccent: Int get() = if (luma(accent) > 150) 0xFF04141A.toInt() else 0xFFFFFFFF.toInt()
+    val onAccent: Int get() = if (luma(accent) > 150) 0xFF06161C.toInt() else 0xFFFFFFFF.toInt()
+
+    fun alpha(c: Int, a: Float): Int =
+        Color.argb((a * 255f).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
 }
 
 /**
- * arknights 原生弹窗：直角切角面板 + 顶部青线 + 双按钮。
- *
- * 为什么不继续用 AlertDialog：系统对话框的窗口、按钮、圆角都由系统绘制，
- * 只能改颜色，做不出设计稿那种「右下切角 + 青底按钮」。这里用 Dialog +
- * 代码绘制的背景，保持原生（不是 WebView），架构上只有一个新类。
- *
- * 用法与 LangDialog 对齐，逐处替换即可：
- *   ArkDialog(this).setTitle("…").setMessage("…")
- *       .setPositiveButton("确认") { … }.setNegativeButton("取消", null).show()
+ * 原生弹窗：随当前皮肤切换圆角/切角形态与深浅配色，并自动校正自定义子控件对比度。
  */
 class ArkDialog(private val ctx: Context) {
 
@@ -61,8 +68,6 @@ class ArkDialog(private val ctx: Context) {
     private var listItems: List<CharSequence>? = null
     private var listClick: DialogInterface.OnClickListener? = null
     private var checkedIndex: Int = -1
-    // 单选：点一行只改选中态、不关窗（外面还有「生成并分享」要按）。
-    // 普通菜单（setItems）才保持「点一下就关」。
     private var singleChoice: Boolean = false
     private var cancelable: Boolean = true
     private var onCancel: DialogInterface.OnCancelListener? = null
@@ -112,25 +117,40 @@ class ArkDialog(private val ctx: Context) {
     fun show() {
         val d = Dialog(ctx, android.R.style.Theme_Translucent_NoTitleBar)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val dens = ctx.resources.displayMetrics.density
         val dp = { v: Int -> TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt() }
+        val chamfer = ArkTheme.chamfered
 
         val panel = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(26), dp(22), dp(26), dp(20))
-            background = ArkPanel()
+            setPadding(dp(24), dp(22), dp(24), dp(20))
+            background = ArkPanel(dens, chamfer)
         }
 
         if (title.isNotEmpty()) {
             val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            row.addView(View(ctx).apply {
-                setBackgroundColor(ArkTheme.accent)
-                layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(10) }
-            })
+            if (chamfer) {
+                row.addView(View(ctx).apply {
+                    setBackgroundColor(ArkTheme.accent)
+                    layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(10) }
+                })
+            } else {
+                val pill = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(2).toFloat()
+                    setColor(ArkTheme.accent)
+                }
+                row.addView(View(ctx).apply {
+                    background = pill
+                    layoutParams = LinearLayout.LayoutParams(dp(4), dp(16)).apply { marginEnd = dp(10) }
+                })
+            }
             row.addView(TextView(ctx).apply {
                 text = title
                 setTextColor(ArkTheme.ink)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                setTypeface(null, android.graphics.Typeface.BOLD)
                 setPadding(0, 0, 0, 0)
             })
             panel.addView(row, LinearLayout.LayoutParams(
@@ -143,12 +163,13 @@ class ArkDialog(private val ctx: Context) {
                 setTextColor(ArkTheme.ink2)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 setLineSpacing(dp(5).toFloat(), 1f)
-                setPadding(0, dp(14), 0, 0)
+                setPadding(0, dp(12), 0, 0)
             })
         }
 
         extra?.let {
-            (it.parent as? android.view.ViewGroup)?.removeView(it)
+            (it.parent as? ViewGroup)?.removeView(it)
+            tintExtraView(it, dp, chamfer)
             panel.addView(it, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(14)
@@ -176,15 +197,15 @@ class ArkDialog(private val ctx: Context) {
                 val row = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(4), dp(13), dp(4), dp(13))
+                    setPadding(dp(8), dp(13), dp(8), dp(13))
+                    background = rowFeedback(dens, chamfer)
                     isClickable = true
                     isFocusable = true
                 }
                 val mark = View(ctx).apply {
-                    background = ArkMark()
-                    // 普通菜单没有选中概念，指示块直接不显示
+                    background = ArkMark(dens, chamfer)
                     visibility = if (singleChoice) View.VISIBLE else View.GONE
-                    layoutParams = LinearLayout.LayoutParams(dp(14), dp(14)).apply { marginEnd = dp(12) }
+                    layoutParams = LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(12) }
                 }
                 val label = TextView(ctx).apply {
                     text = it
@@ -196,9 +217,6 @@ class ArkDialog(private val ctx: Context) {
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 row.setOnClickListener {
                     if (singleChoice) {
-                        // 关键：只改选中态，不关窗。之前这里抄了「菜单」的写法
-                        // （dismiss + 回调），结果点一下弹窗就没了、选中态也没变，
-                        // 用户看到的就是"这三行是死的"。
                         checkedIndex = i
                         refresh()
                         listClick?.onClick(null, i)
@@ -226,17 +244,17 @@ class ArkDialog(private val ctx: Context) {
                 gravity = Gravity.END
             }
             neutral?.let { (txt, f) ->
-                row.addView(button(txt, ghost = true, dp = dp).apply {
+                row.addView(button(txt, ghost = true, dens = dens, chamfer = chamfer).apply {
                     setOnClickListener { d.dismiss(); f?.invoke() }
                 }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(10) })
             }
             negative?.let { (txt, f) ->
-                row.addView(button(txt, ghost = true, dp = dp).apply {
+                row.addView(button(txt, ghost = true, dens = dens, chamfer = chamfer).apply {
                     setOnClickListener { d.dismiss(); f?.invoke() }
                 }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(10) })
             }
             positive?.let { (txt, f) ->
-                row.addView(button(txt, ghost = false, dp = dp).apply {
+                row.addView(button(txt, ghost = false, dens = dens, chamfer = chamfer).apply {
                     setOnClickListener { d.dismiss(); f?.invoke() }
                 }, LinearLayout.LayoutParams(0, dp(44), 1f))
             }
@@ -258,7 +276,7 @@ class ArkDialog(private val ctx: Context) {
             val w = (ctx.resources.displayMetrics.widthPixels * 0.86f).toInt()
             setLayout(w, WindowManager.LayoutParams.WRAP_CONTENT)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            attributes = attributes.apply { dimAmount = 0.66f }
+            attributes = attributes.apply { dimAmount = if (ArkTheme.isLight) 0.48f else 0.66f }
         }
         d.setCancelable(cancelable)
         d.setOnCancelListener(onCancel)
@@ -266,39 +284,104 @@ class ArkDialog(private val ctx: Context) {
         d.show()
     }
 
-    private fun button(text: String, ghost: Boolean, dp: (Int) -> Int): TextView =
+    /**
+     * 递归校正自定义内容视图在深浅主题下的可读性：
+     * - EditText / CheckBox 默认继承深色 AppTheme 的浅字，在白底弹窗里会隐形；
+     * - 旧代码写死在子视图里的 0xFFE8F0FB 等浅字在浅色面板上对比度不足时自动翻回主题字色。
+     */
+    private fun tintExtraView(v: View, dp: (Int) -> Int, chamfer: Boolean) {
+        when (v) {
+            is EditText -> {
+                v.setTextColor(ArkTheme.ink)
+                v.setHintTextColor(ArkTheme.ink2)
+                v.setPadding(dp(12), dp(10), dp(12), dp(10))
+                v.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = if (chamfer) 0f else dp(10).toFloat()
+                    setColor(ArkTheme.surface2)
+                    setStroke(dp(1).coerceAtLeast(1), ArkTheme.alpha(ArkTheme.ink, 0.22f))
+                }
+            }
+            is CheckBox -> {
+                v.setTextColor(ArkTheme.ink)
+                v.buttonTintList = ColorStateList.valueOf(ArkTheme.accent)
+            }
+            is TextView -> {
+                val cur = v.currentTextColor
+                val diff = abs(ArkTheme.luma(cur) - ArkTheme.luma(ArkTheme.panel))
+                if (diff < 65) {
+                    val isPrimary = v.typeface?.isBold == true || v.textSize >= dp(14)
+                    v.setTextColor(if (isPrimary) ArkTheme.ink else ArkTheme.ink2)
+                }
+            }
+            is ViewGroup -> {
+                for (i in 0 until v.childCount) {
+                    tintExtraView(v.getChildAt(i), dp, chamfer)
+                }
+            }
+        }
+    }
+
+    private fun rowFeedback(dens: Float, chamfer: Boolean): Drawable {
+        val press = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = if (chamfer) 0f else 10f * dens
+            setColor(ArkTheme.alpha(ArkTheme.accent, 0.14f))
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), press)
+            addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+        }
+    }
+
+    private fun button(text: String, ghost: Boolean, dens: Float, chamfer: Boolean): TextView =
         TextView(ctx).apply {
             this.text = text
             gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTypeface(null, if (ghost) android.graphics.Typeface.NORMAL else android.graphics.Typeface.BOLD)
             setTextColor(if (ghost) ArkTheme.ink else ArkTheme.onAccent)
-            background = ArkButton(ghost)
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), ArkButton(ghost, true, dens, chamfer))
+                addState(intArrayOf(), ArkButton(ghost, false, dens, chamfer))
+            }
             isClickable = true
             isFocusable = true
         }
 
-    /** 面板：右下切角 + 1dp 青描边 + 顶部 2dp 青线。 */
-    private class ArkPanel : Drawable() {
+    /** 面板：arknights 走右下切角 + 顶部线；其余皮肤走 18dp 圆角卡片。 */
+    private class ArkPanel(private val dens: Float, private val chamfer: Boolean) : Drawable() {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ArkTheme.panel }
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x477ECDE0; style = Paint.Style.STROKE; strokeWidth = 2f
+            color = if (chamfer) ArkTheme.alpha(ArkTheme.line, 0.42f)
+            else ArkTheme.alpha(ArkTheme.ink, if (ArkTheme.isLight) 0.12f else 0.16f)
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * dens
         }
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ArkTheme.line }
 
         override fun draw(c: Canvas) {
             val r = bounds
-            val cut = 26f
-            val p = Path().apply {
-                moveTo(r.left.toFloat(), r.top.toFloat())
-                lineTo(r.right.toFloat(), r.top.toFloat())
-                lineTo(r.right.toFloat(), r.bottom - cut)
-                lineTo(r.right - cut, r.bottom.toFloat())
-                lineTo(r.left.toFloat(), r.bottom.toFloat())
-                close()
+            val inset = stroke.strokeWidth / 2f
+            if (chamfer) {
+                val cut = 14f * dens
+                val p = Path().apply {
+                    moveTo(r.left + inset, r.top + inset)
+                    lineTo(r.right - inset, r.top + inset)
+                    lineTo(r.right - inset, r.bottom - cut)
+                    lineTo(r.right - cut, r.bottom - inset)
+                    lineTo(r.left + inset, r.bottom - inset)
+                    close()
+                }
+                c.drawPath(p, fill)
+                c.drawPath(p, stroke)
+                c.drawRect(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.top + 2f * dens, line)
+            } else {
+                val rf = RectF(r.left + inset, r.top + inset, r.right - inset, r.bottom - inset)
+                val rad = 18f * dens
+                c.drawRoundRect(rf, rad, rad, fill)
+                c.drawRoundRect(rf, rad, rad, stroke)
             }
-            c.drawPath(p, fill)
-            c.drawPath(p, stroke)
-            c.drawRect(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.top + 4f, line)
         }
 
         override fun setAlpha(alpha: Int) { fill.alpha = alpha }
@@ -307,18 +390,15 @@ class ArkDialog(private val ctx: Context) {
         override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
     }
 
-    /**
-     * 单选的指示块：右下小切角的方框（和面板/按钮同一套语言，不用圆形）。
-     * 未选中是描边，选中是实心青 + 内嵌一个小方块。
-     */
-    private class ArkMark : Drawable() {
+    /** 单选指示块：arknights 为切角方框，其余皮肤为圆形单选框。 */
+    private class ArkMark(private val dens: Float, private val chamfer: Boolean) : Drawable() {
         var checked: Boolean = false
 
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ArkTheme.accent }
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x8C7ECDE0.toInt()
+            color = ArkTheme.alpha(ArkTheme.ink2, 0.65f)
             style = Paint.Style.STROKE
-            strokeWidth = 2.6f
+            strokeWidth = 1.5f * dens
         }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ArkTheme.onAccent }
 
@@ -336,15 +416,25 @@ class ArkDialog(private val ctx: Context) {
 
         override fun draw(c: Canvas) {
             val r = bounds
-            val p = path(r)
-            if (checked) {
-                c.drawPath(p, fill)
-                // 内嵌小方块：留 34% 边距，视觉上像「已勾选」
-                val inset = r.width() * 0.33f
-                c.drawRect(r.left + inset, r.top + inset,
-                    r.right - inset, r.bottom - inset, dot)
+            if (chamfer) {
+                val p = path(r)
+                if (checked) {
+                    c.drawPath(p, fill)
+                    val inset = r.width() * 0.33f
+                    c.drawRect(r.left + inset, r.top + inset, r.right - inset, r.bottom - inset, dot)
+                } else {
+                    c.drawPath(p, stroke)
+                }
             } else {
-                c.drawPath(p, stroke)
+                val cx = r.exactCenterX()
+                val cy = r.exactCenterY()
+                val rad = minOf(r.width(), r.height()) / 2f - stroke.strokeWidth / 2f
+                if (checked) {
+                    c.drawCircle(cx, cy, rad, fill)
+                    c.drawCircle(cx, cy, rad * 0.42f, dot)
+                } else {
+                    c.drawCircle(cx, cy, rad, stroke)
+                }
             }
         }
 
@@ -364,29 +454,51 @@ class ArkDialog(private val ctx: Context) {
         override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
     }
 
-    /** 按钮：左下 8dp 切角，实心青底或描边幽灵。 */
-    private class ArkButton(private val ghost: Boolean) : Drawable() {
+    /** 按钮：arknights 左下切角，其余皮肤胶囊圆角；带按压态反馈。 */
+    private class ArkButton(
+        private val ghost: Boolean,
+        private val pressed: Boolean,
+        private val dens: Float,
+        private val chamfer: Boolean,
+    ) : Drawable() {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (ghost) Color.TRANSPARENT else ArkTheme.accent
+            color = when {
+                ghost && pressed -> ArkTheme.alpha(ArkTheme.ink, 0.10f)
+                ghost -> Color.TRANSPARENT
+                pressed -> ArkTheme.alpha(ArkTheme.accent, 0.80f)
+                else -> ArkTheme.accent
+            }
         }
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (ghost) 0x8C4EC4D6.toInt() else Color.TRANSPARENT
-            style = Paint.Style.STROKE; strokeWidth = 2f
+            color = if (ghost) {
+                if (chamfer) ArkTheme.alpha(ArkTheme.accent, 0.55f)
+                else ArkTheme.alpha(ArkTheme.ink, 0.22f)
+            } else Color.TRANSPARENT
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * dens
         }
 
         override fun draw(c: Canvas) {
             val r = bounds
-            val cut = 8f
-            val p = Path().apply {
-                moveTo(r.left.toFloat(), r.top.toFloat())
-                lineTo(r.right.toFloat(), r.top.toFloat())
-                lineTo(r.right.toFloat(), r.bottom.toFloat())
-                lineTo(r.left + cut, r.bottom.toFloat())
-                lineTo(r.left.toFloat(), r.bottom - cut)
-                close()
+            val inset = stroke.strokeWidth / 2f
+            if (chamfer) {
+                val cut = 8f * dens
+                val p = Path().apply {
+                    moveTo(r.left + inset, r.top + inset)
+                    lineTo(r.right - inset, r.top + inset)
+                    lineTo(r.right - inset, r.bottom - inset)
+                    lineTo(r.left + cut, r.bottom - inset)
+                    lineTo(r.left + inset, r.bottom - cut)
+                    close()
+                }
+                c.drawPath(p, fill)
+                if (ghost) c.drawPath(p, stroke)
+            } else {
+                val rf = RectF(r.left + inset, r.top + inset, r.right - inset, r.bottom - inset)
+                val rad = r.height() / 2f
+                c.drawRoundRect(rf, rad, rad, fill)
+                if (ghost) c.drawRoundRect(rf, rad, rad, stroke)
             }
-            c.drawPath(p, fill)
-            if (ghost) c.drawPath(p, stroke)
         }
 
         override fun setAlpha(alpha: Int) { fill.alpha = alpha }

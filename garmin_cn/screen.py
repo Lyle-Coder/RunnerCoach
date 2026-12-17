@@ -76,10 +76,6 @@ _BASE = """
     radial-gradient(320px 180px at 88% -8%, var(--brand-soft), transparent 70%),
     var(--surface,#0E1624)}
 .rc-panel>*{position:relative;z-index:1}
-/* hero 是今日页唯一的发光点（§3.7）：品牌描边 + 蓝影 --e2，其余面板保持 --e1。
-   恢复环常态仍不发光，只有分数异常（<50 或 >90）才亮，两个发光不打架。 */
-.rc-hero-panel{border-color:var(--line-brand,rgba(96,165,250,.22));
-  box-shadow:0 0 0 1px rgba(96,165,250,.20),0 20px 44px -28px rgba(37,99,235,.45)}
 /* 横屏/宽屏的 hero 是栅格面板，发光要跟着面板外壳走，而不是被 overflow 裁掉 */
 @media(min-width:900px){.rc-screen .rc-hero-panel{overflow:visible}}
 .rc-panel-hd{display:flex;align-items:baseline;justify-content:space-between;
@@ -344,7 +340,7 @@ _BIG = """
 {p}.rc-load{width:100%;align-items:start;align-content:center;overflow:auto;
   border:1px solid var(--line);border-radius:var(--r-3,18px);
   padding:10px 12px;
-  background:linear-gradient(168deg,rgba(20,31,48,.92),rgba(11,18,29,.96))}
+  background:var(--surface,#0E1624);box-shadow:var(--e1)}
 {p}.rc-load .item{padding:0 10px}
 {p}.rc-load-chart{display:block;grid-column:1/-1;margin-top:12px}
 {p}.rc-load-chart svg{display:block;width:100%;height:96px}
@@ -423,7 +419,7 @@ _LAND = """
 .rc-day{min-width:24px}
 /* 0 值日给一根浅底短柱，别再留一个没有任何说明的孤立小点。 */
 .rc-day.zero .dot{display:none}
-.rc-day.zero .bar{min-height:4px;background:rgba(96,165,250,.22)}
+.rc-day.zero .bar{min-height:4px;background:var(--brand-soft,rgba(96,165,250,.22))}
 .rc-week-hd .big-num{font-size:20px}
 .rc-samples{display:none}
 .rc-plan{flex:1;min-height:0;gap:8px}
@@ -474,7 +470,7 @@ _LAND = """
 .rc-day{min-width:24px;gap:2px}
 .rc-day .lbl{display:block;font-size:11px;line-height:1.1}
 .rc-day.zero .dot{display:none}
-.rc-day.zero .bar{min-height:4px;background:rgba(96,165,250,.22)}
+.rc-day.zero .bar{min-height:4px;background:var(--brand-soft,rgba(96,165,250,.22))}
 .rc-week-hd .big-num{font-size:15px}
 .rc-week-hd .side{display:none}
 /* 计划只有一行内容，垂直居中比贴着顶部更自然。 */
@@ -756,7 +752,7 @@ def load_chart(ctl, atl, *, w: int = 360, h: int = 96) -> str:
         'xmlns="http://www.w3.org/2000/svg" role="img" '
         'aria-label="CTL 与 ATL 负荷曲线">'
         f'<line x1="0" y1="{h - 6}" x2="{w}" y2="{h - 6}" '
-        'stroke="rgba(96,165,250,.16)" stroke-width="1"/>'
+        'stroke="var(--line,rgba(96,165,250,.16))" stroke-width="1"/>'
         f'<polyline points="{poly(a)}" fill="none" stroke="var(--brand)" '
         'stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'
         f'<polyline points="{poly(b)}" fill="none" stroke="var(--cyan)" '
