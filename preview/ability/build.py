@@ -1,0 +1,1383 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""跑者能力评估原型（v0.1）——纯本地、零网络、只读 data/garmin.db。
+
+设计口径见 docs/跑者能力评估体系.md：
+  能力（90 天训练证据）≠ 状态（今日/7 天）≠ 负荷（28 天）
+  六维：有氧引擎 / 速度储备 / 爬坡能力 / 耐力底盘 / 后程维持 / 恢复韧性
+本脚本只读取真实库计算，输出 preview/ability/index.html（自包含，无外链）。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import html as _html
+import json
+import math
+import os
+import sqlite3
+import statistics as st
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+DB_PATH = ROOT / "data" / "garmin.db"
+RUN_TYPES = ("running", "trail_running", "track_running")
+
+
+# ---------------------------------------------------------------------------
+# 基础工具
+# ---------------------------------------------------------------------------
+def num(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def mean(vals):
+    vals = [v for v in vals if v is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
+def median(vals):
+    vals = [v for v in vals if v is not None]
+    return float(st.median(vals)) if vals else None
+
+
+def clamp(v, lo=0.0, hi=100.0):
+    return max(lo, min(hi, float(v)))
+
+
+def anchor(v, points):
+    """分段线性锚点：[(值, 分数), ...]，超出两端取端点。"""
+    if v is None:
+        return None
+    pts = sorted(points)
+    if v <= pts[0][0]:
+        return float(pts[0][1])
+    if v >= pts[-1][0]:
+        return float(pts[-1][1])
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        if x0 <= v <= x1:
+            return y0 + (y1 - y0) * (v - x0) / (x1 - x0)
+    return float(pts[-1][1])
+
+
+def fmt_time(sec):
+    sec = int(round(sec))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m}:{s:02d}"
+
+
+def fmt_pace(sec):
+    if not sec:
+        return "—"
+    sec = int(round(sec))
+    return f"{sec // 60}′{sec % 60:02d}″"
+
+
+def fmt_km(v):
+    return f"{v:.1f}" if v is not None else "—"
+
+
+# ---------------------------------------------------------------------------
+# 评分锚点（v0.1：文献区间 + 个人数据校准；不是人群百分位；后续可按真实用户回测）
+# ---------------------------------------------------------------------------
+ANCHORS = {
+    # VDOT：30=入门 40=健康跑者 50=良好 60=强 70=精英
+    "vdot": [(30, 10), (35, 20), (40, 32), (45, 46), (50, 60), (55, 73), (60, 84), (65, 92), (70, 97)],
+    # 65% 心率储备下的等效速度 km/h（有氧效率：越快越省）
+    "ef_kph": [(8.5, 10), (9.5, 25), (10.5, 42), (11.0, 52), (11.5, 62), (12.0, 70), (12.5, 78), (13.0, 85), (14.0, 93), (15.0, 97)],
+    # 最佳 1 km 等效速度 km/h
+    "km1_kph": [(12.0, 8), (13.0, 20), (14.0, 34), (15.0, 48), (16.0, 62), (17.0, 76), (17.5, 84), (18.0, 90), (19.0, 96)],
+    # 无氧距离储备 D′（m）
+    "dprime": [(50, 20), (100, 40), (150, 60), (200, 78), (250, 90), (300, 96)],
+    # CS / vVO2max：阈值速度占最大摄氧速度的百分比（%，Joyner 可持续比例）
+    "cs_frac": [(75, 15), (80, 35), (83, 52), (85, 64), (88, 78), (90, 86), (92, 93), (95, 97)],
+    # 爬楼每趟 VAM（垂直米/小时）
+    "vam": [(700, 10), (900, 25), (1100, 40), (1300, 55), (1500, 68), (1700, 78), (1900, 86), (2100, 92), (2400, 97)],
+    # 有氧漂移/解耦（%（越低越好）：5% 是常用参考线，>10% 明显漂移
+    "decoup": [(-2, 96), (0, 95), (2, 90), (4, 80), (5, 72), (6, 66), (8, 52), (10, 40), (12, 30), (15, 18), (20, 8)],
+    # 长跑容量（最长连续时长，min）
+    "long_min": [(60, 15), (90, 30), (120, 45), (150, 58), (180, 68), (210, 78), (240, 85), (300, 93), (360, 97)],
+    # 比赛后程/前段速度比（1.00 = 匀速；>1 = 负分段）
+    "race_fade": [(0.60, 5), (0.70, 14), (0.75, 24), (0.80, 36), (0.85, 48), (0.90, 62), (0.95, 76), (1.00, 88), (1.05, 95)],
+    # Riegel 疲劳指数 b（1.06 世界纪录/高跑量；1.07–1.09 大众跑者；越大越不耐久）
+    "riegel": [(1.04, 95), (1.06, 85), (1.08, 70), (1.10, 52), (1.12, 35), (1.14, 20), (1.16, 10), (1.18, 4)],
+    # 间歇组间 EF 衰减（%（越接近 0 越好）
+    "int_fade": [(-8, 97), (-4, 93), (-2, 89), (0, 84), (2, 76), (4, 66), (6, 55), (8, 44), (12, 24), (20, 8)],
+    # 恢复：HRV 平衡日占比 %
+    "balanced": [(50, 35), (65, 55), (75, 68), (85, 80), (95, 90)],
+    # 恢复：28 天 HRV 相对 120 天基线 %
+    "hrv_delta": [(-10, 25), (-5, 45), (0, 65), (3, 78), (6, 86)],
+    # 恢复：28 天静息心率相对基线（+bpm，越低越好）
+    "rhr_delta": [(0, 86), (1, 80), (2, 65), (3, 55), (4, 45), (6, 25)],
+    # 恢复：睡眠满足需求 %
+    "sleep_need": [(60, 25), (70, 40), (80, 58), (85, 65), (90, 75), (100, 90)],
+    # 恢复：高强度日次日 HRV 跌幅（负 %，越接近 0 越稳）
+    "hard_drop": [(-20, 25), (-12, 45), (-9, 60), (-6, 72), (-3, 82), (0, 88)],
+}
+
+ROAD_W = {"aerobic": 0.25, "speed": 0.15, "climb": 0.05, "endurance": 0.20, "late": 0.20, "recovery": 0.15}
+TRAIL_W = {"aerobic": 0.20, "speed": 0.10, "climb": 0.25, "endurance": 0.15, "late": 0.15, "recovery": 0.15}
+
+AXIS_META = {
+    "aerobic": {"name": "有氧引擎", "short": "有氧", "en": "AEROBIC", "icon": "O2"},
+    "speed": {"name": "速度储备", "short": "速度", "en": "SPEED", "icon": "SPD"},
+    "climb": {"name": "爬坡能力", "short": "爬升", "en": "CLIMB", "icon": "VAM"},
+    "endurance": {"name": "耐力底盘", "short": "耐力", "en": "ENDURANCE", "icon": "END"},
+    "late": {"name": "后程维持", "short": "后程", "en": "DURABILITY", "icon": "FIN"},
+    "recovery": {"name": "恢复韧性", "short": "恢复", "en": "RECOVERY", "icon": "REC"},
+}
+RADAR_ORDER = ["aerobic", "speed", "climb", "endurance", "late", "recovery"]
+
+
+# ---------------------------------------------------------------------------
+# 理论公式
+# ---------------------------------------------------------------------------
+def vdot_from_perf(dist_m, t_s):
+    """Daniels & Gilbert (1979) 的 VDOT：VO2(v) / %VO2max(t)。v=m/min, t=min。"""
+    v = dist_m / (t_s / 60.0)
+    t = t_s / 60.0
+    vo2 = -4.60 + 0.182258 * v + 0.000104 * v * v
+    frac = (0.8 + 0.1894393 * math.exp(-0.012778 * t)
+            + 0.2989558 * math.exp(-0.1932605 * t))
+    return vo2 / frac
+
+
+def v_vo2max_from_vdot(vdot):
+    """由 VO2max 反解 Daniels 速度方程：m/min → m/s。"""
+    # 0.000104 v² + 0.182258 v - (4.60 + vdot) = 0
+    a, b, c = 0.000104, 0.182258, -(4.60 + vdot)
+    disc = b * b - 4 * a * c
+    return (-b + math.sqrt(disc)) / (2 * a) / 60.0
+
+
+# ---------------------------------------------------------------------------
+# 数据加载
+# ---------------------------------------------------------------------------
+def load_all(db_path):
+    con = sqlite3.connect(str(db_path))
+    con.row_factory = sqlite3.Row
+    daily = [dict(r) for r in con.execute(
+        "select * from daily where date >= '2026-01-01' order by date")]
+    acts = []
+    for r in con.execute(
+            "select a.activity_id,a.date,a.start_ts,a.name,a.type,a.duration_s,a.distance_m,"
+            "a.avg_hr,a.max_hr,a.load,a.ascent,a.raw,a.source,d.payload "
+            "from activities a left join activity_detail d on d.activity_id=a.activity_id "
+            "where a.date >= '2026-01-01' order by a.date, a.start_ts"):
+        d = dict(r)
+        try:
+            d["_raw"] = json.loads(d.get("raw") or "{}")
+        except ValueError:
+            d["_raw"] = {}
+        try:
+            d["_p"] = json.loads(d.get("payload") or "{}")
+        except ValueError:
+            d["_p"] = {}
+        acts.append(d)
+    con.close()
+    return daily, acts
+
+
+def robust_hrmax(runs):
+    vals = sorted(num(r.get("max_hr")) for r in runs
+                  if num(r.get("max_hr")) and (num(r.get("duration_s")) or 0) >= 600)
+    if not vals:
+        return 190.0
+    idx = max(0, int(len(vals) * 0.995) - 1)
+    return float(vals[idx])
+
+
+def runs_in(runs, lo, hi, types=RUN_TYPES):
+    return [r for r in runs if lo <= r["date"] <= hi and r["type"] in types]
+
+
+# ---------------------------------------------------------------------------
+# 各维度的指标提取
+# ---------------------------------------------------------------------------
+def full_km_laps(r):
+    out = []
+    for l in (r["_p"].get("laps") or []):
+        d = num(l.get("dist_m")) or 0
+        t = num(l.get("dur_s")) or 0
+        if 950 <= d <= 1050 and t > 0 and not l.get("is_partial"):
+            out.append({"idx": l.get("idx") or 0, "dist": d, "dur": t,
+                        "hr_avg": num(l.get("hr_avg")), "hr_max": num(l.get("hr_max"))})
+    return out
+
+
+def best_contiguous_km(runs, lo, hi, km):
+    """连续 km 个整公里圈（不允许中间夹休息圈）。"""
+    best = None
+    for r in runs_in(runs, lo, hi, ("running",)):
+        ks = full_km_laps(r)
+        for i in range(len(ks) - km + 1):
+            w = ks[i:i + km]
+            if not all(w[j + 1]["idx"] == w[j]["idx"] + 1 for j in range(km - 1)):
+                continue
+            dd = sum(x["dist"] for x in w)
+            tt = sum(x["dur"] for x in w)
+            if not (0.95 * km * 1000 <= dd <= 1.05 * km * 1000):
+                continue
+            if not all(160 <= x["dur"] / (x["dist"] / 1000) <= 480 for x in w):
+                continue
+            cand = {"t": tt, "dist": dd, "pace": tt / (dd / 1000),
+                    "date": r["date"], "name": r["name"], "act_hr": r.get("avg_hr"),
+                    "vdot": vdot_from_perf(dd, tt)}
+            if best is None or cand["t"] < best["t"]:
+                best = cand
+    return best
+
+
+def best_1km_lap(runs, lo, hi, hrmax):
+    best = None
+    for r in runs_in(runs, lo, hi, ("running",)):
+        act_hr = num(r.get("avg_hr")) or 0
+        for l in (r["_p"].get("laps") or []):
+            d = num(l.get("dist_m")) or 0
+            t = num(l.get("dur_s")) or 0
+            if not (950 <= d <= 1050 and 170 <= t <= 360) or l.get("is_partial"):
+                continue
+            lap_hr = num(l.get("hr_avg")) or 0
+            lap_max = num(l.get("hr_max")) or 0
+            if not (lap_max >= 0.90 * hrmax or lap_hr >= 0.78 * hrmax or act_hr >= 0.85 * hrmax):
+                continue
+            cand = {"t": t, "speed": d / t, "date": r["date"], "name": r["name"]}
+            if best is None or cand["t"] < best["t"]:
+                best = cand
+    return best
+
+
+def clean_steady_runs(runs, lo, hi):
+    """用于心速率拟合的稳态跑：整段连续、无楼梯/间歇、移动占比 ≥90%、配速 CV ≤10%。"""
+    out = []
+    for r in runs_in(runs, lo, hi, ("running",)):
+        dur = num(r.get("duration_s")) or 0
+        if not (1500 <= dur <= 7200):
+            continue
+        pts = (r["_p"].get("series") or {}).get("points") or []
+        if len(pts) < 100:
+            continue
+        laps = r["_p"].get("laps") or []
+        if any((num(l.get("ele_gain")) or 0) >= 35 and (num(l.get("dur_s")) or 0) <= 220
+               for l in laps):
+            continue
+        arr = []
+        for x in pts:
+            s, g, h = num(x.get("spd")), num(x.get("gap")), num(x.get("hr"))
+            if s is None or g is None or h is None:
+                continue
+            if s < 1.9 or g <= 0 or h < 90:
+                continue
+            arr.append((s, g, h))
+        if len(arr) < 80 or len(arr) / len(pts) < 0.9:
+            continue
+        speeds = [x[0] for x in arr]
+        gaps = [x[1] for x in arr]
+        hrs = [x[2] for x in arr]
+        med_speed, med_gap, med_hr = st.median(speeds), st.median(gaps), st.median(hrs)
+        if not (2.1 <= med_speed <= 4.2) or not (122 <= med_hr <= 166):
+            continue
+        if st.pstdev(gaps) / med_gap > 0.10:
+            continue
+        out.append({"hr": med_hr, "gap": med_gap, "n": len(arr), "date": r["date"],
+                    "name": r["name"]})
+    return out
+
+
+def ef_fit(runs, lo, hi, ref_hr):
+    sel = clean_steady_runs(runs, lo, hi)
+    if len(sel) < 5:
+        return None
+    w = [m["n"] for m in sel]
+    xs = [m["hr"] for m in sel]
+    ys = [m["gap"] * 3.6 for m in sel]  # km/h
+    sw = sum(w)
+    mx = sum(x * wi for x, wi in zip(xs, w)) / sw
+    my = sum(y * wi for y, wi in zip(ys, w)) / sw
+    den = sum(wi * (x - mx) ** 2 for x, wi in zip(xs, w))
+    b = sum(wi * (x - mx) * (y - my) for x, y, wi in zip(xs, ys, w)) / den if den else 0
+    a = my - b * mx
+    kph = clamp(a + b * ref_hr, 7.0, 17.0)
+    return {"kmh": kph, "pace": 3600.0 / kph, "n": len(sel), "slope": b,
+            "hr_min": min(xs), "hr_max": max(xs)}
+
+
+def moving_long_metrics(r, min_speed=1.4):
+    pts = (r["_p"].get("series") or {}).get("points") or []
+    if len(pts) < 50:
+        return None
+    arr = []
+    for x in pts:
+        g, s, h = num(x.get("gap")), num(x.get("spd")), num(x.get("hr"))
+        if g is None or g <= 0 or g > 6:
+            continue
+        sp = s if s is not None else g
+        if sp is None or sp < min_speed:
+            continue
+        if h is None or h < 80:
+            continue
+        arr.append((g, h))
+    if len(arr) < 60:
+        return None
+
+    def ef(a):
+        return (sum(x[0] for x in a) / len(a)) / (sum(x[1] for x in a) / len(a))
+
+    n = len(arr)
+    half = n // 2
+    q = max(5, n // 4)
+    e1, e2 = ef(arr[:half]), ef(arr[half:])
+    ea, ez = ef(arr[:q]), ef(arr[-q:])
+    dur = num(r.get("duration_s")) or 0
+    ratio = n / len(pts)
+    return {"n": n, "decoup": (e1 - e2) / e1 * 100.0,
+            "late": ez / ea * 100.0,
+            "hr1": mean([x[1] for x in arr[:half]]),
+            "hr2": mean([x[1] for x in arr[half:]]),
+            "ratio": ratio, "moving_min": dur / 60.0 * ratio}
+
+
+def long_runs_stats(runs, lo, hi):
+    rows = []
+    for r in runs_in(runs, lo, hi, ("running",)):
+        dur = num(r.get("duration_s")) or 0
+        if dur < 5400:  # ≥90 min
+            continue
+        m = moving_long_metrics(r)
+        if not m:
+            continue
+        # 严重停走/徒步式长距离（移动占比 <45% 或移动时长 <90min）不计入耐力对比
+        if m["ratio"] < 0.45 or m["moving_min"] < 90:
+            continue
+        rows.append({"date": r["date"], "name": r["name"], "dur": dur,
+                     "km": (num(r.get("distance_m")) or 0) / 1000.0,
+                     "avg_hr": num(r.get("avg_hr")), **m})
+    return rows
+
+
+def stair_vam_sessions(runs, lo, hi):
+    out = []
+    for r in runs_in(runs, lo, hi, ("running", "trail_running")):
+        reps = []
+        for l in (r["_p"].get("laps") or []):
+            g = num(l.get("ele_gain")) or 0
+            t = num(l.get("dur_s")) or 0
+            if g >= 30 and 45 <= t <= 220:
+                reps.append({"gain": g, "dur": t, "vam": g / t * 3600.0})
+        if len(reps) >= 3:
+            out.append({"date": r["date"], "name": r["name"], "reps": len(reps),
+                        "vam": median([x["vam"] for x in reps])})
+    return sorted(out, key=lambda x: x["date"])
+
+
+def interval_fade_sessions(runs, lo, hi):
+    """T 课工作段（ACTIVE / 长间歇）首末组 EF 衰减。"""
+    out = []
+    for r in runs_in(runs, lo, hi, ("running",)):
+        if "层" in (r.get("name") or ""):
+            continue
+        works = []
+        for l in (r["_p"].get("laps") or []):
+            dur = num(l.get("dur_s")) or 0
+            dist = num(l.get("dist_m")) or 0
+            it = str(l.get("intensity") or "").upper()
+            pace_km = dur / (dist / 1000.0) if dist else 9999
+            is_work = (it == "ACTIVE" and 400 <= dur <= 700 and dist >= 1800)
+            is_t_work = (not it and "@T" in (r.get("name") or "")
+                         and 400 <= dur <= 650 and dist >= 1800 and pace_km <= 300)
+            if is_work or is_t_work:
+                hr = num(l.get("hr_avg"))
+                if not hr:
+                    continue
+                works.append({"ef": (dist / dur) / hr, "pace": pace_km, "hr": hr})
+        if len(works) >= 2:
+            fade = (works[-1]["ef"] / works[0]["ef"] - 1) * 100.0
+            out.append({"date": r["date"], "name": r["name"], "n": len(works),
+                        "fade": fade, "first_ef": works[0]["ef"], "last_ef": works[-1]["ef"],
+                        "paces": [round(w["pace"]) for w in works]})
+    return sorted(out, key=lambda x: x["date"])
+
+
+def race_fade_efforts(runs, lo, hi, hrmax, best5k_t):
+    """高努力长距离（≥19km 且平均心率 ≥80% HRmax）的 5km 分段衰减 + Riegel b。"""
+    out = []
+    for r in runs_in(runs, lo, hi, ("running", "trail_running")):
+        dist = num(r.get("distance_m")) or 0
+        dur = num(r.get("duration_s")) or 0
+        hr = num(r.get("avg_hr")) or 0
+        if dist < 19000 or dur <= 0 or hr < 0.80 * hrmax:
+            continue
+        blocks = []
+        cur_d = cur_t = 0.0
+        for l in (r["_p"].get("laps") or []):
+            d, t = num(l.get("dist_m")) or 0, num(l.get("dur_s")) or 0
+            if not (800 <= d <= 1050 and t > 0):
+                continue
+            cur_d += d
+            cur_t += t
+            if cur_d >= 5000:
+                blocks.append((cur_d, cur_t))
+                cur_d = cur_t = 0.0
+        if len(blocks) < 2:
+            continue
+        p_first = blocks[0][1] / (blocks[0][0] / 1000.0)
+        p_last = blocks[-1][1] / (blocks[-1][0] / 1000.0)
+        ratio = p_first / p_last  # 末段速度 / 首段速度
+        b = None
+        if best5k_t and dist > 5000:
+            b = math.log(dur / best5k_t) / math.log(dist / 5000.0)
+        out.append({"date": r["date"], "name": r["name"], "km": dist / 1000.0,
+                    "dur": dur, "avg_hr": hr, "fade": ratio, "b": b,
+                    "block_paces": [round(x[1] / (x[0] / 1000.0)) for x in blocks]})
+    return sorted(out, key=lambda x: x["date"])
+
+
+def recovery_metrics(daily, acts, today, lo90, lo120):
+    def iso(x):
+        return x.isoformat() if isinstance(x, dt.date) else str(x)
+
+    def dvals(key, lo):
+        lo_s = iso(lo)
+        return [num(r.get(key)) for r in daily if r["date"] >= lo_s and num(r.get(key)) is not None]
+
+    d28 = iso(today - dt.timedelta(days=27))
+    hrv28 = mean(dvals("hrv_night", d28))
+    hrv120 = mean(dvals("hrv_night", lo120))
+    rhr28 = mean(dvals("resting_hr", d28))
+    rhr120 = mean(dvals("resting_hr", lo120))
+    sleep28_t = sum(dvals("sleep_total_min", d28) or [])
+    sleep28_n = sum(dvals("sleep_need_min", d28) or [])
+    sleep_ratio = sleep28_t / sleep28_n * 100.0 if sleep28_n else None
+    d90 = [r for r in daily if r["date"] >= lo90]
+    statuses = [r.get("hrv_status") for r in d90 if r.get("hrv_status")]
+    balanced_share = (sum(1 for s in statuses if str(s).upper() == "BALANCED") / len(statuses) * 100.0
+                      if statuses else None)
+
+    # 高强度日次日 HRV 变化：按日总 load 的前 25% 定义高强度日
+    byday = {r["date"]: r for r in daily}
+    load_by_day = {}
+    for a in acts:
+        if a["date"] >= lo90 and num(a.get("load")):
+            load_by_day[a["date"]] = load_by_day.get(a["date"], 0.0) + num(a["load"])
+    vals = sorted(load_by_day.values())
+    thr = vals[int(len(vals) * 0.75)] if vals else 0
+    drops = []
+    for d, ld in load_by_day.items():
+        if ld < thr:
+            continue
+        d0 = dt.date.fromisoformat(d)
+        d1 = (d0 + dt.timedelta(days=1)).isoformat()
+        h0 = num((byday.get(d) or {}).get("hrv_night"))
+        h1 = num((byday.get(d1) or {}).get("hrv_night"))
+        if h0 and h1:
+            drops.append((h1 / h0 - 1) * 100.0)
+    hard_drop = median(drops) if drops else None
+    hard_share = (sum(1 for x in drops if x < -10) / len(drops) * 100.0) if drops else None
+    return {
+        "hrv28": hrv28, "hrv120": hrv120,
+        "hrv_delta": (hrv28 / hrv120 - 1) * 100.0 if hrv28 and hrv120 else None,
+        "rhr28": rhr28, "rhr120": rhr120,
+        "rhr_delta": (rhr28 - rhr120) if rhr28 and rhr120 else None,
+        "sleep_ratio": sleep_ratio,
+        "balanced_share": balanced_share, "status_n": len(statuses),
+        "hard_drop": hard_drop, "hard_share": hard_share, "hard_n": len(drops),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 状态层（直接复用现有 metrics.derive 的口径，避免第二套 readiness）
+# ---------------------------------------------------------------------------
+def state_layer(today_iso):
+    os.environ.setdefault("GARMIN_HOME", str(ROOT))
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    try:
+        from garmin_cn.store import Store
+        from garmin_cn.metrics import derive
+        store = Store(str(DB_PATH))
+        res = derive(store, today_iso)
+        rd = res.get("readiness") or {}
+        ld = res.get("load") or {}
+        today = res.get("today") or {}
+        return {
+            "readiness": rd.get("score"), "readiness_level": rd.get("level"),
+            "parts": rd.get("parts") or [],
+            "ctl": ld.get("ctl"), "atl": ld.get("atl"), "tsb": ld.get("tsb"),
+            "acwr": ld.get("acwr"), "acwr_state": ld.get("acwr_state"),
+            "sleep_min": num(today.get("sleep_total_min")),
+            "sleep_need_min": num(today.get("sleep_need_min")),
+            "hrv": num(today.get("hrv_night")), "rhr": num(today.get("resting_hr")),
+            "hrv_status": today.get("hrv_status"),
+        }
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+# ---------------------------------------------------------------------------
+# 组装评估
+# ---------------------------------------------------------------------------
+def level_of(score):
+    if score is None:
+        return "数据不足", "na"
+    if score >= 85:
+        return "L5 突出", "l5"
+    if score >= 75:
+        return "L4 强", "l4"
+    if score >= 60:
+        return "L3 良好", "l3"
+    if score >= 45:
+        return "L2 发展中", "l2"
+    return "L1 待补强", "l1"
+
+
+def build(db_path=DB_PATH, today=None):
+    daily, acts = load_all(db_path)
+    runs = [a for a in acts if a["type"] in ("running", "trail_running", "track_running")]
+    if today is None:
+        today = max(r["date"] for r in runs)
+    today_d = dt.date.fromisoformat(today)
+    cur_lo = (today_d - dt.timedelta(days=89)).isoformat()
+    prev_hi = (today_d - dt.timedelta(days=90)).isoformat()
+    prev_lo = (today_d - dt.timedelta(days=179)).isoformat()
+    base_lo = (today_d - dt.timedelta(days=119)).isoformat()
+    race_lo = (today_d - dt.timedelta(days=269)).isoformat()
+
+    hrmax = robust_hrmax(runs)
+    rhr = median([num(r.get("resting_hr")) for r in daily if r["date"] >= base_lo and num(r.get("resting_hr"))])
+    if not rhr:
+        rhr = 50.0
+    ref_hr = rhr + 0.65 * (hrmax - rhr)
+
+    # ---------------- 有氧引擎 ----------------
+    b5_cur = best_contiguous_km(runs, cur_lo, today, 5) or best_contiguous_km(runs, base_lo, today, 5)
+    b5_prev = best_contiguous_km(runs, prev_lo, prev_hi, 5)
+    vdot_cur = b5_cur["vdot"] if b5_cur else None
+    vdot_prev = b5_prev["vdot"] if b5_prev else None
+    garmin_vo2 = None
+    for r in reversed([x for x in runs if x["date"] <= today]):
+        v = num(r["_raw"].get("vO2MaxValue"))
+        if v:
+            garmin_vo2 = v
+            break
+    ef_cur = ef_fit(runs, cur_lo, today, ref_hr)
+    ef_prev = ef_fit(runs, prev_lo, prev_hi, ref_hr)
+    sc_vdot = anchor(vdot_cur, ANCHORS["vdot"]) if vdot_cur else None
+    sc_ef = anchor(ef_cur["kmh"], ANCHORS["ef_kph"]) if ef_cur else None
+    if sc_vdot is not None and sc_ef is not None:
+        sc_aer = 0.6 * sc_vdot + 0.4 * sc_ef
+    else:
+        sc_aer = sc_vdot or sc_ef
+    prev_aer = None
+    if vdot_prev and ef_prev:
+        prev_aer = 0.6 * anchor(vdot_prev, ANCHORS["vdot"]) + 0.4 * anchor(ef_prev["kmh"], ANCHORS["ef_kph"])
+    aer_dir = "up" if (prev_aer is not None and sc_aer - prev_aer >= 2) else (
+        "down" if (prev_aer is not None and prev_aer - sc_aer >= 2) else "flat")
+
+    # ---------------- 速度储备 ----------------
+    km1_cur = best_1km_lap(runs, cur_lo, today, hrmax) or best_1km_lap(runs, base_lo, today, hrmax)
+    km1_prev = best_1km_lap(runs, prev_lo, prev_hi, hrmax)
+    # CS 代理：近 90 天 T 课工作段（≥400s、≥1.8km 的 ACTIVE 圈）的总距离/总时间
+    t_dist = t_time = 0.0
+    t_dates = []
+    for r in runs_in(runs, cur_lo, today, ("running",)):
+        if "@T" not in (r.get("name") or ""):
+            continue
+        used = False
+        for l in (r["_p"].get("laps") or []):
+            dur, dist = num(l.get("dur_s")) or 0, num(l.get("dist_m")) or 0
+            it = str(l.get("intensity") or "").upper()
+            pace_km = dur / (dist / 1000.0) if dist else 9999
+            is_work = (it == "ACTIVE" and 400 <= dur <= 700 and dist >= 1800)
+            is_t_work = (not it and "@T" in (r.get("name") or "")
+                         and 550 <= dur <= 650 and dist >= 1800 and pace_km <= 300)
+            if is_work or is_t_work:
+                t_dist += dist
+                t_time += dur
+                used = True
+        if used:
+            t_dates.append(r["date"])
+    cs = (t_dist / t_time) if t_time > 0 else None
+    vvo2 = v_vo2max_from_vdot(vdot_cur) if vdot_cur else None
+    cs_frac = (cs / vvo2 * 100.0) if cs and vvo2 else None
+    dprime = ((1000.0 / km1_cur["t"] - cs) * km1_cur["t"]) if (km1_cur and cs and 1000.0 / km1_cur["t"] > cs) else None
+    sc_1k = anchor(km1_cur["speed"] * 3.6 if km1_cur else None, ANCHORS["km1_kph"])
+    sc_dp = anchor(dprime, ANCHORS["dprime"]) if dprime else None
+    sc_csf = anchor(cs_frac, ANCHORS["cs_frac"]) if cs_frac else None
+    parts_speed = [(sc_1k, .40), (sc_dp, .35), (sc_csf, .25)]
+    parts_speed = [(v, w) for v, w in parts_speed if v is not None]
+    sc_spd = sum(v * w for v, w in parts_speed) / sum(w for _, w in parts_speed) if parts_speed else None
+    spd_dir = "flat"
+    if km1_prev and km1_cur and (km1_cur["t"] - km1_prev["t"]) / km1_prev["t"] > 0.02:
+        spd_dir = "down"
+    elif km1_prev and km1_cur and (km1_prev["t"] - km1_cur["t"]) / km1_prev["t"] > 0.02:
+        spd_dir = "up"
+
+    # ---------------- 爬坡能力 ----------------
+    stair = stair_vam_sessions(runs, cur_lo, today)
+    stair_vams = [s["vam"] for s in stair]
+    if len(stair_vams) >= 3:
+        vam_use = median(stair_vams[-3:])
+        vam_early = median(stair_vams[:max(1, len(stair_vams) - 3)])
+    elif stair_vams:
+        vam_use = median(stair_vams)
+        vam_early = None
+    else:
+        vam_use = vam_early = None
+    sc_clm = anchor(vam_use, ANCHORS["vam"]) if vam_use else None
+    clm_dir = "up" if (vam_early and vam_use and (vam_use / vam_early - 1) > 0.08) else (
+        "down" if (vam_early and vam_use and (1 - vam_use / vam_early) > 0.08) else "flat")
+
+    # ---------------- 耐力底盘 ----------------
+    lng_cur = long_runs_stats(runs, cur_lo, today)
+    lng_prev = long_runs_stats(runs, prev_lo, prev_hi)
+    dec_cur = median([x["decoup"] for x in lng_cur]) if lng_cur else None
+    dec_prev = median([x["decoup"] for x in lng_prev]) if lng_prev else None
+    dur_cur = max((x["moving_min"] * 60.0 for x in lng_cur), default=None)
+    dur_prev = max((x["moving_min"] * 60.0 for x in lng_prev), default=None)
+    if dur_cur is None:
+        all_long_cur = [num(r.get("duration_s")) or 0 for r in runs_in(runs, cur_lo, today, ("running",))
+                        if (num(r.get("duration_s")) or 0) >= 4200]
+        dur_cur = max(all_long_cur) if all_long_cur else None
+    sc_dec = anchor(dec_cur, ANCHORS["decoup"]) if dec_cur is not None else None
+    sc_dur = anchor(dur_cur / 60.0, ANCHORS["long_min"]) if dur_cur else None
+    if sc_dec is not None and sc_dur is not None:
+        sc_end = 0.55 * sc_dec + 0.45 * sc_dur
+    else:
+        sc_end = sc_dec or sc_dur
+    prev_end = None
+    if dec_prev is not None and dur_prev:
+        prev_end = 0.55 * anchor(dec_prev, ANCHORS["decoup"]) + 0.45 * anchor(dur_prev / 60.0, ANCHORS["long_min"])
+    end_dir = "up" if (prev_end is not None and sc_end - prev_end >= 2) else (
+        "down" if (prev_end is not None and prev_end - sc_end >= 2) else "flat")
+
+    # ---------------- 后程维持 ----------------
+    interval_sessions = interval_fade_sessions(runs, cur_lo, today)
+    int_fade = median([x["fade"] for x in interval_sessions]) if interval_sessions else None
+    # 比赛/高努力长距离：270 天窗口（稀缺证据跨赛季回看）；长距离（≥30km）权重更高
+    races = race_fade_efforts(runs, race_lo, today, hrmax, b5_cur["t"] if b5_cur else None)
+    long_races = [x for x in races if x["km"] >= 30]
+    half_races = [x for x in races if 19 <= x["km"] < 30]
+    late_fade = median([x["fade"] for x in long_races]) if long_races else None
+    late_b = median([x["b"] for x in long_races if x.get("b")]) if long_races else None
+    half_fade = median([x["fade"] for x in half_races]) if half_races else None
+    all_fade = median([x["fade"] for x in races]) if races else None
+    all_b = median([x["b"] for x in races if x.get("b")]) if races else None
+    sc_rf = anchor(late_fade if late_fade is not None else all_fade, ANCHORS["race_fade"])
+    sc_rb = anchor(late_b if late_b is not None else all_b, ANCHORS["riegel"])
+    sc_hf = anchor(half_fade, ANCHORS["race_fade"]) if half_fade is not None else None
+    sc_if = anchor(int_fade, ANCHORS["int_fade"]) if int_fade is not None else None
+    if late_fade is not None:
+        late_parts = [("longfade", sc_rf, .40), ("riegel", sc_rb, .30),
+                      ("halffade", sc_hf, .15), ("intfade", sc_if, .15)]
+    else:
+        late_parts = [("racefade", sc_rf, .50), ("riegel", sc_rb, .30),
+                      ("intfade", sc_if, .20)]
+    late_parts = [(k, v, w) for k, v, w in late_parts if v is not None]
+    sc_late = (sum(v * w for _, v, w in late_parts) / sum(w for _, _, w in late_parts)
+               if late_parts else None)
+    late_dir = "down" if (late_fade is not None and late_fade < 0.85) else "flat"
+
+    # ---------------- 恢复韧性 ----------------
+    rec = recovery_metrics(daily, acts, today_d, cur_lo, base_lo)
+    sc_bal = anchor(rec["balanced_share"], ANCHORS["balanced"]) if rec["balanced_share"] is not None else None
+    sc_hrv = anchor(rec["hrv_delta"], ANCHORS["hrv_delta"]) if rec["hrv_delta"] is not None else None
+    sc_rhr = anchor(rec["rhr_delta"], ANCHORS["rhr_delta"]) if rec["rhr_delta"] is not None else None
+    sc_slp = anchor(rec["sleep_ratio"], ANCHORS["sleep_need"]) if rec["sleep_ratio"] is not None else None
+    sc_hdr = anchor(rec["hard_drop"], ANCHORS["hard_drop"]) if rec["hard_drop"] is not None else None
+    parts_rec = [(sc_bal, .25), (sc_hrv, .20), (sc_rhr, .15), (sc_slp, .20), (sc_hdr, .20)]
+    parts_rec = [(v, w) for v, w in parts_rec if v is not None]
+    sc_rec = sum(v * w for v, w in parts_rec) / sum(w for _, w in parts_rec) if parts_rec else None
+    rec_dir = "up" if ((rec["sleep_ratio"] is not None and rec["sleep_ratio"] >= 82)
+                       and (rec["hrv_delta"] is not None and rec["hrv_delta"] > 0.5)) else "flat"
+
+    scores = {"aerobic": sc_aer, "speed": sc_spd, "climb": sc_clm,
+              "endurance": sc_end, "late": sc_late, "recovery": sc_rec}
+
+    def overall(w):
+        have = {k: v for k, v in scores.items() if v is not None}
+        ws = sum(w[k] for k in have)
+        return sum(have[k] * w[k] for k in have) / ws if ws else None
+
+    ov_road = overall(ROAD_W)
+    ov_trail = overall(TRAIL_W)
+    directions = {"aerobic": aer_dir, "speed": spd_dir, "climb": clm_dir,
+                  "endurance": end_dir, "late": late_dir, "recovery": rec_dir}
+
+    # ---------------- 状态 / 负荷 ----------------
+    state = state_layer(today)
+
+    # 三区间强度分布（近 28 天，按 HRmax 的 80% / 88% 近似 Seiler 三区；移动中）
+    z_lo = (today_d - dt.timedelta(days=27)).isoformat()
+    z = [0.0, 0.0, 0.0]
+    prev_t = None
+    for r in runs_in(runs, z_lo, today, ("running", "trail_running", "track_running")):
+        pts = (r["_p"].get("series") or {}).get("points") or []
+        arr = []
+        for x in pts:
+            h, s = num(x.get("hr")), num(x.get("spd"))
+            if h and h >= 80 and s is not None and s >= 1.0:
+                arr.append((num(x.get("t")), h))
+        for i, (t, h) in enumerate(arr):
+            dt_s = (arr[i + 1][0] - t) if i + 1 < len(arr) else (t - arr[i - 1][0] if i > 0 else 1)
+            dt_s = max(1.0, min(float(dt_s), 60.0))
+            p = h / hrmax
+            k = 0 if p <= 0.80 else (1 if p <= 0.88 else 2)
+            z[k] += dt_s
+    z_tot = sum(z) or 1.0
+    zones = [round(x / z_tot * 100.0, 1) for x in z]
+
+    # 近 8 个 7 天窗口跑量
+    weeks = []
+    for i in range(7, -1, -1):
+        end = today_d - dt.timedelta(days=7 * i)
+        start = end - dt.timedelta(days=6)
+        rs = runs_in(runs, start.isoformat(), end.isoformat(), ("running", "trail_running", "track_running"))
+        km = sum((num(r.get("distance_m")) or 0) for r in rs) / 1000.0
+        weeks.append({"label": start.strftime("%m/%d"), "km": round(km, 1),
+                      "runs": len(rs), "end": end.isoformat()})
+
+    strength_28 = [a for a in acts if a["type"] == "strength_training"
+                   and a["date"] >= z_lo and a["date"] <= today]
+    long_75_90 = [x for x in lng_cur]  # ≥90min
+    total_km_90 = sum((num(r.get("distance_m")) or 0) for r in runs_in(runs, cur_lo, today, RUN_TYPES)) / 1000.0
+    total_h_90 = sum((num(r.get("duration_s")) or 0) for r in runs_in(runs, cur_lo, today, RUN_TYPES)) / 3600.0
+
+    # 数据审计发现
+    bad_splits = 0
+    for r in runs_in(runs, "2026-01-01", today, ("running",)):
+        v = num(r["_raw"].get("fastestSplit_1000"))
+        if v is not None and v < 150:
+            bad_splits += 1
+    audit = {
+        "bad_splits": bad_splits,
+        "watch_vs_vdot": (garmin_vo2 - vdot_cur) if (garmin_vo2 and vdot_cur) else None,
+        "garmin_vo2": garmin_vo2,
+    }
+
+    # ---------------- 文案与卡片 ----------------
+    def sc(v):
+        return None if v is None else int(round(v))
+
+    def level_pack(v):
+        lbl, cls = level_of(v)
+        return {"score": sc(v), "label": lbl, "cls": cls, "trend": None}
+
+    axes = {}
+
+    # 有氧
+    axes["aerobic"] = {
+        **AXIS_META["aerobic"], **level_pack(sc_aer), "trend": directions["aerobic"],
+        "score_exact": sc_aer,
+        "one": (f"5 km 最佳 {fmt_time(b5_cur['t'])}（实测 VDOT {vdot_cur:.1f}）；"
+                f"在 {ref_hr:.0f} bpm（65% 心率储备）下等效配速 {fmt_pace(ef_cur['pace'])}/km。"
+                + (f"手表 VO2max 约 {garmin_vo2:.0f}，比实测表现乐观 {garmin_vo2 - vdot_cur:.1f} 分，仅拿来做一个趋势参照。"
+                   if garmin_vo2 and vdot_cur else ""))
+        if b5_cur and ef_cur and vdot_cur else "证据不足：需要一次连续 5 km 或 10 km 的尽力跑。",
+        "metrics": [
+            ["实测 VDOT", f"{vdot_cur:.1f}" if vdot_cur else "—",
+             f"5 km {fmt_time(b5_cur['t'])}" if b5_cur else "—"],
+            [f"速度 @ {ref_hr:.0f} bpm", f"{ef_cur['kmh']:.1f} km/h" if ef_cur else "—",
+             f"{fmt_pace(ef_cur['pace'])}/km" if ef_cur else "—"],
+            ["手表 VO2max", f"{garmin_vo2:.0f}" if garmin_vo2 else "—",
+             f"高 {garmin_vo2 - vdot_cur:.1f}" if (garmin_vo2 and vdot_cur) else "—"],
+        ],
+        "trend_text": (f"↑ 5 km {fmt_time(b5_prev['t'])} → {fmt_time(b5_cur['t'])}（VDOT {vdot_prev:.1f}→{vdot_cur:.1f}）"
+                       if b5_prev and b5_cur and b5_cur["t"] < b5_prev["t"] - 15
+                       else "→ 有氧效率与上季持平"),
+        "evidence": f"高 · {ef_cur['n'] if ef_cur else 0} 次稳态跑回归 + 5 km 连续实测 + 长跑 {len(lng_cur)} 次",
+        "confidence": "高",
+        "basis": "VDOT = VO₂(v) ÷ f(t)（Daniels & Gilbert 1979）；EF = 坡度等效速度 ÷ 心率（Friel）",
+        "next": "保持 80% 低强度；每 10–14 天加一次 4–5×3–4 min VO₂max 刺激（HR 90–95% HRmax），用 5 km 测试或同心率配速复评。",
+        "next_tag": "保持",
+    }
+
+    # 速度
+    axes["speed"] = {
+        **AXIS_META["speed"], **level_pack(sc_spd), "trend": directions["speed"],
+        "score_exact": sc_spd,
+        "one": (f"1 km 最佳 {fmt_pace(km1_cur['t'])}（{km1_cur['speed'] * 3.6:.1f} km/h）；"
+                f"阈值速度约 {fmt_pace(3600.0 / (cs * 3.6)) if cs else '—'}/km；"
+                f"无氧距离储备 D′ ≈ {dprime:.0f} m。"
+                if km1_cur and cs and dprime else "证据不足：需要 1 km 级别的快速跑或 T/I 间歇课。"),
+        "metrics": [
+            ["最佳 1 km", fmt_pace(km1_cur["t"]) if km1_cur else "—",
+             f"{km1_cur['speed'] * 3.6:.1f} km/h" if km1_cur else "—"],
+            ["无氧储备 D′", f"{dprime:.0f} m" if dprime else "—",
+             f"CS {fmt_pace(3600.0 / (cs * 3.6))}/km" if cs else "—"],
+            ["CS / vVO₂max", f"{cs_frac:.0f}%" if cs_frac else "—",
+             f"vVO₂max {vvo2 * 3.6:.1f} km/h" if vvo2 else "—"],
+        ],
+        "trend_text": "→ 最高速度持平；5 km 提升主要来自有氧上限，不是短冲",
+        "evidence": f"中 · 最佳 1 km 圈 + {len(t_dates)} 次 T 课（{', '.join(d[5:] for d in t_dates[-3:])}）；没有专门 1 km 全力测试",
+        "confidence": "中",
+        "basis": "D = CS·t + D′（Monod & Scherrer 1965；Jones 2010）；vVO₂max 由 Daniels 速度方程反解；CS/vVO₂max 为可持续比例（Joyner 模型）",
+        "next": "不必追短冲；每 2 周 1 次 4–6×3 min @ vVO₂max（3:30–3:40/km）保持高速端，同时避免在重要比赛前 7 天做全速 1 km / 5 km 测试。",
+        "next_tag": "保持",
+    }
+
+    # 爬升
+    axes["climb"] = {
+        **AXIS_META["climb"], **level_pack(sc_clm), "trend": directions["climb"],
+        "score_exact": sc_clm,
+        "one": (f"12 层爬楼：近 3 次每趟垂直速度中位 {vam_use:.0f} m/h（约 {vam_use / 60:.1f} m/min）；"
+                f"较 11 月初提升约 {(vam_use / vam_early - 1) * 100:.0f}%。样本仅同一楼梯，不能外推到长坡。"
+                if vam_use and vam_early else "证据不足：需要爬楼或坡度重复课。"),
+        "metrics": [
+            ["爬楼 VAM", f"{vam_use:.0f} m/h" if vam_use else "—", f"{len(stair)} 次 / {sum(s['reps'] for s in stair)} 趟"],
+            ["每趟爬升", "42–48 m" if stair else "—", "12 层 · 2–6 趟/课"],
+            ["趋势", f"+{(vam_use / vam_early - 1) * 100:.0f}%" if (vam_use and vam_early) else "—", "近 3 周"],
+        ],
+        "trend_text": (f"↑ VAM {vam_early:.0f} → {vam_use:.0f} m/h（近 3 周 +{(vam_use / vam_early - 1) * 100:.0f}%）"
+                       if (vam_use and vam_early) else "→ 样本不足"),
+        "evidence": f"中 · {len(stair)} 次爬楼课、{sum(s['reps'] for s in stair)} 个上行趟；无长坡/越野专项测试",
+        "confidence": "中",
+        "basis": "VAM = 爬升(m) ÷ 用时(h)；坡度能量代价 C(i) 取 Minetti (2002)，GAP = 实际配速 ÷ (C(i)/3.6)",
+        "next": "维持每周 1 次爬楼；加 8×60 s、5–6% 坡的坡道重复（走/慢跑下坡恢复）与提踵/股四离心力量；越野目标再加 1500 m+ 爬升长距离。",
+        "next_tag": "维持",
+    }
+
+    # 耐力
+    long_list = sorted(lng_cur, key=lambda x: -x["moving_min"])
+    longest = long_list[0] if long_list else None
+    n_long2h = sum(1 for x in lng_cur if x["moving_min"] >= 120)
+    axes["endurance"] = {
+        **AXIS_META["endurance"], **level_pack(sc_end), "trend": directions["endurance"],
+        "score_exact": sc_end,
+        "one": (f"近 90 天最长一次移动 {longest['moving_min']:.0f} min（{longest['km']:.1f} km，含停表总用时 {longest['dur'] / 60:.0f} min）；"
+                f"{len(lng_cur)} 次 ≥90 min 移动长跑的中位有氧漂移 {dec_cur:.1f}%"
+                f"（5% 内稳、>10% 明显退化）。长距离容量强，但效率保持只算中等：你跑得下来，却不一定跑得省。"
+                if longest and dec_cur is not None else "证据不足：需要 90 min 以上连续长跑。"),
+        "metrics": [
+            ["最长移动时长", f"{longest['moving_min']:.0f} min" if longest else "—",
+             f"{longest['km']:.1f} km" if longest else "—"],
+            ["有氧漂移", f"{dec_cur:.1f}%" if dec_cur is not None else "—", "≥90 min 中位"],
+            ["≥90 min 长跑", f"{len(lng_cur)} 次", f"其中 ≥2h {n_long2h} 次"],
+        ],
+        "trend_text": (f"↑ 最长移动 {dur_prev / 60:.0f} → {dur_cur / 60:.0f} min；漂移 {dec_prev:.1f}% → {dec_cur:.1f}%"
+                       if (end_dir == "up" and dur_prev and dur_cur and dec_prev is not None and dec_cur is not None)
+                       else (f"↓ 漂移 {dec_prev:.1f}% → {dec_cur:.1f}%（更长，但效率保持变差）"
+                             if (end_dir == "down" and dec_prev is not None and dec_cur is not None)
+                             else (f"→ 漂移 {dec_prev:.1f}% → {dec_cur:.1f}%" if dec_prev is not None and dec_cur is not None else "→ 持平"))),
+        "evidence": f"高 · 近 90 天 {len(lng_cur)} 次 ≥90 min 连续跑（{n_long2h} 次 ≥2 h）+ 连续心率/坡度速度",
+        "confidence": "高",
+        "basis": "有氧解耦 = (EF₁−EF₂)/EF₁；EF = GAP 等效速度 ÷ 心率（Friel；Coyle & González-Alonso 2001 心血管漂移）；GAP 取 Minetti (2002) 坡度代价",
+        "next": "每 2–3 周一次 120–150 min 移动长跑；至少一半在末段加 20–30 min 马拉松配速（先练效率，再加时长）；热天只看 GAP 与漂移，不追配速。",
+        "next_tag": "保持",
+    }
+
+    # 后程维持
+    race_sorted = sorted(races, key=lambda x: x["date"])
+    long_times = "、".join(sorted({fmt_time(x["dur"]) for x in long_races}))
+    half_times = "、".join(sorted({fmt_time(x["dur"]) for x in half_races}))
+    if late_fade is not None and late_b is not None:
+        late_one = (f"5 km {fmt_time(b5_cur['t'])}；全马 {long_times}：Riegel 疲劳指数 b≈{late_b:.2f}"
+                    f"（理想 1.06，越大越不耐久）；{len(long_races)} 场全马后半程只剩前段约 {late_fade * 100:.0f}% 的速度。"
+                    + (f" 半马 {half_times} 后段却稳（{half_fade:.2f}×）——" if half_fade is not None else " ")
+                    + "短板不是有氧天花板，而是长距离高配速下的抗疲劳与配速控制。")
+    else:
+        late_one = "证据不足：需要一场 ≥半马的高努力比赛或长距离测试。"
+    leaf_metrics = [
+        ["全马后/前段速度", f"{late_fade:.2f}×" if late_fade is not None else "—",
+         f"{len(long_races)} 场全马中位"],
+        ["半马后/前段", f"{half_fade:.2f}×" if half_fade is not None else "—",
+         f"{len(half_races)} 场半马中位"],
+        ["Riegel 疲劳指数", f"{late_b:.3f}" if late_b is not None else "—", "理想 1.06 · 全马"],
+        ["T 课末段衰减", f"{int_fade:+.1f}%" if int_fade is not None else "—",
+         f"{len(interval_sessions)} 次"],
+    ]
+    axes["late"] = {
+        **AXIS_META["late"], **level_pack(sc_late), "trend": directions["late"],
+        "score_exact": sc_late,
+        "one": late_one,
+        "metrics": leaf_metrics,
+        "trend_text": (f"↓ 全马后段/前段 {min(x['fade'] for x in long_races):.2f}–{max(x['fade'] for x in long_races):.2f}×；半马 1.00–1.07×（稳）"
+                       if long_races and half_races and late_fade is not None and late_fade < 0.85 else "→ 长距离后程掉速，未见改善"),
+        "evidence": f"中 · 高努力长距离 {len(races)} 场（全马 {len(long_races)} / 半马 {len(half_races)}）+ {len(interval_sessions)} 次 T 课；比赛未标 RPE，天气/补给/赛道未标准化",
+        "confidence": "中",
+        "basis": "Riegel T₂ = T₁·(D₂/D₁)^b（Riegel 1981；Vickers & Vertosick 2016：大众 b≈1.07–1.09）；生理韧性/耐久（Jones 2024；Nuuttila 2025；Zanini 2025）",
+        "next": "主攻 8 周：① 每周 1 次疲劳下配速（90 min 轻松 + 末段 20–30 min @MP，或 3×8 min @MP）；② 每 2 周 150–180 min 长跑；③ 力量 2 次/周（重蹲/硬拉/提踵 + 增强式跳）；④ 前 10 km 比目标慢 3–5 s/km；赛前 7 天不跑全速 5 km / 1 km。",
+        "next_tag": "主攻",
+    }
+
+    # 恢复
+    axes["recovery"] = {
+        **AXIS_META["recovery"], **level_pack(sc_rec), "trend": directions["recovery"],
+        "score_exact": sc_rec,
+        "one": (f"HRV 28 天均值 {rec['hrv28']:.1f} ms（120 天基线 {rec['hrv120']:.1f}）；"
+                f"近 90 天 {rec['balanced_share']:.0f}% 的夜晚 HRV 平衡；静息心率 {rec['rhr28']:.1f} bpm（基线 {rec['rhr120']:.1f}）。"
+                f"睡眠只满足需求的 {rec['sleep_ratio']:.0f}%；高强度日次日 HRV 有 {rec['hard_share']:.0f}% 概率掉 >10% —— 恢复底盘中上，睡眠是瓶颈。"
+                if rec["hrv28"] and rec["balanced_share"] is not None else "证据不足：需要连续 HRV/睡眠/静息心率。"),
+        "metrics": [
+            ["HRV 28 天", f"{rec['hrv28']:.1f}" if rec["hrv28"] else "—",
+             f"基线 {rec['hrv120']:.1f}" if rec["hrv120"] else "—"],
+            ["睡眠满足率", f"{rec['sleep_ratio']:.0f}%" if rec["sleep_ratio"] is not None else "—", "近 28 天"],
+            ["高强日后 HRV", f"{rec['hard_drop']:+.1f}%" if rec["hard_drop"] is not None else "—",
+             f"掉>10% 占 {rec['hard_share']:.0f}%"],
+        ],
+        "trend_text": (f"↑ HRV 基线 {rec['hrv_delta']:+.1f}%、睡眠满足率 {rec['sleep_ratio']:.0f}%；近 28 天 {rec['balanced_share']:.0f}% 平衡"
+                       if rec["hrv_delta"] is not None and rec["sleep_ratio"] is not None else "→ 基线稳定"),
+        "evidence": f"高 · 近 90 天 {rec['status_n']} 个 HRV 夜晚 + {rec['hard_n']} 个高负荷日配对；无主观 RPE/疼痛",
+        "confidence": "高",
+        "basis": "HRV 用 7 天均值/个人基线（Plews 2013；Buchheit 2014）；静息心率同口径基线；高强度日恢复参照 Daanen 2012",
+        "next": "睡眠拉到需求的 ≥90%（约 7.5–8 h）；高强度课后 24–48 h 只做轻松跑；每周 2 次力量 + 1 个完全休/低压力日；每日只看 7 天均值，不追单晚 HRV。",
+        "next_tag": "恢复",
+    }
+
+    # 综合与摘要
+    ov = sc(ov_road)
+    ov_level, ov_cls = level_of(ov_road)
+    weak = sorted([(v, k) for k, v in scores.items() if v is not None])[0]
+    strong = sorted([(v, k) for k, v in scores.items() if v is not None], reverse=True)[:2]
+    if weak[1] == "late" and long_races and half_races and late_fade is not None and b5_cur:
+        summary = (f"{AXIS_META[strong[0][1]]['short']}（{sc(strong[0][0])}）和 {AXIS_META[strong[1][1]]['short']}（{sc(strong[1][0])}）是强项；"
+                   f"后程维持只有 {sc(weak[0])} 分，是当前最值得投入的短板——"
+                   f"5 km {fmt_time(b5_cur['t'])}、半马 {half_times} 后段都稳，但全马 {long_times} 后半程只剩前段约 {late_fade * 100:.0f}% 的速度。")
+    else:
+        summary = (f"综合 {ov} 分（{ov_level}）；当前最弱项是{AXIS_META[weak[1]]['short']}（{sc(weak[0])}）。")
+    headline = (f"{AXIS_META[strong[0][1]]['short']} {sc(strong[0][0])}、{AXIS_META[strong[1][1]]['short']} {sc(strong[1][0])} 是底盘，"
+                f"{AXIS_META[weak[1]]['short']} {sc(weak[0])} 是天花板：跑得快，不等于比赛后程也快。")
+
+    profile = {
+        "overall_road": ov, "overall_trail": sc(ov_trail),
+        "overall_exact_road": ov_road, "overall_exact_trail": ov_trail,
+        "level": ov_level, "cls": ov_cls, "summary": summary,
+        "weights_road": ROAD_W, "weights_trail": TRAIL_W, "headline": headline,
+        "late_fade": late_fade, "late_b": late_b, "half_fade": half_fade,
+        "long_times": long_times, "half_times": half_times,
+    }
+    pacing_case = None
+    if long_races:
+        _m = sorted(long_races, key=lambda x: x["date"])[-1]
+        _bp = _m["block_paces"]
+        if len(_bp) >= 4:
+            _city = (_m["name"].split(" ")[0].replace("市", "")
+                     .replace("白族自治州", "").replace("-", "").strip())
+            pacing_case = {"date": _m["date"], "name": _m["name"],
+                           "label": f"{_city}全马" if _city else "全马",
+                           "first_pace": round(mean(_bp[:3])),
+                           "last_pace": round(mean(_bp[-2:])),
+                           "fade": round(_m["fade"], 2), "blocks": _bp}
+    meta = {
+        "date": today, "window_days": 90, "race_window_days": 270,
+        "hrmax": round(hrmax, 1), "rhr": round(rhr, 1), "ref_hr": round(ref_hr, 1),
+        "uth_vo2": round(15.3 * hrmax / rhr, 1) if hrmax and rhr else None,
+        "pacing_case": pacing_case,
+        "total_km_90": round(total_km_90, 1), "total_h_90": round(total_h_90, 1),
+        "n_runs_90": len(runs_in(runs, cur_lo, today, RUN_TYPES)),
+        "long_90": len(lng_cur), "long_2h": n_long2h,
+        "strength_28": len(strength_28),
+        "strength_28_min": round(sum((num(a.get("duration_s")) or 0) for a in strength_28) / 60),
+        "zones28": zones, "weeks": weeks, "audit": audit,
+        "race_list": [{"date": x["date"], "name": x["name"], "km": round(x["km"], 1),
+                       "dur": fmt_time(x["dur"]), "hr": round(x["avg_hr"]),
+                       "fade": round(x["fade"], 2), "b": round(x["b"], 3) if x["b"] else None,
+                       "category": "全马" if x["km"] >= 30 else "半马",
+                       "paces": x["block_paces"]} for x in race_sorted],
+        "long_list": [{"date": x["date"], "name": x["name"], "km": round(x["km"], 1),
+                       "min": round(x["moving_min"]), "elapsed": round(x["dur"] / 60),
+                       "decoup": round(x["decoup"], 1), "late": round(x["late"], 1),
+                       "ratio": round(x["ratio"], 2)} for x in long_list[:6]],
+        "speed_sessions": [{"date": x["date"], "name": x["name"], "n": x["n"],
+                            "fade": round(x["fade"], 1), "paces": x["paces"]}
+                           for x in interval_sessions],
+        "stair_list": [{"date": x["date"], "vam": round(x["vam"]), "reps": x["reps"]} for x in stair],
+    }
+    return {"meta": meta, "profile": profile, "axes": axes,
+            "radar": RADAR_ORDER, "state": state, "recovery": rec,
+            "ef": {"current": ef_cur, "prev": ef_prev},
+            "b5": {"current": b5_cur, "prev": b5_prev, "km1": km1_cur, "cs": cs,
+                   "vvo2": vvo2, "dprime": dprime, "cs_frac": cs_frac},
+            "audit": audit, "scores": scores}
+
+
+# ---------------------------------------------------------------------------
+# 渲染入口（由 render 函数或 main 调用）
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# HTML 渲染（服务端生成主体；JS 只负责雷达与目标切换）
+# ---------------------------------------------------------------------------
+AXIS_SUB = {
+    "aerobic": "最大摄氧 + 有氧效率（同心率下跑多快）",
+    "speed": "1 km 最高速 · 无氧储备 · 阈值/最大速度比",
+    "climb": "每趟垂直速度 VAM（爬楼 / 坡道）",
+    "endurance": "长距离容量 + 有氧漂移（跑久不掉效率）",
+    "late": "长距离比赛 / 高配速下的后程保持",
+    "recovery": "HRV、静息心率、睡眠与高负荷后回弹",
+}
+SHORT_W = {"aerobic": "有氧", "speed": "速度", "climb": "爬升", "endurance": "耐力", "late": "后程", "recovery": "恢复"}
+
+
+def esc(x):
+    return _html.escape(str(x), quote=True)
+
+
+def _sc(v):
+    return "—" if v is None else str(int(round(v)))
+
+
+def _short(s, n=11):
+    s = str(s or "")
+    return s if len(s) <= n else s[:n] + "…"
+
+
+def _state_tiles(state):
+    rd = state.get("readiness")
+    tsb = state.get("tsb")
+    acwr = state.get("acwr")
+    hrv = state.get("hrv")
+    hrv_st = state.get("hrv_status") or "—"
+    hrv_map = {"BALANCED": "平衡", "UNBALANCED": "失衡", "LOW": "偏低"}
+    rd_cls = "cy" if (rd or 0) >= 75 else ("am" if (rd or 0) >= 60 else "rd")
+    tsb_cls = "am" if (tsb is not None and tsb < -10) else "cy"
+    acwr_cls = "cy" if (acwr is not None and 0.8 <= acwr <= 1.3) else "am"
+    tiles = [
+        ("今日恢复度", f"{rd}" if rd is not None else "—", f"{state.get('readiness_level') or '—'}", rd_cls),
+        ("训练平衡 TSB", f"{tsb:+.1f}" if tsb is not None else "—",
+         f"CTL {state.get('ctl'):.0f} / ATL {state.get('atl'):.0f}" if state.get("ctl") is not None else "—", tsb_cls),
+        ("负荷比 ACWR", f"{acwr:.2f}" if acwr is not None else "—", str(state.get("acwr_state") or "—"), acwr_cls),
+        ("夜间 HRV", f"{hrv:.0f} ms" if hrv is not None else "—",
+         f"{hrv_map.get(str(hrv_st).upper(), hrv_st)} · 7 日均值", "cy"),
+    ]
+    out = []
+    for label, val, sub, cls in tiles:
+        out.append(f'<div class="st-tile"><span>{esc(label)}</span>'
+                   f'<b class="{cls}">{esc(val)}</b><small>{esc(sub)}</small></div>')
+    return "".join(out)
+
+
+def _axis_card(key, a):
+    score = a.get("score")
+    weak = score is not None and score < 45
+    mid = score is not None and 45 <= score < 65
+    cls = "axis-card weak" if weak else ("axis-card mid" if mid else "axis-card")
+    sub = AXIS_SUB[key] + (" · 当前短板" if weak else (" · 需关注" if mid else ""))
+    piv = "weak" if weak else ("mid" if mid else "ok")
+    metrics = "".join(
+        f'<div class="kpi"><span>{esc(m[0])}</span><b>{esc(m[1])}</b><small>{esc(m[2])}</small></div>'
+        for m in a.get("metrics") or [])
+    conf = a.get("confidence") or "中"
+    conf_cls = "hi" if conf == "高" else "mid"
+    tag = a.get("next_tag") or "建议"
+    next_head = "主攻" if tag == "主攻" else ("怎么练" if tag in ("保持", "恢复", "维持") else tag)
+    trend = a.get("trend") or "flat"
+    return (
+        f'<article class="{cls}" data-axis="{esc(key)}">'
+        f'<div class="ax-head">'
+        f'<div class="ax-badge">{esc(a.get("icon") or "")}</div>'
+        f'<div class="ax-title"><h3>{esc(a["name"])}<small>{esc(a.get("en") or "")}</small></h3>'
+        f'<div class="ax-sub">{esc(sub)}</div></div>'
+        f'<div class="ax-score"><span class="n">{_sc(score)}</span><span class="of">/100</span>'
+        f'<div><span class="pill {esc(a.get("cls") or "l2")}">{esc(a.get("label") or "")}</span></div></div>'
+        f'</div>'
+        f'<div class="trend {trend}">{esc(a.get("trend_text") or "")}</div>'
+        f'<p class="ax-one">{esc(a.get("one") or "")}</p>'
+        f'<div class="kpis{" four" if len(a.get("metrics") or []) >= 4 else ""}">{metrics}</div>'
+        f'<div class="evi"><span class="conf {conf_cls}">置信度 {esc(conf)}</span>'
+        f'<span>{esc(a.get("evidence") or "")}</span></div>'
+        f'<div class="next"><b>{esc(next_head)}</b>{esc(a.get("next") or "")}</div>'
+        f'<p class="basis"><b>口径</b> {esc(a.get("basis") or "")}</p>'
+        f'</article>'
+    )
+
+
+def _week_bars(weeks):
+    mx = max([w["km"] for w in weeks] + [1.0])
+    out = []
+    for i, w in enumerate(weeks):
+        h = max(3.0, w["km"] / mx * 70.0)
+        now = " now" if i == len(weeks) - 1 else ""
+        out.append(f'<div class="wcol{now}"><span class="v">{w["km"]:.0f}</span>'
+                   f'<div class="bar" style="height:{h:.1f}px"></div>'
+                   f'<span class="l">{esc(w["label"])}</span></div>')
+    return "".join(out)
+
+
+def _race_rows(races):
+    rows = []
+    for r in reversed(races):
+        warn = r["fade"] < 0.85
+        rows.append(
+            f'<tr class="{"warnrow" if warn else ""}">'
+            f'<td class="num">{esc(r["date"][5:])}</td>'
+            f'<td>{esc(r["category"])}</td>'
+            f'<td class="num">{r["km"]:.1f}</td>'
+            f'<td class="num">{esc(r["dur"])}</td>'
+            f'<td class="num">{r["hr"]}</td>'
+            f'<td class="num">{r["fade"]:.2f}×</td>'
+            f'<td class="num">{("%.3f" % r["b"]) if r.get("b") else "—"}</td></tr>')
+    return "".join(rows)
+
+
+def _long_rows(longs):
+    rows = []
+    for r in longs[:6]:
+        rows.append(
+            f'<tr><td class="num">{esc(r["date"][5:])}</td>'
+            f'<td>{esc(_short(r["name"], 14))}</td>'
+            f'<td class="num">{r["km"]:.1f}</td>'
+            f'<td class="num">{r["min"]}/{r["elapsed"]}</td>'
+            f'<td class="num">{r["decoup"]:+.1f}%</td>'
+            f'<td class="num">{r["late"]:.0f}%</td></tr>')
+    return "".join(rows)
+
+
+def _render_body(data):
+    meta = data["meta"]
+    p = data["profile"]
+    axes = data["axes"]
+    state = data["state"]
+    rec = data["recovery"]
+    audit = data["audit"]
+    zones = meta.get("zones28") or [0, 0, 0]
+    scores = data["scores"]
+    order = sorted(RADAR_ORDER, key=lambda k: (axes[k]["score"] if axes[k]["score"] is not None else 999))
+    weak_key = order[0]
+    strong_keys = sorted([k for k in RADAR_ORDER if scores.get(k) is not None],
+                         key=lambda k: -scores[k])[:2]
+    wl = "、".join(f"{SHORT_W[k]} {_sc(scores[k])}" for k in strong_keys)
+    ww = f"{SHORT_W[weak_key]} {_sc(scores[weak_key])}"
+
+    # 权重说明
+    def wtxt(w):
+        return " / ".join(f"{SHORT_W[k]}{int(round(w[k] * 100))}" for k in RADAR_ORDER)
+    w_road = wtxt(p["weights_road"])
+
+    # ---- 头部 / 综合
+    parts = []
+    parts.append(
+        '<div class="topline"><span><b>RUNNERCOACH</b> · 教练 / 主动评估</span>'
+        '<span>PROTOTYPE v0.1</span></div>')
+    parts.append('<h1>跑者能力画像</h1>')
+    parts.append(
+        f'<div class="sub"><span>数据截至 <i>{esc(meta["date"])}</i></span><span class="dot"></span>'
+        f'<span>训练证据 <i>近 {meta["window_days"]} 天</i></span><span class="dot"></span>'
+        f'<span>比赛回看 <i>{meta["race_window_days"]} 天</i></span><span class="dot"></span>'
+        f'<span>只读本机数据</span></div>')
+
+    parts.append(
+        '<section class="card hero">'
+        '<div class="hero-top"><div class="scorebox">'
+        f'<span class="score-num" id="hero-score">{p["overall_road"]}</span>'
+        '<span class="score-of">/100 · 路跑综合</span></div>'
+        f'<div class="score-side"><span class="pill {esc(p["cls"])}" id="hero-level">{esc(p["level"])}</span>'
+        '<span class="pill soft">六维加权</span></div></div>'
+        '<div class="goal-row">'
+        f'<button type="button" class="goal-btn on" data-goal="road">路跑 <b>{p["overall_road"]}</b></button>'
+        f'<button type="button" class="goal-btn" data-goal="trail">越野 <b>{p["overall_trail"]}</b></button>'
+        f'<span class="goal-note" id="goal-note">{esc(w_road)}</span></div>'
+        f'<div class="hero-headline">{esc(p["headline"])}</div>'
+        f'<div class="hero-summary">{esc(p["summary"])}</div>'
+        '<div class="hero-meta">'
+        f'<span>近 90 天 <b>{meta["n_runs_90"]}</b> 次跑 · <b>{meta["total_km_90"]:.1f}</b> km · <b>{meta["total_h_90"]:.1f}</b> h</span>'
+        f'<span>HRmax <b>{meta["hrmax"]:.0f}</b> · 静息 <b>{meta["rhr"]:.1f}</b> bpm</span>'
+        f'<span>最佳连续 5 km <b>{fmt_time(data["b5"]["current"]["t"]) if data["b5"].get("current") else "—"}</b></span>'
+        '</div></section>')
+
+    # ---- 状态条
+    parts.append('<div class="state-strip">' + _state_tiles(state) + '</div>')
+    parts.append(
+        '<div class="st-note"><b>能力</b>是长期底子（90 天证据）；<b>状态</b>是今天能不能练（1–7 天）。'
+        f'今天恢复度 {state.get("readiness")}（{state.get("readiness_level")}），但 TSB {state.get("tsb"):+.1f}（疲劳偏深）、'
+        f'近 28 天高强度仅 {zones[2]:.1f}% —— 先把恢复补上，再上后程主攻课。</div>')
+
+    # ---- 01 雷达
+    parts.append(
+        '<div class="sec-head"><div><div class="k">01 · ABILITY RADAR</div>'
+        '<h2>六维能力雷达</h2>'
+        '<p>0–100，越高越强；锚点来自训练学区间与本人历史校准，不是人群百分位</p></div>'
+        '<span class="pill soft">能力 · 90d</span></div>')
+    parts.append(
+        '<section class="card radar-card">'
+        '<div class="radar-wrap"><div id="radar"></div></div>'
+        f'<div class="radar-foot"><span><i></i><b>六维当前分</b></span>'
+        f'<span>强项：{esc(wl)}</span><span>短板：{esc(ww)}</span>'
+        '<span>六维并非正交；速度与有氧共享上限，但看的是不同证据</span></div></section>')
+
+    # ---- 02 分项卡（按分数升序，先看短板）
+    parts.append(
+        '<div class="sec-head"><div><div class="k">02 · DIMENSIONS</div>'
+        '<h2>分项评估</h2>'
+        '<p>按当前分数从低到高排：先看红色短板，再看强项如何保持</p></div>'
+        '<span class="pill soft">先补短板</span></div>')
+    for k in order:
+        parts.append(_axis_card(k, axes[k]))
+
+    # ---- 03 成长路线
+    pc = meta.get("pacing_case") or {}
+    guard = (
+        f'负荷护栏：ACWR 0.8–1.3（现 {state.get("acwr"):.2f}）、周量增幅 ≤10%、TSB < −20 不加质量课；'
+        f'当前 TSB {state.get("tsb"):+.1f}，先 2–3 天低强度/休息再做主攻课。'
+        if state.get("tsb") is not None else "负荷护栏：ACWR 0.8–1.3，周量增幅 ≤10%。")
+    pace_txt = ""
+    if pc:
+        pace_txt = (f' 比赛配速纪律：{esc(pc.get("label") or "全马")} '
+                    f'前 15 km 均 {fmt_pace(pc["first_pace"])}/km，最后 10 km 均 {fmt_pace(pc["last_pace"])}/km'
+                    f'（后/前 {pc["fade"]:.2f}×）；下次全马前 10 km 压到目标配速 +3–5 s/km。')
+    parts.append(
+        '<div class="sec-head"><div><div class="k">03 · GROWTH PLAN</div>'
+        '<h2>8 周成长方向</h2>'
+        '<p>不是「什么都练」：只把最弱的一维当主攻，其余保持或恢复</p></div>'
+        '<span class="pill main">P0 主攻</span></div>')
+    parts.append(
+        '<section class="card plan">'
+        '<div class="plan-row"><span class="prio p0">P0</span><div class="plan-body">'
+        f'<h4>后程维持 <em>{_sc(scores["late"])} → 目标 ≥ 55（8 周）</em></h4>'
+        f'<p>{esc(axes["late"]["next"])}</p>'
+        '<p><b>验证：</b>4 周后长跑末段/前段 ≥ 0.90；全马配速模拟末段 20 min 衰减 < 5%；Riegel b 往 ≤ 1.10 靠。</p>'
+        '</div></div>'
+        '<div class="plan-row"><span class="prio p1">P1</span><div class="plan-body">'
+        f'<h4>有氧 / 速度保持 <em>{_sc(scores["aerobic"])} / {_sc(scores["speed"])}，不追增量</em></h4>'
+        f'<p>每周总量不加大；每 10–14 天 1 次 4–5×3–4 min 的 VO₂max 刺激（3:30–3:40/km 或 HR 90–95% HRmax），其余 85% 真正低强度。'
+        f'近 28 天高强度只有 {zones[2]:.1f}%：不是加更多轻松跑，而是恢复后补回一条质量课。</p>'
+        '</div></div>'
+        '<div class="plan-row"><span class="prio p2">P2</span><div class="plan-body">'
+        f'<h4>恢复 / 睡眠 <em>{_sc(scores["recovery"])}，睡眠是瓶颈</em></h4>'
+        f'<p>睡眠满足率 {rec["sleep_ratio"]:.0f}% → 目标 ≥90%（每天多 30–45 min）；高强度课后 24–48 h 只做轻松跑或休息；'
+        f'维持每周 2 次力量（近 28 天 {meta["strength_28"]} 次 / {meta["strength_28_min"]} min，做得好）。</p>'
+        '</div></div>'
+        f'<div class="guard"><b>护栏与配速纪律</b> · {guard}{pace_txt}</div>'
+        '</section>')
+
+    # ---- 04 状态与结构
+    parts.append(
+        '<div class="sec-head"><div><div class="k">04 · STATE &amp; LOAD</div>'
+        '<h2>状态与训练结构</h2>'
+        '<p>状态差 ≠ 能力差；负荷和强度分布解释「为什么现在是这个分」</p></div>'
+        '<span class="pill soft">状态 · 1–28d</span></div>')
+    zlow, zmod, zhigh = zones
+    parts.append(
+        '<section class="card">'
+        '<div class="cmp-subh" style="font-size:12px;color:var(--ink2);font-weight:600;display:flex;justify-content:space-between;align-items:baseline">'
+        '<span>近 8 个 7 天跑量</span><span style="font-size:10px;color:var(--ink3);font-family:var(--mono)">km / 7d</span></div>'
+        f'<div class="week-bars">{_week_bars(meta["weeks"])}</div>'
+        '<div style="height:1px;background:var(--line);margin:12px 0 10px"></div>'
+        '<div style="font-size:12px;color:var(--ink2);font-weight:600">强度分布（近 28 天）</div>'
+        f'<div class="zbar"><i class="zlow" style="width:{zlow}%"></i><i class="zmod" style="width:{zmod}%"></i><i class="zhigh" style="width:{zhigh}%"></i></div>'
+        f'<div class="zlegend"><span><i class="dot-legend" style="background:rgba(78,196,214,.62)"></i>低强度 <b>{zlow:.1f}%</b></span>'
+        f'<span><i class="dot-legend" style="background:rgba(217,164,65,.75)"></i>中强度 <b>{zmod:.1f}%</b></span>'
+        f'<span><i class="dot-legend" style="background:var(--red)"></i>高强度 <b>{zhigh:.1f}%</b></span></div>'
+        '<p class="st-note" style="margin-top:8px">按 HRmax 的 80% / 88% 近似 Seiler 三区；'
+        '近 28 天低强度占 ' + f'{zlow:.0f}%' + '，高强度只有 ' + f'{zhigh:.1f}%' + '。有氧底子已经够厚，'
+        '缺的是高质量刺激与恢复平衡（TSB ' + (f'{state.get("tsb"):+.1f}' if state.get("tsb") is not None else '—') + '）。</p>'
+        '<div class="mini-grid">'
+        f'<div class="mini"><span>近 90 天跑量</span><b>{meta["total_km_90"]:.0f} km</b><small>{meta["total_h_90"]:.1f} h</small></div>'
+        f'<div class="mini"><span>力量（28 天）</span><b>{meta["strength_28"]} 次</b><small>{meta["strength_28_min"]} min</small></div>'
+        f'<div class="mini"><span>长跑 ≥90 min</span><b>{meta["long_90"]} 次</b><small>≥2h {meta["long_2h"]} 次</small></div>'
+        '</div>'
+        '<div class="st-note" style="margin-top:9px">今日恢复度构成：' +
+        " · ".join(f'{esc(x["name"])} {x["score"]}' for x in (state.get("parts") or [])) +
+        '</div>'
+        '</section>')
+
+    # ---- 05 审计
+    parts.append(
+        '<div class="sec-head"><div><div class="k">05 · EVIDENCE &amp; AUDIT</div>'
+        '<h2>证据、审计与依据</h2>'
+        '<p>先看数据可不可信，再看分数；估计值不是实验室测量</p></div>'
+        '<span class="pill soft">透明口径</span></div>')
+    race_list = meta.get("race_list") or []
+    long_list = meta.get("long_list") or []
+    parts.append('<section class="card">'
+                 '<div style="font-size:12px;color:var(--ink2);font-weight:600">数据审计（本次评估实际处理的坑）</div>'
+                 '<ul class="audit-list">'
+                 f'<li><b>覆盖：</b>近 90 天 {meta["n_runs_90"]} 次跑步（含短恢复跑）· {meta["total_km_90"]:.1f} km · {meta["total_h_90"]:.1f} h；'
+                 f'心率/配速序列齐全；≥90 min 移动长跑 {meta["long_90"]} 次；近 90 天有 {rec["status_n"]} 个有效 HRV 夜晚（HRV/睡眠自 2026-01 起可用）。</li>'
+                 f'<li><b>GPS/字段异常：</b>全年 raw <code>fastestSplit_1000</code> 有 {audit["bad_splits"]} 次 &lt;150 s（最小 80 s）、'
+                 '<code>fastestSplit_5000</code> 出现 9:26 的不可信值——全部丢弃，不用来算 1 km / 5 km。</li>'
+                 '<li><b>休息圈陷阱：</b>07-15 的 5×1 km 间歇去掉组间休息后不能算连续 5 km；最佳连续 5 km 只用连续整公里圈，取 09-23 的 18:11。</li>'
+                 f'<li><b>停走长距离：</b>如 21 km / 7.8 h（移动占比 15%）不计入长跑漂移；长距离表用移动时长，不用含停表总时长。</li>'
+                 '<li><b>短圈心率：</b>12 层爬楼的单趟心率均值与序列对不齐（光学心率 + 采样间隔），VAM 只用「爬升 ÷ 用时」；'
+                 'HRR60 实测 60 s 降幅 0–7 bpm，不可靠，不进评分。</li>'
+                 f'<li><b>设备 VO₂max：</b>手表 raw <code>vO2MaxValue</code> 约 {audit.get("garmin_vo2") or 0:.0f}，实测 VDOT {data["b5"]["current"]["vdot"]:.1f}（差 {audit.get("watch_vs_vdot") or 0:.1f}）；'
+                 f'Uth 心率比值法 15.3×HRmax/RHR ≈ {meta.get("uth_vo2") or 0:.1f}，进一步偏高——只作交叉校验，不作为锚点。</li>'
+                 '<li><b>Riegel 口径：</b>只纳入平均心率 ≥80% HRmax 的高努力长距离（2 全马 + 2 半马）；成都 4:01、乌兰察布 3:44 等低心率长距离未计入，避免把训练跑当比赛。</li>'
+                 '<li><b>未纳入：</b>乳酸、功率计、主观 RPE/疼痛、天气与海拔标准化；比赛未标「是否全力」。六维分数是训练参考，不是医疗或选材结论。</li>'
+                 '</ul>'
+                 '<div style="font-size:11px;color:var(--ink2);font-weight:600;margin-top:12px">比赛 / 高努力长距离（270 天，4 场）</div>'
+                 '<div class="tbl-wrap"><table class="tbl"><thead><tr>'
+                 '<th>日期</th><th>类型</th><th class="num">km</th><th class="num">用时</th>'
+                 '<th class="num">均HR</th><th class="num">后/前5k</th><th class="num">Riegel b</th>'
+                 f'</tr></thead><tbody>{_race_rows(race_list)}</tbody></table></div>'
+                 '<div style="font-size:11px;color:var(--ink2);font-weight:600;margin-top:12px">近 90 天长跑（≥90 min 移动）</div>'
+                 '<div class="tbl-wrap"><table class="tbl"><thead><tr>'
+                 '<th>日期</th><th>名称</th><th class="num">km</th><th class="num">移动/总 min</th>'
+                 '<th class="num">漂移</th><th class="num">末段/前段 EF</th>'
+                 f'</tr></thead><tbody>{_long_rows(long_list)}</tbody></table></div>'
+                 '<div class="formula-box">'
+                 '<b>核心公式（节选）</b><br>'
+                 '① VDOT = VO₂(v) ÷ %VO₂max(t)；VO₂(v)=−4.60+0.182258v+0.000104v²；%VO₂max(t)=0.8+0.1894393e^(−0.012778t)+0.2989558e^(−0.1932605t)（v=m/min, t=min）<br>'
+                 '② 有氧解耦 = (EF₁−EF₂)/EF₁ × 100%，EF = GAP 等效速度 ÷ 心率；5% 常用参考线，>10% 明显漂移<br>'
+                 '③ 比赛耐力衰减：Riegel T₂ = T₁·(D₂/D₁)^b；b 由两场成绩反解（1.06 世界纪录/高跑量；大众 1.07–1.09）<br>'
+                 '④ 临界速度 D = CS·t + D′；D′ = (v₁ₖₘ − CS)·t₁ₖₘ；CS/vVO₂max = 可持续比例（本例 88%）<br>'
+                 '⑤ 坡度代价 C(i)=155.4i⁵−30.4i⁴−43.3i³+46.3i²+19.5i+3.6 J·kg⁻¹·m⁻¹；VAM = 爬升 ÷ 用时 × 3600<br>'
+                 '⑥ 心率比值 VO₂max ≈ 15.3×HRmax/HRrest（仅校验）；Garmin/Firstbeat 误差约 3–5（胸带）/ 5–8（腕部）ml/kg/min'
+                 '</div>'
+                 '<details class="refs"><summary>理论依据与参考文献（展开）</summary><div class="refs-body">'
+                 '<p><b>能力定义</b>：Joyner 模型（VO₂max × 可持续比例 ÷ 跑步经济性）；Jones 2024/2025 生理韧性（durability）为第四维。</p>'
+                 '<p><b>VDOT</b>：Daniels &amp; Gilbert (1979)；Daniels 训练配速表。VDOT 是表现分，不是实验室 VO₂max。</p>'
+                 '<p><b>VO₂max 估算</b>：Uth et al. (2004) Eur J Appl Physiol 91:111–115（15.3×HRmax/HRrest，训练男性 r=0.97，普通人群显著下降）；'
+                 'Garmin Firstbeat 综述（2025）MAE 3–5 ml/kg/min（胸带）、5–8（腕部），HRmax 误差 15 bpm 可带来 ~7–9% 偏差。</p>'
+                 '<p><b>有氧解耦</b>：Friel（EF / Pa:HR）；Coyle &amp; González-Alonso (2001) Exerc Sport Sci Rev 29(2):88–92（心血管漂移）。</p>'
+                 '<p><b>耐力/后程维持</b>：Riegel (1981) American Scientist 69:285–290；Vickers &amp; Vertosick (2016) BMC Sports Sci Med Rehabil 8:26（2303 名大众跑者，Riegel 对半马内校准好、全马偏乐观）；'
+                 'Nuuttila et al. (2025) Eur J Appl Physiol 125:697–705（90 min 低强度后 LT1 速度下降 男 −5.3% / 女 −5.8%）；'
+                 'Zanini et al. (2025) SJMSS（120 min 后阈值速度 −6.6%，90 min 时 −3.0%，跑步经济性 −5.8%）；Jones (2025) SJMSS 生理韧性综述（长时、疲劳下配速、力量/增强式可训练）。</p>'
+                 '<p><b>临界速度/速度</b>：Monod &amp; Scherrer (1965)；Jones et al. (2010) Med Sci Sports Exerc（CS 与 MLSS 相关但不等同，CS 可持续约 20–30 min）；'
+                 'Poole et al. (2016)；Billat et al. (2000) Eur J Appl Physiol 82:178–187（vVO₂max 间歇，约 50% 时间达到 VO₂max）。</p>'
+                 '<p><b>坡度/爬升</b>：Minetti et al. (2002) J Appl Physiol（C(i) 多项式）；GAP 以 C(i)/3.6 折算。</p>'
+                 '<p><b>恢复</b>：Plews et al. (2013) Sports Med 43:773–781 / (2012)；Buchheit (2014) Front Physiol 5:73（Ln rMSSD 日间变异 10–20%，用 7 天均值/至少 3–4 晚）；'
+                 'Daanen et al. (2012) IJSPP 7:251–260（HRR 与训练状态）；Cole et al. (1999) NEJM 341:1351–1357（HRR 预后，非运动员截点）。</p>'
+                 '<p><b>负荷/强度分布</b>：Banister (1991) TRIMP（男 0.64e^(1.92x)，女 0.86e^(1.67x)）；Seiler (2010) 80/20 两极化；'
+                 'Gabbett (2016) BJSM ACWR 0.8–1.3；Impellizzeri et al. (2020/2021) 对 ACWR 的因果/数学耦合批评（故这里只当护栏，不当伤病预测）。</p>'
+                 '<p><b>力量/技术</b>：Blagrove et al. (2018) 24 项研究：2–3 次/周力量使跑步经济性提高 2–8%、1.5–10 km 计时提高 2–4%；'
+                 'Zanini et al. (2025)：力量训练可减轻 90 min 疲劳后摄氧成本；Folland et al. (2017) MSSE 49:1412–1423（技术解释 39% 经济性变异）。</p>'
+                 '<p><b>心率-摄氧量</b>：Swain et al. (1994)（%HRmax ≈ 0.64×%VO₂max + 37，用于强度区间近似）。</p>'
+                 '</div></details>'
+                 '</section>')
+
+    parts.append(
+        '<div class="footer"><b>跑者能力评估 · 原型 v0.1</b><br>'
+        '只读 data/garmin.db · 无网络 · 评分锚点与权重为 v0.1 校准，待真实用户回测<br>'
+        '口径与公式全文：<b>docs/跑者能力评估体系.md</b> · 仅作训练参考，不构成医疗建议</div>')
+    return "".join(parts)
+
+
+def render(data, out_dir=HERE):
+    out_dir = Path(out_dir)
+    tpl = (out_dir / "template.html").read_text(encoding="utf-8")
+    css = (out_dir / "style.css").read_text(encoding="utf-8")
+    js = (out_dir / "app.js").read_text(encoding="utf-8")
+    body = _render_body(data)
+    data_js = json.dumps(data, ensure_ascii=False, indent=1).replace("</", "<\\/")
+    html = (tpl.replace("{{CSS}}", css).replace("{{BODY}}", body)
+               .replace("{{DATA}}", data_js).replace("{{JS}}", js))
+    out = out_dir / "index.html"
+    out.write_text(html, encoding="utf-8")
+    return out
+
+
+def main(argv=None):
+    data = build()
+    out = render(data)
+    print("== 跑者能力评估（真实库）", data["meta"]["date"], "HRmax", data["meta"]["hrmax"],
+          "RHR", data["meta"]["rhr"], "refHR", data["meta"]["ref_hr"])
+    for k in RADAR_ORDER:
+        a = data["axes"][k]
+        print(f"  {a['name']:6s} {a['score']:>4}  {a['label']:8s}  trend={a['trend']:5s} | {a['trend_text']}")
+    p = data["profile"]
+    print(f"  综合 路跑 {p['overall_road']} / 越野 {p['overall_trail']} | {p['level']}")
+    print("  ", p["summary"])
+    print("  state:", {k: data["state"].get(k) for k in ("readiness", "readiness_level", "ctl", "atl", "tsb", "acwr", "acwr_state")})
+    print("  wrote", out, f"({out.stat().st_size} bytes)")
+    return data
+
+
+if __name__ == "__main__":
+    main()

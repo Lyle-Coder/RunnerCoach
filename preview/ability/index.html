@@ -1,0 +1,984 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>跑者能力评估 · 能力画像原型</title>
+<style>
+:root{
+  --bg:#070C11; --panel:#0D151D; --panel2:#111C27; --panel3:#142331;
+  --line:#1C2B38; --line2:#284152; --ink:#EAF2F7; --ink2:#A9BDCB; --ink3:#72889A;
+  --cyan:#4EC4D6; --cyan2:#93E4EE; --cyan-d:#1B8399;
+  --amber:#D9A441; --red:#E06A5F; --green:#6ECFA8;
+  --mono:"JetBrains Mono","SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{
+  background:
+    radial-gradient(90% 380px at 50% -120px,rgba(27,131,153,.30),transparent 70%),
+    var(--bg);
+  color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
+  font-size:13px;line-height:1.55;letter-spacing:.1px;
+  min-height:100vh;
+}
+.wrap{max-width:480px;margin:0 auto;padding:18px 14px 44px}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.topline{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:10px;
+  letter-spacing:1.4px;color:var(--ink3);text-transform:uppercase}
+.topline b{color:var(--cyan);font-weight:600}
+h1{font-size:25px;line-height:1.25;letter-spacing:.3px;margin-top:10px;font-weight:700}
+.sub{color:var(--ink3);font-size:11.5px;margin-top:4px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.sub i{font-style:normal;color:var(--ink2)}
+.dot{width:3px;height:3px;border-radius:50%;background:var(--ink3);display:inline-block}
+
+.card{background:linear-gradient(180deg,rgba(255,255,255,.022),transparent 70px),var(--panel);
+  border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:12px;
+  box-shadow:0 10px 28px rgba(0,0,0,.22)}
+.hero{border-color:var(--line2);
+  background:
+    radial-gradient(120% 150% at 100% 0%,rgba(78,196,214,.12),transparent 55%),
+    linear-gradient(180deg,rgba(255,255,255,.03),transparent 70px),var(--panel)}
+.hero-top{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
+.scorebox{display:flex;align-items:flex-end;gap:7px;flex-wrap:wrap}
+.score-num{font-family:var(--mono);font-weight:700;font-size:58px;line-height:.9;
+  letter-spacing:-2px;color:var(--cyan2);text-shadow:0 0 22px rgba(78,196,214,.25)}
+.score-of{font-family:var(--mono);font-size:11px;color:var(--ink3);padding-bottom:7px}
+.score-side{display:flex;flex-direction:column;gap:5px;align-items:flex-end;padding-top:3px}
+.pill{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line2);border-radius:999px;
+  font-size:10.5px;line-height:1;padding:5px 9px;color:var(--ink2);white-space:nowrap}
+.pill.l5,.pill.l4{color:var(--cyan2);border-color:rgba(78,196,214,.5);background:rgba(78,196,214,.10)}
+.pill.l3{color:var(--cyan2);border-color:rgba(78,196,214,.32);background:rgba(78,196,214,.07)}
+.pill.l2{color:var(--amber);border-color:rgba(217,164,65,.4);background:rgba(217,164,65,.08)}
+.pill.l1{color:var(--red);border-color:rgba(224,106,95,.45);background:rgba(224,106,95,.10)}
+.pill.main{color:#FFD9D4;border-color:rgba(224,106,95,.55);background:rgba(224,106,95,.14)}
+.pill.soft{color:var(--ink3);border-color:var(--line);background:transparent}
+.goal-row{display:flex;align-items:center;gap:6px;margin-top:11px;flex-wrap:wrap}
+.goal-btn{appearance:none;background:var(--panel2);border:1px solid var(--line);color:var(--ink2);
+  font-family:inherit;font-size:11px;padding:6px 10px;border-radius:9px;cursor:pointer;line-height:1;
+  display:inline-flex;align-items:center;gap:5px}
+.goal-btn b{font-family:var(--mono);font-size:12px}
+.goal-btn.on{color:var(--bg);background:var(--cyan);border-color:var(--cyan);font-weight:600}
+.goal-note{font-size:10.5px;color:var(--ink3);margin-left:2px}
+.hero-headline{font-size:13.5px;line-height:1.65;color:var(--ink);margin-top:10px;font-weight:600}
+.hero-summary{font-size:12px;line-height:1.7;color:var(--ink2);margin-top:6px}
+.hero-summary b{color:var(--red);font-weight:600}
+.hero-meta{display:flex;flex-wrap:wrap;gap:5px 12px;margin-top:10px;padding-top:9px;
+  border-top:1px dashed var(--line);font-size:10.5px;color:var(--ink3)}
+.hero-meta b{color:var(--ink2);font-family:var(--mono);font-weight:500}
+
+.state-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
+.st-tile{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:9px 8px 8px;min-width:0}
+.st-tile span{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:10px;color:var(--ink3);white-space:nowrap}
+.st-tile b{display:block;font-family:var(--mono);font-size:18px;line-height:1.2;margin-top:3px;font-weight:600;white-space:nowrap}
+.st-tile small{display:block;font-size:9.5px;color:var(--ink3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st-tile b.cy{color:var(--cyan2)} .st-tile b.am{color:var(--amber)} .st-tile b.rd{color:var(--red)}
+.st-note{font-size:10.5px;color:var(--ink3);line-height:1.55;margin-top:8px;padding:0 2px}
+.st-note b{color:var(--ink2);font-weight:600}
+
+.sec-head{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin:20px 3px 0}
+.sec-head .k{font-family:var(--mono);font-size:9.5px;letter-spacing:1.8px;color:var(--cyan-d)}
+.sec-head h2{font-size:16px;line-height:1.3;margin-top:2px;font-weight:700}
+.sec-head p{font-size:10.5px;color:var(--ink3);margin-top:3px;line-height:1.5}
+
+/* 雷达 */
+.radar-card{padding-bottom:8px}
+.radar-wrap{position:relative;margin-top:2px}
+#radar svg{display:block;width:100%;height:auto;overflow:visible}
+.radar-foot{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:10.5px;color:var(--ink3);
+  padding:2px 4px 4px}
+.radar-foot i{display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--cyan);margin-right:5px;vertical-align:-1px}
+.radar-foot b{color:var(--ink2);font-weight:500}
+
+/* 维度卡片 */
+.axis-card{border-color:var(--line);position:relative;overflow:hidden}
+.axis-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--cyan);opacity:.75}
+.axis-card.weak{border-color:rgba(224,106,95,.38);background:linear-gradient(180deg,rgba(224,106,95,.07),transparent 120px),var(--panel)}
+.axis-card.weak::before{background:var(--red)}
+.axis-card.mid::before{background:var(--amber)}
+.ax-head{display:flex;align-items:flex-start;gap:10px}
+.ax-badge{flex:none;width:38px;height:38px;border-radius:10px;border:1px solid var(--line2);
+  background:var(--panel2);display:flex;align-items:center;justify-content:center;
+  font-family:var(--mono);font-size:10px;font-weight:700;letter-spacing:.6px;color:var(--cyan2)}
+.weak .ax-badge{color:#FFB1A7;border-color:rgba(224,106,95,.35);background:rgba(224,106,95,.08)}
+.ax-title{flex:1;min-width:0}
+.ax-title h3{font-size:15px;line-height:1.3;display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
+.ax-title h3 small{font-family:var(--mono);font-size:9px;letter-spacing:1.2px;color:var(--ink3);font-weight:400}
+.ax-title .ax-sub{font-size:10.5px;color:var(--ink3);margin-top:2px}
+.ax-score{flex:none;text-align:right;line-height:1}
+.ax-score .n{font-family:var(--mono);font-size:30px;font-weight:700;color:var(--cyan2);letter-spacing:-1px}
+.weak .ax-score .n{color:#FF8E84}
+.ax-score .of{font-family:var(--mono);font-size:9.5px;color:var(--ink3);margin-left:1px}
+.ax-score .pill{margin-top:5px}
+.trend{display:inline-flex;align-items:center;gap:5px;margin-top:10px;font-size:11px;line-height:1.45;
+  padding:4px 8px;border-radius:8px;background:rgba(255,255,255,.025);border:1px solid var(--line);color:var(--ink2)}
+.trend.up{color:var(--cyan2);border-color:rgba(78,196,214,.25);background:rgba(78,196,214,.06)}
+.trend.down{color:#FFB1A7;border-color:rgba(224,106,95,.25);background:rgba(224,106,95,.06)}
+.trend.flat{color:var(--ink3)}
+.ax-one{font-size:12.5px;line-height:1.68;color:var(--ink2);margin-top:9px}
+.ax-one b{color:var(--ink);font-weight:600}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+.kpis.four{grid-template-columns:repeat(2,1fr)}
+.kpi{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 8px 7px;min-width:0}
+.kpi span{display:block;font-size:9.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi b{display:block;font-family:var(--mono);font-size:15px;font-weight:600;color:var(--ink);line-height:1.25;margin-top:2px;white-space:nowrap}
+.weak .kpi b{color:#FFD9D4}
+.kpi small{display:block;font-size:9.5px;color:var(--ink3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.evi{display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap;font-size:10.5px;color:var(--ink3);line-height:1.5;margin-top:9px}
+.conf{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line2);border-radius:6px;
+  padding:2px 5px;font-size:9.5px;color:var(--ink2);flex:none}
+.conf.hi{color:var(--cyan2);border-color:rgba(78,196,214,.3)}
+.conf.mid{color:var(--amber);border-color:rgba(217,164,65,.32)}
+.next{margin-top:9px;background:rgba(78,196,214,.055);border:1px solid rgba(78,196,214,.18);
+  border-radius:10px;padding:9px 10px;font-size:11.5px;line-height:1.65;color:var(--ink2)}
+.next b{color:var(--cyan2);font-weight:600;margin-right:4px}
+.weak .next{background:rgba(224,106,95,.065);border-color:rgba(224,106,95,.26)}
+.weak .next b{color:#FFB1A7}
+.basis{font-size:10px;line-height:1.55;color:var(--ink3);margin-top:8px;padding-top:7px;border-top:1px dashed var(--line)}
+.basis b{color:var(--ink2);font-weight:500}
+
+/* 计划 */
+.plan-row{display:flex;gap:9px;padding:10px 0;border-top:1px solid rgba(255,255,255,.055)}
+.plan-row:first-of-type{border-top:0;padding-top:4px}
+.prio{flex:none;width:26px;height:22px;border-radius:6px;display:flex;align-items:center;justify-content:center;
+  font-family:var(--mono);font-size:9.5px;font-weight:700;letter-spacing:.4px}
+.prio.p0{background:rgba(224,106,95,.16);border:1px solid rgba(224,106,95,.45);color:#FFB1A7}
+.prio.p1{background:rgba(78,196,214,.11);border:1px solid rgba(78,196,214,.3);color:var(--cyan2)}
+.prio.p2{background:rgba(217,164,65,.1);border:1px solid rgba(217,164,65,.3);color:var(--amber)}
+.plan-body{min-width:0;flex:1}
+.plan-body h4{font-size:12.5px;font-weight:600;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.plan-body h4 em{font-style:normal;font-family:var(--mono);font-size:10px;color:var(--ink3);font-weight:400}
+.plan-body p{font-size:11.5px;line-height:1.65;color:var(--ink2);margin-top:3px}
+.plan-body p b{color:var(--ink);font-weight:600}
+.guard{margin-top:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;
+  padding:9px 10px;font-size:10.5px;line-height:1.65;color:var(--ink3)}
+.guard b{color:var(--amber);font-weight:600}
+
+/* 状态与结构 */
+.week-bars{display:flex;align-items:stretch;gap:5px;height:112px;margin-top:8px}
+.wcol{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;min-width:0}
+.wcol .k{font-family:var(--mono);font-size:8.5px;color:var(--ink3);line-height:1}
+.wcol .bar{width:100%;border-radius:4px 4px 0 0;background:linear-gradient(180deg,rgba(78,196,214,.85),rgba(27,131,153,.22));min-height:2px}
+.wcol.now .bar{background:linear-gradient(180deg,var(--cyan2),rgba(78,196,214,.3))}
+.wcol .l{font-size:8.5px;color:var(--ink3);white-space:nowrap}
+.wcol .v{font-family:var(--mono);font-size:8.5px;color:var(--ink2);white-space:nowrap}
+.zbar{display:flex;height:22px;border-radius:7px;overflow:hidden;margin-top:7px;border:1px solid var(--line);background:var(--panel2)}
+.zbar i{display:block;height:100%}
+.zlow{background:rgba(78,196,214,.62)} .zmod{background:rgba(217,164,65,.75)} .zhigh{background:var(--red)}
+.zlegend{display:flex;justify-content:space-between;gap:6px;font-size:10px;color:var(--ink3);margin-top:6px;flex-wrap:wrap}
+.zlegend b{font-family:var(--mono);font-weight:500;color:var(--ink2);margin-right:3px}
+.dot-legend{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:4px;vertical-align:0}
+.mini-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+.mini{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px}
+.mini span{display:block;font-size:9.5px;color:var(--ink3)}
+.mini b{display:block;font-family:var(--mono);font-size:14px;font-weight:600;margin-top:2px}
+.mini small{font-size:9.5px;color:var(--ink3)}
+
+/* 审计 */
+.audit-list{padding-left:15px;margin-top:4px}
+.audit-list li{font-size:11px;line-height:1.7;color:var(--ink2);margin-top:4px}
+.audit-list b{color:var(--ink);font-weight:600}
+.tbl-wrap{overflow-x:auto;margin-top:7px;border:1px solid var(--line);border-radius:10px}
+table.tbl{width:100%;border-collapse:collapse;font-size:10.5px;min-width:100%}
+.tbl th{font-weight:500;color:var(--ink3);text-align:left;padding:6px 6px;background:var(--panel2);white-space:nowrap}
+.tbl td{padding:6px 6px;border-top:1px solid rgba(255,255,255,.055);color:var(--ink2);vertical-align:top}
+.tbl td.num,.tbl th.num{font-family:var(--mono);white-space:nowrap}
+.tbl tr.warnrow td:first-child{color:#FFB1A7}
+.tbl .dim{color:var(--ink3)}
+details.refs{margin-top:10px;border-top:1px dashed var(--line);padding-top:8px}
+details.refs summary{cursor:pointer;font-size:11px;color:var(--cyan2);min-height:28px;display:flex;align-items:center;gap:5px;list-style:none}
+details.refs summary::-webkit-details-marker{display:none}
+details.refs summary::after{content:"›";color:var(--ink3);margin-left:2px;font-size:13px}
+details.refs[open] summary::after{content:"⌄"}
+.refs-body{font-size:10px;line-height:1.65;color:var(--ink3);margin-top:4px}
+.refs-body b{color:var(--ink2);font-weight:500}
+.refs-body p{margin-top:4px}
+.formula-box{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 10px;font-size:10.5px;line-height:1.7;color:var(--ink2);margin-top:8px}
+.formula-box b{color:var(--cyan2);font-weight:600}
+.footer{font-size:10px;line-height:1.7;color:var(--ink3);text-align:center;margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
+.footer b{color:var(--ink2);font-weight:500}
+
+@media (max-width:380px){
+  .state-strip{grid-template-columns:repeat(2,1fr)}
+  .kpis{grid-template-columns:repeat(3,1fr)}
+  .kpi b{font-size:13px}
+  .score-num{font-size:50px}
+  .mini-grid{grid-template-columns:repeat(3,1fr)}
+  .mini b{font-size:12px}
+}
+
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="topline"><span><b>RUNNERCOACH</b> · 教练 / 主动评估</span><span>PROTOTYPE v0.1</span></div><h1>跑者能力画像</h1><div class="sub"><span>数据截至 <i>2026-12-17</i></span><span class="dot"></span><span>训练证据 <i>近 90 天</i></span><span class="dot"></span><span>比赛回看 <i>270 天</i></span><span class="dot"></span><span>只读本机数据</span></div><section class="card hero"><div class="hero-top"><div class="scorebox"><span class="score-num" id="hero-score">63</span><span class="score-of">/100 · 路跑综合</span></div><div class="score-side"><span class="pill l3" id="hero-level">L3 良好</span><span class="pill soft">六维加权</span></div></div><div class="goal-row"><button type="button" class="goal-btn on" data-goal="road">路跑 <b>63</b></button><button type="button" class="goal-btn" data-goal="trail">越野 <b>64</b></button><span class="goal-note" id="goal-note">有氧25 / 速度15 / 爬升5 / 耐力20 / 后程20 / 恢复15</span></div><div class="hero-headline">速度 73、有氧 70 是底盘，后程 41 是天花板：跑得快，不等于比赛后程也快。</div><div class="hero-summary">速度（73）和 有氧（70）是强项；后程维持只有 41 分，是当前最值得投入的短板——5 km 18:11、半马 1:24:18、1:29:00 后段都稳，但全马 3:33:03、3:34:28 后半程只剩前段约 75% 的速度。</div><div class="hero-meta"><span>近 90 天 <b>116</b> 次跑 · <b>697.1</b> km · <b>84.1</b> h</span><span>HRmax <b>207</b> · 静息 <b>49.5</b> bpm</span><span>最佳连续 5 km <b>18:11</b></span></div></section><div class="state-strip"><div class="st-tile"><span>今日恢复度</span><b class="cy">82</b><small>良好</small></div><div class="st-tile"><span>训练平衡 TSB</span><b class="am">-16.5</b><small>CTL 106 / ATL 123</small></div><div class="st-tile"><span>负荷比 ACWR</span><b class="cy">1.15</b><small>负荷合理</small></div><div class="st-tile"><span>夜间 HRV</span><b class="cy">81 ms</b><small>平衡 · 7 日均值</small></div></div><div class="st-note"><b>能力</b>是长期底子（90 天证据）；<b>状态</b>是今天能不能练（1–7 天）。今天恢复度 82（良好），但 TSB -16.5（疲劳偏深）、近 28 天高强度仅 1.8% —— 先把恢复补上，再上后程主攻课。</div><div class="sec-head"><div><div class="k">01 · ABILITY RADAR</div><h2>六维能力雷达</h2><p>0–100，越高越强；锚点来自训练学区间与本人历史校准，不是人群百分位</p></div><span class="pill soft">能力 · 90d</span></div><section class="card radar-card"><div class="radar-wrap"><div id="radar"></div></div><div class="radar-foot"><span><i></i><b>六维当前分</b></span><span>强项：速度 73、有氧 70</span><span>短板：后程 41</span><span>六维并非正交；速度与有氧共享上限，但看的是不同证据</span></div></section><div class="sec-head"><div><div class="k">02 · DIMENSIONS</div><h2>分项评估</h2><p>按当前分数从低到高排：先看红色短板，再看强项如何保持</p></div><span class="pill soft">先补短板</span></div><article class="axis-card weak" data-axis="late"><div class="ax-head"><div class="ax-badge">FIN</div><div class="ax-title"><h3>后程维持<small>DURABILITY</small></h3><div class="ax-sub">长距离比赛 / 高配速下的后程保持 · 当前短板</div></div><div class="ax-score"><span class="n">41</span><span class="of">/100</span><div><span class="pill l1">L1 待补强</span></div></div></div><div class="trend down">↓ 全马后段/前段 0.74–0.75×；半马 1.00–1.07×（稳）</div><p class="ax-one">5 km 18:11；全马 3:33:03、3:34:28：Riegel 疲劳指数 b≈1.15（理想 1.06，越大越不耐久）；2 场全马后半程只剩前段约 75% 的速度。 半马 1:24:18、1:29:00 后段却稳（1.04×）——短板不是有氧天花板，而是长距离高配速下的抗疲劳与配速控制。</p><div class="kpis four"><div class="kpi"><span>全马后/前段速度</span><b>0.75×</b><small>2 场全马中位</small></div><div class="kpi"><span>半马后/前段</span><b>1.04×</b><small>2 场半马中位</small></div><div class="kpi"><span>Riegel 疲劳指数</span><b>1.153</b><small>理想 1.06 · 全马</small></div><div class="kpi"><span>T 课末段衰减</span><b>-2.8%</b><small>2 次</small></div></div><div class="evi"><span class="conf mid">置信度 中</span><span>中 · 高努力长距离 4 场（全马 2 / 半马 2）+ 2 次 T 课；比赛未标 RPE，天气/补给/赛道未标准化</span></div><div class="next"><b>主攻</b>主攻 8 周：① 每周 1 次疲劳下配速（90 min 轻松 + 末段 20–30 min @MP，或 3×8 min @MP）；② 每 2 周 150–180 min 长跑；③ 力量 2 次/周（重蹲/硬拉/提踵 + 增强式跳）；④ 前 10 km 比目标慢 3–5 s/km；赛前 7 天不跑全速 5 km / 1 km。</div><p class="basis"><b>口径</b> Riegel T₂ = T₁·(D₂/D₁)^b（Riegel 1981；Vickers &amp; Vertosick 2016：大众 b≈1.07–1.09）；生理韧性/耐久（Jones 2024；Nuuttila 2025；Zanini 2025）</p></article><article class="axis-card mid" data-axis="endurance"><div class="ax-head"><div class="ax-badge">END</div><div class="ax-title"><h3>耐力底盘<small>ENDURANCE</small></h3><div class="ax-sub">长距离容量 + 有氧漂移（跑久不掉效率） · 需关注</div></div><div class="ax-score"><span class="n">62</span><span class="of">/100</span><div><span class="pill l3">L3 良好</span></div></div></div><div class="trend down">↓ 漂移 5.6% → 9.8%（更长，但效率保持变差）</div><p class="ax-one">近 90 天最长一次移动 263 min（45.6 km，含停表总用时 349 min）；4 次 ≥90 min 移动长跑的中位有氧漂移 9.8%（5% 内稳、&gt;10% 明显退化）。长距离容量强，但效率保持只算中等：你跑得下来，却不一定跑得省。</p><div class="kpis"><div class="kpi"><span>最长移动时长</span><b>263 min</b><small>45.6 km</small></div><div class="kpi"><span>有氧漂移</span><b>9.8%</b><small>≥90 min 中位</small></div><div class="kpi"><span>≥90 min 长跑</span><b>4 次</b><small>其中 ≥2h 4 次</small></div></div><div class="evi"><span class="conf hi">置信度 高</span><span>高 · 近 90 天 4 次 ≥90 min 连续跑（4 次 ≥2 h）+ 连续心率/坡度速度</span></div><div class="next"><b>怎么练</b>每 2–3 周一次 120–150 min 移动长跑；至少一半在末段加 20–30 min 马拉松配速（先练效率，再加时长）；热天只看 GAP 与漂移，不追配速。</div><p class="basis"><b>口径</b> 有氧解耦 = (EF₁−EF₂)/EF₁；EF = GAP 等效速度 ÷ 心率（Friel；Coyle &amp; González-Alonso 2001 心血管漂移）；GAP 取 Minetti (2002) 坡度代价</p></article><article class="axis-card" data-axis="climb"><div class="ax-head"><div class="ax-badge">VAM</div><div class="ax-title"><h3>爬坡能力<small>CLIMB</small></h3><div class="ax-sub">每趟垂直速度 VAM（爬楼 / 坡道）</div></div><div class="ax-score"><span class="n">66</span><span class="of">/100</span><div><span class="pill l3">L3 良好</span></div></div></div><div class="trend up">↑ VAM 1188 → 1470 m/h（近 3 周 +24%）</div><p class="ax-one">12 层爬楼：近 3 次每趟垂直速度中位 1470 m/h（约 24.5 m/min）；较 11 月初提升约 24%。样本仅同一楼梯，不能外推到长坡。</p><div class="kpis"><div class="kpi"><span>爬楼 VAM</span><b>1470 m/h</b><small>6 次 / 28 趟</small></div><div class="kpi"><span>每趟爬升</span><b>42–48 m</b><small>12 层 · 2–6 趟/课</small></div><div class="kpi"><span>趋势</span><b>+24%</b><small>近 3 周</small></div></div><div class="evi"><span class="conf mid">置信度 中</span><span>中 · 6 次爬楼课、28 个上行趟；无长坡/越野专项测试</span></div><div class="next"><b>怎么练</b>维持每周 1 次爬楼；加 8×60 s、5–6% 坡的坡道重复（走/慢跑下坡恢复）与提踵/股四离心力量；越野目标再加 1500 m+ 爬升长距离。</div><p class="basis"><b>口径</b> VAM = 爬升(m) ÷ 用时(h)；坡度能量代价 C(i) 取 Minetti (2002)，GAP = 实际配速 ÷ (C(i)/3.6)</p></article><article class="axis-card" data-axis="recovery"><div class="ax-head"><div class="ax-badge">REC</div><div class="ax-title"><h3>恢复韧性<small>RECOVERY</small></h3><div class="ax-sub">HRV、静息心率、睡眠与高负荷后回弹</div></div><div class="ax-score"><span class="n">69</span><span class="of">/100</span><div><span class="pill l3">L3 良好</span></div></div></div><div class="trend up">↑ HRV 基线 +2.5%、睡眠满足率 85%；近 28 天 77% 平衡</div><p class="ax-one">HRV 28 天均值 78.8 ms（120 天基线 76.9）；近 90 天 77% 的夜晚 HRV 平衡；静息心率 50.6 bpm（基线 49.6）。睡眠只满足需求的 85%；高强度日次日 HRV 有 41% 概率掉 &gt;10% —— 恢复底盘中上，睡眠是瓶颈。</p><div class="kpis"><div class="kpi"><span>HRV 28 天</span><b>78.8</b><small>基线 76.9</small></div><div class="kpi"><span>睡眠满足率</span><b>85%</b><small>近 28 天</small></div><div class="kpi"><span>高强日后 HRV</span><b>-9.2%</b><small>掉&gt;10% 占 41%</small></div></div><div class="evi"><span class="conf hi">置信度 高</span><span>高 · 近 90 天 90 个 HRV 夜晚 + 17 个高负荷日配对；无主观 RPE/疼痛</span></div><div class="next"><b>怎么练</b>睡眠拉到需求的 ≥90%（约 7.5–8 h）；高强度课后 24–48 h 只做轻松跑；每周 2 次力量 + 1 个完全休/低压力日；每日只看 7 天均值，不追单晚 HRV。</div><p class="basis"><b>口径</b> HRV 用 7 天均值/个人基线（Plews 2013；Buchheit 2014）；静息心率同口径基线；高强度日恢复参照 Daanen 2012</p></article><article class="axis-card" data-axis="aerobic"><div class="ax-head"><div class="ax-badge">O2</div><div class="ax-title"><h3>有氧引擎<small>AEROBIC</small></h3><div class="ax-sub">最大摄氧 + 有氧效率（同心率下跑多快）</div></div><div class="ax-score"><span class="n">70</span><span class="of">/100</span><div><span class="pill l3">L3 良好</span></div></div></div><div class="trend up">↑ 5 km 19:38 → 18:11（VDOT 50.9→55.6）</div><p class="ax-one">5 km 最佳 18:11（实测 VDOT 55.6）；在 152 bpm（65% 心率储备）下等效配速 5′11″/km。手表 VO2max 约 60，比实测表现乐观 4.4 分，仅拿来做一个趋势参照。</p><div class="kpis"><div class="kpi"><span>实测 VDOT</span><b>55.6</b><small>5 km 18:11</small></div><div class="kpi"><span>速度 @ 152 bpm</span><b>11.6 km/h</b><small>5′11″/km</small></div><div class="kpi"><span>手表 VO2max</span><b>60</b><small>高 4.4</small></div></div><div class="evi"><span class="conf hi">置信度 高</span><span>高 · 18 次稳态跑回归 + 5 km 连续实测 + 长跑 4 次</span></div><div class="next"><b>怎么练</b>保持 80% 低强度；每 10–14 天加一次 4–5×3–4 min VO₂max 刺激（HR 90–95% HRmax），用 5 km 测试或同心率配速复评。</div><p class="basis"><b>口径</b> VDOT = VO₂(v) ÷ f(t)（Daniels &amp; Gilbert 1979）；EF = 坡度等效速度 ÷ 心率（Friel）</p></article><article class="axis-card" data-axis="speed"><div class="ax-head"><div class="ax-badge">SPD</div><div class="ax-title"><h3>速度储备<small>SPEED</small></h3><div class="ax-sub">1 km 最高速 · 无氧储备 · 阈值/最大速度比</div></div><div class="ax-score"><span class="n">73</span><span class="of">/100</span><div><span class="pill l3">L3 良好</span></div></div></div><div class="trend flat">→ 最高速度持平；5 km 提升主要来自有氧上限，不是短冲</div><p class="ax-one">1 km 最佳 3′26″（17.5 km/h）；阈值速度约 3′59″/km；无氧距离储备 D′ ≈ 139 m。</p><div class="kpis"><div class="kpi"><span>最佳 1 km</span><b>3′26″</b><small>17.5 km/h</small></div><div class="kpi"><span>无氧储备 D′</span><b>139 m</b><small>CS 3′59″/km</small></div><div class="kpi"><span>CS / vVO₂max</span><b>88%</b><small>vVO₂max 17.1 km/h</small></div></div><div class="evi"><span class="conf mid">置信度 中</span><span>中 · 最佳 1 km 圈 + 2 次 T 课（11-17, 12-15）；没有专门 1 km 全力测试</span></div><div class="next"><b>怎么练</b>不必追短冲；每 2 周 1 次 4–6×3 min @ vVO₂max（3:30–3:40/km）保持高速端，同时避免在重要比赛前 7 天做全速 1 km / 5 km 测试。</div><p class="basis"><b>口径</b> D = CS·t + D′（Monod &amp; Scherrer 1965；Jones 2010）；vVO₂max 由 Daniels 速度方程反解；CS/vVO₂max 为可持续比例（Joyner 模型）</p></article><div class="sec-head"><div><div class="k">03 · GROWTH PLAN</div><h2>8 周成长方向</h2><p>不是「什么都练」：只把最弱的一维当主攻，其余保持或恢复</p></div><span class="pill main">P0 主攻</span></div><section class="card plan"><div class="plan-row"><span class="prio p0">P0</span><div class="plan-body"><h4>后程维持 <em>41 → 目标 ≥ 55（8 周）</em></h4><p>主攻 8 周：① 每周 1 次疲劳下配速（90 min 轻松 + 末段 20–30 min @MP，或 3×8 min @MP）；② 每 2 周 150–180 min 长跑；③ 力量 2 次/周（重蹲/硬拉/提踵 + 增强式跳）；④ 前 10 km 比目标慢 3–5 s/km；赛前 7 天不跑全速 5 km / 1 km。</p><p><b>验证：</b>4 周后长跑末段/前段 ≥ 0.90；全马配速模拟末段 20 min 衰减 < 5%；Riegel b 往 ≤ 1.10 靠。</p></div></div><div class="plan-row"><span class="prio p1">P1</span><div class="plan-body"><h4>有氧 / 速度保持 <em>70 / 73，不追增量</em></h4><p>每周总量不加大；每 10–14 天 1 次 4–5×3–4 min 的 VO₂max 刺激（3:30–3:40/km 或 HR 90–95% HRmax），其余 85% 真正低强度。近 28 天高强度只有 1.8%：不是加更多轻松跑，而是恢复后补回一条质量课。</p></div></div><div class="plan-row"><span class="prio p2">P2</span><div class="plan-body"><h4>恢复 / 睡眠 <em>69，睡眠是瓶颈</em></h4><p>睡眠满足率 85% → 目标 ≥90%（每天多 30–45 min）；高强度课后 24–48 h 只做轻松跑或休息；维持每周 2 次力量（近 28 天 7 次 / 257 min，做得好）。</p></div></div><div class="guard"><b>护栏与配速纪律</b> · 负荷护栏：ACWR 0.8–1.3（现 1.15）、周量增幅 ≤10%、TSB < −20 不加质量课；当前 TSB -16.5，先 2–3 天低强度/休息再做主攻课。 比赛配速纪律：太原全马 前 15 km 均 4′12″/km，最后 10 km 均 5′52″/km（后/前 0.74×）；下次全马前 10 km 压到目标配速 +3–5 s/km。</div></section><div class="sec-head"><div><div class="k">04 · STATE &amp; LOAD</div><h2>状态与训练结构</h2><p>状态差 ≠ 能力差；负荷和强度分布解释「为什么现在是这个分」</p></div><span class="pill soft">状态 · 1–28d</span></div><section class="card"><div class="cmp-subh" style="font-size:12px;color:var(--ink2);font-weight:600;display:flex;justify-content:space-between;align-items:baseline"><span>近 8 个 7 天跑量</span><span style="font-size:10px;color:var(--ink3);font-family:var(--mono)">km / 7d</span></div><div class="week-bars"><div class="wcol"><span class="v">44</span><div class="bar" style="height:33.4px"></div><span class="l">10/23</span></div><div class="wcol"><span class="v">44</span><div class="bar" style="height:33.5px"></div><span class="l">10/30</span></div><div class="wcol"><span class="v">53</span><div class="bar" style="height:40.8px"></div><span class="l">11/06</span></div><div class="wcol"><span class="v">56</span><div class="bar" style="height:43.1px"></div><span class="l">11/13</span></div><div class="wcol"><span class="v">58</span><div class="bar" style="height:44.8px"></div><span class="l">11/20</span></div><div class="wcol"><span class="v">87</span><div class="bar" style="height:66.9px"></div><span class="l">11/27</span></div><div class="wcol"><span class="v">43</span><div class="bar" style="height:33.0px"></div><span class="l">12/04</span></div><div class="wcol now"><span class="v">91</span><div class="bar" style="height:70.0px"></div><span class="l">12/11</span></div></div><div style="height:1px;background:var(--line);margin:12px 0 10px"></div><div style="font-size:12px;color:var(--ink2);font-weight:600">强度分布（近 28 天）</div><div class="zbar"><i class="zlow" style="width:94.2%"></i><i class="zmod" style="width:4.0%"></i><i class="zhigh" style="width:1.8%"></i></div><div class="zlegend"><span><i class="dot-legend" style="background:rgba(78,196,214,.62)"></i>低强度 <b>94.2%</b></span><span><i class="dot-legend" style="background:rgba(217,164,65,.75)"></i>中强度 <b>4.0%</b></span><span><i class="dot-legend" style="background:var(--red)"></i>高强度 <b>1.8%</b></span></div><p class="st-note" style="margin-top:8px">按 HRmax 的 80% / 88% 近似 Seiler 三区；近 28 天低强度占 94%，高强度只有 1.8%。有氧底子已经够厚，缺的是高质量刺激与恢复平衡（TSB -16.5）。</p><div class="mini-grid"><div class="mini"><span>近 90 天跑量</span><b>697 km</b><small>84.1 h</small></div><div class="mini"><span>力量（28 天）</span><b>7 次</b><small>257 min</small></div><div class="mini"><span>长跑 ≥90 min</span><b>4 次</b><small>≥2h 4 次</small></div></div><div class="st-note" style="margin-top:9px">今日恢复度构成：睡眠 68 · HRV 100 · 静息心率 83 · 身体电量 74</div></section><div class="sec-head"><div><div class="k">05 · EVIDENCE &amp; AUDIT</div><h2>证据、审计与依据</h2><p>先看数据可不可信，再看分数；估计值不是实验室测量</p></div><span class="pill soft">透明口径</span></div><section class="card"><div style="font-size:12px;color:var(--ink2);font-weight:600">数据审计（本次评估实际处理的坑）</div><ul class="audit-list"><li><b>覆盖：</b>近 90 天 116 次跑步（含短恢复跑）· 697.1 km · 84.1 h；心率/配速序列齐全；≥90 min 移动长跑 4 次；近 90 天有 90 个有效 HRV 夜晚（HRV/睡眠自 2026-01 起可用）。</li><li><b>GPS/字段异常：</b>全年 raw <code>fastestSplit_1000</code> 有 2 次 &lt;150 s（最小 80 s）、<code>fastestSplit_5000</code> 出现 9:26 的不可信值——全部丢弃，不用来算 1 km / 5 km。</li><li><b>休息圈陷阱：</b>07-15 的 5×1 km 间歇去掉组间休息后不能算连续 5 km；最佳连续 5 km 只用连续整公里圈，取 09-23 的 18:11。</li><li><b>停走长距离：</b>如 21 km / 7.8 h（移动占比 15%）不计入长跑漂移；长距离表用移动时长，不用含停表总时长。</li><li><b>短圈心率：</b>12 层爬楼的单趟心率均值与序列对不齐（光学心率 + 采样间隔），VAM 只用「爬升 ÷ 用时」；HRR60 实测 60 s 降幅 0–7 bpm，不可靠，不进评分。</li><li><b>设备 VO₂max：</b>手表 raw <code>vO2MaxValue</code> 约 60，实测 VDOT 55.6（差 4.4）；Uth 心率比值法 15.3×HRmax/RHR ≈ 64.0，进一步偏高——只作交叉校验，不作为锚点。</li><li><b>Riegel 口径：</b>只纳入平均心率 ≥80% HRmax 的高努力长距离（2 全马 + 2 半马）；成都 4:01、乌兰察布 3:44 等低心率长距离未计入，避免把训练跑当比赛。</li><li><b>未纳入：</b>乳酸、功率计、主观 RPE/疼痛、天气与海拔标准化；比赛未标「是否全力」。六维分数是训练参考，不是医疗或选材结论。</li></ul><div style="font-size:11px;color:var(--ink2);font-weight:600;margin-top:12px">比赛 / 高努力长距离（270 天，4 场）</div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>日期</th><th>类型</th><th class="num">km</th><th class="num">用时</th><th class="num">均HR</th><th class="num">后/前5k</th><th class="num">Riegel b</th></tr></thead><tbody><tr class=""><td class="num">11-08</td><td>半马</td><td class="num">21.3</td><td class="num">1:29:00</td><td class="num">190</td><td class="num">1.07×</td><td class="num">1.096</td></tr><tr class="warnrow"><td class="num">09-27</td><td>全马</td><td class="num">42.5</td><td class="num">3:34:28</td><td class="num">172</td><td class="num">0.74×</td><td class="num">1.152</td></tr><tr class="warnrow"><td class="num">05-17</td><td>全马</td><td class="num">42.3</td><td class="num">3:33:03</td><td class="num">175</td><td class="num">0.75×</td><td class="num">1.153</td></tr><tr class=""><td class="num">03-29</td><td>半马</td><td class="num">21.3</td><td class="num">1:24:18</td><td class="num">189</td><td class="num">1.00×</td><td class="num">1.058</td></tr></tbody></table></div><div style="font-size:11px;color:var(--ink2);font-weight:600;margin-top:12px">近 90 天长跑（≥90 min 移动）</div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>日期</th><th>名称</th><th class="num">km</th><th class="num">移动/总 min</th><th class="num">漂移</th><th class="num">末段/前段 EF</th></tr></thead><tbody><tr><td class="num">11-28</td><td>西安市 - W4 周六 41…</td><td class="num">45.6</td><td class="num">263/349</td><td class="num">+13.0%</td><td class="num">80%</td></tr><tr><td class="num">10-25</td><td>成都市 - 成都马拉松</td><td class="num">42.6</td><td class="num">223/241</td><td class="num">+8.7%</td><td class="num">96%</td></tr><tr><td class="num">09-27</td><td>太原市 跑步</td><td class="num">42.5</td><td class="num">212/214</td><td class="num">+10.8%</td><td class="num">89%</td></tr><tr><td class="num">12-12</td><td>八水绕长安之泾河跑步</td><td class="num">35.3</td><td class="num">198/246</td><td class="num">-0.2%</td><td class="num">100%</td></tr></tbody></table></div><div class="formula-box"><b>核心公式（节选）</b><br>① VDOT = VO₂(v) ÷ %VO₂max(t)；VO₂(v)=−4.60+0.182258v+0.000104v²；%VO₂max(t)=0.8+0.1894393e^(−0.012778t)+0.2989558e^(−0.1932605t)（v=m/min, t=min）<br>② 有氧解耦 = (EF₁−EF₂)/EF₁ × 100%，EF = GAP 等效速度 ÷ 心率；5% 常用参考线，>10% 明显漂移<br>③ 比赛耐力衰减：Riegel T₂ = T₁·(D₂/D₁)^b；b 由两场成绩反解（1.06 世界纪录/高跑量；大众 1.07–1.09）<br>④ 临界速度 D = CS·t + D′；D′ = (v₁ₖₘ − CS)·t₁ₖₘ；CS/vVO₂max = 可持续比例（本例 88%）<br>⑤ 坡度代价 C(i)=155.4i⁵−30.4i⁴−43.3i³+46.3i²+19.5i+3.6 J·kg⁻¹·m⁻¹；VAM = 爬升 ÷ 用时 × 3600<br>⑥ 心率比值 VO₂max ≈ 15.3×HRmax/HRrest（仅校验）；Garmin/Firstbeat 误差约 3–5（胸带）/ 5–8（腕部）ml/kg/min</div><details class="refs"><summary>理论依据与参考文献（展开）</summary><div class="refs-body"><p><b>能力定义</b>：Joyner 模型（VO₂max × 可持续比例 ÷ 跑步经济性）；Jones 2024/2025 生理韧性（durability）为第四维。</p><p><b>VDOT</b>：Daniels &amp; Gilbert (1979)；Daniels 训练配速表。VDOT 是表现分，不是实验室 VO₂max。</p><p><b>VO₂max 估算</b>：Uth et al. (2004) Eur J Appl Physiol 91:111–115（15.3×HRmax/HRrest，训练男性 r=0.97，普通人群显著下降）；Garmin Firstbeat 综述（2025）MAE 3–5 ml/kg/min（胸带）、5–8（腕部），HRmax 误差 15 bpm 可带来 ~7–9% 偏差。</p><p><b>有氧解耦</b>：Friel（EF / Pa:HR）；Coyle &amp; González-Alonso (2001) Exerc Sport Sci Rev 29(2):88–92（心血管漂移）。</p><p><b>耐力/后程维持</b>：Riegel (1981) American Scientist 69:285–290；Vickers &amp; Vertosick (2016) BMC Sports Sci Med Rehabil 8:26（2303 名大众跑者，Riegel 对半马内校准好、全马偏乐观）；Nuuttila et al. (2025) Eur J Appl Physiol 125:697–705（90 min 低强度后 LT1 速度下降 男 −5.3% / 女 −5.8%）；Zanini et al. (2025) SJMSS（120 min 后阈值速度 −6.6%，90 min 时 −3.0%，跑步经济性 −5.8%）；Jones (2025) SJMSS 生理韧性综述（长时、疲劳下配速、力量/增强式可训练）。</p><p><b>临界速度/速度</b>：Monod &amp; Scherrer (1965)；Jones et al. (2010) Med Sci Sports Exerc（CS 与 MLSS 相关但不等同，CS 可持续约 20–30 min）；Poole et al. (2016)；Billat et al. (2000) Eur J Appl Physiol 82:178–187（vVO₂max 间歇，约 50% 时间达到 VO₂max）。</p><p><b>坡度/爬升</b>：Minetti et al. (2002) J Appl Physiol（C(i) 多项式）；GAP 以 C(i)/3.6 折算。</p><p><b>恢复</b>：Plews et al. (2013) Sports Med 43:773–781 / (2012)；Buchheit (2014) Front Physiol 5:73（Ln rMSSD 日间变异 10–20%，用 7 天均值/至少 3–4 晚）；Daanen et al. (2012) IJSPP 7:251–260（HRR 与训练状态）；Cole et al. (1999) NEJM 341:1351–1357（HRR 预后，非运动员截点）。</p><p><b>负荷/强度分布</b>：Banister (1991) TRIMP（男 0.64e^(1.92x)，女 0.86e^(1.67x)）；Seiler (2010) 80/20 两极化；Gabbett (2016) BJSM ACWR 0.8–1.3；Impellizzeri et al. (2020/2021) 对 ACWR 的因果/数学耦合批评（故这里只当护栏，不当伤病预测）。</p><p><b>力量/技术</b>：Blagrove et al. (2018) 24 项研究：2–3 次/周力量使跑步经济性提高 2–8%、1.5–10 km 计时提高 2–4%；Zanini et al. (2025)：力量训练可减轻 90 min 疲劳后摄氧成本；Folland et al. (2017) MSSE 49:1412–1423（技术解释 39% 经济性变异）。</p><p><b>心率-摄氧量</b>：Swain et al. (1994)（%HRmax ≈ 0.64×%VO₂max + 37，用于强度区间近似）。</p></div></details></section><div class="footer"><b>跑者能力评估 · 原型 v0.1</b><br>只读 data/garmin.db · 无网络 · 评分锚点与权重为 v0.1 校准，待真实用户回测<br>口径与公式全文：<b>docs/跑者能力评估体系.md</b> · 仅作训练参考，不构成医疗建议</div>
+</div>
+<script id="ability-data" type="application/json">
+{
+ "meta": {
+  "date": "2026-12-17",
+  "window_days": 90,
+  "race_window_days": 270,
+  "hrmax": 207.0,
+  "rhr": 49.5,
+  "ref_hr": 151.9,
+  "uth_vo2": 64.0,
+  "pacing_case": {
+   "date": "2026-09-27",
+   "name": "太原市 跑步",
+   "label": "太原全马",
+   "first_pace": 252,
+   "last_pace": 352,
+   "fade": 0.74,
+   "blocks": [
+    251,
+    252,
+    253,
+    276,
+    310,
+    372,
+    366,
+    338
+   ]
+  },
+  "total_km_90": 697.1,
+  "total_h_90": 84.1,
+  "n_runs_90": 116,
+  "long_90": 4,
+  "long_2h": 4,
+  "strength_28": 7,
+  "strength_28_min": 257,
+  "zones28": [
+   94.2,
+   4.0,
+   1.8
+  ],
+  "weeks": [
+   {
+    "label": "10/23",
+    "km": 43.5,
+    "runs": 2,
+    "end": "2026-10-29"
+   },
+   {
+    "label": "10/30",
+    "km": 43.7,
+    "runs": 7,
+    "end": "2026-11-05"
+   },
+   {
+    "label": "11/06",
+    "km": 53.1,
+    "runs": 6,
+    "end": "2026-11-12"
+   },
+   {
+    "label": "11/13",
+    "km": 56.1,
+    "runs": 6,
+    "end": "2026-11-19"
+   },
+   {
+    "label": "11/20",
+    "km": 58.4,
+    "runs": 6,
+    "end": "2026-11-26"
+   },
+   {
+    "label": "11/27",
+    "km": 87.2,
+    "runs": 18,
+    "end": "2026-12-03"
+   },
+   {
+    "label": "12/04",
+    "km": 43.0,
+    "runs": 20,
+    "end": "2026-12-10"
+   },
+   {
+    "label": "12/11",
+    "km": 91.2,
+    "runs": 21,
+    "end": "2026-12-17"
+   }
+  ],
+  "audit": {
+   "bad_splits": 2,
+   "watch_vs_vdot": 4.35891284108925,
+   "garmin_vo2": 60.0
+  },
+  "race_list": [
+   {
+    "date": "2026-03-29",
+    "name": "扬州市 - 2026中国银行扬州半程马拉松",
+    "km": 21.3,
+    "dur": "1:24:18",
+    "hr": 189,
+    "fade": 1.0,
+    "b": 1.058,
+    "category": "半马",
+    "paces": [
+     240,
+     238,
+     237,
+     240
+    ]
+   },
+   {
+    "date": "2026-05-17",
+    "name": "大理白族自治州 跑步",
+    "km": 42.3,
+    "dur": "3:33:03",
+    "hr": 175,
+    "fade": 0.75,
+    "b": 1.153,
+    "category": "全马",
+    "paces": [
+     263,
+     259,
+     267,
+     280,
+     299,
+     343,
+     340,
+     351
+    ]
+   },
+   {
+    "date": "2026-09-27",
+    "name": "太原市 跑步",
+    "km": 42.5,
+    "dur": "3:34:28",
+    "hr": 172,
+    "fade": 0.74,
+    "b": 1.152,
+    "category": "全马",
+    "paces": [
+     251,
+     252,
+     253,
+     276,
+     310,
+     372,
+     366,
+     338
+    ]
+   },
+   {
+    "date": "2026-11-08",
+    "name": "安康市 跑步",
+    "km": 21.3,
+    "dur": "1:29:00",
+    "hr": 190,
+    "fade": 1.07,
+    "b": 1.096,
+    "category": "半马",
+    "paces": [
+     257,
+     256,
+     259,
+     240
+    ]
+   }
+  ],
+  "long_list": [
+   {
+    "date": "2026-11-28",
+    "name": "西安市 - W4 周六 41.8km@E",
+    "km": 45.6,
+    "min": 263,
+    "elapsed": 349,
+    "decoup": 13.0,
+    "late": 80.3,
+    "ratio": 0.75
+   },
+   {
+    "date": "2026-10-25",
+    "name": "成都市 - 成都马拉松",
+    "km": 42.6,
+    "min": 223,
+    "elapsed": 241,
+    "decoup": 8.7,
+    "late": 96.2,
+    "ratio": 0.93
+   },
+   {
+    "date": "2026-09-27",
+    "name": "太原市 跑步",
+    "km": 42.5,
+    "min": 212,
+    "elapsed": 214,
+    "decoup": 10.8,
+    "late": 88.6,
+    "ratio": 0.99
+   },
+   {
+    "date": "2026-12-12",
+    "name": "八水绕长安之泾河跑步",
+    "km": 35.3,
+    "min": 198,
+    "elapsed": 246,
+    "decoup": -0.2,
+    "late": 100.5,
+    "ratio": 0.81
+   }
+  ],
+  "speed_sessions": [
+   {
+    "date": "2026-11-17",
+    "name": "西安市 - W3 周二 2×10min@T",
+    "n": 2,
+    "fade": -1.8,
+    "paces": [
+     240,
+     245
+    ]
+   },
+   {
+    "date": "2026-12-15",
+    "name": "西安市 - W7 周二 4×10min@T",
+    "n": 4,
+    "fade": -3.7,
+    "paces": [
+     233,
+     239,
+     240,
+     237
+    ]
+   }
+  ],
+  "stair_list": [
+   {
+    "date": "2026-11-19",
+    "vam": 1118,
+    "reps": 4
+   },
+   {
+    "date": "2026-11-26",
+    "vam": 1188,
+    "reps": 4
+   },
+   {
+    "date": "2026-12-03",
+    "vam": 1627,
+    "reps": 4
+   },
+   {
+    "date": "2026-12-06",
+    "vam": 1330,
+    "reps": 4
+   },
+   {
+    "date": "2026-12-10",
+    "vam": 1470,
+    "reps": 6
+   },
+   {
+    "date": "2026-12-17",
+    "vam": 1509,
+    "reps": 6
+   }
+  ]
+ },
+ "profile": {
+  "overall_road": 63,
+  "overall_trail": 64,
+  "overall_exact_road": 62.76788735302034,
+  "overall_exact_trail": 63.675192392345295,
+  "level": "L3 良好",
+  "cls": "l3",
+  "summary": "速度（73）和 有氧（70）是强项；后程维持只有 41 分，是当前最值得投入的短板——5 km 18:11、半马 1:24:18、1:29:00 后段都稳，但全马 3:33:03、3:34:28 后半程只剩前段约 75% 的速度。",
+  "weights_road": {
+   "aerobic": 0.25,
+   "speed": 0.15,
+   "climb": 0.05,
+   "endurance": 0.2,
+   "late": 0.2,
+   "recovery": 0.15
+  },
+  "weights_trail": {
+   "aerobic": 0.2,
+   "speed": 0.1,
+   "climb": 0.25,
+   "endurance": 0.15,
+   "late": 0.15,
+   "recovery": 0.15
+  },
+  "headline": "速度 73、有氧 70 是底盘，后程 41 是天花板：跑得快，不等于比赛后程也快。",
+  "late_fade": 0.7459024707085249,
+  "late_b": 1.1527051178464753,
+  "half_fade": 1.0354706403081069,
+  "long_times": "3:33:03、3:34:28",
+  "half_times": "1:24:18、1:29:00"
+ },
+ "axes": {
+  "aerobic": {
+   "name": "有氧引擎",
+   "short": "有氧",
+   "en": "AEROBIC",
+   "icon": "O2",
+   "score": 70,
+   "label": "L3 良好",
+   "cls": "l3",
+   "trend": "up",
+   "score_exact": 69.88360785646132,
+   "one": "5 km 最佳 18:11（实测 VDOT 55.6）；在 152 bpm（65% 心率储备）下等效配速 5′11″/km。手表 VO2max 约 60，比实测表现乐观 4.4 分，仅拿来做一个趋势参照。",
+   "metrics": [
+    [
+     "实测 VDOT",
+     "55.6",
+     "5 km 18:11"
+    ],
+    [
+     "速度 @ 152 bpm",
+     "11.6 km/h",
+     "5′11″/km"
+    ],
+    [
+     "手表 VO2max",
+     "60",
+     "高 4.4"
+    ]
+   ],
+   "trend_text": "↑ 5 km 19:38 → 18:11（VDOT 50.9→55.6）",
+   "evidence": "高 · 18 次稳态跑回归 + 5 km 连续实测 + 长跑 4 次",
+   "confidence": "高",
+   "basis": "VDOT = VO₂(v) ÷ f(t)（Daniels & Gilbert 1979）；EF = 坡度等效速度 ÷ 心率（Friel）",
+   "next": "保持 80% 低强度；每 10–14 天加一次 4–5×3–4 min VO₂max 刺激（HR 90–95% HRmax），用 5 km 测试或同心率配速复评。",
+   "next_tag": "保持"
+  },
+  "speed": {
+   "name": "速度储备",
+   "short": "速度",
+   "en": "SPEED",
+   "icon": "SPD",
+   "score": 73,
+   "label": "L3 良好",
+   "cls": "l3",
+   "trend": "flat",
+   "score_exact": 72.77426853639521,
+   "one": "1 km 最佳 3′26″（17.5 km/h）；阈值速度约 3′59″/km；无氧距离储备 D′ ≈ 139 m。",
+   "metrics": [
+    [
+     "最佳 1 km",
+     "3′26″",
+     "17.5 km/h"
+    ],
+    [
+     "无氧储备 D′",
+     "139 m",
+     "CS 3′59″/km"
+    ],
+    [
+     "CS / vVO₂max",
+     "88%",
+     "vVO₂max 17.1 km/h"
+    ]
+   ],
+   "trend_text": "→ 最高速度持平；5 km 提升主要来自有氧上限，不是短冲",
+   "evidence": "中 · 最佳 1 km 圈 + 2 次 T 课（11-17, 12-15）；没有专门 1 km 全力测试",
+   "confidence": "中",
+   "basis": "D = CS·t + D′（Monod & Scherrer 1965；Jones 2010）；vVO₂max 由 Daniels 速度方程反解；CS/vVO₂max 为可持续比例（Joyner 模型）",
+   "next": "不必追短冲；每 2 周 1 次 4–6×3 min @ vVO₂max（3:30–3:40/km）保持高速端，同时避免在重要比赛前 7 天做全速 1 km / 5 km 测试。",
+   "next_tag": "保持"
+  },
+  "climb": {
+   "name": "爬坡能力",
+   "short": "爬升",
+   "en": "CLIMB",
+   "icon": "VAM",
+   "score": 66,
+   "label": "L3 良好",
+   "cls": "l3",
+   "trend": "up",
+   "score_exact": 66.02293577981652,
+   "one": "12 层爬楼：近 3 次每趟垂直速度中位 1470 m/h（约 24.5 m/min）；较 11 月初提升约 24%。样本仅同一楼梯，不能外推到长坡。",
+   "metrics": [
+    [
+     "爬楼 VAM",
+     "1470 m/h",
+     "6 次 / 28 趟"
+    ],
+    [
+     "每趟爬升",
+     "42–48 m",
+     "12 层 · 2–6 趟/课"
+    ],
+    [
+     "趋势",
+     "+24%",
+     "近 3 周"
+    ]
+   ],
+   "trend_text": "↑ VAM 1188 → 1470 m/h（近 3 周 +24%）",
+   "evidence": "中 · 6 次爬楼课、28 个上行趟；无长坡/越野专项测试",
+   "confidence": "中",
+   "basis": "VAM = 爬升(m) ÷ 用时(h)；坡度能量代价 C(i) 取 Minetti (2002)，GAP = 实际配速 ÷ (C(i)/3.6)",
+   "next": "维持每周 1 次爬楼；加 8×60 s、5–6% 坡的坡道重复（走/慢跑下坡恢复）与提踵/股四离心力量；越野目标再加 1500 m+ 爬升长距离。",
+   "next_tag": "维持"
+  },
+  "endurance": {
+   "name": "耐力底盘",
+   "short": "耐力",
+   "en": "ENDURANCE",
+   "icon": "END",
+   "score": 62,
+   "label": "L3 良好",
+   "cls": "l3",
+   "trend": "down",
+   "score_exact": 62.39812085964239,
+   "one": "近 90 天最长一次移动 263 min（45.6 km，含停表总用时 349 min）；4 次 ≥90 min 移动长跑的中位有氧漂移 9.8%（5% 内稳、>10% 明显退化）。长距离容量强，但效率保持只算中等：你跑得下来，却不一定跑得省。",
+   "metrics": [
+    [
+     "最长移动时长",
+     "263 min",
+     "45.6 km"
+    ],
+    [
+     "有氧漂移",
+     "9.8%",
+     "≥90 min 中位"
+    ],
+    [
+     "≥90 min 长跑",
+     "4 次",
+     "其中 ≥2h 4 次"
+    ]
+   ],
+   "trend_text": "↓ 漂移 5.6% → 9.8%（更长，但效率保持变差）",
+   "evidence": "高 · 近 90 天 4 次 ≥90 min 连续跑（4 次 ≥2 h）+ 连续心率/坡度速度",
+   "confidence": "高",
+   "basis": "有氧解耦 = (EF₁−EF₂)/EF₁；EF = GAP 等效速度 ÷ 心率（Friel；Coyle & González-Alonso 2001 心血管漂移）；GAP 取 Minetti (2002) 坡度代价",
+   "next": "每 2–3 周一次 120–150 min 移动长跑；至少一半在末段加 20–30 min 马拉松配速（先练效率，再加时长）；热天只看 GAP 与漂移，不追配速。",
+   "next_tag": "保持"
+  },
+  "late": {
+   "name": "后程维持",
+   "short": "后程",
+   "en": "DURABILITY",
+   "icon": "FIN",
+   "score": 41,
+   "label": "L1 待补强",
+   "cls": "l1",
+   "trend": "down",
+   "score_exact": 40.88964508026817,
+   "one": "5 km 18:11；全马 3:33:03、3:34:28：Riegel 疲劳指数 b≈1.15（理想 1.06，越大越不耐久）；2 场全马后半程只剩前段约 75% 的速度。 半马 1:24:18、1:29:00 后段却稳（1.04×）——短板不是有氧天花板，而是长距离高配速下的抗疲劳与配速控制。",
+   "metrics": [
+    [
+     "全马后/前段速度",
+     "0.75×",
+     "2 场全马中位"
+    ],
+    [
+     "半马后/前段",
+     "1.04×",
+     "2 场半马中位"
+    ],
+    [
+     "Riegel 疲劳指数",
+     "1.153",
+     "理想 1.06 · 全马"
+    ],
+    [
+     "T 课末段衰减",
+     "-2.8%",
+     "2 次"
+    ]
+   ],
+   "trend_text": "↓ 全马后段/前段 0.74–0.75×；半马 1.00–1.07×（稳）",
+   "evidence": "中 · 高努力长距离 4 场（全马 2 / 半马 2）+ 2 次 T 课；比赛未标 RPE，天气/补给/赛道未标准化",
+   "confidence": "中",
+   "basis": "Riegel T₂ = T₁·(D₂/D₁)^b（Riegel 1981；Vickers & Vertosick 2016：大众 b≈1.07–1.09）；生理韧性/耐久（Jones 2024；Nuuttila 2025；Zanini 2025）",
+   "next": "主攻 8 周：① 每周 1 次疲劳下配速（90 min 轻松 + 末段 20–30 min @MP，或 3×8 min @MP）；② 每 2 周 150–180 min 长跑；③ 力量 2 次/周（重蹲/硬拉/提踵 + 增强式跳）；④ 前 10 km 比目标慢 3–5 s/km；赛前 7 天不跑全速 5 km / 1 km。",
+   "next_tag": "主攻"
+  },
+  "recovery": {
+   "name": "恢复韧性",
+   "short": "恢复",
+   "en": "RECOVERY",
+   "icon": "REC",
+   "score": 69,
+   "label": "L3 良好",
+   "cls": "l3",
+   "trend": "up",
+   "score_exact": 69.48096754315196,
+   "one": "HRV 28 天均值 78.8 ms（120 天基线 76.9）；近 90 天 77% 的夜晚 HRV 平衡；静息心率 50.6 bpm（基线 49.6）。睡眠只满足需求的 85%；高强度日次日 HRV 有 41% 概率掉 >10% —— 恢复底盘中上，睡眠是瓶颈。",
+   "metrics": [
+    [
+     "HRV 28 天",
+     "78.8",
+     "基线 76.9"
+    ],
+    [
+     "睡眠满足率",
+     "85%",
+     "近 28 天"
+    ],
+    [
+     "高强日后 HRV",
+     "-9.2%",
+     "掉>10% 占 41%"
+    ]
+   ],
+   "trend_text": "↑ HRV 基线 +2.5%、睡眠满足率 85%；近 28 天 77% 平衡",
+   "evidence": "高 · 近 90 天 90 个 HRV 夜晚 + 17 个高负荷日配对；无主观 RPE/疼痛",
+   "confidence": "高",
+   "basis": "HRV 用 7 天均值/个人基线（Plews 2013；Buchheit 2014）；静息心率同口径基线；高强度日恢复参照 Daanen 2012",
+   "next": "睡眠拉到需求的 ≥90%（约 7.5–8 h）；高强度课后 24–48 h 只做轻松跑；每周 2 次力量 + 1 个完全休/低压力日；每日只看 7 天均值，不追单晚 HRV。",
+   "next_tag": "恢复"
+  }
+ },
+ "radar": [
+  "aerobic",
+  "speed",
+  "climb",
+  "endurance",
+  "late",
+  "recovery"
+ ],
+ "state": {
+  "readiness": 82,
+  "readiness_level": "良好",
+  "parts": [
+   {
+    "name": "睡眠",
+    "score": 68,
+    "detail": "睡眠评分 68"
+   },
+   {
+    "name": "HRV",
+    "score": 100,
+    "detail": "81 ms / 基线 79"
+   },
+   {
+    "name": "静息心率",
+    "score": 83,
+    "detail": "52 bpm / 基线 51"
+   },
+   {
+    "name": "身体电量",
+    "score": 74,
+    "detail": "最高 74"
+   }
+  ],
+  "ctl": 106.3,
+  "atl": 122.8,
+  "tsb": -16.5,
+  "acwr": 1.15,
+  "acwr_state": "负荷合理",
+  "sleep_min": 382.0,
+  "sleep_need_min": 430.0,
+  "hrv": 81.0,
+  "rhr": 52.0,
+  "hrv_status": "BALANCED"
+ },
+ "recovery": {
+  "hrv28": 78.82142857142857,
+  "hrv120": 76.875,
+  "hrv_delta": 2.531939605110334,
+  "rhr28": 50.57142857142857,
+  "rhr120": 49.608333333333334,
+  "rhr_delta": 0.9630952380952351,
+  "sleep_ratio": 84.94348153730219,
+  "balanced_share": 76.66666666666667,
+  "status_n": 90,
+  "hard_drop": -9.230769230769232,
+  "hard_share": 41.17647058823529,
+  "hard_n": 17
+ },
+ "ef": {
+  "current": {
+   "kmh": 11.56833950104674,
+   "pace": 311.19418648408964,
+   "n": 18,
+   "slope": 0.06901359104845356,
+   "hr_min": 141.0,
+   "hr_max": 161.0
+  },
+  "prev": {
+   "kmh": 11.62010820045098,
+   "pace": 309.80778645936215,
+   "n": 12,
+   "slope": 0.04119894723504811,
+   "hr_min": 135.0,
+   "hr_max": 165.0
+  }
+ },
+ "b5": {
+  "current": {
+   "t": 1091.3,
+   "dist": 5000.0,
+   "pace": 218.26,
+   "date": "2026-09-23",
+   "name": "西安市 跑步",
+   "act_hr": 190.0,
+   "vdot": 55.64108715891075
+  },
+  "prev": {
+   "t": 1178.4,
+   "dist": 5000.0,
+   "pace": 235.68,
+   "date": "2026-07-03",
+   "name": "西安市 跑步",
+   "act_hr": 176.0,
+   "vdot": 50.874757267801144
+  },
+  "km1": {
+   "t": 205.8,
+   "speed": 4.859086491739553,
+   "date": "2026-11-08",
+   "name": "安康市 跑步"
+  },
+  "cs": 4.184789859906604,
+  "vvo2": 4.739657742758995,
+  "dprime": 138.77024683122085,
+  "cs_frac": 88.293081210345
+ },
+ "audit": {
+  "bad_splits": 2,
+  "watch_vs_vdot": 4.35891284108925,
+  "garmin_vo2": 60.0
+ },
+ "scores": {
+  "aerobic": 69.88360785646132,
+  "speed": 72.77426853639521,
+  "climb": 66.02293577981652,
+  "endurance": 62.39812085964239,
+  "late": 40.88964508026817,
+  "recovery": 69.48096754315196
+ }
+}
+</script>
+<script>
+(function () {
+  var data = JSON.parse(document.getElementById('ability-data').textContent);
+  var NS = 'http://www.w3.org/2000/svg';
+
+  function el(name, attrs, text) {
+    var n = document.createElementNS(NS, name);
+    if (attrs) Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+
+  function drawRadar() {
+    var host = document.getElementById('radar');
+    if (!host) return;
+    var W = 440, H = 372, cx = 220, cy = 184, R = 116, RL = 142;
+    var svg = el('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+      'aria-label': '六维能力雷达：有氧、速度、爬升、耐力、后程维持、恢复' });
+    var axes = data.radar.map(function (k) { return data.axes[k]; });
+    var n = axes.length;
+
+    function pt(i, r) {
+      var a = (-90 + i * 360 / n) * Math.PI / 180;
+      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+    }
+    function poly(r) {
+      return axes.map(function (_, i) { var p = pt(i, r); return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' ');
+    }
+
+    // 底环
+    [0.25, 0.5, 0.75, 1].forEach(function (f, idx) {
+      svg.appendChild(el('polygon', {
+        points: poly(R * f),
+        fill: f === 1 ? 'rgba(13,21,29,.55)' : 'none',
+        stroke: f === 0.5 ? 'rgba(217,164,65,.36)' : 'rgba(126,205,224,' + (f === 1 ? '.24' : '.11') + ')',
+        'stroke-width': f === 0.5 ? 1 : 1,
+        'stroke-dasharray': f === 0.5 ? '4 4' : ''
+      }));
+    });
+    // 轴线
+    axes.forEach(function (_, i) {
+      var p = pt(i, R);
+      svg.appendChild(el('line', { x1: cx, y1: cy, x2: p[0].toFixed(1), y2: p[1].toFixed(1),
+        stroke: 'rgba(126,205,224,.14)', 'stroke-width': 1 }));
+    });
+
+    // 数据多边形
+    var pts = axes.map(function (a, i) {
+      var v = Math.max(0, Math.min(100, a.score || 0));
+      var p = pt(i, R * v / 100);
+      return { x: p[0], y: p[1], v: v, a: a, i: i };
+    });
+    svg.appendChild(el('polygon', {
+      points: pts.map(function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' '),
+      fill: 'rgba(78,196,214,.20)', stroke: '#4EC4D6', 'stroke-width': 2.2,
+      'stroke-linejoin': 'round'
+    }));
+
+    // 顶点与数值
+    pts.forEach(function (p) {
+      var weak = p.v < 45;
+      svg.appendChild(el('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: weak ? 4.4 : 3.7,
+        fill: weak ? '#E06A5F' : '#93E4EE', stroke: '#070C11', 'stroke-width': 1.6 }));
+    });
+
+    // 轴标签
+    axes.forEach(function (a, i) {
+      var p = pt(i, RL);
+      var ang = -90 + i * 360 / n;
+      var cos = Math.cos(ang * Math.PI / 180);
+      var anchor = Math.abs(cos) < 0.25 ? 'middle' : (cos > 0 ? 'start' : 'end');
+      var dx = Math.abs(cos) < 0.25 ? 0 : (cos > 0 ? 4 : -4);
+      var weak = a.score < 45;
+      var nameY = p[1] + (i === 0 ? -6 : (i === 3 ? 8 : 0));
+      var scoreY = nameY + 15;
+      var name = el('text', { x: (p[0] + dx).toFixed(1), y: nameY.toFixed(1),
+        'text-anchor': anchor, 'font-size': 11.5, fill: weak ? '#FFB1A7' : '#C7D6E0',
+        'font-weight': 600 });
+      name.textContent = a.name;
+      svg.appendChild(name);
+      var sc = el('text', { x: (p[0] + dx).toFixed(1), y: scoreY.toFixed(1),
+        'text-anchor': anchor, 'font-family': 'Consolas,monospace', 'font-size': 12.5,
+        'font-weight': 700, fill: weak ? '#E06A5F' : '#93E4EE' });
+      sc.textContent = a.score;
+      svg.appendChild(sc);
+    });
+
+    // 中心说明
+    var c1 = el('text', { x: cx, y: cy - 3, 'text-anchor': 'middle', 'font-size': 9,
+      fill: 'rgba(169,189,203,.6)', 'letter-spacing': 1 });
+    c1.textContent = '0 – 100';
+    svg.appendChild(c1);
+    var c2 = el('text', { x: cx, y: cy + 10, 'text-anchor': 'middle', 'font-size': 8.5,
+      fill: 'rgba(114,136,154,.8)' });
+    c2.textContent = '虚线 = 50';
+    svg.appendChild(c2);
+
+    host.appendChild(svg);
+  }
+
+  function setGoal(goal) {
+    if (!data.profile) return;
+    var road = goal !== 'trail';
+    var val = road ? data.profile.overall_road : data.profile.overall_trail;
+    var exact = road ? data.profile.overall_exact_road : data.profile.overall_exact_trail;
+    var scoreEl = document.getElementById('hero-score');
+    if (scoreEl) scoreEl.textContent = val;
+    document.querySelectorAll('.goal-btn').forEach(function (b) {
+      b.classList.toggle('on', b.getAttribute('data-goal') === (road ? 'road' : 'trail'));
+    });
+    var note = document.getElementById('goal-note');
+    if (note) {
+      note.textContent = road
+        ? '路跑权重：有氧25 / 速度15 / 爬升5 / 耐力20 / 后程20 / 恢复15'
+        : '越野权重：有氧20 / 速度10 / 爬升25 / 耐力15 / 后程15 / 恢复15';
+    }
+    var lbl = document.getElementById('hero-level');
+    if (lbl && typeof exact === 'number') {
+      lbl.textContent = exact >= 85 ? 'L5 突出' : exact >= 75 ? 'L4 强' : exact >= 60 ? 'L3 良好' : exact >= 45 ? 'L2 发展中' : 'L1 待补强';
+    }
+  }
+
+  drawRadar();
+  document.querySelectorAll('.goal-btn').forEach(function (b) {
+    b.addEventListener('click', function () { setGoal(b.getAttribute('data-goal')); });
+  });
+})();
+
+</script>
+</body>
+</html>
