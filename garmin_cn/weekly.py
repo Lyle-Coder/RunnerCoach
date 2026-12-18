@@ -15,7 +15,7 @@ from __future__ import annotations
 import html as _html
 
 from .monthly import CSS as MONTH_CSS
-from .monthly import MOON, _icon, _path, _pct
+from .monthly import MOON, _ability, _icon, _path, _pct
 
 W, H = 1080, 1350
 
@@ -449,6 +449,7 @@ def build_html(d: dict, theme: str = "dark") -> str:
         + _summary(d)
         + _records(d)
         + _calendar(d)
+        + _ability(d)
         + _stats(d)
         + _others(d)
         + _foot(d)

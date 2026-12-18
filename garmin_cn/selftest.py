@@ -12985,6 +12985,60 @@ def run() -> int:
     assert RP._impact_html({"ok": True, "has_training": False}) == "", "无训练时不应渲染影响卡"
     assert RP._impact_html({"ok": False, "has_training": True}) == "", "impact 出错时不该硬渲染"
 
+    # ---- 周报 / 月报：能力雷达 + 六维趋势（assess.trend -> attach_ability -> _ability） ----
+    from garmin_cn import appapi as _AA
+    from garmin_cn import monthly as _MO2
+
+    assert callable(getattr(AS, "trend", None)), "assess 缺 trend（周报/月报能力趋势）"
+    if _real_db.is_file():
+        _te = ["2026-12-06", "2026-12-13"]
+        _t1 = AS.trend(_real_db, _te)
+        _t2 = AS.trend(_real_db, _te)
+        assert _t1 == _t2 and _t1[-1] and _t1[-2], "trend 快照缓存/结果不稳定"
+        assert round(float(_t1[-1]["axes"]["climb"])) == 66 and \
+            round(float(_t1[-2]["axes"]["climb"])) == 57, _t1
+        _wj = _AA.week_data("2026-12-10")
+        _AA.attach_ability(_wj, "week", _real_db)
+        _ap = (_wj.get("ability") or {}).get("points") or []
+        assert len(_ap) == 8 and _ap[-1]["label"] == "W50", "周报能力序列没对齐近 8 周"
+        _whj = _WK.build_html(_wj)
+        assert "能力画像 · 六维雷达" in _whj and "六维趋势 · 近 8 周" in _whj and \
+            'class="abrd"' in _whj and "ab-ln" in _whj, "周报没画能力雷达/六维趋势"
+        _mj = _AA.monthly_data("2026-11")
+        _AA.attach_ability(_mj, "month", _real_db)
+        _mp = (_mj.get("ability") or {}).get("points") or []
+        assert len(_mp) == 5 and _mp[-1]["label"] == "11月", "月报能力序列没对齐近 5 月"
+        _mh = _MO2.build_html(_mj, theme="dark")
+        assert "能力画像 · 六维雷达" in _mh and "六维趋势 · 近 5 月" in _mh, \
+            "月报没画能力雷达/六维趋势"
+        assert "能力画像 · 六维雷达" in _MO2.build_html(_mj, theme="white_orange"), \
+            "浅色主题下能力卡丢了"
+    _ab_demo = {"ok": True, "ability": {"unit": "周", "points": [
+        {"label": "W49", "date": "2026-12-06", "overall": 61.0,
+         "axes": {"aerobic": 70, "speed": 73, "climb": 57, "endurance": 57,
+                  "late": 41, "recovery": 68}},
+        {"label": "W50", "date": "2026-12-13", "overall": 62.9,
+         "axes": {"aerobic": 70, "speed": 73, "climb": 66, "endurance": 62,
+                  "late": 41, "recovery": 71}}]}}
+    _abh = _MO2._ability(_ab_demo)
+    for _need in ("abil", "abrd-shape", "六维趋势 · 近 2 周", "六维雷达",
+                  "▲9", "▲5", "综合 <b>63</b>", "较上期"):
+        assert _need in _abh, f"能力卡缺「{_need}」"
+    assert _MO2._ability({"ok": True}) == "", "无能力快照时不该渲染能力卡"
+    _abm = _MO2._ability({"ability": {"unit": "月", "points": [
+        {"label": "10月", "date": "2026-10-31", "overall": 61.1,
+         "axes": {"aerobic": 74, "speed": 73, "climb": None, "endurance": 60,
+                  "late": 31, "recovery": 68}}]}})
+    assert "—" in _abm and "abrd-dot" in _abm and "jul" not in _abm, \
+        "缺维/单期时雷达或趋势行渲染不完整"
+    _sp1 = _MO2._ab_spark([{"axes": {"climb": None}}, {"axes": {"climb": 44}}], "climb")
+    assert _sp1.count("<polyline") == 0 and "ab-dot" in _sp1, "单点维度不该连出假折线"
+    _sp2 = _MO2._ab_spark([{"axes": {"climb": None}}, {"axes": {"climb": 44}},
+                           {"axes": {"climb": 57}}, {"axes": {"climb": 66}}], "climb")
+    assert "<polyline" in _sp2 and _sp2.count("ab-dot") == 3, "缺期应断开、不补 0"
+    _src_m = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
+    assert _src_m.count("attach_ability") >= 2, "网页版周报/月报没挂能力快照"
+
     print(f"√ 自检通过：恢复度 {res['readiness']['score']}，CTL {res['load']['ctl']}，"
           f"ACWR {res['load']['acwr']}，输出 {out.stat().st_size // 1024} KB")
     for p in (tmp_db, tmp_html):

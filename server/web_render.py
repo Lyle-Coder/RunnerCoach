@@ -59,7 +59,7 @@ def main() -> int:
                            "这个月还没同步到数据，或月份格式不对。",
                            '<div class="empty">换一个月份再试。</div>')
         else:
-            html = monthly.build_html(data)
+            html = monthly.build_html(appapi.attach_ability(data, "month"))
     elif kind == "weekly":
         # 周报画报：和 App 同一份 build_html，整页返回（自带 <html>）。
         from garmin_cn import appapi, weekly
@@ -71,7 +71,7 @@ def main() -> int:
                            "这一周还没同步到数据。",
                            '<div class="empty">换一周再试。</div>')
         else:
-            html = weekly.build_html(data)
+            html = weekly.build_html(appapi.attach_ability(data, "week"))
     elif kind == "plan":
         # web=True：快照过期时把「刷新计划」渲染成表单（网页没有原生桥）
         html = ui.plan_page(qs, web=True)

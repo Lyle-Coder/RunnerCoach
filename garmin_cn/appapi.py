@@ -3382,6 +3382,45 @@ def _top_up_details(month: str, cap: int = 10, budget: float = 12.0) -> int:
         store.conn.close()
 
 
+def attach_ability(data: dict, kind: str = "month", db_path=None) -> dict:
+    """给周报/月报数据挂上六维能力快照（能力雷达 + 六维趋势）。
+
+    期数跟各自底部趋势卡对齐：周报近 8 周（每个周末）、月报近 5 月（每个月末）。
+    每期只用 <= 该期末的数据（`assess.trend`）；算不出来就挂 None，报表照出。
+    """
+    if not isinstance(data, dict) or not data.get("ok"):
+        return data
+    try:
+        from . import assess
+        ends, labels = [], []
+        if kind == "week":
+            end = dt.date.fromisoformat(str(data.get("end") or "")[:10])
+            for i in range(7, -1, -1):
+                d0 = end - dt.timedelta(days=7 * i)
+                ends.append(d0.isoformat())
+                labels.append(f"W{d0.isocalendar()[1]:02d}")
+            unit = "周"
+        else:
+            month = str(data.get("month") or "")
+            for i in range(4, -1, -1):
+                key = _shift_month(month, -i)
+                y, m = (int(x) for x in key.split("-"))
+                last = dt.date(y + (m == 12), (m % 12) + 1, 1) - dt.timedelta(days=1)
+                ends.append(last.isoformat())
+                labels.append(f"{m}月")
+            unit = "月"
+        snaps = assess.trend(db_path or DB, ends)
+        pts = []
+        for lab, s in zip(labels, snaps):
+            if s:
+                pts.append({"label": lab, **s})
+        data["ability"] = {"points": pts, "unit": unit,
+                           "end": ends[-1] if ends else ""}
+    except Exception:              # noqa: BLE001 - 评估失败不拖垮报表
+        data["ability"] = None
+    return data
+
+
 def monthly_html(month: str | None = None) -> dict:
     """月度回顾的 HTML（1080×1350）。PNG 交给 App 的 WebView 截。"""
     from .monthly import H as MH
@@ -3395,6 +3434,7 @@ def monthly_html(month: str | None = None) -> dict:
     data = monthly_data(m)
     if not data.get("ok"):
         return data
+    attach_ability(data, "month")
     from . import theme as _TH
 
     html = build_html(data, theme=_TH.current())
@@ -3622,6 +3662,7 @@ def week_html(day: str | None = None) -> dict:
     data = week_data(day)
     if not data.get("ok"):
         return data
+    attach_ability(data, "week")
     from . import theme as _TH
 
     html = build_week(data, theme=_TH.current())

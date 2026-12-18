@@ -7,8 +7,9 @@
   六维：有氧引擎 / 速度储备 / 爬坡能力 / 耐力底盘 / 后程维持 / 恢复韧性
 
 对外接口：
-  build(db_path=None, today=None)  -> dict（六维分 + axes + meta + state，同原型）
+  build(db_path=None, today=None, data=None)  -> dict（六维分 + axes + meta + state，同原型）
   impact(db_path=None, date=None, res=None) -> dict（今日训练 → 能力画像影响，三层）
+  trend(db_path=None, ends=None) -> list（周报/月报的多期快照，带磁盘缓存）
   default_db() -> Path（GARMIN_HOME/data/garmin.db 或仓库 data/garmin.db）
 
 只读本地库、零网络；preview/ability/build.py（渲染）、share.py（分享图）、
@@ -549,10 +550,12 @@ def level_of(score):
     return "L1 待补强", "l1"
 
 
-def build(db_path=None, today=None):
+def build(db_path=None, today=None, data=None):
+    """`data=(daily, acts)` 允许调用方复用一次 load_all 的结果连续算多期快照
+    （周报/月报的能力趋势）；不传时行为与以前完全一致。"""
     if db_path is None:
         db_path = default_db()
-    daily, acts = load_all(db_path)
+    daily, acts = data if data is not None else load_all(db_path)
     runs = [a for a in acts if a["type"] in ("running", "trail_running", "track_running")]
     if today is None:
         today = max(r["date"] for r in runs)
@@ -1405,3 +1408,124 @@ def impact(db_path=None, date=None, res=None):
             _IMPACT_CACHE.clear()
         _IMPACT_CACHE[_ck] = out
     return out
+
+
+# ---------------------------------------------------------------------------
+# 周报 / 月报：按期取六维能力快照（能力雷达 + 六维趋势）
+# ---------------------------------------------------------------------------
+def _trend_fps(db_path: Path, ends: list[str]) -> dict[str, str]:
+    """截至各日的库指纹：只认 date<=该日的数据，之后新增的活动不会让历史期失效。"""
+    con = sqlite3.connect(str(db_path))
+    try:
+        out: dict[str, str] = {}
+        for e in ends:
+            try:
+                a = con.execute(
+                    "select count(*), coalesce(sum(distance_m),0),"
+                    " coalesce(max(activity_id),'') from activities where date <= ?",
+                    (e,)).fetchone()
+                d = con.execute(
+                    "select count(*), coalesce(sum(coalesce(resting_hr,0)),0)"
+                    " from daily where date <= ?", (e,)).fetchone()
+                out[e] = (f"{int(a[0] or 0)}:{float(a[1] or 0):.1f}:{a[2] or ''}"
+                          f":{int(d[0] or 0)}:{float(d[1] or 0):.1f}")
+            except sqlite3.Error:
+                out[e] = ""
+        return out
+    finally:
+        con.close()
+
+
+def _snap_of(daily, acts, db_path, date: str) -> dict | None:
+    """单日能力快照（复用一个已加载的库，连续算多期不重复 load_all）。"""
+    b = build(db_path, date, data=(daily, acts))
+    axes: dict[str, float | None] = {}
+    for k in RADAR_ORDER:
+        ax = (b.get("axes") or {}).get(k) or {}
+        try:
+            sc = ax.get("score")
+            axes[k] = None if sc is None else round(float(sc), 1)
+        except (TypeError, ValueError):
+            axes[k] = None
+    if all(v is None for v in axes.values()):
+        return None
+    ov = (b.get("profile") or {}).get("overall_exact_road")
+    try:
+        ov = None if ov is None else round(float(ov), 1)
+    except (TypeError, ValueError):
+        ov = None
+    return {"date": date, "overall": ov, "axes": axes}
+
+
+def trend(db_path=None, ends=None):
+    """按日期序列返回六维能力快照（周报/月报的能力雷达 + 六维趋势）。
+
+    `ends` 是升序 ISO 日期列表（周末 / 月末）；每个位置返回快照 dict 或 None。
+    每期只看 `date <= 该期` 的数据，所以历史期不随新活动变化；磁盘缓存
+    （库旁边的 ability_snapshots.json）按「截至该日的指纹」校验，
+    一次 load_all 连续算缺失的期，过期/缺期才重算。
+    """
+    db_path = Path(db_path or default_db())
+    ends = [str(x)[:10] for x in (ends or []) if x]
+    if not ends or not db_path.is_file():
+        return [None] * len(ends)
+    try:
+        fps = _trend_fps(db_path, ends)
+    except Exception:              # noqa: BLE001 - 库坏了就当没有快照
+        fps = {e: "" for e in ends}
+    # 按库名分文件：自检/多档案同目录时不会互相串缓存
+    cache_file = db_path.parent / f"ability_snapshots_{db_path.stem}.json"
+    disk: dict = {}
+    try:
+        raw = json.loads(cache_file.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            disk = raw
+    except (OSError, ValueError):
+        pass
+
+    resolved: dict[str, object] = {}
+    need: list[str] = []
+    for e in ends:
+        fp = fps.get(e) or ""
+        ent = disk.get(e) if isinstance(disk.get(e), dict) else None
+        if fp and ent is not None and ent.get("fp") == fp and "snap" in ent:
+            resolved[e] = ent.get("snap")
+        elif e not in need:
+            need.append(e)
+
+    if need:
+        data = None
+        try:
+            data = load_all(db_path)
+        except Exception:          # noqa: BLE001
+            data = None
+        dirty = False
+        for e in need:
+            snap = None
+            if data is not None:
+                try:
+                    snap = _snap_of(data[0], data[1], db_path, e)
+                except Exception:  # noqa: BLE001 - 早期无数据/缺列不拖垮整张报表
+                    snap = None
+            resolved[e] = snap
+            fp = fps.get(e) or ""
+            if fp:
+                disk[e] = {"fp": fp, "snap": snap}
+                dirty = True
+        if dirty:
+            try:
+                # 重读再合并，别把另一进程刚写入的其它日期覆盖掉
+                try:
+                    cur = json.loads(cache_file.read_text(encoding="utf-8"))
+                    if isinstance(cur, dict):
+                        cur.update(disk)
+                        disk = cur
+                except (OSError, ValueError):
+                    pass
+                tmp = cache_file.with_name(f".ability-{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(disk, ensure_ascii=False,
+                                          separators=(",", ":")), encoding="utf-8")
+                tmp.replace(cache_file)
+            except OSError:
+                pass
+    return [resolved.get(e) for e in ends]
