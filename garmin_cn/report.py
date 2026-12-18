@@ -712,6 +712,165 @@ def race_card(d: dt.date) -> str:
     )
 
 
+IMP_CSS = """
+/* ---------- 今日训练 → 能力画像（impact；颜色全取主题变量） ---------- */
+.imp{margin-bottom:14px}
+.imp-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.imp-course{min-width:0}
+.imp-course b{font-size:21px;font-weight:600;letter-spacing:.2px;color:var(--ink)}
+.imp-kind{display:inline-block;margin-left:8px;vertical-align:2px;font-size:11px;font-weight:600;
+  padding:3px 9px;border-radius:999px;background:var(--blue-soft);color:var(--brand-ink);
+  border:1px solid var(--line-brand)}
+.imp-sub{margin-top:5px;font-size:12px;color:var(--muted)}
+.imp-flag{flex:none;display:flex;align-items:baseline;gap:6px;padding:7px 12px;border-radius:12px;
+  background:rgba(34,211,238,.08);border:1px solid rgba(34,211,238,.3);font-size:11.5px;
+  color:var(--muted);white-space:nowrap}
+.imp-flag b{font-size:15px;font-weight:600;color:var(--cyan)}
+.imp-flag em{font-style:normal;font-size:10.5px;color:var(--muted)}
+.imp-dims{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:14px}
+.imp-d{border:1px solid var(--line-2);border-radius:10px;padding:8px 9px 7px;
+  background:var(--surface-2);min-width:0}
+.imp-dh{display:flex;align-items:baseline;justify-content:space-between;gap:4px}
+.imp-dh span{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.imp-dh b{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
+.imp-d i{display:block;height:4px;border-radius:2px;background:rgba(9,14,22,.55);margin-top:5px;overflow:hidden}
+.imp-d i u{display:block;height:100%;border-radius:2px;text-decoration:none;
+  background:linear-gradient(90deg,#1D5FC4,var(--cyan))}
+.imp-d em{display:block;font-style:normal;font-size:10px;color:var(--muted);margin-top:4px;
+  min-height:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.imp-d.hit{border-color:var(--line-brand);background:var(--blue-soft)}
+.imp-d.hit .imp-dh b{color:var(--brand-ink)}
+.imp-d.hit em{color:var(--brand-ink)}
+.imp-d.weak{border-color:rgba(248,113,113,.4)}
+.imp-d.weak i u{background:linear-gradient(90deg,#7A2E2A,var(--red))}
+.imp-d.weak .imp-dh b{color:var(--red)}
+.imp-d.weak em{color:var(--red)}
+.imp-cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+.imp-col{border:1px solid var(--line-2);border-radius:12px;padding:12px;background:var(--surface-2);min-width:0}
+.imp-col h4{margin:0 0 6px;font-size:11.5px;font-weight:600;color:var(--muted);letter-spacing:.5px;
+  display:flex;align-items:center;gap:6px}
+.imp-n{display:inline-flex;width:16px;height:16px;border-radius:50%;background:var(--line-2);
+  color:var(--ink-2);font-size:10px;font-style:normal;align-items:center;justify-content:center;flex:none}
+.imp-big{font-size:19px;font-weight:600;line-height:1.25;color:var(--ink);font-variant-numeric:tabular-nums}
+.imp-big small{font-size:11.5px;font-weight:400;color:var(--muted);margin-left:2px}
+.imp-big s{text-decoration:none;color:var(--muted);font-weight:500}
+.imp-big b{font-weight:600}
+.imp-big b.down{color:var(--red)}
+.imp-big b.up{color:var(--green)}
+.imp-big b.ok{color:var(--cyan)}
+.imp-col p{margin:5px 0 0;font-size:12px;line-height:1.65;color:var(--ink-2)}
+.imp-note{margin:12px 0 0;padding-top:11px;border-top:1px dashed var(--line-2);
+  font-size:12.5px;line-height:1.65;color:var(--ink-2)}
+@media(max-width:720px){
+  .imp-dims{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .imp-cols{grid-template-columns:1fr}
+}
+"""
+
+
+def _impact_html(imp: dict) -> str:
+    """今日训练 → 能力画像影响卡（assess.impact 的确定性输出，只读渲染）。"""
+    if not imp or not imp.get("ok") or not imp.get("has_training"):
+        return ""
+    axes = imp.get("axes") or {}
+    tgt = (imp.get("targets") or [None])[0]
+    p0 = imp.get("p0") or ""
+    ev = imp.get("evidence") or []
+    stt = imp.get("state") or {}
+    sc = imp.get("score") or {}
+    main = imp.get("main") or {}
+    short = {"aerobic": "有氧", "speed": "速度", "climb": "爬升",
+             "endurance": "耐力", "late": "后程", "recovery": "恢复"}
+    order = ["aerobic", "speed", "climb", "endurance", "late", "recovery"]
+
+    dims = []
+    for k in order:
+        v = axes.get(k)
+        if v is None:
+            continue
+        cls = "imp-d"
+        tag = ""
+        if k == tgt:
+            cls += " hit"
+            tag = "本次指向"
+        if k == p0:
+            cls += " weak"
+            tag = "P0 命中" if k == tgt else "P0 短板"
+        w = max(0.0, min(100.0, float(v)))
+        dims.append(
+            f'<div class="{cls}"><div class="imp-dh"><span>{short.get(k, k)}</span>'
+            f'<b>{int(round(v))}</b></div>'
+            f'<i><u style="width:{w:.0f}%"></u></i><em>{tag}</em></div>'
+        )
+
+    def _sg(x, d=1):
+        try:
+            return (f"{float(x):+.{d}f}").replace("-", "−")
+        except (TypeError, ValueError):
+            return "—"
+
+    # ① 状态（含今日 vs 今日置 0）
+    if stt.get("available") and stt.get("tsb_before") is not None:
+        tcls = "down" if (stt.get("tsb_delta") or 0) < 0 else "up"
+        st_big = (f'TSB <s>{_sg(stt.get("tsb_before"))}</s> → '
+                  f'<b class="{tcls}">{_sg(stt.get("tsb"))}</b>')
+        st_note = (f'今日 TRIMP {stt.get("trimp")} → ATL {_sg(stt.get("atl_before"))} → {_sg(stt.get("atl"))}'
+                   f'（{_sg(stt.get("atl_delta"))}）'
+                   f'<br>CTL {_sg(stt.get("ctl_delta"))} · ACWR {stt.get("acwr_before")} → {stt.get("acwr")}'
+                   f' · {esc(stt.get("acwr_state") or "")}')
+    elif stt.get("available") and stt.get("tsb") is not None:
+        st_big = f'TSB <b>{_sg(stt.get("tsb"))}</b>'
+        st_note = f'ACWR {stt.get("acwr")} · {esc(stt.get("acwr_state") or "")}'
+    else:
+        st_big, st_note = "—", "今日状态序列不可用"
+
+    # ② 证据
+    ev_big, ev_p = "—", "无关键证据"
+    if ev:
+        e0 = ev[0]
+        ev_big = esc(e0.get("value", "—"))
+        parts = [esc(e0.get("label", "")), esc(e0.get("note", ""))]
+        ev_p = " · ".join(x for x in parts if x)
+        if len(ev) > 1:
+            e1 = ev[1]
+            ev_p += f'<br>{esc(e1.get("label", ""))}：{esc(e1.get("value", ""))} · {esc(e1.get("note", ""))}'
+
+    sc_big = esc(sc.get("big") or "今日 ±0")
+    sc_note = esc(sc.get("note") or "")
+    sc_next = esc(sc.get("next") or "")
+    p0_txt = esc(imp.get("p0_txt") or "")
+    p0_line = f'<br>{p0_txt}' if p0_txt else ""
+
+    if tgt and axes.get(tgt) is not None:
+        flag = (f'<div class="imp-flag"><span>主指向</span>'
+                f'<b>{short.get(tgt, tgt)} {int(round(float(axes[tgt])))}</b></div>')
+    else:
+        flag = '<div class="imp-flag"><span>主指向</span><b>—</b><em>辅助活动</em></div>'
+
+    sub = (f'今日 {imp.get("n_acts", 0)} 次活动 · {float(imp.get("km") or 0):.1f} km · '
+           f'{int(imp.get("min") or 0)} 分钟 · 设备负荷 {float(imp.get("load") or 0):.0f}')
+    return (
+        '<h2 class="sec">今日训练 → 能力画像</h2>'
+        '<div class="card imp">'
+        f'<div class="imp-top"><div class="imp-course"><b>{esc(main.get("short") or "")}</b>'
+        f'<span class="imp-kind">{esc(main.get("kind_label") or "")}</span>'
+        f'<div class="imp-sub">{esc(sub)} · 主课 {float(main.get("km") or 0):.1f} km / '
+        f'{int(main.get("min") or 0)} 分钟</div></div>{flag}</div>'
+        f'<div class="imp-dims">{"".join(dims)}</div>'
+        '<div class="imp-cols">'
+        f'<div class="imp-col"><h4><i class="imp-n">1</i>今日状态影响</h4>'
+        f'<div class="imp-big">{st_big}</div><p>{st_note}</p></div>'
+        f'<div class="imp-col"><h4><i class="imp-n">2</i>证据 · 主指向 {esc(short.get(tgt, "—"))}</h4>'
+        f'<div class="imp-big">{ev_big}</div><p>{ev_p}</p></div>'
+        f'<div class="imp-col"><h4><i class="imp-n">3</i>能力分</h4>'
+        f'<div class="imp-big">{sc_big}</div>'
+        f'<p>{sc_note}{("；" + sc_next) if sc_next else ""}{p0_line}</p></div>'
+        '</div>'
+        f'<p class="imp-note">{esc(imp.get("headline") or "")}</p>'
+        '</div>'
+    )
+
+
 def render(res: dict, store, out_path: Path, sync_at: str | None = None) -> Path:
     from .plan import attach
 
@@ -1020,11 +1179,18 @@ def render(res: dict, store, out_path: Path, sync_at: str | None = None) -> Path
     except Exception:
         _brand_mark = BR.badge_html(24)
 
+    # 今日训练 → 能力画像（assess.impact；无训练返回空串，不占版面）
+    try:
+        from . import assess as _AS
+        imp_html = _impact_html(_AS.impact(store.path, day, res))
+    except Exception:
+        imp_html = ""
+
     html_doc = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RunnerCoach 每日看板 · {esc(d)}</title>
-<style>{CSS}</style></head><body><div class="wrap">
+<style>{CSS}{IMP_CSS}</style></head><body><div class="wrap">
 
 <div class="top">
   <div class="top-main">
@@ -1097,6 +1263,8 @@ def render(res: dict, store, out_path: Path, sync_at: str | None = None) -> Path
 
   {right_panel}
 </div>
+
+{imp_html}
 
 <h2 class="sec">教练点评<a class="sec-act" href="/ai">AI 教练 →</a></h2>
 <div class="card">{note_html}</div>

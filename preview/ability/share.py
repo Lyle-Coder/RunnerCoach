@@ -24,8 +24,10 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-import build as AB  # noqa: E402
+ROOT = HERE.parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from garmin_cn import assess as AB  # noqa: E402
 
 W, H = 1080, 1920
 RADAR_ORDER = ["aerobic", "speed", "climb", "endurance", "late", "recovery"]

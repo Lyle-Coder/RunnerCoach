@@ -12933,6 +12933,43 @@ def run() -> int:
         import shutil as _shutil
         _shutil.rmtree(_tmp_lang, ignore_errors=True)
 
+    # ---- 跑者能力评估 · 今日训练影响（assess.impact + 今日看板卡） ----
+    from garmin_cn import assess as AS
+    from garmin_cn import report as RP
+
+    assert callable(getattr(AS, "impact", None)) and callable(getattr(AS, "build", None)), \
+        "评估计算层 garmin_cn/assess.py 缺 build/impact（产品层唯一口径）"
+    _prev_src = (ROOT / "preview/ability/build.py").read_text(encoding="utf-8")
+    assert "def build(" not in _prev_src and "from garmin_cn.assess import" in _prev_src, \
+        "preview/ability/build.py 又在定义自己的 build()（会和 assess 口径漂移）"
+    assert AS._imp_kind({"type": "strength_training"}) == "strength"
+    assert AS._imp_kind({"type": "running", "name": "12层×6", "_p": {"laps": [
+        {"ele_gain": 45, "dur_s": 100}] * 3}}) == "stair", "爬楼结构没判成 stair"
+    assert AS._imp_course_short("西安市 - W7 周四 12层×6", "stair") == "12 层 × 6"
+    assert AS._imp_next_level(66)[0] == 75 and AS._imp_next_level(41)[0] == 45
+    _rp_src = (ROOT / "garmin_cn/report.py").read_text(encoding="utf-8")
+    assert 'class="card imp"' in _rp_src and "{imp_html}" in _rp_src and "{CSS}{IMP_CSS}" in _rp_src, \
+        "今日看板 report 没接「今日训练 → 能力画像」卡"
+    assert '<h2 class="sec">今日训练 → 能力画像</h2>' in _rp_src, "影响卡标题/接入点缺失"
+    _real_db = ROOT / "data" / "garmin.db"
+    if _real_db.is_file():
+        _imp_a = AS.impact(_real_db, "2026-12-17")
+        _imp_b = AS.impact(_real_db, "2026-12-17")
+        assert _imp_a is _imp_b, "impact 缓存没命中（同库同日本应直接返回）"
+        if _imp_a.get("has_training") and int(_imp_a.get("n_acts") or 0) >= 5:
+            assert _imp_a["main"]["kind"] == "stair" and _imp_a["targets"] == ["climb"], _imp_a["main"]
+            _stt = _imp_a["state"]
+            assert _stt["available"] and _stt["tsb_before"] == 3.6 and _stt["tsb"] == -16.5 \
+                and _stt["tsb_delta"] == -20.1 and _stt["atl"] == 122.8, _stt
+            assert _imp_a["score"]["big"] == "今日 ±0" and not _imp_a["new_best"], "单次课不应改能力分"
+            assert "不推进 P0" in _imp_a["p0_txt"] and _imp_a["p0_hit"] is False
+            _ih = RP._impact_html(_imp_a)
+            for _need in ("今日训练 → 能力画像", "imp-dims", "imp-d hit", "imp-d weak",
+                          "TSB <s>+3.6</s> →", "1509 m/h", "今日 ±0", "爬升 66 距 L4 强 差 9 分"):
+                assert _need in _ih, f"影响卡缺「{_need}」"
+    assert RP._impact_html({"ok": True, "has_training": False}) == "", "无训练时不应渲染影响卡"
+    assert RP._impact_html({"ok": False, "has_training": True}) == "", "impact 出错时不该硬渲染"
+
     print(f"√ 自检通过：恢复度 {res['readiness']['score']}，CTL {res['load']['ctl']}，"
           f"ACWR {res['load']['acwr']}，输出 {out.stat().st_size // 1024} KB")
     for p in (tmp_db, tmp_html):
