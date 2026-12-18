@@ -13022,30 +13022,48 @@ def run() -> int:
          "axes": {"aerobic": 70, "speed": 73, "climb": 66, "endurance": 62,
                   "late": 41, "recovery": 71}}]}}
     _abh = _MO2._ability(_ab_demo)
-    for _need in ("abil", "abrd-shape", "六维趋势 · 近 2 周", "六维雷达",
+    for _need in ("abil", "abrd-shape", "六维趋势 · 近 2 周 · 同轴 0–100", "六维雷达",
+                  'class="ab-leg"', 'class="ab-svg"', 'class="abl"', "ab-tick",
                   "▲9", "▲5", "综合 <b>63</b>", "较上期"):
         assert _need in _abh, f"能力卡缺「{_need}」"
     assert _MO2._ability({"ok": True}) == "", "无能力快照时不该渲染能力卡"
+    # 六维折线必须叠在**同一张图**里（一个 svg、一个 0–100 纵轴），不是六行各自画
+    _demo_pts = [{"label": "W49", "axes": {k: v for k, v in zip(
+        _MO2._AB_ORDER, (68, 72, 57, 57, 41, 68))}},
+        {"label": "W50", "axes": {k: v for k, v in zip(
+        _MO2._AB_ORDER, (70, 73, 66, 62, 41, 71))}}]
+    _mul = _MO2._ab_multi(_demo_pts)
+    assert _mul.count("<svg") == 1, "六维趋势不是同一张图（应只有一个 svg）"
+    assert all(f'class="ab-ln c{i}"' in _mul for i in range(1, 7)) \
+        and _mul.count("<polyline") == 6, "六条维度折线没叠进同一坐标轴"
+    assert _mul.count('class="ab-tick"') == 3 and 'y1="55.4"' in _mul \
+        and "<svg class=\"abr-s\"" not in _mul, "共享纵轴缺 0/60/100 刻度或 60 线"
     _abm = _MO2._ability({"ability": {"unit": "月", "points": [
         {"label": "10月", "date": "2026-10-31", "overall": 61.1,
          "axes": {"aerobic": 74, "speed": 73, "climb": None, "endurance": 60,
                   "late": 31, "recovery": 68}}]}})
-    assert "—" in _abm and "abrd-dot" in _abm and "jul" not in _abm, \
-        "缺维/单期时雷达或趋势行渲染不完整"
-    _sp1 = _MO2._ab_spark([{"axes": {"climb": None}}, {"axes": {"climb": 44}}], "climb")
-    assert _sp1.count("<polyline") == 0 and "ab-dot" in _sp1, "单点维度不该连出假折线"
-    _sp2 = _MO2._ab_spark([{"axes": {"climb": None}}, {"axes": {"climb": 44}},
-                           {"axes": {"climb": 57}}, {"axes": {"climb": 66}}], "climb")
-    assert "<polyline" in _sp2 and _sp2.count("ab-dot") == 3, "缺期应断开、不补 0"
+    assert "—" in _abm and "abrd-dot" in _abm and "jul" not in _abm \
+        and _abm.count("ab-ln") == 0 and _abm.count("<svg") == 2, \
+        "缺维/单期时雷达或多线图渲染不完整"
+    _sp1 = _MO2._ab_multi([{"axes": {"climb": None}}, {"axes": {"climb": 44}}])
+    assert _sp1.count("<polyline") == 0 and _sp1.count("ab-dot c3") == 1, \
+        "单点维度不该连出假折线"
+    _sp2 = _MO2._ab_multi([{"axes": {"climb": None}}, {"axes": {"climb": 44}},
+                           {"axes": {"climb": 57}}, {"axes": {"climb": 66}}])
+    assert _sp2.count("<polyline") == 1 and _sp2.count("ab-dot c3") == 3, \
+        "缺期应断开、不补 0"
     _src_m = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
     assert _src_m.count("attach_ability") >= 2, "网页版周报/月报没挂能力快照"
 
     # ---- 能力评估落地：周/月报趋势同轴分色、教练页评估 tab、首页模块、一图流导出 ----
     import copy as _copy
 
-    _sp_ab = _MO._ab_spark([{"axes": {"climb": 0}}, {"axes": {"climb": 100}}], "climb")
-    assert "ab-base" in _sp_ab and 'points="4.0,18.0 582.0,2.0"' in _sp_ab \
-        and "ab-ln c3" in _sp_ab, "六维趋势没用统一 0–100 坐标轴或维度分色"
+    _sp_ab = _MO._ab_multi([{"axes": {"climb": 0}}, {"axes": {"climb": 100}}])
+    assert "ab-base" in _sp_ab and 'points="24.0,128.0 566.0,7.0"' in _sp_ab \
+        and "ab-ln c3" in _sp_ab, "六维趋势没用统一 0–100 纵轴或维度分色"
+    _ab_real = _MO2._ability({"ability": _ab_demo["ability"]})
+    assert _ab_real.count("<svg") == 2 and _ab_real.count("<polyline") == 6, \
+        "周报能力卡应只有雷达 + 一张六线叠加图"
     _mcss = _MO.CSS
     assert all(f".ab-ln.c{i}{{stroke:%(ab{i})s}}" in _mcss for i in range(1, 7)), \
         "六维折线缺维度固定配色类"

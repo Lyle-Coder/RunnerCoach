@@ -551,7 +551,8 @@ def _others(d: dict) -> str:
 _AB_SHORT = {"aerobic": "有氧", "speed": "速度", "climb": "爬升",
              "endurance": "耐力", "late": "后程", "recovery": "恢复"}
 _AB_ORDER = ["aerobic", "speed", "climb", "endurance", "late", "recovery"]
-_AB_W = 586.0
+_AB_W = 578.0
+_AB_H = 134.0
 
 
 _AB_C = {"aerobic": "c1", "speed": "c2", "climb": "c3",
@@ -595,7 +596,7 @@ def _ab_radar(axes: dict) -> str:
         if vals[i] is None:
             continue
         x, y = pts[i]
-        out.append(f'<circle class="abrd-dot {_AB_C[k]}" cx="{x:.1f}" '
+        out.append(f'<circle class="abrd-dot {_AB_C[_AB_ORDER[i]]}" cx="{x:.1f}" '
                    f'cy="{y:.1f}" r="4"/>')
     anchors = ["middle", "start", "start", "middle", "end", "end"]
     lx = [cx, cx + R * 0.866 + 8, cx + R * 0.866 + 8, cx,
@@ -613,78 +614,98 @@ def _ab_radar(axes: dict) -> str:
     return "".join(out)
 
 
-def _ab_spark(pts: list[dict], key: str, w: float = _AB_W, h: float = 20.0) -> str:
-    """单维能力折线（**六行共用 0–100 同一坐标轴**，虚线为 60 分良好线）。
+def _ab_x(i: int, n: int, w: float = _AB_W) -> float:
+    """共享横轴：左侧刻度留 24px、右端留 12px；单期居中。"""
+    pad_l, pad_r = 24.0, 12.0
+    if n <= 1:
+        return pad_l + (w - pad_l - pad_r) / 2.0
+    return pad_l + i * (w - pad_l - pad_r) / (n - 1)
 
-    同一刻度才能横向比较维度强弱与变化幅度（横轴是同周期的周/月）。
-    颜色按维度固定（c1–c6），与上方雷达的顶点/标签同色；缺数据的期断开不补 0。
+
+def _ab_multi(pts: list[dict], w: float = _AB_W, h: float = _AB_H) -> str:
+    """六维趋势：**6 条彩色折线叠在同一张图上，共享同一条 0–100 纵轴**。
+
+    纵轴固定 0–100（虚线 60 为良好线、左边只标 100/60/0 三个刻度），横轴为各期。
+    每维固定色相（c1–c6），与左侧雷达顶点/标签、图例同色；缺数据的期断开不补 0，
+    全缺的维不画。六条叠在同一坐标系里才能横向比强弱、看谁升谁降与相对位置。
     """
-    vals = []
-    for p in pts:
-        v = (p.get("axes") or {}).get(key)
-        try:
-            vals.append(None if v is None else max(0.0, min(100.0, float(v))))
-        except (TypeError, ValueError):
-            vals.append(None)
-    known = [v for v in vals if v is not None]
-    if not known:
+    n = len(pts)
+    if not n:
         return ""
-    n = len(vals)
-    cl = _AB_C.get(key, "na")
-
-    def X(i: int) -> float:
-        return w / 2 if n == 1 else 4.0 + i * (w - 8.0) / (n - 1)
+    top, bot = 7.0, 6.0
 
     def Y(v: float) -> float:
-        return h - 2.0 - (v / 100.0) * (h - 4.0)
+        return top + (1.0 - max(0.0, min(100.0, v)) / 100.0) * (h - top - bot)
 
-    out = [f'<svg class="abr-s" viewBox="0 0 {w:.0f} {h:.0f}">',
-           f'<line class="ab-base" x1="0" y1="{Y(60):.1f}" x2="{w:.1f}" y2="{Y(60):.1f}"/>']
-    segs: list[list[tuple[float, float]]] = []
-    cur: list[tuple[float, float]] = []
-    for i, v in enumerate(vals):
-        if v is None:
-            if cur:
-                segs.append(cur)
-                cur = []
+    out = [f'<svg class="ab-svg" viewBox="0 0 {w:.0f} {h:.0f}" role="img" '
+           f'aria-label="六维能力趋势（共享 0–100 纵轴）">']
+    # 横向网格：0/100 淡边线、60 良好虚线、其余淡参考线
+    for v in (100, 80, 60, 40, 20, 0):
+        y = Y(v)
+        if v == 60:
+            out.append(f'<line class="ab-base" x1="0" y1="{y:.1f}" '
+                       f'x2="{w:.1f}" y2="{y:.1f}"/>')
         else:
-            cur.append((X(i), Y(v)))
-    if cur:
-        segs.append(cur)
-    for si, seg in enumerate(segs):
-        if len(seg) >= 2:
-            ps = " ".join(f"{x:.1f},{y:.1f}" for x, y in seg)
-            out.append(f'<polyline class="ab-ln {cl}" points="{ps}"/>')
-        last_seg = si == len(segs) - 1
-        for j, (x, y) in enumerate(seg):
-            is_last = last_seg and j == len(seg) - 1
-            out.append(f'<circle class="ab-dot {cl}{" cur" if is_last else ""}" '
-                       f'cx="{x:.1f}" cy="{y:.1f}" r="{3.2 if is_last else 1.8}"/>')
+            out.append(f'<line class="ab-grid" x1="22" y1="{y:.1f}" '
+                       f'x2="{w:.1f}" y2="{y:.1f}"/>')
+    for v in (100, 60, 0):
+        out.append(f'<text class="ab-tick" x="18" y="{Y(v) + 3.5:.1f}" '
+                   f'text-anchor="end">{v}</text>')
+
+    for k in _AB_ORDER:
+        vals: list[float | None] = []
+        for p in pts:
+            raw = (p.get("axes") or {}).get(k)
+            try:
+                vals.append(None if raw is None
+                            else max(0.0, min(100.0, float(raw))))
+            except (TypeError, ValueError):
+                vals.append(None)
+        if all(v is None for v in vals):
+            continue
+        cl = _AB_C.get(k, "na")
+        last_idx = max((i for i, v in enumerate(vals) if v is not None),
+                       default=-1)
+        segs: list[list[tuple[int, float, float]]] = []
+        cur: list[tuple[int, float, float]] = []
+        for i, v in enumerate(vals):
+            if v is None:
+                if cur:
+                    segs.append(cur)
+                    cur = []
+            else:
+                cur.append((i, _ab_x(i, n), Y(v)))
+        if cur:
+            segs.append(cur)
+        for seg in segs:
+            if len(seg) >= 2:
+                ps = " ".join(f"{x:.1f},{y:.1f}" for _, x, y in seg)
+                out.append(f'<polyline class="ab-ln {cl}" points="{ps}"/>')
+            for i, x, y in seg:
+                last = i == last_idx
+                out.append(f'<circle class="ab-dot {cl}{" cur" if last else ""}" '
+                           f'cx="{x:.1f}" cy="{y:.1f}" '
+                           f'r="{3.3 if last else 1.9}"/>')
     out.append("</svg>")
     return "".join(out)
 
 
 def _ab_xlabels(pts: list[dict]) -> str:
+    """期标签：放在图区内，百分比按共享横轴的 X(i) 定位（与折线点对齐）。"""
     n = len(pts)
     if not n:
         return ""
     spans = []
     for i, p in enumerate(pts):
-        if n == 1:
-            st = "left:50%;transform:translateX(-50%)"
-        elif i == 0:
-            st = "left:0"
-        elif i == n - 1:
-            st = "right:0"
-        else:
-            pct = (4.0 + i * (_AB_W - 8.0) / (n - 1)) / _AB_W * 100.0
-            st = f"left:{pct:.2f}%;transform:translateX(-50%)"
-        spans.append(f'<span style="{st}">{esc(p.get("label") or "")}</span>')
+        pct = _ab_x(i, n) / _AB_W * 100.0
+        spans.append(
+            f'<span style="left:{pct:.2f}%;transform:translateX(-50%)">'
+            f'{esc(p.get("label") or "")}</span>')
     return f'<div class="ab-xs">{"".join(spans)}</div>'
 
 
 def _ability(d: dict) -> str:
-    """能力雷达 + 六维趋势卡：雷达=本期形状，趋势=同底部趋势卡的各期分数。"""
+    """能力雷达 + 六维趋势卡：雷达=本期形状，趋势=六条线叠在同一 0–100 轴上。"""
     ab = d.get("ability") or {}
     pts = [p for p in (ab.get("points") or []) if isinstance(p, dict)]
     if not pts:
@@ -695,7 +716,7 @@ def _ability(d: dict) -> str:
     if not radar:
         return ""
 
-    rows = []
+    legend = []
     for k in _AB_ORDER:
         vals = [((p.get("axes") or {}).get(k)) for p in pts]
         v = vals[-1]
@@ -704,17 +725,18 @@ def _ability(d: dict) -> str:
         if v is not None and pv is not None:
             dlt = int(round(v)) - int(round(pv))
             if dlt > 0:
-                dtxt = f'<em class="abr-d up">▲{dlt}</em>'
+                dtxt = f'<em class="up">▲{dlt}</em>'
             elif dlt < 0:
-                dtxt = f'<em class="abr-d down">▼{abs(dlt)}</em>'
+                dtxt = f'<em class="down">▼{abs(dlt)}</em>'
             else:
-                dtxt = '<em class="abr-d">—</em>'
+                dtxt = '<em>—</em>'
         else:
-            dtxt = '<em class="abr-d">—</em>'
-        rows.append(
-            f'<div class="abr"><span class="abr-n">{_AB_SHORT[k]}</span>'
-            f'<b class="abr-v {"na" if v is None else _AB_C[k]}">{vtxt}</b>{dtxt}'
-            f'{_ab_spark(pts, k)}</div>')
+            dtxt = '<em>—</em>'
+        cl = _AB_C[k]
+        legend.append(
+            f'<div class="abl"><i class="{cl}"></i>'
+            f'<span>{_AB_SHORT[k]}</span>'
+            f'<b class="{"na" if v is None else cl}">{vtxt}</b>{dtxt}</div>')
 
     ov = cur.get("overall")
     ov_s = "—" if ov is None else f"{int(round(float(ov)))}"
@@ -732,6 +754,7 @@ def _ability(d: dict) -> str:
         dtxt = ""
     unit = str(ab.get("unit") or "")
     when = str(cur.get("date") or "")[5:]
+    chart = _ab_multi(pts)
     return (
         '<div class="card abil">'
         '<div class="ab-r">'
@@ -740,10 +763,12 @@ def _ability(d: dict) -> str:
         f'{radar}'
         '</div>'
         '<div class="ab-t">'
-        f'<div class="ab-h"><span>六维趋势 · 近 {len(pts)} {esc(unit)} · 0–100</span>'
+        f'<div class="ab-h"><span>六维趋势 · 近 {len(pts)} {esc(unit)} · 同轴 0–100</span>'
         f'<em>综合 <b>{ov_s}</b>{dtxt}</em></div>'
-        f'<div class="ab-rows">{"".join(rows)}</div>'
-        f'{_ab_xlabels(pts)}'
+        '<div class="ab-body">'
+        f'<div class="ab-leg">{"".join(legend)}</div>'
+        f'<div class="ab-fig">{chart}{_ab_xlabels(pts)}</div>'
+        '</div>'
         '</div>'
         '</div>'
     )
@@ -993,27 +1018,38 @@ b,i,em,small,.hn,.hn small,.mv,.hs b,.grp b{font-variant-numeric:tabular-nums}
 .abrd-dot.c5,.abrd-v.c5{fill:%(ab5)s}
 .abrd-dot.c6,.abrd-v.c6{fill:%(ab6)s}
 .abrd-dot.na,.abrd-v.na{fill:%(faint)s}
-.ab-rows{display:flex;flex-direction:column;justify-content:space-between;
-  margin-top:3px;flex:1 1 auto;min-height:0}
-.abr{display:grid;grid-template-columns:44px 32px 46px minmax(0,1fr);
-  align-items:center;column-gap:8px;height:20px}
-.abr-n{font-size:12px;color:%(mut)s;white-space:nowrap}
-.abr-v{font-size:16px;font-weight:600;text-align:right;line-height:1;
+.ab-body{display:flex;gap:12px;flex:1 1 auto;min-height:0;margin-top:3px}
+.ab-leg{flex:0 0 136px;min-width:0;display:flex;flex-direction:column;
+  justify-content:space-between;padding:9px 0 13px}
+.abl{display:grid;grid-template-columns:9px 28px minmax(0,1fr) 36px;
+  align-items:center;column-gap:5px;height:18px}
+.abl i{display:block;width:8px;height:8px;border-radius:50%}
+.abl i.c1{background:%(ab1)s}
+.abl i.c2{background:%(ab2)s}
+.abl i.c3{background:%(ab3)s}
+.abl i.c4{background:%(ab4)s}
+.abl i.c5{background:%(ab5)s}
+.abl i.c6{background:%(ab6)s}
+.abl span{font-size:12px;color:%(mut)s;white-space:nowrap}
+.abl b{font-size:14.5px;font-weight:600;line-height:1;
   font-variant-numeric:tabular-nums}
-.abr-v.c1{color:%(ab1)s}
-.abr-v.c2{color:%(ab2)s}
-.abr-v.c3{color:%(ab3)s}
-.abr-v.c4{color:%(ab4)s}
-.abr-v.c5{color:%(ab5)s}
-.abr-v.c6{color:%(ab6)s}
-.abr-v.na{color:%(faint)s}
-.abr-d{font-style:normal;font-size:11px;font-weight:600;color:%(faint)s;white-space:nowrap}
-.abr-d.up{color:%(ok)s}
-.abr-d.down{color:%(bad)s}
-.abr-s{display:block;width:100%;height:auto}
-.ab-base{stroke:%(line2)s;stroke-width:1;stroke-dasharray:3 4;opacity:.8}
-.ab-ln{fill:none;stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round}
-.ab-base{stroke:%(line2)s;stroke-width:1;stroke-dasharray:3 4;opacity:.85}
+.abl b.c1{color:%(ab1)s}
+.abl b.c2{color:%(ab2)s}
+.abl b.c3{color:%(ab3)s}
+.abl b.c4{color:%(ab4)s}
+.abl b.c5{color:%(ab5)s}
+.abl b.c6{color:%(ab6)s}
+.abl b.na{color:%(faint)s}
+.abl em{font-style:normal;font-size:10.5px;font-weight:600;color:%(faint)s;
+  text-align:right;white-space:nowrap}
+.abl em.up{color:%(ok)s}
+.abl em.down{color:%(bad)s}
+.ab-fig{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
+.ab-svg{display:block;width:100%;height:auto;overflow:visible}
+.ab-grid{stroke:%(line2)s;stroke-width:1;opacity:.4}
+.ab-tick{font-size:10px;fill:%(faint)s;font-variant-numeric:tabular-nums}
+.ab-base{stroke:%(line2)s;stroke-width:1;stroke-dasharray:3 4;opacity:.9}
+.ab-ln{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
 .ab-ln.c1{stroke:%(ab1)s}
 .ab-ln.c2{stroke:%(ab2)s}
 .ab-ln.c3{stroke:%(ab3)s}
@@ -1029,8 +1065,8 @@ b,i,em,small,.hn,.hn small,.mv,.hs b,.grp b{font-variant-numeric:tabular-nums}
 .ab-dot.c5{fill:%(ab5)s}
 .ab-dot.c6{fill:%(ab6)s}
 .ab-dot.na{fill:%(faint)s}
-.ab-dot.cur{stroke:%(surf)s;stroke-width:1.6}
-.ab-xs{position:relative;height:13px;flex:none;margin:1px 0 0 146px;
+.ab-dot.cur{stroke:%(surf)s;stroke-width:1.5}
+.ab-xs{position:relative;height:13px;flex:none;margin-top:1px;
   font-size:10.5px;color:%(faint)s}
 .ab-xs span{position:absolute;top:0;white-space:nowrap}
 
