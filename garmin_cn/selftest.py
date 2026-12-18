@@ -12964,9 +12964,24 @@ def run() -> int:
             assert _imp_a["score"]["big"] == "今日 ±0" and not _imp_a["new_best"], "单次课不应改能力分"
             assert "不推进 P0" in _imp_a["p0_txt"] and _imp_a["p0_hit"] is False
             _ih = RP._impact_html(_imp_a)
-            for _need in ("今日训练 → 能力画像", "imp-dims", "imp-d hit", "imp-d weak",
-                          "TSB <s>+3.6</s> →", "1509 m/h", "今日 ±0", "爬升 66 距 L4 强 差 9 分"):
+            for _need in ("今日训练 → 能力画像", "imp-main", "imp-radar", "imp-rsvg",
+                          "imp-shape", "imp-pt tgt", "imp-pt weak", "imp-lb tgt", "imp-lb weak",
+                          "本次指向", "P0 短板", "TSB <s>+3.6</s> →", "1509 m/h", "今日 ±0",
+                          "爬升 66 距 L4 强 差 9 分"):
                 assert _need in _ih, f"影响卡缺「{_need}」"
+            assert "imp-dims" not in _ih, "雷达版不应再渲染旧的六维小卡"
+            assert _ih.count("<text") == 6, "六维雷达轴标签数不对"
+            _rad0 = RP._imp_radar({}, None, None)
+            assert _rad0.count(">0</tspan>") == 6 and 'class="imp-shape"' in _rad0, \
+                "缺失维度时雷达应回 0 且仍画出六轴"
+            _radx = RP._imp_radar({"aerobic": 180, "speed": None, "climb": 66,
+                                   "endurance": 62.4, "late": -5, "recovery": 69.48},
+                                  "late", "late")
+            assert ">100</tspan>" in _radx and ">0</tspan>" in _radx and "imp-lb tgt weak" in _radx, \
+                "雷达数值没夹到 0–100 或主指向=P0 的样式缺失"
+            _ih2 = RP._impact_html(dict(_imp_a, targets=[], p0=""))
+            assert "当前六维 · 90 天滚动" in _ih2 and "imp-pt weak" not in _ih2, \
+                "无主指向/无 P0 时雷达图例没回退"
     assert RP._impact_html({"ok": True, "has_training": False}) == "", "无训练时不应渲染影响卡"
     assert RP._impact_html({"ok": False, "has_training": True}) == "", "impact 出错时不该硬渲染"
 

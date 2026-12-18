@@ -727,25 +727,37 @@ IMP_CSS = """
   color:var(--muted);white-space:nowrap}
 .imp-flag b{font-size:15px;font-weight:600;color:var(--cyan)}
 .imp-flag em{font-style:normal;font-size:10.5px;color:var(--muted)}
-.imp-dims{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:14px}
-.imp-d{border:1px solid var(--line-2);border-radius:10px;padding:8px 9px 7px;
-  background:var(--surface-2);min-width:0}
-.imp-dh{display:flex;align-items:baseline;justify-content:space-between;gap:4px}
-.imp-dh span{font-size:11.5px;color:var(--muted);white-space:nowrap}
-.imp-dh b{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
-.imp-d i{display:block;height:4px;border-radius:2px;background:rgba(9,14,22,.55);margin-top:5px;overflow:hidden}
-.imp-d i u{display:block;height:100%;border-radius:2px;text-decoration:none;
-  background:linear-gradient(90deg,#1D5FC4,var(--cyan))}
-.imp-d em{display:block;font-style:normal;font-size:10px;color:var(--muted);margin-top:4px;
-  min-height:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.imp-d.hit{border-color:var(--line-brand);background:var(--blue-soft)}
-.imp-d.hit .imp-dh b{color:var(--brand-ink)}
-.imp-d.hit em{color:var(--brand-ink)}
-.imp-d.weak{border-color:rgba(248,113,113,.4)}
-.imp-d.weak i u{background:linear-gradient(90deg,#7A2E2A,var(--red))}
-.imp-d.weak .imp-dh b{color:var(--red)}
-.imp-d.weak em{color:var(--red)}
-.imp-cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+.imp-main{display:grid;grid-template-columns:338px minmax(0,1fr);gap:12px;margin-top:14px;align-items:stretch}
+/* 六维雷达：当前能力形状 + 本次指向 / P0 短板；颜色全取主题变量 */
+.imp-radar{border:1px solid var(--line-2);border-radius:12px;padding:10px 8px 8px;
+  background:var(--surface-2);min-width:0;display:flex;flex-direction:column;justify-content:space-between}
+.imp-rh{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 5px;
+  font-size:11.5px;color:var(--muted);font-weight:600;letter-spacing:.3px}
+.imp-rh em{font-style:normal;font-size:10.5px;font-weight:400;color:var(--faint);letter-spacing:0}
+.imp-rsvg{display:block;width:100%;max-width:324px;height:auto;margin:2px auto 0;overflow:visible}
+.imp-ring{fill:none;stroke:var(--line);stroke-width:1}
+.imp-fair{fill:none;stroke:var(--brand);stroke-opacity:.48;stroke-width:1.2;stroke-dasharray:4 4}
+.imp-spoke{stroke:var(--line);stroke-width:1}
+.imp-shape{fill:var(--brand);fill-opacity:.15;stroke:var(--brand);stroke-width:2;stroke-linejoin:round}
+.imp-pt{fill:var(--brand);stroke:var(--surface-2);stroke-width:1.6}
+.imp-halo{fill:none;stroke-width:1.2}
+.imp-halo.tgt{stroke:var(--brand);stroke-opacity:.5}
+.imp-halo.weak{fill:var(--red);fill-opacity:.16;stroke:var(--red);stroke-opacity:.45}
+.imp-lb{font-size:12px;fill:var(--muted)}
+.imp-lb-v{font-size:15px;font-weight:700;fill:var(--ink);font-variant-numeric:tabular-nums}
+.imp-lb.tgt .imp-lb-n{fill:var(--brand-ink);font-weight:600}
+.imp-lb.tgt .imp-lb-v{fill:var(--brand-ink)}
+.imp-lb.weak .imp-lb-n{fill:var(--red);font-weight:600}
+.imp-lb.weak .imp-lb-v{fill:var(--red)}
+.imp-pt.tgt{fill:var(--brand)}
+.imp-pt.weak{fill:var(--red)}
+.imp-rl{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;padding:2px 5px 0;
+  font-size:10.5px;color:var(--muted)}
+.imp-rl span{display:inline-flex;align-items:center;gap:5px}
+.imp-rl i{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
+.imp-rl i.t{background:var(--brand)}
+.imp-rl i.p{background:var(--red)}
+.imp-cols{display:grid;grid-template-columns:1fr;gap:8px;min-width:0}
 .imp-col{border:1px solid var(--line-2);border-radius:12px;padding:12px;background:var(--surface-2);min-width:0}
 .imp-col h4{margin:0 0 6px;font-size:11.5px;font-weight:600;color:var(--muted);letter-spacing:.5px;
   display:flex;align-items:center;gap:6px}
@@ -762,10 +774,88 @@ IMP_CSS = """
 .imp-note{margin:12px 0 0;padding-top:11px;border-top:1px dashed var(--line-2);
   font-size:12.5px;line-height:1.65;color:var(--ink-2)}
 @media(max-width:720px){
-  .imp-dims{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .imp-main{grid-template-columns:1fr}
+  .imp-rsvg{max-width:330px}
   .imp-cols{grid-template-columns:1fr}
+  .imp-col{padding:10px 12px}
+}
+@media(max-width:380px){
+  .imp-rsvg{max-width:100%}
+  .imp-rh em{display:none}
 }
 """
+
+
+_IMP_SHORT = {"aerobic": "有氧", "speed": "速度", "climb": "爬升",
+              "endurance": "耐力", "late": "后程", "recovery": "恢复"}
+_IMP_ORDER = ["aerobic", "speed", "climb", "endurance", "late", "recovery"]
+
+
+def _imp_radar(axes: dict, target: str | None = None, p0: str | None = None) -> str:
+    """六维能力雷达（inline SVG，只读）：当前 90 天形状 + 本次指向 / P0 短板。
+
+    颜色全走 CSS 主题变量（.imp-* 类在 IMP_CSS），浅色 / 方舟皮肤自动跟随；
+    这里只出几何，不写死颜色。
+    """
+    import math
+    cx, cy, R = 170.0, 130.0, 96.0
+    n = len(_IMP_ORDER)
+
+    def pt(i: int, r: float) -> tuple[float, float]:
+        a = -math.pi / 2 + i * 2 * math.pi / n
+        return cx + r * math.cos(a), cy + r * math.sin(a)
+
+    def ring(r: float) -> str:
+        return " ".join(f"{x:.1f},{y:.1f}" for x, y in (pt(i, r) for i in range(n)))
+
+    vals: list[float] = []
+    pts: list[tuple[float, float]] = []
+    for i, k in enumerate(_IMP_ORDER):
+        try:
+            v = max(0.0, min(100.0, float(axes.get(k))))
+        except (TypeError, ValueError):
+            v = 0.0
+        vals.append(v)
+        pts.append(pt(i, R * v / 100.0))
+
+    out = ['<svg class="imp-rsvg" viewBox="0 0 340 256" role="img" '
+           'aria-label="六维能力雷达">']
+    for f in (0.2, 0.4, 0.6, 0.8, 1.0):
+        if abs(f - 0.6) < 1e-9:
+            out.append(f'<polygon class="imp-fair" points="{ring(R * f)}"/>')
+        else:
+            out.append(f'<polygon class="imp-ring" points="{ring(R * f)}"/>')
+    for i in range(n):
+        x, y = pt(i, R)
+        out.append(f'<line class="imp-spoke" x1="{cx:.0f}" y1="{cy:.0f}" '
+                   f'x2="{x:.1f}" y2="{y:.1f}"/>')
+    out.append('<polygon class="imp-shape" points="'
+               + " ".join(f"{x:.1f},{y:.1f}" for x, y in pts) + '"/>')
+    for i, k in enumerate(_IMP_ORDER):
+        x, y = pts[i]
+        is_t, is_p = (k == target), (k == p0)
+        if is_t or is_p:
+            cl = "imp-halo weak" if (is_p and not is_t) else "imp-halo tgt"
+            out.append(f'<circle class="{cl}" cx="{x:.1f}" cy="{y:.1f}" r="8.5"/>')
+        cl = "imp-pt" + (" tgt" if is_t else "") + (" weak" if is_p else "")
+        r = 4.4 if (is_t or is_p) else 3.3
+        out.append(f'<circle class="{cl}" cx="{x:.1f}" cy="{y:.1f}" r="{r}"/>')
+
+    anchors = ["middle", "start", "start", "middle", "end", "end"]
+    lx = [cx, cx + R * 0.866 + 11, cx + R * 0.866 + 11, cx,
+          cx - R * 0.866 - 11, cx - R * 0.866 - 11]
+    ly = [cy - R - 12, cy - R * 0.5 + 4.5, cy + R * 0.5 + 4.5, cy + R + 22,
+          cy + R * 0.5 + 4.5, cy - R * 0.5 + 4.5]
+    for i, k in enumerate(_IMP_ORDER):
+        cl = "imp-lb" + (" tgt" if k == target else "") + (" weak" if k == p0 else "")
+        out.append(
+            f'<text class="{cl}" x="{lx[i]:.1f}" y="{ly[i]:.1f}" '
+            f'text-anchor="{anchors[i]}">'
+            f'<tspan class="imp-lb-n">{_IMP_SHORT[k]}</tspan>'
+            f'<tspan class="imp-lb-v" dx="4">{int(round(vals[i]))}</tspan></text>'
+        )
+    out.append("</svg>")
+    return "".join(out)
 
 
 def _impact_html(imp: dict) -> str:
@@ -779,29 +869,19 @@ def _impact_html(imp: dict) -> str:
     stt = imp.get("state") or {}
     sc = imp.get("score") or {}
     main = imp.get("main") or {}
-    short = {"aerobic": "有氧", "speed": "速度", "climb": "爬升",
-             "endurance": "耐力", "late": "后程", "recovery": "恢复"}
-    order = ["aerobic", "speed", "climb", "endurance", "late", "recovery"]
-
-    dims = []
-    for k in order:
-        v = axes.get(k)
-        if v is None:
-            continue
-        cls = "imp-d"
-        tag = ""
-        if k == tgt:
-            cls += " hit"
-            tag = "本次指向"
-        if k == p0:
-            cls += " weak"
-            tag = "P0 命中" if k == tgt else "P0 短板"
-        w = max(0.0, min(100.0, float(v)))
-        dims.append(
-            f'<div class="{cls}"><div class="imp-dh"><span>{short.get(k, k)}</span>'
-            f'<b>{int(round(v))}</b></div>'
-            f'<i><u style="width:{w:.0f}%"></u></i><em>{tag}</em></div>'
-        )
+    short = _IMP_SHORT
+    radar = _imp_radar(axes, tgt, p0 or None)
+    leg = []
+    if tgt and p0 and tgt == p0:
+        leg.append(f'<span><i class="t"></i>本次指向 = P0 短板 {esc(short.get(tgt, tgt))}</span>')
+    else:
+        if tgt:
+            leg.append(f'<span><i class="t"></i>本次指向 {esc(short.get(tgt, tgt))}</span>')
+        if p0:
+            leg.append(f'<span><i class="p"></i>P0 短板 {esc(short.get(p0, p0))}</span>')
+    if not leg:
+        leg.append('<span>当前六维 · 90 天滚动</span>')
+    legend = "".join(leg)
 
     def _sg(x, d=1):
         try:
@@ -856,7 +936,12 @@ def _impact_html(imp: dict) -> str:
         f'<span class="imp-kind">{esc(main.get("kind_label") or "")}</span>'
         f'<div class="imp-sub">{esc(sub)} · 主课 {float(main.get("km") or 0):.1f} km / '
         f'{int(main.get("min") or 0)} 分钟</div></div>{flag}</div>'
-        f'<div class="imp-dims">{"".join(dims)}</div>'
+        '<div class="imp-main">'
+        '<div class="imp-radar">'
+        '<div class="imp-rh"><span>当前六维能力</span><em>90 天滚动 · 虚线 60 良好线</em></div>'
+        f'{radar}'
+        f'<div class="imp-rl">{legend}</div>'
+        '</div>'
         '<div class="imp-cols">'
         f'<div class="imp-col"><h4><i class="imp-n">1</i>今日状态影响</h4>'
         f'<div class="imp-big">{st_big}</div><p>{st_note}</p></div>'
@@ -865,6 +950,7 @@ def _impact_html(imp: dict) -> str:
         f'<div class="imp-col"><h4><i class="imp-n">3</i>能力分</h4>'
         f'<div class="imp-big">{sc_big}</div>'
         f'<p>{sc_note}{("；" + sc_next) if sc_next else ""}{p0_line}</p></div>'
+        '</div>'
         '</div>'
         f'<p class="imp-note">{esc(imp.get("headline") or "")}</p>'
         '</div>'
