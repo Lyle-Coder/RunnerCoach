@@ -1055,14 +1055,18 @@ def run() -> int:
     assert "planRefresh" in pp
     assert ('class="plan-hero"' in pp) or ("还没读到训练计划" in pp)
 
-    # ---- 同类训练对比（similar 归组/判读 + compare 页面 + 历史「同类」分段） --------
-    # 口径：爬楼按上行趟垂速、间歇跑按工作段配速、巡航跑按整公里配速、力量按动作类别容量；
-    # 同类型可多组（8km@E / 10km@E、力量A / 力量B）；页面服务端渲染，A/B/指标走查询参数。
+    # ---- 同类训练对比（结构指纹建议组 + 用户对比组 + compare/history 页面） ----
+    # 自动组按结构聚类（不按名称/距离拆组）；用户组由用户自己挑成员、起名、增删；
+    # 同一套 per-activity 会话构建与判读。合成库覆盖四类型 + 错类型拦截 + 增删改。
     from garmin_cn import compare as CMP
+    from garmin_cn import compareact as CA
+    from garmin_cn import comparegroups as CG
     from garmin_cn import similar as SM
 
     _cdir = Path(tempfile.mkdtemp())
-    _cdb = _cdir / "garmin.db"
+    _chome = _cdir / "home"
+    (_chome / "data").mkdir(parents=True)
+    _cdb = _chome / "data" / "garmin.db"
     _cst = Store(_cdb)
     _ctoday = dt.date.today()
     try:
@@ -1087,27 +1091,29 @@ def run() -> int:
                             "hr_avg": 135, "hr_max": 150})
             return out
 
-        def _km_laps(pace_s=300, n=2):
+        def _km_laps(pace_s=300, n=3):
+            # 与真实 E 跑一样：自动公里圈整条也标了 ACTIVE —— 不能因此被当间歇课
             return [{"dist_m": 1000.0, "dur_s": pace_s, "pace_s": pace_s,
                      "hr_avg": 145, "hr_max": 160, "cad": 185, "stride": 110,
-                     "pwr_avg": 250, "ele_gain": 5} for _ in range(n)]
+                     "pwr_avg": 250, "ele_gain": 5, "intensity": "ACTIVE"} for _ in range(n)]
 
         _add_act("c_s1", 21, "西安市 - W5 周四 12层×2", "running", 440, 148, 80,
                  {"calories": 210}, laps=_stair_laps(2, 100.0))
-        _add_act("c_s2", 14, "西安市 - W6 周四 12层×2", "running", 430, 146, 78,
+        _add_act("c_s2", 14, "随便起名爬楼", "running", 430, 146, 78,
                  {"calories": 205}, laps=_stair_laps(2, 95.0))
         _add_act("c_s3", 7, "西安市 - W7 周四 12层×1", "running", 220, 140, 40,
                  {}, laps=_stair_laps(1, 100.0))
+        # 巡航跑：两个 8km（3 圈）+ 两个 10km（10 圈）；自动组应合成一个 steady:e
         _add_act("c_e1", 21, "西安市 - W5 周五 8km@E", "running", 2400, 145, 67,
-                 {"averageSpeed": 3.33}, dist=8000.0, laps=_km_laps(300))
-        _add_act("c_e2", 14, "西安市 - W6 周五 8km@E", "running", 2300, 147, 70,
-                 {"averageSpeed": 3.48}, dist=8000.0, laps=_km_laps(287))
-        # 第二个巡航主题（同类型多组）：10km@E 各自成组，不混进 8km
+                 {"averageSpeed": 3.33}, dist=8000.0, laps=_km_laps(300, 3))
+        _add_act("c_e2", 14, "随便叫轻松跑", "running", 2300, 147, 70,
+                 {"averageSpeed": 3.48}, dist=8000.0, laps=_km_laps(287, 3))
         _add_act("c_e3", 28, "西安市 - W4 周六 10km@E", "running", 3050, 150, 90,
                  {"averageSpeed": 3.28}, dist=10000.0, laps=_km_laps(305, 10))
         _add_act("c_e4", 20, "西安市 - W5 周六 10km@E", "running", 2980, 152, 95,
                  {"averageSpeed": 3.36}, dist=10000.0, laps=_km_laps(298, 10))
-        # 力量：W5 / W7 同内容（后者加量），W6 名为力量A 但只有俯卧撑 → 不可比
+        # 力量：A 两节同动作构成（SQUAT/LUNGE）、B 两节（CRUNCH/PLANK）、
+        # 单节 PUSH_UP（名字写力量A但内容不同）→ 不成组也不粘到 A
         _add_act("c_t1", 21, "W5 周三 力量A 臀腿", "strength_training", 2100, 105, 20,
                  {"summarizedExerciseSets": [
                      {"category": "SQUAT", "sets": 4, "reps": 40, "duration": 600000},
@@ -1119,17 +1125,16 @@ def run() -> int:
                  {"summarizedExerciseSets": [
                      {"category": "SQUAT", "sets": 6, "reps": 60, "duration": 700000},
                      {"category": "LUNGE", "sets": 5, "reps": 50, "duration": 700000}]})
-        # 第二个力量主题（同类型多组）：力量B 核心
         _add_act("c_b1", 21, "W5 周五 力量B 核心", "strength_training", 1500, 102, 14,
                  {"summarizedExerciseSets": [
                      {"category": "CRUNCH", "sets": 4, "reps": 60, "duration": 400000},
                      {"category": "PLANK", "sets": 3, "reps": 0, "duration": 300000}]})
-        _add_act("c_b2", 14, "W6 周五 力量B 核心", "strength_training", 1600, 104, 16,
+        _add_act("c_b2", 14, "随便叫核心训练", "strength_training", 1600, 104, 16,
                  {"summarizedExerciseSets": [
                      {"category": "CRUNCH", "sets": 5, "reps": 75, "duration": 450000},
                      {"category": "PLANK", "sets": 4, "reps": 0, "duration": 360000}]})
         # 间歇跑：2×10min@T（圈无强度标记，按课名匹配 600s 取前 2 个）
-        # 与 4×10min@T（圈带 ACTIVE 标记）→ 同主题 10min@T，段数不同判「结构不同」
+        # 与 4×10min@T（圈带 WARMUP/ACTIVE/RECOVERY/COOLDOWN）→ 同主题 10min@T
         _add_act("c_i1", 18, "西安市 - W3 周二 2×10min@T", "running", 3061, 159, 151,
                  {"calories": 420}, dist=9880.0, laps=[
                      {"dist_m": 2656.8, "dur_s": 900.0, "pace_s": 339, "hr_avg": 145, "hr_max": 155},
@@ -1154,79 +1159,110 @@ def run() -> int:
     finally:
         _cst.conn.close()
 
-    _cg = SM.groups(_cdb, _ctoday)
-    _by = {g["id"]: g for g in (_cg.get("groups") or [])}
-    # 同类型多组：爬楼 1 组、巡航 2 组（8km/10km）、力量 2 组（A/B）、间歇 1 组
-    assert set(_by) == {"stair:12层", "steady:8km@E", "steady:10km@E",
-                        "strength:力量A 臀腿", "strength:力量B 核心", "interval:10min@T"},         f"多组归组不对：{sorted(_by)} / {_cg.get('errors')}"
-    # 爬楼：46 m / 100 s → 垂速 27.6；只有 1 趟的课要进「没并进这组」并写明理由
-    _sg = _by["stair:12层"]
-    assert _sg["n"] == 2 and _sg["sessions"][0]["v"] == 27.6, _sg["sessions"][0]
-    assert any("只有 1 趟" in x["why"] for x in _sg["how"]["excluded"]),         "只有 1 趟的爬楼课没被排除出对比组"
-    _sa, _sb = SM.find_indexes(_sg)
-    assert SM.judge(_sg["sessions"][_sa], _sg["sessions"][_sb], _sg)["tag"] == "进步 · 效率提升"
-    # 巡航跑：按整公里自动圈对齐，配速格式 mm′ss″；8km 与 10km 不混组
-    _eg = _by["steady:8km@E"]
-    _ea, _eb = SM.find_indexes(_eg)
-    assert _eg["sessions"][_ea]["sets"] == 2 and _eg["sessions"][_ea]["pace"] == 300
-    assert _by["steady:10km@E"]["sessions"][0]["sets"] == 10
-    assert CMP._fmt_pace(300) == "5′00″"
-    # 间歇跑：工作段只取 ACTIVE（无标记时按课名匹配），热身/恢复/冷身不进单元
-    _ig = _by["interval:10min@T"]
-    _ia, _ib = SM.find_indexes(_ig)
-    _iA, _iB = _ig["sessions"][_ia], _ig["sessions"][_ib]
-    assert (_iA["sets"], _iB["sets"]) == (2, 4), (_iA["sets"], _iB["sets"])
-    assert _iA["units"][0]["pace"] == 240 and _iA["units"][1]["pace"] == 245,         "2×10min 没按课名匹配到两个 600s 工作段（或把冷身圈算进来了）"
-    assert _iB["units"][0]["pace"] == 233 and _iB["units"][-1]["pace"] == 237
-    assert SM.judge(_iA, _iB, _ig)["tag"] == "结构不同 · 仅看单元均值"
-    # 力量：内容不同（Jaccard<50%）不可比；同内容才比容量，且默认配对跳过不可比的课
-    _tg = _by["strength:力量A 臀腿"]
-    _ts = _tg["sessions"]
-    assert SM.judge_strength(_ts[0], _ts[1])["tag"] == "内容不同 · 不可比",         "内容不同的力量课没被拦住（会误报容量退步）"
-    _ta, _tb = SM.find_indexes(_tg)
-    assert (_ta, _tb) == (0, 2), f"力量默认配对没跳过内容不同的课：{(_ta, _tb)}"
-    assert SM.judge_strength(_ts[_ta], _ts[_tb])["tag"] == "容量提升 · 加量"
-    # 旧链接兼容：/compare?g=stair 仍解析到该类型第一组
-    assert SM.resolve_group("stair", list(_by.values()))["id"] == "stair:12层"
-
-    # 页面：只读临时库（GARMIN_HOME 指过去），服务端渲染出图表/表格/返回链接
     _old_home = os.environ.get("GARMIN_HOME")
-    _chome = Path(tempfile.mkdtemp())
-    (_chome / "data").mkdir(parents=True)
-    shutil.copyfile(_cdb, _chome / "data" / "garmin.db")
     os.environ["GARMIN_HOME"] = str(_chome)
     try:
-        _ch = CMP.compare_page({"g": ["stair:12层"]})
-        assert "同类训练" in _ch and "<svg" in _ch and "cmp-best" in _ch, "对比页没渲染出图表/表格"
-        assert 'href="/history?mode=compare"' in _ch, "对比页返回没回「同类」分段"
-        # 两个显示修复的守卫：指标/多组分段可换行；同页切参数后锚回原位置
-        assert ".cmp .seg{" in CMP.CSS and "flex-wrap:wrap" in CMP.CSS,             "指标/多组分段没允许换行（360 宽手机会冲出卡片）"
-        assert 'id="cmp-focus"' in _ch and "rcCmpPos" in _ch and "sessionStorage" in _ch,             "切换指标/A-B 后没记住滚动位置，会跳回页面顶部"
-        _ch2 = CMP.compare_page({"g": ["stair:12层"], "a": ["0"], "b": ["1"], "metric": ["hr"]})
+        _cg = SM.groups()
+        _by = {g["id"]: g for g in (_cg.get("groups") or [])}
+        # 自动建议：爬楼 1、巡航 1（不分距离）、间歇 1、力量 2（按动作构成分簇）
+        assert set(_by) == {"stair:g45m", "steady:e", "interval:10min@T",
+                            "strength:SQUAT-LUNGE", "strength:CRUNCH-PLANK"}, \
+            f"结构指纹建议组不对：{sorted(_by)} / {_cg.get('errors')}"
+        _eg = _by["steady:e"]
+        assert _eg["n"] == 4 and {s["sets"] for s in _eg["sessions"]} == {3, 10}, \
+            "巡航跑没把 8km/10km 合到同一组，或 ACTIVE 自动圈被误判成间歇"
+        _sg = _by["stair:g45m"]
+        assert _sg["n"] == 2 and _sg["sessions"][0]["v"] == 27.6, _sg["sessions"][0]
+        assert any("只有 1 趟" in x["why"] for x in _sg["how"]["excluded"])
+        _ia, _ib = SM.find_indexes(_by["interval:10min@T"])
+        _ig = _by["interval:10min@T"]
+        _iA, _iB = _ig["sessions"][_ia], _ig["sessions"][_ib]
+        assert (_iA["sets"], _iB["sets"]) == (2, 4), (_iA["sets"], _iB["sets"])
+        assert _iA["units"][0]["pace"] == 240 and _iB["units"][-1]["pace"] == 237
+        assert SM.judge(_iA, _iB, _ig)["tag"] == "结构不同 · 仅看单元均值"
+        # 力量聚簇不看名字：随便叫核心训练也并入 CRUNCH/PLANK 簇；PUSH_UP 单节不成组
+        assert _by["strength:CRUNCH-PLANK"]["n"] == 2
+        assert _by["strength:SQUAT-LUNGE"]["n"] == 2
+        assert all("c_t2" != s["id"] for g in _cg["groups"] for s in g["sessions"])
+
+        # 用户对比组：从活动里挑（含不同距离 8km/10km）→ 建组 / 改名 / 加 / 移出 / 删
+        _sa = ([s["id"] for s in _eg["sessions"] if s["sets"] == 3][:2]
+               + [s["id"] for s in _eg["sessions"] if s["sets"] == 10][:1])
+        _r = CA.handle("create", {"name": ["我的巡航"], "aid": _sa,
+                                  "next": ["/history?mode=compare"]})
+        assert _r.get("ok") and _r["back"].startswith("/compare?u="), _r
+        _uid = _r["back"].split("u=")[-1]
+        assert CG.get(_uid)["name"] == "我的巡航" and CG.get(_uid)["kind"] == "steady"
+        _ch = CMP.compare_page({"u": [_uid]})
+        assert "我的巡航" in _ch and "管理这个对比组" in _ch and "/__compare/remove_act" in _ch
+        assert 'id="cmp-focus"' in _ch and "rcCmpPos" in _ch and "sessionStorage" in _ch, \
+            "切换指标/A-B 后没记住滚动位置"
+        _ch2 = CMP.compare_page({"u": [_uid], "a": ["0"], "b": ["1"], "metric": ["hr"]})
         assert 'class="ok" href="/compare?' in _ch2 and "均心率" in _ch2
-        _hl = CMP.groups_list_html()
-        assert "/compare?g=stair%3A" in _hl and "cmp-gcard" in _hl
-        _ch3 = CMP.compare_page({"g": ["strength:力量A 臀腿"]})
-        assert "逐动作对比" in _ch3, "力量组没走逐动作柱状图"
+        # 错类型加入被拦（力量课不能塞进巡航组）
+        _st = next(g for g in _cg["groups"] if g["kind"] == "strength")
+        _bad = CA.handle("add", {"gid": [_uid], "aid": [_st["sessions"][0]["id"]],
+                                 "next": ["/history?mode=list&pick=1"]})
+        assert not _bad["ok"] and "不符合" in _bad["msg"], _bad
+        _extra = [s["id"] for s in _eg["sessions"] if s["id"] not in _sa][:1]
+        _okadd = CA.handle("add", {"gid": [_uid], "aid": _extra,
+                                   "next": ["/history?mode=compare"]})
+        assert _okadd["ok"] and len(CG.get(_uid)["aids"]) == 4
+        _rn = CA.handle("rename", {"u": [_uid], "name": ["巡航 A"],
+                                   "next": [f"/compare?u={_uid}"]})
+        assert _rn["ok"] and CG.get(_uid)["name"] == "巡航 A"
+        assert CA.handle("remove_act", {"u": [_uid], "aid": _extra,
+                                        "next": [f"/compare?u={_uid}"]})["ok"]
+        assert CA.handle("remove_act", {"u": [_uid], "aid": _sa[0],
+                                        "next": [f"/compare?u={_uid}"]})["ok"]
+        _rm3 = CA.handle("remove_act", {"u": [_uid], "aid": _sa[1],
+                                        "next": [f"/compare?u={_uid}"]})
+        assert not _rm3["ok"] and "至少保留 2 次" in _rm3["msg"], _rm3
+        # 采纳自动建议组 → 成为用户组
+        _ad = CA.handle("adopt", {"g": ["interval:10min@T"],
+                                  "next": ["/history?mode=compare"]})
+        assert _ad["ok"] and "已采纳" in _ad["msg"], _ad
+        _auid = _ad["back"].split("u=")[-1]
+        _ha = CMP.compare_page({"u": [_auid]})
+        assert "逐段对比" in _ha and "管理这个对比组" in _ha
+        # 自动建议页 + 旧 kind 兼容 + 分段换行/采纳按钮
         _ch4 = CMP.compare_page({"g": ["interval:10min@T"]})
-        assert "逐段对比" in _ch4 and "段均配速" in _ch4 and "工作段均速" in _ch4,             "间歇跑页没走逐段对比 / 配速 KPI"
+        assert "逐段对比" in _ch4 and "段均配速" in _ch4 and "采纳为我的对比组" in _ch4
         _ch5 = CMP.compare_page({"g": ["stair"]})
-        assert "爬楼间歇 12层" in _ch5, "旧 kind 链接没兼容"
+        assert "爬楼间歇" in _ch5, "旧 kind 链接没兼容"
+        _chg = CMP.compare_page({"g": ["steady:e"]})
+        assert "巡航跑" in _chg
+        assert ".cmp .seg{" in CMP.CSS and "flex-wrap:wrap" in CMP.CSS, \
+            "指标/多组分段没允许换行（360 宽手机会冲出卡片）"
+        # 历史页：「我的对比组 + 系统建议」与挑活动建组模式
+        _hcmp = HW.history_page({"mode": ["compare"]})
+        assert "我的对比组" in _hcmp and "系统建议" in _hcmp and _uid in _hcmp
+        assert "/__compare/adopt" in _hcmp and "cmp-btn-mini" in _hcmp
+        _hpick = HW.history_page({"mode": ["list"], "pick": ["1"]})
+        assert "cmp-pickrow" in _hpick and 'name="aid"' in _hpick
+        assert "/__compare/create" in _hpick and "/__compare/add" in _hpick and "新建对比组" in _hpick
+        # 删除
+        for _du in (_uid, _auid):
+            _dl = CA.handle("delete", {"u": [_du], "next": ["/history?mode=compare"]})
+            assert _dl["ok"] and CG.get(_du) is None
     finally:
         if _old_home is None:
             os.environ.pop("GARMIN_HOME", None)
         else:
             os.environ["GARMIN_HOME"] = _old_home
-        shutil.rmtree(_chome, ignore_errors=True)
         shutil.rmtree(_cdir, ignore_errors=True)
-    _hcmp = HW.history_page({"mode": ["compare"]})
-    assert "同类" in _hcmp and "mode=compare" in _hcmp, "历史页缺「同类」分段"
-    if "查看对比" in _hcmp:
-        assert "/compare?g=" in _hcmp
+
     _srvsrc2 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
     assert '"/compare"' in _srvsrc2 and "compare_page" in _srvsrc2, "服务端没有 /compare 路由"
+    assert "/__compare/" in _srvsrc2 and "compareact" in _srvsrc2, "本地服务没接对比组写路由"
     _wb2 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
-    assert '"/app/compare"' in _wb2 and "href=\"/compare?" in _wb2,         "网页版没接住 /compare（历史页点「查看对比」会 404）"
+    assert '"/app/compare"' in _wb2 and "href=\"/compare?" in _wb2, \
+        "网页版没接住 /compare（历史页点「查看对比」会 404）"
+    assert 'action="/__compare/' in _wb2 and 'path.startswith("/app/compare/")' in _wb2, \
+        "网页版没接住对比组表单写操作（/__compare/* 需改写为 /app/compare/*）"
+    assert (ROOT / "server/web_compare.py").is_file(), "缺网页版对比组写子进程 web_compare.py"
+    assert "web_compare.py" in (ROOT / "deploy/install.sh").read_text(encoding="utf-8"), \
+        "安装脚本漏了 web_compare.py（线上会 Import/找不到脚本）"
     _wr2 = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
     assert 'kind == "compare"' in _wr2, "网页版渲染子进程没有 compare 分支"
 

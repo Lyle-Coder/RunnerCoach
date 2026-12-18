@@ -358,6 +358,9 @@ def history_page(qs: dict) -> str:
     mode = _one(qs, "mode", "list")
     if mode not in ("list", "week", "month", "year", "compare"):
         mode = "list"
+    pick = mode == "list" and _one(qs, "pick") == "1"
+    addto = _one(qs, "addto")
+    page_msg = _one(qs, "msg")
     try:
         offset = max(0, int(_one(qs, "offset", "0") or 0))
     except ValueError:
@@ -525,11 +528,12 @@ def history_page(qs: dict) -> str:
         grouping = ui.sec("按年份", switch + chart
                           + '<div style="margin-top:10px">' + groups + '</div>')
     elif mode == "compare":
-        # 同类训练对比：按课程主题自动归组，点卡片进 /compare?g=…
-        # 口径与判读都在 similar.py，页面在 compare.py；这里只摆入口卡片。
+        # 同类训练对比：我的对比组（手动注册）+ 系统建议（结构指纹）
+        # 口径与判读在 similar.py，用户组在 comparegroups.py，页面在 compare.py。
         from . import compare as _CMP
 
-        grouping = ui.sec("同类训练", switch + _CMP.groups_list_html())
+        _m = f'<div class="cmp-msg">{_esc(page_msg)}</div>' if page_msg else ""
+        grouping = ui.sec("同类训练", switch + _m + _CMP.groups_list_html())
     else:
         grouping = ui.sec("按周期查看", switch)
 
@@ -579,40 +583,91 @@ def history_page(qs: dict) -> str:
                                    right_pad=4.0, tr_cls="rb-tr", mu_cls="rb-mu")
             return svg
 
-        rows = "".join(
-            ui.row(_IC.sport_ico(str(i.get("type") or i.get("kind") or "")),
-                   f"{i.get('date')} {i.get('start')} · {i.get('name')}",
-                   f"{i.get('dist', 0):.2f} km · {i.get('metric_text') or i.get('pace')} · "
-                   f"时长 {i.get('dur')} · 心率 {i.get('hr') or '—'}",
-                   aid=str(i.get("id") or ""), tone="b", bg=_art(i))
-            for i in items)
-        if not rows:
-            # 空态即入口（引导设计 §5）：筛选筛空了和一条记录都没有是两件事，
-            # 前者给「清除筛选」，后者给「去连接数据源」，别都写「暂无数据」。
-            _any = int(total.get("count") or 0) > 0
-            _filtered = _any and (bool(start or end) or stats_kind != "run")
-            if not _any:
-                rows = ('<div class="empty">还没有活动记录。</div>'
-                        '<a class="gaprow" href="/me">还没有连接数据源'
-                        '<b>去连接 →</b></a>')
-            elif _filtered:
-                rows = (f'<div class="empty">这段时间没有{sport_name}记录。'
-                        '可以扩大日期范围，或换个运动类型。</div>'
-                        '<a class="gaprow" href="/history?mode=list">清除筛选'
-                        '<b>看全部活动 →</b></a>')
-            else:
-                rows = ('<div class="empty">这段时间没有更多活动了。</div>'
-                        '<a class="gaprow" href="/history?mode=list">回到最新'
-                        '<b>看最近的活动 →</b></a>')
+        if pick:
+            # 「挑活动建对比组」模式（?pick=1）：行变多选 checkbox，整页一个 POST 表单。
+            # 不需要原生改动：本地 serve / 网页版都接 `/__compare/<act>` 写路由。
+            def _pick_row(i):
+                aid = _esc(i.get("id") or "")
+                title = f"{i.get('date')} {i.get('start')} · {i.get('name')}"
+                desc = (f"{i.get('dist', 0):.2f} km · {i.get('metric_text') or i.get('pace')} · "
+                        f"时长 {i.get('dur')} · 心率 {i.get('hr') or '—'}")
+                return (f'<label class="row cmp-pickrow">'
+                        f'<input class="cmp-pick-cb" type="checkbox" name="aid" value="{aid}">'
+                        f'<span class="cmp-pick-main"><span class="cmp-pick-t">{_esc(title)}</span>'
+                        f'<span class="cmp-pick-d">{_esc(desc)}</span></span></label>')
+
+            _pr = "".join(_pick_row(i) for i in items)
+            if not _pr:
+                _pr = '<div class="empty">这个范围没有可选活动。</div>'
+            from . import comparegroups as _CG
+
+            _ugs = _CG.list_groups()
+            _sel_opts = "".join(
+                f'<option value="{_esc(u.get("id"))}"'
+                f'{" selected" if u.get("id") == addto else ""}>'
+                f'{_esc(u.get("name"))}（{len(u.get("aids") or [])} 次）</option>'
+                for u in _ugs)
+            _sel_add = ((f'<select name="gid" aria-label="选择已有对比组">{_sel_opts}</select>'
+                         '<button class="btn" type="submit">加入所选对比组</button>'
+                         '<span class="cmp-muted">或</span>') if _ugs else '')
+            _next = "/history?mode=list&pick=1" + (f"&addto={addto}" if addto else "")
+            _msg_html = (f'<div class="cmp"><div class="cmp-msg">{_esc(page_msg)}</div></div>'
+                         if page_msg else "")
+            _pick_head = (
+                '<div class="cmp-pickbar">'
+                '<b>勾选 2 次以上结构相近的活动</b>'
+                '<span class="cmp-muted">系统按分圈/动作组自动识别类型；活动名字不规整也能建组</span>'
+                '</div>')
+            _pick_foot = (
+                '<div class="cmp-pickbar">'
+                f'<input type="hidden" name="next" value="{_esc(_next)}">'
+                + _sel_add +
+                '<input type="text" name="name" maxlength="40" placeholder="新对比组名称（可留空自动起名）">'
+                '<button class="btn primary" type="submit" formaction="/__compare/create">新建对比组</button>'
+                '<a class="chip" href="/history?mode=list">取消</a>'
+                '</div>')
+            rows = (_msg_html +
+                    '<form method="post" action="/__compare/add" class="cmp-pickform">'
+                    + _pick_head + _pr + _pick_foot + '</form>')
+        else:
+            rows = "".join(
+                ui.row(_IC.sport_ico(str(i.get("type") or i.get("kind") or "")),
+                       f"{i.get('date')} {i.get('start')} · {i.get('name')}",
+                       f"{i.get('dist', 0):.2f} km · {i.get('metric_text') or i.get('pace')} · "
+                       f"时长 {i.get('dur')} · 心率 {i.get('hr') or '—'}",
+                       aid=str(i.get("id") or ""), tone="b", bg=_art(i))
+                for i in items)
+            if not rows:
+                # 空态即入口（引导设计 §5）：筛选筛空了和一条记录都没有是两件事，
+                # 前者给「清除筛选」，后者给「去连接数据源」，别都写「暂无数据」。
+                _any = int(total.get("count") or 0) > 0
+                _filtered = _any and (bool(start or end) or stats_kind != "run")
+                if not _any:
+                    rows = ('<div class="empty">还没有活动记录。</div>'
+                            '<a class="gaprow" href="/me">还没有连接数据源'
+                            '<b>去连接 →</b></a>')
+                elif _filtered:
+                    rows = (f'<div class="empty">这段时间没有{sport_name}记录。'
+                            '可以扩大日期范围，或换个运动类型。</div>'
+                            '<a class="gaprow" href="/history?mode=list">清除筛选'
+                            '<b>看全部活动 →</b></a>')
+                else:
+                    rows = ('<div class="empty">这段时间没有更多活动了。</div>'
+                            '<a class="gaprow" href="/history?mode=list">回到最新'
+                            '<b>看最近的活动 →</b></a>')
+            rows = ('<div class="tags" style="margin:8px 0 2px">'
+                    '<a class="chip" href="/history?mode=list&pick=1">＋ 挑活动建对比组</a>'
+                    '<span class="note">自己选成员、起名，不依赖活动名称</span></div>') + rows
 
         pager = '<div class="pager">'
+        _pickq = {"pick": "1" if pick else "", "addto": addto if pick else ""}
         if offset:
             pager += (f'<a class="btn" href="/history?'
-                      f'{_q(mode="list", start=start, end=end, type=kind, offset=max(0, offset - PAGE))}" '
+                      f'{_q(mode="list", start=start, end=end, type=kind, offset=max(0, offset - PAGE), **_pickq)}" '
                       f'data-nopush>↑ 较新的活动</a>')
         if r.get("has_more"):
             pager += (f'<a class="btn primary" href="/history?'
-                      f'{_q(mode="list", start=start, end=end, type=kind, offset=offset + PAGE)}" '
+                      f'{_q(mode="list", start=start, end=end, type=kind, offset=offset + PAGE, **_pickq)}" '
                       f'data-nopush>↓ 加载更早的活动</a>')
         pager += '</div>'
 
@@ -650,7 +705,7 @@ def history_page(qs: dict) -> str:
 
     body = ui.sec("概览", hero + gap_note) + grouping + detail
     page_css = ""
-    if mode == "compare":
+    if mode == "compare" or pick:
         from . import compare as _CMP
 
         page_css = _CMP.CSS

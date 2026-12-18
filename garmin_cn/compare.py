@@ -11,6 +11,7 @@ import html
 import math
 from urllib.parse import urlencode
 
+from . import comparegroups as CG
 from . import similar as SM
 from . import ui
 
@@ -730,50 +731,126 @@ def _pair_line(g: dict, A: dict, B: dict) -> str:
     return f'最近对比 {A.get("week")} → {B.get("week")}：{main}'
 
 
-def _group_card(g: dict) -> str:
-    S = g.get("sessions") or []
+def _user_group_card(ug: dict) -> str:
+    g = SM.build_user_group(ug)
+    uid = _esc(ug.get("id"))
+    kind_lbl = SM.KIND_LABEL.get(ug.get("kind") or "", "对比组")
+    name = _esc(ug.get("name") or "对比组")
+    if not g or len(g.get("sessions") or []) < 2:
+        n_aids = len(ug.get("aids") or [])
+        return (f'<div class="card cmp-gcard">'
+                f'<div class="cmp-vrow"><a class="cmp-gc-t" href="/compare?u={uid}">{name}</a>'
+                f'<span class="cmp-pill flat">待补充</span></div>'
+                f'<div class="cmp-gc-s">{_esc(kind_lbl)} · {n_aids} 次记录（其中可对齐活动不足 2 次）</div>'
+                f'<div class="cmp-gc-foot"><span class="cmp-muted">手动对比组</span>'
+                f'<a class="cmp-gc-go" href="/compare?u={uid}">查看 / 管理 ›</a></div></div>')
+    S = g["sessions"]
     a, b = SM.find_indexes(g)
-    A, B = S[a], S[b]
-    j = SM.judge(A, B, g)
-    return (f'<a class="card cmp-gcard" href="/compare?{_q(g=g.get("id"))}" data-nopush>'
-            f'<div class="cmp-vrow"><span class="cmp-gc-t">{_esc(g.get("head"))}</span>'
+    j = SM.judge(S[a], S[b], g)
+    return (f'<div class="card cmp-gcard">'
+            f'<div class="cmp-vrow"><a class="cmp-gc-t" href="/compare?u={uid}">{name}</a>'
             f'<span class="cmp-pill {_esc(j["cls"])}">{_esc(j["tag"])}</span></div>'
-            f'<div class="cmp-gc-s">{_esc(g.get("subline"))}</div>'
-            f'<div class="cmp-gc-k">{_esc(_pair_line(g, A, B))}</div>'
-            f'<div class="cmp-gc-go">查看对比 ›</div></a>')
+            f'<div class="cmp-gc-s">{_esc(g.get("subline") or "")}</div>'
+            f'<div class="cmp-gc-k">{_esc(_pair_line(g, S[a], S[b]))}</div>'
+            f'<div class="cmp-gc-foot"><span class="cmp-muted">手动对比组</span>'
+            f'<a class="cmp-gc-go" href="/compare?u={uid}">查看对比 ›</a></div></div>')
+
+
+def _suggest_card(g: dict) -> str:
+    S = g.get("sessions") or []
+    if len(S) < 2:
+        return ""
+    a, b = SM.find_indexes(g)
+    j = SM.judge(S[a], S[b], g)
+    href = f'/compare?{_q(g=g.get("id"))}'
+    return (f'<div class="card cmp-gcard">'
+            f'<div class="cmp-vrow"><a class="cmp-gc-t" href="{_esc(href)}">{_esc(g.get("head"))}</a>'
+            f'<span class="cmp-pill {_esc(j["cls"])}">{_esc(j["tag"])}</span></div>'
+            f'<div class="cmp-gc-s">{_esc(g.get("subline") or "")}</div>'
+            f'<div class="cmp-gc-k">{_esc(_pair_line(g, S[a], S[b]))}</div>'
+            f'<div class="cmp-gc-foot">'
+            f'<form method="post" action="/__compare/adopt" class="cmp-inline">'
+            f'<input type="hidden" name="g" value="{_esc(g.get("id"))}">'
+            f'<input type="hidden" name="next" value="/history?mode=compare">'
+            f'<button class="cmp-btn-mini" type="submit">采纳为我的对比组</button></form>'
+            f'<a class="cmp-gc-go" href="{_esc(href)}">查看对比 ›</a></div></div>')
 
 
 def groups_list_html(data: dict | None = None) -> str:
-    """历史页 `mode=compare` 的组卡片列表（无数据时给出空态引导）。"""
+    """历史页 `mode=compare`：我的对比组（用户注册）+ 系统建议（结构指纹）。"""
     data = data or SM.groups()
     gs = data.get("groups") or []
-    if not gs:
-        return ('<div class="cmp"><div class="card"><div class="empty"><b>还没有可对比的同类训练</b>'
-                '完成同一主题的训练 2 次以上（例如固定周四的爬楼间歇、固定距离的 8km@E、'
-                '同一套力量课），这里会自动出现对比组。</div></div></div>')
-    return ('<div class="cmp"><div class="cmp-glist">'
-            + "".join(_group_card(g) for g in gs) + '</div></div>')
+    ugs = CG.list_groups()
+    parts = ['<div class="cmp">']
+    parts.append('<div class="cmp-topbar">'
+                 '<a class="chip" href="/history?mode=list&pick=1">＋ 从活动列表挑活动建组</a>'
+                 '<span class="cmp-muted">自己挑成员、自己起名，不依赖活动名称</span></div>')
+    parts.append('<div class="cmp-sec-h">我的对比组</div>')
+    if ugs:
+        parts.append('<div class="cmp-glist">'
+                     + "".join(_user_group_card(u) for u in ugs) + '</div>')
+    else:
+        parts.append('<div class="card"><div class="empty">还没有自己的对比组。'
+                     '可以采纳下面的建议组，或点「从活动列表挑活动建组」自己勾选 2 次以上结构相近的训练。</div></div>')
+    parts.append('<div class="cmp-sec-h">系统建议（按结构指纹自动发现，与活动名称无关；采纳后可改名 / 增删）</div>')
+    if gs:
+        parts.append('<div class="cmp-glist">'
+                     + "".join(_suggest_card(g) for g in gs
+                               if len(g.get("sessions") or []) >= 2) + '</div>')
+    else:
+        parts.append('<div class="card"><div class="empty">暂无系统建议：有至少 2 次同结构训练'
+                     '（爬楼间歇 / 间歇跑 / 整公里巡航跑 / 同动作构成的力量课）时会自动出现。</div></div>')
+    parts.append('</div>')
+    return "".join(parts)
 
 
 # ---- 整页 ------------------------------------------------------------------
-def compare_page(qs: dict) -> str:
-    gid = _one(qs, "g")
-    g, data = SM.get_group(gid)
-    groups = data.get("groups") or []
-    if not g:
-        return ui.page(
-            "COMPARE · 同类训练", "同类训练对比",
-            "完成同一主题的训练 2 次以上，这里会自动出现对比组。",
-            '<div class="cmp"><div class="card"><div class="empty"><b>还没有可对比的同类训练</b>'
-            '例如固定周四的爬楼间歇、固定距离的 8km@E、同一套力量课——练到第 2 次就会出现在「历史 → 同类」。'
-            '</div></div></div>',
-            ui.chip("只读本地数据 · 离线可用"),
-            back=("返回同类训练", "/history?mode=compare"), css=CSS)
+def _missing_page(title: str, lede: str, msg: str, is_user: bool = False,
+                  extra_link: str = "") -> str:
+    body = (f'<div class="cmp"><div class="card"><div class="empty">{_esc(msg)}</div>'
+            '<div class="cmp-topbar"><a class="chip" href="/history?mode=compare">← 同类训练</a>'
+            + extra_link + '</div></div></div>')
+    return ui.page("COMPARE · 同类训练", title, lede, body,
+                   ui.chip("我的对比组" if is_user else "只读本地数据 · 离线可用"),
+                   back=("返回同类训练", "/history?mode=compare"), css=CSS)
 
-    S = g["sessions"]
+
+def compare_page(qs: dict) -> str:
+    uid = _one(qs, "u")
+    is_user = bool(uid)
+    ug = None
+    data = {}
+    if is_user:
+        ug = CG.get(uid)
+        g = SM.build_user_group(ug) if ug else None
+        if not ug or not g:
+            return _missing_page(
+                "对比组不存在", "这个对比组可能已删除。",
+                "返回「同类」可以重新采纳建议组，或从活动列表自己挑活动建组。", True,
+                '<a class="chip" href="/history?mode=list&pick=1">＋ 从活动列表挑活动建组</a>')
+    else:
+        g, data = SM.get_group(_one(qs, "g"))
+        if not g:
+            return _missing_page(
+                "同类训练对比", "可以自己挑活动建组，或等系统按结构发现建议组。",
+                "还没有可对比的同类训练：去「历史 → 活动列表」选择 2 次以上结构相近的活动（任何名字都行）就能建自己的对比组。",
+                False,
+                '<a class="chip" href="/history?mode=list&pick=1">＋ 从活动列表挑活动建组</a>')
+
+    S = g.get("sessions") or []
+    n = len(S)
+    if n < 2:
+        extra = (f'<a class="chip" href="/history?mode=list&pick=1&addto={_esc(uid)}">＋ 添加活动</a>'
+                 if is_user else '')
+        return _missing_page(
+            g.get("name") or g.get("head") or "对比组",
+            "至少需要 2 次可对齐的活动才能对比。",
+            "这个对比组里可对齐的活动不足 2 次（活动可能已被删除）。可以添加活动，或删除这个对比组。",
+            is_user, extra)
+
     da, db = SM.find_indexes(g)
-    a = _idx(qs, "a", len(S), da)
-    b = _idx(qs, "b", len(S), db)
+    a = _idx(qs, "a", n, da)
+    b = _idx(qs, "b", n, db)
     key = _one(qs, "metric")
     metrics = g.get("metrics") or []
     if key not in metrics:
@@ -782,11 +859,56 @@ def compare_page(qs: dict) -> str:
     kind = g.get("kind") or ""
     m = METRICS.get(key) or METRICS["v"]
 
-    # 顶部：组切换
-    chips = '<div class="seg cmp-groups">' + "".join(
-        f'<a class="{"ok" if gg.get("id") == g.get("id") else ""}" '
-        f'href="/compare?{_q(g=gg.get("id"))}" data-nopush>{_esc(gg.get("chips"))}</a>'
-        for gg in groups) + '</div>'
+    msg = _one(qs, "msg")
+    msg_html = f'<div class="cmp-msg">{_esc(msg)}</div>' if msg else ""
+    ref_key = "u" if is_user else "g"
+    ref_val = ug["id"] if is_user else g.get("id")
+    keep = {ref_key: ref_val}
+
+    # 顶部：用户组=返回/添加/管理；自动组=组切换 + 采纳按钮
+    if is_user:
+        top = ('<div class="cmp-topbar">'
+               '<a class="chip" href="/history?mode=compare">← 全部对比组</a>'
+               f'<a class="chip" href="/history?mode=list&pick=1&addto={_esc(ug["id"])}">＋ 添加活动</a>'
+               '</div>')
+        members = []
+        for s in sorted(S, key=lambda x: x.get("date") or "", reverse=True):
+            members.append(
+                f'<div class="cmp-mit"><span>{_esc(s.get("week"))} · '
+                f'{_esc(_md2(s.get("date") or ""))} · {_esc(s.get("short") or s.get("name") or "")}</span>'
+                f'<form method="post" action="/__compare/remove_act" class="cmp-inline">'
+                f'<input type="hidden" name="u" value="{_esc(uid)}">'
+                f'<input type="hidden" name="aid" value="{_esc(s.get("id"))}">'
+                f'<input type="hidden" name="next" value="/compare?u={_esc(uid)}">'
+                f'<button class="cmp-btn-mini" type="submit">移出</button></form></div>')
+        manage = (
+            '<details class="cmp-manage"><summary>管理这个对比组（改名 / 成员 / 删除）</summary>'
+            '<div class="cmp-fold">'
+            '<form method="post" action="/__compare/rename" class="cmp-rename">'
+            f'<input type="hidden" name="u" value="{_esc(uid)}">'
+            f'<input type="hidden" name="next" value="/compare?u={_esc(uid)}">'
+            f'<label>组名 <input type="text" name="name" maxlength="40" required '
+            f'value="{_esc(g.get("name"))}"></label>'
+            '<button class="btn" type="submit">保存</button></form>'
+            f'<div class="cmp-mht">成员（{n} 次，按时间倒序）</div>' + "".join(members) +
+            '<form method="post" action="/__compare/delete" class="cmp-del" '
+            "onsubmit=\"return confirm('删除这个对比组？不会删除活动记录。')\">"
+            f'<input type="hidden" name="u" value="{_esc(uid)}">'
+            '<input type="hidden" name="next" value="/history?mode=compare">'
+            '<button class="btn cmp-danger" type="submit">删除对比组</button></form>'
+            '</div></details>')
+        head_block = msg_html + top + manage
+    else:
+        groups = data.get("groups") or []
+        seg = ('<div class="seg cmp-groups">' + "".join(
+            f'<a class="{"ok" if gg.get("id") == g.get("id") else ""}" '
+            f'href="/compare?{_q(g=gg.get("id"))}" data-nopush>{_esc(gg.get("chips"))}</a>'
+            for gg in groups) + '</div>')
+        adopt = ('<form method="post" action="/__compare/adopt" class="cmp-inline">'
+                 f'<input type="hidden" name="g" value="{_esc(g.get("id"))}">'
+                 f'<input type="hidden" name="next" value="/compare?{_esc(_q(g=g.get("id")))}">'
+                 '<button class="cmp-btn-mini" type="submit">采纳为我的对比组</button></form>')
+        head_block = msg_html + f'<div class="cmp-topbar">{seg}{adopt}</div>'
 
     # 逐单元对比
     if kind == "strength":
@@ -804,10 +926,9 @@ def compare_page(qs: dict) -> str:
             f'<option value="{i}"{" selected" if i == sel else ""}>{_esc(sess_label(s))}</option>'
             for i, s in enumerate(S))
 
-    link_keep = {"g": g.get("id"), "a": a, "b": b}
     metric_links = "".join(
         f'<a class="{"ok" if k == key else ""}" '
-        f'href="/compare?{_q(**dict(link_keep, metric=k))}" data-nopush>'
+        f'href="/compare?{_q(**dict(keep, a=a, b=b, metric=k))}" data-nopush>'
         f'{_esc((METRICS.get(k) or {}).get("label") or k)}</a>'
         for k in metrics)
 
@@ -828,7 +949,7 @@ def compare_page(qs: dict) -> str:
         f'<div class="cmp-hrow"><h3>{_esc(sec_title)}</h3>'
         f'<span class="cmp-muted">{_esc(sec_side)}</span></div>'
         f'<form class="cmp-abl" method="get" action="/compare" data-nopush>'
-        f'<input type="hidden" name="g" value="{_esc(g.get("id"))}">'
+        f'<input type="hidden" name="{ref_key}" value="{_esc(ref_val)}">'
         f'<input type="hidden" name="metric" value="{_esc(key)}">'
         f'<label><span>A</span><select name="a" '
         f'onchange="if(this.form.requestSubmit)this.form.requestSubmit();else this.form.submit()">'
@@ -843,8 +964,8 @@ def compare_page(qs: dict) -> str:
         f'<div class="cmp-legend">{legend}</div>'
         f'<p class="cmp-hint">{_esc(g.get("focusHint") or "")}</p>'
         f'<div class="cmp-quick">'
-        f'<a class="chip" href="/compare?{_q(g=g.get("id"), a=max(0, len(S) - 2), b=len(S) - 1, metric=key)}" data-nopush>最近两次</a>'
-        f'<a class="chip" href="/compare?{_q(g=g.get("id"), a=0, b=len(S) - 1, metric=key)}" data-nopush>首尾对比</a>'
+        f'<a class="chip" href="/compare?{_q(**dict(keep, a=max(0, n - 2), b=n - 1, metric=key))}" data-nopush>最近两次</a>'
+        f'<a class="chip" href="/compare?{_q(**dict(keep, a=0, b=n - 1, metric=key))}" data-nopush>首尾对比</a>'
         f'<span class="cmp-muted">快速对比</span></div></div>')
 
     # 趋势卡
@@ -870,7 +991,7 @@ def compare_page(qs: dict) -> str:
         sub_body = _scatter(S, g)
     trend = (
         '<div class="card">'
-        f'<div class="cmp-hrow"><h3>全部 {g.get("n")} 次 · 趋势</h3>'
+        f'<div class="cmp-hrow"><h3>全部 {n} 次 · 趋势</h3>'
         f'<span class="cmp-muted">{_esc(g.get("hollowTip") or "")}</span></div>'
         f'<div class="cmp-mini-grid">{"".join(mini_cells)}</div>'
         f'<div class="cmp-mini-h" style="margin-top:10px">{sub_head}</div>'
@@ -888,22 +1009,22 @@ def compare_page(qs: dict) -> str:
             '<p class="cmp-hint">判断训练效果前先看条件：如果本次睡眠/HRV 更差却练得更好，提升更可信；'
             '如果条件明显更好，进步可能要打折扣。</p></div>')
 
+    fold_q = "手动对比组" if is_user else f'这 {n} 次是怎么归到一组的？'
     folds = (
-        '<div class="card"><details class="fold">'
-        f'<summary>这 {g.get("n")} 次是怎么归到一组的？<span class="fx">›</span></summary>'
+        f'<div class="card"><details class="fold">'
+        f'<summary>{_esc(fold_q)}<span class="fx">›</span></summary>'
         f'<div class="foldbody cmp-fold">{_how_body(g)}</div></details></div>'
         '<div class="card"><details class="fold">'
         '<summary>判定口径与局限<span class="fx">›</span></summary>'
         f'<div class="foldbody cmp-fold">{_notes_body(g)}</div></details></div>')
 
-    body = (f'<div class="cmp">{chips}{_judge_html(A, B, g)}{focus}{trend}{tbl}{cond}{folds}</div>'
+    body = (f'<div class="cmp">{head_block}{_judge_html(A, B, g)}{focus}{trend}{tbl}{cond}{folds}</div>'
             + SCROLL_JS)
     return ui.page(
         "COMPARE · 同类训练", g.get("head") or "同类训练对比",
         g.get("subline") or "",
-        body, ui.chip("只读本地数据 · 离线可用"),
+        body, ui.chip("我的对比组 · 当前端保存" if is_user else "系统建议 · 只读本地数据"),
         back=("返回同类训练", "/history?mode=compare"), css=CSS)
-
 
 # 同页参数切换（指标 / A-B / 快速对比 / 切组）走 location.replace 整页刷新，
 # 刷新后浏览器默认回到顶部。这里在离开前记住「逐单元对比卡」相对视口的偏移，
@@ -930,7 +1051,10 @@ SCROLL_JS = '''<script>
   }, true);
   document.addEventListener('submit', function(e){
     var f = e.target;
-    if (f && f.closest && f.closest('.cmp')) save();
+    if (!f || !f.closest || !f.closest('.cmp')) return;
+    var act = (f.getAttribute && f.getAttribute('action')) || '';
+    if (act.indexOf('/delete') >= 0) return;   // 删组后回列表，别留旧锚点
+    save();
   }, true);
   // 兜底：旧 WebView 没有 requestSubmit，onchange 调 form.submit() 不触发 submit 事件
   document.addEventListener('change', function(e){
@@ -1048,5 +1172,48 @@ CSS = """
 .cmp .cmp-gc-s{font-size:11.5px;color:var(--ink-2,#AFC0D6);margin-top:5px;line-height:1.55}
 .cmp .cmp-gc-k{font-size:11.5px;color:var(--ink-3,#8296AE);margin-top:4px;line-height:1.55}
 .cmp .cmp-gc-go{font-size:11.5px;color:var(--brand-ink,#9CC6FF);margin-top:6px;text-align:right}
+/* 用户对比组：顶栏 / 管理区 / 弹层 */
+.cmp .cmp-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.cmp .cmp-topbar .seg{margin-bottom:0}
+.cmp .cmp-sec-h{font-size:12px;font-weight:600;letter-spacing:1px;color:var(--muted,#8296AE);margin:14px 0 2px}
+.cmp .cmp-gc-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;flex-wrap:wrap}
+.cmp .cmp-gc-t{text-decoration:none}
+.cmp .cmp-inline{display:inline;margin:0}
+.cmp .cmp-btn-mini{background:var(--surface-2,#141F32);border:1px solid var(--line,#26303c);
+  color:var(--ink-2,#AFC0D6);border-radius:999px;font-family:inherit;font-size:11px;line-height:1;
+  padding:6px 10px;cursor:pointer;min-height:32px}
+.cmp .cmp-msg{background:var(--brand-soft,rgba(37,99,235,.15));border:1px solid var(--line-brand,rgba(96,165,250,.28));
+  color:var(--brand-ink,#9CC6FF);border-radius:10px;padding:8px 10px;font-size:12px;margin:0 0 8px;line-height:1.5}
+.cmp .cmp-manage{margin:0 0 10px;font-size:12px}
+.cmp .cmp-manage>summary{cursor:pointer;color:var(--brand-ink,#9CC6FF);min-height:36px;
+  display:flex;align-items:center;gap:6px;list-style:none}
+.cmp .cmp-manage>summary::-webkit-details-marker{display:none}
+.cmp .cmp-manage>summary::after{content:"›";color:var(--ink-3,#8296AE);margin-left:2px}
+.cmp .cmp-manage[open]>summary::after{content:"⌄"}
+.cmp .cmp-rename{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 8px}
+.cmp .cmp-rename label{display:flex;align-items:center;gap:6px;flex:1;min-width:140px;margin:0}
+.cmp .cmp-rename input{flex:1;min-width:100px;background:var(--surface-2,#141F32);color:var(--ink,#EDF3FA);
+  border:1px solid var(--line,#26303c);border-radius:8px;font-family:inherit;font-size:12px;
+  padding:6px 8px;min-height:36px;outline:none}
+.cmp .cmp-mht{font-size:11px;color:var(--ink-3,#8296AE);margin:6px 0 2px}
+.cmp .cmp-mit{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;
+  border-bottom:1px solid var(--line,#26303c);font-size:11.5px;color:var(--ink-2,#AFC0D6)}
+.cmp .cmp-del{margin-top:10px}
+.cmp .cmp-danger{color:var(--bad,#F2555A);border-color:var(--bad-line,rgba(242,85,90,.28))}
+/* 历史活动列表「挑活动建对比组」模式（不进 .cmp 容器，独立前缀） */
+.cmp-pickbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:var(--surface,#0E1624);
+  border:1px solid var(--line,#26303c);border-radius:12px;padding:10px;margin-top:10px;
+  font-size:12px;color:var(--ink-2,#AFC0D6)}
+.cmp-pickbar select,.cmp-pickbar input[type=text]{flex:1;min-width:108px;background:var(--surface-2,#141F32);
+  color:var(--ink,#EDF3FA);border:1px solid var(--line,#26303c);border-radius:8px;font-family:inherit;
+  font-size:12px;padding:6px 8px;min-height:36px;outline:none}
+.cmp-pickbar .btn{flex:none;min-height:36px;padding:0 12px}
+.cmp-pickrow{cursor:pointer;gap:10px}
+.cmp-pickrow .cmp-pick-cb{width:18px;height:18px;flex:none;accent-color:var(--brand,#2563EB);margin:0}
+.cmp-pickrow .cmp-pick-main{min-width:0;flex:1;display:flex;flex-direction:column}
+.cmp-pickrow .cmp-pick-t{font-size:14px;font-weight:600;color:var(--ink,#EDF3FA);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cmp-pickrow .cmp-pick-d{font-size:11px;color:var(--ink-3,#8296AE);margin-top:2px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:380px){.cmp .cmp-mini-grid{grid-template-columns:1fr}}
 """

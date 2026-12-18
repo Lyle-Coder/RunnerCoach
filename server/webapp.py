@@ -681,6 +681,7 @@ def _webify(html: str) -> str:
         ('href="/history?', 'href="/app/history?'),
         ('href="/history"', 'href="/app/history"'),
         ('action="/compare"', 'action="/app/compare"'),
+        ('action="/__compare/', 'action="/app/compare/'),
         ('href="/compare?', 'href="/app/compare?'),
         ('href="/compare"', 'href="/app/compare"'),
         ('href="/view?', 'href="/app/view?'),
@@ -3847,6 +3848,47 @@ def _run_op_post(handler, me, act: str, form: dict) -> None:
     _redirect(handler, back)
 
 
+def _compare_op_post(handler, me, act: str, form: dict) -> None:
+    """用户对比组写操作（网页版）：子进程按该用户 GARMIN_HOME 读写 compare_groups.json。
+
+    父进程是多用户的，对比组模块按 GARMIN_HOME 定位文件，必须进子进程
+    （与 theme / 计划写同一套路），不能直接 import 调。
+    """
+    env = os.environ.copy()
+    env["GARMIN_HOME"] = str(_home(int(me["user_id"])))
+    env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
+    env["PYTHONUNBUFFERED"] = "1"
+    payload = json.dumps({"act": act, "values": form}, ensure_ascii=False)
+    try:
+        p = subprocess.run([sys.executable, str(APP_DIR / "web_compare.py")],
+                           input=payload, env=env, cwd=str(APP_DIR),
+                           capture_output=True, text=True, timeout=60)
+        out = {}
+        for line in reversed((p.stdout or "").strip().splitlines()):
+            try:
+                out = json.loads(line)
+                break
+            except ValueError:
+                continue
+        if not out:
+            err = (p.stderr or "").strip().splitlines()
+            out = {"ok": False, "back": "/history?mode=compare",
+                   "msg": err[-1] if err else "对比组操作失败"}
+    except subprocess.TimeoutExpired:
+        out = {"ok": False, "back": "/history?mode=compare", "msg": "操作超时，稍后重试"}
+    back = str(out.get("back") or "/history?mode=compare")
+    if not back.startswith("/") or back.startswith("//"):
+        back = "/history?mode=compare"
+    # App 口径的站内路径 → 网页版 /app 前缀
+    if back.startswith("/compare"):
+        back = "/app" + back
+    elif back.startswith("/history"):
+        back = "/app" + back
+    msg = str(out.get("msg") or "")
+    sep = "&" if "?" in back else "?"
+    _redirect(handler, back + ((sep + urllib.parse.quote(msg)) if msg else ""))
+
+
 def _plan_op_post(handler, me, act: str, form: dict) -> None:
     """计划页的写操作：save / generate / confirm / discard / clear / refresh / push。
 
@@ -5761,6 +5803,9 @@ def handle_post(handler) -> None:
     if path.startswith("/app/plan/"):
         # save / generate / confirm / discard / clear / rules / refresh
         return _plan_op_post(handler, me, path.rsplit("/", 1)[-1], form)
+    if path.startswith("/app/compare/"):
+        # 用户对比组：采纳建议 / 从活动列表建组或加入 / 改名 / 移出 / 删除
+        return _compare_op_post(handler, me, path.rsplit("/", 1)[-1], form)
     if path == "/app/ai/settings":
         return _ai_settings_post(handler, form, me)
     if path == "/app/amap":

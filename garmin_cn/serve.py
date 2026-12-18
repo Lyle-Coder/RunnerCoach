@@ -1375,8 +1375,37 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": False, "error": str(e)}, 400)
         return self._json(out)
 
+    def _compare_post(self, act: str) -> None:
+        """用户对比组写操作（本地内置服务；只认回环，表单 POST）。"""
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        form = {}
+        if 0 < n <= 65536:
+            try:
+                form = parse_qs(self.rfile.read(n).decode("utf-8", "replace"),
+                                keep_blank_values=True)
+            except Exception:      # noqa: BLE001
+                form = {}
+        from . import compareact as CA
+
+        r = CA.handle(act, form)
+        back = str(r.get("back") or "/history?mode=compare")
+        if not back.startswith("/") or back.startswith("//"):
+            back = "/history?mode=compare"
+        msg = str(r.get("msg") or "")
+        if msg:
+            sep = "&" if "?" in back else "?"
+            back = back + sep + urlencode({"msg": msg})
+        return self._see_other(back)
+
     def do_POST(self) -> None:  # noqa: N802
         u = urlparse(self.path)
+        if u.path.startswith("/__compare/"):
+            return self._compare_post(u.path.rstrip("/").rsplit("/", 1)[-1])
         if u.path in ("/route/import", "/route/import.html"):
             return self._route_import_post()
         if u.path in ("/garmin-api", "/garmin-api.html"):
