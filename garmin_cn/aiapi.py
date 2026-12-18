@@ -29,7 +29,7 @@ _WRITABLE = ("mode", "provider", "base_url", "model", "api_key", "proxy",
 # 关掉 AI 后仍要能读/改配置，否则开关本身点不动。
 # 历史是用户资产：AI 关着也该能翻、能清，所以这两个动作不进闸门。
 _ALWAYS = ("config.get", "config.set", "test", "status",
-           "chat_history", "chat_clear")
+           "chat_history", "chat_clear", "ability")
 
 
 def _truthy(v) -> bool:
@@ -88,6 +88,32 @@ def dispatch(action: str, payload: dict | None = None) -> dict:
             from . import appapi as _A
 
             return _A.meal_today(str(p.get("date") or ""))
+
+        if action == "ability":
+            # 能力评估（教练页「评估」tab）：纯本地计算，不调用模型，
+            # 所以放在 _ALWAYS 里——AI 关闭时也要能看。
+            from . import ability as ABV
+            from . import assess as AS
+
+            data = AS.cached()
+            meta = data.get("meta") or {}
+            prof = data.get("profile") or {}
+            axes = data.get("axes") or {}
+            order = sorted(
+                ABV.RADAR_ORDER,
+                key=lambda k: ((axes.get(k) or {}).get("score")
+                               if (axes.get(k) or {}).get("score") is not None else 999))
+            weak_k = order[0] if order else "late"
+            weak = axes.get(weak_k) or {}
+            return {
+                "ok": True,
+                "html": ABV.render(data),
+                "date": meta.get("date") or "",
+                "score": prof.get("overall_road"),
+                "level": prof.get("level") or "",
+                "weak": ABV.SHORT.get(weak_k, weak_k),
+                "weak_score": weak.get("score"),
+            }
 
         if action == "weight":
             try:

@@ -1180,6 +1180,55 @@ async function viewToday(force) {
 }
 
 
+/* ---------------- 能力评估 ---------------- */
+function bindAbility(root) {
+  const score = root.querySelector('#abp-score');
+  const lvl = root.querySelector('#abp-level');
+  const note = root.querySelector('#abp-goal-note');
+  root.querySelectorAll('[data-ab-goal]').forEach(b => {
+    b.onclick = () => {
+      root.querySelectorAll('[data-ab-goal]').forEach(x => x.classList.toggle('on', x === b));
+      if (score) score.textContent = b.dataset.score || '—';
+      if (note) note.textContent = b.dataset.note || '';
+      if (lvl) {
+        lvl.textContent = b.dataset.level || '—';
+        lvl.className = 'abp-pill ' + (b.dataset.cls || '');
+      }
+    };
+  });
+}
+
+async function viewAbility(force) {
+  const v = $('#view');
+  if (cache.ability && !force) {
+    if (cache.abilityHead) setHead(cache.abilityHead[0], cache.abilityHead[1], cache.abilityHead[2]);
+    v.replaceChildren(cache.ability);
+    return;
+  }
+  setHead('教练 · 评估', '能力画像', []);
+  const sk = el('div', 'card', '');
+  sk.appendChild(skeletons(5));
+  v.replaceChildren(sk);
+  const j = await api('ability', {});
+  if (!j.ok) {
+    const box = el('div');
+    box.appendChild(errBox(j, () => viewAbility(true)));
+    v.replaceChildren(box);
+    return;
+  }
+  const head = ['教练 · 评估', '能力画像', [
+    j.date ? '数据截至 ' + j.date : '',
+    (j.score != null) ? '综合 ' + j.score + ' · ' + (j.level || '') : ''
+  ].filter(Boolean)];
+  setHead(head[0], head[1], head[2]);
+  cache.abilityHead = head;
+  const wrap = el('div');
+  wrap.innerHTML = j.html || '';
+  bindAbility(wrap);
+  v.replaceChildren(wrap);
+  cache.ability = wrap;
+}
+
 /* ---------------- 体重 ---------------- */
 function spark(points, key) {
   const W = 320, H = 96, P = 8;
@@ -1700,6 +1749,7 @@ function switchTab(t) {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === t));
   if (t === 'today') viewToday(false);
   if (t === 'weight') viewWeight(false);
+  if (t === 'ability') viewAbility(false);
   if (t === 'chat') viewChat();
 }
 
@@ -1808,7 +1858,9 @@ def render(state: dict | None = None) -> str:
         _simple = False
     _tabs = [("today", "今日"), ("weight", "体重")]
     if not _simple:
-        _tabs += [("chat", "对话"), ("event", "备赛"), ("posture", "力量")]
+        # 评估是本地计算，不依赖模型服务；简洁模式仍只留今日/体重。
+        _tabs += [("ability", "评估"), ("chat", "对话"), ("event", "备赛"),
+                  ("posture", "力量")]
     _tabs_html = "".join(
         f'<button data-v="{k}"{" class=\"on\"" if i == 0 else ""}>{v}</button>'
         for i, (k, v) in enumerate(_tabs))
@@ -1827,13 +1879,21 @@ def render(state: dict | None = None) -> str:
 
         _lt = _LT.player(width=272, right=-48, bottom=-23)
     _orn_css = _ORN.CSS if _orn else ""
+    # 评估 tab 的样式（.abp-* 作用域；颜色取主题变量），只在有这个 tab 时注入
+    _ab_css = ""
+    if any(k == "ability" for k, _ in _tabs):
+        try:
+            from . import ability as _ABV
+            _ab_css = _ABV.CSS
+        except Exception:      # noqa: BLE001 - 评估模块坏了不影响其它 tab
+            _ab_css = ""
     return I18N.localize_html(f"""<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="{_theme_bg}">
 <title>{_h.escape(title)}</title>
-<style>{CSS}{_theme_css}{_orn_css}</style>
+<style>{CSS}{_ab_css}{_theme_css}{_orn_css}</style>
 </head><body>
 {_orn}
 {_lt}

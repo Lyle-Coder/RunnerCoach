@@ -638,6 +638,90 @@ def ai_coach() -> str:
     return _panel("教练点评", body)
 
 
+# ---------------------------------------------------------------- 能力评估
+
+def ability() -> str:
+    """能力评估（首页模块）：综合分 + 六维小雷达 + 最强/最弱 + 主攻第一句。
+
+    数据走 `assess.cached()`（磁盘/内存缓存；首页/评估 tab/分享图共用同一份）。
+    """
+    import re
+
+    from . import ability as ABV
+    from . import assess as AS
+
+    try:
+        data = AS.cached()
+    except Exception:          # noqa: BLE001 - 首页一块可选内容坏了不拖垮整页
+        return _panel("能力评估", _prompt("暂时算不出能力评估，稍后再试。",
+                                          "/ai#ability", "打开教练"))
+    meta = data.get("meta") or {}
+    prof = data.get("profile") or {}
+    axes = data.get("axes") or {}
+    sc = data.get("scores") or {}
+    order = sorted(
+        ABV.RADAR_ORDER,
+        key=lambda k: ((axes.get(k) or {}).get("score")
+                       if (axes.get(k) or {}).get("score") is not None else 999))
+    if not order or all((axes.get(k) or {}).get("score") is None for k in order):
+        return _panel("能力评估", _prompt("还没有足够的跑步记录来评估能力，先同步几次训练。",
+                                          "/ai#ability", "打开教练"))
+    weak_k = order[0]
+    weak = axes.get(weak_k) or {}
+    strong_k = max([k for k in ABV.RADAR_ORDER if sc.get(k) is not None],
+                   key=lambda k: sc[k], default=None)
+    strong = axes.get(strong_k) or {} if strong_k else {}
+    weak_name = ABV.SHORT.get(weak_k, "—")
+    strong_name = ABV.SHORT.get(strong_k, "—") if strong_k else "—"
+    weak_full = weak.get("name") or weak_name
+    weak_sc = weak.get("score")
+    strong_sc = sc.get(strong_k) if strong_k else None
+    advice = str(weak.get("next") or "").strip()
+    # 去掉「主攻 8 周：」这类前缀，只留第一条动作
+    if "：" in advice[:12]:
+        advice = advice.split("：", 1)[1]
+    advice = re.split(r"[；;。]", advice)[0].strip()
+    if len(advice) > 36:
+        advice = advice[:35] + "…"
+    radar = ABV.radar_svg(axes, weak_k, home=True)
+    date_txt = str(meta.get("date") or "")
+    body = (
+        '<div class="rc-ab">'
+        '<div class="rc-ab-l">'
+        '<div class="rc-ab-score">'
+        f'<b>{_f0(prof.get("overall_road"))}</b><small>/100 · 路跑</small>'
+        f'<span class="rc-ab-lvl {esc(prof.get("cls") or "")}">{esc(prof.get("level") or "—")}</span>'
+        '</div>'
+        '<div class="rc-ab-tags">'
+        f'最强 <b>{esc(strong_name)} {_f0(strong_sc)}</b><br>'
+        f'最弱 <b>{esc(weak_name)} {_f0(weak_sc)}</b></div>'
+        + (f'<div class="rc-ab-advice">主攻 <b>{esc(weak_full)}</b>：{esc(advice)}</div>'
+           if advice else '')
+        + '<div class="rc-ab-meta">'
+        f'近 {int(meta.get("window_days") or 90)} 天 {int(meta.get("n_runs_90") or 0)} 次 · '
+        f'{_f1(meta.get("total_km_90"))} km · 数据截至 {esc(date_txt)}</div>'
+        '<div class="pager"><a class="btn sm primary" href="/ai#ability">查看评估 →</a></div>'
+        '</div>'
+        f'<div class="rc-ab-r">{radar}</div>'
+        '</div>'
+    )
+    return _panel("能力评估", body, win=f"截至 {date_txt} · 90 天")
+
+
+def _f0(v) -> str:
+    try:
+        return "—" if v is None else str(int(round(float(v))))
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _f1(v) -> str:
+    try:
+        return "—" if v is None else f"{float(v):.1f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
 # ---------------------------------------------------------------- 小组
 
 def _group_cards(items: list[dict]) -> str:

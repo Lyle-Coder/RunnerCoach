@@ -90,6 +90,9 @@ DARK = {
     "tm": "#5B8C99",
     "bar2": "#35707A",
     "amber3": "#C9A063",
+    # 能力六维固定色相（周报/月报的雷达顶点与六维趋势折线；不随等级变色）
+    "ab1": "#4EC4D6", "ab2": "#5B9DFF", "ab3": "#E2A84E",
+    "ab4": "#A78BFA", "ab5": "#E86B5F", "ab6": "#6FD08C",
 }
 
 # 白橙：底白、字棕、主色橙。灰阶不是简单反相——深色里 16 档灰阶在白底上
@@ -166,6 +169,8 @@ WHITE = {
     "tm": "#9C8772",
     "bar2": "#F97316",
     "amber3": "#B45309",
+    "ab1": "#0E7490", "ab2": "#2563EB", "ab3": "#B45309",
+    "ab4": "#6D4AE0", "ab5": "#C0392B", "ab6": "#15803D",
 }
 
 # 强调色：两套皮肤的主色不同，但语义不变（跑量青 / 爬升琥珀 / 速度蓝 / 心率红）
@@ -315,6 +320,9 @@ def palette(theme: str = "dark") -> dict[str, str]:
             out[key] = _remap(val, tpl["bg"], tpl["ink"], bg, ink)
     # tr/ok/am/blue/bad 只在 ACCENT 里，模板字典没有这几个键
     out.update(accents)
+    # 能力六维固定色相：直接取深/浅模板那一组，不按亮度重映射（否则会被抹成灰）
+    for k in ("ab1", "ab2", "ab3", "ab4", "ab5", "ab6"):
+        out[k] = (WHITE if light else DARK)[k]
     return out
 
 

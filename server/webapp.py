@@ -4230,6 +4230,24 @@ def _monthly_page(handler, me, qs: dict) -> None:
     _send_html(handler, html)
 
 
+def _ability_share_page(handler, me, qs: dict) -> None:
+    """能力画像一屏分享图（网页版）：整页打开，截图即可保存（App 走原生截图）。"""
+    uid = int(me["user_id"])
+    html = _render(uid, "ability_share", qs)
+    if "<html" in html.lower():
+        css = ("<style>.mbar{position:fixed;left:0;right:0;top:0;z-index:9;"
+               "display:flex;align-items:center;gap:12px;padding:9px 14px;"
+               "background:rgba(12,16,22,.88);font:13px/1.4 -apple-system,"
+               "'PingFang SC','Microsoft YaHei',sans-serif;color:#9FB2C6}"
+               ".mbar a{color:#5CE1D0;text-decoration:none;font-weight:600}"
+               ".mbar span{margin-left:auto;font-size:12px;color:#6C7C90}</style>")
+        bar = ('<div class="mbar"><a href="/app/ai#ability">← 评估</a>'
+               '<span>截图即可保存</span></div>')
+        html = html.replace("</head>", css + "</head>", 1)
+        html = html.replace("<body>", "<body>" + bar, 1)
+    _send_html(handler, html)
+
+
 def _weekly_page(handler, me, qs: dict) -> None:
     """周度回顾（网页版）：和 _monthly_page 一样，整页打开自己截图。"""
     uid = int(me["user_id"])
@@ -5429,6 +5447,8 @@ def handle_get(handler) -> None:
         uid = int(me["user_id"])
         html = _render(uid, "compare", qs)
         return _send_html(handler, _shell(html, "/app/history", _banner(uid)))
+    if path == "/app/ability-share":
+        return _ability_share_page(handler, me, qs)
     if path == "/app/monthly":
         return _monthly_page(handler, me, qs)
     if path == "/app/weekly":

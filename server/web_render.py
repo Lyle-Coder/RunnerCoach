@@ -39,6 +39,17 @@ def main() -> int:
         from garmin_cn import compare
 
         html = compare.compare_page(qs)
+    elif kind == "ability_share":
+        # 能力画像一屏分享图（1080×1920）：和 App 同一份 abilityshare.build_html。
+        from garmin_cn import abilityshare, assess as _AS
+
+        try:
+            html = abilityshare.build_html(_AS.cached())
+        except Exception as e:      # noqa: BLE001 - 子进程只回正文，不抛栈
+            html = ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+                    "<meta name='viewport' content='width=1080'></head>"
+                    f"<body><p style='padding:40px;font-size:20px'>生成能力分享图失败：{e}</p>"
+                    "</body></html>")
     elif kind == "monthly":
         # 月度回顾画报：和 App 同一份 build_html。这里直接返回整页 HTML
         # （自带 <html>），不落盘——服务器上没有 WebView 去截它，

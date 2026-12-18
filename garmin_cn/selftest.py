@@ -8626,9 +8626,10 @@ def run() -> int:
     # 赛事提醒 / 延伸阅读没进命名区域：横屏与宽屏栅格都会把它们塞进隐式列，
     # 挤成十几像素一条。这里是全文件唯一的权威规则，必须带 !important
     # （短横屏断点里还有一条 .rc-panel{display:flex}，会把它们捞回来）。
-    assert _css.count(".rc-up-panel,.rc-rd-panel,.rc-fold-up,.rc-fold-rd{display:none!important}") == 2, \
-        "临近块可见性规则丢了或被拆回多份"
-    assert _css.rfind(".rc-up-panel,.rc-rd-panel,.rc-fold-up,.rc-fold-rd{display:none!important}") > \
+    _hide_sel = ".rc-up-panel,.rc-rd-panel,.rc-fold-up,.rc-fold-rd,.rc-fold-ab{display:none!important}"
+    assert _css.count(_hide_sel) == 2, \
+        "临近块/能力评估可见性规则丢了或被拆回多份"
+    assert _css.rfind(_hide_sel) > \
         _css.rfind(".rc-panel{display:flex;flex-direction:column}"), \
         "权威规则排在了短横屏断点之前，会被 .rc-panel{display:flex} 捞回来"
     _u_src = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
@@ -10409,7 +10410,7 @@ def run() -> int:
         for _gone in (">对话<", ">备赛<", ">力量<"):
             assert _gone not in _simple_html, f"简洁模式没关掉 {_gone}"
         _AP2.simple_toggle()
-        assert _AIUI.render().count("<button data-v=") == 5, "关掉简洁模式后模块没回来"
+        assert _AIUI.render().count("<button data-v=") == 6, "关掉简洁模式后模块没回来（应含 评估）"
     finally:
         _AP2.CONFIG = _old_cfg
 
@@ -13038,6 +13039,82 @@ def run() -> int:
     assert "<polyline" in _sp2 and _sp2.count("ab-dot") == 3, "缺期应断开、不补 0"
     _src_m = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
     assert _src_m.count("attach_ability") >= 2, "网页版周报/月报没挂能力快照"
+
+    # ---- 能力评估落地：周/月报趋势同轴分色、教练页评估 tab、首页模块、一图流导出 ----
+    import copy as _copy
+
+    _sp_ab = _MO._ab_spark([{"axes": {"climb": 0}}, {"axes": {"climb": 100}}], "climb")
+    assert "ab-base" in _sp_ab and 'points="4.0,18.0 582.0,2.0"' in _sp_ab \
+        and "ab-ln c3" in _sp_ab, "六维趋势没用统一 0–100 坐标轴或维度分色"
+    _mcss = _MO.CSS
+    assert all(f".ab-ln.c{i}{{stroke:%(ab{i})s}}" in _mcss for i in range(1, 7)), \
+        "六维折线缺维度固定配色类"
+    _dp = _XET.palette("dark")
+    _wp = _XET.palette("white_orange")
+    assert len({_dp[f"ab{i}"] for i in range(1, 7)}) == 6 and _dp["ab1"] != _wp["ab1"], \
+        "六维配色不是 6 个独立色相（或浅色主题没给深版）"
+    from garmin_cn import ability as _ABV
+    from garmin_cn import abilityshare as _ABSH
+    from garmin_cn import aiapi as _AAPI
+    from garmin_cn import aiui as _AIU2
+
+    assert "ability" in _AAPI._ALWAYS, "评估动作被 AI 总开关挡住了"
+    with _mock.patch.object(_AAPI.llm, "is_enabled", return_value=False):
+        _aj = _AAPI.dispatch("ability", {})
+    assert _aj.get("ok") and "abp-radar-svg" in (_aj.get("html") or ""), \
+        "AI 关闭时评估 tab 应仍可用"
+    if _real_db.is_file():
+        _c1 = AS.cached(_real_db)
+        _c2 = AS.cached(_real_db)
+        assert _c1 is _c2 and _c1["profile"]["overall_road"] == 63, "assess.cached 没命中/口径变了"
+        _abh = _ABV.render(_c1)
+        for _need in ("abp-radar-svg", "abp-score", "abilityExport", "/app/ability-share",
+                      'data-ab-goal="trail"', "abp-plan-row", "abp-refs"):
+            assert _need in _abh, f"评估页缺「{_need}」"
+        assert _abh.count('class="abp-axis') == 6 and _abh.count("abp-plan-row") == 3, \
+            "评估页分项卡/成长方向行数不对"
+        _sh = _ABSH.build_html(_c1)
+        assert "六维能力 · 0–100" in _sh and "12 层" not in _sh and "当前 · 后程维持" in _sh, \
+            "能力一图流还残留写死数据或成长方向没动态"
+        _c2d = _copy.deepcopy(_c1)
+        _c2d["meta"]["race_list"] = []
+        _c2d["meta"]["long_list"] = []
+        assert "还没有可用的比赛后程数据" in _ABSH.build_html(_c2d), \
+            "无比赛时能力一图流没兜底"
+        _old_db = _AA.DB
+        try:
+            _AA.DB = _real_db
+            _rc = _AA.ability_card_html()
+        finally:
+            _AA.DB = _old_db
+        assert _rc.get("ok") and _rc.get("render_scale") == 2 \
+            and _rc.get("export_bg") == "#070C11" and _rc.get("width") == 1080, \
+            "ability_card_html 返回契约不对"
+    with _mock.patch.object(_AA, "simple_mode", return_value=False):
+        _ai6 = _AIU2.render()
+    assert 'data-v="ability"' in _ai6 and ".abp-card{" in _ai6 \
+        and "async function viewAbility" in _ai6 and "if (t === 'ability') viewAbility" in _ai6, \
+        "教练页评估 tab 没接上（按钮/样式/视图）"
+    from garmin_cn import homeblocks as _HB2
+    from garmin_cn import homelayout as _HL2
+
+    assert "ability" in _HL2.IDS and "ability" in _HL2.DEFAULT_ON \
+        and _HL2.META["ability"]["cat"] == "教练", "首页模块注册表没加能力评估"
+    _hb = _HB2.ability()
+    assert "rc-ab" in _hb and "abp-radar-svg" in _hb and "/ai#ability" in _hb, \
+        "首页能力评估模块没接上"
+    _home_ab = _u.home_page({"order": ["ability", "hero"], "off": []})
+    assert "rc-mod-ability" in _home_ab and "rc-ab-score" in _home_ab, \
+        "首页没渲染能力评估模块"
+    assert "ability_card_html" in _AA._API, "ability_card_html 没进桥白名单"
+    _kt5 = (KT / "MainActivity.kt").read_text(encoding="utf-8")
+    assert '"abilityExport" -> exportAbilityCard()' in _kt5 \
+        and 'apiCall("ability_card_html")' in _kt5, "安卓端没接能力一图流导出"
+    assert "/ability-share" in (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8"), \
+        "本地 serve 缺 /ability-share 兜底页"
+    assert 'kind == "ability_share"' in (ROOT / "server/web_render.py").read_text(encoding="utf-8") \
+        and '"/app/ability-share"' in (ROOT / "server/webapp.py").read_text(encoding="utf-8"), \
+        "网页版缺 /app/ability-share 分享图页"
 
     print(f"√ 自检通过：恢复度 {res['readiness']['score']}，CTL {res['load']['ctl']}，"
           f"ACWR {res['load']['acwr']}，输出 {out.stat().st_size // 1024} KB")

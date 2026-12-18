@@ -818,6 +818,7 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
             ui {
                 when (name) {
                     "export" -> exportCard()
+                    "abilityExport" -> exportAbilityCard()
                     // 旧页面缓存里可能还有这两个按钮：都转成后台补全，
                     // 不再弹那个「选区间」的框（选了也没有任何可见效果）。
                     "historySync", "historySyncAll" -> runBackfill()
@@ -4610,6 +4611,35 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
                     r.optInt("export_width", 1080), r.optInt("export_height", 1920),
                     r.optString("export_bg", "#12161B"),
                     r.optBoolean("export_trim", false),
+                )
+            }
+        }
+    }
+
+    /** 能力画像一屏分享图（1080×1920）：教练页「评估」tab 的「导出一图流」。 */
+    private fun exportAbilityCard() {
+        if (port == 0) {
+            toast("还在启动，稍等一下")
+            return
+        }
+        busy(true)
+        thread {
+            val r = apiCall("ability_card_html")
+            ui {
+                if (!r.optBoolean("ok")) {
+                    busy(false)
+                    toast("生成图片失败：${r.optString("error")}")
+                    return@ui
+                }
+                renderToPng(
+                    fileUrl(r.optString("html")),
+                    r.optInt("width", 1080), r.optInt("height", 1920),
+                    "ability", "分享能力画像",
+                    r.optInt("export_width", 1080), r.optInt("export_height", 1920),
+                    r.optString("export_bg", "#070C11"),
+                    r.optBoolean("export_trim", false),
+                    false,
+                    r.optInt("render_scale", 2),
                 )
             }
         }

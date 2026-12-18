@@ -488,10 +488,10 @@ _LAND = """
 # 640×300 实测就是这样。
 _VIS = """
 @media (orientation:landscape){
-  .rc-up-panel,.rc-rd-panel,.rc-fold-up,.rc-fold-rd{display:none!important}
+  .rc-up-panel,.rc-rd-panel,.rc-fold-up,.rc-fold-rd,.rc-fold-ab{display:none!important}
 }
 @media (min-width:900px){
-  .rc-up-panel,.rc-rd-panel,.rc-fold-up,.rc-fold-rd{display:none!important}
+  .rc-up-panel,.rc-rd-panel,.rc-fold-up,.rc-fold-rd,.rc-fold-ab{display:none!important}
 }
 """
 
@@ -526,7 +526,8 @@ _CUSTOM = """
   .rc-screen.rc-custom .rc-up-panel,
   .rc-screen.rc-custom .rc-rd-panel,
   .rc-screen.rc-custom .rc-fold-up,
-  .rc-screen.rc-custom .rc-fold-rd{display:flex!important}
+  .rc-screen.rc-custom .rc-fold-rd,
+  .rc-screen.rc-custom .rc-fold-ab{display:flex!important}
 }
 @media(min-width:1200px){
   .rc-screen.rc-custom{column-count:3}
@@ -650,6 +651,33 @@ _FOLD = """
 }
 """
 
+_ABHOME = """
+/* ---- 首页「能力评估」模块 ---- */
+.rc-ab{display:flex;align-items:center;gap:8px;min-width:0}
+.rc-ab-l{flex:1 1 auto;min-width:0}
+.rc-ab-score{display:flex;align-items:baseline;gap:5px;flex-wrap:wrap}
+.rc-ab-score b{font-size:32px;font-weight:600;line-height:1;letter-spacing:-1px;
+  font-variant-numeric:tabular-nums;color:var(--ink)}
+.rc-ab-score small{font-size:11px;color:var(--ink-3)}
+.rc-ab-lvl{font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;
+  border:1px solid var(--line);color:var(--ink-2);white-space:nowrap}
+.rc-ab-lvl.l4,.rc-ab-lvl.l5{color:var(--ok);border-color:var(--ok)}
+.rc-ab-lvl.l3{color:var(--brand-ink);border-color:var(--line-brand);background:var(--brand-soft)}
+.rc-ab-lvl.l2{color:var(--warn);border-color:var(--warn)}
+.rc-ab-lvl.l1{color:var(--bad);border-color:var(--bad)}
+.rc-ab-tags{font-size:12px;color:var(--ink-2);margin-top:7px;line-height:1.55}
+.rc-ab-tags b{color:var(--ink);font-weight:600}
+.rc-ab-advice{font-size:12px;color:var(--ink-2);line-height:1.6;margin-top:5px}
+.rc-ab-advice b{color:var(--brand-ink);font-weight:600}
+.rc-ab-meta{font-size:11px;color:var(--ink-3);line-height:1.5;margin-top:5px}
+.rc-ab .pager{margin-top:9px;display:flex;gap:8px;flex-wrap:wrap}
+.rc-ab-r{flex:0 0 168px;max-width:48%;min-width:0}
+.rc-ab-r svg{display:block;width:100%;height:auto;overflow:visible}
+@media(max-width:360px){.rc-ab-r{flex-basis:150px}}
+.rc-js .rc-fold.rc-collapsed[data-key=ability] .rc-ab-advice,
+.rc-js .rc-fold.rc-collapsed[data-key=ability] .rc-ab-tags{display:none}
+"""
+
 SCREEN_CSS = (
     _BASE
     + "@media(min-width:900px){" + _BIG.replace("{p}", "") + "}\n"
@@ -657,6 +685,7 @@ SCREEN_CSS = (
     + _VIS
     + _CUSTOM
     + _FOLD
+    + _ABHOME
 )
 
 RING_R = 45

@@ -10,6 +10,7 @@
   build(db_path=None, today=None, data=None)  -> dict（六维分 + axes + meta + state，同原型）
   impact(db_path=None, date=None, res=None) -> dict（今日训练 → 能力画像影响，三层）
   trend(db_path=None, ends=None) -> list（周报/月报的多期快照，带磁盘缓存）
+  cached(db_path=None, today=None) -> dict（build() 的磁盘/内存缓存版：首页/评估页/分享图共用）
   default_db() -> Path（GARMIN_HOME/data/garmin.db 或仓库 data/garmin.db）
 
 只读本地库、零网络；preview/ability/build.py（渲染）、share.py（分享图）、
@@ -1529,3 +1530,66 @@ def trend(db_path=None, ends=None):
             except OSError:
                 pass
     return [resolved.get(e) for e in ends]
+
+
+# ---------------------------------------------------------------------------
+# build() 的磁盘/内存缓存（首页评估模块 / 教练页评估 tab / 能力分享图共用）
+# ---------------------------------------------------------------------------
+_BUILD_MEM: dict = {}
+
+
+def _build_fp(db_path: Path) -> str:
+    """整库指纹：活动条数/总距离/最大 id + 日数据条数/静息心率合计。"""
+    con = sqlite3.connect(str(db_path))
+    try:
+        a = con.execute(
+            "select count(*), coalesce(sum(distance_m),0),"
+            " coalesce(max(activity_id),'') from activities").fetchone()
+        d = con.execute(
+            "select count(*), coalesce(sum(coalesce(resting_hr,0)),0)"
+            " from daily").fetchone()
+        return (f"{int(a[0] or 0)}:{float(a[1] or 0):.1f}:{a[2] or ''}"
+                f":{int(d[0] or 0)}:{float(d[1] or 0):.1f}")
+    finally:
+        con.close()
+
+
+def cached(db_path=None, today=None):
+    """build() 的缓存版：首次 ~1.3s，之后内存/磁盘命中 ~0.02s。
+
+    缓存按「整库指纹 + today」失效：有新同步或数据变化才重算；磁盘文件
+    `data/ability_build_<库名>.json` 让网页版每次起子进程渲染首页时不用再算一遍。
+    """
+    db_path = Path(db_path or default_db())
+    try:
+        fp = _build_fp(db_path)
+    except Exception:              # noqa: BLE001 - 库不可用就别读缓存
+        return build(db_path, today)
+    key = f"{today or ''}|{fp}"
+    ck = (str(db_path), key)
+    hit = _BUILD_MEM.get(ck)
+    if hit is not None:
+        return hit
+    cache_file = db_path.parent / f"ability_build_{db_path.stem}.json"
+    try:
+        raw = json.loads(cache_file.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and raw.get("key") == key and isinstance(raw.get("data"), dict):
+            data = raw["data"]
+            if len(_BUILD_MEM) >= 8:
+                _BUILD_MEM.clear()
+            _BUILD_MEM[ck] = data
+            return data
+    except (OSError, ValueError):
+        pass
+    data = build(db_path, today)
+    if len(_BUILD_MEM) >= 8:
+        _BUILD_MEM.clear()
+    _BUILD_MEM[ck] = data
+    try:
+        tmp = cache_file.with_name(f".ability-build-{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"key": key, "data": data}, ensure_ascii=False,
+                                  separators=(",", ":")), encoding="utf-8")
+        tmp.replace(cache_file)
+    except (OSError, TypeError, ValueError):
+        pass
+    return data

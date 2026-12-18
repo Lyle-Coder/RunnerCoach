@@ -2144,7 +2144,8 @@ _FOLD_AREA = {
     "plan": "rc-area-p", "week": "rc-area-w",
 }
 # 赛事提醒/延伸阅读在宽屏默认隐藏；壳也要一起隐藏，否则会留一个空壳。
-_FOLD_HIDDEN = {"upcoming": "rc-fold-up", "reading": "rc-fold-rd"}
+_FOLD_HIDDEN = {"upcoming": "rc-fold-up", "reading": "rc-fold-rd",
+                "ability": "rc-fold-ab"}
 
 
 def _fold_module(html: str, key: str, opened: bool = False) -> str:
@@ -2341,6 +2342,7 @@ def _home_html(m: dict, layout: dict | None = None) -> str:
         "nap": HB.nap,
         "weight": HB.weight,
         "tools": HB.tools,
+        "ability": HB.ability,
     }
     for key in enabled:
         if key in parts:

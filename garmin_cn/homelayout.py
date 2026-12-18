@@ -45,6 +45,9 @@ MODULES = (
      "cat": "今日", "on": True},
     {"id": "week", "name": "最近活动", "desc": "近 7 天里程与最近训练",
      "cat": "今日", "on": True},
+    {"id": "ability", "name": "能力评估",
+     "desc": "六维能力画像、短板与训练方向",
+     "cat": "教练", "on": True},
     {"id": "reading", "name": "延伸阅读", "desc": "指标说明与赛事资讯，轻点切换",
      "cat": "今日", "on": True},
 

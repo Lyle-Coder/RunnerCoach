@@ -377,6 +377,16 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._html(cached_page(
                 "compare?" + (u.query or ""),
                 lambda: _CMP.compare_page(parse_qs(u.query))))
+        if u.path in ("/ability-share", "/ability-share.html"):
+            # 能力画像一屏分享图（1080×1920）：App 里走原生离屏 WebView 截图，
+            # 桌面/浏览器打开这页自己截图保存。
+            try:
+                from . import abilityshare, assess as _AS
+
+                return self._html(abilityshare.build_html(_AS.cached()))
+            except Exception as e:      # noqa: BLE001
+                return self._html(f"<!doctype html><meta charset='utf-8'>"
+                                  f"<p>生成能力分享图失败：{e}</p>")
         if u.path in ("/me", "/me.html"):
             # 2.1.12 起 `/me` 就是这一页本身（以前会 303 到 SPA 的我的页）。
             return self._html(cached_page("me", ui.me_page))

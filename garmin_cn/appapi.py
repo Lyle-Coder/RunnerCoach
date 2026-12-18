@@ -292,7 +292,7 @@ def _today(store: Store) -> dict:
 # 两边都不用做类型映射，嵌套结构也不会丢。
 _API = {
     "env_info", "status", "login", "submit_mfa", "sync", "sync_range",
-    "dashboard", "card_html", "act_card_html", "expedition_card_html",
+    "dashboard", "card_html", "ability_card_html", "act_card_html", "expedition_card_html",
     "monthly_html", "monthly_data", "pain_save", "pain_get", "pain_list",
     "grid_html", "week_html", "week_data",
     "runs", "activities", "days_index",
@@ -2918,6 +2918,30 @@ def card_html(date: str | None = None) -> dict:
     # 新 APK 用的成品画幅契约（9:16），两者含义不同，别混用。
     return {"ok": True, "html": str(out), "date": d, "width": 1080, "height": 1920,
             **_spec(trim=False)}
+
+
+def ability_card_html() -> dict:
+    """跑者能力画像一屏分享图（1080×1920「一图流」）。PNG 交给 WebView 截。
+
+    和月度/周报同一条导出链：`render_scale=2` 超采样，`export_bg` 固定为
+    设计稿底色 #070C11（分享图不随界面皮肤反色）。数据走 `assess.cached()`，
+    首次 ~1.3s，之后磁盘/内存命中 ~0.02s。
+    """
+    try:
+        from . import abilityshare
+        from . import assess as _AS
+
+        data = _AS.cached(DB)
+        html = abilityshare.build_html(data)
+        date = str((data.get("meta") or {}).get("date") or "latest")
+        out = OUT / f"ability-share-{date}.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(I18N.localize_html(html), encoding="utf-8")
+        return {"ok": True, "html": str(out), "date": date,
+                "width": 1080, "height": 1920, "render_scale": 2,
+                **export_spec("#070C11", trim=False, height=1920)}
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
 def _shift_month(month: str, n: int) -> str:
