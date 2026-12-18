@@ -3092,7 +3092,8 @@ _RENDER_CACHE: dict[str, tuple] = {}
 _HOME_LOCK = threading.Lock()
 _HOME_TTL = 120.0
 _HOME_FILES = (
-    "data/garmin.db", "data/sync.db", "data/plan.json",
+    "data/garmin.db", "data/garmin.db-wal", "data/garmin.db-shm",
+    "data/sync.db", "data/plan.json",
     "data/plan_overrides.json", "data/coach_notes.json",
     "data/posture.json", "data/event.json", "data/settings.json",
     # 首页模块布局：改了顺序/显隐要立刻重新渲染，别让用户回到旧页面
@@ -3146,7 +3147,9 @@ def _mark_seen() -> None:
 
 
 def _home_stamp(home: Path) -> tuple:
-    out = []
+    # 日期进戳：能力评估的「今日状态」按自然日滚动（与首页今日同口径），
+    # 跨天即使库文件没动也要重新渲染一次，否则首页模块还停在昨天。
+    out = [dt.date.today().isoformat()]
     for rel in _HOME_FILES:
         try:
             st = (home / rel).stat()

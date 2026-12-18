@@ -551,15 +551,50 @@ def level_of(score):
     return "L1 待补强", "l1"
 
 
+def _day_of(daily, acts) -> str:
+    """评估基准日 = daily 表最新一天（与首页 `home_model` 的 `day` 同口径）。
+
+    以前取「最近一次跑步日」：当天只做力量/步行，或只同步了睡眠/HRV 时，
+    能力画像的状态会停在更早的跑步日，和首页「今日状态」对不上。
+    daily 为空时退回最近活动日 / 今天。
+    """
+    dmax = max((str(d.get("date") or "")[:10] for d in daily
+                if d.get("date")), default="")
+    if dmax:
+        return dmax
+    amax = max((str(a.get("date") or "")[:10] for a in acts
+                if a.get("date")), default="")
+    return amax or dt.date.today().isoformat()
+
+
+def latest_day(db_path=None) -> str:
+    """quick 版基准日（只查库，不 load_all）：给 cached() 拼 key 用。"""
+    db = Path(db_path or default_db())
+    try:
+        con = sqlite3.connect(str(db))
+        try:
+            d = con.execute("select max(date) from daily").fetchone()
+            if d and d[0]:
+                return str(d[0])[:10]
+            a = con.execute("select max(date) from activities").fetchone()
+            if a and a[0]:
+                return str(a[0])[:10]
+        finally:
+            con.close()
+    except sqlite3.Error:
+        pass
+    return dt.date.today().isoformat()
+
+
 def build(db_path=None, today=None, data=None):
     """`data=(daily, acts)` 允许调用方复用一次 load_all 的结果连续算多期快照
-    （周报/月报的能力趋势）；不传时行为与以前完全一致。"""
+    （周报/月报的能力趋势）；不传 today 时基准日 = daily 最新一天（同首页）。"""
     if db_path is None:
         db_path = default_db()
     daily, acts = data if data is not None else load_all(db_path)
     runs = [a for a in acts if a["type"] in ("running", "trail_running", "track_running")]
     if today is None:
-        today = max(r["date"] for r in runs)
+        today = _day_of(daily, acts)
     today_d = dt.date.fromisoformat(today)
     cur_lo = (today_d - dt.timedelta(days=89)).isoformat()
     prev_hi = (today_d - dt.timedelta(days=90)).isoformat()
@@ -1539,7 +1574,13 @@ _BUILD_MEM: dict = {}
 
 
 def _build_fp(db_path: Path) -> str:
-    """整库指纹：活动条数/总距离/最大 id + 日数据条数/静息心率合计。"""
+    """整库指纹：SQL 关键统计（活动条数/总距离/最大 id + 日数据条数/静息心率合计）
+    + 库文件状态（mtime_ns/size，含 SQLite 的 -wal/-shm）。
+
+    为什么还要文件状态：同步补齐心率/分圈/睡眠/HRV 等**明细**时，条数与合计
+    可能全都不变，只靠 SQL 统计会让 `cached()` 把旧快照当成新数据（真机现象：
+    能力画像停在上一版、和首页「今日」对不上）。
+    """
     con = sqlite3.connect(str(db_path))
     try:
         a = con.execute(
@@ -1548,24 +1589,35 @@ def _build_fp(db_path: Path) -> str:
         d = con.execute(
             "select count(*), coalesce(sum(coalesce(resting_hr,0)),0)"
             " from daily").fetchone()
-        return (f"{int(a[0] or 0)}:{float(a[1] or 0):.1f}:{a[2] or ''}"
+        base = (f"{int(a[0] or 0)}:{float(a[1] or 0):.1f}:{a[2] or ''}"
                 f":{int(d[0] or 0)}:{float(d[1] or 0):.1f}")
     finally:
         con.close()
+    st_parts = []
+    for suf in ("", "-wal", "-shm"):
+        try:
+            st = os.stat(str(db_path) + suf)
+            st_parts.append(f"{st.st_mtime_ns}:{st.st_size}")
+        except OSError:
+            pass
+    return base + "|" + ",".join(st_parts)
 
 
 def cached(db_path=None, today=None):
     """build() 的缓存版：首次 ~1.3s，之后内存/磁盘命中 ~0.02s。
 
-    缓存按「整库指纹 + today」失效：有新同步或数据变化才重算；磁盘文件
+    缓存按「基准日 + 整库指纹」失效：`today` 默认 `latest_day()`（= daily 最新一天，
+    与首页 `home_model` 的 day、恢复度/TSB/ACWR/HRV 完全同口径；不再出现「首页是
+    今日、画像停在更早的跑步日」）。同步明细后文件状态变化也会重算。磁盘文件
     `data/ability_build_<库名>.json` 让网页版每次起子进程渲染首页时不用再算一遍。
     """
     db_path = Path(db_path or default_db())
+    day = str(today)[:10] if today else latest_day(db_path)
     try:
         fp = _build_fp(db_path)
     except Exception:              # noqa: BLE001 - 库不可用就别读缓存
-        return build(db_path, today)
-    key = f"{today or ''}|{fp}"
+        return build(db_path, day)
+    key = f"{day}|{fp}"
     ck = (str(db_path), key)
     hit = _BUILD_MEM.get(ck)
     if hit is not None:
@@ -1581,7 +1633,7 @@ def cached(db_path=None, today=None):
             return data
     except (OSError, ValueError):
         pass
-    data = build(db_path, today)
+    data = build(db_path, day)
     if len(_BUILD_MEM) >= 8:
         _BUILD_MEM.clear()
     _BUILD_MEM[ck] = data

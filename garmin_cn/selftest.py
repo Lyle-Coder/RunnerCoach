@@ -13085,6 +13085,28 @@ def run() -> int:
         _c1 = AS.cached(_real_db)
         _c2 = AS.cached(_real_db)
         assert _c1 is _c2 and _c1["profile"]["overall_road"] == 63, "assess.cached 没命中/口径变了"
+        # 能力画像必须与首页「今日」同一基准日/同一状态口径（真机反馈画像没跟首页同步）
+        from garmin_cn import ui as _UI2
+        from garmin_cn import serve as _SV2
+        import datetime as _DT2
+
+        _old_db2 = _AA.DB
+        try:
+            _AA.DB = _real_db
+            _hm = _UI2.home_model()
+        finally:
+            _AA.DB = _old_db2
+        assert _c1["meta"]["date"] == AS.latest_day(_real_db) == _hm["day"], \
+            "能力画像基准日没跟首页 day（daily 最新一天）对齐"
+        _hl = {x[0]: x[1] for x in ((_hm.get("load") or {}).get("items") or [])}
+        assert _hl.get("训练状态") == f"{float(_c1['state']['tsb']):+.1f}", \
+            "能力画像 TSB 与首页「训练状态」不一致"
+        assert int(round(float(_c1["state"]["readiness"]))) == int(round(float(_hm["score"]))), \
+            "能力画像恢复度与首页不一致"
+        assert "|" in AS._build_fp(_real_db), \
+            "整库指纹没带文件状态：同步明细（心率/睡眠等）不会让缓存失效"
+        assert _SV2._home_stamp(_AA.HOME)[0] == _DT2.date.today().isoformat(), \
+            "首页缓存戳没带自然日"
         _abh = _ABV.render(_c1)
         for _need in ("abp-radar-svg", "abp-score", "abilityExport", "/app/ability-share",
                       'data-ab-goal="trail"', "abp-plan-row", "abp-refs"):
