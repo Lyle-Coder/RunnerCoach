@@ -29,19 +29,49 @@ def _esc(x) -> str:
 
 
 def _level_color(score) -> str:
-    if score is None:
+    v = _opt_num(score)
+    if v is None:
         return "#7E9AA8"
-    if score >= 75:
+    if v >= 75:
         return C_STRONG
-    if score >= 60:
+    if v >= 60:
         return C_GOOD
-    if score >= 45:
+    if v >= 45:
         return C_FAIR
     return C_WEAK
 
 
 def _clamp(v, lo=0.0, hi=100.0):
     return max(lo, min(hi, v))
+
+
+def _opt_num(x):
+    """把指标字段解析为 float：None / "—" / "" / 非数字一律返回 None。
+
+    assess 的指标值在缺证据时是字符串 "—"（不是缺键），直接 float() 会在真机
+    无比赛/无 HRV 等边界把整张分享图打成「生成图片失败」。不伪造 0。
+    """
+    if isinstance(x, bool) or x is None:
+        return None
+    try:
+        t = str(x).strip().replace("−", "-")
+        if not t or t in ("—", "-", "--", "N/A", "nan", "None"):
+            return None
+        v = float(t)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _num(x, default=0.0) -> float:
+    v = _opt_num(x)
+    return float(default) if v is None else v
+
+
+def _nfmt(x) -> str:
+    """整数不带 .0（恢复度 70 / HRV 70），小数保留原值；缺值 '—'。"""
+    v = _opt_num(x)
+    return "—" if v is None else f"{v:g}"
 
 
 # ---------------------------------------------------------------------------
@@ -90,7 +120,7 @@ def svg_radar(data: dict) -> str:
     # 数据多边形
     pts = []
     for i, k in enumerate(RADAR_ORDER):
-        s = _clamp(float(axes[k].get("score") or 0))
+        s = _clamp(_num((axes.get(k) or {}).get("score")))
         pts.append(pt(i, R * s / 100.0))
     d_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
     out.append(f'<polygon points="{d_pts}" fill="url(#rfill)" stroke="#4EC4D6" '
@@ -98,7 +128,7 @@ def svg_radar(data: dict) -> str:
 
     # 顶点
     for i, k in enumerate(RADAR_ORDER):
-        s = float(axes[k].get("score") or 0)
+        s = _num((axes.get(k) or {}).get("score"))
         x, y = pts[i]
         c = _level_color(s)
         weak = s < 45
@@ -116,7 +146,7 @@ def svg_radar(data: dict) -> str:
                (cx - (R + 17) * 0.866, cy + (R + 17) * 0.5 + 10),
                (cx - (R + 17) * 0.866, cy - (R + 17) * 0.5 + 8)]
     for i, k in enumerate(RADAR_ORDER):
-        s = int(round(float(axes[k].get("score") or 0)))
+        s = int(round(_num((axes.get(k) or {}).get("score"))))
         c = _level_color(s)
         x, y = lab_pos[i]
         fw_name = "600"
@@ -153,7 +183,9 @@ def late_rows_html(races: list[dict]) -> str:
     zero = px(1.0)  # 理想线位置（79.17%）
     rows = []
     for r in reversed(races):  # 最新在前
-        f = float(r.get("fade") or 0)
+        f = _opt_num(r.get("fade"))
+        if f is None or f <= 0:
+            continue
         if f >= 0.95:
             tone = "good"
         elif f >= 0.85:
@@ -199,12 +231,16 @@ def late_rows_html(races: list[dict]) -> str:
 # 近 8 周跑量（柱状图，HTML 柱）
 # ---------------------------------------------------------------------------
 def weeks_html(weeks: list[dict]) -> str:
-    mx = max([float(w.get("km") or 0) for w in weeks] + [1.0])
-    hi_i = max(range(len(weeks)), key=lambda i: float(weeks[i].get("km") or 0))
+    weeks = [w for w in (weeks or []) if isinstance(w, dict)]
+    if not weeks:
+        return '<div class="wk-chart"><div class="wk-bars"></div></div>'
+    kms = [_num(w.get("km")) for w in weeks]
+    mx = max(kms + [1.0])
+    hi_i = max(range(len(weeks)), key=lambda i: kms[i])
     last_i = len(weeks) - 1
     bars, labels = [], []
     for i, w in enumerate(weeks):
-        km = float(w.get("km") or 0)
+        km = kms[i]
         ratio = km / mx
         cls = "wk-col"
         if i == hi_i:
@@ -224,7 +260,7 @@ def weeks_html(weeks: list[dict]) -> str:
 # 强度分布（近 28 天 · HRmax 80/88% 三区）
 # ---------------------------------------------------------------------------
 def intensity_html(zones: list[float]) -> str:
-    z = [float(x or 0) for x in (zones + [0, 0, 0])[:3]]
+    z = [_num(x) for x in (list(zones or []) + [0, 0, 0])[:3]]
     low, mod, high = z
     cols = [
         ("低强度", low, "#7FB6C4"),
@@ -263,41 +299,51 @@ def build_html(data: dict) -> str:
     clm_m = {m[0]: m for m in (axes["climb"].get("metrics") or [])}
 
     # 强项 / 短板（动态）
-    ranked = sorted([k for k in RADAR_ORDER if sc.get(k) is not None], key=lambda k: -sc[k])
+    ranked = sorted([k for k in RADAR_ORDER if _opt_num(sc.get(k)) is not None],
+                    key=lambda k: -_num(sc[k]))
     if not ranked:
         raise ValueError('没有可用的能力维度分数')
     top2 = ranked[:2]
     weak_k = ranked[-1]
-    note_top = f"{RADAR_SHORT[top2[0]]} {int(round(sc[top2[0]]))}"
-    note_weak = f"{RADAR_SHORT[weak_k]} {int(round(sc[weak_k]))}"
-    weak_score = int(round(sc[weak_k]))
+    note_top = f"{RADAR_SHORT[top2[0]]} {int(round(_num(sc[top2[0]])))}"
+    note_weak = f"{RADAR_SHORT[weak_k]} {int(round(_num(sc[weak_k])))}"
+    weak_score = int(round(_num(sc[weak_k])))
 
     # KPI
-    k5_t = AB.fmt_time(b5.get("t") or 0) if b5 else "—"
-    k5_sub = f'实测 VDOT {float(b5.get("vdot") or 0):.1f}' if b5 else "—"
-    k1_t = AB.fmt_pace(km1.get("t") or 0) if km1 else "—"
-    k1_sub = f'{float(km1.get("speed") or 0) * 3.6:.1f} km/h' if km1 else "—"
+    _t5 = _opt_num(b5.get("t")) if b5 else None
+    _vd = _opt_num(b5.get("vdot")) if b5 else None
+    _t1 = _opt_num(km1.get("t")) if km1 else None
+    _sp1 = _opt_num(km1.get("speed")) if km1 else None
+    k5_t = AB.fmt_time(_t5) if _t5 else "—"
+    k5_sub = f'实测 VDOT {_vd:.1f}' if _vd else "—"
+    k1_t = AB.fmt_pace(_t1) if _t1 else "—"
+    k1_sub = f'{_sp1 * 3.6:.1f} km/h' if _sp1 else "—"
     vam = clm_m.get("爬楼 VAM") or ["", "—", ""]
     longm = end_m.get("最长移动时长") or ["", "—", ""]
 
     # 后程 KPI
-    half_v = (late_m.get("半马后/前段") or ["", "—", ""])[1]
-    b_v = float((late_m.get("Riegel 疲劳指数") or ["", "0", ""])[1] or 0)
-    t_v = (late_m.get("T 课末段衰减") or ["", "—", ""])[1].replace("-", "−")
-    full_fades = [float(r.get("fade") or 0) for r in (meta.get("race_list") or [])
-                  if r.get("category") == "全马"]
+    half_v = str((late_m.get("半马后/前段") or ["", "—", ""])[1] or "—")
+    # 缺全马/缺证据时 assess 给的是字符串 "—"：必须按可选数值解析（真机踩过 float("—")）
+    b_v = _opt_num((late_m.get("Riegel 疲劳指数") or ["", "—", ""])[1])
+    t_v = str((late_m.get("T 课末段衰减") or ["", "—", ""])[1] or "—").replace("-", "−")
+    full_fades = [v for v in (_opt_num(r.get("fade")) for r in (meta.get("race_list") or [])
+                              if isinstance(r, dict) and r.get("category") == "全马")
+                  if v is not None and v > 0]
     # 今日状态条（状态层与能力层分开；与评估页同源 state）
     st = data.get("state") or {}
-    rd_v = st.get("readiness")
+    rd_v = _opt_num(st.get("readiness"))
     rd_lvl = st.get("readiness_level") or ""
-    tsb_v = st.get("tsb")
-    acwr_v = st.get("acwr")
+    tsb_v = _opt_num(st.get("tsb"))
+    acwr_v = _opt_num(st.get("acwr"))
     acwr_s = st.get("acwr_state") or ""
-    hrv_v = st.get("hrv")
+    acwr_txt = f"{acwr_v:.2f}" if acwr_v is not None else "—"
+    hrv_v = _opt_num(st.get("hrv"))
     hrv_raw = str(st.get("hrv_status") or "").upper()
     hrv_s = {"BALANCED": "平衡", "UNBALANCED": "失衡", "LOW": "偏低"}.get(hrv_raw, hrv_raw)
-    _slp = float(st.get("sleep_min") or 0) / 60.0 if st.get("sleep_min") else None
-    _need = float(st.get("sleep_need_min") or 0) / 60.0 if st.get("sleep_need_min") else None
+    _slp_raw = _opt_num(st.get("sleep_min"))
+    _need_raw = _opt_num(st.get("sleep_need_min"))
+    _slp = _slp_raw / 60.0 if _slp_raw else None
+    _need = _need_raw / 60.0 if _need_raw else None
     rd_cls = " good" if (rd_v is not None and rd_v >= 75) else (" mid" if (rd_v is not None and rd_v >= 60) else " bad")
     tsb_cls = " bad" if (tsb_v is not None and tsb_v < -10) else (" mid" if (tsb_v is not None and tsb_v < -5) else " good")
     acwr_cls = " good" if (acwr_v is not None and 0.8 <= acwr_v <= 1.3) else " mid"
@@ -309,10 +355,10 @@ def build_html(data: dict) -> str:
     state_strip = (
         '<section class="card strip">'
         '<div class="strip-h"><b>今日状态</b><span>状态层 · 1–7 天</span></div>'
-        f'<div class="strip-i"><span>恢复度</span><b class="num{rd_cls}">{rd_v if rd_v is not None else "—"}</b><em>{_esc(rd_lvl)}</em></div>'
+        f'<div class="strip-i"><span>恢复度</span><b class="num{rd_cls}">{_nfmt(rd_v)}</b><em>{_esc(rd_lvl)}</em></div>'
         f'<div class="strip-i"><span>TSB 训练平衡</span><b class="num{tsb_cls}">{_esc(tsb_txt)}</b><em>{_esc(tsb_state)}</em></div>'
-        f'<div class="strip-i"><span>ACWR 负荷比</span><b class="num{acwr_cls}">{acwr_v:.2f}</b><em>{_esc(acwr_s)}</em></div>'
-        f'<div class="strip-i"><span>夜间 HRV</span><b class="num good">{hrv_v if hrv_v is not None else "—"}<small> ms</small></b><em>{_esc(hrv_s)}</em></div>'
+        f'<div class="strip-i"><span>ACWR 负荷比</span><b class="num{acwr_cls}">{_esc(acwr_txt)}</b><em>{_esc(acwr_s)}</em></div>'
+        f'<div class="strip-i"><span>夜间 HRV</span><b class="num good">{_nfmt(hrv_v)}<small> ms</small></b><em>{_esc(hrv_s)}</em></div>'
         f'<div class="strip-i"><span>睡眠</span><b class="num{slp_cls}">{_esc(slp_txt)}<small> h</small></b><em>{_esc(need_txt)}</em></div>'
         '</section>'
     )
@@ -328,8 +374,9 @@ def build_html(data: dict) -> str:
     _tgt, _ = AB._imp_next_level(weak_score)
     tgt_s = f"≥{int(_tgt)}" if _tgt else f"≥{min(100, int(weak_score) + 10)}"
     if weak_k == "late" and full_fades:
+        _b_txt = f"{b_v:.2f}" if b_v is not None else "—"
         sub_html = (f'全马后段 <b>{_esc(full_txt)}</b> → <b class="good">≥0.90×</b><br>'
-                    f'Riegel 疲劳指数 <b>{b_v:.2f}</b> → <b class="good">≤1.10</b>')
+                    f'Riegel 疲劳指数 <b>{_b_txt}</b> → <b class="good">≤1.10</b>')
     else:
         _tt = (axes.get(weak_k) or {}).get("trend_text") or ""
         sub_html = f'{_esc(_tt)}<br>目标 <b class="good">{tgt_s}</b> · 4 周后复评'
@@ -339,7 +386,8 @@ def build_html(data: dict) -> str:
         _chips = [x.strip() for x in _next_txt.replace("。", "；").split("；") if x.strip()][:4]
     chips_html = "".join(f'<span>{_esc(x[:26])}</span>' for x in _chips[:4])
     keep_txt = " · ".join(
-        f'{RADAR_SHORT[k]} {int(round(sc[k]))}' for k in top2 if sc.get(k) is not None)
+        f'{RADAR_SHORT[k]} {int(round(_num(sc[k])))}' for k in top2
+        if _opt_num(sc.get(k)) is not None)
 
     css = CSS
     body = f"""
@@ -348,7 +396,7 @@ def build_html(data: dict) -> str:
     <span class="logo">RC</span>
     <span class="bt"><b>RUNNERCOACH</b><i>跑者能力画像 · RUNNER PROFILE</i></span>
   </div>
-  <div class="hd-r num">截至 <b>{_esc(meta["date"])}</b> · 近 90 天 <b>{int(meta["n_runs_90"])}</b> 次 · <b>{float(meta["total_km_90"]):.0f}</b> km · <b>{float(meta["total_h_90"]):.0f}</b> h</div>
+  <div class="hd-r num">截至 <b>{_esc(meta.get("date") or "")}</b> · 近 90 天 <b>{int(round(_num(meta.get("n_runs_90"))))}</b> 次 · <b>{_num(meta.get("total_km_90")):.0f}</b> km · <b>{_num(meta.get("total_h_90")):.0f}</b> h</div>
 </header>
 
 <section class="card hero">
@@ -356,10 +404,10 @@ def build_html(data: dict) -> str:
     <div class="hero-l">
       <div class="kicker">
         <span>OVERALL · 综合能力</span>
-        <span class="goals"><em class="on">路跑 {int(prof["overall_road"])}</em><em>越野 {int(prof["overall_trail"])}</em></span>
+        <span class="goals"><em class="on">路跑 {int(round(_num(prof.get("overall_road"))))}</em><em>越野 {int(round(_num(prof.get("overall_trail")))) if _opt_num(prof.get("overall_trail")) is not None else "—"}</em></span>
       </div>
       <div class="score-row">
-        <span class="score num">{int(prof["overall_road"])}</span>
+        <span class="score num">{int(round(_num(prof.get("overall_road"))))}</span>
         <span class="score-of num">/100</span>
         <div class="score-side">
           <span class="lvl {_esc(prof["cls"])}">{_esc(prof["level"])}</span>
@@ -402,9 +450,9 @@ def build_html(data: dict) -> str:
     <section class="card wk">
       <div class="card-h">
         <h3><u class="idx">03</u> 近 8 周跑量 <em>km / 周</em></h3>
-        <span class="wk-sum">均 <b class="num">{sum(float(w.get("km") or 0) for w in meta["weeks"]) / max(1, len(meta["weeks"])):.0f}</b> km</span>
+        <span class="wk-sum">均 <b class="num">{sum(_num(w.get("km")) for w in (meta.get("weeks") or [])) / max(1, len(meta.get("weeks") or [])):.0f}</b> km</span>
       </div>
-      {weeks_html(meta["weeks"])}
+      {weeks_html(meta.get("weeks") or [])}
     </section>
     <section class="card iz">
       <div class="card-h">
@@ -412,8 +460,8 @@ def build_html(data: dict) -> str:
         <span class="pill soft">HRmax 三区</span>
       </div>
       <div class="iz-body">{intensity_html(meta.get("zones28") or [])}
-      <p class="iz-tip">低强度占 <b>{float((meta.get("zones28") or [0])[0]):.0f}%</b>：有氧底子已够厚，缺的是<b>恢复后的质量课</b></p></div>
-      <p class="iz-foot">力量 <b>{int(meta.get("strength_28") or 0)}</b> 次 / <b>{int(meta.get("strength_28_min") or 0)}</b> min · 长跑 ≥90 min <b>{int(meta.get("long_90") or 0)}</b> 次</p>
+      <p class="iz-tip">低强度占 <b>{_num((meta.get("zones28") or [0])[0]):.0f}%</b>：有氧底子已够厚，缺的是<b>恢复后的质量课</b></p></div>
+      <p class="iz-foot">力量 <b>{int(round(_num(meta.get("strength_28"))))}</b> 次 / <b>{int(round(_num(meta.get("strength_28_min"))))}</b> min · 长跑 ≥90 min <b>{int(round(_num(meta.get("long_90"))))}</b> 次</p>
     </section>
   </div>
 </div>
@@ -435,7 +483,7 @@ def build_html(data: dict) -> str:
 
 <footer class="ft">
   <span><b>RunnerCoach</b> · 跑者能力画像 · 六维口径见 docs/跑者能力评估体系.md</span>
-  <span>数据截至 {_esc(meta["date"])} · 仅作训练参考，不构成医疗建议</span>
+  <span>数据截至 {_esc(meta.get("date") or "")} · 仅作训练参考，不构成医疗建议</span>
 </footer>
 """
 

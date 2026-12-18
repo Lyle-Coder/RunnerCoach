@@ -13099,6 +13099,28 @@ def run() -> int:
         _c2d["meta"]["long_list"] = []
         assert "还没有可用的比赛后程数据" in _ABSH.build_html(_c2d), \
             "无比赛时能力一图流没兜底"
+        # 真机 2.2.2 导出一图流失败：缺全马时 Riegel 指标值是 '—'，曾 float('—') 抛
+        # ValueError: could not convert string to float: '—'
+        _c3d = _copy.deepcopy(_c1)
+        for _m in (_c3d["axes"]["late"].get("metrics") or []):
+            if _m and _m[0] == "Riegel 疲劳指数":
+                _m[1] = "—"
+        _c3d["meta"]["race_list"] = [
+            _r for _r in (_c3d["meta"].get("race_list") or [])
+            if _r.get("category") != "全马"]
+        _sh3 = _ABSH.build_html(_c3d)
+        assert "理想 1.06" in _sh3 and "跑者能力画像" in _sh3, \
+            "缺全马 / Riegel=— 时分享图仍崩或没兜底"
+        _c4d = _copy.deepcopy(_c3d)
+        _c4d["state"] = {}
+        _c4d["profile"]["overall_trail"] = None
+        _c4d["meta"]["weeks"] = []
+        _c4d["meta"]["zones28"] = None
+        _c4d["meta"]["race_list"] = []
+        _c4d["b5"] = {}
+        _sh4 = _ABSH.build_html(_c4d)
+        assert "跑者能力画像" in _sh4 and ">—<" in _sh4, \
+            "状态/周量/越野全缺时分享图崩了"
         _old_db = _AA.DB
         try:
             _AA.DB = _real_db
@@ -13113,6 +13135,13 @@ def run() -> int:
     assert 'data-v="ability"' in _ai6 and ".abp-card{" in _ai6 \
         and "async function viewAbility" in _ai6 and "if (t === 'ability') viewAbility" in _ai6, \
         "教练页评估 tab 没接上（按钮/样式/视图）"
+    assert _ABSH._opt_num("—") is None and _ABSH._num("—") == 0.0 \
+        and _ABSH._opt_num("1.06") == 1.06 and _ABSH._nfmt(70.0) == "70", \
+        "分享图数值解析没把 '—' 当缺值"
+    assert 'class="late-row"' not in _ABSH.late_rows_html(
+        [{"date": "2026-01-01", "name": "x 全马", "fade": "—"}]), \
+        "fade 为 '—' 时不该画出后程条"
+    assert "wk-chart" in _ABSH.weeks_html([]), "空周量列表周图崩了"
     from garmin_cn import homeblocks as _HB2
     from garmin_cn import homelayout as _HL2
 
