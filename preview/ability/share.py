@@ -63,8 +63,8 @@ def _clamp(v, lo=0.0, hi=100.0):
 # ---------------------------------------------------------------------------
 def svg_radar(data: dict) -> str:
     axes = data["axes"]
-    VW, VH = 520, 456
-    cx, cy, R = 260.0, 232.0, 140.0
+    VW, VH = 520, 500
+    cx, cy, R = 260.0, 250.0, 152.0
 
     def pt(i: int, r: float):
         a = -math.pi / 2 + i * math.pi / 3
@@ -125,9 +125,9 @@ def svg_radar(data: dict) -> str:
 
     # 轴标签（短名 + 分数，一行）
     anchors = ["middle", "start", "start", "middle", "end", "end"]
-    lab_pos = [(cx, cy - R - 22), (cx + (R + 17) * 0.866, cy - (R + 17) * 0.5 + 8),
-               (cx + (R + 17) * 0.866, cy + (R + 17) * 0.5 + 9), (cx, cy + R + 37),
-               (cx - (R + 17) * 0.866, cy + (R + 17) * 0.5 + 9),
+    lab_pos = [(cx, cy - R - 26), (cx + (R + 17) * 0.866, cy - (R + 17) * 0.5 + 8),
+               (cx + (R + 17) * 0.866, cy + (R + 17) * 0.5 + 10), (cx, cy + R + 42),
+               (cx - (R + 17) * 0.866, cy + (R + 17) * 0.5 + 10),
                (cx - (R + 17) * 0.866, cy - (R + 17) * 0.5 + 8)]
     for i, k in enumerate(RADAR_ORDER):
         s = int(round(float(axes[k].get("score") or 0)))
@@ -184,18 +184,24 @@ def late_rows_html(races: list[dict]) -> str:
             if f < 1.01:      # 正好持平（1.00×）：条宽太细，用一个绿点标在理想线上
                 dot = '<i class="lr-dot good" style="left:79.17%"></i>'
         val = f"{f:.2f}×"
+        if f < 0.995:
+            delta = f"后段 −{round((1 - f) * 100)}%"
+        elif f > 1.005:
+            delta = f"后段 +{round((f - 1) * 100)}%"
+        else:
+            delta = "持平"
         sub = f'{str(r.get("date") or "")[5:]} · {r.get("dur") or ""} · HR {r.get("hr") or "—"}'
         rows.append(
             f'<div class="late-row">'
             f'<div class="lr-lab"><b>{_esc(_race_short(r))}</b><span>{_esc(sub)}</span></div>'
             f'<div class="lr-track"><i class="lr-zero"></i>'
             f'<i class="lr-bar {tone}" style="left:{left:.2f}%;width:{width:.2f}%"></i>{dot}</div>'
-            f'<div class="lr-val {tone} num">{_esc(val)}</div>'
+            f'<div class="lr-val {tone}"><b class="num">{_esc(val)}</b><small>{_esc(delta)}</small></div>'
             f'</div>'
         )
     ticks = [(0.70, "16.67%", "-50%", ""), (0.80, "37.50%", "-50%", ""),
              (0.90, "58.33%", "-50%", ""), (1.00, "79.17%", "-50%", " z1"),
-             (1.10, "100%", "-100%", "")]
+             (1.10, "100%", "-100%", "")]  # 与 .lr-track 的 0.62–1.10 域对齐
     axis = "".join(
         f'<span class="{cls.strip()}" style="left:{left};transform:translateX({tx})">'
         f'{v:.2f}</span>' for v, left, tx, cls in ticks)
@@ -247,7 +253,9 @@ def intensity_html(zones: list[float]) -> str:
     segs = (f'<i style="width:{low:.2f}%;background:#2A7C8E"></i>'
             f'<i style="width:{mod:.2f}%;background:{C_FAIR}"></i>'
             f'<i style="width:{high:.2f}%;background:{C_WEAK};min-width:5px"></i>')
-    return f'<div class="iz-cols">{cells}</div><div class="iz-bar">{segs}</div>'
+    ticks = ('<div class="iz-ticks"><span>低 &lt;80% HRmax</span>'
+             '<span>中 80–88%</span><span>高 &gt;88%</span></div>')
+    return f'<div class="iz-cols">{cells}</div><div class="iz-bar">{segs}</div>{ticks}'
 
 
 # ---------------------------------------------------------------------------
@@ -272,7 +280,7 @@ def render(data: dict) -> str:
     ranked = sorted([k for k in RADAR_ORDER if sc.get(k) is not None], key=lambda k: -sc[k])
     top2 = ranked[:2]
     weak_k = ranked[-1]
-    note_top = " · ".join(f"{RADAR_SHORT[k]} {int(round(sc[k]))}" for k in top2)
+    note_top = f"{RADAR_SHORT[top2[0]]} {int(round(sc[top2[0]]))}"
     note_weak = f"{RADAR_SHORT[weak_k]} {int(round(sc[weak_k]))}"
     weak_score = int(round(sc[weak_k]))
 
@@ -290,6 +298,37 @@ def render(data: dict) -> str:
     t_v = (late_m.get("T 课末段衰减") or ["", "—", ""])[1].replace("-", "−")
     full_fades = [float(r.get("fade") or 0) for r in (meta.get("race_list") or [])
                   if r.get("category") == "全马"]
+    # 今日状态条（状态层与能力层分开；与评估页同源 state）
+    st = data.get("state") or {}
+    rd_v = st.get("readiness")
+    rd_lvl = st.get("readiness_level") or ""
+    tsb_v = st.get("tsb")
+    acwr_v = st.get("acwr")
+    acwr_s = st.get("acwr_state") or ""
+    hrv_v = st.get("hrv")
+    hrv_raw = str(st.get("hrv_status") or "").upper()
+    hrv_s = {"BALANCED": "平衡", "UNBALANCED": "失衡", "LOW": "偏低"}.get(hrv_raw, hrv_raw)
+    _slp = float(st.get("sleep_min") or 0) / 60.0 if st.get("sleep_min") else None
+    _need = float(st.get("sleep_need_min") or 0) / 60.0 if st.get("sleep_need_min") else None
+    rd_cls = " good" if (rd_v is not None and rd_v >= 75) else (" mid" if (rd_v is not None and rd_v >= 60) else " bad")
+    tsb_cls = " bad" if (tsb_v is not None and tsb_v < -10) else (" mid" if (tsb_v is not None and tsb_v < -5) else " good")
+    acwr_cls = " good" if (acwr_v is not None and 0.8 <= acwr_v <= 1.3) else " mid"
+    slp_txt = f"{_slp:.1f}" if _slp is not None else "—"
+    need_txt = f"/ 需 {_need:.1f} h" if _need else ""
+    slp_cls = " mid" if (_need and _slp is not None and _slp / _need < 0.9) else " good"
+    tsb_txt = f"{tsb_v:+.1f}".replace("-", "−") if tsb_v is not None else "—"
+    tsb_state = "疲劳偏深" if (tsb_v is not None and tsb_v < -10) else ("略疲劳" if (tsb_v is not None and tsb_v < -5) else "状态正常")
+    state_strip = (
+        '<section class="card strip">'
+        '<div class="strip-h"><b>今日状态</b><span>状态层 · 1–7 天</span></div>'
+        f'<div class="strip-i"><span>恢复度</span><b class="num{rd_cls}">{rd_v if rd_v is not None else "—"}</b><em>{_esc(rd_lvl)}</em></div>'
+        f'<div class="strip-i"><span>TSB 训练平衡</span><b class="num{tsb_cls}">{_esc(tsb_txt)}</b><em>{_esc(tsb_state)}</em></div>'
+        f'<div class="strip-i"><span>ACWR 负荷比</span><b class="num{acwr_cls}">{acwr_v:.2f}</b><em>{_esc(acwr_s)}</em></div>'
+        f'<div class="strip-i"><span>夜间 HRV</span><b class="num good">{hrv_v if hrv_v is not None else "—"}<small> ms</small></b><em>{_esc(hrv_s)}</em></div>'
+        f'<div class="strip-i"><span>睡眠</span><b class="num{slp_cls}">{_esc(slp_txt)}<small> h</small></b><em>{_esc(need_txt)}</em></div>'
+        '</section>'
+    )
+
     full_lo = min(full_fades) if full_fades else None
     if full_fades:
         _lo, _hi = min(full_fades), max(full_fades)
@@ -319,10 +358,10 @@ def render(data: dict) -> str:
         <span class="score-of num">/100</span>
         <div class="score-side">
           <span class="lvl {_esc(prof["cls"])}">{_esc(prof["level"])}</span>
-          <div class="score-note">强项 <b>{_esc(note_top)}</b><br>短板 <b class="weak">{_esc(note_weak)}</b></div>
+          <div class="score-note">最强 <b>{_esc(note_top)}</b><br>最弱 <b class="weak">{_esc(note_weak)}</b></div>
         </div>
       </div>
-      <p class="headline">{_esc(prof["headline"])}</p>
+      <p class="headline">{_esc(prof["headline"]).replace("：", "：<br>")}</p>
       <div class="kpi4">
         <div class="kpi"><span>5 km 最佳</span><b class="num">{_esc(k5_t)}</b><small>{_esc(k5_sub)}</small></div>
         <div class="kpi"><span>1 km 最佳</span><b class="num">{_esc(k1_t)}</b><small>{_esc(k1_sub)}</small></div>
@@ -336,6 +375,8 @@ def render(data: dict) -> str:
     </div>
   </div>
 </section>
+
+{state_strip}
 
 <div class="charts">
   <section class="card late">
@@ -355,14 +396,14 @@ def render(data: dict) -> str:
   <div class="rt">
     <section class="card wk">
       <div class="card-h">
-        <h3><u class="idx">04</u> 近 8 周跑量 <em>km / 周</em></h3>
+        <h3><u class="idx">03</u> 近 8 周跑量 <em>km / 周</em></h3>
         <span class="wk-sum">均 <b class="num">{sum(float(w.get("km") or 0) for w in meta["weeks"]) / max(1, len(meta["weeks"])):.0f}</b> km</span>
       </div>
       {weeks_html(meta["weeks"])}
     </section>
     <section class="card iz">
       <div class="card-h">
-        <h3><u class="idx">05</u> 强度分布 <em>近 28 天</em></h3>
+        <h3><u class="idx">04</u> 强度分布 <em>近 28 天</em></h3>
         <span class="pill soft">HRmax 三区</span>
       </div>
       <div class="iz-body">{intensity_html(meta.get("zones28") or [])}
@@ -374,7 +415,7 @@ def render(data: dict) -> str:
 
 <section class="card growth">
   <div class="card-h">
-    <h3><u class="idx">03</u> 8 周成长方向 <em>只主攻最弱一维</em></h3>
+    <h3><u class="idx">05</u> 8 周成长方向 <em>只主攻最弱一维</em></h3>
     <span class="pill p0">P0 主攻</span>
   </div>
   <div class="grow-main">
@@ -460,49 +501,48 @@ CSS = r"""*{margin:0;padding:0;box-sizing:border-box}
 html,body{width:1080px;height:1920px;overflow:hidden;background:#070C11}
 body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif;-webkit-font-smoothing:antialiased}
 .num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.frame{width:1080px;height:1920px;padding:42px 46px 32px;display:flex;flex-direction:column;gap:20px;
+.frame{width:1080px;height:1920px;padding:36px 44px 28px;display:flex;flex-direction:column;gap:16px;
   background:
     radial-gradient(760px 440px at 84% -8%,rgba(27,131,153,.28),transparent 70%),
     radial-gradient(560px 320px at -6% 102%,rgba(27,131,153,.10),transparent 70%),
     #070C11}
 
 /* ---------- header ---------- */
-.hd{flex:none;height:50px;display:flex;align-items:center;justify-content:space-between}
+.hd{flex:none;height:48px;display:flex;align-items:center;justify-content:space-between}
 .brand{display:flex;align-items:center;gap:12px}
-.logo{width:40px;height:40px;border-radius:11px;background:linear-gradient(135deg,#4EC4D6,#1B8399);color:#04141A;font-size:16px;font-weight:800;letter-spacing:.5px;display:flex;align-items:center;justify-content:center}
+.logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#4EC4D6,#1B8399);color:#04141A;font-size:16.5px;font-weight:800;letter-spacing:.5px;display:flex;align-items:center;justify-content:center}
 .bt{display:flex;align-items:baseline;gap:10px}
-.bt b{font-size:15px;font-weight:700;letter-spacing:2.6px;color:#DCEAF2}
+.bt b{font-size:15.5px;font-weight:700;letter-spacing:2.6px;color:#DCEAF2}
 .bt i{font-style:normal;font-size:13.5px;letter-spacing:1px;color:#7E9AA8}
 .hd-r{font-size:13px;color:#7E9AA8;letter-spacing:.3px;white-space:nowrap}
 .hd-r b{color:#C9DCE6;font-weight:600}
 
 /* ---------- cards ---------- */
-.card{background:linear-gradient(180deg,#0D161D 0%,#0A1218 100%);border:1px solid rgba(126,205,224,.16);border-radius:24px;padding:24px 26px;position:relative;overflow:hidden;min-width:0;min-height:0}
-.card-h{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
-.card-h h3{font-size:16px;font-weight:700;letter-spacing:.6px;color:#E7F2F7;display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.card{background:linear-gradient(180deg,#0D161D 0%,#0A1218 100%);border:1px solid rgba(126,205,224,.16);border-radius:24px;padding:22px 24px;position:relative;overflow:hidden;min-width:0;min-height:0}
+.card-h{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.card-h h3{font-size:16.5px;font-weight:700;letter-spacing:.6px;color:#E7F2F7;display:flex;align-items:baseline;gap:8px;white-space:nowrap}
 .card-h h3 .idx{font-style:normal;text-decoration:none;font-size:12px;font-weight:700;color:#4EC4D6;letter-spacing:1px}
-.card-h h3 em{font-style:normal;font-size:12px;font-weight:400;color:#6F8A99;letter-spacing:.3px}
-.pill{flex:none;display:inline-flex;align-items:center;font-size:12.5px;font-weight:700;padding:5px 12px;border-radius:999px;white-space:nowrap;letter-spacing:.3px}
-.pill.l1{background:rgba(232,105,92,.16);border:1px solid rgba(232,105,92,.5);color:#F49389}
-.pill.p0{background:rgba(232,105,92,.16);border:1px solid rgba(232,105,92,.5);color:#F49389}
+.card-h h3 em{font-style:normal;font-size:12.5px;font-weight:400;color:#6F8A99;letter-spacing:.3px}
+.pill{flex:none;display:inline-flex;align-items:center;font-size:13px;font-weight:700;padding:5px 13px;border-radius:999px;white-space:nowrap;letter-spacing:.3px}
+.pill.l1,.pill.p0{background:rgba(232,105,92,.16);border:1px solid rgba(232,105,92,.5);color:#F49389}
 .pill.soft{background:rgba(126,205,224,.08);border:1px solid rgba(126,205,224,.2);color:#9DB4C2;font-weight:600}
 
 /* ---------- hero ---------- */
-.hero{flex:.92;display:flex;align-items:stretch;padding:24px 28px}
-.hero-grid{display:grid;grid-template-columns:minmax(0,1fr) 486px;column-gap:14px;align-items:stretch;width:100%;height:100%}
-.hero-l{display:flex;flex-direction:column;justify-content:flex-start;min-width:0;height:100%;padding:4px 0 2px}
+.hero{flex:none;height:644px;display:flex;align-items:stretch;padding:22px 26px}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1fr) 516px;column-gap:10px;align-items:stretch;width:100%;height:100%}
+.hero-l{display:flex;flex-direction:column;justify-content:flex-start;min-width:0;height:100%;padding:2px 0}
 .hero-l .score-row{margin-top:auto}
 .hero-l .kpi4{margin-top:auto}
-.kicker{display:flex;align-items:center;gap:12px;font-size:12px;font-weight:600;letter-spacing:1.5px;color:#7E9AA8}
+.kicker{display:flex;align-items:center;gap:12px;font-size:12.5px;font-weight:600;letter-spacing:1.5px;color:#7E9AA8}
 .kicker .goals{display:inline-flex;gap:6px;letter-spacing:0}
-.goals em{font-style:normal;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid rgba(126,205,224,.18);color:#7E9AA8}
+.goals em{font-style:normal;font-size:12.5px;padding:4px 11px;border-radius:999px;border:1px solid rgba(126,205,224,.18);color:#7E9AA8}
 .goals em.on{background:rgba(78,196,214,.16);border-color:rgba(78,196,214,.45);color:#BFEFF6;font-weight:600}
-.score-row{display:flex;align-items:flex-end;margin-top:2px}
-.score{font-size:196px;line-height:.86;font-weight:700;letter-spacing:-6px;
+.score-row{display:flex;align-items:flex-end}
+.score{font-size:232px;line-height:.86;font-weight:700;letter-spacing:-7px;
   background:linear-gradient(180deg,#F6FCFF 12%,#8FDDE8 96%);-webkit-background-clip:text;background-clip:text;color:transparent}
-.score-of{font-size:23px;color:#7E9AA8;margin:0 0 26px 2px;letter-spacing:.4px}
-.score-side{margin:0 0 20px 16px;display:flex;flex-direction:column;gap:8px}
-.lvl{display:inline-flex;align-self:flex-start;font-size:15px;font-weight:700;padding:5px 13px;border-radius:999px;letter-spacing:.4px}
+.score-of{font-size:24px;color:#7E9AA8;margin:0 0 30px 2px;letter-spacing:.4px}
+.score-side{margin:0 0 24px 13px;display:flex;flex-direction:column;gap:9px}
+.lvl{display:inline-flex;align-self:flex-start;font-size:16px;font-weight:700;padding:6px 14px;border-radius:999px;letter-spacing:.4px}
 .lvl.l1{background:rgba(232,105,92,.16);border:1px solid rgba(232,105,92,.5);color:#F49389}
 .lvl.l2{background:rgba(214,167,90,.15);border:1px solid rgba(214,167,90,.45);color:#E3BA72}
 .lvl.l3{background:rgba(78,196,214,.14);border:1px solid rgba(78,196,214,.45);color:#8FE4EF}
@@ -510,103 +550,119 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
 .score-note{font-size:13px;line-height:1.55;color:#93AEBD}
 .score-note b{color:#E3F0F6;font-weight:600}
 .score-note b.weak{color:#F49389}
-.headline{margin:10px 0 14px;font-size:20.5px;line-height:1.5;font-weight:500;color:#C9DCE6;max-width:430px}
-.kpi4{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;max-width:446px}
-.kpi{background:#0E1A21;border:1px solid rgba(126,205,224,.10);border-radius:14px;padding:12px 14px 11px;display:flex;flex-direction:column;gap:1px;min-width:0}
-.kpi span{font-size:12px;color:#7E9AA8;letter-spacing:.4px}
-.kpi b{font-size:30px;font-weight:700;color:#F1F8FC;line-height:1.16;white-space:nowrap}
-.kpi small{font-size:11.5px;color:#7E9AA8;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hero-r{display:flex;flex-direction:column;justify-content:flex-start;min-width:0;height:100%;padding-top:3px}
+.headline{margin:11px 0 6px;font-size:20px;line-height:1.55;font-weight:500;color:#C9DCE6;max-width:420px}
+.kpi4{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px;max-width:452px}
+.kpi{background:#0E1A21;border:1px solid rgba(126,205,224,.10);border-radius:15px;padding:15px 16px 14px;display:flex;flex-direction:column;gap:1px;min-width:0}
+.kpi span{font-size:12.5px;color:#7E9AA8;letter-spacing:.4px}
+.kpi b{font-size:34px;font-weight:700;color:#F1F8FC;line-height:1.14;white-space:nowrap}
+.kpi small{font-size:12px;color:#7E9AA8;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hero-r{display:flex;flex-direction:column;justify-content:flex-start;min-width:0;height:100%;padding-top:2px}
 .hero-r .radar-h{flex:none}
-.hero-r svg{margin-top:auto;margin-bottom:auto;flex:none}
-.radar-h{display:flex;align-items:baseline;justify-content:space-between;padding:0 8px 0 8px;margin-bottom:-6px}
-.radar-h span{font-size:12.5px;font-weight:600;letter-spacing:1.2px;color:#9DB4C2}
+.hero-r svg{display:block;width:100%;height:auto;flex:none;margin:auto 0}
+.radar-h{display:flex;align-items:baseline;justify-content:space-between;padding:0 8px}
+.radar-h span{font-size:13px;font-weight:600;letter-spacing:1.2px;color:#9DB4C2}
 .radar-h em{font-style:normal;font-size:11.5px;color:#6F8A99}
-.hero-r svg{display:block;width:100%;height:auto}
 
 /* ---------- charts row ---------- */
-.charts{flex:1.08;display:grid;grid-template-columns:1.12fr 1fr;gap:16px;min-height:0}
-.charts>.card{display:flex;flex-direction:column}
+.charts{flex:1;display:grid;grid-template-columns:1.10fr 1fr;gap:16px;min-height:0}
+.charts>.card{display:flex;flex-direction:column;padding:22px 24px}
 .rt{display:flex;flex-direction:column;gap:16px;min-height:0;min-width:0}
-.rt .card{display:flex;flex-direction:column}
-.rt .wk{flex:1.42}
+.rt .card{display:flex;flex-direction:column;padding:20px 22px}
+.rt .wk{flex:1.55}
 .rt .iz{flex:1}
 
 /* 后程维持 */
 .late-plot{flex:1;display:flex;flex-direction:column;min-height:0}
-.late-rows{flex:1;display:flex;flex-direction:column;justify-content:space-around;gap:0;min-height:0}
-.late-row{display:grid;grid-template-columns:126px minmax(0,1fr) 68px;align-items:center;column-gap:12px;padding:14px 0;border-bottom:1px dashed rgba(126,205,224,.09)}
-.late-row:last-child{border-bottom:none}
+.late-rows{flex:1;display:flex;flex-direction:column;gap:10px;padding:4px 0 2px;min-height:0}
+.late-row{flex:1;display:grid;grid-template-columns:138px minmax(0,1fr) 78px;align-items:center;column-gap:12px;padding:0 14px;border-radius:14px;background:rgba(126,205,224,.04);border:1px solid rgba(126,205,224,.075)}
 .lr-lab{min-width:0;line-height:1.3}
-.lr-lab b{display:block;font-size:15.5px;font-weight:600;color:#E3F0F6;white-space:nowrap}
-.lr-lab span{display:block;font-size:11.5px;color:#6F8A99;margin-top:2px;white-space:nowrap}
-.lr-track{position:relative;height:28px;border-radius:7px;background:rgba(126,205,224,.06)}
+.lr-lab b{display:block;font-size:17.5px;font-weight:600;color:#E3F0F6;white-space:nowrap}
+.lr-lab span{display:block;font-size:12px;color:#6F8A99;margin-top:3px;white-space:nowrap}
+.lr-track{position:relative;height:30px;border-radius:8px;background:rgba(126,205,224,.07)}
 .lr-zero{position:absolute;left:79.17%;top:-4px;bottom:-4px;width:1.5px;background:rgba(237,244,248,.5);z-index:2}
-.lr-bar{position:absolute;top:6px;height:16px;border-radius:4px;z-index:1}
+.lr-bar{position:absolute;top:5px;height:20px;border-radius:5px;z-index:1}
 .lr-bar.bad{background:linear-gradient(90deg,#8A332D,#E8695C)}
 .lr-bar.warn{background:linear-gradient(90deg,#8A6A32,#D6A75A)}
 .lr-bar.good{background:linear-gradient(90deg,#2C8A6E,#4FD6A6)}
-.lr-dot{position:absolute;top:50%;width:11px;height:11px;border-radius:50%;transform:translate(-50%,-50%);z-index:3;border:2px solid #0B1419}
+.lr-dot{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;transform:translate(-50%,-50%);z-index:3;border:2px solid #0B1419}
 .lr-dot.good{background:#4FD6A6;box-shadow:0 0 0 3px rgba(79,214,166,.24)}
-.lr-val{font-size:21px;font-weight:700;text-align:right;white-space:nowrap}
+.lr-val{display:flex;flex-direction:column;align-items:flex-end;gap:1px;text-align:right;white-space:nowrap;line-height:1.05}
+.lr-val b{font-size:26px;font-weight:700}
+.lr-val small{font-size:11.5px;font-weight:600;opacity:.85}
 .lr-val.bad{color:#F49389}
 .lr-val.warn{color:#E3BA72}
 .lr-val.good{color:#6FDCB4}
-.late-axis{flex:none;position:relative;height:20px;margin:2px 80px 0 138px;font-size:11px;color:#6F8A99}
-.late-axis span{position:absolute;top:0;white-space:nowrap}
+.late-axis{flex:none;position:relative;height:24px;margin:0 104px 0 164px;font-size:11.5px;color:#6F8A99}
+.late-axis span{position:absolute;top:4px;white-space:nowrap}
 .late-axis .z1{color:#EDF4F8;font-weight:600}
-.late-foot{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:auto;padding-top:12px;border-top:1px solid rgba(126,205,224,.10)}
+.late-foot{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:6px;padding-top:12px;border-top:1px solid rgba(126,205,224,.10)}
 .lf{display:flex;flex-direction:column;gap:1px;min-width:0}
-.lf span{font-size:11.5px;color:#7E9AA8;white-space:nowrap}
-.lf b{font-size:25px;font-weight:700;line-height:1.2}
+.lf span{font-size:12px;color:#7E9AA8;white-space:nowrap}
+.lf b{font-size:27px;font-weight:700;line-height:1.2}
 .lf b.bad{color:#F49389}.lf b.good{color:#6FDCB4}.lf b.cy{color:#8FE4EF}
-.lf small{font-size:11px;color:#6F8A99}
-.late-note{flex:none;margin-top:10px;font-size:13px;line-height:1.5;color:#9DB4C2;text-wrap:balance}
+.lf small{font-size:11.5px;color:#6F8A99}
+.late-note{flex:none;margin-top:10px;font-size:13.5px;line-height:1.55;color:#9DB4C2;text-wrap:balance}
 .late-note b{color:#E3F0F6;font-weight:600}
 
 /* 近 8 周跑量 */
-.wk-sum{font-size:12.5px;color:#7E9AA8;white-space:nowrap}
-.wk-sum b{font-size:17px;color:#8FE4EF;font-weight:700;margin:0 2px}
-.wk-chart{position:relative;flex:1;min-height:110px;margin-top:2px}
-.wk-bars{position:absolute;inset:0;display:flex;gap:9px}
-.wk-col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;min-width:0}
-.wk-v{font-size:12.5px;font-weight:600;color:#9DB4C2;line-height:1}
-.wk-b{width:100%;border-radius:6px 6px 2px 2px;background:linear-gradient(180deg,#2E8496,#17414D)}
+.wk-sum{font-size:13px;color:#7E9AA8;white-space:nowrap}
+.wk-sum b{font-size:18px;color:#8FE4EF;font-weight:700;margin:0 2px}
+.wk-chart{position:relative;flex:1;min-height:120px;margin-top:2px}
+.wk-bars{position:absolute;inset:0;display:flex;gap:10px}
+.wk-col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:5px;min-width:0}
+.wk-v{font-size:13px;font-weight:600;color:#9DB4C2;line-height:1}
+.wk-b{width:100%;border-radius:7px 7px 2px 2px;background:linear-gradient(180deg,#2E8496,#17414D)}
 .wk-col.hi .wk-b{background:linear-gradient(180deg,#6ADCEA,#2B8FA3)}
 .wk-col.hi .wk-v{color:#BFF3F9}
 .wk-col.cur .wk-b{background:linear-gradient(180deg,#3FA3B6,#1D5563)}
-.wk-x{flex:none;display:flex;gap:9px;margin-top:7px;font-size:10.5px;color:#6F8A99}
+.wk-x{flex:none;display:flex;gap:10px;margin-top:8px;font-size:11px;color:#6F8A99}
 .wk-x span{flex:1;text-align:center;white-space:nowrap}
 
 /* 强度分布 */
-.iz-body{flex:1;display:flex;flex-direction:column;justify-content:center;min-height:0}
-.iz-cols{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:2px}
+.iz-body{flex:1;display:flex;flex-direction:column;justify-content:space-evenly;min-height:0;padding:2px 0}
+.iz-cols{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
 .iz-c{display:flex;flex-direction:column;gap:1px;min-width:0}
-.iz-c span{font-size:12px;color:#7E9AA8}
-.iz-c b{font-size:33px;font-weight:700;line-height:1.15;white-space:nowrap}
-.iz-c b small{font-size:14px;font-weight:500;opacity:.75;margin-left:1px}
-.iz-bar{flex:none;display:flex;height:12px;border-radius:6px;overflow:hidden;margin-top:11px;background:rgba(126,205,224,.08)}
+.iz-c span{font-size:12.5px;color:#7E9AA8}
+.iz-c b{font-size:38px;font-weight:700;line-height:1.12;white-space:nowrap}
+.iz-c b small{font-size:15px;font-weight:500;opacity:.75;margin-left:1px}
+.iz-bar{flex:none;display:flex;height:14px;border-radius:7px;overflow:hidden;margin-top:12px;background:rgba(126,205,224,.08)}
 .iz-bar i{display:block;height:100%}
-.iz-tip{font-size:12.5px;line-height:1.55;color:#93AEBD;margin-top:11px;text-wrap:balance}
+.iz-ticks{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:6px;font-size:10.5px;color:#6F8A99;letter-spacing:.2px}
+.iz-ticks span{white-space:nowrap}
+.iz-tip{flex:none;font-size:13px;line-height:1.55;color:#93AEBD;margin-top:8px;text-wrap:balance}
 .iz-tip b{color:#DCEAF2;font-weight:600}
-.iz-foot{flex:none;margin-top:auto;padding-top:10px;font-size:12px;color:#7E9AA8;white-space:nowrap}
+.iz-foot{flex:none;padding-top:12px;font-size:12.5px;color:#7E9AA8;white-space:nowrap}
 .iz-foot b{color:#C9DCE6;font-weight:600}
 
+/* ---------- 今日状态条 ---------- */
+.strip{flex:none;height:96px;display:flex;align-items:center;gap:0;padding:0 22px}
+.strip-h{flex:none;width:154px;display:flex;flex-direction:column;gap:3px;border-right:1px solid rgba(126,205,224,.12);padding-right:12px}
+.strip-h b{font-size:14.5px;font-weight:700;letter-spacing:.6px;color:#E7F2F7}
+.strip-h span{font-size:11px;color:#6F8A99;letter-spacing:.3px}
+.strip-i{flex:1;display:flex;flex-direction:column;gap:1px;padding-left:18px;min-width:0}
+.strip-i span{font-size:11.5px;color:#7E9AA8;white-space:nowrap}
+.strip-i b{font-size:25px;font-weight:700;line-height:1.12;white-space:nowrap;color:#EDF4F8}
+.strip-i b small{font-size:12.5px;font-weight:500;color:#7E9AA8;margin-left:1px}
+.strip-i b.good{color:#6FDCB4}
+.strip-i b.bad{color:#F49389}
+.strip-i b.mid{color:#E3BA72}
+.strip-i em{font-style:normal;font-size:11px;color:#6F8A99;white-space:nowrap}
+
 /* ---------- growth ---------- */
-.growth{flex:none;padding:22px 26px 20px}
+.growth{flex:none;padding:24px 24px 21px}
 .grow-main{display:flex;align-items:center;gap:14px;flex-wrap:nowrap}
 .gm-item{display:flex;flex-direction:column;gap:1px;flex:none}
-.gm-item span{font-size:11.5px;color:#7E9AA8;letter-spacing:.3px;white-space:nowrap}
-.gm-item b{font-size:46px;font-weight:700;line-height:1.05}
+.gm-item span{font-size:12px;color:#7E9AA8;letter-spacing:.3px;white-space:nowrap}
+.gm-item b{font-size:54px;font-weight:700;line-height:1.04}
 .gm-item b.bad{color:#F49389}
 .gm-item b.good{color:#6FDCB4}
-.gm-arrow{font-size:30px;color:#5E7C8B;margin:14px 2px 0;flex:none}
-.gm-sub{margin-left:8px;font-size:14px;line-height:1.65;color:#A9C0CD;white-space:nowrap}
+.gm-arrow{font-size:32px;color:#5E7C8B;margin:16px 2px 0;flex:none}
+.gm-sub{margin-left:8px;font-size:14.5px;line-height:1.68;color:#A9C0CD;white-space:nowrap}
 .gm-sub b{color:#E7F2F7;font-weight:600}
 .gm-sub b.good{color:#6FDCB4}
-.gm-keep{margin-left:auto;text-align:right;font-size:12px;line-height:1.7;color:#6F8A99;white-space:nowrap}
-.gchips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.gchips span{font-size:12.5px;color:#A9D9E2;background:rgba(78,196,214,.08);border:1px solid rgba(78,196,214,.18);border-radius:999px;padding:6px 13px;white-space:nowrap}
+.gm-keep{margin-left:auto;text-align:right;font-size:12.5px;line-height:1.72;color:#6F8A99;white-space:nowrap}
+.gchips{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+.gchips span{font-size:13px;color:#A9D9E2;background:rgba(78,196,214,.08);border:1px solid rgba(78,196,214,.18);border-radius:999px;padding:8px 15px;white-space:nowrap}
 
 /* ---------- footer ---------- */
 .ft{flex:none;display:flex;align-items:center;justify-content:space-between;height:24px;font-size:11px;color:#5F7A89;letter-spacing:.2px}

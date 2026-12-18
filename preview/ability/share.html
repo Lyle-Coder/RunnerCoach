@@ -3,49 +3,48 @@
 html,body{width:1080px;height:1920px;overflow:hidden;background:#070C11}
 body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif;-webkit-font-smoothing:antialiased}
 .num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.frame{width:1080px;height:1920px;padding:42px 46px 32px;display:flex;flex-direction:column;gap:20px;
+.frame{width:1080px;height:1920px;padding:36px 44px 28px;display:flex;flex-direction:column;gap:16px;
   background:
     radial-gradient(760px 440px at 84% -8%,rgba(27,131,153,.28),transparent 70%),
     radial-gradient(560px 320px at -6% 102%,rgba(27,131,153,.10),transparent 70%),
     #070C11}
 
 /* ---------- header ---------- */
-.hd{flex:none;height:50px;display:flex;align-items:center;justify-content:space-between}
+.hd{flex:none;height:48px;display:flex;align-items:center;justify-content:space-between}
 .brand{display:flex;align-items:center;gap:12px}
-.logo{width:40px;height:40px;border-radius:11px;background:linear-gradient(135deg,#4EC4D6,#1B8399);color:#04141A;font-size:16px;font-weight:800;letter-spacing:.5px;display:flex;align-items:center;justify-content:center}
+.logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#4EC4D6,#1B8399);color:#04141A;font-size:16.5px;font-weight:800;letter-spacing:.5px;display:flex;align-items:center;justify-content:center}
 .bt{display:flex;align-items:baseline;gap:10px}
-.bt b{font-size:15px;font-weight:700;letter-spacing:2.6px;color:#DCEAF2}
+.bt b{font-size:15.5px;font-weight:700;letter-spacing:2.6px;color:#DCEAF2}
 .bt i{font-style:normal;font-size:13.5px;letter-spacing:1px;color:#7E9AA8}
 .hd-r{font-size:13px;color:#7E9AA8;letter-spacing:.3px;white-space:nowrap}
 .hd-r b{color:#C9DCE6;font-weight:600}
 
 /* ---------- cards ---------- */
-.card{background:linear-gradient(180deg,#0D161D 0%,#0A1218 100%);border:1px solid rgba(126,205,224,.16);border-radius:24px;padding:24px 26px;position:relative;overflow:hidden;min-width:0;min-height:0}
-.card-h{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
-.card-h h3{font-size:16px;font-weight:700;letter-spacing:.6px;color:#E7F2F7;display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.card{background:linear-gradient(180deg,#0D161D 0%,#0A1218 100%);border:1px solid rgba(126,205,224,.16);border-radius:24px;padding:22px 24px;position:relative;overflow:hidden;min-width:0;min-height:0}
+.card-h{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.card-h h3{font-size:16.5px;font-weight:700;letter-spacing:.6px;color:#E7F2F7;display:flex;align-items:baseline;gap:8px;white-space:nowrap}
 .card-h h3 .idx{font-style:normal;text-decoration:none;font-size:12px;font-weight:700;color:#4EC4D6;letter-spacing:1px}
-.card-h h3 em{font-style:normal;font-size:12px;font-weight:400;color:#6F8A99;letter-spacing:.3px}
-.pill{flex:none;display:inline-flex;align-items:center;font-size:12.5px;font-weight:700;padding:5px 12px;border-radius:999px;white-space:nowrap;letter-spacing:.3px}
-.pill.l1{background:rgba(232,105,92,.16);border:1px solid rgba(232,105,92,.5);color:#F49389}
-.pill.p0{background:rgba(232,105,92,.16);border:1px solid rgba(232,105,92,.5);color:#F49389}
+.card-h h3 em{font-style:normal;font-size:12.5px;font-weight:400;color:#6F8A99;letter-spacing:.3px}
+.pill{flex:none;display:inline-flex;align-items:center;font-size:13px;font-weight:700;padding:5px 13px;border-radius:999px;white-space:nowrap;letter-spacing:.3px}
+.pill.l1,.pill.p0{background:rgba(232,105,92,.16);border:1px solid rgba(232,105,92,.5);color:#F49389}
 .pill.soft{background:rgba(126,205,224,.08);border:1px solid rgba(126,205,224,.2);color:#9DB4C2;font-weight:600}
 
 /* ---------- hero ---------- */
-.hero{flex:.92;display:flex;align-items:stretch;padding:24px 28px}
-.hero-grid{display:grid;grid-template-columns:minmax(0,1fr) 486px;column-gap:14px;align-items:stretch;width:100%;height:100%}
-.hero-l{display:flex;flex-direction:column;justify-content:flex-start;min-width:0;height:100%;padding:4px 0 2px}
+.hero{flex:none;height:644px;display:flex;align-items:stretch;padding:22px 26px}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1fr) 516px;column-gap:10px;align-items:stretch;width:100%;height:100%}
+.hero-l{display:flex;flex-direction:column;justify-content:flex-start;min-width:0;height:100%;padding:2px 0}
 .hero-l .score-row{margin-top:auto}
 .hero-l .kpi4{margin-top:auto}
-.kicker{display:flex;align-items:center;gap:12px;font-size:12px;font-weight:600;letter-spacing:1.5px;color:#7E9AA8}
+.kicker{display:flex;align-items:center;gap:12px;font-size:12.5px;font-weight:600;letter-spacing:1.5px;color:#7E9AA8}
 .kicker .goals{display:inline-flex;gap:6px;letter-spacing:0}
-.goals em{font-style:normal;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid rgba(126,205,224,.18);color:#7E9AA8}
+.goals em{font-style:normal;font-size:12.5px;padding:4px 11px;border-radius:999px;border:1px solid rgba(126,205,224,.18);color:#7E9AA8}
 .goals em.on{background:rgba(78,196,214,.16);border-color:rgba(78,196,214,.45);color:#BFEFF6;font-weight:600}
-.score-row{display:flex;align-items:flex-end;margin-top:2px}
-.score{font-size:196px;line-height:.86;font-weight:700;letter-spacing:-6px;
+.score-row{display:flex;align-items:flex-end}
+.score{font-size:232px;line-height:.86;font-weight:700;letter-spacing:-7px;
   background:linear-gradient(180deg,#F6FCFF 12%,#8FDDE8 96%);-webkit-background-clip:text;background-clip:text;color:transparent}
-.score-of{font-size:23px;color:#7E9AA8;margin:0 0 26px 2px;letter-spacing:.4px}
-.score-side{margin:0 0 20px 16px;display:flex;flex-direction:column;gap:8px}
-.lvl{display:inline-flex;align-self:flex-start;font-size:15px;font-weight:700;padding:5px 13px;border-radius:999px;letter-spacing:.4px}
+.score-of{font-size:24px;color:#7E9AA8;margin:0 0 30px 2px;letter-spacing:.4px}
+.score-side{margin:0 0 24px 13px;display:flex;flex-direction:column;gap:9px}
+.lvl{display:inline-flex;align-self:flex-start;font-size:16px;font-weight:700;padding:6px 14px;border-radius:999px;letter-spacing:.4px}
 .lvl.l1{background:rgba(232,105,92,.16);border:1px solid rgba(232,105,92,.5);color:#F49389}
 .lvl.l2{background:rgba(214,167,90,.15);border:1px solid rgba(214,167,90,.45);color:#E3BA72}
 .lvl.l3{background:rgba(78,196,214,.14);border:1px solid rgba(78,196,214,.45);color:#8FE4EF}
@@ -53,103 +52,119 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
 .score-note{font-size:13px;line-height:1.55;color:#93AEBD}
 .score-note b{color:#E3F0F6;font-weight:600}
 .score-note b.weak{color:#F49389}
-.headline{margin:10px 0 14px;font-size:20.5px;line-height:1.5;font-weight:500;color:#C9DCE6;max-width:430px}
-.kpi4{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;max-width:446px}
-.kpi{background:#0E1A21;border:1px solid rgba(126,205,224,.10);border-radius:14px;padding:12px 14px 11px;display:flex;flex-direction:column;gap:1px;min-width:0}
-.kpi span{font-size:12px;color:#7E9AA8;letter-spacing:.4px}
-.kpi b{font-size:30px;font-weight:700;color:#F1F8FC;line-height:1.16;white-space:nowrap}
-.kpi small{font-size:11.5px;color:#7E9AA8;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hero-r{display:flex;flex-direction:column;justify-content:flex-start;min-width:0;height:100%;padding-top:3px}
+.headline{margin:11px 0 6px;font-size:20px;line-height:1.55;font-weight:500;color:#C9DCE6;max-width:420px}
+.kpi4{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px;max-width:452px}
+.kpi{background:#0E1A21;border:1px solid rgba(126,205,224,.10);border-radius:15px;padding:15px 16px 14px;display:flex;flex-direction:column;gap:1px;min-width:0}
+.kpi span{font-size:12.5px;color:#7E9AA8;letter-spacing:.4px}
+.kpi b{font-size:34px;font-weight:700;color:#F1F8FC;line-height:1.14;white-space:nowrap}
+.kpi small{font-size:12px;color:#7E9AA8;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hero-r{display:flex;flex-direction:column;justify-content:flex-start;min-width:0;height:100%;padding-top:2px}
 .hero-r .radar-h{flex:none}
-.hero-r svg{margin-top:auto;margin-bottom:auto;flex:none}
-.radar-h{display:flex;align-items:baseline;justify-content:space-between;padding:0 8px 0 8px;margin-bottom:-6px}
-.radar-h span{font-size:12.5px;font-weight:600;letter-spacing:1.2px;color:#9DB4C2}
+.hero-r svg{display:block;width:100%;height:auto;flex:none;margin:auto 0}
+.radar-h{display:flex;align-items:baseline;justify-content:space-between;padding:0 8px}
+.radar-h span{font-size:13px;font-weight:600;letter-spacing:1.2px;color:#9DB4C2}
 .radar-h em{font-style:normal;font-size:11.5px;color:#6F8A99}
-.hero-r svg{display:block;width:100%;height:auto}
 
 /* ---------- charts row ---------- */
-.charts{flex:1.08;display:grid;grid-template-columns:1.12fr 1fr;gap:16px;min-height:0}
-.charts>.card{display:flex;flex-direction:column}
+.charts{flex:1;display:grid;grid-template-columns:1.10fr 1fr;gap:16px;min-height:0}
+.charts>.card{display:flex;flex-direction:column;padding:22px 24px}
 .rt{display:flex;flex-direction:column;gap:16px;min-height:0;min-width:0}
-.rt .card{display:flex;flex-direction:column}
-.rt .wk{flex:1.42}
+.rt .card{display:flex;flex-direction:column;padding:20px 22px}
+.rt .wk{flex:1.55}
 .rt .iz{flex:1}
 
 /* 后程维持 */
 .late-plot{flex:1;display:flex;flex-direction:column;min-height:0}
-.late-rows{flex:1;display:flex;flex-direction:column;justify-content:space-around;gap:0;min-height:0}
-.late-row{display:grid;grid-template-columns:126px minmax(0,1fr) 68px;align-items:center;column-gap:12px;padding:14px 0;border-bottom:1px dashed rgba(126,205,224,.09)}
-.late-row:last-child{border-bottom:none}
+.late-rows{flex:1;display:flex;flex-direction:column;gap:10px;padding:4px 0 2px;min-height:0}
+.late-row{flex:1;display:grid;grid-template-columns:138px minmax(0,1fr) 78px;align-items:center;column-gap:12px;padding:0 14px;border-radius:14px;background:rgba(126,205,224,.04);border:1px solid rgba(126,205,224,.075)}
 .lr-lab{min-width:0;line-height:1.3}
-.lr-lab b{display:block;font-size:15.5px;font-weight:600;color:#E3F0F6;white-space:nowrap}
-.lr-lab span{display:block;font-size:11.5px;color:#6F8A99;margin-top:2px;white-space:nowrap}
-.lr-track{position:relative;height:28px;border-radius:7px;background:rgba(126,205,224,.06)}
+.lr-lab b{display:block;font-size:17.5px;font-weight:600;color:#E3F0F6;white-space:nowrap}
+.lr-lab span{display:block;font-size:12px;color:#6F8A99;margin-top:3px;white-space:nowrap}
+.lr-track{position:relative;height:30px;border-radius:8px;background:rgba(126,205,224,.07)}
 .lr-zero{position:absolute;left:79.17%;top:-4px;bottom:-4px;width:1.5px;background:rgba(237,244,248,.5);z-index:2}
-.lr-bar{position:absolute;top:6px;height:16px;border-radius:4px;z-index:1}
+.lr-bar{position:absolute;top:5px;height:20px;border-radius:5px;z-index:1}
 .lr-bar.bad{background:linear-gradient(90deg,#8A332D,#E8695C)}
 .lr-bar.warn{background:linear-gradient(90deg,#8A6A32,#D6A75A)}
 .lr-bar.good{background:linear-gradient(90deg,#2C8A6E,#4FD6A6)}
-.lr-dot{position:absolute;top:50%;width:11px;height:11px;border-radius:50%;transform:translate(-50%,-50%);z-index:3;border:2px solid #0B1419}
+.lr-dot{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;transform:translate(-50%,-50%);z-index:3;border:2px solid #0B1419}
 .lr-dot.good{background:#4FD6A6;box-shadow:0 0 0 3px rgba(79,214,166,.24)}
-.lr-val{font-size:21px;font-weight:700;text-align:right;white-space:nowrap}
+.lr-val{display:flex;flex-direction:column;align-items:flex-end;gap:1px;text-align:right;white-space:nowrap;line-height:1.05}
+.lr-val b{font-size:26px;font-weight:700}
+.lr-val small{font-size:11.5px;font-weight:600;opacity:.85}
 .lr-val.bad{color:#F49389}
 .lr-val.warn{color:#E3BA72}
 .lr-val.good{color:#6FDCB4}
-.late-axis{flex:none;position:relative;height:20px;margin:2px 80px 0 138px;font-size:11px;color:#6F8A99}
-.late-axis span{position:absolute;top:0;white-space:nowrap}
+.late-axis{flex:none;position:relative;height:24px;margin:0 104px 0 164px;font-size:11.5px;color:#6F8A99}
+.late-axis span{position:absolute;top:4px;white-space:nowrap}
 .late-axis .z1{color:#EDF4F8;font-weight:600}
-.late-foot{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:auto;padding-top:12px;border-top:1px solid rgba(126,205,224,.10)}
+.late-foot{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:6px;padding-top:12px;border-top:1px solid rgba(126,205,224,.10)}
 .lf{display:flex;flex-direction:column;gap:1px;min-width:0}
-.lf span{font-size:11.5px;color:#7E9AA8;white-space:nowrap}
-.lf b{font-size:25px;font-weight:700;line-height:1.2}
+.lf span{font-size:12px;color:#7E9AA8;white-space:nowrap}
+.lf b{font-size:27px;font-weight:700;line-height:1.2}
 .lf b.bad{color:#F49389}.lf b.good{color:#6FDCB4}.lf b.cy{color:#8FE4EF}
-.lf small{font-size:11px;color:#6F8A99}
-.late-note{flex:none;margin-top:10px;font-size:13px;line-height:1.5;color:#9DB4C2;text-wrap:balance}
+.lf small{font-size:11.5px;color:#6F8A99}
+.late-note{flex:none;margin-top:10px;font-size:13.5px;line-height:1.55;color:#9DB4C2;text-wrap:balance}
 .late-note b{color:#E3F0F6;font-weight:600}
 
 /* 近 8 周跑量 */
-.wk-sum{font-size:12.5px;color:#7E9AA8;white-space:nowrap}
-.wk-sum b{font-size:17px;color:#8FE4EF;font-weight:700;margin:0 2px}
-.wk-chart{position:relative;flex:1;min-height:110px;margin-top:2px}
-.wk-bars{position:absolute;inset:0;display:flex;gap:9px}
-.wk-col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;min-width:0}
-.wk-v{font-size:12.5px;font-weight:600;color:#9DB4C2;line-height:1}
-.wk-b{width:100%;border-radius:6px 6px 2px 2px;background:linear-gradient(180deg,#2E8496,#17414D)}
+.wk-sum{font-size:13px;color:#7E9AA8;white-space:nowrap}
+.wk-sum b{font-size:18px;color:#8FE4EF;font-weight:700;margin:0 2px}
+.wk-chart{position:relative;flex:1;min-height:120px;margin-top:2px}
+.wk-bars{position:absolute;inset:0;display:flex;gap:10px}
+.wk-col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:5px;min-width:0}
+.wk-v{font-size:13px;font-weight:600;color:#9DB4C2;line-height:1}
+.wk-b{width:100%;border-radius:7px 7px 2px 2px;background:linear-gradient(180deg,#2E8496,#17414D)}
 .wk-col.hi .wk-b{background:linear-gradient(180deg,#6ADCEA,#2B8FA3)}
 .wk-col.hi .wk-v{color:#BFF3F9}
 .wk-col.cur .wk-b{background:linear-gradient(180deg,#3FA3B6,#1D5563)}
-.wk-x{flex:none;display:flex;gap:9px;margin-top:7px;font-size:10.5px;color:#6F8A99}
+.wk-x{flex:none;display:flex;gap:10px;margin-top:8px;font-size:11px;color:#6F8A99}
 .wk-x span{flex:1;text-align:center;white-space:nowrap}
 
 /* 强度分布 */
-.iz-body{flex:1;display:flex;flex-direction:column;justify-content:center;min-height:0}
-.iz-cols{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:2px}
+.iz-body{flex:1;display:flex;flex-direction:column;justify-content:space-evenly;min-height:0;padding:2px 0}
+.iz-cols{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
 .iz-c{display:flex;flex-direction:column;gap:1px;min-width:0}
-.iz-c span{font-size:12px;color:#7E9AA8}
-.iz-c b{font-size:33px;font-weight:700;line-height:1.15;white-space:nowrap}
-.iz-c b small{font-size:14px;font-weight:500;opacity:.75;margin-left:1px}
-.iz-bar{flex:none;display:flex;height:12px;border-radius:6px;overflow:hidden;margin-top:11px;background:rgba(126,205,224,.08)}
+.iz-c span{font-size:12.5px;color:#7E9AA8}
+.iz-c b{font-size:38px;font-weight:700;line-height:1.12;white-space:nowrap}
+.iz-c b small{font-size:15px;font-weight:500;opacity:.75;margin-left:1px}
+.iz-bar{flex:none;display:flex;height:14px;border-radius:7px;overflow:hidden;margin-top:12px;background:rgba(126,205,224,.08)}
 .iz-bar i{display:block;height:100%}
-.iz-tip{font-size:12.5px;line-height:1.55;color:#93AEBD;margin-top:11px;text-wrap:balance}
+.iz-ticks{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:6px;font-size:10.5px;color:#6F8A99;letter-spacing:.2px}
+.iz-ticks span{white-space:nowrap}
+.iz-tip{flex:none;font-size:13px;line-height:1.55;color:#93AEBD;margin-top:8px;text-wrap:balance}
 .iz-tip b{color:#DCEAF2;font-weight:600}
-.iz-foot{flex:none;margin-top:auto;padding-top:10px;font-size:12px;color:#7E9AA8;white-space:nowrap}
+.iz-foot{flex:none;padding-top:12px;font-size:12.5px;color:#7E9AA8;white-space:nowrap}
 .iz-foot b{color:#C9DCE6;font-weight:600}
 
+/* ---------- 今日状态条 ---------- */
+.strip{flex:none;height:96px;display:flex;align-items:center;gap:0;padding:0 22px}
+.strip-h{flex:none;width:154px;display:flex;flex-direction:column;gap:3px;border-right:1px solid rgba(126,205,224,.12);padding-right:12px}
+.strip-h b{font-size:14.5px;font-weight:700;letter-spacing:.6px;color:#E7F2F7}
+.strip-h span{font-size:11px;color:#6F8A99;letter-spacing:.3px}
+.strip-i{flex:1;display:flex;flex-direction:column;gap:1px;padding-left:18px;min-width:0}
+.strip-i span{font-size:11.5px;color:#7E9AA8;white-space:nowrap}
+.strip-i b{font-size:25px;font-weight:700;line-height:1.12;white-space:nowrap;color:#EDF4F8}
+.strip-i b small{font-size:12.5px;font-weight:500;color:#7E9AA8;margin-left:1px}
+.strip-i b.good{color:#6FDCB4}
+.strip-i b.bad{color:#F49389}
+.strip-i b.mid{color:#E3BA72}
+.strip-i em{font-style:normal;font-size:11px;color:#6F8A99;white-space:nowrap}
+
 /* ---------- growth ---------- */
-.growth{flex:none;padding:22px 26px 20px}
+.growth{flex:none;padding:24px 24px 21px}
 .grow-main{display:flex;align-items:center;gap:14px;flex-wrap:nowrap}
 .gm-item{display:flex;flex-direction:column;gap:1px;flex:none}
-.gm-item span{font-size:11.5px;color:#7E9AA8;letter-spacing:.3px;white-space:nowrap}
-.gm-item b{font-size:46px;font-weight:700;line-height:1.05}
+.gm-item span{font-size:12px;color:#7E9AA8;letter-spacing:.3px;white-space:nowrap}
+.gm-item b{font-size:54px;font-weight:700;line-height:1.04}
 .gm-item b.bad{color:#F49389}
 .gm-item b.good{color:#6FDCB4}
-.gm-arrow{font-size:30px;color:#5E7C8B;margin:14px 2px 0;flex:none}
-.gm-sub{margin-left:8px;font-size:14px;line-height:1.65;color:#A9C0CD;white-space:nowrap}
+.gm-arrow{font-size:32px;color:#5E7C8B;margin:16px 2px 0;flex:none}
+.gm-sub{margin-left:8px;font-size:14.5px;line-height:1.68;color:#A9C0CD;white-space:nowrap}
 .gm-sub b{color:#E7F2F7;font-weight:600}
 .gm-sub b.good{color:#6FDCB4}
-.gm-keep{margin-left:auto;text-align:right;font-size:12px;line-height:1.7;color:#6F8A99;white-space:nowrap}
-.gchips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.gchips span{font-size:12.5px;color:#A9D9E2;background:rgba(78,196,214,.08);border:1px solid rgba(78,196,214,.18);border-radius:999px;padding:6px 13px;white-space:nowrap}
+.gm-keep{margin-left:auto;text-align:right;font-size:12.5px;line-height:1.72;color:#6F8A99;white-space:nowrap}
+.gchips{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+.gchips span{font-size:13px;color:#A9D9E2;background:rgba(78,196,214,.08);border:1px solid rgba(78,196,214,.18);border-radius:999px;padding:8px 15px;white-space:nowrap}
 
 /* ---------- footer ---------- */
 .ft{flex:none;display:flex;align-items:center;justify-content:space-between;height:24px;font-size:11px;color:#5F7A89;letter-spacing:.2px}
@@ -175,10 +190,10 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
         <span class="score-of num">/100</span>
         <div class="score-side">
           <span class="lvl l3">L3 良好</span>
-          <div class="score-note">强项 <b>速度 73 · 有氧 70</b><br>短板 <b class="weak">后程 41</b></div>
+          <div class="score-note">最强 <b>速度 73</b><br>最弱 <b class="weak">后程 41</b></div>
         </div>
       </div>
-      <p class="headline">速度 73、有氧 70 是底盘，后程 41 是天花板：跑得快，不等于比赛后程也快。</p>
+      <p class="headline">速度 73、有氧 70 是底盘，后程 41 是天花板：<br>跑得快，不等于比赛后程也快。</p>
       <div class="kpi4">
         <div class="kpi"><span>5 km 最佳</span><b class="num">18:11</b><small>实测 VDOT 55.6</small></div>
         <div class="kpi"><span>1 km 最佳</span><b class="num">3′26″</b><small>17.5 km/h</small></div>
@@ -188,10 +203,12 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
     </div>
     <div class="hero-r">
       <div class="radar-h"><span>六维能力 · 0–100</span><em>虚线 = 60 分良好线</em></div>
-      <svg viewBox="0 0 520 456" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="六维能力雷达"><defs><radialGradient id="rfill" cx="50%" cy="50%" r="62%"><stop offset="0%" stop-color="#4EC4D6" stop-opacity=".34"/><stop offset="100%" stop-color="#4EC4D6" stop-opacity=".07"/></radialGradient><filter id="rglow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><polygon points="260.0,204.0 284.2,218.0 284.2,246.0 260.0,260.0 235.8,246.0 235.8,218.0" fill="none" stroke="rgba(126,205,224,.13)" stroke-width="1"/><polygon points="260.0,176.0 308.5,204.0 308.5,260.0 260.0,288.0 211.5,260.0 211.5,204.0" fill="none" stroke="rgba(126,205,224,.13)" stroke-width="1"/><polygon points="260.0,148.0 332.7,190.0 332.7,274.0 260.0,316.0 187.3,274.0 187.3,190.0" fill="none" stroke="#D6A75A" stroke-opacity=".55" stroke-width="1.4" stroke-dasharray="5 5"/><polygon points="260.0,120.0 357.0,176.0 357.0,288.0 260.0,344.0 163.0,288.0 163.0,176.0" fill="none" stroke="rgba(126,205,224,.13)" stroke-width="1"/><polygon points="260.0,92.0 381.2,162.0 381.2,302.0 260.0,372.0 138.8,302.0 138.8,162.0" fill="none" stroke="rgba(126,205,224,.13)" stroke-width="1"/><line x1="260" y1="232" x2="260.0" y2="92.0" stroke="rgba(126,205,224,.12)" stroke-width="1"/><line x1="260" y1="232" x2="381.2" y2="162.0" stroke="rgba(126,205,224,.12)" stroke-width="1"/><line x1="260" y1="232" x2="381.2" y2="302.0" stroke="rgba(126,205,224,.12)" stroke-width="1"/><line x1="260" y1="232" x2="260.0" y2="372.0" stroke="rgba(126,205,224,.12)" stroke-width="1"/><line x1="260" y1="232" x2="138.8" y2="302.0" stroke="rgba(126,205,224,.12)" stroke-width="1"/><line x1="260" y1="232" x2="138.8" y2="162.0" stroke="rgba(126,205,224,.12)" stroke-width="1"/><polygon points="260.0,134.0 348.5,180.9 340.0,278.2 260.0,318.8 210.3,260.7 176.3,183.7" fill="url(#rfill)" stroke="#4EC4D6" stroke-width="3" stroke-linejoin="round"/><circle cx="260.0" cy="134.0" r="5.5" fill="#4EC4D6" stroke="#0B1419" stroke-width="2.5"/><circle cx="348.5" cy="180.9" r="5.5" fill="#4EC4D6" stroke="#0B1419" stroke-width="2.5"/><circle cx="340.0" cy="278.2" r="5.5" fill="#4EC4D6" stroke="#0B1419" stroke-width="2.5"/><circle cx="260.0" cy="318.8" r="5.5" fill="#4EC4D6" stroke="#0B1419" stroke-width="2.5"/><circle cx="210.3" cy="260.7" r="15" fill="#E8695C" fill-opacity=".2"/><circle cx="210.3" cy="260.7" r="7" fill="#E8695C" stroke="#0B1419" stroke-width="2.5" filter="url(#rglow)"/><circle cx="176.3" cy="183.7" r="5.5" fill="#4EC4D6" stroke="#0B1419" stroke-width="2.5"/><text x="260.0" y="70.0" text-anchor="middle" font-size="19" font-weight="600" fill="#9DB4C2">有氧<tspan dx="5" font-size="27" font-weight="700" fill="#4EC4D6">70</tspan></text><text x="396.0" y="161.5" text-anchor="start" font-size="19" font-weight="600" fill="#9DB4C2">速度<tspan dx="5" font-size="27" font-weight="700" fill="#4EC4D6">73</tspan></text><text x="396.0" y="319.5" text-anchor="start" font-size="19" font-weight="600" fill="#9DB4C2">爬升<tspan dx="5" font-size="27" font-weight="700" fill="#4EC4D6">66</tspan></text><text x="260.0" y="409.0" text-anchor="middle" font-size="19" font-weight="600" fill="#9DB4C2">耐力<tspan dx="5" font-size="27" font-weight="700" fill="#4EC4D6">62</tspan></text><text x="124.0" y="319.5" text-anchor="end" font-size="19" font-weight="600" fill="#9DB4C2">后程<tspan dx="5" font-size="27" font-weight="700" fill="#E8695C">41</tspan></text><text x="124.0" y="161.5" text-anchor="end" font-size="19" font-weight="600" fill="#9DB4C2">恢复<tspan dx="5" font-size="27" font-weight="700" fill="#4EC4D6">69</tspan></text></svg>
+      <svg viewBox="0 0 520 500" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="六维能力雷达"><defs><radialGradient id="rfill" cx="50%" cy="50%" r="62%"><stop offset="0%" stop-color="#4EC4D6" stop-opacity=".34"/><stop offset="100%" stop-color="#4EC4D6" stop-opacity=".07"/></radialGradient><filter id="rglow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><polygon points="260.0,219.6 286.3,234.8 286.3,265.2 260.0,280.4 233.7,265.2 233.7,234.8" fill="none" stroke="rgba(126,205,224,.13)" stroke-width="1"/><polygon points="260.0,189.2 312.7,219.6 312.7,280.4 260.0,310.8 207.3,280.4 207.3,219.6" fill="none" stroke="rgba(126,205,224,.13)" stroke-width="1"/><polygon points="260.0,158.8 339.0,204.4 339.0,295.6 260.0,341.2 181.0,295.6 181.0,204.4" fill="none" stroke="#D6A75A" stroke-opacity=".55" stroke-width="1.4" stroke-dasharray="5 5"/><polygon points="260.0,128.4 365.3,189.2 365.3,310.8 260.0,371.6 154.7,310.8 154.7,189.2" fill="none" stroke="rgba(126,205,224,.13)" stroke-width="1"/><polygon points="260.0,98.0 391.6,174.0 391.6,326.0 260.0,402.0 128.4,326.0 128.4,174.0" fill="none" stroke="rgba(126,205,224,.13)" stroke-width="1"/><line x1="260" y1="250" x2="260.0" y2="98.0" stroke="rgba(126,205,224,.12)" stroke-width="1"/><line x1="260" y1="250" x2="391.6" y2="174.0" stroke="rgba(126,205,224,.12)" stroke-width="1"/><line x1="260" y1="250" x2="391.6" y2="326.0" stroke="rgba(126,205,224,.12)" stroke-width="1"/><line x1="260" y1="250" x2="260.0" y2="402.0" stroke="rgba(126,205,224,.12)" stroke-width="1"/><line x1="260" y1="250" x2="128.4" y2="326.0" stroke="rgba(126,205,224,.12)" stroke-width="1"/><line x1="260" y1="250" x2="128.4" y2="174.0" stroke="rgba(126,205,224,.12)" stroke-width="1"/><polygon points="260.0,143.6 356.1,194.5 346.9,300.2 260.0,344.2 206.0,281.2 169.2,197.6" fill="url(#rfill)" stroke="#4EC4D6" stroke-width="3" stroke-linejoin="round"/><circle cx="260.0" cy="143.6" r="5.5" fill="#4EC4D6" stroke="#0B1419" stroke-width="2.5"/><circle cx="356.1" cy="194.5" r="5.5" fill="#4EC4D6" stroke="#0B1419" stroke-width="2.5"/><circle cx="346.9" cy="300.2" r="5.5" fill="#4EC4D6" stroke="#0B1419" stroke-width="2.5"/><circle cx="260.0" cy="344.2" r="5.5" fill="#4EC4D6" stroke="#0B1419" stroke-width="2.5"/><circle cx="206.0" cy="281.2" r="15" fill="#E8695C" fill-opacity=".2"/><circle cx="206.0" cy="281.2" r="7" fill="#E8695C" stroke="#0B1419" stroke-width="2.5" filter="url(#rglow)"/><circle cx="169.2" cy="197.6" r="5.5" fill="#4EC4D6" stroke="#0B1419" stroke-width="2.5"/><text x="260.0" y="72.0" text-anchor="middle" font-size="19" font-weight="600" fill="#9DB4C2">有氧<tspan dx="5" font-size="27" font-weight="700" fill="#4EC4D6">70</tspan></text><text x="406.4" y="173.5" text-anchor="start" font-size="19" font-weight="600" fill="#9DB4C2">速度<tspan dx="5" font-size="27" font-weight="700" fill="#4EC4D6">73</tspan></text><text x="406.4" y="344.5" text-anchor="start" font-size="19" font-weight="600" fill="#9DB4C2">爬升<tspan dx="5" font-size="27" font-weight="700" fill="#4EC4D6">66</tspan></text><text x="260.0" y="444.0" text-anchor="middle" font-size="19" font-weight="600" fill="#9DB4C2">耐力<tspan dx="5" font-size="27" font-weight="700" fill="#4EC4D6">62</tspan></text><text x="113.6" y="344.5" text-anchor="end" font-size="19" font-weight="600" fill="#9DB4C2">后程<tspan dx="5" font-size="27" font-weight="700" fill="#E8695C">41</tspan></text><text x="113.6" y="173.5" text-anchor="end" font-size="19" font-weight="600" fill="#9DB4C2">恢复<tspan dx="5" font-size="27" font-weight="700" fill="#4EC4D6">69</tspan></text></svg>
     </div>
   </div>
 </section>
+
+<section class="card strip"><div class="strip-h"><b>今日状态</b><span>状态层 · 1–7 天</span></div><div class="strip-i"><span>恢复度</span><b class="num good">82</b><em>良好</em></div><div class="strip-i"><span>TSB 训练平衡</span><b class="num bad">−16.5</b><em>疲劳偏深</em></div><div class="strip-i"><span>ACWR 负荷比</span><b class="num good">1.15</b><em>负荷合理</em></div><div class="strip-i"><span>夜间 HRV</span><b class="num good">81.0<small> ms</small></b><em>平衡</em></div><div class="strip-i"><span>睡眠</span><b class="num mid">6.4<small> h</small></b><em>/ 需 7.2 h</em></div></section>
 
 <div class="charts">
   <section class="card late">
@@ -199,7 +216,7 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
       <h3><u class="idx">02</u> 后程维持 <em>比赛后段 / 前段速度</em></h3>
       <span class="pill l1">L1 待补强 41</span>
     </div>
-    <div class="late-plot"><div class="late-rows"><div class="late-row"><div class="lr-lab"><b>安康半马</b><span>11-08 · 1:29:00 · HR 190</span></div><div class="lr-track"><i class="lr-zero"></i><i class="lr-bar good" style="left:79.17%;width:14.58%"></i></div><div class="lr-val good num">1.07×</div></div><div class="late-row"><div class="lr-lab"><b>太原全马</b><span>09-27 · 3:34:28 · HR 172</span></div><div class="lr-track"><i class="lr-zero"></i><i class="lr-bar bad" style="left:25.00%;width:54.17%"></i></div><div class="lr-val bad num">0.74×</div></div><div class="late-row"><div class="lr-lab"><b>大理全马</b><span>05-17 · 3:33:03 · HR 175</span></div><div class="lr-track"><i class="lr-zero"></i><i class="lr-bar bad" style="left:27.08%;width:52.08%"></i></div><div class="lr-val bad num">0.75×</div></div><div class="late-row"><div class="lr-lab"><b>扬州半马</b><span>03-29 · 1:24:18 · HR 189</span></div><div class="lr-track"><i class="lr-zero"></i><i class="lr-bar good" style="left:79.17%;width:1.20%"></i><i class="lr-dot good" style="left:79.17%"></i></div><div class="lr-val good num">1.00×</div></div></div><div class="late-axis num"><span class="" style="left:16.67%;transform:translateX(-50%)">0.70</span><span class="" style="left:37.50%;transform:translateX(-50%)">0.80</span><span class="" style="left:58.33%;transform:translateX(-50%)">0.90</span><span class="z1" style="left:79.17%;transform:translateX(-50%)">1.00</span><span class="" style="left:100%;transform:translateX(-100%)">1.10</span></div></div>
+    <div class="late-plot"><div class="late-rows"><div class="late-row"><div class="lr-lab"><b>安康半马</b><span>11-08 · 1:29:00 · HR 190</span></div><div class="lr-track"><i class="lr-zero"></i><i class="lr-bar good" style="left:79.17%;width:14.58%"></i></div><div class="lr-val good"><b class="num">1.07×</b><small>后段 +7%</small></div></div><div class="late-row"><div class="lr-lab"><b>太原全马</b><span>09-27 · 3:34:28 · HR 172</span></div><div class="lr-track"><i class="lr-zero"></i><i class="lr-bar bad" style="left:25.00%;width:54.17%"></i></div><div class="lr-val bad"><b class="num">0.74×</b><small>后段 −26%</small></div></div><div class="late-row"><div class="lr-lab"><b>大理全马</b><span>05-17 · 3:33:03 · HR 175</span></div><div class="lr-track"><i class="lr-zero"></i><i class="lr-bar bad" style="left:27.08%;width:52.08%"></i></div><div class="lr-val bad"><b class="num">0.75×</b><small>后段 −25%</small></div></div><div class="late-row"><div class="lr-lab"><b>扬州半马</b><span>03-29 · 1:24:18 · HR 189</span></div><div class="lr-track"><i class="lr-zero"></i><i class="lr-bar good" style="left:79.17%;width:1.20%"></i><i class="lr-dot good" style="left:79.17%"></i></div><div class="lr-val good"><b class="num">1.00×</b><small>持平</small></div></div></div><div class="late-axis num"><span class="" style="left:16.67%;transform:translateX(-50%)">0.70</span><span class="" style="left:37.50%;transform:translateX(-50%)">0.80</span><span class="" style="left:58.33%;transform:translateX(-50%)">0.90</span><span class="z1" style="left:79.17%;transform:translateX(-50%)">1.00</span><span class="" style="left:100%;transform:translateX(-100%)">1.10</span></div></div>
     <div class="late-foot">
       <div class="lf"><span>Riegel 疲劳指数</span><b class="num bad">1.15</b><small>理想 1.06</small></div>
       <div class="lf"><span>半马后 / 前段</span><b class="num good">1.04×</b><small>2 场稳</small></div>
@@ -211,17 +228,17 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
   <div class="rt">
     <section class="card wk">
       <div class="card-h">
-        <h3><u class="idx">04</u> 近 8 周跑量 <em>km / 周</em></h3>
+        <h3><u class="idx">03</u> 近 8 周跑量 <em>km / 周</em></h3>
         <span class="wk-sum">均 <b class="num">60</b> km</span>
       </div>
       <div class="wk-chart"><div class="wk-bars"><div class="wk-col"><span class="wk-v num">44</span><i class="wk-b" style="height:calc((100% - 24px) * 0.477)"></i></div><div class="wk-col"><span class="wk-v num">44</span><i class="wk-b" style="height:calc((100% - 24px) * 0.479)"></i></div><div class="wk-col"><span class="wk-v num">53</span><i class="wk-b" style="height:calc((100% - 24px) * 0.582)"></i></div><div class="wk-col"><span class="wk-v num">56</span><i class="wk-b" style="height:calc((100% - 24px) * 0.615)"></i></div><div class="wk-col"><span class="wk-v num">58</span><i class="wk-b" style="height:calc((100% - 24px) * 0.640)"></i></div><div class="wk-col"><span class="wk-v num">87</span><i class="wk-b" style="height:calc((100% - 24px) * 0.956)"></i></div><div class="wk-col"><span class="wk-v num">43</span><i class="wk-b" style="height:calc((100% - 24px) * 0.471)"></i></div><div class="wk-col hi"><span class="wk-v num">91</span><i class="wk-b" style="height:calc((100% - 24px) * 1.000)"></i></div></div></div><div class="wk-x num"><span>10/23</span><span>10/30</span><span>11/06</span><span>11/13</span><span>11/20</span><span>11/27</span><span>12/04</span><span>12/11</span></div>
     </section>
     <section class="card iz">
       <div class="card-h">
-        <h3><u class="idx">05</u> 强度分布 <em>近 28 天</em></h3>
+        <h3><u class="idx">04</u> 强度分布 <em>近 28 天</em></h3>
         <span class="pill soft">HRmax 三区</span>
       </div>
-      <div class="iz-body"><div class="iz-cols"><div class="iz-c"><span>低强度</span><b class="num" style="color:#7FB6C4">94.2<small>%</small></b></div><div class="iz-c"><span>中强度</span><b class="num" style="color:#D6A75A">4.0<small>%</small></b></div><div class="iz-c"><span>高强度</span><b class="num" style="color:#E8695C">1.8<small>%</small></b></div></div><div class="iz-bar"><i style="width:94.20%;background:#2A7C8E"></i><i style="width:4.00%;background:#D6A75A"></i><i style="width:1.80%;background:#E8695C;min-width:5px"></i></div>
+      <div class="iz-body"><div class="iz-cols"><div class="iz-c"><span>低强度</span><b class="num" style="color:#7FB6C4">94.2<small>%</small></b></div><div class="iz-c"><span>中强度</span><b class="num" style="color:#D6A75A">4.0<small>%</small></b></div><div class="iz-c"><span>高强度</span><b class="num" style="color:#E8695C">1.8<small>%</small></b></div></div><div class="iz-bar"><i style="width:94.20%;background:#2A7C8E"></i><i style="width:4.00%;background:#D6A75A"></i><i style="width:1.80%;background:#E8695C;min-width:5px"></i></div><div class="iz-ticks"><span>低 &lt;80% HRmax</span><span>中 80–88%</span><span>高 &gt;88%</span></div>
       <p class="iz-tip">低强度占 <b>94%</b>：有氧底子已够厚，缺的是<b>恢复后的质量课</b></p></div>
       <p class="iz-foot">力量 <b>7</b> 次 / <b>257</b> min · 长跑 ≥90 min <b>4</b> 次</p>
     </section>
@@ -230,7 +247,7 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
 
 <section class="card growth">
   <div class="card-h">
-    <h3><u class="idx">03</u> 8 周成长方向 <em>只主攻最弱一维</em></h3>
+    <h3><u class="idx">05</u> 8 周成长方向 <em>只主攻最弱一维</em></h3>
     <span class="pill p0">P0 主攻</span>
   </div>
   <div class="grow-main">
