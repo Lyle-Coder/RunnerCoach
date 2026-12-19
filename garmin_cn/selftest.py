@@ -9659,6 +9659,10 @@ def run() -> int:
         "静息心率必须继续原样取 dayDetail 的 rhr，别自作主张换算"
     assert '"coros.rhr"' in _csrc3 and "HR 字段" in _csrc3, \
         "高驰心率字段的诊断日志没了，口径争议没法在不导出数据的情况下定位"
+    _msrc = (ROOT / "garmin_cn/metrics.py").read_text(encoding="utf-8")
+    assert "def _has_readiness_data(" in _msrc \
+        and "if not _has_readiness_data(today):" in _msrc, \
+        "derive 缺「当天空壳行回退到最近有数据日」防护（高驰首页会显示数据不足）"
 
     from garmin_cn.store import Store as _Store3
     from garmin_cn import metrics as _M3
@@ -9677,6 +9681,32 @@ def run() -> int:
     try:
         _s3.conn.close()
         _sdb.unlink(missing_ok=True)
+    except OSError:
+        pass
+    # 高驰当天「空壳行」：dayDetail 当天就返回 happenDay=今天，但 rhr/avgSleepHrv
+    # 要到次日才出数（2026-12-19 真机：12-13~12-18 有 rhr，12-19 是 None）。
+    # derive 以前把空壳当今天 → readiness 凑不出分量 → 首页显示「数据不足」。
+    _sdb2 = Path(tempfile.mkdtemp()) / "rhr-shell.db"
+    _s5 = _Store3(_sdb2)
+    for _i in range(5, 0, -1):
+        _d5 = (dt.date.today() - dt.timedelta(days=_i)).isoformat()
+        _s5.upsert_daily({"date": _d5, "resting_hr": 45, "hrv_night": 60})
+    _s5.conn.execute(
+        "insert or replace into daily(date, resting_hr, hrv_night, distance_m, raw)"
+        " values (?,?,?,?,?)",
+        (_t3, None, None, 0.0, '{"happenDay":20261219,"rhr":null}'))
+    _s5.conn.commit()
+    _r5 = _M3.derive(_s5, _t3)
+    assert _r5["data_date"] == _y3 and _r5["data_stale_days"] == 1, \
+        f"当天日汇总为空壳时应回退到上一条有数据的日行: {_r5.get('data_date')}"
+    assert _r5["readiness"].get("score") is not None \
+        and _r5["today"].get("resting_hr") == 45, \
+        f"高驰当天空壳行导致恢复度显示数据不足: {_r5.get('readiness')}"
+    assert _r5["trends"]["rhr"].get("value") == 45, \
+        f"回退后趋势的「今天」应取实际数据日: {_r5.get('trends', {}).get('rhr')}"
+    try:
+        _s5.conn.close()
+        _sdb2.unlink(missing_ok=True)
     except OSError:
         pass
 

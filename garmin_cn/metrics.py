@@ -67,6 +67,18 @@ def _rhr_source(row: dict) -> str:
 
 
 # ---------------- 恢复度 ----------------
+# 参与恢复度的日字段（睡眠/HRV/静息心率/身体电量或恢复程度）。当天的日汇总
+# 存在但这些字段全空 = 只是一条「空壳」行，不能拿它当今天算分。
+_RD_KEYS = ("sleep_total_min", "sleep_score", "hrv_night", "resting_hr",
+            "bb_now", "bb_high", "recovery")
+
+
+def _has_readiness_data(row: dict | None) -> bool:
+    if not isinstance(row, dict):
+        return False
+    return any(num(row.get(k)) is not None for k in _RD_KEYS)
+
+
 def readiness(today: dict, history: list[dict],
               sleep_score: float | None = None) -> dict:
     """0-100 恢复度。权重：睡眠 35% / HRV 30% / 静息心率 20% / 身体电量 15%。
@@ -385,6 +397,22 @@ def derive(store, date: str, window: int = 30) -> dict:
 
     history = store.recent_days(window, end=date)
     today = store.day(date) or (history[-1] if history else {"date": date})
+    # 当天日汇总可能只是「空壳」：高驰 dayDetail 当天就返回 happenDay=今天的
+    # 行，但 rhr/avgSleepHrv 要到次日才出数（2026-12-19 真机诊断日志：最近 7
+    # 天里 12-13~12-18 都有 rhr=50~55，12-19 是 rhr=None，其余数值全是 0/空）。
+    # 以前把空壳当今天 → readiness 一个分量都凑不出 → 首页恢复度直接显示
+    # 「数据不足」，可昨天明明有完整数据。今天没有任何恢复度输入时退到最近
+    # 一条有数据的日行；历史也截到那天（trend() 的 rows[-window-1:-1] 假设
+    # history 最后一行就是「今天」，不截会取错窗口、基线重复算今天）。
+    if not _has_readiness_data(today):
+        _fb = next((r for r in reversed(history)
+                    if _has_readiness_data(r)), None)
+        if _fb is not None:
+            today = _fb
+            _fbd = str(_fb.get("date") or "")[:10]
+            if _fbd:
+                history = [r for r in history
+                           if str(r.get("date") or "")[:10] <= _fbd]
     # 标出静息心率的来源口径（高驰 rhr / 佳明 restingHeartRate），
     # 只用于恢复度基线做同口径比较，不落库。
     for _r in [today, *history]:
@@ -411,17 +439,17 @@ def derive(store, date: str, window: int = 30) -> dict:
 
     # 手动睡眠矫正（手表整晚没戴这类）：给出即覆盖，历史行也原地改，
     # 这样 readiness / 睡眠债 / 7 天柱状图用的都是同一份矫正后的数。
-    fix = manual.sleep_fix_of(date)
+    fix = manual.sleep_fix_of(data_date)
     if fix:
-        manual.apply_sleep_fix(today, fix, date)
+        manual.apply_sleep_fix(today, fix, data_date)
         for r in history:
-            if r.get("date") == date:
-                manual.apply_sleep_fix(r, fix, date)
+            if r.get("date") == data_date:
+                manual.apply_sleep_fix(r, fix, data_date)
 
     # 手动补录的小睡：设备（佳明/高驰）肯定没把它算进睡眠评分，所以按
     # 「主睡眠 + 补录」对需求估一个分，让修正能进恢复度和看板得分。
     # 设备自带小睡时信任设备算法（高驰的评分本身就含小睡修正），不重算。
-    _nap_eff, _nap_src = manual.merge(today.get("nap_min"), date)
+    _nap_eff, _nap_src = manual.merge(today.get("nap_min"), data_date)
     _eff_min = (num(today.get("sleep_total_min")) or 0) + (_nap_eff or 0)
     _need_min = num(today.get("sleep_need_min")) or SLEEP_NEED_MIN
     _score_device = num(today.get("sleep_score"))
