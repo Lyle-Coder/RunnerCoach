@@ -535,16 +535,16 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
 .hero-l{display:flex;flex-direction:column;justify-content:flex-start;min-width:0;height:100%;padding:2px 0}
 .hero-l .score-row{margin-top:auto}
 .hero-l .kpi4{margin-top:auto}
-.kicker{display:flex;align-items:center;gap:12px;font-size:12.5px;font-weight:600;letter-spacing:1.5px;color:#7E9AA8}
-.kicker .goals{display:inline-flex;gap:6px;letter-spacing:0}
-.goals em{font-style:normal;font-size:12.5px;padding:4px 11px;border-radius:999px;border:1px solid rgba(126,205,224,.18);color:#7E9AA8}
+.kicker{display:flex;align-items:center;gap:12px;font-size:12.5px;font-weight:600;letter-spacing:1.5px;color:#7E9AA8;white-space:nowrap}
+.kicker .goals{display:inline-flex;gap:6px;letter-spacing:0;flex:none;white-space:nowrap}
+.goals em{font-style:normal;font-size:12.5px;padding:4px 11px;border-radius:999px;border:1px solid rgba(126,205,224,.18);color:#7E9AA8;white-space:nowrap;flex:none}
 .goals em.on{background:rgba(78,196,214,.16);border-color:rgba(78,196,214,.45);color:#BFEFF6;font-weight:600}
-.score-row{display:flex;align-items:flex-end}
-.score{font-size:232px;line-height:.86;font-weight:700;letter-spacing:-7px;
+.score-row{display:flex;align-items:flex-end;min-width:0}
+.score{font-size:232px;line-height:.86;font-weight:700;letter-spacing:-7px;flex:none;
   background:linear-gradient(180deg,#F6FCFF 12%,#8FDDE8 96%);-webkit-background-clip:text;background-clip:text;color:transparent}
-.score-of{font-size:24px;color:#7E9AA8;margin:0 0 30px 2px;letter-spacing:.4px}
-.score-side{margin:0 0 24px 13px;display:flex;flex-direction:column;gap:9px}
-.lvl{display:inline-flex;align-self:flex-start;font-size:16px;font-weight:700;padding:6px 14px;border-radius:999px;letter-spacing:.4px}
+.score-of{font-size:24px;color:#7E9AA8;margin:0 0 30px 2px;letter-spacing:.4px;flex:none}
+.score-side{margin:0 0 24px 13px;display:flex;flex-direction:column;gap:9px;flex:0 0 auto}
+.lvl{display:inline-flex;align-self:flex-start;font-size:16px;font-weight:700;padding:6px 14px;border-radius:999px;letter-spacing:.4px;white-space:nowrap;flex:none}
 .lvl.l1{background:rgba(232,105,92,.16);border:1px solid rgba(232,105,92,.5);color:#F49389}
 .lvl.l2{background:rgba(214,167,90,.15);border:1px solid rgba(214,167,90,.45);color:#E3BA72}
 .lvl.l3{background:rgba(78,196,214,.14);border:1px solid rgba(78,196,214,.45);color:#8FE4EF}
