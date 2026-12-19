@@ -13252,13 +13252,34 @@ def run() -> int:
             " values (?,?,?,?,?,?)", ("b1", "2026-12-17", "1", "running", 8000, 3000))
         _st4.conn.commit()
         _st4.conn.close()
-        with _mock.patch.object(_AA3, "_client",
-                                side_effect=AssertionError("无会话不该调 _client")), \
+        from garmin_cn import garmin_api as _GA3
+
+        def _fake_ensure_api(store, aid, *, sport="", force=False):
+            store.save_detail(aid, json.loads(_ok_det))
+            return json.loads(_ok_det)
+        with _mock.patch.object(_GA3, "usable", return_value=True), \
+                _mock.patch.object(_ACT3, "ensure_api", side_effect=_fake_ensure_api), \
+                _mock.patch.object(_AA3, "_client",
+                                   side_effect=AssertionError("API 模式不该调 _client")), \
+                _mock.patch.object(_AA3, "_renew_client",
+                                   side_effect=AssertionError("API 模式不该调 _renew_client")):
+            _tp4 = _AA3.ability_topup(db_path=_gdb2, cap=8, budget=6.0)
+        assert _tp4.get("ok") and _tp4.get("filled") == 1, \
+            f"只有 API 密钥的用户应走 ensure_api 补明细: {_tp4}"
+        # 重新放一条缺口，测「既无会话也无可用 key」才早退（不调 _client）
+        _st5 = _ST3.Store(_gdb2)
+        _st5.conn.execute(
+            "delete from activity_detail where activity_id=?", ("b1",))
+        _st5.conn.execute("delete from meta where key='adtop:b1'")
+        _st5.conn.commit(); _st5.conn.close()
+        with _mock.patch.object(_GA3, "usable", return_value=False), \
+                _mock.patch.object(_AA3, "_client",
+                                   side_effect=AssertionError("无会话不该调 _client")), \
                 _mock.patch.object(_AA3, "_renew_client",
                                    side_effect=AssertionError("无会话不该调 _renew_client")):
             _tp3 = _AA3.ability_topup(db_path=_gdb2, cap=8, budget=6.0)
         assert _tp3.get("ok") is False and "登录" in str(_tp3.get("error")), \
-            f"API 密钥用户缺明细应及时早退，别空转续签: {_tp3}"
+            f"会话和 key 都没有才该早退，别空转续签: {_tp3}"
     finally:
         _sh3.rmtree(_td3, ignore_errors=True)
     # 首次同步不被增量 10 天截断：空库/久未同步 → 拉满 days；今天有数据 → 保持增量
@@ -13304,6 +13325,42 @@ def run() -> int:
         "首次同步没关闭增量 10 天截断（新用户会只落 10 天 daily）"
     assert '(Path(db).parent / "session.json").is_file()' in _aa3src, \
         "ability_topup 缺无会话早退"
+    assert "_api_ok = bool(GA.usable())" in _aa3src \
+        and "client = GA.ApiClient() if GA.usable() else None" in _aa3src, \
+        "API 密钥用户补历史/探测最早活动仍被会话闸门挡住"
+    assert "and not _has_key(uid)" in (ROOT / "server/webapp.py").read_text(encoding="utf-8"), \
+        "网页版补历史排队仍只认 session.json，API 用户永远排不上"
+    # 个人 API（cn）details 端点 404：FIT record 合成时序 + 429 限流重试
+    _act_src = (ROOT / "garmin_cn/activity.py").read_text(encoding="utf-8")
+    assert "parse_fit_records(fit)" in _act_src and "fitlaps as _FL2" in _act_src \
+        and "if fit is not None:" in _act_src, \
+        "fetch_api 缺 details 404 → FIT record 兜底"
+    _gapi_src = (ROOT / "garmin_cn/garmin_api.py").read_text(encoding="utf-8")
+    assert "def _retry_after(" in _gapi_src and "status == 429 and attempt < 2" in _gapi_src \
+        and "e.code == 429 and attempt < 2" in _gapi_src, \
+        "garmin_api get/download 缺 429 限流等待"
+    from garmin_cn import fitlaps as _FL3
+    import struct as _st3
+
+    _fields = [(253, 4, 0x86), (3, 1, 0x02), (4, 1, 0x02), (5, 4, 0x86),
+               (73, 4, 0x86), (78, 4, 0x86), (0, 4, 0x85), (1, 4, 0x85)]
+    _b = bytearray([0x40, 0, 0]) + _st3.pack("<H", 20) + bytes([len(_fields)])
+    for _f in _fields:
+        _b += bytes(_f)
+    for _r in ((100, 150, 88, 100000, 3000, 5200, 500000000, 1000000000),):
+        _b += bytes([0x00])
+        for (_fn, _sz, _bt), _v in zip(_fields, _r):
+            _b += (_st3.pack("<B", _v) if _sz == 1 else
+                   _st3.pack("<I" if _bt != 0x85 else "<i", _v))
+    _h = bytearray(12); _h[0] = 12; _st3.pack_into("<I", _h, 4, len(_b)); _h[8:12] = b".FIT"
+    _det3 = _FL3.parse_fit_records(bytes(_h) + bytes(_b))
+    _ser3 = __import__("garmin_cn.activity", fromlist=["build_series"]).build_series(
+        _det3, sport="running")
+    _p0 = _ser3["points"][0]
+    assert len(_det3["activityDetailMetrics"]) == 1 and _p0["dist"] == 1000.0 \
+        and _p0["hr"] == 150.0 and abs(_p0["ele"] - 540.0) < 1e-6 \
+        and _p0["cad"] == 176.0 and _det3["geoPolylineDTO"]["polyline"], \
+        "FIT record 合成 details 的字段换算不对（ts/速度/心率/海拔/距离/步频/坐标）"
     assert "ability_topup" in _AAPI._ALWAYS, "ability_topup 被 AI 开关挡住了"
     with _mock.patch.object(_AAPI.llm, "is_enabled", return_value=False):
         _aj2 = _AAPI.dispatch("ability", {})

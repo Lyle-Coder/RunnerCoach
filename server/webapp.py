@@ -5081,11 +5081,12 @@ def _backfill_due(uid: int, now: float) -> bool:
     """这个用户现在该不该排一段历史补全。
 
     三道闸，都只读本地、不联网：
-    - 没有登录态就没得补（`_backfill_garmin` 只走会话通道）；
+    - 既没有佳明登录态、也没有官方 API 密钥就没得补（有 key 时
+      `_backfill_garmin` 走 `sync_range` 的 API 通道，网页版无 App 的用户也能补历史）；
     - 已经补到最早了（`appapi` 落过 `backfill_done_at`）；
     - 上一段补完不到 15 分钟——一段 60 天有上百次请求，不能连着打。
     """
-    if not (_home(uid) / "data" / "session.json").is_file():
+    if not (_home(uid) / "data" / "session.json").is_file() and not _has_key(uid):
         return False
     if _meta_of_user(uid, "backfill_done_at"):
         # 「补完了」也可能是假象：2026-11-27 之前 API 通道一段只补最后 10 天，

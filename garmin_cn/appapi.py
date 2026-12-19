@@ -2473,27 +2473,38 @@ def ability_topup(db_path=None, cap: int = 8, budget: float = 6.0,
     out = {"ok": True, "gaps": len(gaps), "filled": 0, "tried": 0, "error": ""}
     if not gaps:
         return out
-    # 只有官方 API 密钥的网页版用户没有 session.json：`activity.ensure` 只能走
-    # 会话通道，这里直接说清，别每轮同步都去闯一遍门户续签（会在 diag.log 刷
-    # 「没有任何会话 Cookie，只能重新登录」，还白等几秒——新用户 19 的 diag.log 刷了 5 条）。
+    # 只有官方 API 密钥的网页版用户没有 session.json（例如新用户 19，没有 App
+    # 可登录佳明）。**官方 API 也能取活动明细**：`activity.ensure_api` 走
+    # 单活动 + 每秒流 + 原始 FIT 分圈（`/download-service/files`），不需要登录态。
+    # 所以无会话时先试 API 通道；只有「会话和 key 都没有」才真的补不了。
+    use_api = False
     if not (Path(db).parent / "session.json").is_file():
-        out.update(ok=False, error="没有佳明登录态（官方 API 密钥拉不到分圈/时序明细）")
-        return out
-    client = None
-    try:
-        client = _client(min_interval=0.25)
-    except AuthError as e:
-        # 票可能过期但 SSO 还在：免密续一次（手机网络通常能过门户）
         try:
-            client = _renew_client(min_interval=0.25)
+            from . import garmin_api as GA
+
+            use_api = bool(GA.usable())
         except Exception:          # noqa: BLE001
-            client = None
-        if client is None:
-            out.update(ok=False, error=_login_hint(e))
+            use_api = False
+        if not use_api:
+            out.update(ok=False,
+                       error="没有佳明登录态，也没有可用的官方 API 密钥（拉不到分圈/时序明细）")
             return out
-    except Exception as e:         # noqa: BLE001 - 没会话/网络不通：不补
-        out.update(ok=False, error=f"{type(e).__name__}: {e}")
-        return out
+    client = None
+    if not use_api:
+        try:
+            client = _client(min_interval=0.25)
+        except AuthError as e:
+            # 票可能过期但 SSO 还在：免密续一次（手机网络通常能过门户）
+            try:
+                client = _renew_client(min_interval=0.25)
+            except Exception:          # noqa: BLE001
+                client = None
+            if client is None:
+                out.update(ok=False, error=_login_hint(e))
+                return out
+        except Exception as e:         # noqa: BLE001 - 没会话/网络不通：不补
+            out.update(ok=False, error=f"{type(e).__name__}: {e}")
+            return out
     store = Store(db)
     t0 = time.monotonic()
     try:
@@ -2505,8 +2516,14 @@ def ability_topup(db_path=None, cap: int = 8, budget: float = 6.0,
                 continue
             out["tried"] += 1
             try:
-                ACT.ensure(store, client, aid, force=bool(it.get("stale")))
-                det = store.get_detail(aid) or {}
+                if use_api:
+                    row = store.get_activity(activity_id=aid) or {}
+                    _p = ACT.ensure_api(store, aid, sport=str(row.get("type") or ""),
+                                        force=bool(it.get("stale")))
+                    det = store.get_detail(aid) or _p or {}
+                else:
+                    ACT.ensure(store, client, aid, force=bool(it.get("stale")))
+                    det = store.get_detail(aid) or {}
                 if not AS._has_eval_detail(det):
                     raise ValueError("详情仍缺 laps/series")
                 store.set_meta(f"adtop:{aid}", "ok")
@@ -3945,8 +3962,19 @@ def _probe_earliest(store, max_pages: int = EARLIEST_PROBE_PAGES) -> str | None:
     只在缓存过期时调用，命不中（未登录 / 网络不通）就沿用旧值，
     不因为这一点失败影响补全本身。
     """
+    client = None
     try:
         client = _client()
+    except Exception:              # noqa: BLE001 - 无会话：试官方 API 通道
+        try:
+            from . import garmin_api as GA
+
+            client = GA.ApiClient() if GA.usable() else None
+        except Exception:          # noqa: BLE001
+            client = None
+        if client is None:
+            return _earliest_cached(store)
+    try:
         got = client.activities_earliest(max_pages=max_pages)
     except Exception:
         return _earliest_cached(store)
@@ -4184,11 +4212,21 @@ def _backfill_garmin(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
                 "reason": "reached_earliest" if earliest else "reached_floor"}
 
     if not _garmin_session_ok():
-        # 没登录就只能算状态、不能拉数据：让高驰那条线继续跑，别被这里卡住
-        return {"ok": True, "done": True, "ran": False, "fetched": 0,
-                "skipped": 0, "start": "", "end": "", "earliest": earliest or "",
-                "cursor": cur.isoformat(), "floor": floor.isoformat(),
-                "reason": "no_garmin"}
+        # 没会话时官方 API 密钥也能补历史：`sync_range` 调的是 `sync()` 的
+        # 双通道，API 通道按日期拉日汇总/睡眠/HRV 并翻活动列表。网页版只配
+        # key 的用户（没有 App 可登录佳明）以前在这一行直接返回 no_garmin，
+        # 所以「网页端只配 API 拉不到历史」——现在只有会话+密钥都没有才不补。
+        try:
+            from . import garmin_api as GA
+
+            _api_ok = bool(GA.usable())
+        except Exception:          # noqa: BLE001
+            _api_ok = False
+        if not _api_ok:
+            return {"ok": True, "done": True, "ran": False, "fetched": 0,
+                    "skipped": 0, "start": "", "end": "", "earliest": earliest or "",
+                    "cursor": cur.isoformat(), "floor": floor.isoformat(),
+                    "reason": "no_garmin"}
 
     start, end, nxt, done = _backfill_segment(cur, floor, span_days)
     # 今年 / 去年这两段要「深补」：年报与身体趋势按整年出图，只拉日汇总

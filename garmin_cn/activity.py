@@ -616,10 +616,25 @@ def fetch_api(activity_id: int | str, *, sport: str = "",
 
     aid = str(activity_id)
     meta = GA.get(f"/activity-service/activity/{aid}")
-    details = GA.get(f"/activity-service/activity/{aid}/details"
-                     "?maxChartSize=4000&maxPolylineSize=4000")
+    fit = None
+    try:
+        details = GA.get(f"/activity-service/activity/{aid}/details"
+                         "?maxChartSize=4000&maxPolylineSize=4000")
+    except Exception:          # noqa: BLE001 - cn 个人 API 该端点 404（见下）
+        details = None
     if not isinstance(details, dict) or not details.get("metricDescriptors"):
-        raise ValueError("官方 API 没返回活动明细")
+        # 实测（2026-12-19，cn 个人 API key）：`/details` 404、`/splits` 404，
+        # 但 `/download-service/files/activity/{id}` 的原始 FIT 200，里面有 1Hz
+        # record（心率/速度/距离/海拔/步频/功率/经纬度）。改成从 FIT 合成同款
+        # 序列，后面 build_series/aggregate/laps/track 全部照旧。
+        from . import fitlaps as _FL2
+
+        fit = _FL2.fetch_fit(aid)
+        if not fit:
+            raise ValueError("官方 API 没返回活动明细（details 与 FIT 都拿不到）")
+        details = _FL2.parse_fit_records(fit)
+        if not details.get("activityDetailMetrics"):
+            raise ValueError("FIT 里没有 record 时序")
     # 轨迹在摘要里（details 里也有，摘要那份更全）
     if not details.get("geoPolylineDTO"):
         gp = meta.get("geoPolylineDTO")
@@ -639,8 +654,10 @@ def fetch_api(activity_id: int | str, *, sport: str = "",
     # 补进来。只在「没有一个点带海拔」时才多请求一次元数据，室外不受影响。
     if not any(isinstance(p.get("ele"), (int, float)) for p in points):
         try:
-            meta = client.activity(aid) or {}
-            eg = (meta.get("summaryDTO") or {}).get("elevationGain")
+            # 上面的 meta 就是 GA.get(单活动) 的摘要；旧代码误用未定义的 client
+            # 被 except 吞掉 → 室内跑步机/楼梯机爬升永远 0。
+            _m = meta if isinstance(meta, dict) else {}
+            eg = (_m.get("summaryDTO") or {}).get("elevationGain")
             if eg is not None:
                 summary["ascent"] = round(float(eg))
         except Exception:
@@ -657,7 +674,14 @@ def fetch_api(activity_id: int | str, *, sport: str = "",
     try:
         from . import fitlaps as _FL
 
-        laps = _FL.build_laps(aid, sport=sport)
+        if fit is not None:            # 兜底路径已经下过 FIT，别重复下载
+            _rl = _FL.parse_fit_laps(fit, sport=sport)
+            if _rl:
+                from kernel import interval as _IV
+
+                laps = _IV.merge_steps(_rl)
+        if not laps:
+            laps = _FL.build_laps(aid, sport=sport)
         if laps:
             laps_source = "fit"
     except Exception:      # noqa: BLE001 - 解析失败不挡出卡

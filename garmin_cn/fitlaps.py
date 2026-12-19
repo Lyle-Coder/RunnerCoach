@@ -205,6 +205,80 @@ def parse_fit_laps(fit: bytes, sport: str = "") -> list[dict] | None:
     return laps
 
 
+_REC_MSG = 20
+_FIT_EPOCH = 631065600      # 1989-12-31T00:00Z → Unix 1970 的秒差
+_SEMI = 180.0 / 2147483648.0
+
+
+def _sint(vals, fnum, endian, size=None):
+    b = vals.get(fnum)
+    if not b or (size and len(b) != size):
+        return None
+    return int.from_bytes(b, "little" if endian == "<" else "big", signed=True)
+
+
+def parse_fit_records(fit: bytes) -> dict:
+    """从 FIT record(20) 的 1Hz 采样合成 `/details` 同款结构，供 build_series 消费。
+
+    2026-12-19 实测：个人 API（cn）的 `/activity/{id}/details` 返回 404，但
+    `/download-service/files/activity/{id}` 的 FIT 里 record 有全部字段
+    （时间戳/心率/速度/距离/海拔/步频/功率/经纬度）。这里装回 metricDescriptors +
+    activityDetailMetrics 的形状，下游 build_series / aggregate / laps / track /
+    route 一行不用改；GPS 点也顺手填进 geoPolylineDTO，活动图仍能画轨迹。
+    """
+    cols = {k: [] for k in ("directTimestamp", "directSpeed", "directHeartRate",
+                            "directElevation", "sumDistance",
+                            "directRunCadence", "directPower")}
+    poly: list[dict] = []
+    for gmt, vals, endian in iter_messages(fit):
+        if gmt != _REC_MSG:
+            continue
+        t = _uint(vals, 253, endian)
+        if t is None or t == 0xFFFFFFFF:
+            continue
+        ts_ms = (t + _FIT_EPOCH) * 1000
+        cols["directTimestamp"].append(ts_ms)
+        sp = _uint(vals, 73, endian)          # enhanced_speed (m/s * 1000)
+        if sp is None or sp == 0xFFFFFFFF:
+            sp = _uint(vals, 6, endian)       # speed (u16, m/s * 1000)
+        cols["directSpeed"].append(
+            None if sp in (None, 0xFFFF, 0xFFFFFFFF) else sp / 1000.0)
+        h = _uint(vals, 3, endian)
+        cols["directHeartRate"].append(
+            None if h in (None, 0xFF) or h == 0 else h)
+        alt = _uint(vals, 78, endian)         # enhanced_altitude (m*5 + 500)
+        if alt is None or alt == 0xFFFFFFFF:
+            alt = _uint(vals, 2, endian)      # altitude (u16)
+            bad = alt in (None, 0xFFFF)
+        else:
+            bad = False
+        cols["directElevation"].append(None if bad else alt / 5.0 - 500.0)
+        d = _uint(vals, 5, endian)            # distance (cm)
+        cols["sumDistance"].append(
+            None if d in (None, 0xFFFFFFFF) else d / 100.0)
+        c = _uint(vals, 4, endian)
+        cols["directRunCadence"].append(
+            None if c in (None, 0xFF) or c == 0 else c)
+        pw = _uint(vals, 7, endian)
+        cols["directPower"].append(None if pw in (None, 0xFFFF) else pw)
+        la, lo = _sint(vals, 0, endian), _sint(vals, 1, endian)
+        if (la not in (None, 0x7FFFFFFF) and lo not in (None, 0x7FFFFFFF)
+                and (la or lo)):
+            poly.append({"time": ts_ms, "lat": la * _SEMI,
+                         "lon": lo * _SEMI, "valid": True})
+    names = list(cols.items())
+    n = len(cols["directTimestamp"])
+    out: dict = {
+        "metricDescriptors": [{"key": k, "metricsIndex": i}
+                              for i, (k, _) in enumerate(names)],
+        "activityDetailMetrics": [{"metrics": [arr[i] for _, arr in names]}
+                                  for i in range(n)],
+    }
+    if poly:
+        out["geoPolylineDTO"] = {"polyline": poly}
+    return out
+
+
 def fetch_fit(activity_id) -> bytes | None:
     """用官方 API key 下原始 FIT zip，返回 FIT 字节；失败返回 None。"""
     try:

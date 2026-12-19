@@ -253,21 +253,36 @@ def get(path: str, params: dict | None = None, force: bool = False) -> dict:
         tok = token(force=force)
     except ApiError:
         raise
-    status, text, _ = _req(url, {"Authorization": f"Bearer {tok}",
-                                 "User-Agent": UA,
-                                 "Accept": "application/json"})
-    if status == 401:
-        # token 可能被提前吊销：换一张再试一次，别急着报「密钥过期」
-        tok = token(force=True)
+    status, text = 0, ""
+    for attempt in range(3):
         status, text, _ = _req(url, {"Authorization": f"Bearer {tok}",
                                      "User-Agent": UA,
                                      "Accept": "application/json"})
+        if status == 401 and attempt < 2:
+            # token 可能被提前吊销：换一张再试一次，别急着报「密钥过期」
+            tok = token(force=True)
+            continue
+        if status == 429 and attempt < 2:
+            # 个人 API 有每分钟上限（实测 100/分钟，响应带 retryInSeconds）。
+            # 批量补明细/历史时会撞上：等一会儿重发，别当「没这个数据」。
+            time.sleep(_retry_after(text))
+            continue
+        break
     if status != 200:
         raise ApiError(f"HTTP {status}：{text.strip()[:140]}", status)
     try:
         return json.loads(text) if text.strip() else {}
     except ValueError as e:
         raise ApiError(f"返回不是 JSON：{text[:80]}") from e
+
+
+def _retry_after(text: str, default: float = 20.0) -> float:
+    """429 响应里的 retryInSeconds，夹在 [2, 60] 秒。"""
+    try:
+        v = json.loads(text or "{}").get("retryInSeconds")
+        return max(2.0, min(60.0, float(v if v is not None else default)))
+    except (ValueError, TypeError, AttributeError):
+        return default
 
 
 def download(path: str, *, timeout: float = 45.0) -> bytes:
@@ -277,20 +292,24 @@ def download(path: str, *, timeout: float = 45.0) -> bytes:
     url = base + path
     headers = {"Authorization": f"Bearer {token()}", "User-Agent": UA,
                "Accept": "application/zip, application/octet-stream, */*"}
-    for attempt in range(2):
+    for attempt in range(3):
         req = urllib.request.Request(url, headers=headers)
         try:
             with _opener().open(req, timeout=timeout) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
-            if e.code == 401 and attempt == 0:
+            if e.code == 401 and attempt < 2:
                 # token 可能被提前吊销：换一张再试一次
                 headers["Authorization"] = f"Bearer {token(force=True)}"
                 continue
             try:
-                msg = e.read(160).decode("utf-8", "replace").strip()
+                msg = e.read(200).decode("utf-8", "replace").strip()
             except Exception:      # noqa: BLE001
                 msg = ""
+            if e.code == 429 and attempt < 2:
+                # FIT 下载同样吃每分钟上限；等 retryInSeconds 再下
+                time.sleep(_retry_after(msg))
+                continue
             raise ApiError(f"HTTP {e.code}：{msg[:140]}", e.code) from None
         except Exception as e:      # noqa: BLE001
             raise ApiError(f"{type(e).__name__}: {e}") from e
