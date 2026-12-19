@@ -1200,33 +1200,58 @@ function bindAbility(root) {
 
 async function viewAbility(force) {
   const v = $('#view');
+  const seq = (cache.abilitySeq = (cache.abilitySeq || 0) + 1);
   if (cache.ability && !force) {
     if (cache.abilityHead) setHead(cache.abilityHead[0], cache.abilityHead[1], cache.abilityHead[2]);
     v.replaceChildren(cache.ability);
-    return;
+  } else {
+    setHead('教练 · 评估', '能力画像', []);
+    const sk = el('div', 'card', '');
+    sk.appendChild(skeletons(5));
+    v.replaceChildren(sk);
   }
-  setHead('教练 · 评估', '能力画像', []);
-  const sk = el('div', 'card', '');
-  sk.appendChild(skeletons(5));
-  v.replaceChildren(sk);
-  const j = await api('ability', {});
-  if (!j.ok) {
-    const box = el('div');
-    box.appendChild(errBox(j, () => viewAbility(true)));
-    v.replaceChildren(box);
-    return;
+  // 手机端活动详情只在点开活动时才抓，旧课大多没明细（5km 连续跑/分圈/
+  // 比赛后段缺证据 → 分数偏乐观）。ability.missing>0 就自动调 ability_topup
+  // 分批补，补到没缺口/补不动为止；最多 16 轮，切 tab 会取消（seq 变）。
+  for (let round = 0; round < 16; round++) {
+    if (seq !== cache.abilitySeq) return;
+    const j = await api('ability', {});
+    if (seq !== cache.abilitySeq) return;
+    if (!j.ok) {
+      const box = el('div');
+      box.appendChild(errBox(j, () => viewAbility(true)));
+      v.replaceChildren(box);
+      return;
+    }
+    const head = ['教练 · 评估', '能力画像', [
+      j.date ? '数据截至 ' + j.date : '',
+      (j.score != null) ? '综合 ' + j.score + ' · ' + (j.level || '') : ''
+    ].filter(Boolean)];
+    setHead(head[0], head[1], head[2]);
+    cache.abilityHead = head;
+    const wrap = el('div');
+    wrap.innerHTML = j.html || '';
+    bindAbility(wrap);
+    const missing = Number(j.missing || 0);
+    let tip = null;
+    if (missing > 0) {
+      tip = el('div', 'abp-topup');
+      tip.textContent = '历史活动明细补齐中：还差 ' + missing + ' 条…（补完后分数会更新）';
+      wrap.insertBefore(tip, wrap.firstChild);
+    }
+    v.replaceChildren(wrap);
+    cache.ability = wrap;
+    if (missing <= 0) return;
+    const tp = await api('ability_topup', {});
+    if (seq !== cache.abilitySeq) return;
+    if (!tp || !tp.ok || !(Number(tp.filled) > 0)) {
+      const why = (tp && tp.error) ? '：' + tp.error : '';
+      const left = Number((tp && tp.remaining) || missing);
+      tip.textContent = '还有 ' + left + ' 条历史活动缺明细' + why +
+        '（补齐后能力分更准；多为旧课没点开过，同步时也会自动补）';
+      return;
+    }
   }
-  const head = ['教练 · 评估', '能力画像', [
-    j.date ? '数据截至 ' + j.date : '',
-    (j.score != null) ? '综合 ' + j.score + ' · ' + (j.level || '') : ''
-  ].filter(Boolean)];
-  setHead(head[0], head[1], head[2]);
-  cache.abilityHead = head;
-  const wrap = el('div');
-  wrap.innerHTML = j.html || '';
-  bindAbility(wrap);
-  v.replaceChildren(wrap);
-  cache.ability = wrap;
 }
 
 /* ---------------- 体重 ---------------- */
@@ -1745,6 +1770,7 @@ function switchTab(t) {
   if (t === 'event') { location.href = '/event'; return; }
   if (t === 'posture') { location.href = '/posture'; return; }
   STATE.tab = t;
+  cache.abilitySeq = (cache.abilitySeq || 0) + 1;   // 切走就取消上一页的懒补循环
   if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t);
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === t));
   if (t === 'today') viewToday(false);

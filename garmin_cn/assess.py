@@ -1573,6 +1573,99 @@ def trend(db_path=None, ends=None):
 _BUILD_MEM: dict = {}
 
 
+def _has_eval_detail(payload) -> bool:
+    """评估真正要用的活动明细：分圈 laps + 时序 series.points。
+
+    缺任一（payload 不存在、或只有列表摘要）时，5km 连续跑 / 爬楼 VAM /
+    比赛后段 / 漂移都拿不到证据，评估分会偏乐观。手机端的活动详情平时只在
+    *点开某次活动* 时才抓，旧课大多没点开过——真机「网页 63、手机 73」就是
+    这个差（网页库几乎每条活动都有明细）。
+    """
+    if not isinstance(payload, dict):
+        return False
+    laps = payload.get("laps") or []
+    pts = ((payload.get("series") or {}).get("points")) or []
+    return bool(laps) and len(pts) >= 2
+
+
+def detail_gaps(db_path=None, today=None, days: int = 270, max_try: int = 2) -> list[dict]:
+    """评估窗口内缺活动明细的跑步课（近→远），只读库、不联网。
+
+    `days=270` 覆盖能力 90 天窗口 + 趋势 180 天 + 比赛 270 天窗口；
+    只算 RUN_TYPES 且 ≥1 km / ≥60 s 的跑步（短热身碎片评估不用）。
+    已试过 `max_try` 次仍拿不到明细的（跑步机无时序等）由 `adtop:<aid>`
+    计数跳过。返回 [{"aid","date","try","stale"}]；`stale=True` 表示有
+    旧 payload 但缺 laps/series，补抓时应 `force=True` 重拉一次。
+    """
+    db = Path(db_path or default_db())
+    try:
+        con = sqlite3.connect(str(db))
+        con.row_factory = sqlite3.Row
+    except sqlite3.Error:
+        return []
+    rows: list = []
+    meta: dict = {}
+    try:
+        day = str(today)[:10] if today else latest_day(db)
+        try:
+            lo = (dt.date.fromisoformat(day)
+                  - dt.timedelta(days=max(1, int(days)) - 1)).isoformat()
+        except ValueError:
+            lo = ""
+        if not lo:
+            return []
+        ph = ",".join("?" * len(RUN_TYPES))
+        rows = con.execute(
+            "select a.activity_id, a.date, d.payload as _det"
+            " from activities a left join activity_detail d"
+            " on d.activity_id = a.activity_id"
+            " where a.date >= ? and a.date <= ?"
+            " and a.distance_m >= 1000 and a.duration_s >= 60"
+            f" and a.type in ({ph})"
+            " order by a.date desc, a.start_ts desc",
+            (lo, day, *RUN_TYPES)).fetchall()
+        try:
+            meta = {str(r["key"]): str(r["value"] or "")
+                    for r in con.execute(
+                        "select key, value from meta where key like 'adtop:%'")}
+        except sqlite3.Error:
+            meta = {}
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
+    out: list[dict] = []
+    # 直接扫字符串跳过「明细齐全」的行，避免把 200KB 的 payload 全 json.loads
+    # （120 条就是 20MB，0.7s；评估页每轮都会问一次缺口，不能这么慢）。
+    _laps_re = re.compile(r'"laps"\s*:\s*\[\s*\{')
+    _pts_re = re.compile(r'"points"\s*:\s*\[\s*\{')
+    for r in rows:
+        raw = r["_det"]
+        if raw and len(raw) > 200 and _laps_re.search(raw) and _pts_re.search(raw):
+            continue
+        payload = {}
+        if raw:
+            try:
+                payload = json.loads(raw)
+            except (TypeError, ValueError):
+                payload = {}
+        if _has_eval_detail(payload):
+            continue
+        aid = str(r["activity_id"])
+        mv = meta.get(f"adtop:{aid}", "")
+        if mv == "ok":
+            continue
+        try:
+            n = int(mv) if mv else 0
+        except ValueError:
+            n = 0
+        if n >= max_try:
+            continue
+        out.append({"aid": aid, "date": str(r["date"] or "")[:10],
+                    "try": n, "stale": bool(raw)})
+    return out
+
+
 def _build_fp(db_path: Path) -> str:
     """整库指纹：SQL 关键统计（活动条数/总距离/最大 id + 日数据条数/静息心率合计）
     + 库文件状态（mtime_ns/size，含 SQLite 的 -wal/-shm）。

@@ -2421,12 +2421,97 @@ def _fill_gaps(days: int = 7) -> int:
             pass
 
 
+def ability_topup(db_path=None, cap: int = 8, budget: float = 6.0,
+                  days: int = 270) -> dict:
+    """补抓评估窗口内缺明细的跑步课（laps/series），供同步收尾与评估页懒补。
+
+    背景：活动详情平时只在**点开某次活动**时才抓；手机端绝大多数旧课没点开
+    过，`activity_detail` 缺 payload。能力评估的 5km 连续跑 / 分圈 / 爬楼 VAM /
+    比赛后段 / 漂移全读它，缺了就会缺证据、分数偏乐观（真机网页 63 / 手机 73
+    就是这个差）。这里按近→远补一批：最多 `cap` 条、最多 `budget` 秒；单条
+    失败记 `adtop:<aid>`，同一条最多试 2 次（`assess.detail_gaps` 会跳过）。
+    会话过期不重登：回 ok=False（调用方静默或提示重新登录）。
+    """
+    from . import activity as ACT
+    from . import assess as AS
+
+    db = Path(db_path or DB)
+    gaps = AS.detail_gaps(db, days=days)
+    out = {"ok": True, "gaps": len(gaps), "filled": 0, "tried": 0, "error": ""}
+    if not gaps:
+        return out
+    client = None
+    try:
+        client = _client(min_interval=0.25)
+    except AuthError as e:
+        # 票可能过期但 SSO 还在：免密续一次（手机网络通常能过门户）
+        try:
+            client = _renew_client(min_interval=0.25)
+        except Exception:          # noqa: BLE001
+            client = None
+        if client is None:
+            out.update(ok=False, error=_login_hint(e))
+            return out
+    except Exception as e:         # noqa: BLE001 - 没会话/网络不通：不补
+        out.update(ok=False, error=f"{type(e).__name__}: {e}")
+        return out
+    store = Store(db)
+    t0 = time.monotonic()
+    try:
+        for it in gaps:
+            if out["tried"] >= cap or time.monotonic() - t0 > budget:
+                break
+            aid = str(it.get("aid") or "")
+            if not aid:
+                continue
+            out["tried"] += 1
+            try:
+                ACT.ensure(store, client, aid, force=bool(it.get("stale")))
+                det = store.get_detail(aid) or {}
+                if not AS._has_eval_detail(det):
+                    raise ValueError("详情仍缺 laps/series")
+                store.set_meta(f"adtop:{aid}", "ok")
+                out["filled"] += 1
+            except Exception as e:  # noqa: BLE001 - 单条失败不影响其余
+                name = type(e).__name__
+                if name in ("SessionExpired", "AuthError"):
+                    out.update(ok=False, error=_login_hint(e))
+                    break
+                old = str(store.get_meta(f"adtop:{aid}") or "")
+                n = int(old) if old.isdigit() else 0
+                try:
+                    store.set_meta(f"adtop:{aid}", str(n + 1))
+                except Exception:  # noqa: BLE001
+                    pass
+    finally:
+        try:
+            store.conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+    if out["filled"]:
+        try:
+            AS._BUILD_MEM.clear()   # 详情变了：评估缓存下一轮立刻重算
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
 def _sync_with_body(out: dict, days: int, with_body: bool) -> dict:
     """同步成功后的收尾：体重来源、以及把会话交给云端网页版。
 
     抽出来是因为现在有两条取数通道（API / 会话），收尾逻辑必须完全一样——
     抄两遍的话，早晚有一边忘了补体重。
     """
+    # 同步收尾顺手补几条评估用的旧活动明细（手机端旧课大多没点开过；缺
+    # laps/series 会让能力评估缺证据、分数偏乐观）。每次几条 + 预算，失败
+    # 不影响同步结果；后面的同步轮次与评估页懒补会继续把缺口补完。
+    if out.get("ok"):
+        try:
+            _tp = ability_topup(cap=3, budget=2.5)
+            if _tp.get("filled"):
+                out["ability_topup"] = {"filled": int(_tp.get("filled") or 0)}
+        except Exception:          # noqa: BLE001
+            pass
     if with_body:
         try:
             from . import body as B

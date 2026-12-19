@@ -8429,7 +8429,7 @@ def run() -> int:
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
     # 每次发版要同步改这里（本次 2.1.67 → 239：修静默续签把旧 JWT 当新票）。
-    assert 'versionCode = 281' in (
+    assert 'versionCode = 282' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。
@@ -13157,6 +13157,9 @@ def run() -> int:
     assert 'data-v="ability"' in _ai6 and ".abp-card{" in _ai6 \
         and "async function viewAbility" in _ai6 and "if (t === 'ability') viewAbility" in _ai6, \
         "教练页评估 tab 没接上（按钮/样式/视图）"
+    assert "api('ability_topup', {})" in _ai6 and "abp-topup" in _ai6 \
+        and "for (let round = 0; round < 16; round++)" in _ai6, \
+        "评估页没接缺明细懒补循环"
     assert _ABSH._opt_num("—") is None and _ABSH._num("—") == 0.0 \
         and _ABSH._opt_num("1.06") == 1.06 and _ABSH._nfmt(70.0) == "70", \
         "分享图数值解析没把 '—' 当缺值"
@@ -13164,6 +13167,75 @@ def run() -> int:
         [{"date": "2026-01-01", "name": "x 全马", "fade": "—"}]), \
         "fade 为 '—' 时不该画出后程条"
     assert "wk-chart" in _ABSH.weeks_html([]), "空周量列表周图崩了"
+
+    # ---- 能力评估缺历史活动明细（手机端 73 vs 网页 63）：缺口检测 + 懒补 ----
+    import shutil as _sh3
+    import tempfile as _tf3
+    from garmin_cn import appapi as _AA3
+    from garmin_cn import activity as _ACT3
+    from garmin_cn import store as _ST3
+    from garmin_cn.auth import AuthError as _AE3
+
+    assert AS._has_eval_detail({"laps": [1], "series": {"points": [{}, {}]}}), \
+        "完整明细应判为齐全"
+    assert not AS._has_eval_detail({"laps": [1], "series": {"points": []}}) \
+        and not AS._has_eval_detail({"laps": [1]}) \
+        and not AS._has_eval_detail(None), "缺 laps/series 应判为缺口"
+    _td3 = Path(_tf3.mkdtemp(prefix="rc_gap_"))
+    try:
+        _gdb = _td3 / "garmin.db"
+        _st3 = _ST3.Store(_gdb)
+        _ok_det = json.dumps({"laps": [{"dist_m": 1000}],
+                              "series": {"points": [{"t": 1}, {"t": 2}]}})
+        _st3.conn.executemany(
+            "insert into activities(activity_id,date,start_ts,type,distance_m,duration_s)"
+            " values (?,?,?,?,?,?)",
+            [("a1", "2026-12-17", "1", "running", 8000, 3000),
+             ("a2", "2026-12-16", "1", "running", 10000, 3600),
+             ("a3", "2026-12-15", "1", "running", 500, 180),
+             ("a4", "2026-12-14", "1", "strength_training", 0, 1200),
+             ("a5", "2026-11-01", "1", "running", 21000, 7200),
+             ("a6", "2026-12-13", "1", "trail_running", 12000, 4000)])
+        _st3.conn.execute("insert into activity_detail(activity_id,payload) values (?,?)",
+                          ("a2", _ok_det))
+        _st3.conn.execute("insert into activity_detail(activity_id,payload) values (?,?)",
+                          ("a6", json.dumps({"laps": [{"dist_m": 500}]})))
+        _st3.conn.execute("insert into meta(key,value) values (?,?)", ("adtop:a5", "2"))
+        _st3.conn.commit()
+        _st3.conn.close()
+        _gaps = AS.detail_gaps(_gdb, today="2026-12-18")
+        assert [g["aid"] for g in _gaps] == ["a1", "a6"], f"detail_gaps 口径不对: {_gaps}"
+        assert _gaps[0]["stale"] is False and _gaps[1]["stale"] is True, \
+            "detail_gaps 的 stale 标记不对（有旧 payload 缺 series 应 force 重拉）"
+
+        def _fake_ensure(store, client, aid, *, force=False):
+            store.save_detail(aid, json.loads(_ok_det))
+            return True
+        with _mock.patch.object(_AA3, "_client", return_value=object()), \
+                _mock.patch.object(_ACT3, "ensure", side_effect=_fake_ensure):
+            _tp = _AA3.ability_topup(db_path=_gdb, cap=8, budget=6.0)
+        assert _tp.get("ok") and _tp.get("filled") == 2, f"ability_topup 没补齐: {_tp}"
+        assert AS.detail_gaps(_gdb, today="2026-12-18") == [], "补齐后仍报缺口"
+        with _mock.patch.object(_AA3, "_client", side_effect=_AE3("no session")), \
+                _mock.patch.object(_AA3, "_renew_client", return_value=None):
+            _tp2 = _AA3.ability_topup(db_path=_gdb, cap=8, budget=6.0)
+        assert _tp2.get("ok") is True and _tp2.get("gaps") == 0, "无缺口时不该尝试联网"
+    finally:
+        _sh3.rmtree(_td3, ignore_errors=True)
+    _aa3src = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "ability_topup(cap=3, budget=2.5)" in _aa3src, \
+        "同步收尾没挂评估明细懒补"
+    assert "ability_topup" in _AAPI._ALWAYS, "ability_topup 被 AI 开关挡住了"
+    with _mock.patch.object(_AAPI.llm, "is_enabled", return_value=False):
+        _aj2 = _AAPI.dispatch("ability", {})
+    assert _aj2.get("ok") and isinstance(_aj2.get("missing"), int), \
+        "ability 动作没返回缺口数 missing"
+    with _mock.patch.object(_AA, "ability_topup",
+                            return_value={"ok": True, "filled": 3, "gaps": 5, "error": ""}):
+        _atj = _AAPI.dispatch("ability_topup", {})
+    assert _atj.get("ok") and _atj.get("filled") == 3 and "remaining" in _atj, \
+        "ability_topup 动作返回结构不对"
+    assert ".abp-topup{" in _ABV.CSS, "评估页缺历史明细补齐提示样式"
     from garmin_cn import homeblocks as _HB2
     from garmin_cn import homelayout as _HL2
 

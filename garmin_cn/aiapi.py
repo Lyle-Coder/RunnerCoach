@@ -29,7 +29,7 @@ _WRITABLE = ("mode", "provider", "base_url", "model", "api_key", "proxy",
 # 关掉 AI 后仍要能读/改配置，否则开关本身点不动。
 # 历史是用户资产：AI 关着也该能翻、能清，所以这两个动作不进闸门。
 _ALWAYS = ("config.get", "config.set", "test", "status",
-           "chat_history", "chat_clear", "ability")
+           "chat_history", "chat_clear", "ability", "ability_topup")
 
 
 def _truthy(v) -> bool:
@@ -113,6 +113,26 @@ def dispatch(action: str, payload: dict | None = None) -> dict:
                 "level": prof.get("level") or "",
                 "weak": ABV.SHORT.get(weak_k, weak_k),
                 "weak_score": weak.get("score"),
+                # 评估窗口内还缺明细的旧课数；>0 时前端循环调 ability_topup 补齐
+                # （手机端详情只在点开活动时抓，旧课缺 laps/series 会让分偏乐观）
+                "missing": len(AS.detail_gaps(AS.default_db())),
+            }
+
+        if action == "ability_topup":
+            # 评估页懒补：一次补一小批缺明细的旧活动（cap 8 / 6 秒）。
+            # 前端拿到 ability.missing>0 后循环调它，直到 remaining==0 或补不动。
+            # 纯本地/不调模型 → 同样放 _ALWAYS（AI 关闭也能补）。
+            from . import appapi as AP
+            from . import assess as AS
+
+            r = AP.ability_topup(db_path=AS.default_db(), cap=8, budget=6.0)
+            remain = len(AS.detail_gaps(AS.default_db()))
+            return {
+                "ok": bool(r.get("ok", True)),
+                "filled": int(r.get("filled") or 0),
+                "gaps": int(r.get("gaps") or 0),
+                "remaining": remain,
+                "error": str(r.get("error") or ""),
             }
 
         if action == "weight":

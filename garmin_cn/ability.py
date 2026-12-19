@@ -758,4 +758,8 @@ CSS = r"""
 .abp-refs-body b{color:var(--ink-2);font-weight:600}
 .abp-basis-list{margin:0;padding-left:16px;display:flex;flex-direction:column;gap:4px}
 .abp-foot{text-align:center;font-size:10.5px;color:var(--ink-3);margin-top:18px;line-height:1.6}
+/* 评估页懒补历史明细提示（aiui viewAbility 循环调 ability_topup 时插在顶部） */
+.abp-topup{margin:0 0 10px;padding:9px 12px;border:1px solid var(--line);
+  border-radius:10px;background:var(--surface-2);font-size:12px;line-height:1.55;
+  color:var(--ink-2)}
 """
