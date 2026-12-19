@@ -2003,13 +2003,23 @@ class Handler(BaseHTTPRequestHandler):
         super().send_response(code, message)
 
     def log_message(self, fmt, *args) -> None:
-        p = self.path.split("?")[0]
+        # 畸形/裸 TLS 请求会在 parse_request 阶段就抛错，此时 self.path / self.headers
+        # 还没建好；老代码 `self.path.split(...)` 会再抛一次 AttributeError，
+        # 每条扫描请求于是打出两段 traceback（2026-12-19 日志里成片 AttributeError）。
+        p = str(getattr(self, "path", "") or "").split("?")[0]
+        if not p:
+            sys.stderr.write("  %s - %s\n" % (
+                self.address_string(), (fmt % args) if args else str(fmt)))
+            return
         # 媒体请求最容易「日志里有请求、页面却没内容」：状态码和**真实**客户端
         # 都要记。Caddy 在前面反代，`address_string()` 恒为 127.0.0.1，
         # 真正的来源只在 X-Forwarded-For 里（2026-11-29 视频放不出来，
         # 就是靠这一段才看清手机到底拿到了 206 还是 303）。
         if p.startswith("/app/data/"):
-            xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+            _hdr = getattr(self, "headers", None)
+            xff = ""
+            if _hdr is not None:
+                xff = (_hdr.get("X-Forwarded-For") or "").split(",")[0].strip()
             sys.stderr.write("  %s %s %s %s\n" % (
                 self.address_string(), getattr(self, "_rc_code", "-"), p, xff))
             return

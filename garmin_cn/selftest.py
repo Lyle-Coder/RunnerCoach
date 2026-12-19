@@ -11660,6 +11660,18 @@ def run() -> int:
         "_webify 又把教练页 /ai 链接改回 /app/me"
     assert "location.href='/ai" in _wa2 and "location.href='/app/ai" in _wa2, \
         "_webify 没改写 JS 里的 location.href='/ai#…'（快捷食物跳教练页）"
+    # 2026-12-19 整机卡死（1.6G/无 swap，网页版子进程并发顶满内存）：
+    # 网页版子进程必须过并发闸门；畸形请求日志不能再抛 AttributeError
+    assert "_SUBPROC_SEM = threading.Semaphore(3)" in _wa2 \
+        and "def _run_guarded(" in _wa2 and _wa2.count("_run_guarded(") >= 3, \
+        "网页版渲染/AI 子进程没挂并发闸门（并发一大就把 1.6G 内存顶死）"
+    assert "_run_guarded(" in _wa2 and "cwd=str(APP_DIR), capture_output=True" not in _wa2, \
+        "_render/_ai 仍在无闸门 subprocess.run"
+    _app_src = (ROOT / "server/app.py").read_text(encoding="utf-8")
+    _lm_src = _app_src.split("def log_message", 1)[1].split("\n    def ", 1)[0]
+    assert 'getattr(self, "path", "")' in _lm_src \
+        and 'self.path.split("?")[0]' not in _lm_src, \
+        "server/app.py log_message 对畸形请求仍会抛 AttributeError"
     _wr = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
     assert '"plan-edit"' in _wr and '"plan-draft"' in _wr, \
         "web_render 没接编辑/草稿页"

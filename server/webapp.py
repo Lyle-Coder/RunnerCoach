@@ -1866,6 +1866,27 @@ def _push_card(uid: int) -> str:
         '<script>' + _PUSH_JS + '</script>')
 
 
+# ---------------------------------------------------------------- 子进程并发闸门
+# 网页版每个页面/接口请求都是新起一个 Python 子进程（web_render.py / web_ai.py），
+# 一个子进程加载 garmin_cn 要占 80–150MB；1.6G 内存的 ECS 上并发一多就会顶到
+# 内存压力、整机卡到 SSH 都进不去（2026-12-19 09:41 事故：连片的
+# /app/sync/status 轮询 + 多页渲染把 1.6G/无 swap 的内存压死）。
+# 用信号量限住同时运行的子进程数，超出的排队等待，等不到就回「稍后再试」。
+_SUBPROC_SEM = threading.Semaphore(3)
+_SUBPROC_WAIT = 20.0
+
+
+def _run_guarded(cmd: list, *, env: dict, cwd, timeout: float):
+    """带上限执行子进程；等待槽位超时返回 None（由调用方回「忙」）。"""
+    if not _SUBPROC_SEM.acquire(timeout=_SUBPROC_WAIT):
+        return None
+    try:
+        return subprocess.run(cmd, env=env, cwd=str(cwd), capture_output=True,
+                              text=True, timeout=timeout)
+    finally:
+        _SUBPROC_SEM.release()
+
+
 # ---------------------------------------------------------------- 教练（AI）
 AI_TIMEOUT = 75
 
@@ -1883,13 +1904,14 @@ def _ai(uid: int, action: str, payload: dict | None = None,
     env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
     env["PYTHONUNBUFFERED"] = "1"
     try:
-        p = subprocess.run(
+        p = _run_guarded(
             [sys.executable, str(APP_DIR / "web_ai.py"), action,
              json.dumps(payload or {}, ensure_ascii=False)],
-            env=env, cwd=str(APP_DIR), capture_output=True, text=True,
-            timeout=timeout)
+            env=env, cwd=APP_DIR, timeout=timeout)
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": "模型想了太久没回话，稍后再试一次"}
+    if p is None:
+        return {"ok": False, "error": "服务有点忙，稍后再试一次"}
     out = (p.stdout or "").strip()
     if not out:
         err = (p.stderr or "").strip().splitlines()
@@ -4120,12 +4142,14 @@ def _render(uid: int, kind: str, qs: dict) -> str:
     env["PYTHONPATH"] = str(APP_DIR) + os.pathsep + str(APP_DIR.parent)
     env["PYTHONUNBUFFERED"] = "1"
     try:
-        p = subprocess.run(
+        p = _run_guarded(
             [sys.executable, str(APP_DIR / "web_render.py"), kind,
              json.dumps(qs, ensure_ascii=False)],
-            env=env, cwd=str(APP_DIR), capture_output=True, text=True, timeout=40)
+            env=env, cwd=APP_DIR, timeout=40)
     except subprocess.TimeoutExpired:
         return _error_page("页面渲染超时，稍后再试")
+    if p is None:
+        return _error_page("服务有点忙，稍后再试一次")
     if p.returncode != 0 or not p.stdout.strip():
         err = (p.stderr or "").strip().splitlines()
         return _error_page("页面渲染失败：" + (err[-1] if err else "未知错误"))
