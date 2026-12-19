@@ -4101,6 +4101,29 @@ def storage_page() -> str:
                 back=("返回我的", "/me"))
 
 
+def _ver_label(ver: str) -> str:
+    """版本号展示串：App 版本 + 已挂载（或已下载待重启）的代码包版本。
+
+    代码包是覆盖式下发的：「App 2.2.3」不代表实际跑的就是 2.2.3 原始代码，
+    可能是 2.2.3-6。以前只有诊断日志第一行才写挂的是哪版，用户每次要翻日志
+    （2026-12-19 反馈）。这里把代码包版本直接跟在「我的 → 关于」/「检查更新」
+    的版本号后面。`codepack.status()` 只读本地指针与 meta.json，不联网。
+    老包/读不到就只显示 App 版本，不抛错。
+    """
+    out = f"v{ver}"
+    try:
+        from . import codepack
+
+        st = codepack.status()
+        if st.get("applied"):
+            out += f" · 包 {st['applied']}"
+        elif st.get("pending"):
+            out += f" · 包 {st['pending']} 待重启"
+    except Exception:      # noqa: BLE001
+        pass
+    return out
+
+
 def me_page(web: bool = False, group_row: str = "") -> str:
     """「我的」tab：数据源、低频动作、产物、关于。原本都在右上角 ⋮ 里。
 
@@ -4140,6 +4163,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         from . import __version__ as VER
     except Exception:
         VER = "—"
+    _vlab = _ver_label(VER)
 
     # 「已保存登录」而不是「已登录」：这里只看本地凭据文件在不在，不联网。
     # 写「已登录」会被读成「现在还有效」，同步一旦报 401 就像 App 在乱说。
@@ -4399,7 +4423,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
             # 存储查询与清理：入口在这儿，真正统计放到 `/storage` 那一页去做
             # （3GB 目录要 stat 几千个文件，不该塞在 tab 页里每次都算）。
             act("▤", "存储清理", "旧安装包与导出图", href="/storage"),
-            act("⭡", "检查更新", f"当前 v{VER}", action="update"),
+            act("⭡", "检查更新", f"当前 {_vlab}", action="update"),
         ])
     # 诊断日志单独一行、样式压低：它只在出问题时才需要，不该抢网格的位置，
     # 但也不能藏进二级菜单——崩溃时用户复述不清，能一键复制才有用。
@@ -4416,7 +4440,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         '<a class="link-act" href="/privacy"> 隐私说明 →</a>')
     about_inner = ('<div class="rc-about"><div class="rc-about-h">' +
              BR.badge_html(30) +
-             f'<div><div class="lab">RunnerCoach · v{esc(VER)}</div>' +
+             f'<div><div class="lab">RunnerCoach · {esc(_vlab)}</div>' +
              '<div class="note" style="margin-top:2px">跑步与骑行训练助手</div>'
              '</div></div>'
              '<div class="note" style="margin-top:8px;font-size:12px;line-height:1.65">'
@@ -4438,7 +4462,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     # 关于与诊断合成一块折叠：这两样都是「装完基本不再看」的东西，
     # 却原来各占一整块（logo + 两段说明 + 一行诊断），加起来接近半屏。
     # 默认收起时只留一行版本号——需要时点开，信息一条不少。
-    about = ('<details class="fold"><summary>关于 · v' + esc(VER) +
+    about = ('<details class="fold"><summary>关于 · ' + esc(_vlab) +
              '<span class="fx">›</span></summary>' + about_inner + '</details>')
 
     # ---- arknights：身份卡 + 年度档案入口 ---------------------------------

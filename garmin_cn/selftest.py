@@ -9612,6 +9612,25 @@ def run() -> int:
     from garmin_cn import appapi as _AA
     assert "check_update" in _AA._API, "check_update 没进桥接白名单"
     assert "检查更新" in _UI.me_page() and 'data-act="update"' in _UI.me_page()
+    # 「我的 → 关于」/「检查更新」的版本号后面要直接跟已挂载代码包版本，
+    # 不用每次去诊断日志第一行翻挂的是哪版（2026-12-19 用户反馈）
+    from garmin_cn import codepack as _CP4
+    with _mock.patch.object(_CP4, "status",
+                            return_value={"applied": "2.2.3-6", "pending": ""}):
+        assert _UI._ver_label("2.2.3") == "v2.2.3 · 包 2.2.3-6", \
+            "关于页版本号没带已挂载代码包版本"
+    with _mock.patch.object(_CP4, "status",
+                            return_value={"applied": "", "pending": "2.2.3-7"}):
+        assert _UI._ver_label("2.2.3") == "v2.2.3 · 包 2.2.3-7 待重启", \
+            "已下载待重启的代码包也应标出来"
+    with _mock.patch.object(_CP4, "status",
+                            return_value={"applied": "", "pending": ""}):
+        assert _UI._ver_label("2.2.3") == "v2.2.3", "没挂代码包只显示 App 版本"
+    _uisrc4 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert 'RunnerCoach · {esc(_vlab)}</div>' in _uisrc4 \
+        and "<summary>关于 · ' + esc(_vlab)" in _uisrc4 \
+        and 'f"当前 {_vlab}"' in _uisrc4, \
+        "「关于」/「检查更新」有一处版本号没换成带代码包版本的 _vlab"
     _kt4 = (KT / "MainActivity.kt").read_text(encoding="utf-8")
     assert '"update" -> checkUpdate(silent = false)' in _kt4, "手动入口没接上"
     assert "checkUpdate(silent = true)" in _kt4, "启动时没做静默检查"
