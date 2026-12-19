@@ -13205,6 +13205,8 @@ def run() -> int:
     _td3 = Path(_tf3.mkdtemp(prefix="rc_gap_"))
     try:
         _gdb = _td3 / "garmin.db"
+        # 会话文件在：ability_topup 现在没有 session.json 会直接早退（API 密钥用户）
+        (_td3 / "session.json").write_text("{}", encoding="utf-8")
         _st3 = _ST3.Store(_gdb)
         _ok_det = json.dumps({"laps": [{"dist_m": 1000}],
                               "series": {"points": [{"t": 1}, {"t": 2}]}})
@@ -13241,11 +13243,67 @@ def run() -> int:
                 _mock.patch.object(_AA3, "_renew_client", return_value=None):
             _tp2 = _AA3.ability_topup(db_path=_gdb, cap=8, budget=6.0)
         assert _tp2.get("ok") is True and _tp2.get("gaps") == 0, "无缺口时不该尝试联网"
+        # 只有官方 API 密钥（无 session.json）：有缺口也不该去闯 _client/_renew_client
+        _gdb2 = _td3 / "nosess" / "garmin.db"
+        _gdb2.parent.mkdir(parents=True, exist_ok=True)
+        _st4 = _ST3.Store(_gdb2)
+        _st4.conn.execute(
+            "insert into activities(activity_id,date,start_ts,type,distance_m,duration_s)"
+            " values (?,?,?,?,?,?)", ("b1", "2026-12-17", "1", "running", 8000, 3000))
+        _st4.conn.commit()
+        _st4.conn.close()
+        with _mock.patch.object(_AA3, "_client",
+                                side_effect=AssertionError("无会话不该调 _client")), \
+                _mock.patch.object(_AA3, "_renew_client",
+                                   side_effect=AssertionError("无会话不该调 _renew_client")):
+            _tp3 = _AA3.ability_topup(db_path=_gdb2, cap=8, budget=6.0)
+        assert _tp3.get("ok") is False and "登录" in str(_tp3.get("error")), \
+            f"API 密钥用户缺明细应及时早退，别空转续签: {_tp3}"
     finally:
         _sh3.rmtree(_td3, ignore_errors=True)
+    # 首次同步不被增量 10 天截断：空库/久未同步 → 拉满 days；今天有数据 → 保持增量
+    import sqlite3 as _sq3
+    _sdb = Path(_tf3.mkdtemp(prefix="rc_sy_"))
+    try:
+        _p0 = _sdb / "x.db"
+        with _mock.patch.object(_AA3, "DB", _p0):
+            assert _AA3._sync_needs_full() is True, "无库应判为首次同步"
+        _c0 = _sq3.connect(str(_p0))
+        _c0.execute("create table daily(date text)")
+        _c0.commit(); _c0.close()
+        with _mock.patch.object(_AA3, "DB", _p0):
+            assert _AA3._sync_needs_full() is True, "daily 空应判为首次同步"
+        _c0 = _sq3.connect(str(_p0))
+        _c0.execute("insert into daily(date) values (?)", (dt.date.today().isoformat(),))
+        _c0.commit(); _c0.close()
+        with _mock.patch.object(_AA3, "DB", _p0):
+            assert _AA3._sync_needs_full() is False, "今天有数据应保持常规增量"
+        _c0 = _sq3.connect(str(_p0))
+        _c0.execute("update daily set date=?", ((dt.date.today() - dt.timedelta(days=9)).isoformat(),))
+        _c0.commit(); _c0.close()
+        with _mock.patch.object(_AA3, "DB", _p0):
+            assert _AA3._sync_needs_full() is True, "超过 7 天没同步应拉满"
+    finally:
+        _sh3.rmtree(_sdb, ignore_errors=True)
+    # 新用户缺 HRV/高负荷配对（recovery 多项为 None）时 assess.build 不能崩
+    _sparse_rec = {"hrv28": 70.0, "hrv120": 70.0, "hrv_delta": 0.0, "rhr28": 50.0,
+                   "rhr120": 50.0, "rhr_delta": 0.0, "sleep_ratio": None,
+                   "balanced_share": None, "status_n": 0, "hard_drop": None,
+                   "hard_share": None, "hard_n": 0}
+    if _real_db.is_file():
+        with _mock.patch.object(AS, "recovery_metrics", return_value=_sparse_rec):
+            _bd2 = AS.build(_real_db)
+        assert _bd2["axes"]["recovery"]["metrics"][2][2] == "—" \
+            and "证据不足" in _bd2["axes"]["recovery"]["one"], \
+            "recovery 缺 hard_share/balanced 时渲染不对或崩溃"
     _aa3src = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     assert "ability_topup(cap=3, budget=2.5)" in _aa3src, \
         "同步收尾没挂评估明细懒补"
+    assert "if incremental and _sync_needs_full():" in _aa3src \
+        and "def _sync_needs_full()" in _aa3src, \
+        "首次同步没关闭增量 10 天截断（新用户会只落 10 天 daily）"
+    assert '(Path(db).parent / "session.json").is_file()' in _aa3src, \
+        "ability_topup 缺无会话早退"
     assert "ability_topup" in _AAPI._ALWAYS, "ability_topup 被 AI 开关挡住了"
     with _mock.patch.object(_AAPI.llm, "is_enabled", return_value=False):
         _aj2 = _AAPI.dispatch("ability", {})

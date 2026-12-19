@@ -2201,6 +2201,35 @@ def coros_sync(days: int = 30, email: str = "", password: str = "") -> dict:
 
 
 # ---------------------------------------------------------------- 同步
+def _sync_needs_full() -> bool:
+    """这次同步是否应该按 `days` 拉满、而不是被「增量只看最近 10 天」截断。
+
+    首次同步 / 久未同步时 `daily` 为空或最后一条已是一周前：`SyncService.sync`
+    的 `INCREMENTAL_DAYS=10` 上限只是给「每天打开刷一下」省请求用的，套在
+    30 天的首同步上会只落最近 10 天日数据，前 20 天再也没人补（之后日常只拉 days=3）。
+    2026-12-19 新用户 19：网页版首同步（days=30）后 60 条活动却只有
+    12-10~12-19 十天 daily。库里有近期数据时才保留 10 天上限。
+    """
+    try:
+        p = Path(DB)
+        if not p.is_file():
+            return True
+        con = sqlite3.connect(str(p), timeout=5)
+        try:
+            r = con.execute("SELECT MAX(date) FROM daily").fetchone()
+        finally:
+            con.close()
+        mx = str(r[0] or "")[:10] if r else ""
+    except Exception:              # noqa: BLE001 - 查不到就按「该拉满」处理
+        return True
+    if not mx:
+        return True
+    try:
+        return (dt.date.today() - dt.date.fromisoformat(mx)).days > 7
+    except ValueError:
+        return True
+
+
 def sync(days: int = 30, email: str | None = None, password: str | None = None,
          with_body: bool = True, progress=None, force: bool = False,
          end: str | None = None, activity_pages: int = 1,
@@ -2224,6 +2253,10 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
                 progress(i, n, d)
             except Exception:
                 pass
+
+    # 首次 / 超过一周没同步：按 days 拉满，别被增量 10 天上限截断（见上面注释）
+    if incremental and _sync_needs_full():
+        incremental = False
 
     # ---- 通道选择：官方 API 优先，浏览器会话兜底 -------------------------
     # 为什么优先：会话两小时过期、续期要过 Cloudflare 门户，一夜能弹三次登录；
@@ -2439,6 +2472,12 @@ def ability_topup(db_path=None, cap: int = 8, budget: float = 6.0,
     gaps = AS.detail_gaps(db, days=days)
     out = {"ok": True, "gaps": len(gaps), "filled": 0, "tried": 0, "error": ""}
     if not gaps:
+        return out
+    # 只有官方 API 密钥的网页版用户没有 session.json：`activity.ensure` 只能走
+    # 会话通道，这里直接说清，别每轮同步都去闯一遍门户续签（会在 diag.log 刷
+    # 「没有任何会话 Cookie，只能重新登录」，还白等几秒——新用户 19 的 diag.log 刷了 5 条）。
+    if not (Path(db).parent / "session.json").is_file():
+        out.update(ok=False, error="没有佳明登录态（官方 API 密钥拉不到分圈/时序明细）")
         return out
     client = None
     try:

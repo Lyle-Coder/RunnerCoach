@@ -966,16 +966,20 @@ def build(db_path=None, today=None, data=None):
         "one": (f"HRV 28 天均值 {rec['hrv28']:.1f} ms（120 天基线 {rec['hrv120']:.1f}）；"
                 f"近 90 天 {rec['balanced_share']:.0f}% 的夜晚 HRV 平衡；静息心率 {rec['rhr28']:.1f} bpm（基线 {rec['rhr120']:.1f}）。"
                 f"睡眠只满足需求的 {rec['sleep_ratio']:.0f}%；高强度日次日 HRV 有 {rec['hard_share']:.0f}% 概率掉 >10% —— 恢复底盘中上，睡眠是瓶颈。"
-                if rec["hrv28"] and rec["balanced_share"] is not None else "证据不足：需要连续 HRV/睡眠/静息心率。"),
+                if (rec["hrv28"] and rec["hrv120"] and rec["balanced_share"] is not None
+                    and rec["rhr28"] and rec["rhr120"] and rec["sleep_ratio"] is not None
+                    and rec["hard_share"] is not None)
+                else "证据不足：需要连续 HRV/睡眠/静息心率。"),
         "metrics": [
             ["HRV 28 天", f"{rec['hrv28']:.1f}" if rec["hrv28"] else "—",
              f"基线 {rec['hrv120']:.1f}" if rec["hrv120"] else "—"],
             ["睡眠满足率", f"{rec['sleep_ratio']:.0f}%" if rec["sleep_ratio"] is not None else "—", "近 28 天"],
             ["高强日后 HRV", f"{rec['hard_drop']:+.1f}%" if rec["hard_drop"] is not None else "—",
-             f"掉>10% 占 {rec['hard_share']:.0f}%"],
+             f"掉>10% 占 {rec['hard_share']:.0f}%" if rec["hard_share"] is not None else "—"],
         ],
         "trend_text": (f"↑ HRV 基线 {rec['hrv_delta']:+.1f}%、睡眠满足率 {rec['sleep_ratio']:.0f}%；近 28 天 {rec['balanced_share']:.0f}% 平衡"
-                       if rec["hrv_delta"] is not None and rec["sleep_ratio"] is not None else "→ 基线稳定"),
+                       if (rec["hrv_delta"] is not None and rec["sleep_ratio"] is not None
+                           and rec["balanced_share"] is not None) else "→ 基线稳定"),
         "evidence": f"高 · 近 90 天 {rec['status_n']} 个 HRV 夜晚 + {rec['hard_n']} 个高负荷日配对；无主观 RPE/疼痛",
         "confidence": "高",
         "basis": "HRV 用 7 天均值/个人基线（Plews 2013；Buchheit 2014）；静息心率同口径基线；高强度日恢复参照 Daanen 2012",
@@ -986,8 +990,12 @@ def build(db_path=None, today=None, data=None):
     # 综合与摘要
     ov = sc(ov_road)
     ov_level, ov_cls = level_of(ov_road)
-    weak = sorted([(v, k) for k, v in scores.items() if v is not None])[0]
-    strong = sorted([(v, k) for k, v in scores.items() if v is not None], reverse=True)[:2]
+    _scored = sorted([(v, k) for k, v in scores.items() if v is not None])
+    weak = _scored[0] if _scored else (None, "late")
+    strong = sorted([(v, k) for k, v in scores.items() if v is not None], reverse=True)[:2] \
+        or [(None, "aerobic")]
+    if len(strong) < 2:                 # 只算出一个维度时不炸 headline：第二项复用第一项
+        strong = strong + [strong[0]]
     if weak[1] == "late" and long_races and half_races and late_fade is not None and b5_cur:
         summary = (f"{AXIS_META[strong[0][1]]['short']}（{sc(strong[0][0])}）和 {AXIS_META[strong[1][1]]['short']}（{sc(strong[1][0])}）是强项；"
                    f"后程维持只有 {sc(weak[0])} 分，是当前最值得投入的短板——"
