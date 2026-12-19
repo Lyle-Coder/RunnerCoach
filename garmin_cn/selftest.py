@@ -13189,6 +13189,67 @@ def run() -> int:
         "fade 为 '—' 时不该画出后程条"
     assert "wk-chart" in _ABSH.weeks_html([]), "空周量列表周图崩了"
 
+    # ---- 高驰用户评估明细：按来源走 coros.fetch_detail，不显示「佳明未登录」 ----
+    import tempfile as _tfc
+    import shutil as _shc
+    from garmin_cn import store as _STC
+    from garmin_cn import garmin_api as _GAC
+    from garmin_cn import appapi as _AAC
+
+    _ok_det_c = json.dumps({"laps": [{"dist_m": 1000}],
+                            "series": {"points": [{"t": 1}, {"t": 2}]}})
+    _tdc = Path(_tfc.mkdtemp(prefix="rc_cor_"))
+    try:
+        _hc = _tdc / "home"
+        (_hc / "data").mkdir(parents=True)
+        _gdc = _hc / "data" / "garmin.db"
+        (_hc / "data" / "coros_auth.json").write_text("{}", encoding="utf-8")
+        _stc = _STC.Store(_gdc)
+        _stc.conn.execute(
+            "insert into activities(activity_id,date,start_ts,type,distance_m,duration_s,source)"
+            " values (?,?,?,?,?,?,?)", ("c1", "2026-12-17", "1", "running", 8000, 3000, "coros"))
+        _stc.conn.commit(); _stc.conn.close()
+        _cg = AS.detail_gaps(_gdc, today="2026-12-18")
+        assert len(_cg) == 1 and _cg[0]["src"] == "coros", f"detail_gaps 没标出高驰来源: {_cg}"
+
+        _seen = {}
+
+        def _fake_coros_detail(store, home, row, *_a, **_k):
+            _seen["home"] = str(home); _seen["aid"] = row.get("activity_id")
+            return json.loads(_ok_det_c)
+        with _mock.patch.object(_GAC, "usable", return_value=False), \
+                _mock.patch.object(_AAC, "_client",
+                                   side_effect=AssertionError("高驰不该调 _client")), \
+                _mock.patch("garmin_cn.coros.fetch_detail", side_effect=_fake_coros_detail):
+            _tc1 = _AAC.ability_topup(db_path=_gdc, cap=8, budget=6.0)
+        assert _tc1.get("ok") and _tc1.get("filled") == 1 and _seen.get("aid") == "c1" \
+            and Path(_seen.get("home", "")) == _hc, f"高驰活动明细没用 coros 通道补齐: {_tc1} {_seen}"
+
+        _stc2 = _STC.Store(_gdc)
+        _stc2.conn.execute("delete from activity_detail where activity_id='c1'")
+        _stc2.conn.execute("delete from meta where key='adtop:c1'")
+        _stc2.conn.commit(); _stc2.conn.close()
+
+        def _coros_expired(*_a, **_k):
+            from garmin_cn.coros import CorosAuthError
+            raise CorosAuthError("登录已过期（token 失效），请重新登录")
+        with _mock.patch.object(_GAC, "usable", return_value=False), \
+                _mock.patch("garmin_cn.coros.fetch_detail", side_effect=_coros_expired):
+            _tc2 = _AAC.ability_topup(db_path=_gdc, cap=8, budget=6.0)
+        assert _tc2.get("ok") is False and "高驰" in str(_tc2.get("error")) \
+            and "佳明" not in str(_tc2.get("error")), \
+            f"高驰 token 过期应报高驰而不是佳明: {_tc2}"
+    finally:
+        _shc.rmtree(_tdc, ignore_errors=True)
+    _wapp = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert _wapp.count('coros_auth.json").is_file()') >= 4, \
+        "网页版今日页/自动同步/补历史闸门仍漏高驰用户"
+    assert "高驰登录已过期，去账号页重新连接高驰就好" in _wapp, \
+        "高驰 token 失效别去排佳明中转"
+    assert 'A.backfill_next(span) if source == "coros"' in \
+        (ROOT / "server/web_sync.py").read_text(encoding="utf-8"), \
+        "高驰网页补历史没走 backfill_next"
+
     # ---- 能力评估缺历史活动明细（手机端 73 vs 网页 63）：缺口检测 + 懒补 ----
     import shutil as _sh3
     import tempfile as _tf3
@@ -13323,8 +13384,10 @@ def run() -> int:
     assert "if incremental and _sync_needs_full():" in _aa3src \
         and "def _sync_needs_full()" in _aa3src, \
         "首次同步没关闭增量 10 天截断（新用户会只落 10 天 daily）"
-    assert '(Path(db).parent / "session.json").is_file()' in _aa3src, \
-        "ability_topup 缺无会话早退"
+    assert 'has_session = (data_dir / "session.json").is_file()' in _aa3src \
+        and 'has_coros = (data_dir / "coros_auth.json").is_file()' in _aa3src \
+        and 'C.fetch_detail(store, data_dir.parent, row)' in _aa3src, \
+        "ability_topup 没按来源（佳明会话/key、高驰）分通道"
     assert "_api_ok = bool(GA.usable())" in _aa3src \
         and "client = GA.ApiClient() if GA.usable() else None" in _aa3src, \
         "API 密钥用户补历史/探测最早活动仍被会话闸门挡住"

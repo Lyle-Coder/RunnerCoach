@@ -62,8 +62,9 @@ def main() -> int:
 
         if action == "backfill":
             # 历史补全：与 App 同一套游标（meta.backfill_cursor），一次只补一段。
-            # 走的是会话通道（服务器上没有登录态时它会直接回 ran=False）。
-            r = A.backfill_step(span)
+            # 高驰走 backfill_next（佳明+高驰各推一步，高驰用 coros 游标）；纯
+            # 佳明仍用 backfill_step（与旧行为一致）。
+            r = A.backfill_next(span) if source == "coros" else A.backfill_step(span)
         elif source == "coros":
             r = A.coros_sync(days=days, email=email, password=password)
         else:

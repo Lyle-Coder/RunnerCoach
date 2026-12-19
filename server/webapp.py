@@ -4220,10 +4220,12 @@ def _auto_sync(uid: int) -> None:
 def _today_page(handler, me, qs: dict) -> None:
     uid = int(me["user_id"])
     msg = (qs.get("msg") or [""])[0]
-    # 只看「有没有能同步的东西」：官方 API 密钥 / 佳明登录态。`web_creds`
-    # 里留着的老密码不算——那条路已经走不通了（见 `_connect_post`）。
+    # 只看「有没有能同步的东西」：官方 API 密钥 / 佳明登录态 / 高驰 token。
+    # 高驰 token（coros_auth.json）以前漏了——只连高驰的网页用户被当成「什么
+    # 源都没连」直接踢到 /app/connect（2026-12-19 反馈）。
     if (not _has_key(uid)
-            and not (_home(uid) / "data" / "session.json").is_file()):
+            and not (_home(uid) / "data" / "session.json").is_file()
+            and not (_home(uid) / "data" / "coros_auth.json").is_file()):
         return _redirect(handler, "/app/connect")
     _auto_sync(uid)
     html = _render(uid, "today", {})
@@ -5086,7 +5088,9 @@ def _backfill_due(uid: int, now: float) -> bool:
     - 已经补到最早了（`appapi` 落过 `backfill_done_at`）；
     - 上一段补完不到 15 分钟——一段 60 天有上百次请求，不能连着打。
     """
-    if not (_home(uid) / "data" / "session.json").is_file() and not _has_key(uid):
+    if (not (_home(uid) / "data" / "session.json").is_file()
+            and not _has_key(uid)
+            and not (_home(uid) / "data" / "coros_auth.json").is_file()):
         return False
     if _meta_of_user(uid, "backfill_done_at"):
         # 「补完了」也可能是假象：2026-11-27 之前 API 通道一段只补最后 10 天，
@@ -5163,7 +5167,8 @@ def auto_tick(force: bool = False) -> int:
         if last_state == "error" and last_fin and now - last_fin < AUTO_ERROR_HOLD:
             continue
         if not (_has_key(uid) or _creds(uid)
-                or (_home(uid) / "data" / "session.json").is_file()):
+                or (_home(uid) / "data" / "session.json").is_file()
+                or (_home(uid) / "data" / "coros_auth.json").is_file()):
             continue          # 什么源都没连，排了也是空转
         # 日常同步：默认 15 分钟一轮；开了跑完提醒的人压到 5 分钟。
         # 没到点的空档用来补历史（一段 60 天），和 App 同一个游标。
@@ -5332,6 +5337,10 @@ def _run_job(job: dict) -> None:
         return _finish(int(job["id"]), False,
                        "佳明这次要验证码，用手机登录一次就好")
     if out.get("need_login"):
+        if source == "coros":
+            # 高驰 token 失效只能重新连接高驰；别去排佳明中转（2026-12-19）
+            return _finish(int(job["id"]), False,
+                           "高驰登录已过期，去账号页重新连接高驰就好")
         # 有账密：排给中转机，后台自己救，用户什么都不用做
         if request_relay(uid):
             return _finish(int(job["id"]), False,

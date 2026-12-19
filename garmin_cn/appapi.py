@@ -2463,48 +2463,56 @@ def ability_topup(db_path=None, cap: int = 8, budget: float = 6.0,
     比赛后段 / 漂移全读它，缺了就会缺证据、分数偏乐观（真机网页 63 / 手机 73
     就是这个差）。这里按近→远补一批：最多 `cap` 条、最多 `budget` 秒；单条
     失败记 `adtop:<aid>`，同一条最多试 2 次（`assess.detail_gaps` 会跳过）。
-    会话过期不重登：回 ok=False（调用方静默或提示重新登录）。
+
+    **按每条活动的来源选通道**（2026-12-19 高驰用户反馈显示「佳明未登录」）：
+      - 高驰活动（source=coros）→ `coros.fetch_detail`（高驰 REST，token 失效时报
+        「高驰登录已过期」而不是佳明）；
+      - 佳明活动：会话（session.json）优先，失败/没有则官方 API 密钥
+        `activity.ensure_api`（单活动+FIT，见 activity.fetch_api 的兜底）。
+    只有对应来源确实没连接才报错；错误文案必须点名来源。
     """
     from . import activity as ACT
     from . import assess as AS
 
     db = Path(db_path or DB)
+    data_dir = db.parent
     gaps = AS.detail_gaps(db, days=days)
     out = {"ok": True, "gaps": len(gaps), "filled": 0, "tried": 0, "error": ""}
     if not gaps:
         return out
-    # 只有官方 API 密钥的网页版用户没有 session.json（例如新用户 19，没有 App
-    # 可登录佳明）。**官方 API 也能取活动明细**：`activity.ensure_api` 走
-    # 单活动 + 每秒流 + 原始 FIT 分圈（`/download-service/files`），不需要登录态。
-    # 所以无会话时先试 API 通道；只有「会话和 key 都没有」才真的补不了。
-    use_api = False
-    if not (Path(db).parent / "session.json").is_file():
-        try:
-            from . import garmin_api as GA
 
-            use_api = bool(GA.usable())
-        except Exception:          # noqa: BLE001
-            use_api = False
-        if not use_api:
-            out.update(ok=False,
-                       error="没有佳明登录态，也没有可用的官方 API 密钥（拉不到分圈/时序明细）")
-            return out
+    has_session = (data_dir / "session.json").is_file()
+    has_coros = (data_dir / "coros_auth.json").is_file()
+    try:
+        from . import garmin_api as GA
+
+        has_key = bool(GA.usable())
+    except Exception:              # noqa: BLE001
+        has_key = False
+    # 高驰活动要 coros_auth；佳明活动要会话或 key。全都没有才早退。
+    kinds = {str(g.get("src") or "garmin") for g in gaps}
+    if not (has_session or has_key or has_coros):
+        out.update(ok=False,
+                   error="还没有连接数据源（佳明登录 / 佳明 API 密钥 / 高驰都不在），拉不到分圈/时序明细")
+        return out
+
     client = None
-    if not use_api:
+    session_err = ""
+    if has_session and (kinds - {"coros"}):
         try:
             client = _client(min_interval=0.25)
         except AuthError as e:
             # 票可能过期但 SSO 还在：免密续一次（手机网络通常能过门户）
             try:
                 client = _renew_client(min_interval=0.25)
-            except Exception:          # noqa: BLE001
+            except Exception:      # noqa: BLE001
                 client = None
             if client is None:
-                out.update(ok=False, error=_login_hint(e))
-                return out
-        except Exception as e:         # noqa: BLE001 - 没会话/网络不通：不补
-            out.update(ok=False, error=f"{type(e).__name__}: {e}")
-            return out
+                session_err = _login_hint(e)
+        except Exception as e:     # noqa: BLE001 - 没会话/网络不通：不补
+            session_err = f"{type(e).__name__}: {e}"
+            client = None
+
     store = Store(db)
     t0 = time.monotonic()
     try:
@@ -2514,22 +2522,42 @@ def ability_topup(db_path=None, cap: int = 8, budget: float = 6.0,
             aid = str(it.get("aid") or "")
             if not aid:
                 continue
+            src = str(it.get("src") or "garmin")
+            if src == "coros":
+                if not has_coros:
+                    out.update(ok=False,
+                               error="还没有连接高驰（高驰登录已过期或未连接），补不了高驰活动的分圈/时序")
+                    break
+            elif client is None and not has_key:
+                out.update(ok=False,
+                           error=session_err or "没有可用的佳明登录态（API 密钥也不可用）")
+                break
             out["tried"] += 1
             try:
-                if use_api:
-                    row = store.get_activity(activity_id=aid) or {}
+                row = store.get_activity(activity_id=aid) or {}
+                if src == "coros":
+                    from . import coros as C
+
+                    pay = C.fetch_detail(store, data_dir.parent, row)
+                    store.save_detail(aid, pay)
+                    det = store.get_detail(aid) or pay or {}
+                elif client is not None:
+                    ACT.ensure(store, client, aid, force=bool(it.get("stale")))
+                    det = store.get_detail(aid) or {}
+                else:
                     _p = ACT.ensure_api(store, aid, sport=str(row.get("type") or ""),
                                         force=bool(it.get("stale")))
                     det = store.get_detail(aid) or _p or {}
-                else:
-                    ACT.ensure(store, client, aid, force=bool(it.get("stale")))
-                    det = store.get_detail(aid) or {}
                 if not AS._has_eval_detail(det):
                     raise ValueError("详情仍缺 laps/series")
                 store.set_meta(f"adtop:{aid}", "ok")
                 out["filled"] += 1
             except Exception as e:  # noqa: BLE001 - 单条失败不影响其余
                 name = type(e).__name__
+                if name == "CorosAuthError":
+                    out.update(ok=False,
+                               error="高驰登录已过期，去账号页重新连接高驰即可恢复")
+                    break
                 if name in ("SessionExpired", "AuthError"):
                     out.update(ok=False, error=_login_hint(e))
                     break

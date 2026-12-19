@@ -1624,7 +1624,8 @@ def detail_gaps(db_path=None, today=None, days: int = 270, max_try: int = 2) -> 
             return []
         ph = ",".join("?" * len(RUN_TYPES))
         rows = con.execute(
-            "select a.activity_id, a.date, d.payload as _det"
+            "select a.activity_id, a.date, d.payload as _det,"
+            " coalesce(a.source, 'garmin') as src"
             " from activities a left join activity_detail d"
             " on d.activity_id = a.activity_id"
             " where a.date >= ? and a.date <= ?"
@@ -1670,7 +1671,8 @@ def detail_gaps(db_path=None, today=None, days: int = 270, max_try: int = 2) -> 
         if n >= max_try:
             continue
         out.append({"aid": aid, "date": str(r["date"] or "")[:10],
-                    "try": n, "stale": bool(raw)})
+                    "src": str(r["src"] or "garmin"), "try": n,
+                    "stale": bool(raw)})
     return out
 
 
