@@ -105,11 +105,17 @@ def main(argv=None) -> int:
     # codepack.py 永不进包：它是「装载器」，必须始终来自 APK。
     # 否则一个坏包会把装载逻辑自己换掉，下一次连回退的能力都没有。
     ALWAYS_LOCAL = {"codepack.py"}
+    # 自检脚本只在桌面端跑（`run.bat selftest` / `python -m garmin_cn.selftest`），
+    # App 运行时没有任何地方 import 它；APK 打包脚本（android/sync_python.sh）
+    # 早就 `rm -f selftest.py` 了，代码包这边一直忘了排除——白背 ~300KB 压缩体积
+    # （占整包 ~14%，2026-12-19 用户反馈代码包越来越大）。
+    DEV_ONLY = {"selftest.py"}
     # **必须递归**：`garmin_cn/routing/` 是子包，只 glob("*.py") 会漏掉它，
     # 线上就变成「ModuleNotFoundError: No module named 'garmin_cn.routing'」——
     # 页面明明是新版、引擎却不在包里（2026-12-11 真机撞到）。
     files = sorted(p for p in SRC.rglob("*.py")
-                   if p.name not in ALWAYS_LOCAL and "__pycache__" not in p.parts)
+                   if p.name not in ALWAYS_LOCAL and p.name not in DEV_ONLY
+                   and "__pycache__" not in p.parts)
     if only:
         # 按文件名筛（和以前一样）：`--only routeui,routing` 里 routing 是子包，
         # 命中它目录下的任何一个文件都算带上。

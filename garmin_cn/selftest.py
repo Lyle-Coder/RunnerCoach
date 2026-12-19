@@ -9234,6 +9234,8 @@ def run() -> int:
     _pc = (ROOT / "tools/publish_code.py").read_text(encoding="utf-8")
     assert 'rglob("*.py")' in _pc and 'relative_to(SRC)' in _pc, \
         "发布脚本只收顶层模块，子包（routing）不会进代码包"
+    assert 'DEV_ONLY = {"selftest.py"}' in _pc and "p.name not in DEV_ONLY" in _pc, \
+        "代码包没排除 selftest.py（只给桌面端跑，白背 ~300KB）"
     assert "from .routing import client" in _rui and "client = None" in _rui, \
         "routeui 没有「缺 routing 子包」的降级，老代码包会让整页报错"
     # 点「定位」只填了起点、没填距离时，以前照样提交：服务端把同一页原样
