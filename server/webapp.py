@@ -730,7 +730,13 @@ def _webify(html: str) -> str:
         ('href="/training"', 'href="/app/training"'),
         ('href="/sports"', 'href="/app/me"'),
         ('href="/files"', 'href="/app/me"'),
-        ('href="/ai"', 'href="/app/me"'),
+        # 教练页链接：以前把 `/ai` 写成 `/app/me`，且只匹配完整 `href="/ai"`，
+        # 带锚点的 `href="/ai#ability"` / `/ai#today` 漏改 → 网页版点「查看评估」直接
+        # 跳到 `/ai`，API 层回 JSON「没有这个接口」（2026-12-19 用户截屏）。
+        ('href="/ai#', 'href="/app/ai#'),
+        ('href="/ai"', 'href="/app/ai"'),
+        ("location.href='/ai", "location.href='/app/ai"),
+        ("location.href = '/ai", "location.href = '/app/ai"),
         # 今日页「HRV 今天还没同步到 · 去「佳明」体检」指的是 App 的 /garmin-api，
         # 网页版这一页在 /app 下。不改写就会落到落地页。
         ('href="/garmin-api"', 'href="/app/garmin-api"'),

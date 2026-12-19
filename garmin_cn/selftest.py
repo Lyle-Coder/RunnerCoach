@@ -11651,6 +11651,15 @@ def run() -> int:
                   'href="/plan/edit"', 'href="/plan/draft"'):
         assert _need in _wa2, f"_webify 漏了 {_need}（点了会掉到落地页）"
     assert "planRefresh" in _wa2, "计划页的「刷新计划」在网页上还是没反应"
+    # 网页版教练页链接：`href="/ai#ability"` / `#today` 这类带锚点的链接以前漏改写，
+    # 点主页「查看评估 →」会跳到 /ai 回 JSON「没有这个接口」（2026-12-19 真机）。
+    assert "('href=\"/ai#', 'href=\"/app/ai#')" in _wa2 \
+        and "('href=\"/ai\"', 'href=\"/app/ai\"')" in _wa2, \
+        "_webify 没把 /ai（含 #ability/#today 锚点）改写到 /app/ai"
+    assert "('href=\"/ai\"', 'href=\"/app/me\"')" not in _wa2, \
+        "_webify 又把教练页 /ai 链接改回 /app/me"
+    assert "location.href='/ai" in _wa2 and "location.href='/app/ai" in _wa2, \
+        "_webify 没改写 JS 里的 location.href='/ai#…'（快捷食物跳教练页）"
     _wr = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
     assert '"plan-edit"' in _wr and '"plan-draft"' in _wr, \
         "web_render 没接编辑/草稿页"
