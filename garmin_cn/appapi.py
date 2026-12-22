@@ -2848,8 +2848,14 @@ def widget_data(date: str | None = None) -> dict:
 
     # ---- 今日训练计划：日历快照优先；没排课用本地教练处方兜底（纯本地计算）
     plan = res.get("plan")
+    # `attach()` 已按 `d` 从周表里重定位，但快照若是上周的（周表里没有今天）
+    # 仍会留着旧的 today：小组件绝不能把昨天/上周的课当「今日训练」
+    # （2026-12-22 反馈「显示的规划总是 1 天前」）。日期对不上就退回本地处方。
+    pt0 = (plan.get("today") or {}) if isinstance(plan, dict) else {}
     try:
-        if not plan or not (plan.get("today") or {}).get("items"):
+        if (not isinstance(plan, dict)
+                or str(pt0.get("date") or "")[:10] != d
+                or not pt0.get("items")):
             from .plan import from_coach
             plan = from_coach(res, today=d)
     except Exception:
@@ -4752,6 +4758,19 @@ def plan(refresh: bool = False, date: str | None = None,
             return local
         return {"ok": False, "error": reason or "当前没有可用的训练安排",
                 "empty": True}
+    # 快照里的 `today` 是生成那天算的：缓存隔天再读会把昨天的课当今天的
+    # 安排（小组件「规划总是 1 天前」就是这个）。按日期从周表重定位今天的行，
+    # 再进入下面的完成度标注。
+    try:
+        from .plan import row_for as _row_for
+        if isinstance(data, dict):
+            _td = str((data.get("today") or {}).get("date") or "")[:10]
+            if _td != today:
+                _row = _row_for(data, today)
+                if _row is not None:
+                    data = {**data, "today": _row}
+    except Exception:      # noqa: BLE001 - 重定位失败就按原样
+        pass
     # 新拉的与缓存的都重新标注一次：同步之后「今天练没练」会变，
     # 缓存里的 done 不能一直用旧的。
     store = Store(DB)

@@ -846,9 +846,43 @@ def _home() -> Path:
     return Path(env).expanduser() if env else Path(__file__).resolve().parent.parent
 
 
+def row_for(data: dict | None, date: str | None = None) -> dict | None:
+    """计划快照里**指定日期**的那一行（先按 date 查周表，再退 today）。
+
+    快照里的 `today` 是拉取那天算的：小组件被系统每 30 分钟拉起、不一定重新
+    同步日历，隔天再读就会把昨天的课当今天（2026-12-22 真机反馈「小组件显示
+    的规划总是 1 天前」）。展示/取数都应该按日期从 `week` 里取今天那一行。
+    """
+    if not isinstance(data, dict):
+        return None
+    t = str(date or "")[:10]
+    if not t:
+        return None
+    for w in data.get("week") or []:
+        if isinstance(w, dict) and str(w.get("date") or "")[:10] == t:
+            return w
+    tj = data.get("today")
+    if isinstance(tj, dict) and str(tj.get("date") or "")[:10] == t:
+        return tj
+    return None
+
+
 def attach(res: dict, path: Path | None = None) -> dict:
-    """把本地计划快照挂到 derive() 的结果上，供教练上下文与看板使用。"""
-    res["plan"] = load(path or (_home() / "data" / "plan.json"))
+    """把本地计划快照挂到 derive() 的结果上，供教练上下文与看板使用。
+
+    `res["date"]` 与快照里的 `today` 可能不是同一天（快照是上一次同步生成的）：
+    这里按日期从 `week` 里重定位今天那一行，别拿昨天/上周的课当今天。
+    快照周表里没有 `res["date"]`（跨周了）时保留原样，由调用方决定兜底。
+    """
+    plan = load(path or (_home() / "data" / "plan.json"))
+    d = str(res.get("date") or "")[:10]
+    if isinstance(plan, dict) and d:
+        _td = str((plan.get("today") or {}).get("date") or "")[:10]
+        if _td != d:
+            row = row_for(plan, d)
+            if row is not None:
+                plan = {**plan, "today": row}
+    res["plan"] = plan
     return res
 
 

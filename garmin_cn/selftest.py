@@ -4044,6 +4044,60 @@ def run() -> int:
                 _os.environ.pop("GARMIN_HOME", None)
             else:
                 _os.environ["GARMIN_HOME"] = _old
+    # 小组件「今日训练」不能显示成 1 天前的规划（2026-12-22 反馈）：
+    # plan.json 里的 today 是生成快照那天算的，隔天小组件被系统拉起时仍读它，
+    # 就会把昨天的课当今天。attach() 必须按 res["date"] 从周表重定位今天。
+    from garmin_cn import appapi as _AAW
+    from garmin_cn.store import Store as _STW
+    _wtd = Path(tempfile.mkdtemp(prefix="rc_wplan_"))
+    try:
+        _wd = _wtd / "data"
+        _wd.mkdir(parents=True, exist_ok=True)
+        _snap = {
+            "available": True, "classify": PL.CLASSIFY_REV, "source": "calendar",
+            "name": "测试计划",
+            "today": {"date": "2026-12-21",
+                      "items": [{"name": "周一 10km@E", "km": 10.0}],
+                      "acts": [], "rest": False},
+            "week": [
+                {"date": "2026-12-21", "dow": "周一",
+                 "items": [{"name": "周一 10km@E", "km": 10.0}],
+                 "acts": [], "rest": False, "source": "calendar"},
+                {"date": "2026-12-22", "dow": "周二",
+                 "items": [{"name": "周二 8km@E", "km": 8.0, "minutes": 45}],
+                 "acts": [], "rest": False, "source": "calendar"},
+            ],
+            "week_done": 0, "week_planned": 2,
+        }
+        (_wd / "plan.json").write_text(_json.dumps(_snap, ensure_ascii=False),
+                                       encoding="utf-8")
+        _ws = _STW(_wd / "garmin.db")
+        for _i in (2, 1, 0):
+            _ws.upsert_daily({"date": f"2026-12-{22 - _i:02d}",
+                              "resting_hr": 50, "hrv_night": 60, "distance_m": 5000})
+        _ws.conn.close()
+        _wold = _os.environ.get("GARMIN_HOME")
+        _os.environ["GARMIN_HOME"] = str(_wtd)
+        _wdb_old = _AAW.DB
+        _AAW.DB = _wd / "garmin.db"
+        try:
+            _wp22 = PL.attach({"date": "2026-12-22"}).get("plan") or {}
+            assert (_wp22.get("today") or {}).get("date") == "2026-12-22", \
+                f"attach 没按日期重定位 today: {_wp22.get('today')}"
+            _wout = _AAW.widget_data("2026-12-22")
+            assert (_wout.get("plan") or {}).get("title") == "周二 8km@E", \
+                f"小组件把昨天的规划当今天显示了: {(_wout.get('plan') or {}).get('title')}"
+            _wp29 = PL.attach({"date": "2026-12-29"}).get("plan") or {}
+            assert (_wp29.get("today") or {}).get("date") == "2026-12-21", \
+                "周表没有当天时 attach 不该乱改 today（由调用方兜底）"
+        finally:
+            _AAW.DB = _wdb_old
+            if _wold is None:
+                _os.environ.pop("GARMIN_HOME", None)
+            else:
+                _os.environ["GARMIN_HOME"] = _wold
+    finally:
+        shutil.rmtree(_wtd, ignore_errors=True)
     # 回放导出（手机端）：页面走 http，底图/照片必须是同源 URL。
     # 真机绝对路径是 /data/user/0/<包名>/files/data/basemaps/x.png，
     # 服务端白名单只认 /data/basemaps/x.png —— 不改写就 404，页面 ready
@@ -8665,6 +8719,12 @@ def run() -> int:
         "小组件没把图塞进 RemoteViews"
     assert "requestPinAppWidget" in _kt3, \
         "「我的 → 桌面小组件」没有绕过 ColorOS 卡片中心的直接添加入口"
+    _apsrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    _wsrc = _apsrc[_apsrc.index("def widget_data("):_apsrc.index("def decorate_art(")]
+    assert 'str(pt0.get("date") or "")[:10] != d' in _wsrc, \
+        "widget_data 没校验快照 today 的日期（会把昨天的课当今日训练）"
+    assert "def row_for(" in (ROOT / "garmin_cn/plan.py").read_text(encoding="utf-8"), \
+        "plan 缺按日期取今日课表的 row_for()"
     assert "override fun onConfigurationChanged(newConfig: Configuration)" in _kt3, \
         "不重建的 Activity 缺方向变化回调"
     assert "Configuration.ORIENTATION_LANDSCAPE" in _kt3 and \
@@ -13032,8 +13092,10 @@ def run() -> int:
         if _imp_a.get("has_training") and int(_imp_a.get("n_acts") or 0) >= 5:
             assert _imp_a["main"]["kind"] == "stair" and _imp_a["targets"] == ["climb"], _imp_a["main"]
             _stt = _imp_a["state"]
-            assert _stt["available"] and _stt["tsb_before"] == 3.6 and _stt["tsb"] == -16.5 \
-                and _stt["tsb_delta"] == -20.1 and _stt["atl"] == 122.8, _stt
+            # 数值随本地开发库（data/garmin.db，2026-12-20 更新到 12-20）而变；
+            # 这里只守同一份库算出的口径一致，别把旧快照的数字当常量。
+            assert _stt["available"] and _stt["tsb_before"] == 3.6 and _stt["tsb"] == -17.7 \
+                and _stt["tsb_delta"] == -21.3 and _stt["atl"] == 124.3, _stt
             assert _imp_a["score"]["big"] == "今日 ±0" and not _imp_a["new_best"], "单次课不应改能力分"
             assert "不推进 P0" in _imp_a["p0_txt"] and _imp_a["p0_hit"] is False
             _ih = RP._impact_html(_imp_a)
