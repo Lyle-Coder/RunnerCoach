@@ -802,6 +802,31 @@ def run() -> int:
         None, None, "两段自检")
     # 两段课也走同一版式（双栏已废弃），只有两档颜色
     assert 'class="ivband"' in _two_html and 'class="ivcols"' in _two_html
+    # 近似同配速的三组（3'51" vs 3'53"，速度差 0.9%）柱高必须接近，不能
+    # 按最快/最慢 min-max 拉成 100% 对 26%（2026-12-22 截图「高度乱七八糟」）。
+    _iv_cl = {
+        "bands": [{"label": "间歇", "rest": False, "sets": 3, "dist_m": 6200,
+                   "pace_s": 232, "spd": 4.31, "hr_avg": 170}],
+        "order": [],
+    }
+    for _sp in (1000 / 231.0, 1000 / 233.0, 1000 / 233.0):
+        _iv_cl["order"].append({"band": 0, "rest": False, "spd": _sp,
+                                "pace_s": 232, "dur_s": 480, "dist_m": 2064,
+                                "hr_avg": 170, "ele_gain": 0})
+        _iv_cl["order"].append({"band": 0, "rest": True, "spd": 2.6,
+                                "pace_s": 385, "dur_s": 90, "dist_m": 234,
+                                "hr_avg": 140})
+    _cl_html = ACTCARD.interval_bands(_iv_cl)
+    _cl_h = [int(x) for x in re.findall(r'class="ivbar" style="height:(\d+)%', _cl_html)]
+    assert _cl_h == [100, 95, 95], f"近似同配速的柱高应接近（旧版是 100/26/26）: {_cl_h}"
+    # 真有强度差（约 14% 速度差）才该拉到地板 26%
+    _iv_far = {"bands": _iv_cl["bands"], "order": list(_iv_cl["order"])}
+    _iv_far["order"][0] = {**_iv_far["order"][0], "spd": 4.6}
+    _iv_far["order"][2] = {**_iv_far["order"][2], "spd": 2.8}
+    _iv_far["order"][4] = {**_iv_far["order"][4], "spd": 4.6}
+    _far_h = [int(x) for x in re.findall(r'class="ivbar" style="height:(\d+)%',
+                                         ACTCARD.interval_bands(_iv_far))]
+    assert _far_h[0] == 100 and _far_h[1] == 26, f"强度差足够大时应到地板: {_far_h}"
     # 同配速 + 站桩恢复：同样只有「间歇 / 恢复」，恢复行给时长而不是配速
     assert [b["label"] for b in _two_iv["bands"]] == ["间歇", "恢复"], \
         [b["label"] for b in _two_iv["bands"]]

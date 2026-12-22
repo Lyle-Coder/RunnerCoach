@@ -1562,11 +1562,17 @@ def interval_bands(iv: dict, theme: dict | None = None,
 
     spds = [r["seg"]["spd"] for r in reps
             if r.get("seg") and not r["seg"].get("rest")]
-    lo, hi = (min(spds), max(spds)) if spds else (0.0, 1.0)
-    span = hi - lo
+    hi = max(spds) if spds else 0.0
 
     def bar_h(spd: float) -> float:
-        k = 0.55 if span < 1e-6 else (spd - lo) / span
+        # 高 = 快，但**不再按本课最快/最慢拉伸到满量程**：以前 min-max 归一，
+        # 3'51" 与 3'53" 只差 0.9% 速度，却被画成 100% 对 26%（4 倍柱高），
+        # 大小一样的组看着高低乱七八糟（2026-12-22 截图反馈）。改成固定量程：
+        # 最快 = 100%，每慢 12% 速度降一段、最多降到 26% 地板；近似同配速的组
+        # 柱高就几乎一样，真有强度差（快/慢组差 10%+）才会明显变矮。
+        if hi <= 0:
+            return 63.0
+        k = max(0.0, 1.0 - (hi - spd) / (hi * 0.12))
         return 26 + k * 74           # 26%~100%，快的柱更高
 
     # 爬升模式下柱高按单组爬升量算
