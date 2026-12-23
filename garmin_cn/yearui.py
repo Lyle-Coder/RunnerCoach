@@ -602,8 +602,14 @@ JS = r"""
                    easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards'}));
       });
     } else if (i === 8) {
-      [].forEach.call(scr.querySelectorAll('.spark svg polyline'), function(el, k){
-        draw(el, 900, 120 * k);
+      // 身体屏的折线不能走 draw()：svg 是 preserveAspectRatio="none" 横向拉伸 +
+      // vector-effect="non-scaling-stroke"，getTotalLength() 按用户单位算（≈120），
+      // 虚线却按屏幕像素铺（≈250px），动画结束会留下永久断口（半条线 + 空 + 尾段）。
+      // 改用 clip-path 从左到右揭示，动画收尾不往元素上留任何样式。
+      [].forEach.call(scr.querySelectorAll('.spark svg'), function(el, k){
+        keep(anim(el, [{clipPath: 'inset(0 100% 0 0)'}, {clipPath: 'inset(0 0 0 0)'}],
+                  {duration: 900, delay: 120 * k,
+                   easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards'}));
       });
     } else if (i === 9) {
       [].forEach.call(scr.querySelectorAll('.clockwrap svg line'), function(el, k){

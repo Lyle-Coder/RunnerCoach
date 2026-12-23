@@ -9481,6 +9481,12 @@ def run() -> int:
                   "deck.classList.add('anim')", "matchMedia",
                   "requestAnimationFrame", "style=\"--i:{_ci}\""):
         assert _need in _ysrc, f"年报动效层缺 {_need!r}"
+    # 身体屏折线（09/12）不能走 draw()：preserveAspectRatio="none" + non-scaling-stroke
+    # 下 getTotalLength() 与屏幕虚线长度不一致，动画结束会留下永久断口。
+    _yspark = _ysrc.split("} else if (i === 8) {", 1)[1].split("} else if (i === 9) {", 1)[0]
+    assert "spark svg'" in _yspark and "clipPath: 'inset(0 100% 0 0)'" in _yspark \
+        and "draw(el" not in _yspark and '.spark svg polyline' not in _ysrc, \
+        "身体屏折线又改回 draw() 虚线了（non-scaling-stroke 拉伸会留下断口）"
     _yshare_src = _ysrc.split("def share_html(", 1)[1].split("def render_card(", 1)[0]
     assert "<script>" not in _yshare_src and "JS" not in _yshare_src, \
         "分享卡 HTML 不能带动画脚本（必须是静态最终帧）"
