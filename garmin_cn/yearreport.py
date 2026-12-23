@@ -106,6 +106,8 @@ class Facts:
     # ---- 明细层（series / track / weather / daily）----
     coverage: dict = field(default_factory=dict)
     zones: dict = field(default_factory=dict)       # easy/thr/it 时间占比
+    zones_reason: str = ""                          # 强度屏为空时的原因码
+    hr_profile: dict = field(default_factory=dict)  # 心率档案 {lthr,max_hr,estimated}
     cells: int = 0                                  # 今年跑过的主片区 500 m 格
     map_cells: list = field(default_factory=list)   # 主片区的格子 id（i:j）
     map_other: int = 0                              # 主片区之外还有几片
@@ -434,6 +436,22 @@ def _scan_details(store, year: int, f: Facts, rows: list) -> None:
             return 0.0, 0.0
 
     lthr, hrmax = prof()
+    # 运动设置（LTHR/最大心率）是**每台设备本地的 config.json**，不跟着同步走：
+    # 手机没填过的话这里就是 0，以前强度屏只能空着并误报「没有心率数据」。
+    # 退回用今年跑步记录里最高的 max_hr 作基准（*0.90，与 trainload 口径一致），
+    # 并在界面上写明是估算值。
+    est = False
+    if not (lthr or hrmax):
+        best = 0.0
+        for r in rows:
+            if is_run(r):
+                v = _num(r.get("max_hr"))
+                if 120 <= v <= 230:
+                    best = max(best, v)
+        if best:
+            hrmax, est = best, True
+    f.hr_profile = {"lthr": round(lthr, 1), "max_hr": round(hrmax, 1),
+                    "estimated": est}
     cov = {"activities": len(rows), "detail": 0, "series": 0,
            "track": 0, "weather": 0, "daily": 0}
     zone = {"easy": 0.0, "thr": 0.0, "it": 0.0}
@@ -526,6 +544,15 @@ def _scan_details(store, year: int, f: Facts, rows: list) -> None:
     total = sum(zone.values())
     if total >= 600:
         f.zones = {k: round(v / total, 3) for k, v in zone.items()}
+    elif not (lthr or hrmax):
+        # 没有心率档案、也没有任何可估算的最高心率
+        f.zones_reason = "no_profile"
+    elif not cov["series"]:
+        f.zones_reason = "no_detail"     # 明细还没拉（没逐点序列）
+    elif total > 0:
+        f.zones_reason = "too_little"    # 有心率但全年不到 10 分钟
+    else:
+        f.zones_reason = "no_hr"         # 明细里没有心率字段
     # 图上的格子要**分片**：2026 跨了西安、陇南、云南、北京……全画进去
     # 取景要装 1400 km，每格不到一个像素，等于什么都没有。取最大的一片，
     # 其余只报「还去过 N 片」。

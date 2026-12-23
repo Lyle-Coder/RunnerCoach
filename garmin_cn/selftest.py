@@ -9495,6 +9495,24 @@ def run() -> int:
                          "evidence": "24 次 ≥25 km"},
              "secondary": []}
     assert len(_YU._screens(_demo, _kind)) == 12, "年报不是 12 屏"
+    # 强度屏兜底：运动设置（LTHR/最大心率）是每台设备本地的 config.json，
+    # 手机没填过时不能整屏空白并误报「没有心率数据」——用今年最高心率估算，
+    # 空态也要区分原因（缺档案 / 没明细 / 时间不够 / 没心率字段）。
+    assert 'f.zones_reason = "no_profile"' in _yr and "f.hr_profile" in _yr \
+        and "estimated" in _yr, "年报强度屏缺心率档案兜底或空态原因"
+    _zempty = _Y.Facts(year=2026, days=1, activities=0, runs=0,
+                       zones_reason="no_profile")
+    _zh = _YU._intensity(_zempty, "story")
+    assert "运动设置" in _zh and "心率档案" in _zh, \
+        "缺心率档案时没提示去运动设置，用户不知道怎么办"
+    _znd = _YU._intensity(_Y.Facts(year=2026, days=1, activities=0, runs=0,
+                                   zones_reason="no_detail"), "story")
+    assert "明细" in _znd and _znd != _zh, "没明细和缺档案给同一句文案"
+    _zest = _Y.Facts(year=2026, days=1, activities=0, runs=0,
+                     zones={"easy": .8, "thr": .15, "it": .05},
+                     hr_profile={"lthr": 0, "max_hr": 207, "estimated": True})
+    _ze = _YU._intensity(_zest, "story")
+    assert "估算" in _ze and "207" in _ze, "估算出来的强度没有标注口径"
     for _kid in _Y.KW:
         assert _kid in _YA.MOTIF and _kid in _YA.ACCENT, \
             f"徽章缺母题/颜色：{_kid}"

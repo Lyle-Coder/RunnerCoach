@@ -1099,7 +1099,20 @@ def _speed(f, mode) -> str:
 def _intensity(f, mode) -> str:
     z = f.zones or {}
     if not z:
-        return '<p class="lead">今年没有足够的心率数据。</p>'
+        # 空态要说清楚是哪一种情况：缺运动设置（本机 config.json，不随同步走）、
+        # 明细没拉、心率字段缺、还是全年时长不够——都写「没有心率数据」等于没说。
+        rsn = getattr(f, "zones_reason", "")
+        if rsn == "no_profile":
+            msg = ('还没设心率档案。去「我的 → 运动设置」填上跑步的<br>'
+                   '最大心率或阈值心率，这一屏就能生成。')
+        elif rsn == "no_detail":
+            msg = ('今年的活动还没拉到逐点心率明细。<br>'
+                   '同步后打开一次活动详情，这一屏就会生成。')
+        elif rsn == "too_little":
+            msg = '全年戴表记录心率的时间不到 10 分钟，这一屏先空着。'
+        else:
+            msg = '今年没有足够的心率数据。'
+        return f'<p class="lead">{msg}</p>'
     easy = z.get("easy", 0)
     thr = z.get("thr", 0)
     it = z.get("it", 0)
@@ -1120,6 +1133,12 @@ def _intensity(f, mode) -> str:
         off += v
     leg = "".join(
         f'<div><b>{v*100:.0f}%</b>{name}</div>' for name, v, _ in segs)
+    _hp = getattr(f, "hr_profile", None) or {}
+    if _hp.get("estimated"):
+        _hn = (f'<div class="mini">未设心率档案：按今年最高心率 '
+               f'{_hp.get("max_hr", 0):.0f} 估算划分（去「运动设置」可校准）</div>')
+    else:
+        _hn = '<div class="mini">按逐点心率与 LTHR 划分，全年所有跑步采样</div>'
     return (f'<div class="big">{easy*100:.0f}<span class="u">% 轻松跑</span></div>'
             f'<p class="lead">大部分时间你都在慢慢跑。<br>'
             f'阈值和间歇加起来只有 {(thr+it)*100:.0f}%。</p>'
@@ -1145,8 +1164,7 @@ def _intensity(f, mode) -> str:
             f'<div><b>{f.run_hours*easy:.0f}h</b><small>轻松</small></div>'
             f'<div><b>{f.run_hours*thr:.0f}h</b><small>阈值</small></div>'
             f'<div><b>{f.run_hours*it:.0f}h</b><small>间歇</small></div></div></div>'
-            '<div class="grow"></div>'
-            '<div class="mini">按逐点心率与 LTHR 划分，全年所有跑步采样</div>')
+            '<div class="grow"></div>' + _hn)
 
 
 def _load(f, mode) -> str:
