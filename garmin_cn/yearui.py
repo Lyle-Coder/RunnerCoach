@@ -893,6 +893,9 @@ def _rhythm(f, mode) -> str:
             f'{grid}'
             f'<path d="{area}" fill="url(#areaFill)"/>'
             f'<polyline points="{line}" fill="none" stroke="var(--acc)" '
+            'stroke-width="6" stroke-linejoin="round" stroke-linecap="round" '
+            'opacity=".16"/>'
+            f'<polyline points="{line}" fill="none" stroke="var(--acc)" '
             'stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'
             f'<circle cx="{px:.1f}" cy="{py:.1f}" r="10.5" class="ymark" '
             'stroke="var(--acc)" opacity=".42"/>'
@@ -1025,6 +1028,10 @@ def _bigday(f, mode) -> str:
                      f'<svg viewBox="0 0 {TW} {TH}" aria-hidden="true">'
                      f'{tgrid}'
                      f'<polyline points="{pts}" fill="none" stroke="var(--acc)" '
+                     'stroke-width="5" stroke-linejoin="round" '
+                     'stroke-linecap="round" opacity=".16" '
+                     'vector-effect="non-scaling-stroke"/>'
+                     f'<polyline points="{pts}" fill="none" stroke="var(--acc)" '
                      'stroke-width="1.9" stroke-linejoin="round" '
                      'stroke-linecap="round" opacity=".95" '
                      f'vector-effect="non-scaling-stroke"/>{anchors}</svg></div>')
@@ -1046,6 +1053,9 @@ def _bigday(f, mode) -> str:
                     'aria-hidden="true">'
                     f'{pgrid}'
                     '<line class="ybase" x1="10" y1="90" x2="310" y2="90"/>'
+                    f'<polyline points="{pp}" fill="none" stroke="var(--acc2)" '
+                    'stroke-width="5" stroke-linejoin="round" '
+                    'stroke-linecap="round" opacity=".15"/>'
                     f'<polyline points="{pp}" fill="none" stroke="var(--acc2)" '
                     'stroke-width="1.6" stroke-linejoin="round" '
                     'stroke-linecap="round"/>'
@@ -1098,6 +1108,11 @@ def _intensity(f, mode) -> str:
             ("间歇", it, "var(--bad)"))
     arcs, off = "", 0.0
     for _, v, color in segs:
+        # 底层：更宽的低透明同心环，让三段环有「余辉」层次
+        arcs += (f'<circle cx="66" cy="66" r="52" fill="none" stroke="{color}" '
+                 f'stroke-width="19" stroke-dasharray="{v*C:.1f} {C:.1f}" '
+                 f'stroke-dashoffset="{-off*C:.1f}" opacity=".16" '
+                 'transform="rotate(-90 66 66)"/>')
         arcs += (f'<circle cx="66" cy="66" r="52" fill="none" stroke="{color}" '
                  f'stroke-width="13" stroke-dasharray="{v*C:.1f} {C:.1f}" '
                  f'stroke-dashoffset="{-off*C:.1f}" '
@@ -1183,6 +1198,9 @@ def _load(f, mode) -> str:
             f'{lgrid}'
             f'<path d="{area}" fill="url(#loadFill)"/>'
             f'<polyline points="{line}" fill="none" stroke="var(--acc)" '
+            'stroke-width="6" stroke-linejoin="round" stroke-linecap="round" '
+            'opacity=".15"/>'
+            f'<polyline points="{line}" fill="none" stroke="var(--acc)" '
             'stroke-width="1.8" stroke-linejoin="round" '
             f'stroke-linecap="round"/>{cap}</svg>'
             f'<div class="bars" style="height:86px">{bars}</div>'
@@ -1238,15 +1256,23 @@ def _body(f, mode) -> str:
                 f'style="stroke:{color};opacity:.4"/></g>')
         # 末端用竖杠而不是圆点：`preserveAspectRatio="none"` 会把圆拉成椭圆，
         # `non-scaling-stroke` 下竖杠始终是竖的，看起来像「最新值」的刻度。
+        # 折线本体用左→右渐变（旧值淡、新值实），强调「现在」；竖杠上叠端点头。
         return (f'<svg viewBox="0 0 120 40" preserveAspectRatio="none">'
+                f'<defs><linearGradient id="sg-{key}" x1="0" y1="0" x2="1" y2="0">'
+                f'<stop offset="0" stop-color="{color}" stop-opacity=".35"/>'
+                f'<stop offset="1" stop-color="{color}" stop-opacity="1"/>'
+                '</linearGradient></defs>'
                 f'{grid}'
-                f'<polyline points="{line}" fill="none" stroke="{color}" '
+                f'<polyline points="{line}" fill="none" '
+                f'stroke="url(#sg-{key})" '
                 'stroke-width="1.6" stroke-linecap="round" '
                 'vector-effect="non-scaling-stroke"/>'
                 f'<line x1="{xy[-1][0]:.1f}" y1="{xy[-1][1] - 3:.1f}" '
                 f'x2="{xy[-1][0]:.1f}" y2="{xy[-1][1] + 3:.1f}" '
                 f'stroke="{color}" stroke-width="2" '
-                'vector-effect="non-scaling-stroke"/></svg>')
+                'vector-effect="non-scaling-stroke"/>'
+                f'<circle cx="{xy[-1][0]:.1f}" cy="{xy[-1][1]:.1f}" r="2.2" '
+                f'fill="{color}"/></svg>')
 
     rows = (
         f'<div class="spark"><span>睡眠</span>{spark("sleep", "var(--acc)")}'
@@ -1286,7 +1312,7 @@ def _habit(f, mode) -> str:
         x2, y2 = 100 + math.cos(a) * r2, 100 + math.sin(a) * r2
         op = .28 + .62 * (h / mx)
         spokes += (f'<line class="spoke" x1="{x1:.1f}" y1="{y1:.1f}" '
-                   f'x2="{x2:.1f}" y2="{y2:.1f}" stroke="var(--acc)" '
+                   f'x2="{x2:.1f}" y2="{y2:.1f}" stroke="url(#spokeFill)" '
                    f'stroke-width="3" stroke-linecap="round" opacity="{op:.2f}"/>')
     ticks = ""
     for i in range(12):
@@ -1312,6 +1338,12 @@ def _habit(f, mode) -> str:
             f'{ticks}</g>'
             '<circle cx="100" cy="100" r="34" fill="var(--surface-2)" '
             'stroke="var(--soft)"/>'
+            '<defs><radialGradient id="spokeFill" cx="100" cy="100" r="88" '
+            'gradientUnits="userSpaceOnUse">'
+            '<stop offset="0.34" stop-color="var(--acc)" stop-opacity=".12"/>'
+            '<stop offset="0.62" stop-color="var(--acc)" stop-opacity=".5"/>'
+            '<stop offset="1" stop-color="var(--acc)" stop-opacity="1"/>'
+            '</radialGradient></defs>'
             f'{spokes}'
             f'<text x="100" y="104" text-anchor="middle" font-size="26" '
             f'font-weight="700" fill="var(--ink)">{peak_h}</text>'

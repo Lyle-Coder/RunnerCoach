@@ -9573,6 +9573,11 @@ def run() -> int:
                       "start": "2026-01-01"} for i in range(12)],
         zones={"easy": .6, "thr": .3, "it": .1},
         start_hours=[1] * 24, weekday=[1] * 7, weekend_km=.4,
+        big_day={"km": 42.2, "date": "2026-10-04", "hours": 3.5,
+                 "ascent": 300, "same_day": True,
+                 "track": [[30.0 + i * 0.001, 114.0 + i * 0.001]
+                           for i in range(20)],
+                 "profile": [(i, 20 + (i % 5) * 10) for i in range(10)]},
         body={"ok": True,
               "monthly": [{"m": i, "sleep": 70 + i, "rhr": 50, "hrv": 70}
                           for i in range(1, 13)],
@@ -9590,6 +9595,19 @@ def run() -> int:
         "参考虚线没有写明口径"
     assert "<image" not in _charts and "url(http" not in _charts, \
         "图表辅助层不能引入子资源（省流代理会掐）"
+    assert _charts.count("<line") < 120, "辅助线过多，会撞 DOM 红线"
+
+    # 线条本体层次（规约 §4 线稿原则）：主线/轨迹/剖面叠低透明宽描边余辉、
+    # sparkline 用左→右渐变、强度环叠同心余辉环、钟盘辐条用径向渐变。
+    # 全用章节色→透明，不发光、不投影、不引子资源。
+    assert _charts.count('stroke-width="6"') >= 2, \
+        "面积图主线缺低透明余辉描边层"
+    assert _charts.count('stroke-width="5"') >= 2, \
+        "地图轨迹/海拔剖面缺余辉描边层"
+    assert _charts.count('id="sg-') == 3 and 'spokeFill' in _charts, \
+        "sparkline 渐变或钟盘辐条径向渐变缺失"
+    assert _charts.count('stroke-width="19"') == 3, \
+        "强度环缺同心余辉环层"
     assert _charts.count("<line") < 120, "辅助线过多，会撞 DOM 红线"
 
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
