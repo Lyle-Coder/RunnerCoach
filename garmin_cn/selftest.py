@@ -9475,6 +9475,27 @@ def run() -> int:
     _ysrv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
     assert '"/year"' in _ysrv and "/year/card/" in _ysrv, \
         "本地服务没有 /year 或分享卡路由"
+    # 故事页动效（规约 §7）：只作用于 .deck.anim，分享卡永远静态最终帧
+    _ysrc = _yui.read_text(encoding="utf-8")
+    for _need in ("@keyframes y-map-in", "prefers-reduced-motion:reduce",
+                  "deck.classList.add('anim')", "matchMedia",
+                  "requestAnimationFrame", "style=\"--i:{_ci}\""):
+        assert _need in _ysrc, f"年报动效层缺 {_need!r}"
+    _yshare_src = _ysrc.split("def share_html(", 1)[1].split("def render_card(", 1)[0]
+    assert "<script>" not in _yshare_src and "JS" not in _yshare_src, \
+        "分享卡 HTML 不能带动画脚本（必须是静态最终帧）"
+    # 默认皮肤「我的」页也要有年报入口（以前只有方舟皮肤有）
+    _mep = _UI.me_page()
+    assert "年报" in _mep and 'href="/year"' in _mep, \
+        "默认皮肤「我的」页没有年报入口（上线后用户找不到）"
+    # 网页版年报路由（/app/year 与单屏卡片）
+    _wrsrc = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
+    _wa_src = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert 'kind == "year"' in _wrsrc and 'kind == "year_share"' in _wrsrc, \
+        "网页版渲染子进程缺 year / year_share"
+    assert 'def _year_page(' in _wa_src and 'path == "/app/year"' in _wa_src \
+        and "/app/year/card/" in _wa_src and 'href="/year"' in _wa_src, \
+        "网页版缺 /app/year 或分享卡路由/链接改写"
 
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
     # 只在显式配了 RC_RELAY_USER 时生效；密码只在这条链路上临时传递。

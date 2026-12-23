@@ -4490,6 +4490,36 @@ def me_page(web: bool = False, group_row: str = "") -> str:
             _ak_year = _AKS.year_card(str(dt.date.today().year), "年报 · 12 屏",
                                       "查看年报 →", "/year")
 
+    # 年报入口：以前只有 arknights 皮肤有，默认深色/其它皮肤的「我的」页根本没有
+    # 入口（只能手敲 /year）——上线前补上；时间状态照 yearui.status 展示：
+    # 12/20 前倒计时、12/20–12/31 标预览版、1/1 后完整版。
+    _yr_year = dt.date.today().year
+    try:
+        from . import yearui as _YU
+
+        _yr_st = _YU.status(_yr_year)
+    except Exception:      # noqa: BLE001 - 年报模块缺失也不影响「我的」页
+        _yr_st = ""
+    if _yr_st == "locked":
+        try:
+            _yr_left = max(0, (dt.date(_yr_year, 12, 20) - dt.date.today()).days)
+        except ValueError:
+            _yr_left = 0
+        _yr_note = f"12 月 20 日开放预览 · 还有 {_yr_left} 天"
+    elif _yr_st == "preview":
+        _yr_note = "预览版 · 1 月 1 日解锁完整版"
+    else:
+        _yr_note = "全年 12 屏 · 每屏可单独保存"
+    if not _ak_year and _yr_st:
+        _ak_year = sec("年报", '<div class="card">'
+                       '<a href="/year" style="display:flex;align-items:center;'
+                       'gap:12px;text-decoration:none;color:inherit">'
+                       '<div style="flex:1;min-width:0">'
+                       f'<div class="lab">{_yr_year} 年报 · 12 屏</div>'
+                       f'<div class="note" style="margin-top:2px">{esc(_yr_note)}</div>'
+                       '</div><span style="color:var(--ink-3);font-size:18px">›</span>'
+                       '</a></div>')
+
     if web:
         # 网页版独有的两块：
         # - 数据源下面那排按钮：立即同步（POST /app/sync）+ 管理数据源。App 里

@@ -707,6 +707,8 @@ def _webify(html: str) -> str:
         ('href="/event?', 'href="/app/event?'),
         ('href="/event"', 'href="/app/event"'),
         ('href="/me"', 'href="/app/me"'),
+        ('href="/year"', 'href="/app/year"'),
+        ('href="/year?', 'href="/app/year?'),
         ('href="/privacy"', 'href="/app/privacy"'),
         ('action="/__sports"', 'action="/app/sports"'),
         # 补录小睡：App 走 `/__nap/add`（本机回环），网页版收进 `/app/nap/add`
@@ -4298,6 +4300,49 @@ def _weekly_page(handler, me, qs: dict) -> None:
     _send_html(handler, html)
 
 
+def _year_page(handler, me, qs: dict) -> None:
+    """年报（网页版）：2026 12 屏故事。整页是自带 <html> 的独立文档，套不进
+    5 tab 壳；和月报一样注一段顶栏当返回入口。网页无原生「保存这一屏」，
+    把每屏的保存链接改到 `/app/year/card/<n>`（静态 HTML 卡片，长按/截图保存）。"""
+    uid = int(me["user_id"])
+    html = _render(uid, "year", qs)
+    if "<html" in html.lower():
+        css = ("<style>.mbar{position:fixed;left:0;right:0;top:0;z-index:99;"
+               "display:flex;align-items:center;gap:12px;padding:9px 14px;"
+               "background:rgba(12,16,22,.88);font:13px/1.4 -apple-system,"
+               "'PingFang SC','Microsoft YaHei',sans-serif;color:#9FB2C6}"
+               ".mbar a{color:#5CE1D0;text-decoration:none;font-weight:600}"
+               ".mbar span{margin-left:auto;font-size:12px;color:#6C7C90}</style>")
+        bar = ('<div class="mbar"><a href="/app/me">← 我的</a>'
+               '<span>左右滑动 · 点屏翻页</span></div>')
+        html = html.replace("</head>", css + "</head>", 1)
+        html = html.replace("<body>", "<body>" + bar, 1)
+        # 保存这一屏：网页版打开静态卡片页（服务器没有无头浏览器出 PNG）
+        html = html.replace('href="/year/card/', 'href="/app/year/card/')
+        html = html.replace('.png" download>', '" target="_blank">')
+    _send_html(handler, html)
+
+
+def _year_card_page(handler, me, qs: dict) -> None:
+    """年报单屏卡片（网页版）：1080×1350 静态 HTML，用户自己截图 / 长按保存。"""
+    uid = int(me["user_id"])
+    html = _render(uid, "year_share", qs)
+    if "<html" in html.lower():
+        head = ('<meta name="viewport" content="width=1080">')
+        css = ("<style>.mbar{position:fixed;left:0;right:0;top:0;z-index:99;"
+               "display:flex;align-items:center;gap:12px;padding:9px 14px;"
+               "background:rgba(12,16,22,.88);font:13px/1.4 -apple-system,"
+               "'PingFang SC','Microsoft YaHei',sans-serif;color:#9FB2C6}"
+               ".mbar a{color:#5CE1D0;text-decoration:none;font-weight:600}"
+               ".mbar span{margin-left:auto;font-size:12px;color:#6C7C90}</style>")
+        bar = ('<div class="mbar"><a href="/app/year">← 年报</a>'
+               '<span>截图或长按保存</span></div>')
+        html = html.replace("<head>", "<head>" + head, 1)
+        html = html.replace("</head>", css + "</head>", 1)
+        html = html.replace("<body>", "<body>" + bar, 1)
+    _send_html(handler, html)
+
+
 def _view_page(handler, me, qs: dict) -> None:
     uid = int(me["user_id"])
     html = _render(uid, "view", qs)
@@ -5493,6 +5538,15 @@ def handle_get(handler) -> None:
         return _monthly_page(handler, me, qs)
     if path == "/app/weekly":
         return _weekly_page(handler, me, qs)
+    if path == "/app/year":
+        return _year_page(handler, me, qs)
+    if path.startswith("/app/year/card/"):
+        m = re.fullmatch(r"/app/year/card/(\d{1,2})", path)
+        if not m:
+            return _send_html(handler, "没有这一屏", 404)
+        qs = dict(qs)
+        qs["idx"] = [m.group(1)]
+        return _year_card_page(handler, me, qs)
     if path == "/app/view":
         return _view_page(handler, me, qs)
     if path == "/app/me":

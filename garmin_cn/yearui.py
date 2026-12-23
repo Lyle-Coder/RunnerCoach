@@ -372,10 +372,24 @@ body{overflow-x:hidden}
 @media (max-width:420px){
   .deck{padding:10px 12px}
 }
+/* ---- 动效层：只作用于故事 deck（JS 加上 .anim 后）；分享卡没有 .anim，
+   永远是静态最终帧。规矩见 docs/年报美术与动效规约.md §7。 ---- */
+.deck.anim .slot{opacity:.5;transition:opacity 160ms ease-in}
+.deck.anim .slot.on{opacity:1}
+@keyframes y-map-in{from{opacity:0}to{opacity:1}}
+.deck.anim .slot.on .mapbox svg g[fill="var(--acc)"] rect{
+  animation:y-map-in 220ms linear both;
+  animation-delay:calc(var(--i) * var(--step, 2.5ms))}
+@media (prefers-reduced-motion:reduce){
+  .deck.anim .slot{opacity:1;transition:none}
+  .deck.anim .slot.on .mapbox svg g[fill="var(--acc)"] rect{animation:none}
+}
 """
 
-JS = """
+JS = r"""
 (function(){
+  var reduce = false;
+  try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
   function fit(){
     var pad = 24, top = 16;
     var s = Math.min((innerWidth - pad) / 360, (innerHeight - top - 24) / 640, 1.12);
@@ -387,15 +401,192 @@ JS = """
     });
   }
   fit(); addEventListener('resize', fit);
-  document.querySelectorAll('.deck .slot').forEach(function(slot){
+  var deck = document.querySelector('.deck');
+  if (!deck) return;
+  var slots = [].slice.call(deck.querySelectorAll('.slot'));
+  slots.forEach(function(slot){
     slot.addEventListener('click', function(e){
       if (e.target.closest('a')) return;
       var n = slot.nextElementSibling;
       if (n) n.scrollIntoView({behavior:'smooth', inline:'center', block:'nearest'});
     });
   });
+  if (reduce) return;
+
+  function anim(el, frames, opts){
+    if (!el || !el.animate) return null;
+    try { return el.animate(frames, opts); } catch (e) { return null; }
+  }
+  function draw(el, dur, delay){
+    if (!el) return;
+    var len = 0;
+    try { len = el.getTotalLength(); } catch (e) {}
+    if (!len) return;
+    el.style.strokeDasharray = len + ' ' + len;
+    el.style.strokeDashoffset = len;
+    anim(el, [{strokeDashoffset: len}, {strokeDashoffset: 0}],
+         {duration: dur, delay: delay || 0, easing: 'ease-out', fill: 'both'});
+  }
+  function fadeIn(el, dur, delay, dy){
+    anim(el, [
+      {opacity: 0, transform: 'translateY(' + (dy || 0) + 'px)'},
+      {opacity: 1, transform: 'translateY(0)'}
+    ], {duration: dur, delay: delay || 0, easing: 'cubic-bezier(.2,.7,.2,1)',
+        fill: 'backwards'});
+  }
+  function countUp(el){
+    if (!el) return;
+    if (el._yraw === undefined) {
+      var n0 = el.firstChild;
+      if (!n0 || n0.nodeType !== 3) return;
+      if (!/^[0-9][0-9,]*(\.[0-9]+)?$/.test(n0.nodeValue)) return;
+      el._yraw = n0.nodeValue;
+    }
+    var raw = el._yraw, node = el.firstChild;
+    var val = parseFloat(raw.replace(/,/g, ''));
+    if (!isFinite(val)) return;
+    var dec = (raw.split('.')[1] || '').length;
+    var comma = raw.indexOf(',') >= 0;
+    function fmt(v){
+      if (dec) return v.toFixed(dec);
+      var s = Math.round(v).toString();
+      if (comma) s = s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+      return s;
+    }
+    var t0 = 0, dur = 600;
+    function step(ts){
+      if (!t0) t0 = ts;
+      var k = Math.min(1, (ts - t0) / dur);
+      var e = 1 - Math.pow(1 - k, 3);
+      node.nodeValue = fmt(val * e);
+      if (k < 1) requestAnimationFrame(step); else node.nodeValue = raw;
+    }
+    node.nodeValue = fmt(0);
+    requestAnimationFrame(step);
+  }
+  function play(slot){
+    if (slot._ya) slot._ya.forEach(function(a){ try { a.cancel(); } catch (e) {} });
+    slot._ya = [];
+    function keep(a){ if (a) slot._ya.push(a); }
+    var scr = slot.querySelector('.scr');
+    if (!scr) return;
+    var i = slots.indexOf(slot);
+
+    // 1) 通用进场：240ms + 12px 上移；最多 4 组 stagger（60ms）
+    var sel = ['.kick', '.big', '.tag', '.lead', '.cover-ring', '.center',
+               '.kwev', '.chips', '.four', '.stat3', '.pbrow', '.spark',
+               '.mapbox', '.area', '.bars', '.clockwrap', '.bodylines',
+               '.axis', '.note', '.mini', '.row', '.wm-year', '.save', '.halo'];
+    var seen = [];
+    sel.forEach(function(ss){
+      [].forEach.call(scr.querySelectorAll(ss), function(el){
+        if (seen.indexOf(el) < 0) seen.push(el);
+      });
+    });
+    seen.forEach(function(el, k){
+      if (k > 11) return;
+      keep(fadeIn(el, 240, Math.min(k, 3) * 60, 12));
+    });
+    [].forEach.call(scr.querySelectorAll('.big'), countUp);
+
+    // 2) 每屏只有一个主动效（数字滚动之外）
+    if (i === 0) {
+      var cr = scr.querySelector('.cover-ring');
+      if (cr) { cr.style.transformOrigin = '50% 50%';
+        keep(anim(cr, [{transform: 'scale(.92)', opacity: 0},
+                       {transform: 'scale(1)', opacity: 1}],
+                  {duration: 600, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards'}));
+      }
+    } else if (i === 2) {
+      draw(scr.querySelector('.area polyline'), 900, 80);
+      var ap = scr.querySelector('.area path');
+      if (ap) keep(anim(ap, [{opacity: 0}, {opacity: 1}],
+                        {duration: 700, delay: 80, easing: 'ease-out', fill: 'backwards'}));
+    } else if (i === 3) {
+      var mb = scr.querySelector('.mapbox .bm');
+      if (mb) keep(anim(mb, [{opacity: 0}, {opacity: 1}],
+                        {duration: 500, easing: 'ease-out', fill: 'backwards'}));
+    } else if (i === 4) {
+      var trk = scr.querySelector('.mapbox.hero polyline');
+      if (trk) draw(trk, 900, 80);
+      [].forEach.call(scr.querySelectorAll('svg polyline'), function(pl){
+        if (pl !== trk) draw(pl, 700, 160);
+      });
+    } else if (i === 5) {
+      [].forEach.call(scr.querySelectorAll('.pbrow .fill'), function(el, k){
+        el.style.transformOrigin = 'left center';
+        keep(anim(el, [{transform: 'scaleX(0)'}, {transform: 'scaleX(1)'}],
+                  {duration: 600, delay: 60 * k,
+                   easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards'}));
+      });
+    } else if (i === 6) {
+      var rg = scr.querySelector('.ringrow svg');
+      if (rg) { rg.style.transformOrigin = '50% 50%';
+        keep(anim(rg, [{transform: 'rotate(-24deg) scale(.93)', opacity: 0},
+                       {transform: 'rotate(0) scale(1)', opacity: 1}],
+                  {duration: 600, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards'}));
+      }
+    } else if (i === 7) {
+      draw(scr.querySelector('.area polyline'), 900, 60);
+      [].forEach.call(scr.querySelectorAll('.bars i'), function(el, k){
+        el.style.transformOrigin = '50% 100%';
+        keep(anim(el, [{transform: 'scaleY(0)'}, {transform: 'scaleY(1)'}],
+                  {duration: 500, delay: 40 * k,
+                   easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards'}));
+      });
+    } else if (i === 8) {
+      [].forEach.call(scr.querySelectorAll('.spark svg polyline'), function(el, k){
+        draw(el, 900, 120 * k);
+      });
+    } else if (i === 9) {
+      [].forEach.call(scr.querySelectorAll('.clockwrap svg line'), function(el, k){
+        var op = 1;
+        try { op = parseFloat(getComputedStyle(el).opacity) || 1; } catch (e) {}
+        keep(anim(el, [{opacity: 0}, {opacity: op}],
+                  {duration: 180, delay: Math.min(k * 10, 300),
+                   easing: 'linear', fill: 'backwards'}));
+      });
+    } else if (i === 10) {
+      var bg = scr.querySelector('.yw-badge');
+      if (bg) {
+        bg.style.transformOrigin = '50% 50%';
+        keep(anim(bg, [{transform: 'scale(.92)', opacity: 0},
+                       {transform: 'scale(1)', opacity: 1}],
+                  {duration: 360, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards'}));
+        [].forEach.call(bg.querySelectorAll('path'), function(el, k){
+          draw(el, 900, 120 + k * 80);
+        });
+      }
+    } else if (i === 11) {
+      var wm = scr.querySelector('.wm-year');
+      if (wm) keep(anim(wm, [{opacity: 0}, {opacity: .055}],
+                        {duration: 600, delay: 120, easing: 'ease-out', fill: 'backwards'}));
+    }
+  }
+  var cur = -1, raf = 0;
+  function pick(){
+    raf = 0;
+    var r = deck.getBoundingClientRect();
+    var mid = r.left + r.width / 2, best = -1, bd = 1e9;
+    slots.forEach(function(s, k){
+      var b = s.getBoundingClientRect();
+      var dd = Math.abs(b.left + b.width / 2 - mid);
+      if (dd < bd) { bd = dd; best = k; }
+    });
+    if (best < 0 || best === cur) return;
+    cur = best;
+    slots.forEach(function(s, k){ s.classList.toggle('on', k === best); });
+    play(slots[best]);
+  }
+  deck.classList.add('anim');
+  deck.addEventListener('scroll', function(){
+    if (!raf) raf = requestAnimationFrame(pick);
+  }, {passive: true});
+  addEventListener('resize', function(){ if (!raf) raf = requestAnimationFrame(pick); });
+  pick();
 })();
 """
+
 
 
 # arknights 年报皮肤层：只换变量、切角与强调色，不改 12 屏版式。
@@ -586,10 +777,11 @@ def _map(f, mode) -> str:
         cell = max(3.0, km_px) if km_px else 4.0
         w0 = cell + 0.25
         pts = []
-        for la, lo in track:
+        for _ci, (la, lo) in enumerate(track):
             x, y = at(la, lo)
             pts.append(f'<rect x="{x - w0 / 2:.1f}" y="{y - w0 / 2:.1f}" '
-                       f'width="{w0:.1f}" height="{w0:.1f}" rx="0.6"/>')
+                       f'width="{w0:.1f}" height="{w0:.1f}" rx="0.6" '
+                       f'style="--i:{_ci}"/>')
         bg = ""
     else:
         # 没底图：退回等比自绘
@@ -603,18 +795,22 @@ def _map(f, mode) -> str:
             f'<circle cx="{x}" cy="{y}" r="0.8"/>'
             for x in range(10, W - 17, 16) for y in range(10, H - 31, 16))
         pts = []
-        for la, lo in track:
+        for _ci, (la, lo) in enumerate(track):
             x = ox + (lo - lon0) * 111.32 * math.cos(math.radians(mid)) * k
             y = oy + (lat1 - la) * 111.32 * k
             pts.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{cell:.1f}" '
-                       f'height="{cell:.1f}" rx="0.8"/>')
+                       f'height="{cell:.1f}" rx="0.8" style="--i:{_ci}"/>')
 
+    # 点阵铺开：每格延迟 = 总时长 1.2 s ÷ 格数（单格最多 8 ms），由 CSS
+    # animation-delay: calc(var(--i) * var(--step)) 驱动；分享卡没有 .anim 类，
+    # 永远直接是最终帧。
+    _step = min(8.0, 1200.0 / max(1, len(track)))
     return (f'<div class="big">{f.cells}<span class="u">格</span></div>'
             f'<p class="lead">约 {f.map_km2:.0f} km²，被你跑过了。'
             + (f'<br>另外 {f.map_far} 格在别的城市。'
                if getattr(f, "map_far", 0) else '')
             + '</p>'
-            f'<div class="mapbox tall">{bm}'
+            f'<div class="mapbox tall" style="--step:{_step:.2f}ms">{bm}'
             f'<svg viewBox="0 0 {W} {H}" aria-hidden="true">'
             f'<g fill="rgba(255,255,255,.05)">{bg}</g>'
             f'<g fill="var(--acc)" fill-opacity=".42">{"".join(pts)}</g>'

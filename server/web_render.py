@@ -139,6 +139,46 @@ def main() -> int:
         from garmin_cn import routeui
 
         html = routeui.import_page(msg=(qs.get("msg") or [""])[0])
+    elif kind == "year":
+        # 年报（网页版）：和 App 同一份 yearui.render（12 屏故事），自带 <html>。
+        # 解锁口径直接走 yearui.status（12/20 预览、1/1 完整）；`all=1` 网格预览。
+        import datetime as _dt
+
+        from garmin_cn import appapi as _A
+        from garmin_cn import yearui
+        from garmin_cn.store import Store
+
+        try:
+            _yr = int((qs.get("year") or [str(_dt.date.today().year)])[0])
+        except ValueError:
+            _yr = _dt.date.today().year
+        _force = (qs.get("force") or [""])[0] == "1"
+        _all = (qs.get("all") or [""])[0] == "1"
+        html = yearui.render(Store(_A.DB), _yr, force=_force, all_screens=_all)
+    elif kind == "year_share":
+        # 单屏分享卡（网页版）：返回静态 1080×1350 HTML，用户自己截图保存。
+        import datetime as _dt
+
+        from garmin_cn import appapi as _A
+        from garmin_cn import yearui
+        from garmin_cn.store import Store
+
+        try:
+            _idx = int((qs.get("idx") or ["0"])[0])
+        except ValueError:
+            _idx = 0
+        _idx = max(0, min(11, _idx))
+        try:
+            _yr = int((qs.get("year") or [str(_dt.date.today().year)])[0])
+        except ValueError:
+            _yr = _dt.date.today().year
+        try:
+            html = yearui.share_html(Store(_A.DB), _yr, _idx)
+        except Exception as e:      # noqa: BLE001 - 子进程只回正文，不抛栈
+            html = ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+                    f"<title>{_yr} 年报 · {_idx}</title></head>"
+                    f"<body><p style='padding:40px;font-size:20px'>这一屏暂时打不开：{e}</p>"
+                    "</body></html>")
     elif kind == "me-web":
         # 「我的」页：和 App 同一份 `ui.me_page(web=True)`。网页做不了的那些
         # 本机动作（导出长图、导入文件、日历、账号卡片）不出现，能落地的改成
