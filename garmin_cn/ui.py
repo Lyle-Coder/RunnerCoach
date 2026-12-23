@@ -4465,6 +4465,26 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     about = ('<details class="fold"><summary>关于 · ' + esc(_vlab) +
              '<span class="fx">›</span></summary>' + about_inner + '</details>')
 
+    # 年报时间状态先算好：方舟皮肤的年度档案卡和默认皮肤的「年报」卡片
+    # 共用同一句文案（12/20 前倒计时、12/20–12/31 标预览版、1/1 后完整版）。
+    _yr_year = dt.date.today().year
+    try:
+        from . import yearui as _YU
+
+        _yr_st = _YU.status(_yr_year)
+    except Exception:      # noqa: BLE001 - 年报模块缺失也不影响「我的」页
+        _yr_st = ""
+    if _yr_st == "locked":
+        try:
+            _yr_left = max(0, (dt.date(_yr_year, 12, 20) - dt.date.today()).days)
+        except ValueError:
+            _yr_left = 0
+        _yr_note = f"12 月 20 日开放预览 · 还有 {_yr_left} 天"
+    elif _yr_st == "preview":
+        _yr_note = "预览版 · 1 月 1 日解锁完整版"
+    else:
+        _yr_note = "全年 12 屏 · 每屏可单独保存"
+
     # ---- arknights：身份卡 + 年度档案入口 ---------------------------------
     # 设计稿的「我的」是「一个人 + 一串总账」：顶上身份卡（累计里程做主数字），
     # 卡底一条深墨数据带，再往下才是设置。原来这一页从数据源开始，用户看不到
@@ -4487,29 +4507,12 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                                       ("BEST", f"{_care['best_km']:.1f}", "km", "单次最长"),
                                       ("ASCENT", f"{_care['ascent_m']:.0f}", "m", "累计爬升")])
                         + "</div>")
-            _ak_year = _AKS.year_card(str(dt.date.today().year), "年报 · 12 屏",
+            _ak_year = _AKS.year_card(str(_yr_year), _yr_note or "年报 · 12 屏",
                                       "查看年报 →", "/year")
 
     # 年报入口：以前只有 arknights 皮肤有，默认深色/其它皮肤的「我的」页根本没有
-    # 入口（只能手敲 /year）——上线前补上；时间状态照 yearui.status 展示：
-    # 12/20 前倒计时、12/20–12/31 标预览版、1/1 后完整版。
-    _yr_year = dt.date.today().year
-    try:
-        from . import yearui as _YU
-
-        _yr_st = _YU.status(_yr_year)
-    except Exception:      # noqa: BLE001 - 年报模块缺失也不影响「我的」页
-        _yr_st = ""
-    if _yr_st == "locked":
-        try:
-            _yr_left = max(0, (dt.date(_yr_year, 12, 20) - dt.date.today()).days)
-        except ValueError:
-            _yr_left = 0
-        _yr_note = f"12 月 20 日开放预览 · 还有 {_yr_left} 天"
-    elif _yr_st == "preview":
-        _yr_note = "预览版 · 1 月 1 日解锁完整版"
-    else:
-        _yr_note = "全年 12 屏 · 每屏可单独保存"
+    # 入口（只能手敲 /year）——上线前补上。位置放在页首（身份卡/数据源之后），
+    # 原来排在「本地数据」下面、紧挨着「关于」，用户要翻到最底才看得见。
     if not _ak_year and _yr_st:
         _ak_year = sec("年报", '<div class="card">'
                        '<a href="/year" style="display:flex;align-items:center;'
@@ -4538,6 +4541,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                  'title="选择皮肤">' + ico("palette", 18) + '</a>')
         body = ('<div class="me">' +
                 _ak_prof +
+                _ak_year +
                 sources +
                 _sync_row +
                 sec("设置", rest_rows) +
@@ -4551,7 +4555,6 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                 sec("常用", tool_tiles) +
                 sec("跑完提醒", '<div class="card"><div id="webpush-slot"></div></div>') +
                 sec("训练数据", stat_line) +
-                _ak_year +
                 sec("关于", about) +
                 '<div class="pager">' + _logout + '</div>' +
                 '</div>')
@@ -4560,13 +4563,13 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                     foot="训练数据保存在你使用的服务器上；可随时删除。")
     body = ('<div class="me">' +
             _ak_prof +
+            _ak_year +
             sources +
             sec("设置", rest_rows) +
             sec("偏好", pref_rows) +
             sec("常用", tool_tiles) +
             sec("数据与备份", data_tiles) +
             sec("本地数据", stat_line) +
-            _ak_year +
             sec("关于", about) +
             '</div>')
     _skin = ('<a class="hact" href="/theme" aria-label="选择皮肤" '

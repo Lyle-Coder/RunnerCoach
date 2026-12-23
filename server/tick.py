@@ -233,6 +233,21 @@ def main() -> int:
     # 素材到期清理先做：和赛季内容配没配无关，配漏了内容也得照样清磁盘。
     if "--no-media" not in sys.argv:
         sweep_media(dry=dry, quiet=quiet)
+    # 跨年提醒：只有 12/31 22 点以后才去 import webapp（平时空跑不背这个包）。
+    # webapp.year_push 自己会判窗口/一年一次（记号文件 data/year_push_<年>）。
+    if "--no-year-push" not in sys.argv:
+        _now = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=TZ_OFFSET)
+        if (_now.month, _now.day) == (12, 31) and _now.hour >= 22:
+            try:
+                import webapp as _WA
+                _yr = _WA.year_push(_now)
+                if not quiet and _yr.get("sent"):
+                    print(f"年报送达：{_yr['users']} 个账号，"
+                          f"发出 {_yr['sent']} 条")
+            except Exception as e:      # noqa: BLE001 - 提醒失败不能拦住结算
+                if not quiet:
+                    print(f"年报送达失败：{type(e).__name__}: {e}",
+                          file=sys.stderr)
     # 组员榜单兜底：服务端上有库的人，替他补一次日汇总（不补格子，见
     # `groups.push_members`）。App 不再上报、又不开网页的人靠这一步不掉榜。
     if "--no-members" not in sys.argv:

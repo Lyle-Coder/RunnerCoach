@@ -5045,6 +5045,55 @@ def notify_new_activity(uid: int, new_count: int = 0) -> dict:
     return push_to(uid, payload)
 
 
+# ---------------------------------------------------------------- 跨年年报提醒
+# 记号文件：`data/year_push_<年>`，一年一条，跟 tick 的 10 分钟节奏配合防重。
+YEAR_PUSH_MARK = "year_push"
+
+
+def year_push(now: dt.datetime | None = None) -> dict:
+    """12 月 31 日 22 点后，给开了网页推送的人发「年报已就绪」。
+
+    由 `tick.py` 每 10 分钟调；只在窗口内（22:00–23:59 北京时间）、一年一次。
+    没订阅（`push_subs` 为空）就静默跳过——网页推送本身是可选能力。
+    """
+    now = now or (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=8))
+    if (now.month, now.day) != (12, 31) or now.hour < 22:
+        return {"ok": True, "skip": "not_now"}
+    year = now.year
+    mark = APP_DIR / "data" / f"{YEAR_PUSH_MARK}_{year}"
+    if mark.exists():
+        return {"ok": True, "skip": "sent"}
+    try:
+        with _A().db() as c:
+            uids = [int(r["user_id"]) for r in c.execute(
+                "SELECT DISTINCT user_id FROM push_subs")]
+    except sqlite3.Error:
+        uids = []
+    payload = {
+        "web_push": 8030,
+        "notification": {
+            "title": f"{year} 年报已就绪",
+            "body": "12 屏，回顾这一年的跑步。点开翻开看看。",
+            "navigate": f"{_public_base()}/app/year",
+            "lang": "zh-CN",
+        },
+    }
+    sent = gone = 0
+    for uid in uids:
+        try:
+            r = push_to(uid, payload)
+            sent += int(r.get("sent") or 0)
+            gone += int(r.get("gone") or 0)
+        except Exception as e:      # noqa: BLE001 - 一台设备失败不能拦住其它人
+            _push_log(f"year_push uid={uid} {type(e).__name__}: {e}")
+    try:
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(str(int(time.time())), encoding="utf-8")
+    except OSError:
+        pass
+    return {"ok": True, "users": len(uids), "sent": sent, "gone": gone}
+
+
 # ---------------------------------------------------------------- 自动轮询
 # 网页版没有后台定时器：没人打开页面，数据就一直是旧的。原来只在「打开页面」
 # 时排一次（`_auto_sync`，15 分钟节流），所以「一进来就是新的」只在用户连着

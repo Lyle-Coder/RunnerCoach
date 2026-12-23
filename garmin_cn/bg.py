@@ -75,6 +75,13 @@ SEEN_DAY = "app_seen_day"
 # 今天的人来说都是笑话；夜里弹更是纯粹的骚扰。
 NOTICE_FROM, NOTICE_TO = 6, 10
 
+# 「跨年看年报」：12 月 31 日晚 22 点以后弹一条。窗口留到午夜（22:00–23:59），
+# 一年只提醒一次（`bg_year_notice` 记年份）；和早安提醒共用 `notice` 字段，
+# 原生只负责弹，不改 Android 侧。
+YEAR_NOTICE_KEY = "bg_year_notice"
+YEAR_NOTICE_FROM, YEAR_NOTICE_TO = 22, 24
+YEAR_NOTICE_MD = (12, 31)
+
 
 def _coach_notice(store, day: str) -> dict | None:
     """今天早上要提醒的那一句，没有就返回 None。
@@ -135,6 +142,36 @@ def _notice_of(brief: dict) -> dict | None:
     return {"title": kind[:40], "body": body[:140], "kind": "coach"}
 
 
+def _year_notice(store, day: str, now: dt.datetime | None = None) -> dict | None:
+    """12 月 31 日晚 22 点：告诉用户「年报已就绪」。
+
+    一年只发一条，窗口 22:00–23:59（`YEAR_NOTICE_FROM/TO`）；日期和年份从
+    本机时间与 `day` 取。`now` 只给测试注入时间，平时不传。返回的 dict 和
+    早安提醒同一个形状（title/body/kind），前端走同一个 `notice` 通道。
+    """
+    now = now or dt.datetime.now()
+    if (now.month, now.day) != YEAR_NOTICE_MD:
+        return None
+    if not (YEAR_NOTICE_FROM <= now.hour < YEAR_NOTICE_TO):
+        return None
+    try:
+        year = int(str(day)[:4])
+    except (TypeError, ValueError):
+        year = now.year
+    try:
+        if str(store.get_meta(YEAR_NOTICE_KEY) or "") == str(year):
+            return None
+    except Exception:      # noqa: BLE001 - 记账读不到就照发，别漏提醒
+        pass
+    try:
+        store.set_meta(YEAR_NOTICE_KEY, str(year))
+    except Exception:      # noqa: BLE001
+        pass
+    return {"title": f"{year} 年报已就绪",
+            "body": "12 屏，回顾这一年的跑步。去「我的」翻开看看。",
+            "kind": "year"}
+
+
 def catch_up(store=None, today: str | None = None, force: bool = False) -> dict:
     """补传一轮。失败不抛，异常一律落 diag 并返回 ok=false。
 
@@ -178,6 +215,20 @@ def _run(store, today: str | None, force: bool) -> dict:
 
         store = Store(A.DB)
     try:
+        day = today or dt.date.today().isoformat()
+        # 12/31 晚 22 点那条「年报已就绪」：和云账号、节流都无关，下面每个
+        # 出口都先过一遍 `_attach`，别让「没登录小组」把这条提醒吞掉。
+        ynot = None
+        try:
+            ynot = _year_notice(store, day)
+        except Exception as e:      # noqa: BLE001 - 提醒算不出来不能拖垮补传
+            diag.log_exc("bg.year_notice", e)
+
+        def _attach(out: dict) -> dict:
+            if ynot and not out.get("notice"):
+                out["notice"] = ynot
+            return out
+
         # **先拉数据，再看有没有云账号。**
         # 以前这里是「没登录就 return」，于是没进组 / 没登录云账号的机器后台
         # 一步都不跑——表现就是「只有打开 App 才更新」。拉佳明需要的是会话或
@@ -190,8 +241,8 @@ def _run(store, today: str | None, force: bool) -> dict:
 
         if not account.logged_in():
             # 没登录就没有组可补传，静默跳过：这不是错误，不该写日志。
-            # 但跑完提醒跟云账号无关，还是要带出去。
-            return _with_run(store, {"ok": True, "skip": "no_account"},
+            # 但跑完提醒、年报提醒跟云账号无关，还是要带出去。
+            return _with_run(store, _attach({"ok": True, "skip": "no_account"}),
                              run_new, force)
 
         # 先看一眼有没有「替别人登录」的任务：这个不受 _due 节流影响，
@@ -208,10 +259,9 @@ def _run(store, today: str | None, force: bool) -> dict:
         if not force and not _due(at):
             # 节流只是「这一轮不用再上报」，但手上这条跑完提醒还得带出去：
             # 周期性任务（force=False）会真的弹，用户不必等到下一轮。
-            return _with_run(store, {"ok": True, "skip": "recent", "at": at,
-                                     "relay": relay_info}, run_new, force)
-
-        day = today or dt.date.today().isoformat()
+            return _with_run(store, _attach({"ok": True, "skip": "recent",
+                                             "at": at, "relay": relay_info}),
+                             run_new, force)
 
         # 小米体重：趁这一轮顺手把会话续一下。App 不是每天开，`passToken`
         # 靠「隔段时间回 serviceLogin 换一次票」活着；这里 12 小时最多一次，
@@ -232,8 +282,9 @@ def _run(store, today: str | None, force: bool) -> dict:
             # token 过期也会走到这里。不写 KEY_AT：失败不该把节流推后，
             # 否则用户重登后要等 20 分钟才轮到下一轮。
             # 拉不到组不影响「我刚跑完」这件事，提醒照样带出去。
-            return _with_run(store, {"ok": False,
-                                     "error": lst.get("error") or "拉不到小组列表"},
+            return _with_run(store, _attach({
+                                 "ok": False,
+                                 "error": lst.get("error") or "拉不到小组列表"}),
                              run_new, force)
 
         # 界面覆盖包：和代码包同一个地址、同一个「下次生效」语义，但它只有
@@ -310,9 +361,12 @@ def _run(store, today: str | None, force: bool) -> dict:
             notice = _coach_notice(store, day)
         except Exception as e:      # noqa: BLE001
             diag.log_exc("bg.notice", e)
-        return _with_run(store, {"ok": True, "groups": len(gids), "sent": sent,
-                                 "failed": failed, "at": stamp, "news": news,
-                                 "notice": notice},
+        # 早安提醒（6–10 点）和年报送达（12/31 22 点）时段不重叠，正常不会
+        # 同时命中；万一撞上，早安提醒优先，空着才由 `_attach` 补 year notice。
+        return _with_run(store, _attach({"ok": True, "groups": len(gids),
+                                         "sent": sent, "failed": failed,
+                                         "at": stamp, "news": news,
+                                         "notice": notice}),
                          run_new, force)
     finally:
         if own:

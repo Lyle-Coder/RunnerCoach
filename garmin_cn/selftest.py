@@ -1828,6 +1828,27 @@ def run() -> int:
             _gs.set_meta(_BG.NOTICE_DAY, "")
             _gs.set_meta(_BG.SEEN_DAY, "")
 
+        # ---- 跨年提醒：12/31 晚 22 点，一年一条 ------------------------
+        # 和早安提醒共用 notice 字段；窗口外/别的日子一条都不发，同一年只发一次。
+        _gs.set_meta(_BG.YEAR_NOTICE_KEY, "")
+        _yn_ok = dt.datetime(2026, 12, 31, 22, 0)
+        assert _BG._year_notice(_gs, "2026-12-31",
+                                now=dt.datetime(2026, 12, 31, 21, 59)) is None, \
+            "22 点前就发年报送达"
+        assert _BG._year_notice(_gs, "2026-12-30",
+                                now=dt.datetime(2026, 12, 30, 22, 30)) is None, \
+            "不是 12/31 也发年报送达"
+        _yn1 = _BG._year_notice(_gs, "2026-12-31", now=_yn_ok)
+        assert _yn1 and _yn1.get("kind") == "year" \
+            and _yn1.get("title") and _yn1.get("body"), _yn1
+        assert _BG._year_notice(_gs, "2026-12-31", now=_yn_ok) is None, \
+            "同一年不该发第二条年报送达"
+        _gs.set_meta(_BG.YEAR_NOTICE_KEY, "")
+        assert _BG._year_notice(_gs, "2027-12-31",
+                                now=dt.datetime(2027, 12, 31, 22, 30)) is not None, \
+            "去年发过不该挡住今年的"
+        _gs.set_meta(_BG.YEAR_NOTICE_KEY, "")
+
         # 该不该发，逐种情况过一遍（纯函数，不用编数据造恢复度）
         _ok = _BG._notice_of({"session": {
             "type": "轻松跑 8 km", "duration": "50 分钟", "intensity": "Z2",
@@ -1888,6 +1909,16 @@ def run() -> int:
             assert BGM.catch_up(store=_bs, force=True).get("skip") == "no_account", \
                 "没登录也在跑补传"
             assert not _calls, "没登录还去上报了"
+            # 年报送达和云账号无关：没登录小组的出口也要把 notice 带出去
+            _yn_orig = BGM._year_notice
+            try:
+                BGM._year_notice = lambda store, day, now=None: {
+                    "title": "年报已就绪", "body": "x", "kind": "year"}
+                _ynp = BGM.catch_up(store=_bs, force=True)
+                assert (_ynp.get("notice") or {}).get("kind") == "year", \
+                    "没登录小组时年报送达被吞了"
+            finally:
+                BGM._year_notice = _yn_orig
 
             _ACC.logged_in = lambda: True
             _r = BGM.catch_up(store=_bs, today="2026-11-18", force=True)
@@ -9490,10 +9521,27 @@ def run() -> int:
     _yshare_src = _ysrc.split("def share_html(", 1)[1].split("def render_card(", 1)[0]
     assert "<script>" not in _yshare_src and "JS" not in _yshare_src, \
         "分享卡 HTML 不能带动画脚本（必须是静态最终帧）"
-    # 默认皮肤「我的」页也要有年报入口（以前只有方舟皮肤有）
+    # 默认皮肤「我的」页也要有年报入口（以前只有方舟皮肤有）；位置在页首
+    # （之前排在「本地数据」下面、紧挨「关于」，要翻到最底才看得见）
     _mep = _UI.me_page()
     assert "年报" in _mep and 'href="/year"' in _mep, \
         "默认皮肤「我的」页没有年报入口（上线后用户找不到）"
+    assert _mep.index('href="/year"') < _mep.index('<h2>设置</h2>'), \
+        "年报入口又沉到「设置」下面了（应在我的页顶部）"
+    _thm = __import__("garmin_cn.theme", fromlist=["theme"])
+    _thm_cur0 = _thm.current
+    _thm.current = lambda: _thm.ARKNIGHTS
+    try:
+        _mep_ak = _UI.me_page()
+    finally:
+        _thm.current = _thm_cur0
+    assert "年报" in _mep_ak and 'href="/year"' in _mep_ak, \
+        "方舟皮肤「我的」页没有年报入口"
+    _ys0 = _YU.status(_dt.date.today().year)
+    _ys_note = {"locked": "开放预览", "preview": "1 月 1 日解锁完整版",
+                "full": "每屏可单独保存"}.get(_ys0, "")
+    assert _ys_note and _ys_note in _mep and _ys_note in _mep_ak, \
+        "两个皮肤的年报入口状态文案没有跟随解锁时间"
     # 网页版年报路由（/app/year 与单屏卡片）
     _wrsrc = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
     _wa_src = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
@@ -9502,6 +9550,17 @@ def run() -> int:
     assert 'def _year_page(' in _wa_src and 'path == "/app/year"' in _wa_src \
         and "/app/year/card/" in _wa_src and 'href="/year"' in _wa_src, \
         "网页版缺 /app/year 或分享卡路由/链接改写"
+    # 12/31 22 点年报送达：App 本地通知（bg.py → notice）+ 网页推送（tick → year_push）
+    assert 'def year_push(' in _wa_src and 'YEAR_PUSH_MARK' in _wa_src \
+        and "if (now.month, now.day) != (12, 31) or now.hour < 22" in _wa_src \
+        and "/app/year" in _wa_src, \
+        "网页版缺 12/31 22 点年报推送（year_push）"
+    _tksrc = (ROOT / "server/tick.py").read_text(encoding="utf-8")
+    assert "year_push" in _tksrc and "--no-year-push" in _tksrc, \
+        "tick 没挂 12/31 22 点年报推送"
+    _bgsrc_yr = (ROOT / "garmin_cn/bg.py").read_text(encoding="utf-8")
+    assert "YEAR_NOTICE_KEY" in _bgsrc_yr and "_year_notice" in _bgsrc_yr, \
+        "App 后台任务缺 12/31 22 点年报送达"
     # 像素跑者（规约 §5）：生成图抠白底压成小图，内联 data URI，不发子资源
     import base64 as _b64
     import io as _io
