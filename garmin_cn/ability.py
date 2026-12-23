@@ -312,7 +312,7 @@ def _plan_block(data: dict, order: list[str], zones: list[float]) -> str:
     if pc:
         try:
             bits.append(
-                f'比赛配速纪律：{esc(pc.get("label") or "全马")} 前段均 '
+                f'配速纪律：{esc(pc.get("label") or "长距离")} 前段均 '
                 f'{esc(AB.fmt_pace(pc["first_pace"]))}/km，末段均 '
                 f'{esc(AB.fmt_pace(pc["last_pace"]))}/km（后/前 {float(pc["fade"]):.2f}×）；'
                 '下次比赛前 10 km 压到目标配速 +3–5 s/km。')

@@ -164,14 +164,26 @@ def svg_radar(data: dict) -> str:
 # ---------------------------------------------------------------------------
 # 后程维持：比赛后段 / 前段速度（以 1.00 理想线为基准，向左掉速、向右保持）
 # ---------------------------------------------------------------------------
+def _txt_w(s: str) -> float:
+    """按 17.5px 中文字宽粗估字符串宽度（CJK 记 1，ASCII 记半宽）。"""
+    return sum(1.0 if ord(c) > 127 else 0.56 for c in s)
+
+
 def _race_short(r: dict) -> str:
-    n = (r.get("name") or "").replace(" - ", " ").strip()
-    city = n.split(" ")[0] if n else ""
-    for suf in ("白族自治州", "自治州", "市"):
-        if city.endswith(suf):
-            city = city[: -len(suf)]
-    cat = r.get("category") or ""
-    return f"{city}{cat}" if city else (cat or "比赛")
+    """行标题用真实活动名（自动名显示成「城市长距离」），不伪造赛事名。
+
+    以前是取活动名首词 + 距离桶拼成「上海全马 / 合肥半马」，普通长距离
+    看起来像没跑过的比赛（用户截图反馈）。宽 138px 只放得下约 7 个汉字。
+    """
+    label = AB.effort_label(r.get("name"))
+    if _txt_w(label) <= 7.2:
+        return label
+    out = ""
+    for ch in label:
+        if _txt_w(out + ch) > 6.4:
+            break
+        out += ch
+    return (out or label[:1]) + "…"
 
 
 def late_rows_html(races: list[dict]) -> str:
@@ -434,7 +446,7 @@ def build_html(data: dict) -> str:
 <div class="charts">
   <section class="card late">
     <div class="card-h">
-      <h3><u class="idx">02</u> 后程维持 <em>比赛后段 / 前段速度</em></h3>
+      <h3><u class="idx">02</u> 后程维持 <em>长距离后段 / 前段速度</em></h3>
       <span class="pill {"l1" if weak_score < 45 else "soft"}">{_esc((axes.get(weak_k) or {}).get("label") or "")} {weak_score}</span>
     </div>
     {(late_rows_html(meta.get("race_list") or []) if (meta.get("race_list") or []) else '<p class="late-note">还没有可用的比赛后程数据（需要高努力长距离或比赛）。</p>')}
@@ -578,7 +590,7 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
 .late-rows{flex:1;display:flex;flex-direction:column;gap:10px;padding:4px 0 2px;min-height:0}
 .late-row{flex:1;display:grid;grid-template-columns:138px minmax(0,1fr) 78px;align-items:center;column-gap:12px;padding:0 14px;border-radius:14px;background:rgba(126,205,224,.04);border:1px solid rgba(126,205,224,.075)}
 .lr-lab{min-width:0;line-height:1.3}
-.lr-lab b{display:block;font-size:17.5px;font-weight:600;color:#E3F0F6;white-space:nowrap}
+.lr-lab b{display:block;font-size:17.5px;font-weight:600;color:#E3F0F6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lr-lab span{display:block;font-size:12px;color:#6F8A99;margin-top:3px;white-space:nowrap}
 .lr-track{position:relative;height:30px;border-radius:8px;background:rgba(126,205,224,.07)}
 .lr-zero{position:absolute;left:79.17%;top:-4px;bottom:-4px;width:1.5px;background:rgba(237,244,248,.5);z-index:2}

@@ -481,6 +481,34 @@ def interval_fade_sessions(runs, lo, hi):
     return sorted(out, key=lambda x: x["date"])
 
 
+_AUTO_SPORT_TAIL = re.compile(
+    r"^(.+?)\s+(跑步机跑步|跑步机|室内跑步|越野跑|越野|路跑|跑步)$")
+_PLACE_SUFFIX = ("白族自治州", "自治州", "地区", "市")
+
+
+def effort_label(name: str) -> str:
+    """「高努力长距离」的展示名：用活动真实名字，不把普通长距离拼成比赛名。
+
+    佳明 / 高驰的自动活动名是「城市 + 运动类型」（如「西安市 跑步」）。
+    以前展示名取首词再按距离套「全马 / 半马」，普通长距离就成了
+    「上海全马」「合肥半马」——看起来像没跑过的比赛（真机反馈）。
+    """
+    n = str(name or "").strip()
+    if not n:
+        return "长距离"
+    if " - " in n:                 # 佳明自定义名：「西安市 - W4 周六 41.8km@E」
+        n = n.split(" - ", 1)[1].strip()
+    m = _AUTO_SPORT_TAIL.match(n)
+    if m:
+        city = m.group(1).strip()
+        for suf in _PLACE_SUFFIX:
+            if city.endswith(suf) and len(city) > len(suf):
+                city = city[: -len(suf)]
+                break
+        return (city + "长距离") if city else "长距离"
+    return n
+
+
 def race_fade_efforts(runs, lo, hi, hrmax, best5k_t):
     """高努力长距离（≥19km 且平均心率 ≥80% HRmax）的 5km 分段衰减 + Riegel b。"""
     out = []
@@ -1077,10 +1105,8 @@ def build(db_path=None, today=None, data=None):
         _m = sorted(long_races, key=lambda x: x["date"])[-1]
         _bp = _m["block_paces"]
         if len(_bp) >= 4:
-            _city = (_m["name"].split(" ")[0].replace("市", "")
-                     .replace("白族自治州", "").replace("-", "").strip())
             pacing_case = {"date": _m["date"], "name": _m["name"],
-                           "label": f"{_city}全马" if _city else "全马",
+                           "label": effort_label(_m["name"]),
                            "first_pace": round(mean(_bp[:3])),
                            "last_pace": round(mean(_bp[-2:])),
                            "fade": round(_m["fade"], 2), "blocks": _bp}
@@ -1738,7 +1764,7 @@ def detail_gaps(db_path=None, today=None, days: int = 270, max_try: int = 2) -> 
 # 评估口径/算法版本：改 assess 的计算逻辑（补 gap、hrmax 兜底……）时 +1，
 # 让各端磁盘里的 `ability_build_*.json` 旧快照立刻失效（指纹里不含它时，
 # 库文件没变就会一直命中旧结果——2026-12-23 高驰修复后必须重算）。
-BUILD_REV = 2
+BUILD_REV = 3      # 3：高努力长距离展示名改真实活动名（不再拼「城市全马/半马」）
 
 
 def _build_fp(db_path: Path) -> str:

@@ -13548,6 +13548,26 @@ def run() -> int:
         [{"date": "2026-01-01", "name": "x 全马", "fade": "—"}]), \
         "fade 为 '—' 时不该画出后程条"
     assert "wk-chart" in _ABSH.weeks_html([]), "空周量列表周图崩了"
+    # 高努力长距离的展示名：必须用真实活动名，不能把「城市 跑步」自动名拼成
+    # 「城市全马 / 城市半马」——用户看到的是一堆没跑过的比赛名（真机反馈）
+    assert AS.effort_label("西安市 跑步") == "西安长距离" \
+        and AS.effort_label("大理白族自治州 跑步") == "大理长距离" \
+        and AS.effort_label("西安市 - W4 周六 41.8km@E") == "W4 周六 41.8km@E" \
+        and AS.effort_label("2026上海马拉松") == "2026上海马拉松", \
+        "高努力长距离展示名不对（自动名应显示为城市长距离，自定义名保留）"
+    _lbl = _ABSH._race_short({"name": "太原市 跑步", "category": "全马"})
+    assert _lbl == "太原长距离" and "全马" not in _lbl and "半马" not in _lbl, \
+        "后程维持行标题仍把普通长距离拼成比赛名"
+    _lr_html = _ABSH.late_rows_html(
+        [{"date": "2026-09-27", "name": "太原市 跑步", "category": "全马",
+          "km": 42.5, "dur": "3:20:00", "hr": 172, "fade": 0.88}])
+    assert "太原长距离" in _lr_html and "太原全马" not in _lr_html \
+        and "text-overflow:ellipsis" in _ABSH.build_html(_c1), \
+        "后程维持行渲染没用真实活动名或长名没截断"
+    _agsrc_lbl = (ROOT / "garmin_cn/assess.py").read_text(encoding="utf-8")
+    assert '"label": effort_label(_m["name"])' in _agsrc_lbl \
+        and "比赛配速纪律" not in (ROOT / "garmin_cn/ability.py").read_text(encoding="utf-8"), \
+        "配速纪律文案还在用拼出来的「城市全马」或「比赛」措辞"
 
     # ---- 高驰用户评估明细：按来源走 coros.fetch_detail，不显示「佳明未登录」 ----
     import tempfile as _tfc
