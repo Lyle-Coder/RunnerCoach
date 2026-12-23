@@ -177,6 +177,43 @@ def v_vo2max_from_vdot(vdot):
 # ---------------------------------------------------------------------------
 # 数据加载
 # ---------------------------------------------------------------------------
+def _minetti_cost(grade: float) -> float:
+    """Minetti (2002) 单位距离能量代价 C(i)，J/(kg·m)；平地 C(0)=3.6。"""
+    i = max(-0.30, min(0.30, grade))
+    return (155.4 * i ** 5 - 30.4 * i ** 4 - 43.3 * i ** 3
+            + 46.3 * i ** 2 + 19.5 * i + 3.6)
+
+
+def _ensure_gap(pts: list) -> None:
+    """给没有 gap（坡度等效速度）的时序补 GAP，原地写入。
+
+    佳明明细自带 `directGradeAdjustedSpeed`（build_series 写进点里的 `gap`）；
+    高驰的 frequencyList 没有这一列（coros_activity 写成 `gap=None`）。
+    不补的话 `clean_steady_runs` / `moving_long_metrics` 会整条跳过——
+    高驰用户的表现就是「长跑 ≥90 min 0 次」、有氧效率回归没样本、
+    后程维持没有高努力长跑。有 ele/dist 时按 Minetti 坡度代价换算
+    v_gap = v·C(i)/C(0)；没有高程就按平地（gap=spd），不丢这条课。
+    """
+    if not pts or any(num(x.get("gap")) is not None for x in pts[:60]):
+        return                       # 佳明已自带 gap，不动
+    pe = pd = None
+    for x in pts:
+        g = num(x.get("gap"))
+        s = num(x.get("spd"))
+        en, dn = num(x.get("ele")), num(x.get("dist"))
+        if g is None and s is not None and s > 0:
+            grade = 0.0
+            if pe is not None and pd is not None and en is not None and dn is not None:
+                dd = dn - pd
+                if 4 <= dd <= 400:
+                    grade = (en - pe) / dd
+            x["gap"] = s * (_minetti_cost(grade) / 3.6)
+        if en is not None and dn is not None:
+            pe, pd = en, dn
+        else:
+            pe = pd = None
+
+
 def load_all(db_path):
     con = sqlite3.connect(str(db_path))
     con.row_factory = sqlite3.Row
@@ -197,6 +234,20 @@ def load_all(db_path):
             d["_p"] = json.loads(d.get("payload") or "{}")
         except ValueError:
             d["_p"] = {}
+        # 高驰列表接口没有 maxHr（只有 avgHr）→ 入库时 activities.max_hr 是 NULL；
+        # 明细 summary（row_metrics）里其实有。这里补上缺的列，否则
+        # robust_hrmax 永远回落到 190，心率分区 / 最佳 1 km / 后程筛选全跟着错。
+        rm = (d["_p"] or {}).get("row_metrics")
+        if isinstance(rm, dict):
+            for k in ("avg_hr", "max_hr", "ascent", "distance_m", "duration_s",
+                      "pace_s_km", "load", "calories", "aerobic_te",
+                      "anaerobic_te"):
+                v = rm.get(k)
+                if v is not None and d.get(k) in (None, 0, ""):
+                    d[k] = v
+        pts = ((d["_p"] or {}).get("series") or {}).get("points") or []
+        if pts:
+            _ensure_gap(pts)
         acts.append(d)
     con.close()
     return daily, acts
@@ -205,6 +256,14 @@ def load_all(db_path):
 def robust_hrmax(runs):
     vals = sorted(num(r.get("max_hr")) for r in runs
                   if num(r.get("max_hr")) and (num(r.get("duration_s")) or 0) >= 600)
+    if not vals:
+        # 高驰列表没有 maxHr、又还没补到明细时：退回逐点心率的最高值
+        for r in runs:
+            pts = ((r.get("_p") or {}).get("series") or {}).get("points") or []
+            m = max((num(x.get("hr")) or 0 for x in pts), default=0)
+            if m > 0:
+                vals.append(float(m))
+        vals.sort()
     if not vals:
         return 190.0
     idx = max(0, int(len(vals) * 0.995) - 1)
@@ -1676,9 +1735,15 @@ def detail_gaps(db_path=None, today=None, days: int = 270, max_try: int = 2) -> 
     return out
 
 
+# 评估口径/算法版本：改 assess 的计算逻辑（补 gap、hrmax 兜底……）时 +1，
+# 让各端磁盘里的 `ability_build_*.json` 旧快照立刻失效（指纹里不含它时，
+# 库文件没变就会一直命中旧结果——2026-12-23 高驰修复后必须重算）。
+BUILD_REV = 2
+
+
 def _build_fp(db_path: Path) -> str:
     """整库指纹：SQL 关键统计（活动条数/总距离/最大 id + 日数据条数/静息心率合计）
-    + 库文件状态（mtime_ns/size，含 SQLite 的 -wal/-shm）。
+    + 库文件状态（mtime_ns/size，含 SQLite 的 -wal/-shm）+ 评估口径版本。
 
     为什么还要文件状态：同步补齐心率/分圈/睡眠/HRV 等**明细**时，条数与合计
     可能全都不变，只靠 SQL 统计会让 `cached()` 把旧快照当成新数据（真机现象：
@@ -1703,7 +1768,7 @@ def _build_fp(db_path: Path) -> str:
             st_parts.append(f"{st.st_mtime_ns}:{st.st_size}")
         except OSError:
             pass
-    return base + "|" + ",".join(st_parts)
+    return f"r{BUILD_REV}|" + base + "|" + ",".join(st_parts)
 
 
 def cached(db_path=None, today=None):

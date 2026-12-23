@@ -384,6 +384,23 @@ class Store:
                 json.dumps(payload, ensure_ascii=False),
             ),
         )
+        # 高驰列表接口没有 maxHr（只有 avgHr），activities.max_hr 入库时是 NULL；
+        # 明细 summary 的 row_metrics 里有。落明细时把活动表里还空着的列补回去
+        # （只补 NULL/空，不覆盖列表口径），否则「能力评估」的 HRmax 会一直
+        # 回落到默认 190，心率分区、最佳 1 km、后程筛选都会偏。
+        rm = payload.get("row_metrics") or {}
+        if isinstance(rm, dict) and rm:
+            cols = ("avg_hr", "max_hr", "ascent", "load", "calories",
+                    "pace_s_km", "aerobic_te", "anaerobic_te")
+            for col in cols:
+                v = rm.get(col)
+                if v is None:
+                    continue
+                self.conn.execute(
+                    f"UPDATE activities SET {col}=? WHERE activity_id=?"
+                    f" AND ({col} IS NULL OR {col}='')",
+                    (v, str(activity_id)),
+                )
         self.conn.commit()
 
     def get_detail(self, activity_id: str) -> dict | None:

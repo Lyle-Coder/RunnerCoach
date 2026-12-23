@@ -13727,9 +13727,65 @@ def run() -> int:
         assert _bd2["axes"]["recovery"]["metrics"][2][2] == "—" \
             and "证据不足" in _bd2["axes"]["recovery"]["one"], \
             "recovery 缺 hard_share/balanced 时渲染不对或崩溃"
+    # ---- 高驰数据缺列：gap / max_hr（2026-12-23 用户反馈「长跑 0 次、1 km 比 5 km 还慢」）----
+    # 高驰 frequencyList 没有 gap（GAP 坡度等效速度）、列表接口没有 maxHr：
+    # 不补的话 moving_long_metrics/clean_steady_runs 整条跳过、hrmax 回落 190。
+    _pts_c = [{"t": i * 5, "spd": 3.0, "hr": 150,
+               "ele": 100.0 + i * 0.5, "dist": i * 15.0, "gap": None}
+              for i in range(10)]
+    AS._ensure_gap(_pts_c)
+    assert all(x["gap"] is not None for x in _pts_c), "高驰时序没补 gap"
+    assert _pts_c[5]["gap"] > 3.0, "上坡的坡度等效速度应高于实际速度"
+    _pts_flat = [{"t": i, "spd": 3.2, "hr": 140, "ele": None,
+                  "dist": None, "gap": None} for i in range(5)]
+    AS._ensure_gap(_pts_flat)
+    assert abs(_pts_flat[0]["gap"] - 3.2) < 1e-6, "没有高程时 gap 应按平地=spd"
+    _pts_g = [{"t": i, "spd": 3.0, "hr": 150, "gap": 3.5 + i * 0.01}
+              for i in range(8)]
+    AS._ensure_gap(_pts_g)
+    assert abs(_pts_g[0]["gap"] - 3.5) < 1e-9, "佳明自带 gap 被改写了"
+    _pts_long = [{"t": i * 5, "spd": 3.0, "hr": 150, "ele": 100.0,
+                  "dist": i * 15.0, "gap": None} for i in range(100)]
+    AS._ensure_gap(_pts_long)
+    _mm = AS.moving_long_metrics({"duration_s": 7200,
+                                  "_p": {"series": {"points": _pts_long}}})
+    assert _mm and _mm["moving_min"] > 0, "补 gap 后高驰长跑仍算不出来"
+    _coros_like = {"activity_id": "c1", "date": "2026-12-01", "type": "running",
+                   "name": "高驰长跑", "duration_s": 7200, "distance_m": 20000,
+                   "avg_hr": 150, "max_hr": None, "start_ts": "", "_raw": {},
+                   "_p": {"series": {"points": [dict(x) for x in _pts_c * 10]}}}
+    assert AS.long_runs_stats([_coros_like], "2026-12-01", "2026-12-01"), \
+        "高驰 ≥90 min 长跑没被统计进来（gap 补齐后仍跳过）"
+    assert AS.robust_hrmax([{"duration_s": 1200, "max_hr": None,
+                             "_p": {"series": {"points": [{"hr": 150},
+                                                           {"hr": 182}]}}}]) == 182.0, \
+        "max_hr 缺时没退回逐点心率最高值"
+    _agsrc2 = (ROOT / "garmin_cn/assess.py").read_text(encoding="utf-8")
+    assert "BUILD_REV" in _agsrc2 and "r{BUILD_REV}|" in _agsrc2, \
+        "评估缓存指纹没带口径版本（改算法后旧快照还会命中）"
+    _sd_dir = Path(tempfile.mkdtemp())
+    try:
+        from garmin_cn.store import Store as _SDStore
+        _sd = _SDStore(_sd_dir / "t.db")
+        _sd.upsert_activity({"activity_id": "c9", "date": "2026-11-28",
+                             "start_ts": "", "type": "running", "name": "t",
+                             "duration_s": 3600, "distance_m": 10000,
+                             "avg_hr": 150, "max_hr": None, "source": "coros"})
+        _sd.save_detail("c9", {"summary": {},
+                               "row_metrics": {"max_hr": 171.0, "avg_hr": 150.0}})
+        assert _sd.get_activity("c9").get("max_hr") == 171.0, \
+            "高驰明细的 max_hr 没回写 activities（评估 hrmax 会回落 190）"
+        _sd.conn.close()
+    finally:
+        shutil.rmtree(_sd_dir, ignore_errors=True)
     _aa3src = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     assert "ability_topup(cap=3, budget=2.5)" in _aa3src, \
         "同步收尾没挂评估明细懒补"
+    assert _aa3src.count("ability_topup(cap=3, budget=2.5)") >= 2, \
+        "coros_sync 没挂评估明细懒补（高驰旧课永远缺 laps/series）"
+    _wssrc = (ROOT / "server/web_sync.py").read_text(encoding="utf-8")
+    assert 'source != "coros"' in _wssrc, \
+        "网页版同步给高驰也跑佳明明细预热（A._client 无会话会直接跳）"
     assert "if incremental and _sync_needs_full():" in _aa3src \
         and "def _sync_needs_full()" in _aa3src, \
         "首次同步没关闭增量 10 天截断（新用户会只落 10 天 daily）"

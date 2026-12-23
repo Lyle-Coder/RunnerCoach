@@ -2195,9 +2195,22 @@ def coros_sync(days: int = 30, email: str = "", password: str = "") -> dict:
         from . import diag as _dg
 
         _dg.log_exc("coros_mcp.sleep", e)
+    # 同步收尾顺手补几条评估用的旧活动明细——和 `_sync_with_body` 里给佳明挂的
+    # 那一段是同一个理由：高驰的明细也只在「点开某次活动」时才抓，旧课缺
+    # laps/series 会让能力评估的 5 km 连续跑 / 长跑 / 心率分区缺证据、分数
+    # 失真（2026-12-23 用户反馈「数据错误」）。高驰走 REST 通道，由
+    # `ability_topup` 按来源分派；失败不影响同步结果。
+    tp = {}
+    try:
+        tp = ability_topup(cap=3, budget=2.5)
+    except Exception as e:      # noqa: BLE001
+        from . import diag as _dg2
+
+        _dg2.log_exc("coros.ability_topup", e)
     return {"ok": True, "daily": r.get("daily", 0), "activities": r.get("activities", 0),
             "range": r.get("range"), "relogged": r.get("relogged", False),
-            "sleep_days": sleep_days}
+            "sleep_days": sleep_days,
+            "details_filled": int(tp.get("filled") or 0)}
 
 
 # ---------------------------------------------------------------- 同步

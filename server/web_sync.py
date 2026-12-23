@@ -127,8 +127,10 @@ def main() -> int:
     # `activity_detail`（轨迹 + 分段），而它只在打开图纸时才按需抓。登录态
     # 一旦被 App 的新登录顶掉（佳明一个账号同时只认最新会话），没缓存的图就
     # 永远打不开。趁这次登录态还有效，把最近几条先存进库，之后过期也能出图。
-    # 补历史不抓活动明细：那是「打开图纸」的预热，一次六张图只会拖慢补全
-    if out["ok"] and action != "backfill":
+    # 补历史不抓活动明细：那是「打开图纸」的预热，一次六张图只会拖慢补全。
+    # 高驰跳过这一步：`coros_sync` 收尾已按来源走 REST 通道补过评估明细
+    # （见 appapi.ability_topup），这里再走佳明客户端只会报错。
+    if out["ok"] and action != "backfill" and source != "coros":
         try:
             out["details"] = _prefetch_details(A, limit=6)
         except Exception as e:      # noqa: BLE001 - 抓明细失败不能影响同步结果
