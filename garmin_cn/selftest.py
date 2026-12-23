@@ -13568,6 +13568,26 @@ def run() -> int:
     assert '"label": effort_label(_m["name"])' in _agsrc_lbl \
         and "比赛配速纪律" not in (ROOT / "garmin_cn/ability.py").read_text(encoding="utf-8"), \
         "配速纪律文案还在用拼出来的「城市全马」或「比赛」措辞"
+    # 评分下方那句话（headline）：结论必须跟着最弱维度变，
+    # 以前尾巴固定「跑得快，不等于比赛后程也快」，谁看都是同一句（真机反馈）
+    _hl_aero = AS.headline_text([(88, "speed"), (82, "recovery")], (61, "aerobic"))
+    _hl_late = AS.headline_text([(88, "speed"), (82, "recovery")], (61, "late"))
+    _hl_rec = AS.headline_text([(88, "speed"), (82, "recovery")], (61, "recovery"))
+    assert _hl_aero != _hl_late and _hl_aero != _hl_rec and _hl_late != _hl_rec, \
+        "headline 对不同最弱维度还是同一句话"
+    assert "有氧引擎" in _hl_aero and "比赛后程" not in _hl_aero, \
+        "最弱是有氧时 headline 没给有氧结论（还在用固定后程那句）"
+    assert set(AS._WEAK_TAIL) == set(AS.RADAR_ORDER) \
+        and len(set(AS._WEAK_TAIL.values())) == len(AS.RADAR_ORDER), \
+        "六个维度的结论尾巴不齐或重复"
+    assert "比较均衡" in AS.headline_text([(80, "speed"), (78, "recovery")], (74, "aerobic")), \
+        "分差很小时 headline 没走均衡话术"
+    assert "headline = headline_text(_rest[:2], weak)" in _agsrc_lbl \
+        and "是天花板：跑得快" not in _agsrc_lbl, \
+        "build 里 headline 没接动态结论（又写死尾巴）"
+    _hl_real = _c1["profile"]["headline"]
+    assert any(x in _hl_real for x in ("是天花板：", "领先", "有足够证据")), \
+        "真实 build 的 headline 缺失或格式不对"
 
     # ---- 高驰用户评估明细：按来源走 coros.fetch_detail，不显示「佳明未登录」 ----
     import tempfile as _tfc

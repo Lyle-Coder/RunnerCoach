@@ -152,6 +152,42 @@ AXIS_META = {
 }
 RADAR_ORDER = ["aerobic", "speed", "climb", "endurance", "late", "recovery"]
 
+# 评分下方那句话的结论尾巴：必须跟着最弱项走。以前尾巴固定写「跑得快，
+# 不等于比赛后程也快」，最弱项是有氧 / 恢复 / 爬坡的人看到的也是同一句。
+_WEAK_TAIL = {
+    "aerobic": "速度是门票，有氧引擎决定能跑多远——先把长距离底子垫起来。",
+    "speed": "耐力够用，缺的是把配速提起来的上限——补几条间歇/阈值课见效最快。",
+    "climb": "平路已经够用，爬坡是最直接能提分的那一维。",
+    "endurance": "速度有了，但距离一拉长就掉档——耐力底盘还得再垫厚。",
+    "late": "跑得快，不等于比赛后程也快。",
+    "recovery": "练得下去还要恢复得回来——先把恢复底盘补上，训练才吃得下。",
+}
+
+
+def _sv(v) -> str:
+    return "—" if v is None else str(int(round(float(v))))
+
+
+def _weak_tail(weak_key: str, top_val=None, weak_val=None) -> str:
+    k = weak_key if weak_key in _WEAK_TAIL else "late"
+    if (top_val is not None and weak_val is not None
+            and (float(top_val) - float(weak_val)) < 8):
+        return "六维比较均衡，把最弱项再抬一档就是最直接的提分点。"
+    return _WEAK_TAIL[k]
+
+
+def headline_text(strong, weak) -> str:
+    """评分下方的一句话：强项/最弱项 + 按最弱维度给出的结论。
+
+    `strong` 是不含最弱项的前两名 `[(分数, key), (分数, key)]`，
+    `weak` 是最弱项 `(分数, key)`。
+    """
+    (v1, k1), (v2, k2) = strong[0], strong[1]
+    wv, wk = weak
+    return (f"{AXIS_META[k1]['short']} {_sv(v1)}、{AXIS_META[k2]['short']} {_sv(v2)} 是底盘，"
+            f"{AXIS_META[wk]['short']} {_sv(wv)} 是天花板："
+            + _weak_tail(wk, v1, wv))
+
 
 # ---------------------------------------------------------------------------
 # 理论公式
@@ -1083,14 +1119,27 @@ def build(db_path=None, today=None, data=None):
         or [(None, "aerobic")]
     if len(strong) < 2:                 # 只算出一个维度时不炸 headline：第二项复用第一项
         strong = strong + [strong[0]]
+    _desc = sorted([(v, k) for k, v in scores.items() if v is not None], reverse=True)
+    _rest = [x for x in _desc if x[1] != weak[1]]     # 去掉最弱项后的强项顺序
+    if len(_rest) >= 2:
+        headline = headline_text(_rest[:2], weak)
+    elif len(_rest) == 1:
+        headline = (f"{AXIS_META[_rest[0][1]]['short']} {_sv(_rest[0][0])} 领先，"
+                    f"{AXIS_META[weak[1]]['short']} {_sv(weak[0])} 落后："
+                    + _weak_tail(weak[1], _rest[0][0], weak[0]))
+    else:
+        headline = (f"目前只有{AXIS_META[weak[1]]['short']} {_sv(weak[0])} 有足够证据；"
+                    "再攒几次跑步，其他维度才评得出来。")
     if weak[1] == "late" and long_races and half_races and late_fade is not None and b5_cur:
         summary = (f"{AXIS_META[strong[0][1]]['short']}（{sc(strong[0][0])}）和 {AXIS_META[strong[1][1]]['short']}（{sc(strong[1][0])}）是强项；"
                    f"后程维持只有 {sc(weak[0])} 分，是当前最值得投入的短板——"
                    f"5 km {fmt_time(b5_cur['t'])}、半马 {half_times} 后段都稳，但全马 {long_times} 后半程只剩前段约 {late_fade * 100:.0f}% 的速度。")
     else:
-        summary = (f"综合 {ov} 分（{ov_level}）；当前最弱项是{AXIS_META[weak[1]]['short']}（{sc(weak[0])}）。")
-    headline = (f"{AXIS_META[strong[0][1]]['short']} {sc(strong[0][0])}、{AXIS_META[strong[1][1]]['short']} {sc(strong[1][0])} 是底盘，"
-                f"{AXIS_META[weak[1]]['short']} {sc(weak[0])} 是天花板：跑得快，不等于比赛后程也快。")
+        _gap = ((float(strong[0][0]) - float(weak[0]))
+                if (strong[0][0] is not None and weak[0] is not None) else None)
+        summary = (f"综合 {ov} 分（{ov_level}）；当前最弱项是{AXIS_META[weak[1]]['short']}（{sc(weak[0])}）"
+                   + (f"，比最强的{AXIS_META[strong[0][1]]['short']}（{sc(strong[0][0])}）低 {_gap:.0f} 分。"
+                      if _gap is not None and _gap >= 1 else "。"))
 
     profile = {
         "overall_road": ov, "overall_trail": sc(ov_trail),
@@ -1764,7 +1813,7 @@ def detail_gaps(db_path=None, today=None, days: int = 270, max_try: int = 2) -> 
 # 评估口径/算法版本：改 assess 的计算逻辑（补 gap、hrmax 兜底……）时 +1，
 # 让各端磁盘里的 `ability_build_*.json` 旧快照立刻失效（指纹里不含它时，
 # 库文件没变就会一直命中旧结果——2026-12-23 高驰修复后必须重算）。
-BUILD_REV = 3      # 3：高努力长距离展示名改真实活动名（不再拼「城市全马/半马」）
+BUILD_REV = 4      # 4：headline 结论尾巴按最弱维度变化（不再固定「比赛后程」）
 
 
 def _build_fp(db_path: Path) -> str:
