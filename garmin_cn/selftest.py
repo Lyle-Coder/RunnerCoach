@@ -9534,6 +9534,12 @@ def run() -> int:
     for _kid in ("first_marathon", "long", "speed", "frequent", "weekend",
                  "night", "morning", "start"):
         assert _kid in _ykw, f"关键词 {_kid} 没有专属动效分支"
+    # 后三屏节奏（习惯 / 关键词 / 总成绩单）：不能再回到整盘齐闪、徽章和正文一起淡入
+    for _need in ("transform: 'scale(.3)'", "delay: 40 + 18 * k",
+                  "i === 10 ? 280 : 0", "i === 11 ? 1000 : 600",
+                  "yr-slot.end .yr-run{animation-delay:.78s}",
+                  "360 + k * 70"):
+        assert _need in _ysrc, f"后三屏动效缺 {_need!r}"
     _shell_html = _YU._shell("<div class='slot'></div>", "t", cls="deck")
     assert _shell_html.count("<i></i>") == 12 and 'class="yr-prog"' in _shell_html, \
         "故事页缺 12 段进度轨"

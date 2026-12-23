@@ -408,6 +408,8 @@ body{overflow-x:hidden}
   to{opacity:1;transform:translateX(0) scale(1)}}
 .deck.anim .slot.on .yr-run{
   animation:y-run-in 420ms cubic-bezier(.2,.7,.2,1) both}
+/* 尾屏跑者最后入场：等里程滚完（1s）再出现，别和数字一起抢 */
+.deck.anim .slot.on .yr-slot.end .yr-run{animation-delay:.78s}
 @keyframes y-go-in{from{opacity:0;transform:translateX(-6px)}
   to{opacity:1;transform:translateX(0)}}
 .deck.anim .slot.on .yr-go{animation:y-go-in 240ms cubic-bezier(.2,.7,.2,1) both}
@@ -460,13 +462,13 @@ JS = r"""
          {duration: dur, delay: delay || 0, easing: 'ease-out', fill: 'both'});
   }
   function fadeIn(el, dur, delay, dy){
-    anim(el, [
+    return anim(el, [
       {opacity: 0, transform: 'translateY(' + (dy || 0) + 'px)'},
       {opacity: 1, transform: 'translateY(0)'}
     ], {duration: dur, delay: delay || 0, easing: 'cubic-bezier(.2,.7,.2,1)',
         fill: 'backwards'});
   }
-  function countUp(el){
+  function countUp(el, dur){
     if (!el) return;
     if (el._yraw === undefined) {
       var n0 = el.firstChild;
@@ -485,7 +487,8 @@ JS = r"""
       if (comma) s = s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
       return s;
     }
-    var t0 = 0, dur = 600;
+    var t0 = 0;
+    dur = dur || 600;
     function step(ts){
       if (!t0) t0 = ts;
       var k = Math.min(1, (ts - t0) / dur);
@@ -505,34 +508,47 @@ JS = r"""
     var rects = [].slice.call(bg.querySelectorAll('g[stroke] rect'));
     var dots = [].slice.call(bg.querySelectorAll('circle[fill="currentColor"]'));
     var cells = [].slice.call(bg.querySelectorAll('g[stroke="none"] rect'));
+    // 光晕比徽章慢半拍地铺开（原来跟正文一起 240ms 淡入，像被硬切出来）
+    var halo = scr.querySelector('.halo');
+    if (halo) {
+      keep(anim(halo, [
+        {opacity:0, transform:'translate(-50%,-50%) scale(.72)'},
+        {opacity:1, transform:'translate(-50%,-50%) scale(1)'}
+      ], {duration:900, easing:'cubic-bezier(.16,.84,.32,1)', fill:'backwards'}));
+    }
+    // 徽章容器单独走 520ms，等它落稳（D 之后）母题才开始演
+    var cen = scr.querySelector('.center');
+    if (cen) keep(fadeIn(cen, 520, 40, 16));
+    var D = 280;
     function pop(el, dur, delay, dy, dx){
       if (!el) return;
       keep(anim(el, [
-        {opacity:0, transform:'translate(' + (dx||0) + 'px,' + (dy||0) + 'px) scale(.92)'},
+        {opacity:0, transform:'translate(' + (dx||0) + 'px,' + (dy||0) + 'px) scale(.86)'},
         {opacity:1, transform:'translate(0,0) scale(1)'}
-      ], {duration:dur||360, delay:delay||0,
-          easing:'cubic-bezier(.2,.7,.2,1)', fill:'backwards'}));
+      ], {duration:dur||480, delay:(delay||0)+D,
+          easing:'cubic-bezier(.16,.84,.32,1)', fill:'backwards'}));
     }
     function light(el, k){
       keep(anim(el, [{opacity:0},{opacity:1}],
-        {duration:180, delay:8*k, easing:'linear', fill:'backwards'}));
+        {duration:320, delay:D + 6*k, easing:'cubic-bezier(.2,.7,.2,1)',
+         fill:'backwards'}));
     }
     if (kid === 'first_marathon') {
-      pop(paths[0] || bg, 360);                       // 绶带展开
+      pop(paths[0] || bg, 480);                       // 绶带展开
     } else if (kid === 'long') {
-      pop(dots[0], 360, 0, 0, -18);                   // 远点从左移到右
+      pop(dots[0], 480, 0, 0, -18);                   // 远点从左移到右
     } else if (kid === 'speed') {
-      paths.slice(0,3).forEach(function(el,k){ draw(el, 500, 120*k); }); // 线依次划入
+      paths.slice(0,3).forEach(function(el,k){ draw(el, 620, D + 120*k); }); // 线依次划入
     } else if (kid === 'frequent') {
-      cells.forEach(function(el,k){ light(el, k); });  // 点阵依次亮（8 ms/格）
+      cells.forEach(function(el,k){ light(el, k); });  // 点阵依次亮（6 ms/格）
     } else if (kid === 'weekend') {
-      rects.slice(0,2).forEach(function(el,k){ pop(el, 360, 120*k); }); // 两块错峰
+      rects.slice(0,2).forEach(function(el,k){ pop(el, 480, 140*k); }); // 两块错峰
     } else if (kid === 'night' || kid === 'morning') {
-      pop(paths[kid === 'morning' ? 1 : 0], 360, 0, 10); // 月牙 / 半日升起
+      pop(paths[kid === 'morning' ? 1 : 0], 480, 0, 10); // 月牙 / 半日升起
     } else if (kid === 'start') {
-      pop(dots[0], 360, 0, -10);                      // 点落到线上
+      pop(dots[0], 480, 0, -10);                      // 点落到线上
     } else {
-      paths.forEach(function(el){ draw(el, 900); });  // 箭头 / 山脊 / 脉冲线描绘
+      paths.forEach(function(el){ draw(el, 1000, D); }); // 箭头 / 山脊 / 脉冲线描绘
     }
   }
   function play(slot){
@@ -544,23 +560,34 @@ JS = r"""
     if (!scr) return;
     var i = slots.indexOf(slot);
 
-    // 1) 通用进场：240ms + 12px 上移；最多 4 组 stagger（60ms）
+    // 1) 通用进场：240ms + 12px 上移；最多 4 组 stagger（60ms）。
+    //    后三屏的主动效各自排了节奏，先从这里摘掉，避免两套动画互相打架。
     var sel = ['.kick', '.big', '.tag', '.lead', '.cover-ring', '.center',
                '.kwev', '.chips', '.four', '.stat3', '.pbrow', '.spark',
                '.mapbox', '.area', '.bars', '.clockwrap', '.bodylines',
                '.axis', '.note', '.mini', '.row', '.wm-year', '.save', '.halo',
                '.yr-slot', '.foot'];
+    var skip = [];
+    if (i === 9) skip = ['.clockwrap', '.stat3'];
+    else if (i === 10) skip = ['.center', '.halo'];
+    else if (i === 11) skip = ['.chips', '.row', '.note', '.wm-year'];
     var seen = [];
     sel.forEach(function(ss){
+      if (skip.indexOf(ss) >= 0) return;
       [].forEach.call(scr.querySelectorAll(ss), function(el){
         if (seen.indexOf(el) < 0) seen.push(el);
       });
     });
     seen.forEach(function(el, k){
       if (k > 11) return;
-      keep(fadeIn(el, 240, Math.min(k, 3) * 60, 12));
+      // 关键词屏：正文等徽章落稳（280ms）后再依次进场，不再跟徽章抢第一眼
+      var d0 = i === 10 ? 280 : 0;
+      var step = i === 10 ? 70 : 60;
+      keep(fadeIn(el, 240, d0 + Math.min(k, 3) * step, 12));
     });
-    [].forEach.call(scr.querySelectorAll('.big'), countUp);
+    [].forEach.call(scr.querySelectorAll('.big'), function(el){
+      countUp(el, i === 11 ? 1000 : 600);
+    });
 
     // 2) 每屏只有一个主动效（数字滚动之外）。
     //    封面/结尾的主动效是像素跑者的一次性跨步（CSS），这里不再叠第二个。
@@ -612,15 +639,40 @@ JS = r"""
                    easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards'}));
       });
     } else if (i === 9) {
+      // 24 小时钟：从 0 点顺时针扫一圈，指针由内圈向外长出。
+      // 原来是 24 根一起淡入，像整盘闪一下；现在是雷达式扫描，扫完正好停在峰值时刻。
       [].forEach.call(scr.querySelectorAll('.clockwrap svg line'), function(el, k){
         var op = 1;
         try { op = parseFloat(getComputedStyle(el).opacity) || 1; } catch (e) {}
-        keep(anim(el, [{opacity: 0}, {opacity: op}],
-                  {duration: 180, delay: Math.min(k * 10, 300),
-                   easing: 'linear', fill: 'backwards'}));
+        el.style.transformBox = 'view-box';
+        el.style.transformOrigin = el.getAttribute('x1') + 'px '
+                                 + el.getAttribute('y1') + 'px';
+        keep(anim(el, [{opacity: 0, transform: 'scale(.3)'},
+                       {opacity: op, transform: 'scale(1)'}],
+                  {duration: 460, delay: 40 + 18 * k,
+                   easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards'}));
       });
+      var st3 = scr.querySelector('.stat3');
+      if (st3) keep(fadeIn(st3, 420, 620, 10));
     } else if (i === 10) {
       kwPlay(scr, keep);
+    } else if (i === 11) {
+      // 总成绩单：里程滚完再落徽章、两行数字和结尾那句，跑者最后入场
+      var wm = scr.querySelector('.wm-year');
+      if (wm) keep(anim(wm, [{opacity: 0}, {opacity: .055}],
+                        {duration: 900, delay: 140, easing: 'ease-out',
+                         fill: 'backwards'}));
+      [].forEach.call(scr.querySelectorAll('.chips span'), function(el, k){
+        keep(anim(el, [{opacity: 0, transform: 'translateY(8px) scale(.94)'},
+                       {opacity: 1, transform: 'translateY(0) scale(1)'}],
+                  {duration: 420, delay: 360 + k * 70,
+                   easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards'}));
+      });
+      [].forEach.call(scr.querySelectorAll('.row'), function(el, k){
+        keep(fadeIn(el, 460, 540 + k * 90, 10));
+      });
+      var nt = scr.querySelector('.note');
+      if (nt) keep(fadeIn(nt, 520, 780, 10));
     }
   }
   var cur = -1, raf = 0;
