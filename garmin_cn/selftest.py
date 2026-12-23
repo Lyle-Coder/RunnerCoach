@@ -9496,6 +9496,47 @@ def run() -> int:
     assert 'def _year_page(' in _wa_src and 'path == "/app/year"' in _wa_src \
         and "/app/year/card/" in _wa_src and 'href="/year"' in _wa_src, \
         "网页版缺 /app/year 或分享卡路由/链接改写"
+    # 像素跑者（规约 §5）：唯一一套 36×38 网格，两帧一次性跨步，不循环
+    for _fr in (_YA.RUNNER_A, _YA.RUNNER_B):
+        assert len(_fr) == 38 and all(len(r) == 36 for r in _fr), \
+            "像素跑者必须逐格落在 36×38 网格上"
+        assert set("".join(_fr)) <= set(".BSK"), "像素跑者用了三种颜色以外的字符"
+    assert set(_YA.RUNNER_COLOR) == {"B", "S", "K"}, "像素跑者颜色 token 不齐"
+    _runner = _YA.runner(2)
+    assert 'width="72" height="76"' in _runner \
+        and 'shape-rendering="crispEdges"' in _runner \
+        and 'class="yr-f1"' in _runner and 'class="yr-f2"' in _runner, \
+        "像素跑者不是 2× inline SVG 或没有两帧"
+    assert _runner.count("<rect") < 200, "像素跑者单屏 DOM 节点超红线"
+    assert 'data-kw="frequent"' in _YA.badge("frequent"), \
+        "徽章缺 data-kw，关键词屏选不到专属动效"
+    # 只出现在封面右下 / 结尾左侧，中段数据屏不出现
+    _screens_html = "".join(inner for _, _, inner in _YU._screens(_demo, _kind))
+    assert _screens_html.count('class="yr-slot') == 2 \
+        and 'yr-slot cover' in _screens_html and 'yr-slot end' in _screens_html, \
+        "像素跑者出现位置不符合规约 §5"
+    # 进度轨 / 跑者跨步 / 手势提示 / 关键词专属动效（规约 §7、§9）
+    for _need in ("@keyframes y-run-1", "@keyframes y-run-2", "@keyframes y-go-in",
+                  ".yr-prog", "--prog-acc", "y-go-in 240ms",
+                  "function kwPlay", "getAttribute('data-kw')",
+                  "addEventListener('keydown'", ".yr-go{animation:none}"):
+        assert _need in _ysrc, f"年报动效层缺 {_need!r}"
+    _ykw = _ysrc.split("function kwPlay(", 1)[1].split("function play(", 1)[0]
+    for _kid in ("first_marathon", "long", "speed", "frequent", "weekend",
+                 "night", "morning", "start"):
+        assert _kid in _ykw, f"关键词 {_kid} 没有专属动效分支"
+    _shell_html = _YU._shell("<div class='slot'></div>", "t", cls="deck")
+    assert _shell_html.count("<i></i>") == 12 and 'class="yr-prog"' in _shell_html, \
+        "故事页缺 12 段进度轨"
+    assert 'class="yr-prog"' not in _YU._shell("x", "t", cls="wrapdeck"), \
+        "平铺预览页不该有进度轨"
+    assert 'yr-go' not in _YU._cover(_demo, "share") \
+        and 'yr-prog' not in _yshare_src, \
+        "分享卡不该有手势提示或进度点（规约 §10.9）"
+    # 减少动效：静态最终帧
+    assert ".deck.anim .slot.on .yr-run .yr-f2," in _ysrc \
+        and "@media (prefers-reduced-motion:reduce)" in _ysrc, \
+        "减少动效模式没有把跑者跨步置为静态最终帧"
 
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
     # 只在显式配了 RC_RELAY_USER 时生效；密码只在这条链路上临时传递。

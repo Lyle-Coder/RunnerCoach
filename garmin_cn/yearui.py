@@ -351,8 +351,8 @@ body{overflow-x:hidden}
   box-shadow:inset 0 0 0 28px transparent;pointer-events:none}
 .cover-ring:after{content:"";position:absolute;inset:34px;border-radius:50%;
   border:1px dashed rgba(255,255,255,.06)}
-.summaryscr .big,.summaryscr .lead,.summaryscr .chips,.summaryscr .row{
-  position:relative;z-index:1}
+.summaryscr .big,.summaryscr .lead,.summaryscr .chips,.summaryscr .row,
+.summaryscr .note,.summaryscr .idx{position:relative;z-index:1}
 .kwbig{font-size:40px;font-weight:700;letter-spacing:-1px;line-height:1.1;
   margin-top:6px}
 .kwev{font-size:12px;color:var(--ink-3);margin-top:8px;line-height:1.7}
@@ -372,6 +372,31 @@ body{overflow-x:hidden}
 @media (max-width:420px){
   .deck{padding:10px 12px}
 }
+/* ---- 12 屏进度轨：只在故事 deck 的 body 层，分享卡不渲染（规约 §10.9） ---- */
+.yr-prog{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);
+  display:flex;gap:4px;z-index:5;pointer-events:none}
+.yr-prog i{width:16px;height:2px;border-radius:2px;
+  background:rgba(255,255,255,.14);
+  transition:background 220ms ease-out,opacity 220ms ease-out,
+    transform 220ms cubic-bezier(.2,.7,.2,1)}
+.yr-prog i.past{background:var(--prog-acc,var(--brand-ink));opacity:.42}
+.yr-prog i.on{background:var(--prog-acc,var(--brand-ink));opacity:1;
+  transform:scaleY(2)}
+/* ---- 像素跑者（规约 §5）：封面右下、结尾左侧，中段数据屏不出现 ---- */
+.yr-slot{position:absolute;z-index:0;pointer-events:none}
+.yr-slot.cover{right:20px;bottom:62px}
+.yr-slot.end{left:22px;bottom:54px}
+.summaryscr .note,.summaryscr .save{margin-left:84px}
+.share .yr-slot{opacity:.72}
+.share .yr-slot.cover{bottom:30px}
+.share .yr-slot.end{bottom:26px}
+/* 默认就是跨步的结束帧（f2）；无动画/减少动效/分享卡都显示这一帧 */
+.yr-run .yr-f1{opacity:0}
+.yr-run .yr-f2{opacity:1}
+.yr-go{display:inline-block;margin-left:6px;color:var(--acc)}
+/* 关键词母题的 scale .92→1 要以自身中心为原点，不能从 SVG 左上角收缩 */
+.deck.anim .slot.on .yw-badge g[stroke] > *{
+  transform-box:fill-box;transform-origin:50% 50%}
 /* ---- 动效层：只作用于故事 deck（JS 加上 .anim 后）；分享卡没有 .anim，
    永远是静态最终帧。规矩见 docs/年报美术与动效规约.md §7。 ---- */
 .deck.anim .slot{opacity:.5;transition:opacity 160ms ease-in}
@@ -380,9 +405,20 @@ body{overflow-x:hidden}
 .deck.anim .slot.on .mapbox svg g[fill="var(--acc)"] rect{
   animation:y-map-in 220ms linear both;
   animation-delay:calc(var(--i) * var(--step, 2.5ms))}
+@keyframes y-run-1{0%,45%{opacity:1}55%,100%{opacity:0}}
+@keyframes y-run-2{0%,45%{opacity:0}55%,100%{opacity:1}}
+.deck.anim .slot.on .yr-run .yr-f1{animation:y-run-1 420ms linear both}
+.deck.anim .slot.on .yr-run .yr-f2{animation:y-run-2 420ms linear both}
+@keyframes y-go-in{from{opacity:0;transform:translateX(-6px)}
+  to{opacity:1;transform:translateX(0)}}
+.deck.anim .slot.on .yr-go{animation:y-go-in 240ms cubic-bezier(.2,.7,.2,1) both}
 @media (prefers-reduced-motion:reduce){
   .deck.anim .slot{opacity:1;transition:none}
   .deck.anim .slot.on .mapbox svg g[fill="var(--acc)"] rect{animation:none}
+  .deck.anim .slot.on .yr-run .yr-f1,
+  .deck.anim .slot.on .yr-run .yr-f2,
+  .deck.anim .slot.on .yr-go{animation:none}
+  .yr-prog i{transition:none}
 }
 """
 
@@ -411,8 +447,6 @@ JS = r"""
       if (n) n.scrollIntoView({behavior:'smooth', inline:'center', block:'nearest'});
     });
   });
-  if (reduce) return;
-
   function anim(el, frames, opts){
     if (!el || !el.animate) return null;
     try { return el.animate(frames, opts); } catch (e) { return null; }
@@ -464,7 +498,47 @@ JS = r"""
     node.nodeValue = fmt(0);
     requestAnimationFrame(step);
   }
+  // 关键词屏：规约 §9 每个关键词只允许一个母题 + 一条动效
+  function kwPlay(scr, keep){
+    var bg = scr.querySelector('.yw-badge');
+    if (!bg) return;
+    var kid = bg.getAttribute('data-kw') || 'start';
+    var paths = [].slice.call(bg.querySelectorAll('g[stroke="currentColor"] path'));
+    var rects = [].slice.call(bg.querySelectorAll('g[stroke] rect'));
+    var dots = [].slice.call(bg.querySelectorAll('circle[fill="currentColor"]'));
+    var cells = [].slice.call(bg.querySelectorAll('g[stroke="none"] rect'));
+    function pop(el, dur, delay, dy, dx){
+      if (!el) return;
+      keep(anim(el, [
+        {opacity:0, transform:'translate(' + (dx||0) + 'px,' + (dy||0) + 'px) scale(.92)'},
+        {opacity:1, transform:'translate(0,0) scale(1)'}
+      ], {duration:dur||360, delay:delay||0,
+          easing:'cubic-bezier(.2,.7,.2,1)', fill:'backwards'}));
+    }
+    function light(el, k){
+      keep(anim(el, [{opacity:0},{opacity:1}],
+        {duration:180, delay:8*k, easing:'linear', fill:'backwards'}));
+    }
+    if (kid === 'first_marathon') {
+      pop(paths[0] || bg, 360);                       // 绶带展开
+    } else if (kid === 'long') {
+      pop(dots[0], 360, 0, 0, -18);                   // 远点从左移到右
+    } else if (kid === 'speed') {
+      paths.slice(0,3).forEach(function(el,k){ draw(el, 500, 120*k); }); // 线依次划入
+    } else if (kid === 'frequent') {
+      cells.forEach(function(el,k){ light(el, k); });  // 点阵依次亮（8 ms/格）
+    } else if (kid === 'weekend') {
+      rects.slice(0,2).forEach(function(el,k){ pop(el, 360, 120*k); }); // 两块错峰
+    } else if (kid === 'night' || kid === 'morning') {
+      pop(paths[kid === 'morning' ? 1 : 0], 360, 0, 10); // 月牙 / 半日升起
+    } else if (kid === 'start') {
+      pop(dots[0], 360, 0, -10);                      // 点落到线上
+    } else {
+      paths.forEach(function(el){ draw(el, 900); });  // 箭头 / 山脊 / 脉冲线描绘
+    }
+  }
   function play(slot){
+    if (reduce) return;              // 减少动效：CSS 已置静态最终帧
     if (slot._ya) slot._ya.forEach(function(a){ try { a.cancel(); } catch (e) {} });
     slot._ya = [];
     function keep(a){ if (a) slot._ya.push(a); }
@@ -476,7 +550,8 @@ JS = r"""
     var sel = ['.kick', '.big', '.tag', '.lead', '.cover-ring', '.center',
                '.kwev', '.chips', '.four', '.stat3', '.pbrow', '.spark',
                '.mapbox', '.area', '.bars', '.clockwrap', '.bodylines',
-               '.axis', '.note', '.mini', '.row', '.wm-year', '.save', '.halo'];
+               '.axis', '.note', '.mini', '.row', '.wm-year', '.save', '.halo',
+               '.yr-slot', '.foot'];
     var seen = [];
     sel.forEach(function(ss){
       [].forEach.call(scr.querySelectorAll(ss), function(el){
@@ -489,15 +564,9 @@ JS = r"""
     });
     [].forEach.call(scr.querySelectorAll('.big'), countUp);
 
-    // 2) 每屏只有一个主动效（数字滚动之外）
-    if (i === 0) {
-      var cr = scr.querySelector('.cover-ring');
-      if (cr) { cr.style.transformOrigin = '50% 50%';
-        keep(anim(cr, [{transform: 'scale(.92)', opacity: 0},
-                       {transform: 'scale(1)', opacity: 1}],
-                  {duration: 600, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards'}));
-      }
-    } else if (i === 2) {
+    // 2) 每屏只有一个主动效（数字滚动之外）。
+    //    封面/结尾的主动效是像素跑者的一次性跨步（CSS），这里不再叠第二个。
+    if (i === 2) {
       draw(scr.querySelector('.area polyline'), 900, 80);
       var ap = scr.querySelector('.area path');
       if (ap) keep(anim(ap, [{opacity: 0}, {opacity: 1}],
@@ -547,23 +616,11 @@ JS = r"""
                    easing: 'linear', fill: 'backwards'}));
       });
     } else if (i === 10) {
-      var bg = scr.querySelector('.yw-badge');
-      if (bg) {
-        bg.style.transformOrigin = '50% 50%';
-        keep(anim(bg, [{transform: 'scale(.92)', opacity: 0},
-                       {transform: 'scale(1)', opacity: 1}],
-                  {duration: 360, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards'}));
-        [].forEach.call(bg.querySelectorAll('path'), function(el, k){
-          draw(el, 900, 120 + k * 80);
-        });
-      }
-    } else if (i === 11) {
-      var wm = scr.querySelector('.wm-year');
-      if (wm) keep(anim(wm, [{opacity: 0}, {opacity: .055}],
-                        {duration: 600, delay: 120, easing: 'ease-out', fill: 'backwards'}));
+      kwPlay(scr, keep);
     }
   }
   var cur = -1, raf = 0;
+  var prog = document.querySelector('.yr-prog');
   function pick(){
     raf = 0;
     var r = deck.getBoundingClientRect();
@@ -576,8 +633,25 @@ JS = r"""
     if (best < 0 || best === cur) return;
     cur = best;
     slots.forEach(function(s, k){ s.classList.toggle('on', k === best); });
+    if (prog) {
+      var scr = slots[best].querySelector('.scr');
+      var acc = scr ? scr.style.getPropertyValue('--acc') : '';
+      if (acc) prog.style.setProperty('--prog-acc', acc);
+      [].forEach.call(prog.children, function(el, k){
+        el.classList.toggle('on', k === best);
+        el.classList.toggle('past', k < best);
+      });
+    }
     play(slots[best]);
   }
+  addEventListener('keydown', function(e){
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    var n = cur + (e.key === 'ArrowRight' ? 1 : -1);
+    if (n < 0 || n >= slots.length) return;
+    e.preventDefault();
+    slots[n].scrollIntoView({behavior: reduce ? 'auto' : 'smooth',
+                             inline:'center', block:'nearest'});
+  });
   deck.classList.add('anim');
   deck.addEventListener('scroll', function(){
     if (!raf) raf = requestAnimationFrame(pick);
@@ -625,13 +699,16 @@ def _ark_year() -> str:
     return ARK_YEAR_CSS
 
 def _shell(body: str, title: str, cls: str = "deck") -> str:
+    # 进度轨在 body 层：只在横向故事 deck 上有意义，分享卡/锁定页/平铺页都不渲染
+    prog = ('<div class="yr-prog" aria-hidden="true">' + "<i></i>" * 12
+            + "</div>") if cls == "deck" else ""
     return (
         '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,'
         'viewport-fit=cover"><title>' + esc(title) + '</title>'
         '<style>' + CSS + (_ark_year() if _ark_on() else '') + '</style></head><body>'
-        f'<div class="{cls}">{body}</div>'
-        f'<script>{JS}</script></body></html>')
+        f'<div class="{cls}">{body}</div>' + prog
+        + '<script>\n' + JS + '\n</script></body></html>')
 
 
 def _slot(inner: str, mode: str) -> str:
@@ -675,6 +752,8 @@ def _cover(f, mode) -> str:
     else:
         lead = ('从第一公里，到今年的最后一次收操。<br>'
                 '这一年的数字，都在后面。')
+    foot = ('<div class="foot" style="margin-top:12px">点击继续 · 共 12 屏'
+            '<span class="yr-go">→</span></div>') if mode != "share" else ""
     return ('<div class="cover-ring"></div>'
             f'<span class="tag">你的第 {nth} 个跑步年</span>{pv}'
             f'<div class="year">{f.year}</div>'
@@ -685,7 +764,7 @@ def _cover(f, mode) -> str:
             'stroke="rgba(156,198,255,.35)" stroke-width="1.5" stroke-dasharray="3 5"/>'
             '<circle cx="2" cy="68" r="3" fill="var(--ok)"/>'
             '<circle cx="318" cy="26" r="3" fill="var(--brand-ink)"/></svg>'
-            '<div class="foot" style="margin-top:12px">点击继续 · 共 12 屏</div>')
+            f'<div class="yr-slot cover">{yearart.runner(2)}</div>{foot}')
 
 
 def _totals(f, mode) -> str:
@@ -1126,7 +1205,8 @@ def _summary(f, kw, mode) -> str:
             f'<div class="row"><b>{(f.longest or {}).get("km", 0)} km</b>'
             '<span>单次最长</span></div></div>'
             '<div class="grow"></div>'
-            f'<div class="note">{f.year + 1}，继续跑。</div>')
+            f'<div class="note">{f.year + 1}，继续跑。</div>'
+            f'<div class="yr-slot end">{yearart.runner(2)}</div>')
 
 
 def _screens(f, kw, mode="story"):
