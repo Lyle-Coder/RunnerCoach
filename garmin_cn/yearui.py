@@ -390,9 +390,8 @@ body{overflow-x:hidden}
 .share .yr-slot{opacity:.72}
 .share .yr-slot.cover{bottom:30px}
 .share .yr-slot.end{bottom:26px}
-/* 默认就是跨步的结束帧（f2）；无动画/减少动效/分享卡都显示这一帧 */
-.yr-run .yr-f1{opacity:0}
-.yr-run .yr-f2{opacity:1}
+/* 生成图的像素块放大时不许被插值糊掉；无动画/分享卡直接显示这一帧 */
+.yr-run{display:block;image-rendering:pixelated}
 .yr-go{display:inline-block;margin-left:6px;color:var(--acc)}
 /* 关键词母题的 scale .92→1 要以自身中心为原点，不能从 SVG 左上角收缩 */
 .deck.anim .slot.on .yw-badge g[stroke] > *{
@@ -405,18 +404,17 @@ body{overflow-x:hidden}
 .deck.anim .slot.on .mapbox svg g[fill="var(--acc)"] rect{
   animation:y-map-in 220ms linear both;
   animation-delay:calc(var(--i) * var(--step, 2.5ms))}
-@keyframes y-run-1{0%,45%{opacity:1}55%,100%{opacity:0}}
-@keyframes y-run-2{0%,45%{opacity:0}55%,100%{opacity:1}}
-.deck.anim .slot.on .yr-run .yr-f1{animation:y-run-1 420ms linear both}
-.deck.anim .slot.on .yr-run .yr-f2{animation:y-run-2 420ms linear both}
+@keyframes y-run-in{from{opacity:0;transform:translateX(-10px) scale(.96)}
+  to{opacity:1;transform:translateX(0) scale(1)}}
+.deck.anim .slot.on .yr-run{
+  animation:y-run-in 420ms cubic-bezier(.2,.7,.2,1) both}
 @keyframes y-go-in{from{opacity:0;transform:translateX(-6px)}
   to{opacity:1;transform:translateX(0)}}
 .deck.anim .slot.on .yr-go{animation:y-go-in 240ms cubic-bezier(.2,.7,.2,1) both}
 @media (prefers-reduced-motion:reduce){
   .deck.anim .slot{opacity:1;transition:none}
   .deck.anim .slot.on .mapbox svg g[fill="var(--acc)"] rect{animation:none}
-  .deck.anim .slot.on .yr-run .yr-f1,
-  .deck.anim .slot.on .yr-run .yr-f2,
+  .deck.anim .slot.on .yr-run,
   .deck.anim .slot.on .yr-go{animation:none}
   .yr-prog i{transition:none}
 }

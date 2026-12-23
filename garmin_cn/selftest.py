@@ -9496,18 +9496,21 @@ def run() -> int:
     assert 'def _year_page(' in _wa_src and 'path == "/app/year"' in _wa_src \
         and "/app/year/card/" in _wa_src and 'href="/year"' in _wa_src, \
         "网页版缺 /app/year 或分享卡路由/链接改写"
-    # 像素跑者（规约 §5）：唯一一套 36×38 网格，两帧一次性跨步，不循环
-    for _fr in (_YA.RUNNER_A, _YA.RUNNER_B):
-        assert len(_fr) == 38 and all(len(r) == 36 for r in _fr), \
-            "像素跑者必须逐格落在 36×38 网格上"
-        assert set("".join(_fr)) <= set(".BSK"), "像素跑者用了三种颜色以外的字符"
-    assert set(_YA.RUNNER_COLOR) == {"B", "S", "K"}, "像素跑者颜色 token 不齐"
+    # 像素跑者（规约 §5）：生成图抠白底压成小图，内联 data URI，不发子资源
+    import base64 as _b64
+    import io as _io
+    from PIL import Image as _PILImage
+    _png = _b64.b64decode(_YA.RUNNER_PNG)
+    assert _png.startswith(b"\x89PNG"), "像素跑者不是 PNG"
+    _pim = _PILImage.open(_io.BytesIO(_png))
+    assert _pim.size == (72, 86) and _pim.info.get("transparency") is not None, \
+        "像素跑者不是透明底 72×86 小图"
+    assert len(_YA.RUNNER_PNG) < 4000, "内联跑者图太大"
     _runner = _YA.runner(2)
-    assert 'width="72" height="76"' in _runner \
-        and 'shape-rendering="crispEdges"' in _runner \
-        and 'class="yr-f1"' in _runner and 'class="yr-f2"' in _runner, \
-        "像素跑者不是 2× inline SVG 或没有两帧"
-    assert _runner.count("<rect") < 200, "像素跑者单屏 DOM 节点超红线"
+    assert '<img' in _runner and 'src="data:image/png;base64,' in _runner \
+        and 'width="72" height="86"' in _runner, \
+        "像素跑者必须内联 data URI（省流代理会掐图片子资源）"
+    assert 'image-rendering:pixelated' in _ysrc, "放大没有保住像素块"
     assert 'data-kw="frequent"' in _YA.badge("frequent"), \
         "徽章缺 data-kw，关键词屏选不到专属动效"
     # 只出现在封面右下 / 结尾左侧，中段数据屏不出现
@@ -9516,7 +9519,7 @@ def run() -> int:
         and 'yr-slot cover' in _screens_html and 'yr-slot end' in _screens_html, \
         "像素跑者出现位置不符合规约 §5"
     # 进度轨 / 跑者跨步 / 手势提示 / 关键词专属动效（规约 §7、§9）
-    for _need in ("@keyframes y-run-1", "@keyframes y-run-2", "@keyframes y-go-in",
+    for _need in ("@keyframes y-run-in", "y-run-in 420ms", "@keyframes y-go-in",
                   ".yr-prog", "--prog-acc", "y-go-in 240ms",
                   "function kwPlay", "getAttribute('data-kw')",
                   "addEventListener('keydown'", ".yr-go{animation:none}"):
@@ -9534,9 +9537,9 @@ def run() -> int:
         and 'yr-prog' not in _yshare_src, \
         "分享卡不该有手势提示或进度点（规约 §10.9）"
     # 减少动效：静态最终帧
-    assert ".deck.anim .slot.on .yr-run .yr-f2," in _ysrc \
+    assert ".deck.anim .slot.on .yr-run," in _ysrc \
         and "@media (prefers-reduced-motion:reduce)" in _ysrc, \
-        "减少动效模式没有把跑者跨步置为静态最终帧"
+        "减少动效模式没有把跑者入场置为静态最终帧"
 
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
     # 只在显式配了 RC_RELAY_USER 时生效；密码只在这条链路上临时传递。

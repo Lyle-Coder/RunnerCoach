@@ -94,123 +94,45 @@ def badge(kid: str, size: int = 96, cls: str = "") -> str:
 
 
 # ---------------------------------------------------------------------------
-# 像素跑者（规约 §5）：唯一一套 36×38 网格形象，只出现在封面右下与结尾左侧。
-# 两帧是「一次性跨步」的首尾姿势，不是循环动画；坐标永远是 36×38 绝对值，
-# 放大只改 width/height（2× / 5×），不按倍数重算装备偏移。
+# 像素跑者（规约 §5）：唯一一套形象，AI 生成的像素风 PNG，抠白底后压成
+# 调色板小图（72×86，约 1.5 KB），以 data URI 内联，不发子资源请求
+# （省流代理会掐图片请求，见 MEMORY.md）。只出现在封面右下与结尾左侧。
+# 动效是单帧一次性入场（420ms 位移淡入），不循环、不切帧。
 # ---------------------------------------------------------------------------
-RUNNER_W, RUNNER_H = 36, 38
-RUNNER_COLOR = {"B": "var(--brand-ink)",     # 躯干 / 装备
-               "S": "var(--warn)",           # 皮肤（低饱和：靠 fill-opacity 压）
-               "K": "var(--ok)"}             # 鞋
-RUNNER_A = (
-    "....................................",
-    "....................................",
-    "....................................",
-    ".....................BBBBBB.........",
-    "....................BBBBBBB.........",
-    "....................BBSSSSS.........",
-    "....................BBSSSSS.........",
-    "....................BBSSSSS.........",
-    "......................SSSSS.........",
-    "......................SSSSS.........",
-    "............SS.........SSS..........",
-    "............SSSSS......SS...........",
-    "..............SSS....BBBBBB.........",
-    ".................BBB.BBBBBBB........",
-    ".................BBBBBBBBBBB........",
-    "....................BBBBBB.SSS......",
-    "...................BBBBBB..SSSS.....",
-    "...................BBBBBB....SS.....",
-    "..................BBBBBB............",
-    "..................BBBBB.............",
-    ".................BBBBB..............",
-    ".................BBBBB..............",
-    "................BBBBB...............",
-    "...............BBBBBB...............",
-    "..............BBB..BBB..............",
-    ".............BBB....BBB.............",
-    "............BBB......BBB............",
-    "...........BBB........BBB...........",
-    "........KKKKKK.........BBB..........",
-    "........KKKKKK..........BBB.........",
-    ".........................KKKKKK.....",
-    ".........................KKKKKK.....",
-    "....................................",
-    "....................................",
-    "....................................",
-    "....................................",
-    "....................................",
-    "....................................",
+RUNNER_PNG = (
+    "iVBORw0KGgoAAAANSUhEUgAAAEgAAABWCAMAAABb7yCeAAAAwFBMVEX///////79///3+Pa8xM6v"
+    "tMqZsdiLseGksM2Mr9+Lr9998LJ38a5+67B07KxqxqBrwZ9+t8VmvJfzrIb0qYPzqIP0p4Lxp4L0"
+    "poHxpYHup4WWrdOJrd2Hrd2Hq9uEqdntoX7cknXajG7Xi23UjG3ViWuCmsZ1lsZzk8NyksRxkMJu"
+    "kMNvj8JujcBrjL7If2W+dlu+c1i9cle9b1OJf5FmhbS0a1Jff65YdaBQapREWoI/Unw7UXw6TXcs"
+    "OFoAAADVTUlPAAAAQHRSTlP/////////////////////////////////////////////////////"
+    "//////////////////////////////8AwnuxRAAABINJREFUeNrN11tzqkgQAOA8bMUDqMFw56By"
+    "FVExXFaUoOb//6vtZlDRgBInD9uV0kKoLz3XHl6+OsVxv98X+/2h/YmXzlBRFNTQodjM/f1+Ppsd"
+    "D4cDBQRGuICPuQ9pFVTQbLEoipk/o4IOhz0GGp/HIwUEg3VyCiroeDwQybIsQaAYNYQOCNm/AMFf"
+    "UXguPSToelGoihBFvwKpChWEFECKpGiSILQ1rjukKxpCkkS1aLMosixFU1SZcvVncWJZGkAqLZRm"
+    "tq1p2vNQjwT0cRTDzH5+PzpBuhBB49wnIE34d7PxZ/+8QlRJTWezZyAdIf+1Dk39n0GmqZt6CTFM"
+    "j8FA6M8f+Pg7uTymC48gGSaxoiPEGixaLMv2TlF7THoEqYqiaARiMR8WPPaE1R6T70MaphPHSTKb"
+    "Tg0DEtrtjDKAYs5QHKeqJMt3IVhTegLxdzqdAMQANBmPxyVVgxJNuQ8peppk56tdni+XEwikypQI"
+    "lSZJHNd7qQFSIJs6FC6nkBtQhnFpHIHuZ6SkSXq+yvN8vS6dyZhIDIFQ0tT7fVRvWrCE2G5JSuPe"
+    "dldBpmler7zGjLILtFyGYQlNy27anSBVewhpSv1qsQrDsIKAms8tS5RFUZQ069ES0bQrKAzXZ2gM"
+    "kG2JkixJsmreh0zT826h9aVpHx+wMynK9TONkKw4ditkACTCxO8IuW1NMwCKBLEbhP8vqpVB7OuQ"
+    "DD/MounXVxRFjVXy5dvgI5TURo3Mo3JiGwDFHaG4vj5gFi0RmoxhyAz27uZ+CyW3EMakbBfzIyjL"
+    "atP6axEsFsHcL3cj5mfQdZRQnhsTamhBILKrUUCfnxsS6/X6QSXtCG3Wm04Qzw8Gg4a7cz8IgqoO"
+    "bTYdoDee44bNfRQsoR5BReo9aFwFvXH9ZggyYsri1jWjfn84vGncdrVaoYS7IlZJaN64EzS4yWlD"
+    "nAoi0n3o/R3zGQqCa9W3h024zHN4tfL93W7KYP0AiXkADQnkXkMhQgFCE5YU7PacThAMP0Lu9Z72"
+    "mft+mRGUbqzevdfXVuid5ANfeBgXbPu8zFYYUCCRykvr3tBdQ6Jgn3KaLxYh9HYF7QBiH0LD4WhE"
+    "qp4IFNT0OC5XR7iqFq3vQ1fB19yHqiZ2gkSAoKgnJbRahQQK5hDQ8f5DqL7V2hhpattJFGNK5crY"
+    "wvbme44HrRflxlP7Nyh2MNLUcWCTx4zCC+S60HYIuQOEguO4WeY4cZRA48j+sVuHQWABhEwz9O0X"
+    "x/U8xDzHtj8+rioMViJRlmW1E+SRAOobhJKstvRRw29wGHNKx264CS9JqtrwGtkO2fQQdhRE8500"
+    "hbe27pDXCiXJzyDPsdsyMjWtO9QeaQaQKtJDWWaa8PJADwGVJKr48DDaDZJgpfwClKay/BsQhGXJ"
+    "8v8LihMRukmoDh5QgTjuaQh3ZY4rrziM5yCc+q5lcRyPB6I+NxiNnoVsF6A+987zmA411KeHeP6d"
+    "60MgM8Jq9jSER5gz9EoNQdN6I4p5VIdGlBD/hq0CpjrpPAuVFs/TLpHq4FmH/gPSqSL3kBrAwwAA"
+    "AABJRU5ErkJggg=="
 )
-RUNNER_B = (
-    "....................................",
-    "....................................",
-    "....................................",
-    ".....................BBBBBB.........",
-    "....................BBBBBBB.........",
-    "....................BBSSSSS.........",
-    "....................BBSSSSS.........",
-    "....................BBSSSSS.........",
-    "......................SSSSS.........",
-    "......................SSSSS.........",
-    ".......................SSS...SS.....",
-    ".......................SS..SSSS.....",
-    ".....................BBBBBBSSS......",
-    ".....................BBBBBBB........",
-    ".................BBBBBBBBB..........",
-    ".................BBBBBBBBB..........",
-    "..............SSS..BBBBBB...........",
-    "............SSSSS..BBBBBB...........",
-    "............SS....BBBBBB............",
-    "..................BBBBB.............",
-    ".................BBBBB..............",
-    ".................BBBBB..............",
-    "................BBBBB...............",
-    "...............BBBBBB...............",
-    "................BBBB................",
-    "................BBBB................",
-    "...............BBBBBB...............",
-    "..............BBB..BBB..............",
-    ".............BBB....BBB.............",
-    "........KKKKKKB......KKKKKK.........",
-    "........KKKKKK.......KKKKKK.........",
-    "....................................",
-    "....................................",
-    "....................................",
-    "....................................",
-    "....................................",
-    "....................................",
-    "....................................",
-)
-
-
-def _runner_rects(frame) -> str:
-    """把字符网格按行合并成同色水平段，控制单屏 DOM 节点数。"""
-    out = []
-    for y, row in enumerate(frame):
-        row = row.ljust(RUNNER_W, ".")[:RUNNER_W]
-        x = 0
-        while x < RUNNER_W:
-            c = row[x]
-            if c == "." or c not in RUNNER_COLOR:
-                x += 1
-                continue
-            x2 = x + 1
-            while x2 < RUNNER_W and row[x2] == c:
-                x2 += 1
-            op = ' fill-opacity=".78"' if c == "S" else ""
-            out.append(f'<rect x="{x}" y="{y}" width="{x2 - x}" height="1" '
-                       f'fill="{RUNNER_COLOR[c]}"{op}/>')
-            x = x2
-    # 一条 rect 一行：别把生成数据压成超长单行（上下文闸门 / 写盘守卫）
-    return "\n".join(out)
 
 
 def runner(scale: int = 2, cls: str = "") -> str:
-    """inline SVG 像素跑者；`.yr-f1`/`.yr-f2` 供一次性跨步动效切换。"""
+    """inline data URI 像素跑者；36×43 逻辑网格，放大只改 width/height。"""
     s = max(1, int(scale))
-    return (f'<svg class="yr-run {cls}" viewBox="0 0 36 38" '
-            f'width="{RUNNER_W * s}" height="{RUNNER_H * s}" '
-            'shape-rendering="crispEdges" aria-hidden="true">'
-            f'<g class="yr-f1">{_runner_rects(RUNNER_A)}</g>'
-            f'<g class="yr-f2">{_runner_rects(RUNNER_B)}</g></svg>')
+    return (f'<img class="yr-run {cls}" alt="" aria-hidden="true" '
+            f'width="{36 * s}" height="{43 * s}" '
+            f'src="data:image/png;base64,{RUNNER_PNG}">')
