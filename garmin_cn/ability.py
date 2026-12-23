@@ -86,10 +86,18 @@ def radar_svg(axes: dict, weak_key: str | None = None, *, home: bool = False) ->
         x, y = pt(i, R)
         out.append(f'<line x1="{cx:.1f}" y1="{cy:.1f}" x2="{x:.1f}" y2="{y:.1f}" '
                    f'style="stroke:var(--line);stroke-width:1"/>')
-    out.append('<polygon points="'
-               + " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
-               + '" style="fill:var(--brand);fill-opacity:.16;stroke:var(--brand);'
-                 'stroke-width:2.2;stroke-linejoin:round"/>')
+    # 多边形只连有证据的维度：缺证据（None）不能画到圆心，否则看起来像 0 分
+    _valid = [(i, pts[i]) for i in range(n) if vals[i] is not None]
+    if len(_valid) >= 2:
+        out.append('<polygon points="'
+                   + " ".join(f"{x:.1f},{y:.1f}" for _, (x, y) in _valid)
+                   + '" style="fill:var(--brand);fill-opacity:.16;stroke:var(--brand);'
+                     'stroke-width:2.2;stroke-linejoin:round"/>')
+    elif len(_valid) == 1:
+        _x, _y = _valid[0][1]
+        out.append(f'<circle cx="{_x:.1f}" cy="{_y:.1f}" r="4" '
+                   'style="fill:var(--brand);fill-opacity:.16;stroke:var(--brand);'
+                   'stroke-width:2"/>')
     for i, k in enumerate(RADAR_ORDER):
         v = vals[i]
         if v is None:
@@ -348,6 +356,9 @@ def render(data: dict) -> str:
                          key=lambda k: -float(scores[k]))[:2]
     wl = "、".join(f"{SHORT[k]} {_sc(scores[k])}" for k in strong_keys) or "—"
     ww = f"{SHORT[weak_key]} {_sc((axes.get(weak_key) or {}).get('score'))}"
+    # 缺证据的维度（score=None）：雷达显示「—」，综合分按剩余权重归一，不按 0 分扣
+    missing = [SHORT[k] for k in RADAR_ORDER if scores.get(k) is None]
+    _miss_note = (f"；缺证据不计入综合：{'、'.join(missing)}" if missing else "")
 
     def wtxt(w):
         return " / ".join(f"{SHORT[k]}{int(round(float(w.get(k) or 0) * 100))}"
@@ -392,14 +403,14 @@ def render(data: dict) -> str:
         '<div class="abp-goal-row">'
         f'<button type="button" class="abp-goal on" data-ab-goal="road" '
         f'data-score="{_sc(p.get("overall_road"))}" data-level="{esc(p.get("level") or "—")}" '
-        f'data-cls="{esc(road_cls)}" data-note="{esc("路跑权重：" + wtxt(p.get("weights_road") or {}))}">'
+        f'data-cls="{esc(road_cls)}" data-note="{esc("路跑权重：" + wtxt(p.get("weights_road") or {}) + _miss_note)}">'
         f'路跑 <b>{_sc(p.get("overall_road"))}</b></button>'
         f'<button type="button" class="abp-goal" data-ab-goal="trail" '
         f'data-score="{_sc(p.get("overall_trail"))}" data-level="{esc(trail_lbl)}" '
-        f'data-cls="{esc(trail_cls)}" data-note="{esc("越野权重：" + wtxt(p.get("weights_trail") or {}))}">'
+        f'data-cls="{esc(trail_cls)}" data-note="{esc("越野权重：" + wtxt(p.get("weights_trail") or {}) + _miss_note)}">'
         f'越野 <b>{_sc(p.get("overall_trail"))}</b></button>'
         f'<span class="abp-goal-note" id="abp-goal-note">'
-        f'{esc("路跑权重：" + wtxt(p.get("weights_road") or {}))}</span>'
+        f'{esc("路跑权重：" + wtxt(p.get("weights_road") or {}) + _miss_note)}</span>'
         '</div>'
         f'<div class="abp-headline">{esc(p.get("headline") or "")}</div>'
         f'<div class="abp-summary">{esc(p.get("summary") or "")}</div>'
@@ -429,7 +440,9 @@ def render(data: dict) -> str:
         f'<div class="abp-radar-wrap">{radar_svg(axes, weak_key)}</div>'
         '<div class="abp-radar-foot"><span><i></i><b>六维当前分</b></span>'
         f'<span>强项：{esc(wl)}</span><span>短板：{esc(ww)}</span>'
-        '<span>六维并非正交；看的是不同证据</span></div></section>')
+        + (f'<span>缺证据：{esc("、".join(missing))}（显示 —，不计入综合）</span>'
+           if missing else '')
+        + '<span>六维并非正交；看的是不同证据</span></div></section>')
 
     # ---- 02 分项卡（按分数升序）
     parts.append(

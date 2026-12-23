@@ -13588,6 +13588,26 @@ def run() -> int:
     _hl_real = _c1["profile"]["headline"]
     assert any(x in _hl_real for x in ("是天花板：", "领先", "有足够证据")), \
         "真实 build 的 headline 缺失或格式不对"
+    # 缺证据的维度（爬升=无爬楼/坡重复课 → score=None）：分享卡不能画成 0 分魔点，
+    # 评估页与分享卡都要写明「— / 不计入综合（越野按其余维度归一）」
+    _cm_d = _copy.deepcopy(_c1)
+    _cm_d["scores"]["climb"] = None
+    _cm_d["axes"]["climb"]["score"] = None
+    _cm_d["axes"]["climb"]["label"] = None
+    _cm_sh = _ABSH.build_html(_cm_d)
+    assert re.search(r"爬升<tspan[^>]*>—</tspan>", _cm_sh) \
+        and not re.search(r"爬升<tspan[^>]*>\s*0\s*</tspan>", _cm_sh), \
+        "分享卡雷达把缺证据的爬升画成了 0 分（应显示 —）"
+    assert "radar-miss" in _cm_sh and "暂无证据（爬升）" in _cm_sh \
+        and "越野按其余维度归一" in _cm_sh, \
+        "分享卡没说明缺证据维度不计入综合"
+    _cm_poly = re.findall(
+        r'<polygon points="([^"]+)" fill="url\(#rfill\)"', _cm_sh)
+    assert _cm_poly and len(_cm_poly[0].split(" ")) == 5, \
+        "分享卡雷达多边形把缺证据维度画到了圆心（应跳过该顶点）"
+    _cm_ab = _ABV.render(_cm_d)
+    assert "缺证据：爬升" in _cm_ab and "缺证据不计入综合：爬升" in _cm_ab, \
+        "评估页没标明爬升缺证据、不计入综合"
 
     # ---- 高驰用户评估明细：按来源走 coros.fetch_detail，不显示「佳明未登录」 ----
     import tempfile as _tfc

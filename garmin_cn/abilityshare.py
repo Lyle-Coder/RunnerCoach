@@ -117,18 +117,27 @@ def svg_radar(data: dict) -> str:
         out.append(f'<line x1="{cx:.0f}" y1="{cy:.0f}" x2="{x:.1f}" y2="{y:.1f}" '
                    f'stroke="rgba(126,205,224,.12)" stroke-width="1"/>')
 
-    # 数据多边形
-    pts = []
-    for i, k in enumerate(RADAR_ORDER):
-        s = _clamp(_num((axes.get(k) or {}).get("score")))
-        pts.append(pt(i, R * s / 100.0))
-    d_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
-    out.append(f'<polygon points="{d_pts}" fill="url(#rfill)" stroke="#4EC4D6" '
-               f'stroke-width="3" stroke-linejoin="round"/>')
+    # 数据多边形：缺证据（score=None）的维度**跳过**，不画到圆心当成 0 分
+    vals = []
+    for k in RADAR_ORDER:
+        v = _opt_num((axes.get(k) or {}).get("score"))
+        vals.append(None if v is None else _clamp(v))
+    pts = [pt(i, R * (vals[i] or 0.0) / 100.0) for i in range(6)]
+    valid = [(i, pts[i]) for i in range(6) if vals[i] is not None]
+    if len(valid) >= 2:
+        d_pts = " ".join(f"{x:.1f},{y:.1f}" for _, (x, y) in valid)
+        out.append(f'<polygon points="{d_pts}" fill="url(#rfill)" stroke="#4EC4D6" '
+                   f'stroke-width="3" stroke-linejoin="round"/>')
+    elif len(valid) == 1:
+        x, y = valid[0][1]
+        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="11" fill="url(#rfill)" '
+                   f'stroke="#4EC4D6" stroke-width="3"/>')
 
-    # 顶点
+    # 顶点（缺证据的维度不画点）
     for i, k in enumerate(RADAR_ORDER):
-        s = _num((axes.get(k) or {}).get("score"))
+        s = vals[i]
+        if s is None:
+            continue
         x, y = pts[i]
         c = _level_color(s)
         weak = s < 45
@@ -139,22 +148,26 @@ def svg_radar(data: dict) -> str:
         out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r}" fill="{c}" '
                    f'stroke="#0B1419" stroke-width="2.5"{flt}/>')
 
-    # 轴标签（短名 + 分数，一行）
+    # 轴标签（短名 + 分数，一行）；缺证据显示「—」，不写成 0
     anchors = ["middle", "start", "start", "middle", "end", "end"]
     lab_pos = [(cx, cy - R - 26), (cx + (R + 17) * 0.866, cy - (R + 17) * 0.5 + 8),
                (cx + (R + 17) * 0.866, cy + (R + 17) * 0.5 + 10), (cx, cy + R + 42),
                (cx - (R + 17) * 0.866, cy + (R + 17) * 0.5 + 10),
                (cx - (R + 17) * 0.866, cy - (R + 17) * 0.5 + 8)]
     for i, k in enumerate(RADAR_ORDER):
-        s = int(round(_num((axes.get(k) or {}).get("score"))))
-        c = _level_color(s)
+        s = vals[i]
+        if s is None:
+            c, sv = "#7E9AA8", "—"
+        else:
+            sv = str(int(round(s)))
+            c = _level_color(s)
         x, y = lab_pos[i]
         fw_name = "600"
         out.append(
             f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{anchors[i]}" '
             f'font-size="19" font-weight="{fw_name}" fill="#9DB4C2">'
             f'{_esc(RADAR_SHORT[k])}'
-            f'<tspan dx="5" font-size="27" font-weight="700" fill="{c}">{s}</tspan>'
+            f'<tspan dx="5" font-size="27" font-weight="700" fill="{c}">{sv}</tspan>'
             f'</text>'
         )
     out.append("</svg>")
@@ -320,6 +333,9 @@ def build_html(data: dict) -> str:
     note_top = f"{RADAR_SHORT[top2[0]]} {int(round(_num(sc[top2[0]])))}"
     note_weak = f"{RADAR_SHORT[weak_k]} {int(round(_num(sc[weak_k])))}"
     weak_score = int(round(_num(sc[weak_k])))
+    # 缺证据的维度（score=None）：雷达显示「—」且不参与综合加权（按剩余权重归一）
+    _miss = [RADAR_SHORT[k] for k in RADAR_ORDER
+             if _opt_num(sc.get(k)) is None or _opt_num((axes.get(k) or {}).get("score")) is None]
 
     # KPI
     _t5 = _opt_num(b5.get("t")) if b5 else None
@@ -437,6 +453,7 @@ def build_html(data: dict) -> str:
     <div class="hero-r">
       <div class="radar-h"><span>六维能力 · 0–100</span><em>虚线 = 60 分良好线</em></div>
       {svg_radar(data)}
+      {('<div class="radar-miss">— = 暂无证据（' + _esc("、".join(_miss)) + '），不计入综合；越野按其余维度归一</div>') if _miss else ''}
     </div>
   </div>
 </section>
@@ -576,6 +593,7 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
 .radar-h{display:flex;align-items:baseline;justify-content:space-between;padding:0 8px}
 .radar-h span{font-size:13px;font-weight:600;letter-spacing:1.2px;color:#9DB4C2}
 .radar-h em{font-style:normal;font-size:11.5px;color:#6F8A99}
+.radar-miss{font-size:11px;color:#7E9AA8;margin-top:4px;padding:0 8px;text-align:right;white-space:nowrap}
 
 /* ---------- charts row ---------- */
 .charts{flex:1;display:grid;grid-template-columns:1.10fr 1fr;gap:16px;min-height:0}
