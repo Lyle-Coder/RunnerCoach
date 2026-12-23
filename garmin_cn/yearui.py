@@ -295,7 +295,8 @@ body{overflow-x:hidden}
 .mapbox.hero{aspect-ratio:320/162}
 .share .mapbox.tall{width:80%;margin-left:auto;margin-right:auto}
 .share .mapbox.hero{width:88%;margin-left:auto;margin-right:auto}
-.bars{display:flex;align-items:flex-end;gap:3px;height:88px;margin-top:14px}
+.bars{display:flex;align-items:flex-end;gap:3px;height:88px;margin-top:14px;
+  border-bottom:1px solid var(--line)}
 .bars i{flex:1;background:var(--soft2);border-radius:2px 2px 0 0;
   min-height:2px}
 .bars i.hot{background:var(--acc)}
@@ -324,6 +325,16 @@ body{overflow-x:hidden}
 .spark b{font-size:12px;color:var(--ink-2);text-align:right;
   font-variant-numeric:tabular-nums}
 .area{width:100%;height:118px;display:block;margin-top:10px}
+/* 仪表线稿的底层：1px 细虚线网格 / 基线 / 锚点环，静态，不参与任何动效（规约 §4）。
+   non-scaling-stroke 保证拉伸过的 SVG 里辅助线仍是 1px；它们不进 draw()，
+   所以不会碰上次「用户单位 vs 屏幕虚线」那个断口坑。 */
+.ygrid line,.ygrid circle{stroke:var(--line);stroke-width:1;
+  stroke-dasharray:2 5;fill:none;vector-effect:non-scaling-stroke}
+/* 纯背景上的网格（环/钟盘/剖面）没有面积填充垫底，用 --line-strong 才看得见 */
+.ygrid.strong line,.ygrid.strong circle{stroke:var(--line-strong)}
+.ybase{stroke:var(--line-strong);stroke-width:1;fill:none;
+  vector-effect:non-scaling-stroke}
+.ymark{fill:none;stroke-width:1;vector-effect:non-scaling-stroke}
 .axis{display:flex;justify-content:space-between;font-size:9.5px;color:var(--ink-3);
   margin-top:2px;letter-spacing:.2px}
 .sparkaxis{display:flex;justify-content:space-between;
@@ -641,7 +652,7 @@ JS = r"""
     } else if (i === 9) {
       // 24 小时钟：从 0 点顺时针扫一圈，指针由内圈向外长出。
       // 原来是 24 根一起淡入，像整盘闪一下；现在是雷达式扫描，扫完正好停在峰值时刻。
-      [].forEach.call(scr.querySelectorAll('.clockwrap svg line'), function(el, k){
+      [].forEach.call(scr.querySelectorAll('.clockwrap svg line.spoke'), function(el, k){
         var op = 1;
         try { op = parseFloat(getComputedStyle(el).opacity) || 1; } catch (e) {}
         el.style.transformBox = 'view-box';
@@ -858,6 +869,16 @@ def _rhythm(f, mode) -> str:
     area = f"M0,{H} L" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts) + f" L{W},{H} Z"
     pi = vals.index(peak["km"])
     px, py = pts[pi]
+    # 三层：细虚线网格 + 月均参考线（章节色） → 面积 → 折线与峰值锚点
+    avg = sum(vals) / len(vals)
+    ay = H - avg / mx * H * 0.94
+    grid = ('<g class="ygrid">'
+            + "".join(f'<line x1="0" y1="{y}" x2="{W:.0f}" y2="{y}"/>'
+                      for y in (25, 50, 75))
+            + f'<line x1="0" y1="{ay:.1f}" x2="{W:.0f}" y2="{ay:.1f}" '
+              'style="stroke:var(--acc);opacity:.5"/></g>'
+            f'<line class="ybase" x1="0" y1="99.5" '
+            f'x2="{W:.0f}" y2="99.5"/>')
     return (f'<div class="big">{peak["km"]:.0f}<span class="u">km · {peak["month"]} 月</span></div>'
             f'<p class="lead">最拼的一个月。'
             + ('（到今天）' if peak.get("partial") else '')
@@ -869,9 +890,12 @@ def _rhythm(f, mode) -> str:
             '<stop offset="0" stop-color="var(--acc)" stop-opacity=".42"/>'
             '<stop offset="1" stop-color="var(--acc)" stop-opacity="0"/>'
             '</linearGradient></defs>'
+            f'{grid}'
             f'<path d="{area}" fill="url(#areaFill)"/>'
             f'<polyline points="{line}" fill="none" stroke="var(--acc)" '
-            'stroke-width="2" stroke-linejoin="round"/>'
+            'stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'
+            f'<circle cx="{px:.1f}" cy="{py:.1f}" r="10.5" class="ymark" '
+            'stroke="var(--acc)" opacity=".42"/>'
             f'<circle cx="{px:.1f}" cy="{py:.1f}" r="3.2" fill="var(--acc)"/>'
             f'<circle cx="{px:.1f}" cy="{py:.1f}" r="7" fill="var(--acc)" '
             'opacity=".18"/></svg>'
@@ -881,7 +905,8 @@ def _rhythm(f, mode) -> str:
             f'<div><b>{peak["km"]:.0f}</b><small>{peak["month"]} 月最忙</small></div>'
             f'<div><b>{calm["km"]:.0f}</b><small>{calm["month"]} 月最闲</small></div>'
             f'<div><b>{f.run_km/max(1,f.weeks):.0f}</b><small>周均 km</small></div></div>'
-            f'<div class="mini">活跃 {f.active_days} 天 · 连续 {f.weeks} 周有记录</div>'
+            f'<div class="mini">活跃 {f.active_days} 天 · 连续 {f.weeks} 周有记录'
+            ' · 虚线＝月均</div>'
             '<div class="grow"></div>'
             f'<div class="note">全年周均 {f.run_km/max(1,f.weeks):.0f} km，'
             f'最长一周跑了 {max((w["km"] for w in f.load_weekly), default=0):.0f} km。</div>')
@@ -940,6 +965,13 @@ def _map(f, mode) -> str:
     # animation-delay: calc(var(--i) * var(--step)) 驱动；分享卡没有 .anim 类，
     # 永远直接是最终帧。
     _step = min(8.0, 1200.0 / max(1, len(track)))
+    # 经纬仪表网格：静态底纹，不参与点阵的 y-map-in 揭示
+    grid = ('<g class="ygrid">'
+            + "".join(f'<line x1="{x:.0f}" y1="6" x2="{x:.0f}" '
+                      f'y2="{H-32:.0f}"/>' for x in (W/4, W/2, W*3/4))
+            + "".join(f'<line x1="8" y1="{y:.0f}" x2="{W-20:.0f}" '
+                      f'y2="{y:.0f}"/>' for y in (H/4, H/2, H*3/4))
+            + '</g>')
     return (f'<div class="big">{f.cells}<span class="u">格</span></div>'
             f'<p class="lead">约 {f.map_km2:.0f} km²，被你跑过了。'
             + (f'<br>另外 {f.map_far} 格在别的城市。'
@@ -947,6 +979,7 @@ def _map(f, mode) -> str:
             + '</p>'
             f'<div class="mapbox tall" style="--step:{_step:.2f}ms">{bm}'
             f'<svg viewBox="0 0 {W} {H}" aria-hidden="true">'
+            f'{grid}'
             f'<g fill="rgba(255,255,255,.05)">{bg}</g>'
             f'<g fill="var(--acc)" fill-opacity=".42">{"".join(pts)}</g>'
             f'<rect x="8" y="6" width="{W - 28}" height="{H - 38}" rx="4" '
@@ -968,21 +1001,33 @@ def _bigday(f, mode) -> str:
     if len(tr) >= 3:
         if at is not None:
             # 有底图就走真实投影：轨迹要跟路网对得上，不能再按 bbox 拉满
-            pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in (at(p[0], p[1]) for p in tr))
+            xy = [(x, y) for x, y in (at(p[0], p[1]) for p in tr)]
         else:
             lats = [p[0] for p in tr]
             lons = [p[1] for p in tr]
             la0, la1 = min(lats), max(lats)
             lo0, lo1 = min(lons), max(lons)
             dla, dlo = max(1e-6, la1 - la0), max(1e-6, lo1 - lo0)
-            pts = " ".join(
-                f"{(p[1]-lo0)/dlo*(TW-20)+10:.1f},{(la1-p[0])/dla*(TH-20)+10:.1f}"
-                for p in tr)
+            xy = [((p[1]-lo0)/dlo*(TW-20)+10, (la1-p[0])/dla*(TH-20)+10)
+                  for p in tr]
+        pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in xy)
+        tgrid = ('<g class="ygrid">'
+                 + "".join(f'<line x1="{x:.0f}" y1="8" x2="{x:.0f}" '
+                           f'y2="{TH-8:.0f}"/>' for x in (TW/4, TW/2, TW*3/4))
+                 + "".join(f'<line x1="8" y1="{y:.0f}" x2="{TW-8:.0f}" '
+                           f'y2="{y:.0f}"/>' for y in (TH/3, TH*2/3))
+                 + '</g>')
+        anchors = (f'<circle cx="{xy[0][0]:.1f}" cy="{xy[0][1]:.1f}" r="4" '
+                   'class="ymark" stroke="var(--acc2)" opacity=".7"/>'
+                   f'<circle cx="{xy[-1][0]:.1f}" cy="{xy[-1][1]:.1f}" r="4" '
+                   'class="ymark" stroke="var(--acc)" opacity=".8"/>')
         track_svg = (f'<div class="mapbox hero">{bm}'
                      f'<svg viewBox="0 0 {TW} {TH}" aria-hidden="true">'
+                     f'{tgrid}'
                      f'<polyline points="{pts}" fill="none" stroke="var(--acc)" '
-                     'stroke-width="1.9" stroke-linejoin="round" opacity=".95" '
-                     'vector-effect="non-scaling-stroke"/></svg></div>')
+                     'stroke-width="1.9" stroke-linejoin="round" '
+                     'stroke-linecap="round" opacity=".95" '
+                     f'vector-effect="non-scaling-stroke"/>{anchors}</svg></div>')
     prof_svg = ""
     if len(prof) >= 3:
         xs = [p[0] for p in prof]
@@ -992,12 +1037,20 @@ def _bigday(f, mode) -> str:
         dy = max(1.0, y1 - y0)
         pp = " ".join(f"{x/x1*300+10:.1f},{(y1-y)/dy*44+48:.1f}"
                       for x, y in prof)
+        hi_i = ys.index(max(ys))
+        hx = xs[hi_i] / x1 * 300 + 10
+        pgrid = ('<g class="ygrid strong">'
+                 '<line x1="10" y1="48" x2="310" y2="48"/>'
+                 '<line x1="10" y1="70" x2="310" y2="70"/></g>')
         prof_svg = ('<svg viewBox="0 0 320 96" width="100%" height="86" '
                     'aria-hidden="true">'
-                    '<line x1="10" y1="90" x2="310" y2="90" '
-                    'stroke="rgba(255,255,255,.08)"/>'
+                    f'{pgrid}'
+                    '<line class="ybase" x1="10" y1="90" x2="310" y2="90"/>'
                     f'<polyline points="{pp}" fill="none" stroke="var(--acc2)" '
-                    'stroke-width="1.6"/></svg>')
+                    'stroke-width="1.6" stroke-linejoin="round" '
+                    'stroke-linecap="round"/>'
+                    f'<circle cx="{hx:.1f}" cy="48" r="4.5" class="ymark" '
+                    'stroke="var(--acc2)" opacity=".55"/></svg>')
     return (f'<div class="big">{bd["km"]:.1f}<span class="u">km</span></div>'
             f'<p class="lead">{_md(bd["date"])} · {_dur((bd.get("hours") or 0)*3600)}'
             f' · +{bd.get("ascent") or 0:,.0f} m<br>'
@@ -1057,6 +1110,18 @@ def _intensity(f, mode) -> str:
             f'阈值和间歇加起来只有 {(thr+it)*100:.0f}%。</p>'
             '<div class="mid"><div class="ringrow">'
             '<svg viewBox="0 0 132 132" aria-hidden="true">'
+            '<g class="ygrid strong">'
+            '<circle cx="66" cy="66" r="62"/>'
+            '<circle cx="66" cy="66" r="43"/>'
+            '<line x1="66" y1="4" x2="66" y2="10" '
+            'style="stroke-dasharray:none;opacity:.9"/>'
+            '<line x1="122" y1="66" x2="128" y2="66" '
+            'style="stroke-dasharray:none;opacity:.9"/>'
+            '<line x1="66" y1="122" x2="66" y2="128" '
+            'style="stroke-dasharray:none;opacity:.9"/>'
+            '<line x1="4" y1="66" x2="10" y2="66" '
+            'style="stroke-dasharray:none;opacity:.9"/>'
+            '</g>'
             '<circle cx="66" cy="66" r="52" fill="none" stroke="var(--soft)" '
             'stroke-width="13"/>'
             f'{arcs}</svg>'
@@ -1082,6 +1147,22 @@ def _load(f, mode) -> str:
     area = (f"M{pos[0][0]:.1f},106 L"
             + " L".join(f"{x:.1f},{y:.1f}" for x, y in pos)
             + f" L{pos[-1][0]:.1f},106 Z")
+    # 三层：网格 + 年均 CTL 参考线 + 峰值周竖标 → 面积 → 折线与峰值锚点
+    ci = max(range(len(ctl)), key=lambda k: ctl[k])
+    my = 10 + (1 - (sum(ctl) / len(ctl)) / mx) * 96
+    lgrid = ('<g class="ygrid">'
+             + "".join(f'<line x1="10" y1="{y}" x2="310" y2="{y}"/>'
+                       for y in (34, 58, 82))
+             + f'<line x1="10" y1="{my:.1f}" x2="310" y2="{my:.1f}" '
+               'style="stroke:var(--acc);opacity:.5"/>'
+             + f'<line x1="{pos[ci][0]:.1f}" y1="{pos[ci][1]:.1f}" '
+               f'x2="{pos[ci][0]:.1f}" y2="106" '
+               'style="stroke:var(--acc);opacity:.55"/></g>'
+             '<line class="ybase" x1="10" y1="106" x2="310" y2="106"/>')
+    cap = (f'<circle cx="{pos[ci][0]:.1f}" cy="{pos[ci][1]:.1f}" r="6" '
+           'class="ymark" stroke="var(--acc)" opacity=".5"/>'
+           f'<circle cx="{pos[ci][0]:.1f}" cy="{pos[ci][1]:.1f}" r="2.6" '
+           'fill="var(--acc)"/>')
     ms = [m for m in f.monthly if m.get("count")]
     kmx = max(1.0, max((m["km"] for m in ms), default=1))
     pkm = max(ms, key=lambda m: m["km"]) if ms else None
@@ -1099,9 +1180,11 @@ def _load(f, mode) -> str:
             '<stop offset="0" stop-color="var(--acc)" stop-opacity=".34"/>'
             '<stop offset="1" stop-color="var(--acc)" stop-opacity="0"/>'
             '</linearGradient></defs>'
+            f'{lgrid}'
             f'<path d="{area}" fill="url(#loadFill)"/>'
             f'<polyline points="{line}" fill="none" stroke="var(--acc)" '
-            'stroke-width="1.8"/></svg>'
+            'stroke-width="1.8" stroke-linejoin="round" '
+            f'stroke-linecap="round"/>{cap}</svg>'
             f'<div class="bars" style="height:86px">{bars}</div>'
             '<div class="axis"><span>1 月</span><span>6 月</span>'
             '<span>12 月</span></div>'
@@ -1110,7 +1193,8 @@ def _load(f, mode) -> str:
             f'<div><b>{wk_avg:.0f}</b><small>周均 km</small></div>'
             f'<div><b>{len(ws)}</b><small>训练周数</small></div></div></div>'
             '<div class="grow"></div>'
-            '<div class="mini">线是 CTL（42 天），柱是月里程</div>')
+            '<div class="mini">线是 CTL（42 天），柱是月里程'
+            ' · 虚线＝年均 CTL</div>')
 
 
 def _body(f, mode) -> str:
@@ -1144,9 +1228,18 @@ def _body(f, mode) -> str:
         xy = [(i / (len(pts) - 1) * 120,
                34 - (v - lo) / rng * 28) for i, (_, v) in enumerate(pts)]
         line = " ".join(f"{x:.1f},{y:.1f}" for x, y in xy)
+        mean = sum(vs) / len(vs)
+        my = 34 - (mean - lo) / rng * 28
+        grid = ('<g class="ygrid">'
+                '<line x1="0" y1="6" x2="120" y2="6"/>'
+                '<line x1="0" y1="20" x2="120" y2="20"/>'
+                '<line x1="0" y1="34" x2="120" y2="34"/>'
+                f'<line x1="0" y1="{my:.1f}" x2="120" y2="{my:.1f}" '
+                f'style="stroke:{color};opacity:.4"/></g>')
         # 末端用竖杠而不是圆点：`preserveAspectRatio="none"` 会把圆拉成椭圆，
         # `non-scaling-stroke` 下竖杠始终是竖的，看起来像「最新值」的刻度。
         return (f'<svg viewBox="0 0 120 40" preserveAspectRatio="none">'
+                f'{grid}'
                 f'<polyline points="{line}" fill="none" stroke="{color}" '
                 'stroke-width="1.6" stroke-linecap="round" '
                 'vector-effect="non-scaling-stroke"/>'
@@ -1192,9 +1285,17 @@ def _habit(f, mode) -> str:
         x1, y1 = 100 + math.cos(a) * r1, 100 + math.sin(a) * r1
         x2, y2 = 100 + math.cos(a) * r2, 100 + math.sin(a) * r2
         op = .28 + .62 * (h / mx)
-        spokes += (f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" '
-                   f'y2="{y2:.1f}" stroke="var(--acc)" stroke-width="3" '
-                   f'stroke-linecap="round" opacity="{op:.2f}"/>')
+        spokes += (f'<line class="spoke" x1="{x1:.1f}" y1="{y1:.1f}" '
+                   f'x2="{x2:.1f}" y2="{y2:.1f}" stroke="var(--acc)" '
+                   f'stroke-width="3" stroke-linecap="round" opacity="{op:.2f}"/>')
+    ticks = ""
+    for i in range(12):
+        a = math.radians(i * 30 - 90)
+        ticks += (f'<line x1="{100+math.cos(a)*83:.1f}" '
+                  f'y1="{100+math.sin(a)*83:.1f}" '
+                  f'x2="{100+math.cos(a)*88:.1f}" '
+                  f'y2="{100+math.sin(a)*88:.1f}" '
+                  'style="stroke-dasharray:none;opacity:.9"/>')
     w = f.weather or {}
     hot = w.get("hot") or {}
     cold = w.get("cold") or {}
@@ -1207,6 +1308,8 @@ def _habit(f, mode) -> str:
             '<div class="mid"><div class="clockwrap"><svg viewBox="0 0 200 200" aria-hidden="true">'
             '<circle cx="100" cy="100" r="88" fill="none" '
             'stroke="var(--soft)" stroke-dasharray="2 6"/>'
+            f'<g class="ygrid strong"><circle cx="100" cy="100" r="60"/>'
+            f'{ticks}</g>'
             '<circle cx="100" cy="100" r="34" fill="var(--surface-2)" '
             'stroke="var(--soft)"/>'
             f'{spokes}'

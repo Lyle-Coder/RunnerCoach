@@ -9552,6 +9552,45 @@ def run() -> int:
     assert ".deck.anim .slot.on .yr-run," in _ysrc \
         and "@media (prefers-reduced-motion:reduce)" in _ysrc, \
         "减少动效模式没有把跑者入场置为静态最终帧"
+    # 图表辅助层（规约 §4 / §7.2）：网格 → 参考线 → 主线/锚点，静态底纹，
+    # 不参与动效、不进 draw()；拉伸的 SVG 里用 non-scaling-stroke 保住 1px。
+    for _need in (".ygrid line,.ygrid circle", ".ygrid.strong line", ".ybase{",
+                  ".ymark{", "vector-effect:non-scaling-stroke",
+                  "line.spoke", 'class="ygrid strong"'):
+        assert _need in _ysrc, f"图表辅助层缺 {_need!r}"
+    assert "querySelectorAll('.clockwrap svg line')" not in _ysrc, \
+        "钟盘扫掠把网格刻度线也选进去了"
+    assert _ysrc.count('class="ygrid"') >= 5 \
+        and _ysrc.count('class="ygrid strong"') >= 3, \
+        "图表屏的网格层生成点被删了（含地图/大日子）"
+    # 精简 demo 里多数图表屏因数据不足早退，单独造一份富数据验证辅助层落地
+    _rich = _Y.Facts(
+        year=2026, days=345, activities=10, runs=10, long25=12,
+        longest={"km": 42.0}, weeks=52, run_km=3000, run_hours=300,
+        monthly=[{"m": i, "month": i, "km": 100 + i * 10, "count": 5,
+                  "partial": False} for i in range(1, 13)],
+        load_weekly=[{"ctl": 20 + i, "km": 30 + i, "load": 100 + i,
+                      "start": "2026-01-01"} for i in range(12)],
+        zones={"easy": .6, "thr": .3, "it": .1},
+        start_hours=[1] * 24, weekday=[1] * 7, weekend_km=.4,
+        body={"ok": True,
+              "monthly": [{"m": i, "sleep": 70 + i, "rhr": 50, "hrv": 70}
+                          for i in range(1, 13)],
+              "sleep_avg": 75, "sleep_days": 300, "hrv_avg": 75,
+              "hrv_days": 300, "rhr_start": 50, "rhr_end": 50,
+              "rhr_delta": 0})
+    _charts = "".join(inner for _, _, inner in _YU._screens(_rich, _kind))
+    assert _charts.count('class="ygrid"') \
+        + _charts.count('class="ygrid strong"') >= 7, \
+        "图表屏缺细虚线网格层"
+    assert _charts.count('class="ymark"') >= 2 \
+        and _charts.count('class="ybase"') >= 2, \
+        "图表屏缺端点锚点或基线"
+    assert "虚线＝月均" in _charts and "虚线＝年均 CTL" in _charts, \
+        "参考虚线没有写明口径"
+    assert "<image" not in _charts and "url(http" not in _charts, \
+        "图表辅助层不能引入子资源（省流代理会掐）"
+    assert _charts.count("<line") < 120, "辅助线过多，会撞 DOM 红线"
 
     # ---- 登录中转：服务器登不进佳明，靠一台可信设备代登录 -----------------
     # 只在显式配了 RC_RELAY_USER 时生效；密码只在这条链路上临时传递。
