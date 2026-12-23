@@ -9568,6 +9568,17 @@ def run() -> int:
     assert 'def _year_page(' in _wa_src and 'path == "/app/year"' in _wa_src \
         and "/app/year/card/" in _wa_src and 'href="/year"' in _wa_src, \
         "网页版缺 /app/year 或分享卡路由/链接改写"
+    # 官网 / 网页版下载按钮：不能再写死 APK 版本号（写过 v2.0.2 挂了几个版本），
+    # 固定指向 /apk/latest，由 8088 按 latest.json 302 到当前安装包
+    _landing = (ROOT / "site/landing/index.html").read_text(encoding="utf-8")
+    assert 'href="/apk/latest"' in _landing, \
+        "官网下载按钮没指向 /apk/latest"
+    assert "RunnerCoach-v" not in _landing, \
+        "官网下载按钮里又写死了 APK 版本号（每次发版都会 404）"
+    _srvapp_src = (ROOT / "server/app.py").read_text(encoding="utf-8")
+    assert 'if name == "latest":' in _srvapp_src and 'latest.json' in _srvapp_src \
+        and 'self.send_header("Location", "/apk/" + real)' in _srvapp_src, \
+        "APK 下载端口缺 /apk/latest 跳转（官网下载按钮会 404）"
     # 12/31 22 点年报送达：App 本地通知（bg.py → notice）+ 网页推送（tick → year_push）
     assert 'def year_push(' in _wa_src and 'YEAR_PUSH_MARK' in _wa_src \
         and "if (now.month, now.day) != (12, 31) or now.hour < 22" in _wa_src \

@@ -2293,6 +2293,28 @@ class ApkHandler(BaseHTTPRequestHandler):
         if not path.startswith("/apk/"):
             return self._send(404, b"not found")
         name = path[len("/apk/"):]
+        if name == "latest":
+            # 官网 / 网页版下载按钮固定指向这里：每次发版 publish_apk.py 会更新
+            # latest.json，不用再回头改静态页里写死的版本号（以前写死 v2.0.2，
+            # 之后每次发版都 404）。302 跳真实文件名，不缓存跳转本身。
+            try:
+                meta = json.loads(
+                    (APK_DIR / "latest.json").read_text(encoding="utf-8"))
+                real = str(meta.get("file") or "")
+            except (OSError, ValueError):
+                real = ""
+            if (not real or "/" in real or "\\" in real or ".." in real
+                    or not real.lower().endswith(".apk")
+                    or not (APK_DIR / real).is_file()):
+                return self._send(404, b"not found")
+            self.send_response(302)
+            self.send_header("Location", "/apk/" + real)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            return
         if (not name or "/" in name or "\\" in name or ".." in name
                 or not name.lower().endswith(".apk")):
             return self._send(404, b"not found")
