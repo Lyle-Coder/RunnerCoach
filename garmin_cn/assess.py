@@ -1813,7 +1813,7 @@ def detail_gaps(db_path=None, today=None, days: int = 270, max_try: int = 2) -> 
 # 评估口径/算法版本：改 assess 的计算逻辑（补 gap、hrmax 兜底……）时 +1，
 # 让各端磁盘里的 `ability_build_*.json` 旧快照立刻失效（指纹里不含它时，
 # 库文件没变就会一直命中旧结果——2026-12-23 高驰修复后必须重算）。
-BUILD_REV = 4      # 4：headline 结论尾巴按最弱维度变化（不再固定「比赛后程」）
+BUILD_REV = 6      # 6：derive 统一注入赛事豁免与画像睡眠需求（state.readiness 口径变了）；5：恢复度 v2 默认启用；4：headline 尾巴按最弱维度
 
 
 def _build_fp(db_path: Path) -> str:
@@ -1843,7 +1843,29 @@ def _build_fp(db_path: Path) -> str:
             st_parts.append(f"{st.st_mtime_ns}:{st.st_size}")
         except OSError:
             pass
-    return f"r{BUILD_REV}|" + base + "|" + ",".join(st_parts)
+    # 恢复度口径版本进指纹：v1/v2 切换（RC_READINESS_V2 / readiness_v2.json）时
+    # 旧快照必须失效，否则画像里的 readiness 会和首页对不上（2026-12-24）。
+    try:
+        from . import readiness2 as _R2
+
+        _rv = "r2" if _R2.is_enabled() else "r1"
+    except Exception:              # noqa: BLE001
+        _rv = "r1"
+    # 决策上下文也进指纹：最近赛事倒计时（赛前减量豁免）与画像的睡眠需求 /
+    # 伤病都会改变恢复度或建议——用户改了画像/赛事日期，旧快照必须失效，
+    # 否则画像里的 readiness 又会和首页对不上（2026-12-24 统一口径）。
+    try:
+        from . import event as _EV
+        from . import memory as _MEM
+
+        _prof = _MEM.profile() or {}
+        _race = _EV.nearest_upcoming()
+        _ctx = (f"{(_race or {}).get('days')}:"
+                f"{_MEM.parse_sleep_need(_prof.get('sleep_need_h'))}:"
+                f"{str(_prof.get('injury') or '')[:20]}")
+    except Exception:              # noqa: BLE001 - 读不到上下文按没填
+        _ctx = ""
+    return f"r{BUILD_REV}|{_rv}|{_ctx}|" + base + "|" + ",".join(st_parts)
 
 
 def cached(db_path=None, today=None):

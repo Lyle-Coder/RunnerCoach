@@ -168,7 +168,8 @@ def readiness(today: dict, history: list[dict],
 
 
 # ---------------- 睡眠 ----------------
-def sleep_debt(rows: list[dict], need_min: int = SLEEP_NEED_MIN, window: int = 7) -> dict:
+def sleep_debt(rows: list[dict], need_min: int = SLEEP_NEED_MIN, window: int = 7,
+               force_need: bool = False) -> dict:
     """近 window 天睡眠缺口，**小睡抵扣 + 佳明动态需求**。
 
     两层修正，都来自佳明自己的数据：
@@ -177,6 +178,9 @@ def sleep_debt(rows: list[dict], need_min: int = SLEEP_NEED_MIN, window: int = 7
     2. 需求基线不用写死的 8 小时：dailySleepDTO.sleepNeed.actual 是佳明按
        训练负荷/睡眠史/HRV/小睡逐日调整的个性化需求（420~540 分钟都出现），
        有就用它，没有回退 need_min。
+    `force_need=True`：调用方给了明确需求（画像里「每天需要睡几小时」），
+    就以它为准，不再被佳明动态需求覆盖——用户自己说的需要睡 9 小时才是
+    他自己认的账（2026-12-24 画像进决策）。
 
     已知的小幅重复计算：小睡既作为供给（+nap_min），佳明也会把下一晚需求
     调低（napAdjustment=DECREASING），两端各占一点便宜，量级约 20 分/晚，
@@ -202,7 +206,7 @@ def sleep_debt(rows: list[dict], need_min: int = SLEEP_NEED_MIN, window: int = 7
         if src == "manual":
             nap_manual += nap
         nap_total += nap
-        need = num(r.get("sleep_need_min")) or need_min
+        need = need_min if force_need else (num(r.get("sleep_need_min")) or need_min)
         need_sum += need
         need_n += 1
         eff = m + nap
@@ -391,8 +395,46 @@ def flags(res: dict) -> list[dict]:
     return out
 
 
-def derive(store, date: str, window: int = 30) -> dict:
-    """把一次看板/教练需要的全部数据算好，供 report / coach / MCP 复用。"""
+def derive(store, date: str, window: int = 30,
+           race_days: int | None = None,
+           sleep_need_h: float | None = None,
+           profile: dict | None = None) -> dict:
+    """把一次看板/教练需要的全部数据算好，供 report / coach / MCP 复用。
+
+    **上下文统一注入（2026-12-24）**：`race_days`（最近一场赛事倒计时）与
+    `sleep_need_h`（画像里「每天需要睡几小时」）都在这里一次算好，没显式传就
+    自动取——首页 / `/api/v1/today` / 教练 / 周复盘 / 双跑都调同一个 `derive`，
+    结果自然一致。以前这两项只有个别调用方传：赛前减量豁免在主链路没生效、
+    睡眠债永远按写死的 8 小时算（画像填了 7.5 也不认）。
+    返回里的 `res["profile"]`（伤病/目标/每周目标/睡眠需求）与 `res["race_days"]`
+    是给 `coach.stance` / `todayapi.advice` / 洞察读的同一份上下文。
+    """
+    if profile is None:
+        try:
+            from . import memory as _MEM
+
+            # 画像必须读**与 store 同一个库**（不依赖 fetch.default_db 的环境）：
+            # 复制/临时库（测试、双跑）与 store 同源，口径才一致
+            profile = _MEM.profile(db=getattr(store, "path", None))
+        except Exception:              # noqa: BLE001 - 读不到画像按没填
+            profile = {}
+    profile = profile if isinstance(profile, dict) else {}
+    if sleep_need_h is None:
+        try:
+            from . import memory as _MEM
+
+            sleep_need_h = _MEM.parse_sleep_need(profile.get("sleep_need_h"))
+        except Exception:              # noqa: BLE001
+            sleep_need_h = None
+    if race_days is None:
+        try:
+            from . import event as _EV
+
+            _ev = _EV.nearest_upcoming(today=dt.date.fromisoformat(str(date)[:10]))
+            if _ev is not None:
+                race_days = int(_ev.get("days") or 0)
+        except Exception:              # noqa: BLE001 - 赛事档案坏了按「没有比赛」
+            race_days = None
     from . import manual
 
     history = store.recent_days(window, end=date)
@@ -451,7 +493,9 @@ def derive(store, date: str, window: int = 30) -> dict:
     # 设备自带小睡时信任设备算法（高驰的评分本身就含小睡修正），不重算。
     _nap_eff, _nap_src = manual.merge(today.get("nap_min"), data_date)
     _eff_min = (num(today.get("sleep_total_min")) or 0) + (_nap_eff or 0)
-    _need_min = num(today.get("sleep_need_min")) or SLEEP_NEED_MIN
+    # 睡眠需求：佳明动态需求（today.sleep_need_min）> 画像「每天需要睡几小时」> 8h 默认
+    _need_min = (num(today.get("sleep_need_min"))
+                 or (round(float(sleep_need_h) * 60) if sleep_need_h else SLEEP_NEED_MIN))
     _score_device = num(today.get("sleep_score"))
     _score_est = (round(clamp(_eff_min / _need_min * 100))
                   if _nap_src == "manual" and _eff_min > 0 and _need_min > 0
@@ -513,9 +557,31 @@ def derive(store, date: str, window: int = 30) -> dict:
         },
     }
 
-    debt = sleep_debt(history, SLEEP_NEED_MIN)
+    debt = sleep_debt(history, _need_min, force_need=bool(sleep_need_h))
     res["sleep"]["debt_h"] = debt["deficit_h"]
     res["sleep"]["debt"] = debt
+
+    # 恢复度 v2（个人敏感度加权 + 负荷比/睡眠债护栏）：总是算一份附在旁边，
+    # 供双跑与「为什么」解释；只有 readiness2 开关打开时才接管 readiness。
+    # 默认关：先看 tools/readiness_dual.py 的历史双跑表再决定。
+    try:
+        from . import readiness2 as _R2
+
+        _r2 = _R2.readiness_v2(today, history, sleep_score=_score_est,
+                               load=res["load"],
+                               sleep_debt_h=debt.get("deficit_h"),
+                               race_days=race_days,
+                               sleep_need_min=(_need_min if sleep_need_h else None))
+        res["readiness_v2"] = _r2
+        _v2on = _R2.is_enabled()
+        _shape = _R2.as_v1(_r2) if _v2on else None
+        if _shape is not None:
+            res["readiness"] = _shape
+            res["readiness_version"] = "v2"
+        else:
+            res["readiness_version"] = "v1"
+    except Exception:                  # noqa: BLE001 - v2 算不出来不影响 v1
+        res["readiness_version"] = "v1"
 
     # 体重 / 体成分：与 CTL 的变化做交叉判断（掉重 + 负荷涨 = 能量不足信号）
     from . import body as bodymod
@@ -528,6 +594,21 @@ def derive(store, date: str, window: int = 30) -> dict:
     tb["ctl_delta"] = ctl_delta
     res["body"] = tb
 
+    # 画像摘要（给裁决/建议/洞察共用；不整份塞进 res——notes 之类不进这里）
+    try:
+        from . import memory as _MEM
+
+        _wt = _MEM.parse_weekly_target(profile.get("weekly_runs"))
+    except Exception:                  # noqa: BLE001
+        _wt = None
+    res["profile"] = {
+        "goal": str(profile.get("goal") or "")[:120],
+        "injury": str(profile.get("injury") or "")[:120],
+        "prefer_time": str(profile.get("prefer_time") or "")[:40],
+        "weekly_target": _wt,
+        "sleep_need_h": (float(sleep_need_h) if sleep_need_h else None),
+    }
+    res["race_days"] = race_days
     res["flags"] = flags(res)
 
     # 营养目标：由体重 / 体成分 / 训练量推导，放在这里算一次，

@@ -2140,8 +2140,9 @@ def api_code_latest(base: str = "") -> dict:
     X，当前 Y」，界面还看不出原因。
 
     现在发布脚本会按 base 各存一份索引（`by-base/<版本>.json`），客户端带上
-    自己的版本就能拿到「给自己的那份」。没带参数、或这个 base 没有包时，
-    仍然回 `latest.json`——老客户端行为不变。
+    自己的版本就能拿到「给自己的那份」。没带参数时仍然回 `latest.json`（老
+    客户端行为不变）；带了 base 但那份索引不存在时虽然仍读 `latest.json`，
+    只要 base 对不上就回 `ok=False`——不把别的版本打的包塞给它。
     """
     meta_path = CODEPACK_DIR / "latest.json"
     if base:

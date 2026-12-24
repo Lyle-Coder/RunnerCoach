@@ -142,6 +142,10 @@ def advice(res: dict) -> list[str]:
     两端调同一个函数，改文案只改一处。
     """
     pills: list[str] = [session(res)]
+    # 画像里的伤病：不自动降级（自述太模糊，不能当医生），但今天建议里要看得见；
+    # 完整文本在 Evidence 的 `profile_injury`（结论可回放那一条）。
+    if str((res.get("profile") or {}).get("injury") or "").strip():
+        pills.append(I18N.t("注意伤病"))
     for f in (res.get("flags") or []):
         t = str(f.get("text") or "")
         if "，" in t:
@@ -245,18 +249,104 @@ def _plan_dto(plan: dict | None, today: str = "") -> dict:
     }
 
 
+# 今日结论的规则版本：改了 verdict / advice / stance 口径就 +1。
+# decision_log 每条都记它，改公式前可以用它筛出「同一版本下的历史」做双跑对比。
+RULE_VERSION = "today-v1"
+
+
+def evidence(res: dict, day: str, delta: int | None = None,
+             today: str | None = None) -> list[dict]:
+    """把一次 derive 结果折算成 Evidence 列表——今日结论引用的就是这一份。
+
+    只做「值 + 来源方式」的映射，不判断结论好坏：恢复度/负荷/睡眠债是
+    本机按公式推的（derived），HRV/静息心率/睡眠时长是设备原值（measured），
+    睡眠分在补录小睡后可能是估的（estimated），缺了就 missing。
+    页面上的「估」标记、decision_log 的证据快照、以后的双跑对比，全都读这里。
+    """
+    from . import evidence as EV
+
+    # 证据的「截至日期」是**数据实际日期**（`res["data_date"]`），不是请求日：
+    # 数据停在 12-20、今天 12-24 时写 12-24 就是在撒谎，编号还会和规则问答 /
+    # 首页两个样（`ev:2026-12-24:*` vs `ev:2026-12-20:*`）。没有 data_date
+    # 的裸 res（单测）才退回传入的 day/today。
+    day10 = str(res.get("data_date") or day or today or "")[:10]
+    as_of = day10
+    rd = res.get("readiness") or {}
+    sleep = res.get("sleep") or {}
+    load = res.get("load") or {}
+    row = res.get("today") or {}
+    out: list[dict] = []
+
+    _ver = str((res.get("readiness_version") or "v1"))
+    out.append(EV.derived("readiness", rd.get("score"), unit="分",
+                          as_of=as_of, source="local",
+                          note=("恢复度（v2）" if _ver == "v2" else "恢复度")))
+    if delta is not None:
+        out.append(EV.derived("readiness_delta", delta, unit="分",
+                              as_of=as_of, source="local",
+                              note="相对近 28 天基线"))
+    if sleep.get("total_h") is not None:
+        out.append(EV.measured("sleep_total_h", round(float(sleep["total_h"]), 2),
+                               unit="h", as_of=day10, source="device"))
+    if sleep.get("score_est") is not None:
+        out.append(EV.estimated("sleep_score", sleep.get("score_est"), unit="分",
+                                as_of=day10, source="local", note="补录小睡后估算"))
+    elif sleep.get("score") is not None:
+        out.append(EV.measured("sleep_score", sleep.get("score"), unit="分",
+                               as_of=day10, source="device"))
+    debt = (sleep.get("debt") or {}).get("deficit_h")
+    if debt is not None:
+        out.append(EV.derived("sleep_debt_h", round(float(debt), 1), unit="h",
+                              as_of=day10, source="local", note="近 7 天累计缺口"))
+
+    hrv = row.get("hrv_night")
+    out.append(EV.measured("hrv_night", hrv, unit="ms", as_of=day10,
+                           source="device")
+               if hrv is not None else
+               EV.missing("hrv_night", unit="ms", as_of=day10, source="device",
+                          note="昨晚没有 HRV"))
+    rhr = row.get("resting_hr")
+    out.append(EV.measured("resting_hr", rhr, unit="bpm", as_of=day10,
+                           source="device")
+               if rhr is not None else
+               EV.missing("resting_hr", unit="bpm", as_of=day10, source="device",
+                          note="没有静息心率"))
+
+    # 画像里的伤病（用户自述）：不进恢复度打分，但结论要引用它，可回放
+    _inj = str((res.get("profile") or {}).get("injury") or "").strip()
+    if _inj:
+        out.append(EV.make("profile_injury", _inj[:40], as_of=day10, source="user",
+                           method="measured", confidence="medium",
+                           note="你填写的旧伤/当前不适"))
+
+    # 训练负荷：有值才记（没练过的人这三项都是 None，记 missing 没意义）
+    for key, val, unit, note in (
+            ("load_acute_7d", load.get("acute_7d"), "", "7 天负荷"),
+            ("load_ctl", load.get("ctl"), "", "长期负荷（42 天均值）"),
+            ("load_tsb", load.get("tsb"), "", "训练状态（长期减短期）"),
+            ("load_acwr", load.get("acwr"), "", "急慢性负荷比")):
+        if val is not None:
+            out.append(EV.derived(key, val, unit=unit, as_of=day10,
+                                  source="local", note=note))
+    return out
+
+
+''
 def build(store, day: str, today: str | None = None,
-          plan: dict | None = None) -> dict:
+          plan: dict | None = None, res: dict | None = None) -> dict:
     """把一次「今日」要的全部数据算成 JSON 安全的 dict。
 
     `day` 是「最后有数据的那天」，`today` 是日历今天（不传就当同一天）。
     两者分开是因为没同步的日子里，恢复度看的是最后一次数据，而计划看日历。
+    `res` 可选：调用方（对话规则层等）已经算过 `metrics.derive` 时直接传进来，
+    避免同一份数在同一次请求里算两遍；不传就自己算。
     """
     import datetime as dt
 
     day = str(day)[:10]
     today = str(today or day)[:10]
-    res = M.derive(store, day)
+    if res is None:
+        res = M.derive(store, day)
     rd = res.get("readiness") or {}
     load = res.get("load") or {}
     sleep = res.get("sleep") or {}
@@ -343,7 +433,10 @@ def build(store, day: str, today: str | None = None,
         })
 
     delta = baseline_delta(hist, score)
-    return {
+    evs = evidence(res, day, delta, today=today)
+    from . import evidence as EV
+
+    out = {
         "ok": True,
         "date": today,
         "data_date": data_date,
@@ -422,3 +515,25 @@ def build(store, day: str, today: str | None = None,
         "meta": {"stats_days": len(hist),
                  "total_days": _total_days(store)},
     }
+    # 结论引用 Evidence：每个数都能回查「从哪来、截至何时、是不是估的」，
+    # 决策日志（memory.decision_log）存的就是这份快照 + id 列表。
+    out["evidence"] = evs
+    out["decision"] = {
+        "headline": out["readiness"]["verdict"],
+        "action": session(res),
+        "rule_version": ("today-v2" if str(res.get("readiness_version")) == "v2"
+                         else RULE_VERSION),
+        "evidence_ids": EV.ids(evs),
+    }
+    out["readiness_version"] = str(res.get("readiness_version") or "v1")
+    # 决策上下文（与首页/教练/周复盘同一份，来自 metrics.derive 的统一注入）：
+    # 画像摘要 + 最近赛事倒计时，页面要展示「依据」时不再自己去读一份画像。
+    _prof = res.get("profile") or {}
+    out["profile"] = {
+        "injury": str(_prof.get("injury") or ""),
+        "goal": str(_prof.get("goal") or ""),
+        "weekly_target": _prof.get("weekly_target"),
+        "sleep_need_h": _prof.get("sleep_need_h"),
+    }
+    out["race_days"] = res.get("race_days")
+    return out

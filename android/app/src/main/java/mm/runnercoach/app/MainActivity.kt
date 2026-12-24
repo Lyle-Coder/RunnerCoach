@@ -747,6 +747,8 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
             }
             path.startsWith("/posture") -> goTab(TAB_COACH) // 姿态评估也在教练下
             path.startsWith("/files") -> goTab(TAB_ME)     // 产物属于我的
+            // 照片海报编辑器：从活动列表的分享菜单进，返回回历史
+            path.startsWith("/photo-share") -> goTab(TAB_HISTORY)
             path.startsWith("/privacy") -> goTab(TAB_ME)   // 隐私说明也挂在我的下面
             path.startsWith("/sports") -> goTab(TAB_ME)    // 运动设置属于我的
             path.startsWith("/home-layout") -> goTab(TAB_ME) // 首页模块属于我的
@@ -868,6 +870,12 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
                         askMonthly(name.removePrefix("monthly:"))
                     } else if (name.startsWith("weekly:")) {
                         exportWeekly(name.removePrefix("weekly:"))
+                    } else if (name.startsWith("photoPoster:")) {
+                        // 照片海报编辑器「完成」：photoPoster:<aid>:<privacy>
+                        val p = name.split(":")
+                        if (p.size >= 2) {
+                            exportPhotoPoster(p[1], if (p.size > 2 && p[2].isNotEmpty()) p[2] else "trim")
+                        }
                     } else {
                         toast("未知操作：$name")
                     }
@@ -4840,10 +4848,30 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
         val mode = prefs.getString("share_privacy", "trim") ?: "trim"
         ArkDialog(this)
             .setTitle("这次活动")
-            .setItems(arrayOf("记录疼痛", "生成回放视频")) { _, which ->
-                if (which == 0) showPainDialog(id) else exportMotion(id, mode, 30)
+            .setItems(arrayOf("照片海报", "记录疼痛", "生成回放视频")) { _, which ->
+                when (which) {
+                    0 -> openPhotoPoster(id)
+                    1 -> showPainDialog(id)
+                    else -> exportMotion(id, mode, 30)
+                }
             }
             .show()
+    }
+
+    /** 照片海报：打开本机编辑器页（选照片 / 拖组件 / 裁切都在页面里做）。 */
+    private fun openPhotoPoster(id: String) {
+        if (port == 0) {
+            toast("还在启动，稍等一下")
+            return
+        }
+        val prefs = getSharedPreferences("gc_prefs", MODE_PRIVATE)
+        val mode = prefs.getString("share_privacy", "trim") ?: "trim"
+        val safe = try {
+            java.net.URLEncoder.encode(id, "UTF-8")
+        } catch (t: Throwable) {
+            id
+        }
+        web.loadUrl("http://127.0.0.1:$port/photo-share?aid=$safe&privacy=$mode")
     }
 
     /**
@@ -4949,6 +4977,47 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
                     // 2 倍超采样：1080 宽成品在高分屏全屏看会被放大，1 倍栅格发虚
                     r.optInt("render_scale", 1),
                     // 高度上限（CSS px）：≤10 km 一屏、>10 km 长图
+                    r.optInt("export_max_height", 6000),
+                )
+            }
+        }
+    }
+
+    /** 照片海报：服务端出 1080×1350 HTML，离屏 WebView 截图分享（与活动图同一套导出通道）。 */
+    private fun exportPhotoPoster(id: String, privacy: String = "trim") {
+        if (port == 0) {
+            toast("还在启动，稍等一下")
+            return
+        }
+        val prefs = getSharedPreferences("gc_prefs", MODE_PRIVATE)
+        prefs.edit().putString("share_privacy", privacy).apply()
+        busy(true)
+        thread {
+            val r = apiCall("photo_share_html", id, privacy, secrets.email(),
+                secrets.password(), secrets.corosEmail() ?: "", secrets.corosPassword() ?: "")
+            ui {
+                if (!r.optBoolean("ok")) {
+                    busy(false)
+                    if (r.optBoolean("need_login")) {
+                        toast("这条活动的明细需要先联网登录抓一次")
+                        if (r.optString("source") == "coros") askCorosLogin() else askGarminLogin()
+                    } else {
+                        toast("照片海报失败：${r.optString("error")}")
+                    }
+                    return@ui
+                }
+                val mode = r.optString("privacy", "none")
+                val tag = if (mode == "none") "" else "（已脱敏）"
+                if (mode != "none") toast(r.optString("privacy_note"))
+                renderToPng(
+                    fileUrl(r.optString("html")),
+                    r.optInt("width", 1080), r.optInt("height", 1350),
+                    "garmin-run", "分享照片海报$tag：${r.optString("name")}",
+                    r.optInt("export_width", 1080), r.optInt("export_height", 1350),
+                    r.optString("export_bg", "#0B1018"),
+                    r.optBoolean("export_trim", false),
+                    false,
+                    r.optInt("render_scale", 2),
                     r.optInt("export_max_height", 6000),
                 )
             }

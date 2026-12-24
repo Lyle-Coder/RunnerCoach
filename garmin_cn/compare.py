@@ -11,6 +11,7 @@ import html
 import math
 from urllib.parse import urlencode
 
+from . import artbase as _ARB
 from . import comparegroups as CG
 from . import similar as SM
 from . import ui
@@ -1113,7 +1114,7 @@ CSS = """
 .cmp .cmp-dl.up{color:var(--cyan,#4EC4D6)}
 .cmp .cmp-dl.down{color:var(--bad,#F2555A)}
 .cmp .cmp-dl.neu{color:var(--ink-2,#AFC0D6)}
-.cmp .cmp-kpi small{font-size:10.5px;color:var(--ink-3,#8296AE);font-weight:400;margin-left:2px}
+.cmp .cmp-kpi small{font-size:11px;color:var(--ink-3,#8296AE);font-weight:400;margin-left:2px}
 .cmp .cmp-note{font-size:11px;color:var(--ink-3,#8296AE);line-height:1.55;margin:9px 0 0;padding-top:8px;
   border-top:1px solid var(--line,#26303c)}
 .cmp .cmp-note b{color:var(--ink-2,#AFC0D6);font-weight:600}
@@ -1133,15 +1134,15 @@ CSS = """
 .cmp .cmp-quick{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
 .cmp .cmp-mini-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
 .cmp .cmp-mini-h{font-size:11.5px;color:var(--ink-2,#AFC0D6);margin:2px 0}
-.cmp .cmp-mini-h em{font-style:normal;color:var(--ink-3,#8296AE);font-size:10.5px;margin-left:4px}
+.cmp .cmp-mini-h em{font-style:normal;color:var(--ink-3,#8296AE);font-size:11px;margin-left:4px}
 .cmp .cmp-tbl-h{display:flex;align-items:baseline;gap:6px;font-size:11.5px;color:var(--ink-2,#AFC0D6);
   margin:10px 0 4px;flex-wrap:wrap}
 .cmp .cmp-tbl-h b{color:var(--cyan,#4EC4D6);font-size:13px}
-.cmp .cmp-tbl-h span{color:var(--ink-3,#8296AE);font-size:10.5px}
+.cmp .cmp-tbl-h span{color:var(--ink-3,#8296AE);font-size:11px}
 .cmp table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11.5px;margin:0;background:transparent}
 .cmp th,.cmp td{text-align:right;padding:4px 1px;border-bottom:1px solid var(--line,#26303c);
   white-space:nowrap;background:transparent}
-.cmp th{color:var(--ink-3,#8296AE);font-weight:500;font-size:10px}
+.cmp th{color:var(--ink-3,#8296AE);font-weight:500;font-size:11px}
 .cmp th:first-child,.cmp td:first-child{text-align:left}
 .cmp td{color:var(--ink,#EDF3FA)}
 .cmp td.cmp-dim{color:var(--ink-3,#8296AE)}
@@ -1154,7 +1155,7 @@ CSS = """
 .cmp .cmp-cond .k{color:var(--ink-3,#8296AE);font-size:11px}
 .cmp .cmp-cond .a{color:var(--ink-2,#AFC0D6);text-align:right}
 .cmp .cmp-cond .b{color:var(--ink,#EDF3FA);text-align:right;font-weight:600}
-.cmp .cmp-cond .h{font-size:10.5px;color:var(--ink-3,#8296AE);padding-bottom:2px;
+.cmp .cmp-cond .h{font-size:11px;color:var(--ink-3,#8296AE);padding-bottom:2px;
   border-bottom:1px solid var(--line,#26303c)}
 .cmp .cmp-cond .h.b{color:var(--cyan,#4EC4D6);font-weight:600}
 .cmp .cmp-fold{padding-top:9px;font-size:11.5px;color:var(--ink-3,#8296AE);line-height:1.65}
@@ -1217,3 +1218,4 @@ CSS = """
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-width:380px){.cmp .cmp-mini-grid{grid-template-columns:1fr}}
 """
+CSS = _ARB.wrap(CSS)

@@ -350,6 +350,16 @@ class _Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.close_connection = True
             return
+        if u.path in ("/photo-share", "/photo-share.html"):
+            return self._photo_share_page(u)
+        if u.path in ("/photo-share/export", "/photo-share/export.html"):
+            return self._photo_share_export(u)
+        if u.path.startswith("/photo-share/photo/"):
+            return self._photo_share_photo(u)
+        if u.path == "/photo_share/widgets":
+            return self._photo_share_widgets(u)
+        if u.path == "/photo_share/reset":
+            return self._photo_share_reset(u)
         if u.path.startswith("/api/v1/"):
             return self._native_api(u)
         if u.path.startswith("/__block/"):
@@ -405,6 +415,16 @@ class _Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
             msg = (parse_qs(u.query).get("msg") or [""])[0]
             return self._html(ui.theme_page(msg))
+        if u.path in ("/profile", "/profile.html"):
+            # 画像与记忆：目标/频率/伤病/作息 + 近 14 天结论与反馈（本机数据）
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            return self._html(ui.profile_page())
+        if u.path in ("/weekreview", "/weekreview.html"):
+            # 周复盘：本周 3 条建议 → 回应 → 下周只调一件事（模板，不调模型）
+            if not self._is_loopback():
+                return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+            return self._html(ui.weekreview_page())
         if u.path in ("/storage", "/storage.html"):
             # 存储占用：进页面才开始统计（`/__storage/*` 三个接口本来就只认
             # 回环，页面同样只对本机有意义）。
@@ -1247,6 +1267,164 @@ class _Handler(SimpleHTTPRequestHandler):
                               '这一块暂时加载失败，其它内容不受影响。</p>'
                               '</section>')
 
+    # ---------------------------------------------------------------- 照片海报
+    def _photo_share_mode(self, q) -> str:
+        from . import privacy as PV
+
+        m = str((q.get("privacy") or ["trim"])[0] or "").strip()
+        return m if m in PV.MODES else PV.MODE_TRIM
+
+    def _photo_share_page(self, u) -> None:
+        """编辑器页：本机 WebView 打开，参数 aid + privacy。"""
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "照片海报只允许本机打开"}, 403)
+        from . import appapi as A
+        from . import photoeditor as PE
+
+        q = parse_qs(u.query)
+        aid = str((q.get("aid") or [""])[0] or "").strip()
+        if not aid:
+            return self._html('<!doctype html><meta charset="utf-8">'
+                              '<p style="padding:24px;color:#EDF3FA;background:#070B12">缺少活动编号</p>', 400)
+        mode = self._photo_share_mode(q)
+        ctx = A.photo_share_context(aid, mode)
+        if not ctx.get("ok"):
+            return self._html(
+                '<!doctype html><meta charset="utf-8">'
+                '<body style="font-family:-apple-system,\'PingFang SC\',sans-serif;'
+                'padding:30px;color:#EDF3FA;background:#070B12">'
+                '<h3>照片海报暂时打不开</h3><p style="color:#8296AE">'
+                + ui_esc(ctx.get("error") or "未知原因")
+                + '</p><p><a href="/history" style="color:#7DD3FC">返回历史</a></p>',
+                200)
+        html = PE.render(ctx["row"], ctx["detail"], ctx["layout"], aid=ctx["aid"],
+                         privacy=mode, photo_url=ctx.get("photo_url") or "",
+                         back="/history")
+        return self._html(html)
+
+    def _photo_share_export(self, u) -> None:
+        """成图纯页面（桌面/网页版预览用；App 走原生 renderToPng 截图同一份 HTML）。"""
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        from . import appapi as A
+        from . import photocard as PC
+
+        q = parse_qs(u.query)
+        aid = str((q.get("aid") or [""])[0] or "").strip()
+        mode = self._photo_share_mode(q)
+        ctx = A.photo_share_context(aid, mode)
+        if not ctx.get("ok"):
+            return self._json(ctx, 404)
+        if not ctx.get("detail"):
+            w = ctx.get("warning") or {}
+            return self._json({"ok": False, "error": w.get("error") or "没拿到活动明细"}, 400)
+        html = PC.build_html(ctx["row"], ctx["detail"], ctx["layout"],
+                             ctx.get("photo_url") or "", privacy=mode)
+        return self._html(html)
+
+    def _photo_share_photo(self, u) -> None:
+        """派生底图：只放行 data/photos/share 下校验过的 jpg 文件名。"""
+        from . import appapi as A
+        from . import photocard as PC
+
+        name = u.path.rsplit("/", 1)[-1]
+        p = PC.photo_path(A.HOME, name)
+        if p is None:
+            return self._json({"ok": False, "error": "照片不存在"}, 404)
+        return self._send_file(p.read_bytes(), "image/jpeg",
+                               cache="public, max-age=31536000, immutable")
+
+    def _photo_share_widgets(self, u) -> None:
+        """切换脱敏档位后重算组件 HTML：轨迹裁切/隐藏 + 起跑时间隐藏。"""
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        from . import appapi as A
+        from . import photocard as PC
+
+        q = parse_qs(u.query)
+        aid = str((q.get("aid") or [""])[0] or "").strip()
+        mode = self._photo_share_mode(q)
+        ctx = A.photo_share_context(aid, mode)
+        if not ctx.get("ok"):
+            return self._json(ctx, 404)
+        out = PC.widgets_payload(ctx["row"], ctx["detail"], ctx["layout"],
+                                 privacy=mode)
+        return self._json(out)
+
+    def _photo_share_reset(self, u) -> None:
+        """复位到默认模板（保留当前底图，但裁切回居中）。"""
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        from . import appapi as A
+        from . import photocard as PC
+
+        q = parse_qs(u.query)
+        aid = str((q.get("aid") or [""])[0] or "").strip()
+        mode = self._photo_share_mode(q)
+        ctx = A.photo_share_context(aid, mode)
+        if not ctx.get("ok"):
+            return self._json(ctx, 404)
+        layout = PC.default_layout(ctx["row"])
+        old = ctx.get("layout") or {}
+        ph = old.get("photo") or {}
+        if ctx.get("photo_url") and ph.get("file"):
+            layout["photo"]["file"] = ph["file"]
+            layout["photo"]["ar"] = ph.get("ar") or 1.0
+        layout["photo"]["scrim"] = (ph.get("scrim") or "auto")
+        out = PC.editor_payload(ctx["row"], ctx["detail"], layout,
+                                privacy=mode,
+                                photo_url=ctx.get("photo_url") or "")
+        out["ok"] = True
+        return self._json(out)
+
+    def _photo_share_post(self, u) -> None:
+        """照片上传 / 保存布局 / 设为默认布局（全部仅回环）。"""
+        from . import appapi as A
+        from . import photocard as PC
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        q = parse_qs(u.query)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if u.path == "/__photo_share/photo":
+            if n <= 0 or n > 12 * 1024 * 1024 + 1024:
+                return self._json({"ok": False, "error": "照片为空或过大（上限 12 MB）"}, 413)
+            raw = self.rfile.read(n) if n else b""
+            aid = str((q.get("aid") or [""])[0] or "").strip()
+            if not aid:
+                return self._json({"ok": False, "error": "缺少活动编号"}, 400)
+            try:
+                w = int((q.get("w") or ["0"])[0] or 0)
+                h = int((q.get("h") or ["0"])[0] or 0)
+            except ValueError:
+                w, h = 0, 0
+            out = PC.save_photo(A.HOME, aid, raw, w, h)
+            return self._json(out, 200 if out.get("ok") else 400)
+        if n <= 0 or n > 256 * 1024:
+            return self._json({"ok": False, "error": "参数过大或为空"}, 400)
+        try:
+            payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            if not isinstance(payload, dict):
+                raise ValueError("body 必须是对象")
+        except Exception as e:     # noqa: BLE001
+            return self._json({"ok": False, "error": f"参数不合法：{e}"}, 400)
+        layout = payload.get("layout")
+        if not isinstance(layout, dict):
+            return self._json({"ok": False, "error": "缺少布局"}, 400)
+        if u.path == "/__photo_share/layout":
+            aid = str(payload.get("aid") or "").strip()
+            if not aid:
+                return self._json({"ok": False, "error": "缺少活动编号"}, 400)
+            out = PC.save_layout(A.HOME, aid, layout)
+            return self._json({"ok": True, "layout": out})
+        if u.path == "/__photo_share/default":
+            out = PC.save_default(A.HOME, layout)
+            return self._json({"ok": True, "layout": out})
+        return self._json({"ok": False, "error": "不支持的操作"}, 404)
+
     def _theme_post(self) -> None:
         """切换皮肤：普通表单 POST，303 回皮肤页。"""
         from . import theme as TH
@@ -1266,6 +1444,124 @@ class _Handler(SimpleHTTPRequestHandler):
         _RENDER_CACHE.clear()
         _HOME_CACHE.update(key=None, html="", at=0.0)
         return self._see_other("/theme?msg=" + quote("已切换皮肤"))
+
+    def _focus_post(self, action: str) -> None:
+        """焦点首页的三个写动作：换一个 / 固定这块 / 恢复自动。
+
+        都是普通表单 POST → 303 回首页（PRG，不依赖 JS）；只认本机回环。
+        状态只有 `data/home_focus.json` 一个文件（`homefocus` 管读写），
+        写完清掉首页渲染缓存，否则 120s 内回来还是旧排布。
+        """
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        from . import homefocus as HF
+
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n < 0 or n > 2048:
+                raise ValueError("参数过大")
+            # 空 body 合法：`/__focus/auto` 的「恢复自动」按钮不传参数
+            raw = self.rfile.read(n) if n else b""
+            vals = ({k: v[0] for k, v in
+                     parse_qs(raw.decode("utf-8"), keep_blank_values=True).items()}
+                    if raw else {})
+        except (ValueError, OSError, UnicodeDecodeError):
+            return self._json({"ok": False, "error": "参数不合法"}, 400)
+        if action == "event":
+            # 首屏到首动作耗时（页面里的 sendBeacon 打过来）：只记毫秒数，不记内容
+            if str(vals.get("k") or "") == "action":
+                HF.record_event("focus_action", ms=str(vals.get("ms") or ""))
+            return self._json({"ok": True})
+        if action == "feedback":
+            # 结论反馈：采纳 / 没用（写 decision_feedback，一条决策只留最新一次）
+            from . import memory as _MEM
+
+            res = _MEM.give_feedback(vals.get("id"), str(vals.get("verdict") or ""))
+            if not res.get("ok"):
+                return self._json({"ok": False,
+                                   "error": res.get("error") or "没记上"}, 400)
+            try:
+                HF.record_event("decision_" + str(res.get("verdict") or ""),
+                                id=str(res.get("decision_id") or ""))
+            except Exception:          # noqa: BLE001
+                pass
+            # 从周复盘页点进来的回周复盘页（只认白名单，防开放重定向）
+            nxt = str(vals.get("next") or "").strip()
+            return self._see_other(nxt if nxt in ("/", "/weekreview") else "/")
+        if action == "mute":
+            # 主动洞察「以后别提醒这类」：永久静音（data/insight_state.json）
+            from . import insights as _INS
+
+            res = _INS.mute(str(vals.get("key") or ""))
+            if not res.get("ok"):
+                return self._json({"ok": False,
+                                   "error": res.get("error") or "没记上"}, 400)
+            try:
+                HF.record_event("insight_mute", key=str(vals.get("key") or ""))
+            except Exception:      # noqa: BLE001
+                pass
+            _RENDER_CACHE.clear()
+            _HOME_CACHE.update(key=None, html="", at=0.0)
+            return self._see_other("/")
+        if action == "rotate":
+            res = HF.set_swap(str(vals.get("ctx") or ""),
+                              str(vals.get("to") or ""))
+        elif action == "pin":
+            topic = str(vals.get("topic") or "").strip()
+            res = HF.set_pinned(topic)
+            if topic and res.get("ok"):
+                HF.clear_swap()
+        elif action == "auto":
+            HF.set_pinned("")
+            HF.clear_swap()
+            res = {"ok": True}
+        else:
+            return self._json({"ok": False, "error": "不支持的操作"}, 404)
+        if not res.get("ok"):
+            return self._json({"ok": False, "error": res.get("error") or "没改成"}, 400)
+        try:                           # 本地埋点：用户主动改了排布（失败不影响动作）
+            if action == "rotate":
+                HF.record_event("focus_rotate", ctx=str(vals.get("ctx") or ""),
+                                to=str(vals.get("to") or ""))
+            elif action == "pin":
+                _tp = str(vals.get("topic") or "").strip()
+                HF.record_event("focus_pin" if _tp else "focus_unpin", topic=_tp)
+            elif action == "auto":
+                HF.record_event("focus_auto")
+        except Exception:              # noqa: BLE001
+            pass
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._see_other("/")
+
+    def _profile_post(self) -> None:
+        """保存画像（目标/频率/伤病/作息）：普通表单 POST → 303 /profile。
+
+        只认本机回环；每项空值 = 删掉那一项（见 memory.set_profile_field）。
+        """
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        from . import memory as _MEM
+
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n < 0 or n > 4096:
+                raise ValueError("参数过大")
+            raw = self.rfile.read(n) if n else b""
+            vals = ({k: v[0] for k, v in
+                     parse_qs(raw.decode("utf-8"), keep_blank_values=True).items()}
+                    if raw else {})
+        except (ValueError, OSError, UnicodeDecodeError):
+            return self._json({"ok": False, "error": "参数不合法"}, 400)
+        for k in _MEM.PROFILE_KEYS:
+            if k in vals:
+                r = _MEM.set_profile_field(k, vals.get(k))
+                if not r.get("ok"):
+                    return self._json({"ok": False,
+                                       "error": r.get("error") or "没存上"}, 400)
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        return self._see_other("/profile")
 
     def _home_layout_post(self) -> None:
         """保存首页模块布局。
@@ -1420,6 +1716,8 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._route_import_post()
         if u.path in ("/garmin-api", "/garmin-api.html"):
             return self._garmin_api_post()
+        if u.path.startswith("/__photo_share/"):
+            return self._photo_share_post(u)
         if u.path.startswith("/api/v1/"):
             token = getattr(self.server, "token", "")
             if token and not self._gate(u, token):
@@ -1530,6 +1828,10 @@ class _Handler(SimpleHTTPRequestHandler):
                 return self._json(A.coros_workout_submit(str(values.get("preview_id") or ""), u.path.endswith("/check")))
             except (ValueError, OSError) as e:
                 return self._json({"ok": False, "error": str(e)}, 400)
+        if u.path.startswith("/__focus/"):
+            return self._focus_post(u.path.rsplit("/", 1)[-1])
+        if u.path == "/__profile/save":
+            return self._profile_post()
         if u.path == "/__home-layout":
             return self._home_layout_post()
         if u.path == "/__theme":
@@ -1559,6 +1861,8 @@ class _Handler(SimpleHTTPRequestHandler):
             return
         if u.path == "/__plan/quick":
             return self._plan_quick()
+        if u.path == "/__plan/mark":
+            return self._plan_mark()
         if u.path.startswith("/__plan/"):
             return self._plan_post(u)
         if u.path.startswith(("/__group/", "/__account/")):
@@ -2563,6 +2867,35 @@ class _Handler(SimpleHTTPRequestHandler):
         return self._json({"ok": True, "rest": rest, "date": today,
                            "title": title})
 
+    def _plan_mark(self) -> None:
+        """今日课次「完成 / 跳过」（POST /__plan/mark）。
+
+        只改 `data/plan_marks.json`、不改课表，所以不走 `_plan_post` 的编辑令牌
+        （计划主页面上没有令牌）。仍然只许回环 POST，303 回 `/plan`。
+        """
+        from . import planmark as PM
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 4096:
+                raise ValueError("参数过大或为空")
+            values = {k: v[0] for k, v in
+                      parse_qs(self.rfile.read(n).decode("utf-8"),
+                               keep_blank_values=True).items()}
+        except (ValueError, OSError):
+            return self._json({"ok": False, "error": "参数不对"}, 400)
+        day = str(values.get("day") or dt.date.today().isoformat())[:10]
+        mark = str(values.get("mark") or "").strip()
+        r = PM.set_mark(day, mark)
+        if not r.get("ok"):
+            return self._json({"ok": False, "error": r.get("error") or "没记上"}, 400)
+        nxt = str(values.get("next") or "")
+        self.send_response(303)
+        self.send_header("Location", nxt if nxt in ("/plan", "/") else "/plan")
+        self.end_headers()
+
     def _plan_post(self, u) -> None:
         """计划的写接口：保存 / 生成 / 确认 / 放弃 / 推送 / 撤销 / 开关。
 
@@ -3098,6 +3431,8 @@ _HOME_FILES = (
     "data/posture.json", "data/event.json", "data/settings.json",
     # 首页模块布局：改了顺序/显隐要立刻重新渲染，别让用户回到旧页面
     "data/home_layout.json",
+    # 焦点首页的固定/换一个/今日焦点（换一个、固定、取消固定都要立刻生效）
+    "data/home_focus.json",
     # 皮肤：切换后所有缓存页都要重新渲染
     "data/theme.json",
     # 引导状态：首启遮罩和页内提示都由它决定。不列进来的话，用户点了

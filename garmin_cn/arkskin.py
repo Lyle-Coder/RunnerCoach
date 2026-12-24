@@ -55,13 +55,13 @@ CSS = """
   background:linear-gradient(to right,#1B8399 0%,#1B8399 72%,#4EC4D6 72%,#4EC4D6 100%)}
 .ak-l{display:flex;align-items:center;gap:8px;min-width:0}
 .ak-sq{flex:none;width:7px;height:7px;background:#4EC4D6;display:block}
-.ak-k{font-size:9.5px;font-weight:600;letter-spacing:3px;color:#9FB3C0;
+.ak-k{font-size:11px;font-weight:600;letter-spacing:3px;color:#9FB3C0;
   white-space:nowrap;text-transform:uppercase}
-.ak-dot{color:#3C4E5A;font-size:9.5px}
+.ak-dot{color:#3C4E5A;font-size:11px}
 .ak-zh{font-size:14px;font-weight:600;letter-spacing:1px;color:#EAF2F6;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ak-r{flex:none;display:flex;align-items:center;gap:12px;
-  font-size:10.5px;letter-spacing:1.5px;color:#9FB3C0;
+  font-size:11px;letter-spacing:1.5px;color:#9FB3C0;
   font-variant-numeric:tabular-nums}
 .ak-r .hact,.ak-r .top-act{position:static!important;right:auto!important;top:auto!important;
   background:none!important;border:0!important;
@@ -70,14 +70,14 @@ CSS = """
 .ak-r .hact svg,.ak-r .top-act svg{width:17px;height:17px}
 .ak-r-sp{width:1px;height:12px;background:#33454F;display:none}
 .ak-back{display:inline-flex;align-items:center;gap:5px;color:#9FB3C0!important;
-  font-size:10px;letter-spacing:2px;text-decoration:none;padding:0;margin:0}
+  font-size:11px;letter-spacing:2px;text-decoration:none;padding:0;margin:0}
 .ak-back::before{content:"←";font-size:12px}
 /* 页头信息胶囊：设计稿里没有胶囊，只有一行终端读数。这里降成微字标签，
    仍然留在页头（数值范围/同步时间是有用的），但不再是“药丸”。 */
 .ak-meta{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;
   padding:9px 16px 0;background:transparent}
 .ak-meta .chip{background:none!important;border:0!important;padding:0!important;
-  min-height:0!important;font-size:9.5px!important;letter-spacing:2px;
+  min-height:0!important;font-size:11px!important;letter-spacing:2px;
   color:#5C6B77!important;clip-path:none!important}
 .ak-meta .chip b{color:#101820!important;font-weight:600;letter-spacing:1px}
 
@@ -85,32 +85,32 @@ CSS = """
 .rc-panel-hd{display:flex;align-items:center;justify-content:space-between;
   gap:8px;margin:0 0 10px}
 .rc-eyebrow,.rc-eyebrow.lvl3{position:relative;padding-left:13px!important;
-  font-size:9.5px!important;font-weight:600!important;letter-spacing:3px!important;
+  font-size:11px!important;font-weight:600!important;letter-spacing:3px!important;
   color:#5A7080!important;text-transform:uppercase;line-height:1.4}
 .rc-eyebrow::before{display:none!important}
 .rc-eyebrow>.ak-sq{position:absolute;left:0;top:50%;margin-top:-3px;
   width:6px;height:6px;background:#1B8399}
-.rc-win{font-size:9px!important;letter-spacing:1.6px;color:#8195A3!important}
+.rc-win{font-size:11px!important;letter-spacing:1.6px;color:#8195A3!important}
 
 /* 区块序号：01 / 02 …（微字、等宽、贴在中文标题前） */
 /* 有了序号就不再要那根 4px 青竖线：一根线 + 一个号，两个“起始标记”互相打 */
 .sec h2::before,.sec-head h2::before{display:none!important}
 .sec-head h2{position:relative;padding-left:22px!important;letter-spacing:3px!important}
 .sec-head h2>.ak-n{position:absolute;left:0;top:50%;margin-top:-7px;
-  font-size:9.5px;font-weight:600;letter-spacing:1px;color:#8AA0AE;
+  font-size:11px;font-weight:600;letter-spacing:1px;color:#8AA0AE;
   font-variant-numeric:tabular-nums}
 
 /* 大数字：数据是主体，文字是注脚（设计稿 Display 152/1080 ≈ 50 CSS px） */
 .rc-hero-t{font-size:18px!important;letter-spacing:0!important;line-height:1.4}
 .rc-hero-p{font-size:12.5px!important;line-height:1.8!important;color:#5C6B77!important}
 .rc-part .n,.rc-part .v{font-size:11px!important}
-.rc-advice .pill,.pill.ghost{font-size:9.5px!important;letter-spacing:1.5px;
+.rc-advice .pill,.pill.ghost{font-size:11px!important;letter-spacing:1.5px;
   padding:5px 9px!important}
 .rc-week-hd .big-num{font-size:46px;line-height:1;letter-spacing:-1.5px;
   font-weight:600;color:#101820}
 .rc-week-hd .big-num small{font-size:11px;letter-spacing:1.6px;font-weight:400;
   color:#5C6B77;margin-left:6px}
-.rc-week-hd .side{font-size:9.5px;letter-spacing:1.6px;color:#5C6B77;line-height:1.9}
+.rc-week-hd .side{font-size:11px;letter-spacing:1.6px;color:#5C6B77;line-height:1.9}
 
 /* ================= 卡内深墨数据带 ================= */
 /* 三列负荷 → 深墨块面：左右贴边、底边贴卡片底，右下角被卡片切角斜切。
@@ -123,11 +123,11 @@ CSS = """
   min-width:0}
 .ak-dstrip>.item:first-child{padding-left:12px}
 .ak-dstrip>.item:last-child{border-right:0}
-.ak-dstrip .k{font-size:8.5px;letter-spacing:2px;color:#7E929E;white-space:nowrap;
+.ak-dstrip .k{font-size:11px;letter-spacing:2px;color:#7E929E;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}
 .ak-dstrip .v{font-size:19px;font-weight:600;letter-spacing:-.3px;color:#EAF2F6;
   font-variant-numeric:tabular-nums;margin-top:2px}
-.ak-dstrip .w{font-size:8px;letter-spacing:1.6px;color:#5F7280;margin-top:1px}
+.ak-dstrip .w{font-size:11px;letter-spacing:1.6px;color:#5F7280;margin-top:1px}
 
 /* ================= 数据图形：块面化 ================= */
 .rc-ring.alert{filter:none!important}
@@ -144,7 +144,7 @@ CSS = """
 .rc-ring text{fill:#101820!important;font-family:inherit}
 .rc-ring text:first-of-type{font-size:40px!important;font-weight:600!important;
   letter-spacing:-1px}
-.rc-ring text:last-of-type{font-size:9px!important;letter-spacing:2.5px!important;
+.rc-ring text:last-of-type{font-size:11px!important;letter-spacing:2.5px!important;
   fill:#5C6B77!important}
 .rc-days .bar{border-radius:0!important;background:#1B8399!important;box-shadow:none!important}
 .rc-days .bar.zero{background:#AFE1EA!important}
@@ -158,7 +158,7 @@ CSS = """
   background:#1B8399!important;color:#FFFFFF!important;border-color:#1B8399!important}
 .seg a,.seg button,.wseg button,.tabs button{border-radius:0!important;background:#FFFFFF;
   border:1px solid rgba(22,42,60,.18)!important;color:#4E6170!important;
-  font-size:10px!important;letter-spacing:1.5px}
+  font-size:11px!important;letter-spacing:1.5px}
 .seg,.wseg,.tabs{border-radius:0!important;background:transparent!important;
   border:0!important;gap:4px}
 /* 绿色/琥珀色的“状态胶囊”在方舟里没有位置：统一到钢青描边 */
@@ -194,7 +194,7 @@ body .sheet .panel-x{background:none!important;border:1px solid #33454F!importan
 .row .ic{background:none!important;border:0!important;color:#0E4E5C!important;
   font-size:17px!important}
 /* 行右侧的当前值：终端读数语气（微字 + 宽字距），不是第二个副标题 */
-.row .rv{font-size:10px!important;letter-spacing:1.2px;color:#5A7080!important;
+.row .rv{font-size:11px!important;letter-spacing:1.2px;color:#5A7080!important;
   font-variant-numeric:tabular-nums}
 .row[class*=tone] .ic,.row .ic[class]{color:#0E4E5C!important}
 .act .ico,.tx .ico{color:#0E4E5C!important}
@@ -217,9 +217,9 @@ body .sheet .panel-x{background:none!important;border:1px solid #33454F!importan
   margin-left:5px}
 .ak-bigside{margin-left:auto;text-align:right;display:flex;flex-direction:column;
   gap:3px;padding-bottom:3px}
-.ak-bigside b{font-size:9.5px;font-weight:600;letter-spacing:2.4px;color:#5A7080;
+.ak-bigside b{font-size:11px;font-weight:600;letter-spacing:2.4px;color:#5A7080;
   text-transform:uppercase}
-.ak-bigside span{font-size:9px;letter-spacing:1.4px;color:#8195A3}
+.ak-bigside span{font-size:11px;letter-spacing:1.4px;color:#8195A3}
 .ak-bigsub{margin:8px 0 0;font-size:11.5px;line-height:1.75;color:#5C6B77}
 
 /* ================= 通用深墨数据带 ================= */
@@ -229,13 +229,13 @@ body .sheet .panel-x{background:none!important;border:1px solid #33454F!importan
 .ak-strip>.item{padding:10px 12px 12px;border-right:1px solid rgba(255,255,255,.10);
   min-width:0}
 .ak-strip>.item:last-child{border-right:0}
-.ak-strip .k{font-size:8.5px;letter-spacing:1.6px;color:#7E929E;white-space:nowrap;
+.ak-strip .k{font-size:11px;letter-spacing:1.6px;color:#7E929E;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}
 .ak-strip .v{font-size:18px;font-weight:600;letter-spacing:-.3px;color:#EAF2F6;
   margin-top:2px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.ak-strip .v small{font-size:8.5px;font-weight:400;letter-spacing:1px;color:#7E929E;
+.ak-strip .v small{font-size:11px;font-weight:400;letter-spacing:1px;color:#7E929E;
   margin-left:3px}
-.ak-strip .w{font-size:8px;letter-spacing:1.2px;color:#5F7280;margin-top:1px;
+.ak-strip .w{font-size:11px;letter-spacing:1.2px;color:#5F7280;margin-top:1px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* ================= 周日期条 ================= */
@@ -246,13 +246,13 @@ body .sheet .panel-x{background:none!important;border:1px solid #33454F!importan
 .ak-week .d{padding:9px 2px 8px;text-align:center;position:relative;
   border-right:1px solid rgba(22,42,60,.10)}
 .ak-week .d:last-child{border-right:0}
-.ak-week .d b{display:block;font-size:9px;font-weight:500;letter-spacing:1px;
+.ak-week .d b{display:block;font-size:11px;font-weight:500;letter-spacing:1px;
   color:#5A7080}
 .ak-week .d span{display:block;margin-top:3px;font-size:12px;font-weight:600;
   color:#101820;font-variant-numeric:tabular-nums}
-.ak-week .d em{display:block;font-style:normal;font-size:8px;letter-spacing:1px;
+.ak-week .d em{display:block;font-style:normal;font-size:11px;letter-spacing:1px;
   color:#93A3B5;margin-top:1px}
-.ak-week .d.rest span{font-size:9px;font-weight:400;letter-spacing:1.4px;color:#93A3B5}
+.ak-week .d.rest span{font-size:11px;font-weight:400;letter-spacing:1.4px;color:#93A3B5}
 .ak-week .d.today{background:#121A20}
 .ak-week .d.today b{color:#9FB3C0}
 .ak-week .d.today span{color:#EAF2F6}
@@ -260,7 +260,7 @@ body .sheet .panel-x{background:none!important;border:1px solid #33454F!importan
 
 /* ================= 课表行编号 D1–D7 ================= */
 /* 编号贴在中文课名前，等价于设计稿的「终端序号」；只在 arknights 下由 JS 注入。 */
-.ak-dn{display:inline-block;min-width:20px;margin-right:7px;font-size:9px;
+.ak-dn{display:inline-block;min-width:20px;margin-right:7px;font-size:11px;
   letter-spacing:1px;color:#8AA0AE;font-variant-numeric:tabular-nums;
   vertical-align:1px}
 
@@ -272,10 +272,10 @@ body .sheet .panel-x{background:none!important;border:1px solid #33454F!importan
   padding:12px 14px 14px!important;gap:8px 12px!important;margin:0 0 14px!important}
 .rt-hero .big{font-size:44px!important;line-height:1;color:#EAF2F6;
   letter-spacing:-1.6px}
-.rt-hero .unit{font-size:10px!important;letter-spacing:1.6px;color:#7E929E!important;
+.rt-hero .unit{font-size:11px!important;letter-spacing:1.6px;color:#7E929E!important;
   margin-left:4px}
 .rt-hero .side b{font-size:15px!important;color:#EAF2F6!important}
-.rt-hero .side span{font-size:8.5px!important;letter-spacing:1.3px;
+.rt-hero .side span{font-size:11px!important;letter-spacing:1.3px;
   color:#7E929E!important}
 .rt-map,.rt-prof{border-radius:0!important;border:1px solid rgba(22,42,60,.16)!important}
 .rt-legend,.rt-home,.rt-usage{border-radius:0!important}
@@ -287,7 +287,7 @@ body .sheet .panel-x{background:none!important;border:1px solid #33454F!importan
 .ak-year .yt{margin-left:auto;text-align:right;position:relative;z-index:1}
 .ak-year .yt b{display:block;font-size:11px;font-weight:600;letter-spacing:1.6px;
   color:#0E4E5C}
-.ak-year .yt span{display:block;font-size:9px;letter-spacing:1.4px;color:#8195A3;
+.ak-year .yt span{display:block;font-size:11px;letter-spacing:1.4px;color:#8195A3;
   margin-top:3px}
 /* 右下那道浅灰块本来是想做「幽灵年份」的水印，实际渲染成一块脏底色，
    压在「查看年报」旁边很难看。改成一条 2px 的压线，够了。 */

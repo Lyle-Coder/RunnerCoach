@@ -540,6 +540,15 @@ def render(web: bool = False) -> str:
     blocked = bool(home) and (not home.get("enabled") or not home.get("configured"))
     tab = next((m["group"] for m in moves), "lower")
 
+    # 隐私说明必须真的出现在页面上：`ui.page` 的页脚只留品牌行，不再渲染
+    # 调用方的长句，原先只挂在 foot= 上等于没写（2026-12-25 核对）。
+    _privacy = ("照片会先传到你自己的这台服务器，再发给你配置的模型服务商做"
+                "判读；两边都不保存原图，只留评估结果。"
+                if web else
+                "照片会发给你自己配置的模型服务商做判读（不经过 RunnerCoach "
+                "的服务器）。照片不会保存在本机，评估结果可在历史记录中查看。")
+    _privacy_html = (f'<p class="note" style="padding:0 4px 8px">{_privacy}</p>')
+
     if home is None:
         body = ('<section class="card"><b>暂时无法读取体态评估数据</b>'
                 '<p class="note">请先确认已完成模型服务配置，稍后重试。</p></section>')
@@ -554,7 +563,8 @@ def render(web: bool = False) -> str:
                 + _trend(home) + _history(home)
                 + '<p class="note" style="padding:0 4px 8px">判读只能看「对齐关系」，'
                   '看不出疼不疼，也不给度数。有疼痛或旧伤请找医生或康复师；'
-                  '这里的方案是通用的力量训练，不针对伤病。</p>')
+                  '这里的方案是通用的力量训练，不针对伤病。</p>'
+                  + _privacy_html)
 
     chips = ("".join([_chip(f"已评 {judged}/{total}"),
                       _chip((home or {}).get("model") or "模型未设置"),
@@ -568,9 +578,5 @@ def render(web: bool = False) -> str:
                    # 发给用户自己配的模型服务商。页面不能骗人。
                    # 网页版多一跳：照片先传到你自己的服务器，再从那里发出去
                    # ——照抄 App 那句「不经过服务器」就是假话。
-                   foot=("照片会先传到你自己的这台服务器，再发给你配置的模型服务商做"
-                         "判读；两边都不保存原图，只留评估结果。"
-                         if web else
-                         "照片会发给你自己配置的模型服务商做判读（不经过 RunnerCoach "
-                         "的服务器）。照片不会保存在本机，评估结果可在历史记录中查看。"),
+                   foot=_privacy,
                    back=("AI 教练", "/app/ai" if web else "/ai"), css=CSS)

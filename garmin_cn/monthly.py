@@ -857,7 +857,7 @@ b,i,em,small,.hn,.hn small,.mv,.hs b,.grp b{font-variant-numeric:tabular-nums}
 .cal{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;position:relative}
 .calh{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px}
 .calh>span{font-size:12px;color:%(mut)s;letter-spacing:.3px}
-.lg{display:flex;align-items:center;gap:12px;font-size:10.5px;color:%(t1)s}
+.lg{display:flex;align-items:center;gap:12px;font-size:11px;color:%(t1)s}
 .lg span{display:flex;align-items:center;gap:4px}
 .lg i{width:7px;height:7px;border-radius:2px;display:block}
 .lg .lgsep{width:1px;height:10px;background:rgba(255,255,255,.12);margin:0 2px}
@@ -865,7 +865,7 @@ b,i,em,small,.hn,.hn small,.mv,.hs b,.grp b{font-variant-numeric:tabular-nums}
 .lg .lgrest .mic{display:block;opacity:.9}
 .wk{display:grid;grid-template-columns:repeat(7,minmax(0,1fr)) 54px;gap:5px;
   font-size:11px;color:%(t8)s;text-align:center;margin-bottom:5px}
-.wk .wx{color:%(t2)s;font-size:10.5px}
+.wk .wx{color:%(t2)s;font-size:11px}
 .cg{display:grid;grid-template-columns:repeat(7,minmax(0,1fr)) 54px;gap:5px;
   flex:1 1 auto;min-height:0;grid-auto-rows:minmax(0,1fr)}
 .cd{border-radius:10px;background:%(cell)s;border:1px solid %(line)s;
@@ -874,12 +874,12 @@ b,i,em,small,.hn,.hn small,.mv,.hs b,.grp b{font-variant-numeric:tabular-nums}
 /* 徽章行：力量/骑行图标 + 当日爬升。固定 11px 占位，没徽章也留空，
    否则同列的轨迹高度会一天高一天低。 */
 .cd .bd{display:flex;align-items:center;gap:4px;height:11px;line-height:1;
-  font-size:9.5px;color:%(t10)s;overflow:hidden;flex:none}
+  font-size:11px;color:%(t10)s;overflow:hidden;flex:none}
 .cd .bd i{font-style:normal;display:inline-flex;align-items:center;gap:1px}
 .cd .bd .bstr{color:%(str)s}
 .cd .bd .bbike{color:#5FA8E0}
 .cd .bd .basc{color:#D6A75A;font-weight:600}
-.cd .bd .bpain{background:#E06A5F;color:#fff;font-size:8.5px;font-weight:700;
+.cd .bd .bpain{background:#E06A5F;color:#fff;font-size:11px;font-weight:700;
   line-height:10px;padding:0 3.5px;border-radius:6px;letter-spacing:0}
 /* 训练重点色带：贴底沿 3px。只有跑步日有，力量/骑行日不画。
    类名不能叫 .fb——hero 的「次数·时长」那块也叫 .fb，两个作用域虽然不同，
@@ -896,7 +896,7 @@ b,i,em,small,.hn,.hn small,.mv,.hs b,.grp b{font-variant-numeric:tabular-nums}
 .cd .ch{display:flex;align-items:baseline;justify-content:space-between;
   font-size:11px;color:%(t3)s}
 .cd .ch b{color:%(t9)s;font-weight:600}
-.cd .ch .mc{font-style:normal;font-size:9.5px;color:%(t2)s;margin-left:3px}
+.cd .ch .mc{font-style:normal;font-size:11px;color:%(t2)s;margin-left:3px}
 .lg .lgb{width:14px;height:3px;border-radius:2px;display:inline-block;
   margin-right:4px;vertical-align:middle}
 .cd>svg{width:100%;flex:1 1 auto;min-height:0;display:block;margin-top:1px}
@@ -930,15 +930,15 @@ b,i,em,small,.hn,.hn small,.mv,.hs b,.grp b{font-variant-numeric:tabular-nums}
 .mo .mi{width:32px;background:rgba(255,255,255,.05)}
 .mo .md{width:40px;font-size:13px;font-weight:600;
   letter-spacing:-.3px;line-height:1;font-variant-numeric:tabular-nums}
-.mo .md em{font-style:normal;font-size:8.5px;font-weight:600;letter-spacing:0;
+.mo .md em{font-style:normal;font-size:11px;font-weight:600;letter-spacing:0;
   margin-left:.5px;opacity:.85}
 .mo .mt{display:flex;flex-direction:column;gap:1px;min-width:0}
 .mk{font-size:11px;color:%(faint)s;white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis}
-.mk em{font-style:normal;font-size:10px;color:%(t2)s;margin-left:4px}
+.mk em{font-style:normal;font-size:11px;color:%(t2)s;margin-left:4px}
 .mv{font-size:19px;font-weight:600;letter-spacing:-.4px;line-height:1.15;
   white-space:nowrap}
-.mv small{font-size:10px;font-weight:400;color:%(mut)s;margin-left:2px}
+.mv small{font-size:11px;font-weight:400;color:%(mut)s;margin-left:2px}
 .mv.none{font-size:14px;color:%(t2)s;font-weight:400}
 
 /* 底排两卡 */
@@ -956,7 +956,7 @@ b,i,em,small,.hn,.hn small,.mv,.hs b,.grp b{font-variant-numeric:tabular-nums}
 /* 每根柱子自己带数值：只标跑量会让人以为琥珀柱没有数 */
 .grp .bb i{position:relative;display:block;border-radius:4px 4px 2px 2px;width:23px}
 .grp .bb i b{position:absolute;left:50%;transform:translateX(-50%);
-  bottom:calc(100% + 4px);font-size:10px;font-weight:600;line-height:1;
+  bottom:calc(100% + 4px);font-size:11px;font-weight:600;line-height:1;
   white-space:nowrap;letter-spacing:-.2px;color:%(t1)s}
 .grp i.km b{color:%(cyan2)s}
 .grp i.as b{color:%(amber2)s}
@@ -1040,14 +1040,14 @@ b,i,em,small,.hn,.hn small,.mv,.hs b,.grp b{font-variant-numeric:tabular-nums}
 .abl b.c5{color:%(ab5)s}
 .abl b.c6{color:%(ab6)s}
 .abl b.na{color:%(faint)s}
-.abl em{font-style:normal;font-size:10.5px;font-weight:600;color:%(faint)s;
+.abl em{font-style:normal;font-size:11px;font-weight:600;color:%(faint)s;
   text-align:right;white-space:nowrap}
 .abl em.up{color:%(ok)s}
 .abl em.down{color:%(bad)s}
 .ab-fig{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
 .ab-svg{display:block;width:100%;height:auto;overflow:visible}
 .ab-grid{stroke:%(line2)s;stroke-width:1;opacity:.4}
-.ab-tick{font-size:10px;fill:%(faint)s;font-variant-numeric:tabular-nums}
+.ab-tick{font-size:11px;fill:%(faint)s;font-variant-numeric:tabular-nums}
 .ab-base{stroke:%(line2)s;stroke-width:1;stroke-dasharray:3 4;opacity:.9}
 .ab-ln{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
 .ab-ln.c1{stroke:%(ab1)s}
@@ -1067,7 +1067,7 @@ b,i,em,small,.hn,.hn small,.mv,.hs b,.grp b{font-variant-numeric:tabular-nums}
 .ab-dot.na{fill:%(faint)s}
 .ab-dot.cur{stroke:%(surf)s;stroke-width:1.5}
 .ab-xs{position:relative;height:13px;flex:none;margin-top:1px;
-  font-size:10.5px;color:%(faint)s}
+  font-size:11px;color:%(faint)s}
 .ab-xs span{position:absolute;top:0;white-space:nowrap}
 
 .others{flex:0 0 auto;font-size:11.5px;color:%(t13)s;letter-spacing:.2px;
@@ -1099,7 +1099,9 @@ def _css(theme: str = "dark", extra: str = "") -> str:
     css = ET.fill_css(CSS + extra, theme)
     # 画布宽高不是颜色，不进调色板；用 replace 而不是 % 格式化：CSS 里
     # 到处是 100%，少一个 %% 就是 TypeError。
-    return css.replace("%(w)d", str(W)).replace("%(h)d", str(H))
+    from . import artbase as _ARB
+
+    return _ARB.wrap(css.replace("%(w)d", str(W)).replace("%(h)d", str(H)))
 
 
 def build_html(d: dict, theme: str = "dark") -> str:

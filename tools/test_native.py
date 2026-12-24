@@ -614,7 +614,11 @@ def main() -> int:
     evdir = tmp5 / "data" / "events" / "demo-42k"
     evdir.mkdir(parents=True)
     (evdir / "event.json").write_text(json.dumps({
-        "name": "测试 42K", "short": "测试 42K", "date": "2026-12-20",
+        # 日期用「今天 + 40 天」：写死某个日期时，过了比赛日 bookings() 会
+        # 按「赛后不再催预订」返回空，用例就随日历变红（2026-12-25 踩过）。
+        "name": "测试 42K", "short": "测试 42K",
+        "date": (__import__("datetime").date.today()
+                 + __import__("datetime").timedelta(days=40)).isoformat(),
         "start_time": "06:00", "distance_km": 42.0, "ascent_m": 800,
         "goal_s": 4 * 3600, "status": "confirmed"}, ensure_ascii=False),
         encoding="utf-8")

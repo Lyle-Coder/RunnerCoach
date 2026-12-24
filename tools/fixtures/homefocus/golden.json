@@ -1,0 +1,2340 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "morning",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "readiness": 82
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|morning|recover",
+        "ctx": "2026-12-24|morning",
+        "rule": "morning",
+        "focus": {
+          "topic": "recover",
+          "label": "恢复 · 今天怎么练",
+          "density": "L2",
+          "reason": "早晨 · 今天还没开始练"
+        },
+        "secondary": [
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.8
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.7
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "score": 0.6
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.42
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "早上 5–10 点先看状态，再决定今天怎么练",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "morning_after_run",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 8,
+        "has_activity_today": true,
+        "readiness": 70
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|morning|recover",
+        "ctx": "2026-12-24|morning",
+        "rule": "morning",
+        "focus": {
+          "topic": "recover",
+          "label": "恢复 · 今天怎么练",
+          "density": "L2",
+          "reason": "早晨 · 今天已开始练"
+        },
+        "secondary": [
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.8
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.7
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "score": 0.6
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.42
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "早上 5–10 点先看状态，再决定今天怎么练",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "post_run_with_ability",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 12,
+        "just_finished": {
+          "aid": "A1",
+          "km": 10.2,
+          "ago_min": 14
+        },
+        "ability_hint": "后程维持 +4"
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|post_run|activity|A1",
+        "ctx": "2026-12-24|post_run|A1",
+        "rule": "post_run",
+        "focus": {
+          "topic": "activity",
+          "label": "最近一次活动",
+          "density": "L2",
+          "reason": "刚完成一次跑步 · 14 分钟前"
+        },
+        "secondary": [
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "density": "L1",
+            "hint": "后程维持 +4"
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.7
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.7
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "score": 0.5
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.4
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "score": 0.3
+          }
+        ],
+        "deck": [
+          "recover",
+          "race",
+          "plan",
+          "body",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "刚跑完：先看这一次，再看评估变化",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "post_run_no_ability",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 12,
+        "just_finished": {
+          "aid": "A2",
+          "km": 6.0,
+          "ago_min": 30
+        }
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|post_run|activity|A2",
+        "ctx": "2026-12-24|post_run|A2",
+        "rule": "post_run",
+        "focus": {
+          "topic": "activity",
+          "label": "最近一次活动",
+          "density": "L2",
+          "reason": "刚完成一次跑步 · 30 分钟前"
+        },
+        "secondary": [
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "score": 0.8
+          },
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.7
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.7
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "score": 0.5
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.4
+          }
+        ],
+        "deck": [
+          "recover",
+          "race",
+          "ability",
+          "plan",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "刚跑完：先看这一次，再看本周进度",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "post_run_too_old",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 12,
+        "just_finished": {
+          "aid": "A3",
+          "km": 5.0,
+          "ago_min": 200
+        }
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|steady|week",
+        "ctx": "2026-12-24|steady",
+        "rule": "steady",
+        "focus": {
+          "topic": "week",
+          "label": "本周进度",
+          "density": "L2",
+          "reason": "本周进度"
+        },
+        "secondary": [
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.9
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "score": 0.7
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.6
+          },
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.54
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.5
+          }
+        ],
+        "deck": [
+          "recover",
+          "activity",
+          "race",
+          "plan",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "没有新事件：先看本周进度，再看评估与身体",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "race_d14",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 19,
+        "race_days": 14,
+        "race_name": "福州全马"
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|race|race|14",
+        "ctx": "2026-12-24|race|14",
+        "rule": "race",
+        "focus": {
+          "topic": "race",
+          "label": "备赛",
+          "density": "L2",
+          "reason": "距福州全马 14 天"
+        },
+        "secondary": [
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "upcoming",
+            "label": "赛事提醒",
+            "score": 0.9
+          },
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.5
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.42
+          },
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "score": 0.4
+          }
+        ],
+        "deck": [
+          "recover",
+          "activity",
+          "week",
+          "ability",
+          "body",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "赛前 3 周内：先看备赛，再看课表与负荷",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "race_day_edge",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 6,
+        "race_days": 0
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|race|race|0",
+        "ctx": "2026-12-24|race|0",
+        "rule": "race",
+        "focus": {
+          "topic": "race",
+          "label": "备赛",
+          "density": "L2",
+          "reason": "距比赛 0 天"
+        },
+        "secondary": [
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "upcoming",
+            "label": "赛事提醒",
+            "score": 0.9
+          },
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.5
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.42
+          },
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "score": 0.4
+          }
+        ],
+        "deck": [
+          "recover",
+          "activity",
+          "week",
+          "ability",
+          "body",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "赛前 3 周内：先看备赛，再看课表与负荷",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "race_far",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "race_days": 40,
+        "readiness": 80
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|morning|recover",
+        "ctx": "2026-12-24|morning",
+        "rule": "morning",
+        "focus": {
+          "topic": "recover",
+          "label": "恢复 · 今天怎么练",
+          "density": "L2",
+          "reason": "早晨 · 今天还没开始练"
+        },
+        "secondary": [
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.8
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.7
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "score": 0.6
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.42
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "早上 5–10 点先看状态，再决定今天怎么练",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "low_ready",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 11,
+        "readiness": 48
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|low_ready|recover",
+        "ctx": "2026-12-24|low_ready",
+        "rule": "low_ready",
+        "focus": {
+          "topic": "recover",
+          "label": "恢复 · 今天怎么练",
+          "density": "L2",
+          "reason": "恢复度 48"
+        },
+        "secondary": [
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.8
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.7
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "score": 0.6
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.42
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "恢复或睡眠偏低：先看原因，再决定今天是否降量",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "sleep_debt",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 11,
+        "readiness": 55,
+        "sleep_debt_h": 2.1
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|low_ready|recover",
+        "ctx": "2026-12-24|low_ready",
+        "rule": "low_ready",
+        "focus": {
+          "topic": "recover",
+          "label": "恢复 · 今天怎么练",
+          "density": "L2",
+          "reason": "近 7 天少睡 2.1 小时"
+        },
+        "secondary": [
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.8
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.7
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "score": 0.6
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.42
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "恢复或睡眠偏低：先看原因，再决定今天是否降量",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "sleep_debt_3n",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 15,
+        "readiness": 52,
+        "sleep_debt_3n": 2.6
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|low_ready|recover",
+        "ctx": "2026-12-24|low_ready",
+        "rule": "low_ready",
+        "focus": {
+          "topic": "recover",
+          "label": "恢复 · 今天怎么练",
+          "density": "L2",
+          "reason": "近 3 晚少睡 2.6 小时"
+        },
+        "secondary": [
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.8
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.7
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "score": 0.6
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.42
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "恢复或睡眠偏低：先看原因，再决定今天是否降量",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "sleep_debt_alone_normal_score",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 15,
+        "readiness": 81,
+        "sleep_debt_3n": 4.83
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|steady|week",
+        "ctx": "2026-12-24|steady",
+        "rule": "steady",
+        "focus": {
+          "topic": "week",
+          "label": "本周进度",
+          "density": "L2",
+          "reason": "本周进度"
+        },
+        "secondary": [
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.9
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "score": 0.7
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.6
+          },
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.54
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.5
+          }
+        ],
+        "deck": [
+          "recover",
+          "activity",
+          "race",
+          "plan",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "没有新事件：先看本周进度，再看评估与身体",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "evening",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 20,
+        "has_activity_today": true,
+        "readiness": 70
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|evening|week",
+        "ctx": "2026-12-24|evening",
+        "rule": "evening",
+        "focus": {
+          "topic": "week",
+          "label": "本周进度",
+          "density": "L2",
+          "reason": "今天练完了 · 晚间结算"
+        },
+        "secondary": [
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "density": "L1",
+            "hint": "恢复度 70"
+          }
+        ],
+        "more": [
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.9
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "score": 0.7
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.6
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "score": 0.54
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.5
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "plan",
+          "body",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "今天收尾：先看本周进度，再看评估与明日恢复",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "steady",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 15,
+        "readiness": 70
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|steady|week",
+        "ctx": "2026-12-24|steady",
+        "rule": "steady",
+        "focus": {
+          "topic": "week",
+          "label": "本周进度",
+          "density": "L2",
+          "reason": "本周进度"
+        },
+        "secondary": [
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.9
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "score": 0.7
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.6
+          },
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.54
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.5
+          }
+        ],
+        "deck": [
+          "recover",
+          "activity",
+          "race",
+          "plan",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "没有新事件：先看本周进度，再看评估与身体",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "stale_hard",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "stale_days": 4,
+        "data_day": "2026-12-20",
+        "readiness": 82
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-empty",
+        "context_key": "2026-12-24|stale|datafix|2026-12-20",
+        "ctx": "2026-12-24|stale|2026-12-20",
+        "rule": "stale",
+        "focus": {
+          "topic": "datafix",
+          "label": "数据同步",
+          "density": "L2",
+          "reason": "数据停在 12/20（4 天前）"
+        },
+        "secondary": [
+          {
+            "topic": "last_state",
+            "label": "上次状态",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.4
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.4
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.3
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "score": 0.3
+          },
+          {
+            "topic": "tools",
+            "label": "常用工具",
+            "score": 0.12
+          }
+        ],
+        "deck": [
+          "recover",
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "plan",
+          "body",
+          "load",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "先不拿旧睡眠、HRV 给今天的建议",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "stale_beats_pinned",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "stale_days": 2,
+        "data_day": "2026-12-22"
+      },
+      "profile": {
+        "pinned": "plan"
+      },
+      "plan": {
+        "version": 1,
+        "variant": "focus-empty",
+        "context_key": "2026-12-24|stale|datafix|2026-12-22|pin:plan",
+        "ctx": "2026-12-24|stale|2026-12-22",
+        "rule": "stale",
+        "focus": {
+          "topic": "datafix",
+          "label": "数据同步",
+          "density": "L2",
+          "reason": "数据停在 12/22（2 天前）"
+        },
+        "secondary": [
+          {
+            "topic": "last_state",
+            "label": "上次状态",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.4
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.4
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.3
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "score": 0.3
+          },
+          {
+            "topic": "tools",
+            "label": "常用工具",
+            "score": 0.12
+          }
+        ],
+        "deck": [
+          "recover",
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "plan",
+          "body",
+          "load",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "先不拿旧睡眠、HRV 给今天的建议",
+        "changed_at": "",
+        "pinned": "plan"
+      }
+    },
+    {
+      "name": "pinned_overrides_morning",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "readiness": 82
+      },
+      "profile": {
+        "pinned": "plan"
+      },
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|morning|plan|pin:plan",
+        "ctx": "2026-12-24|morning",
+        "rule": "morning",
+        "focus": {
+          "topic": "plan",
+          "label": "训练计划",
+          "density": "L2",
+          "reason": "你固定的焦点"
+        },
+        "secondary": [
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "density": "L1",
+            "hint": "恢复度 82"
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.9
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.7
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.5
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.5
+          },
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "score": 0.4
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "你固定了先看这块",
+        "changed_at": "",
+        "pinned": "plan"
+      }
+    },
+    {
+      "name": "prev_focus_rotates",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "readiness": 82
+      },
+      "profile": {
+        "prev_focus": "recover"
+      },
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|morning|plan|rot",
+        "ctx": "2026-12-24|morning",
+        "rule": "morning",
+        "focus": {
+          "topic": "plan",
+          "label": "训练计划",
+          "density": "L2",
+          "reason": "早晨 · 今天还没开始练"
+        },
+        "secondary": [
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "density": "L1",
+            "hint": "恢复度 82"
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.9
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.7
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.5
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.5
+          },
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "score": 0.4
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "昨天也是这块，今天换个先看",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "prev_focus_keeps_when_fresh",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 12,
+        "just_finished": {
+          "aid": "A9",
+          "km": 8.0,
+          "ago_min": 10
+        },
+        "ability_hint": "后程维持 +4"
+      },
+      "profile": {
+        "prev_focus": "activity"
+      },
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|post_run|activity|A9",
+        "ctx": "2026-12-24|post_run|A9",
+        "rule": "post_run",
+        "focus": {
+          "topic": "activity",
+          "label": "最近一次活动",
+          "density": "L2",
+          "reason": "刚完成一次跑步 · 10 分钟前"
+        },
+        "secondary": [
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "density": "L1",
+            "hint": "后程维持 +4"
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.7
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.7
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "score": 0.5
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.4
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "score": 0.3
+          }
+        ],
+        "deck": [
+          "recover",
+          "race",
+          "plan",
+          "body",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "刚跑完：先看这一次，再看评估变化",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "off_topic_hidden_from_deck",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 15
+      },
+      "profile": {
+        "off": [
+          "reading",
+          "group"
+        ]
+      },
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|steady|week",
+        "ctx": "2026-12-24|steady",
+        "rule": "steady",
+        "focus": {
+          "topic": "week",
+          "label": "本周进度",
+          "density": "L2",
+          "reason": "本周进度"
+        },
+        "secondary": [
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.9
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "score": 0.7
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.6
+          },
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.54
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.5
+          }
+        ],
+        "deck": [
+          "recover",
+          "activity",
+          "race",
+          "plan",
+          "load",
+          "health",
+          "upcoming",
+          "tools"
+        ],
+        "why": "没有新事件：先看本周进度，再看评估与身体",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "sources_bad_hint",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 15,
+        "sources_bad": [
+          "mi"
+        ],
+        "race_days": 10
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|race|race|10",
+        "ctx": "2026-12-24|race|10",
+        "rule": "race",
+        "focus": {
+          "topic": "race",
+          "label": "备赛",
+          "density": "L2",
+          "reason": "距比赛 10 天"
+        },
+        "secondary": [
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "upcoming",
+            "label": "赛事提醒",
+            "score": 0.9
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "score": 0.6
+          },
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.5
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.42
+          }
+        ],
+        "deck": [
+          "recover",
+          "activity",
+          "week",
+          "ability",
+          "body",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "赛前 3 周内：先看备赛，再看课表与负荷",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "more_ranked_after_morning",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "readiness": 82
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|morning|recover",
+        "ctx": "2026-12-24|morning",
+        "rule": "morning",
+        "focus": {
+          "topic": "recover",
+          "label": "恢复 · 今天怎么练",
+          "density": "L2",
+          "reason": "早晨 · 今天还没开始练"
+        },
+        "secondary": [
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.8
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.7
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "score": 0.6
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.42
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "早上 5–10 点先看状态，再决定今天怎么练",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "more_boost_bad_source",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 15,
+        "sources_bad": [
+          "mi"
+        ],
+        "race_days": 40
+      },
+      "profile": {},
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|steady|week",
+        "ctx": "2026-12-24|steady",
+        "rule": "steady",
+        "focus": {
+          "topic": "week",
+          "label": "本周进度",
+          "density": "L2",
+          "reason": "本周进度"
+        },
+        "secondary": [
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.9
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "score": 0.8
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "score": 0.7
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.6
+          },
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "score": 0.54
+          }
+        ],
+        "deck": [
+          "recover",
+          "activity",
+          "race",
+          "plan",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "没有新事件：先看本周进度，再看评估与身体",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "more_excludes_off",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "readiness": 82
+      },
+      "profile": {
+        "off": [
+          "activity",
+          "health"
+        ]
+      },
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|morning|recover",
+        "ctx": "2026-12-24|morning",
+        "rule": "morning",
+        "focus": {
+          "topic": "recover",
+          "label": "恢复 · 今天怎么练",
+          "density": "L2",
+          "reason": "早晨 · 今天还没开始练"
+        },
+        "secondary": [
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.8
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.42
+          },
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "score": 0.4
+          },
+          {
+            "topic": "upcoming",
+            "label": "赛事提醒",
+            "score": 0.24
+          }
+        ],
+        "deck": [
+          "race",
+          "week",
+          "ability",
+          "load",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "早上 5–10 点先看状态，再决定今天怎么练",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "swap_moves_secondary_to_focus",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "readiness": 82
+      },
+      "profile": {
+        "swap": {
+          "ctx": "2026-12-24|morning",
+          "to": "plan"
+        }
+      },
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|morning|plan|rot",
+        "ctx": "2026-12-24|morning",
+        "rule": "morning",
+        "focus": {
+          "topic": "plan",
+          "label": "训练计划",
+          "density": "L2",
+          "reason": "你换的焦点"
+        },
+        "secondary": [
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "density": "L1",
+            "hint": "恢复度 82"
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.9
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.7
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.5
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.5
+          },
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "score": 0.4
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "你换了一个先看",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "swap_ignored_other_ctx",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "readiness": 82
+      },
+      "profile": {
+        "swap": {
+          "ctx": "2026-12-24|evening",
+          "to": "plan"
+        }
+      },
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|morning|recover",
+        "ctx": "2026-12-24|morning",
+        "rule": "morning",
+        "focus": {
+          "topic": "recover",
+          "label": "恢复 · 今天怎么练",
+          "density": "L2",
+          "reason": "早晨 · 今天还没开始练"
+        },
+        "secondary": [
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.8
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.7
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "score": 0.6
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.42
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "早上 5–10 点先看状态，再决定今天怎么练",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "swap_ignored_when_pinned",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "readiness": 82
+      },
+      "profile": {
+        "pinned": "week",
+        "swap": {
+          "ctx": "2026-12-24|morning",
+          "to": "plan"
+        }
+      },
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|morning|week|pin:week",
+        "ctx": "2026-12-24|morning",
+        "rule": "morning",
+        "focus": {
+          "topic": "week",
+          "label": "本周进度",
+          "density": "L2",
+          "reason": "你固定的焦点"
+        },
+        "secondary": [
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "density": "L1",
+            "hint": "恢复度 82"
+          },
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.9
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.6
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.54
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "score": 0.54
+          },
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "score": 0.5
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "ability",
+          "body",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "你固定了先看这块",
+        "changed_at": "",
+        "pinned": "week"
+      }
+    },
+    {
+      "name": "prev_day_same_day_no_rotate",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "readiness": 82
+      },
+      "profile": {
+        "prev_focus": "recover",
+        "prev_day": "2026-12-24"
+      },
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|morning|recover",
+        "ctx": "2026-12-24|morning",
+        "rule": "morning",
+        "focus": {
+          "topic": "recover",
+          "label": "恢复 · 今天怎么练",
+          "density": "L2",
+          "reason": "早晨 · 今天还没开始练"
+        },
+        "secondary": [
+          {
+            "topic": "plan",
+            "label": "训练计划",
+            "density": "L1",
+            "hint": ""
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.8
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.7
+          },
+          {
+            "topic": "health",
+            "label": "取数状态",
+            "score": 0.6
+          },
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.54
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.42
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "早上 5–10 点先看状态，再决定今天怎么练",
+        "changed_at": "",
+        "pinned": ""
+      }
+    },
+    {
+      "name": "prev_day_next_day_rotates",
+      "signals": {
+        "today": "2026-12-24",
+        "hour": 7,
+        "readiness": 82
+      },
+      "profile": {
+        "prev_focus": "recover",
+        "prev_day": "2026-12-23"
+      },
+      "plan": {
+        "version": 1,
+        "variant": "focus-pair",
+        "context_key": "2026-12-24|morning|plan|rot",
+        "ctx": "2026-12-24|morning",
+        "rule": "morning",
+        "focus": {
+          "topic": "plan",
+          "label": "训练计划",
+          "density": "L2",
+          "reason": "早晨 · 今天还没开始练"
+        },
+        "secondary": [
+          {
+            "topic": "recover",
+            "label": "恢复 · 今天怎么练",
+            "density": "L1",
+            "hint": "恢复度 82"
+          },
+          {
+            "topic": "body",
+            "label": "身体数据",
+            "density": "L1",
+            "hint": ""
+          }
+        ],
+        "more": [
+          {
+            "topic": "race",
+            "label": "备赛",
+            "score": 0.9
+          },
+          {
+            "topic": "week",
+            "label": "本周进度",
+            "score": 0.7
+          },
+          {
+            "topic": "activity",
+            "label": "最近一次活动",
+            "score": 0.5
+          },
+          {
+            "topic": "load",
+            "label": "训练负荷",
+            "score": 0.5
+          },
+          {
+            "topic": "ability",
+            "label": "能力评估",
+            "score": 0.4
+          }
+        ],
+        "deck": [
+          "activity",
+          "race",
+          "week",
+          "ability",
+          "load",
+          "health",
+          "upcoming",
+          "reading",
+          "group",
+          "tools"
+        ],
+        "why": "昨天也是这块，今天换个先看",
+        "changed_at": "",
+        "pinned": ""
+      }
+    }
+  ]
+}

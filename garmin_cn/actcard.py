@@ -177,32 +177,13 @@ def theme_for(activity_type: str | None) -> dict:
     }
 
 
-def kmh(sec_per_km) -> float | None:
-    """配速（秒/公里）→ 时速（km/h），骑行、划船这类不适合说「配速」。"""
-    if not sec_per_km or sec_per_km <= 0:
-        return None
-    return 3600.0 / sec_per_km
-
-
 def esc(s) -> str:
     return html.escape(str(s if s is not None else ""), quote=True)
 
 
-def pace_txt(sec, dash: str = "—") -> str:
-    if not sec or sec <= 0:
-        return dash
-    sec = round(sec)
-    return f"{sec // 60}'{sec % 60:02d}\""
-
-
-def dur_txt(sec, zero: str = "—") -> str:
-    if sec is None:
-        return zero
-    if not sec and zero != "0:00":
-        return zero
-    sec = round(sec)
-    h, m, s = sec // 3600, (sec % 3600) // 60, sec % 60
-    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+# 格式化（配速/时长/时速）与天气词表统一在 actfacts：活动图与照片海报共用
+# 一份，避免「同一活动两张图数字格式不一样」。这里导入后仍以原名对外暴露。
+from .actfacts import WIND_CN, WEATHER_CN, dur_txt, kmh, pace_txt  # noqa: E402
 
 
 def _recent_load(row: dict) -> tuple[float, int, float] | None:
@@ -251,20 +232,6 @@ def _hcell(v: str, u: str, wd: int = 0, tier: str = "") -> str:
     cls = " ".join(x for x in ("st", "wd" if wd else "", tier) if x)
     return f'<div class="{cls}"><b>{v}</b><span>{u}</span></div>'
 
-
-WIND_CN = {
-    "N": "北风", "NNE": "北东北风", "NE": "东北风", "ENE": "东东北风",
-    "E": "东风", "ESE": "东东南风", "SE": "东南风", "SSE": "南东南风",
-    "S": "南风", "SSW": "南西南风", "SW": "西南风", "WSW": "西西南风",
-    "W": "西风", "WNW": "西西北风", "NW": "西北风", "NNW": "北西北风",
-    "CALM": "静风",
-}
-
-WEATHER_CN = {
-    "Clear": "晴", "Cloudy": "多云", "Partly Cloudy": "局部多云", "Mostly Cloudy": "多云",
-    "Rain": "雨", "Light Rain": "小雨", "Heavy Rain": "大雨", "Snow": "雪",
-    "Fog": "雾", "Haze": "霾", "Overcast": "阴", "Windy": "大风", "Thunderstorms": "雷雨",
-}
 
 # 主要益处：Garmin 的 trainingEffectLabel（Connect 里这一格就叫「主要益处」）。
 # 只留 2~4 字，hero 右侧的格子窄，长词组会把整列撑开。

@@ -7,6 +7,9 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
+from .fetch import SOURCE_HEALTH_DDL
+from .memory import MEMORY_DDL
+
 DAILY_COLS = [
     "date", "steps", "step_goal", "distance_m", "calories_total", "calories_active",
     "floors", "resting_hr", "min_hr", "max_hr", "avg_stress", "max_stress",
@@ -30,7 +33,9 @@ ACT_COLS = [
 #   3: 加 recovery（高驰「恢复程度」百分比；佳明没有这个字段，保持 NULL）
 #   4: 修 3 的疏漏——3 只抬了版本号没真加列，这里补上并重新记账
 #   5: 加 explore_grid / explore_seen（探索徽章的 500 m 网格账本）
-SCHEMA_VERSION = 5
+#   6: 加 source_health（数据健康账本：每个源每天一行，由 garmin_cn/fetch.py 写）
+#   7: 加 user_profile / decision_log / decision_feedback（记忆层三张表，见 memory.py）
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS daily (
@@ -115,6 +120,13 @@ CREATE TABLE IF NOT EXISTS pain (
 CREATE INDEX IF NOT EXISTS idx_pain_date ON pain(date);
 CREATE INDEX IF NOT EXISTS idx_pain_act ON pain(activity_id);
 """
+
+# 数据健康账本（source_health）：DDL 只有一份，放在 fetch.py — 渲染 / 同步子进程
+# 直接调 fetch 时也会按它建表；这里拼进来保证 Store 建库时表就在。
+SCHEMA = SCHEMA + SOURCE_HEALTH_DDL
+# 记忆层三张表（user_profile / decision_log / decision_feedback）：DDL 只有一份，
+# 放在 memory.py；单独调用 memory 时也会按它建表，这里拼进来保证 Store 建库时就在。
+SCHEMA = SCHEMA + MEMORY_DDL
 
 
 class Store:

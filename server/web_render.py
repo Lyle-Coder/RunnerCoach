@@ -30,6 +30,14 @@ def main() -> int:
 
     if kind == "today":
         html = ui.home_page()
+    elif kind == "profile":
+        # 画像与记忆：和 App 同一份（ui.profile_page），表单动作由 webapp 换到 /app
+        html = ui.profile_page()
+    elif kind == "weekreview":
+        # 周复盘：和 App 同一份（weekreview.render），读用户自己的 decision_log / 画像
+        from garmin_cn import weekreview
+
+        html = weekreview.render()
     elif kind == "history":
         html = history.history_page(qs)
     elif kind == "view":

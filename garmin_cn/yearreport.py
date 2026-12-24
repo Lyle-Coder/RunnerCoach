@@ -122,6 +122,7 @@ class Facts:
     weekday: list = field(default_factory=list)     # 周一..周日次数
     load_weekly: list = field(default_factory=list) # 周 km / load / CTL
     body: dict = field(default_factory=dict)        # 睡眠/HRV/RHR/体重
+    memory: dict = field(default_factory=dict)      # 全年建议/回应（memory.period_summary）
     first_year: int = 0
     note: str = ""
 
@@ -256,6 +257,16 @@ def collect(store, year: int, today: dt.date | None = None) -> Facts:
     f.first_marathon = _first_marathon(store, runs, year)
     _scan_details(store, year, f, rows)
     _body_stats(store, year, f)
+    # 全年建议回放（周复盘同一条链：decision_log + decision_feedback）。
+    # 读不到 memory 就给空 dict，年报其余屏照常出。
+    try:
+        from . import memory as _MEM
+
+        end = min(f"{year}-12-31", today.isoformat())
+        f.memory = _MEM.period_summary(f"{year}-01-01", end,
+                                       db=getattr(store, "path", None))
+    except Exception:              # noqa: BLE001 - 没有记忆层不影响年报
+        f.memory = {}
     return f
 
 

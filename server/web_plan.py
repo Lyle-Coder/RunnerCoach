@@ -120,6 +120,20 @@ def run(act: str, values: dict) -> dict:
                    % str(r.get("note"))[:60])
         else:
             msg = "训练计划已更新"
+    elif act == "mark":
+        # 今日课次「完成 / 跳过」：只写 data/plan_marks.json，不改课表
+        import datetime as _dt
+
+        from garmin_cn import planmark as PM
+
+        day = str(values.get("day") or _dt.date.today().isoformat())[:10]
+        mark = str(values.get("mark") or "").strip()
+        r = PM.set_mark(day, mark)
+        if not r.get("ok"):
+            return {"ok": False, "error": r.get("error") or "没记上"}
+        back = "/app/plan"
+        msg = {"done": "已标记今天完成", "skip": "今天已跳过",
+               "": "已撤销标记"}.get(mark, "已更新")
     elif act == "push":
         r = A.plan_push(False)
         back = "/app/plan"

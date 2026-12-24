@@ -392,11 +392,16 @@ def main() -> int:
         check("计划页不再只有原生 data-act 的刷新",
               'data-act="planRefresh">刷新计划' not in ptxt, "")
 
-        # 教练页的备赛/力量是独立文档，Tab 里 location.href 过去，网页版要改写
+        # 教练页 6 段控收成 3 段（2026-12-24）：体重进今日页、备赛进赛事页、
+        # 力量进计划页。网页版计划页里的力量入口必须改写到 /app/posture（否则 404）。
         st, _, atxt, _ = req("GET", "/app/ai", cookie=ck_a)
-        check("备赛/力量 tab 指向 /app 下的地址",
-              "location.href = '/app/event'" in atxt
-              and "location.href = '/app/posture'" in atxt, atxt[:200])
+        check("教练页段控收成 3 段",
+              atxt.count("<button data-v=") == 3
+              and ">今日<" in atxt and ">评估<" in atxt and ">对话<" in atxt
+              and ">备赛<" not in atxt and ">力量<" not in atxt, atxt[:200])
+        st2, _, ptxt2, _ = req("GET", "/app/plan", cookie=ck_a)
+        check("计划页的力量入口指向 /app/posture",
+              st2 == 200 and 'href="/app/posture"' in ptxt2, f"{st2}")
 
         # 两个跳转目标必须真的存在，否则点了就是「页面不存在」
         st, _, etxt, _ = req("GET", "/app/event", cookie=ck_a)
@@ -596,7 +601,7 @@ def main() -> int:
 
         st, _, txt, _ = req("GET", "/app/garmin-api", cookie=ck_a)
         check("页面认到已连（尾号 + 剩余天数）",
-              "已连着佳明" in txt and "cdef" in txt and "还剩" in txt, txt[:400])
+              "已连接佳明" in txt and "cdef" in txt and "还剩" in txt, txt[:400])
         check("不回显完整密钥", _KEY not in txt, "")
 
         # 只有密钥、没有账密也不能被赶去连接页——这正是 iPhone 用户的形态
@@ -674,8 +679,10 @@ def main() -> int:
         # 网页版直接复用 garmin_cn 的页面，里面写着 App 的本机路由（/history、
         # /garmin-api、/plan/edit…）。不改写，点了就落到落地页（Caddy 兜底），
         # 看起来像「跳回首页」。
+        # `/__guide/*` 是网页端自己接的（webapp.handle_post 有专门分支，引导
+        # 状态是 JSON 且要在 _read_form 前分流），不是 App 专属死链。
         _ok_pre = re.compile(r"^/(app|w|s|api|content|fonts|basemap|media|data|"
-                             r"event-file|static)\b")
+                             r"event-file|static|__guide)\b")
         _clear_jobs()      # 打开 /app 会顺手排一次同步，别污染后面的断言
         # /app 在没连数据源时会 303 到连接页，所以这三页挑的都是必开的；
         # 今日页的 /garmin-api 那条由 selftest 盯改写表（见 webapp 断言）。
@@ -760,13 +767,21 @@ def main() -> int:
         check("顶掉后跑的是同步", bool(_row) and str(_row["kind"]) == "sync",
               str(dict(_row) if _row else ""))
 
-        # 刚同步过（5 分钟前）→ 不排
+        # 刚同步过（2 分钟前）→ 不排。别写 5 分钟：开了跑完提醒的账号
+        # PUSH_EVERY 就是 5 分钟，now-last_done 落在 300 的边界上会随耗时抖动。
         _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
         _jobs("INSERT INTO web_jobs(user_id,status,created,started,finished)"
-              " VALUES(?,?,?,?,?)", (_uid, "done", int(_now - 400),
-                                     int(_now - 390), int(_now - 300)))
+              " VALUES(?,?,?,?,?)", (_uid, "done", int(_now - 220),
+                                     int(_now - 210), int(_now - 120)))
         webapp.auto_tick(force=True)
-        check("刚同步过不重复排", _pending(_uid) == 0, str(_pending(_uid)))
+        # 只断言「没再排日常同步」：历史补全（backfill）是另一条线，游标还没
+        # 补完时它该排就排，不算「重复排」。
+        with app.db() as c:
+            _row = c.execute("SELECT kind FROM web_jobs WHERE user_id=? AND "
+                             "status='pending'", (_uid,)).fetchone()
+        check("刚同步过不重复排",
+              not _row or str(_row["kind"]) != "sync",
+              str(dict(_row) if _row else "无排队"))
 
         # 上次是要用户动手的错误（key 过期）→ 24 小时内不再试
         _jobs("DELETE FROM web_jobs WHERE user_id=?", (_uid,))
@@ -886,16 +901,21 @@ def main() -> int:
         st, _, otxt, _ = req("GET", "/app/overlay?aid=ovtest1", cookie=ck_a)
         check("面板页 200", st == 200, f"{st} {otxt[:150]}")
         check("数据内联进页面", '"t":[0,60,120,180,240,300]' in otxt, otxt[:200])
-        check("轨迹与序列等长", otxt.count("[[") >= 1 and '"track":[[0' in otxt,
-              otxt[otxt.find('"track"') - 20:otxt.find('"track"') + 200])
+        _ovd = json.loads(otxt[otxt.index("var D = ") + 8:otxt.index("\n", otxt.index("var D = ")) - 1])
+        _trk, _ts = _ovd.get("track") or [], _ovd.get("t") or []
+        check("轨迹与序列等长", len(_trk) >= 2 and len(_trk) == len(_ts),
+              f"track={len(_trk)} t={len(_ts)}")
         check("视频区间落在活动内", '"segA":120.0' in otxt,
               otxt[otxt.find('"segA"'):otxt.find('"segA"') + 30])
         check("视频地址走同源", "/app/data/media/_probe_clip.mp4" in otxt, "")
         check("视频地址用盘上的文件名而不是 name",
               "/app/data/media/" + Path(_aux).name in otxt
               and "/app/data/media/原始名" not in otxt, "拼错就是稳定 404")
-        check("版式常量在 JS 里", "var PAD = 62, CARD_W = 560" in otxt,
-              "JS 缺 PAD/CARD_W：HUD 会在第一次 fillText 处抛错、整块不画")
+        check("版式常量在 JS 里",
+              "var LY = (W > H) ? {" in otxt
+              and "var PAD = LY.pad, CARD_W = LY.map" in otxt
+              and "pad: 56, map: 300" in otxt,
+              "JS 缺 LY/pad/CARD_W：HUD 会在第一次 fillText 处抛错、整块不画")
         check("有校准滑块", 'id="off"' in otxt and "±" not in otxt, "")
         check("没有轨迹的活动给说明",
               req("GET", "/app/overlay?aid=nope123", cookie=ck_a)[0] == 200, "")
@@ -1328,11 +1348,14 @@ def main() -> int:
         check("回执里写明问的是哪个 base",
               js.get("asked_base") == "2.0.3", str(js)[:160])
         st, js, _, _ = req("GET", "/v1/code/latest?base=1.9.0")
-        check("该版本没有包时回落最新（客户端自己判版本不符）",
-              st == 200 and js.get("version") == "2.0.4-1", str(js)[:160])
+        check("该版本没有包时不回别的版本的包（客户端按无更新处理）",
+              st == 200 and js.get("ok") is False
+              and "没有适配 1.9.0" in str(js.get("error") or ""), str(js)[:160])
         st, js, _, _ = req("GET", "/v1/code/latest?base=../latest")
         check("base 参数不能穿越目录",
-              st == 200 and js.get("version") == "2.0.4-1", str(js)[:160])
+              st == 200 and js.get("ok") is False
+              and "没有适配 latest" in str(js.get("error") or "")
+              and ".." not in str(js.get("error") or ""), str(js)[:160])
 
         print("\n3.62 界面覆盖包（只有 CSS）")
 

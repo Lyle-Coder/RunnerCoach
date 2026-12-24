@@ -215,10 +215,47 @@ def _store():
 
 
 # ---------------------------------------------------------------- 今日建议
+COACH_RULE_VERSION = "coach-v1"
+
+
+def _attach_decision(day: str, out: dict) -> dict:
+    """给「今日建议」挂上记忆层的结论编号与表态状态（幂等；失败静默）。
+
+    教练页的「采纳 / 没用」要落到 `decision_log(kind='coach')` + `decision_feedback`，
+    这样周复盘、周报卡、年报里也能看到教练页给过的建议和回应——和首页焦点
+    结论（kind='today'）同一张表，复盘按 kind 一起数。
+    `decision_id` 不进缓存文件：缓存按内容指纹复用，下次命中时现挂（log_decision
+    的 dedupe 键含日期与内容，重复调用不会多出一行）。
+    """
+    if not isinstance(out, dict) or not out.get("ok") or out.get("fail"):
+        return out
+    try:
+        from . import memory as MEM
+
+        action = str(out.get("focus") or "").strip()
+        if not action:
+            dos = out.get("dos") or []
+            action = str(dos[0] if dos else "").strip()[:60]
+        did = MEM.log_decision(
+            day, str(out.get("headline") or ""), action=action,
+            rule_version=COACH_RULE_VERSION, kind="coach",
+            payload={"model": str(out.get("model") or ""),
+                     "cached": bool(out.get("cached"))})
+        out["decision_id"] = did
+        fb = MEM.feedback_of(did) if did else None
+        out["feedback"] = str((fb or {}).get("verdict") or "")
+    except Exception:                  # noqa: BLE001 - 记不了账不影响出卡片
+        out.setdefault("decision_id", 0)
+        out.setdefault("feedback", "")
+    return out
+
+
 def daily_advice(date: str | None = None, force: bool = False) -> dict:
     """今日建议：把规则处方 + 恢复度 + 近期负荷交给模型，产出一张可读的卡片。
 
     返回字段固定，前端不猜：headline / focus / dos / donts / watch / why。
+    另附 `decision_id`（记忆层结论编号）与 `feedback`（adopted/useless/空）——
+    教练页据此画「采纳 / 没用」按钮，表过态就回显。
     """
     d = date or dt.date.today().isoformat()
     try:
@@ -241,7 +278,7 @@ def daily_advice(date: str | None = None, force: bool = False) -> dict:
         hit = _cache_read("daily", d, fp)
         if hit:
             hit["cached"] = True
-            return hit
+            return _attach_decision(d, hit)
 
     b = brief(res)
     sess = b.get("session") or {}
@@ -305,7 +342,7 @@ def daily_advice(date: str | None = None, force: bool = False) -> dict:
            "model": r["model"], "elapsed": r["elapsed"]}
     _cache_write("daily", d, fp, out)
     out["cached"] = False
-    return out
+    return _attach_decision(d, out)
 
 
 # ---------------------------------------------------------------- 教练点评
@@ -925,10 +962,78 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
     篡改历史。落盘先于调用，模型失败再把这句撤回去。
     """
     d = date or dt.date.today().isoformat()
+
+    # 新问题：优先 text（新前端只发这一句），退回 messages 的最后一条用户消息。
+    # 先取问题再算简报：规则层能答的直接答，不用为一句「今天能跑强度吗」把
+    # 整份简报（含 query 工具）都算一遍。
+    q = (text or "").strip()
+    if not q:
+        for m in reversed(messages or []):
+            if m.get("role") == "user" and (m.get("content") or "").strip():
+                q = (m.get("content") or "").strip()
+                break
+    if not q:
+        return {"ok": False, "kind": "input", "error": "没有要回答的问题"}
+
+    from . import chatstore as CS
+
+    # 规则问答层（P2 #12）：高频问题的「问 → 证据 → 动作」本地直接答。
+    # 同一句话不管配没配模型都给同一份答案（口径一致），且每个数都带 Evidence。
+    _qa = None
+    try:
+        from . import coachqa as _CQA
+
+        # 与对话其余部分同一个库（`_store()`，即 GARMIN_HOME/data/garmin.db），
+        # 不让规则层自己再找一份默认库（两份库就会两个答案）
+        _st_qa = _store()
+        try:
+            _qa = _CQA.answer(q, date=d, store=_st_qa)
+        finally:
+            try:
+                _st_qa.conn.close()
+            except Exception:      # noqa: BLE001
+                pass
+    except Exception:              # noqa: BLE001 - 规则层坏了不能挡住对话
+        _qa = None
+    if _qa and _qa.get("handled"):
+        CS.append("user", q)
+        CS.append("assistant", _qa["reply"], evidence=_qa.get("evidence"),
+                  intent=_qa.get("intent") or "", link=_qa.get("link"))
+        return {"ok": True, "reply": _qa["reply"], "source": "rule",
+                "intent": _qa.get("intent") or "",
+                "action": _qa.get("action") or "",
+                "evidence": _qa.get("evidence") or [],
+                "evidence_ids": _qa.get("evidence_ids") or [],
+                "uncertain": bool(_qa.get("uncertain")),
+                "link": _qa.get("link") or None,
+                "model": None, "elapsed": 0.0, "archived": False}
+    if not (llm.is_configured() and llm.is_enabled()):
+        # 没配模型 / AI 总开关关着：不报错、不空白——规则层答高频问题，
+        # 答不了的直说这件事我不确定，并给出能问的方向
+        reply = ((_qa or {}).get("reply")
+                 or "这个问题我现在没法从你的数据里给出可靠答案。可以先配好模型再聊。")
+        CS.append("user", q)
+        CS.append("assistant", reply, intent="unknown")
+        return {"ok": True, "reply": reply, "source": "rule", "intent": "unknown",
+                "action": "", "evidence": [], "evidence_ids": [],
+                "uncertain": True, "model": None, "elapsed": 0.0, "archived": False}
+
     brief_txt = ""
+    _evs: list[dict] = []
     try:
         store = _store()
         res = derive(store, d)
+        try:
+            # 对话里能引用的数字，就是今日接口同一份 Evidence（带 id，可回查）
+            from . import todayapi as _TA
+
+            _evs = _TA.evidence(
+                res, d,
+                _TA.baseline_delta(res.get("history") or [],
+                                   (res.get("readiness") or {}).get("score")),
+                today=d)
+        except Exception:          # noqa: BLE001 - 证据算不出不影响简报
+            _evs = []
         b = brief(res)
         sess = b.get("session") or {}
         r = res.get("readiness") or {}
@@ -1024,24 +1129,23 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
 
         parts.append("风险：" + ("；".join(f["text"] for f in (b.get("flags") or [])[:3])
                                 or "无"))
+        # 画像（memory.user_profile）：目标 / 每周想跑几次 / 伤病 / 作息偏好。
+        # 教练知道这些才会说「这周已经 3 次了，按你想的 5 次还能补两次」，
+        # 而不是每次都给一份与个人无关的通用建议。
+        try:
+            from . import memory as _MEM
+
+            _pb = _MEM.profile_brief()
+            if _pb:
+                parts.append("用户画像：" + _pb)
+        except Exception:          # noqa: BLE001 - 画像读不到不影响对话
+            pass
         brief_txt = "。".join(parts) + "。"
         _eb = event_brief(d)
         if _eb:
             brief_txt += " 备赛：" + _eb + "。"
     except Exception:
         brief_txt = f"今天是 {d}。（数据读取失败，只做通用建议）"
-
-    # 新问题：优先 text（新前端只发这一句），退回 messages 的最后一条用户消息
-    q = (text or "").strip()
-    if not q:
-        for m in reversed(messages or []):
-            if m.get("role") == "user" and (m.get("content") or "").strip():
-                q = (m.get("content") or "").strip()
-                break
-    if not q:
-        return {"ok": False, "kind": "input", "error": "没有要回答的问题"}
-
-    from . import chatstore as CS
 
     CS.append("user", q)
     hist = CS.context()
@@ -1060,6 +1164,28 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
     # 没有」，可库里明明有（那条活动就叫「W4 周四 12层×2」）。
     # 所以给它一组只读查询：需要确切数字时先查，拿到结果再回答。
     from . import coachdata as CD
+
+    if _evs:
+        _labels = {}
+        try:
+            from . import coachqa as _CQA2
+
+            _labels = _CQA2.EV_LABEL
+        except Exception:          # noqa: BLE001
+            _labels = {}
+        _lines = []
+        for _e in _evs:
+            if not isinstance(_e, dict) or _e.get("method") == "missing" \
+                    or _e.get("value") is None:
+                continue
+            _u = (" " + str(_e.get("unit") or "")).rstrip()
+            _nm = _labels.get(str(_e.get("key") or ""),
+                              str(_e.get("note") or _e.get("key") or ""))
+            _lines.append(f"- {_nm}：{_e.get('value')}{_u} [{_e.get('id')}]")
+        if _lines:
+            system += ("\n\n【可用证据】（回答里的数字只能来自这里或上面的查询结果，"
+                       "方括号是它的 Evidence 编号；列表里没有的就说「今天的数据里没有"
+                       "这一项」，不要编）\n" + "\n".join(_lines))
 
     system += (
         "\n\n【你能查数据】\n"
@@ -1104,7 +1230,16 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
     # 图表标记过一遍白名单：模型偶尔会给饼图、给 40 个点、给非数字——
     # 这些在前端会画出坏图，宁可删掉只留文字。
     answer = CD.clean_charts(answer)
-    CS.append("assistant", answer)
+    _disp_ev: list[dict] = []
+    _disp_ids: list[str] = []
+    try:
+        from . import coachqa as _CQA3
+
+        _disp_ev = _CQA3.pick_evidence(_evs)
+        _disp_ids = _CQA3._ev_ids(_evs)
+    except Exception:              # noqa: BLE001
+        pass
+    CS.append("assistant", answer, evidence=_disp_ev)
     # 超出窗口就把最老的一批压进摘要。失败不影响这次回答——
     # 摘要只是让下次接得上话，不是对话本身的一部分。
     archived = False
@@ -1113,7 +1248,9 @@ def chat(messages: list[dict] | None = None, date: str | None = None,
             archived = bool(CS.archive(CS.model_gen))
     except Exception:
         archived = False
-    return {"ok": True, "reply": answer, "model": meta.get("model"),
+    return {"ok": True, "reply": answer, "source": "llm",
+            "evidence": _disp_ev, "evidence_ids": _disp_ids,
+            "model": meta.get("model"),
             "elapsed": meta.get("elapsed"), "archived": archived}
 
 

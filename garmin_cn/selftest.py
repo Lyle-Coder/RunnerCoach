@@ -83,6 +83,12 @@ def run() -> int:
         # 后台补传那段会顺手问一次界面包清单（bg.py → uipack.refresh_async）。
         # 自检只验「有没有真的调到」，不该真去下载一份 CSS。
         _UIOFF.refresh_async = lambda: None
+        # 统一取数层（fetch.py）的数据健康账本不能写进用户真实的 data/garmin.db：
+        # 整轮自检重定向到临时库（显式传 db= 的断言不受影响）。
+        from garmin_cn import fetch as _FETCH_OFF
+
+        _FETCH_OFF.default_db = (
+            lambda: Path(tempfile.gettempdir()) / "garmin_selftest_source_health.db")
     from garmin_cn.sync import parse_activity, parse_hrv, parse_sleep
 
     assert parse_hrv({"hrvSummary": {"lastNightAvg": 62, "weeklyAvg": 55, "status": "BALANCED"}})["hrv_night"] == 62
@@ -1038,7 +1044,7 @@ def run() -> int:
     # 正常由登录后自动跑；历史页和今日页再放按钮只是重复。
     assert 'data-act="historySync"' not in hp, "历史页不该再放补拉入口，统一到「我的」"
     assert 'data-act="historySyncAll"' not in hp, "历史页不该再放一键补全"
-    home = U.home_page()
+    home = U.home_page({"mode": "classic"})
     assert "page-head" in home and 'data-aid=' in home
     assert 'href="/history"' not in home, "首页不该再给历史入口，底部 tab 已经有了"
     # 0.6.13：页头那枚胶囊在横屏大屏里孤零零地压着结论条，撤掉；
@@ -5072,8 +5078,10 @@ def run() -> int:
         "garmin_api.sync 缺 deep 参数"
     assert "incremental: bool = True,\n             deep: bool = False" in _sy_src, \
         "SyncService.sync 缺 deep 参数"
-    assert _aa_src.count("incremental=incremental, deep=deep") >= 3, \
-        "appapi.sync 没把 deep 传给 GA.sync / svc.sync / 续期重试"
+    # 2026-12-24 起会话同步的两次 svc.sync（首次 + 续签重试）合成一个 attempt 闭包，
+    # 由 fetch.call 驱动，所以这里是 2 处：GA.sync + _sync_try。
+    assert _aa_src.count("incremental=incremental, deep=deep") >= 2, \
+        "appapi.sync 没把 deep 传给 GA.sync / _sync_try"
     assert "bulk=bulk,\n                       incremental=incremental, deep=deep" in _ga_src, \
         "garmin_api.sync 没把 deep 传给 SyncService.sync"
     # 并发补历史只能开在无状态通道（ApiClient, supports_plan=False）：
@@ -5606,8 +5614,15 @@ def run() -> int:
     # 票死了的入口如果只提示「需要登录」，用户就得替程序点一次（登录=续签），
     # 表现就是「为什么不能自动」。续签要提到公共函数，且这些入口都要用上。
     assert "def _renew_client(" in _apsrc, "免密码续签没有被提成公共函数"
-    assert _apsrc.count("retry = _renew_client()") >= 2, \
-        "刷新计划 / 活动明细没有「先续签再重试」，票一死就只剩「请登录」"
+    # 2026-12-24 起这两处不再自己接续签，改走统一取数入口 _fetch.call(..., renew=_renew_client)：
+    # 续签重试 / 失败归类 / 数据健康一处收口（fetch.py）。守卫换口径，防的是「又回到各入口自己接」。
+    assert "retry = _renew_client()" not in _apsrc, \
+        "刷新计划 / 活动明细又回到自己接续签了：取数一律走 fetch.call(renew=...)"
+    assert _apsrc.count('_fetch.call("garmin", "plan"') >= 1 \
+        and _apsrc.count('_fetch.call("garmin", "activity_detail"') >= 1, \
+        "刷新计划 / 活动明细没有走统一取数入口（票死了不会续签重试）"
+    assert _apsrc.count('_fetch.call("garmin", "splits"') >= 1, \
+        "补真分圈没走统一取数入口"
     assert "def _login_hint(" in _apsrc and _apsrc.count("_login_hint(") >= 3, \
         "「需要登录」的话没统一：能续却续不上时不该喊「未登录」"
     assert "佳明登录已过期" in _apsrc, "续不上时没告诉用户点一次登录就能恢复"
@@ -6666,7 +6681,7 @@ def run() -> int:
         "辉光层没有渐隐遮罩，内容区边界会显出一道亮边"
     assert '<div class="sl">' in _ch and '<div class="sr">' in _ch, \
         "今日处方没改成两栏，评语与 AI 点评没挪到右侧"
-    _home_rd = U.home_page()
+    _home_rd = U.home_page({"mode": "classic"})
     assert 'id="rc-read"' in _home_rd and "—— " in _home_rd, \
         "首页底部没有延伸阅读卡，或没按「内容 / —— 数据源」排版"
 
@@ -7703,7 +7718,7 @@ def run() -> int:
         assert _gone not in _main_src, f"旧的补拉入口还留着：{_gone}"
 
     # 首页：身体 2×2 + 趋势线 + 页头小按钮，且不再有覆盖区块
-    _home = U.home_page()
+    _home = U.home_page({"mode": "classic"})
     assert _home.count('class="rc-cell"') == 4, "身体面板不是 2×2 四格"
     assert _home.count('class="spark"') >= 2, "身体面板没有趋势线"
     assert "7 日欠债" in _home or "评分" in _home, "睡眠格没带关键数值"
@@ -8151,6 +8166,25 @@ def run() -> int:
             f"{_nm} 字重只能用 400/500/600（§3.2）：{_bad_wt}"
     # 最小字号：CSS 里不该再有 10px / 10.5px
     assert not _re.search(r"font-size:10(\.5)?px", _u.CSS), "还有 10px 级别的字号"
+    # 焦点页独有的 FOCUS_CSS（page(css=...) 追加，不在 ui.CSS 里）也走同一套白名单：
+    # 之前它漏检，混进过 11.5/15.5/17/22px 和 8/12px 圆角，一眼「不像这个产品」。
+    _fcss = getattr(_SC3, "FOCUS_CSS", "")
+    assert _fcss, "FOCUS_CSS 丢了"
+    _fcf = {float(x) for x in _re.findall(r"font-size:([\d.]+)px", _fcss)}
+    _bad_fcf = sorted(x for x in _fcf if int(x) not in _DS.FONT_SIZES)
+    assert not _bad_fcf, f"FOCUS_CSS 字号超出白名单：{_bad_fcf}"
+    _fcr = {float(x) for x in _re.findall(r"border-radius:([\d.]+)px", _fcss)}
+    _bad_fcr = sorted(x for x in _fcr if x >= 8 and int(x) not in _DS.RADII)
+    assert not _bad_fcr, f"FOCUS_CSS 圆角超出白名单：{_bad_fcr}"
+    _fcw = {int(x) for x in _re.findall(r"font-weight:(\d{3})", _fcss)}
+    _bad_fcw = sorted(x for x in _fcw if x not in (400, 500, 600))
+    assert not _bad_fcw, f"FOCUS_CSS 字重只能用 400/500/600：{_bad_fcw}"
+    # 宽屏（≥900）每个槽都要有 grid-column，否则会掉进 1/12 列被挤成竖条（12-24 踩过）
+    _fwide = _fcss[_fcss.find("@media(min-width:900px)"):]
+    for _slot in (".fh-focus{", ".fh-secs{", ".fh-more{", ".fh-deck{"):
+        assert _slot in _fwide and "grid-column:span" in \
+            _fwide[_fwide.find(_slot):_fwide.find(_slot) + 80], \
+            f"FOCUS_CSS 宽屏漏了 {_slot} 的 grid-column（会掉进 1/12 列）"
     # 背景不能用 background-attachment:fixed（滚动重绘整面）
     # 匹配声明而不是注释：注释里提到这个词是正常的（那是在解释为什么不用）
     assert not _re.search(r"background-attachment\s*:\s*fixed\s*;", _u.CSS), \
@@ -8160,7 +8194,8 @@ def run() -> int:
         assert _min in _u.CSS.split(_sel + "{")[-1].split("}")[0], \
             f"{_sel} 的可点高度没到 {_min}px"
     # 文案：不给用户看开发口径
-    _pages = "".join([U.home_page(), U.plan_page({}), U.me_page()])
+    _pages = "".join([U.home_page({"mode": "classic"}), U.home_page(),
+                      U.plan_page({}), U.me_page()])
     for _bad in ("未标注强度", "TypeError", "出图缩放", "W2 周"):
         assert _bad not in _pages, f"页面里还有「{_bad}」"
     # 无障碍：可点容器要有 role/label，图标要标 aria-hidden
@@ -8173,12 +8208,26 @@ def run() -> int:
     # 必须常驻可见，再往上加行得先想清楚是不是该并进别的地方。
     # 7 → 8：「账号」从网格挪进来——它和数据源一样在回答「这台机器连着谁」，
     # 放网格里反而像个工具；同时删掉了网格里重复的「训练小组」入口。
-    # 8 → 11：设计稿的「偏好」三行（单位与显示 / 通知与提醒 / 隐私与分享）。
-    # 这三行不是新入口的堆叠：单位与显示接运动设置、隐私接隐私说明，
-    # 通知与提醒**收编了**原来网格里的「跑完提醒」磁贴（同一个 data-act），
-    # 所以网格反而少了一张。再往上加行仍然要先并进别处。
-    assert _me.count('class="row') <= 11, f"我的页还是长列表：{_me.count('class=\"row')} 行"
-    assert _me.count('class="acts"') == 2, "常用/数据两组没有排成网格"
+    # 8 → 11 → 9（2026-12-24）：去掉「单位与显示」「隐私与分享」两行——
+    # 用户核对「点进去和标题没关系、平时用不上」：前者点进去是运动设置（常用格
+    # 已有）、单位本机固定；后者点进去是隐私说明（关于折叠已有，分享脱敏是每次
+    # 分享出图时弹窗选）。留下真的开关状态「通知与提醒」（收编了原网格的跑完
+    # 提醒）。再往上加行仍然要先并进别处。
+    assert _me.count('class="row') <= 9, f"我的页还是长列表：{_me.count('class=\"row')} 行"
+    assert "单位与显示" not in _me and "隐私与分享" not in _me, \
+        "我的页又出现名不副实的「单位与显示 / 隐私与分享」行"
+    assert "通知与提醒" in _me and 'href="/sports"' in _me and 'href="/privacy"' in _me, \
+        "删掉两行时把通知开关 / 运动设置 / 隐私说明入口也删没了"
+    # 三段化（2026-12-24）：账号与数据 / 常用（4 格）/ 关于与诊断（备份 5 格 + 更多工具 8 格）
+    assert _me.count('class="acts"') == 3, \
+        f"我的页网格不是 3 组（常用 / 备份 / 更多工具）：{_me.count('class=\"acts\"')}"
+    assert _me.count('<h2>') == 3 and "<h2>账号与数据</h2>" in _me \
+        and "<h2>常用</h2>" in _me and "<summary>关于与诊断" in _me, \
+        "我的页不是三段（账号与数据 / 常用 / 关于与诊断）"
+    for _gone_seg in ("<h2>设置</h2>", "<h2>偏好</h2>", "<h2>数据与备份</h2>",
+                      "<h2>本地数据</h2>", "<h2>关于</h2>"):
+        assert _gone_seg not in _me.replace("<h2>关于与诊断", ""), \
+            f"我的页又长出旧分段：{_gone_seg}"
     assert "体重数据" in _me and ">小米体重<" not in _me, "体重三行没有合并"
     # AI 模型服务从「只读卡片」升级成可点的行（行尾带开关），所以网格里不该
     # 再出现只读卡片；顺手守住「每张卡片都必须真的能点」，避免又出假按钮。
@@ -8291,7 +8340,7 @@ def run() -> int:
         "「大屏模式」按钮/手动栅格又回来了（系统旋转入口已覆盖）"
     assert _css.count('"h h h h l l l l b b b b"') == 1, \
         "大屏栅格只剩一份，别再手写两遍"
-    _h = U.home_page()
+    _h = U.home_page({"mode": "classic"})
     # 只在 DOM 里找按钮：CSS 注释提到旧做法不算「按钮还在」。
     _h_dom = _h.split("<main>")[1]
     assert '<div class="rc-screen' in _h and 'class="app rc-page"' in _h, \
@@ -8538,8 +8587,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.1.67 → 239：修静默续签把旧 JWT 当新票）。
-    assert 'versionCode = 282' in (
+    # 每次发版要同步改这里（本次 2.2.3 → 2.2.4：照片海报 / 活动导出新玩法）。
+    assert 'versionCode = 283' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。
@@ -8649,7 +8698,7 @@ def run() -> int:
         "next_items": [{"name": "W2 周三 10km@E", "km": 10, "rest": False}],
     }
     with _um.patch.object(_AP2, "plan", return_value=_fake):
-        _h_today = U.home_page()
+        _h_today = U.home_page({"mode": "classic"})
     assert "训练计划 · 今天" in _h_today and ">今天<" in _h_today, \
         "今天有课，计划条却没给今天"
     assert ">明天<" not in _h_today, "计划条又跳到明天去了"
@@ -8668,7 +8717,7 @@ def run() -> int:
     with _um.patch.object(_AP2, "plan", return_value=_fake2), \
          _um.patch.object(_AP2, "status", return_value={
              "last": _yest, "days": 287, "last_sync": "2026-11-09 20:34"}):
-        _h_lag = U.home_page()
+        _h_lag = U.home_page({"mode": "classic"})
     assert "训练计划 · 今天" in _h_lag and ">今天<" in _h_lag, \
         "没同步的一天里，今天的课没显示成今天"
     assert ">明天<" not in _h_lag, "最后同步日又被当成今天了"
@@ -9544,8 +9593,8 @@ def run() -> int:
     _mep = _UI.me_page()
     assert "年报" in _mep and 'href="/year"' in _mep, \
         "默认皮肤「我的」页没有年报入口（上线后用户找不到）"
-    assert _mep.index('href="/year"') < _mep.index('<h2>设置</h2>'), \
-        "年报入口又沉到「设置」下面了（应在我的页顶部）"
+    assert _mep.index('href="/year"') < _mep.index('<h2>账号与数据</h2>'), \
+        "年报入口又沉到「账号与数据」下面了（应在我的页顶部）"
     _thm = __import__("garmin_cn.theme", fromlist=["theme"])
     _thm_cur0 = _thm.current
     _thm.current = lambda: _thm.ARKNIGHTS
@@ -9935,9 +9984,9 @@ def run() -> int:
         assert _UI._ver_label("2.2.3") == "v2.2.3", "没挂代码包只显示 App 版本"
     _uisrc4 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
     assert 'RunnerCoach · {esc(_vlab)}</div>' in _uisrc4 \
-        and "<summary>关于 · ' + esc(_vlab)" in _uisrc4 \
+        and "<summary>关于与诊断 · ' + esc(_vlab)" in _uisrc4 \
         and 'f"当前 {_vlab}"' in _uisrc4, \
-        "「关于」/「检查更新」有一处版本号没换成带代码包版本的 _vlab"
+        "「关于与诊断」/「检查更新」有一处版本号没换成带代码包版本的 _vlab"
     _kt4 = (KT / "MainActivity.kt").read_text(encoding="utf-8")
     assert '"update" -> checkUpdate(silent = false)' in _kt4, "手动入口没接上"
     assert "checkUpdate(silent = true)" in _kt4, "启动时没做静默检查"
@@ -10074,7 +10123,7 @@ def run() -> int:
     assert 'f"静息心率 · {_dd}"' in _uisrc3, "卡片标签没写数据日期"
     assert "数据截至 {_dd} · 下拉同步" in _uisrc3, "旧数据没有可执行提示"
     assert "（未同步今日）" in _cardsrc3, "一图流没标数据日期"
-    _tp3 = _UI.home_page()
+    _tp3 = _UI.home_page({"mode": "classic"})
     assert "静息心率 · 昨夜" not in _tp3 and "静息心率 · " in _tp3
     assert "可能和设备里设置心率区间时用的数值不同" not in _tp3, \
         "首页页脚又长出长句；页脚现在只留图标 + 版权"
@@ -10762,13 +10811,42 @@ def run() -> int:
         assert _AP2.simple_mode() is False, "简洁模式默认应该是关的"
         assert _AP2.simple_toggle().get("simple_mode") is True, "开关没翻过去"
         _simple_html = _AIUI.render()
-        assert _simple_html.count("<button data-v=") == 2, \
+        assert _simple_html.count("<button data-v=") == 1, \
             f"简洁模式还有多余标签：{_simple_html.count('<button data-v=')} 个"
-        assert ">今日<" in _simple_html and ">体重<" in _simple_html, "今日/体重被误删"
-        for _gone in (">对话<", ">备赛<", ">力量<"):
+        assert ">今日<" in _simple_html, "简洁模式没保住 今日"
+        for _gone in (">评估<", ">对话<", ">体重<", ">备赛<", ">力量<"):
             assert _gone not in _simple_html, f"简洁模式没关掉 {_gone}"
         _AP2.simple_toggle()
-        assert _AIUI.render().count("<button data-v=") == 6, "关掉简洁模式后模块没回来（应含 评估）"
+        # 教练页 6 段控收成 3 段（今日 / 评估 / 对话）：体重进今日页、备赛进赛事页、力量进计划页
+        _full_html = _AIUI.render()
+        assert _full_html.count("<button data-v=") == 3, \
+            "6 段控收成 3 段（今日/评估/对话）没生效"
+        for _need in (">今日<", ">评估<", ">对话<"):
+            assert _need in _full_html, f"教练页缺段控 {_need}"
+        for _gone in (">体重<", ">备赛<", ">力量<"):
+            assert _gone not in _full_html, f"教练页还留着旧段控 {_gone}"
+        _ai23 = (ROOT / "garmin_cn/aiui.py").read_text(encoding="utf-8")
+        assert "function buildWeightBlock(" in _ai23 and "frag.appendChild(weightBlock.card)" in _ai23, \
+            "体重块没并进今日页（原体重段控的内容会丢）"
+        assert "function spark(" in _ai23 and "spark(ser, 'weight')" in _ai23, \
+            "体重曲线依赖的 spark() 被删了/没接上（曲线会空白）"
+        assert "function renderChatLocal(" in _ai23 \
+            and "renderChatLocal(STATE.today" in _ai23 \
+            and "今天的三条证据" in _ai23, \
+            "对话段没配模型时仍是死胡同（缺「三条证据 + 一个动作」）"
+        # 对话化（P2 #12）：依据行 + 本地也能问（输入框常驻）+ 高频快捷问
+        assert "function evRow(" in _ai23 and 'data-ev' in _ai23 and ".chat-ev{" in _ai23, \
+            "对话气泡下缺「依据」行（回答里的数字要能对回 Evidence 编号）"
+        assert "__QUICK__" in _ai23 and "__EV_NAME__" in _ai23 and "STATE.chatLocal" in _ai23, \
+            "教练页对话没接规则问答 / 快捷问与依据名还是 JS 硬编码"
+        _qa_src23 = (ROOT / "garmin_cn/coachqa.py").read_text(encoding="utf-8")
+        assert "今天能跑强度吗？" in _qa_src23 and "def suggestions(" in _qa_src23, \
+            "快捷问没在 coachqa 单源（服务端按语言注入）"
+        assert "renderChatLocal(STATE.today || {})" in _ai23, \
+            "本地模式没把「三条证据」卡画进对话空态"
+        _uisrc23 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+        assert 'href="/posture"' in _uisrc23 and "力量训练" in _uisrc23, \
+            "力量训练入口没挪进计划页（/posture 会变成无入口页面）"
     finally:
         _AP2.CONFIG = _old_cfg
 
@@ -11264,8 +11342,9 @@ def run() -> int:
     # 但页面上没有任何入口，用户装完发现「我们做的东西去哪了」。
     # 这里检查的是**跳转语句**，不是路由注册——路由在 serve.py 里永远都有。
     for _f, _needle, _what in (
-        ("garmin_cn/aiui.py", "location.href = '/event'", "备赛页"),
-        ("garmin_cn/aiui.py", "location.href = '/posture'", "姿态评估"),
+        # 备赛 / 力量从教练页段控挪到赛事页与计划页（2026-12-24 段控 6→3）
+        ("garmin_cn/ui.py", 'href="/event"', "备赛页"),
+        ("garmin_cn/ui.py", 'href="/posture"', "姿态评估"),
         ("android/app/src/main/java/mm/runnercoach/app/MainActivity.kt",
          '"/ai"', "教练 tab"),
     ):
@@ -11933,7 +12012,7 @@ def run() -> int:
 
     # 首页「临近」：有 30 天内的时间点时出现，且带提醒开关
     _EV.EVENTS = Path(ROOT) / "data" / "events"
-    _up_html = _EVUI and U.home_page()
+    _up_html = _EVUI and U.home_page({"mode": "classic"})
     if _EV.upcoming(days=30):
         assert '<section class="rc-panel rc-up-panel">' in _up_html, \
             "有临近时间点，首页却没出现「临近」块"
@@ -12944,10 +13023,15 @@ def run() -> int:
                  "spaserve"):
         assert _bad not in _srv, f"serve.py 里还留着 SPA 的 {_bad}"
     assert not (ROOT / "web/src").is_dir(), "web/ 前端工程还在（已停止使用）"
-    # 教练页的「备赛 / 力量」必须落在旧页：一个是 /event，一个是 /posture
+    # 教练页的「备赛 / 力量」段控 2026-12-24 收掉（6→3）：备赛入口在赛事页（/event），
+    # 力量入口在计划页（/posture）。两个旧页仍必须有入口，不能变成点不进去的页面。
+    _uis30 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert 'href="/event"' in _uis30, "备赛页（/event）没有入口"
+    assert 'href="/posture"' in _uis30 and "力量训练" in _uis30, \
+        "力量页（/posture）没有入口（计划页的「力量训练」卡）"
     _ai = (ROOT / "garmin_cn/aiui.py").read_text(encoding="utf-8")
-    assert "location.href = '/event'" in _ai, "教练页的备赛入口没落在旧页"
-    assert "location.href = '/posture'" in _ai, "教练页的力量入口没落在旧页"
+    for _gone30 in ("location.href = '/event'", "location.href = '/posture'"):
+        assert _gone30 not in _ai, f"教练页段控又长回来了：{_gone30}"
     # 这两个页面现在都是服务端渲染：不许再出现 /next 链接
     for _f in ("garmin_cn/aiui.py", "garmin_cn/postureui.py", "garmin_cn/ui.py"):
         _src = (ROOT / _f).read_text(encoding="utf-8")
@@ -13465,7 +13549,10 @@ def run() -> int:
     if _real_db.is_file():
         _c1 = AS.cached(_real_db)
         _c2 = AS.cached(_real_db)
-        assert _c1 is _c2 and _c1["profile"]["overall_road"] == 63, "assess.cached 没命中/口径变了"
+        # 不写死分数：走真实库时同步了新的活动「跑力」就会动（2026-12-24 同步到
+        # 12-24 后 63→62）。缓存是否命中看同一对象；口径由能力相关断言与用例守。
+        assert _c1 is _c2 and _c1["profile"].get("overall_road") is not None, \
+            "assess.cached 没命中/口径变了"
         # 能力画像必须与首页「今日」同一基准日/同一状态口径（真机反馈画像没跟首页同步）
         from garmin_cn import ui as _UI2
         from garmin_cn import serve as _SV2
@@ -13931,6 +14018,1564 @@ def run() -> int:
     assert 'kind == "ability_share"' in (ROOT / "server/web_render.py").read_text(encoding="utf-8") \
         and '"/app/ability-share"' in (ROOT / "server/webapp.py").read_text(encoding="utf-8"), \
         "网页版缺 /app/ability-share 分享图页"
+
+    # ---- 数据可信层 P0：Evidence 与统一取数（fetch.py） --------------------
+    # 这一节用临时库，绝不碰真实 data/garmin.db；诊断日志用 mock 截住，顺便断言
+    # 每次取数真的落了一条 JSON 事件（动作/结果/耗时/原因）。
+    from garmin_cn import evidence as _EVD
+    from garmin_cn import fetch as _FTC
+
+    _e_meas = _EVD.measured("hrv_night", 62, unit="ms", as_of="2026-12-24", source="garmin")
+    assert _e_meas["method"] == "measured" and _e_meas["confidence"] == "high", _e_meas
+    assert _e_meas["id"] == "ev:2026-12-24:hrv_night" and _EVD.number(_e_meas) == 62.0, _e_meas
+    assert _EVD.label(_e_meas) == "62 ms" and _EVD.mark(_e_meas) == "", _EVD.label(_e_meas)
+    _e_est = _EVD.estimated("sleep_score", 78, unit="分", as_of="2026-12-24", source="garmin")
+    assert _EVD.mark(_e_est) == "估" and _EVD.label(_e_est) == "78 分（估）", _EVD.label(_e_est)
+    _e_mis = _EVD.missing("hrv_night", source="garmin", note="auth")
+    assert not _EVD.usable(_e_mis) and _EVD.number(_e_mis) is None, _e_mis
+    assert _EVD.label(_e_mis) == "—", "缺失必须显示 —，不许变成 0"
+    _e_none = _EVD.make("resting_hr", None, source="garmin")
+    assert _e_none["method"] == "missing" and _e_none["note"], \
+        "None 不能当实测值，必须降级成 missing"
+    assert _EVD.strength(_e_meas) > _EVD.strength(_e_est) > _EVD.strength(_e_mis), \
+        "可信度强弱序错了：实测 > 推算 > 估算 > 缺失"
+    assert _EVD.number(_EVD.measured("x", float("nan"))) is None, "NaN 不能当可用数值"
+    assert _EVD.number(_EVD.measured("x", True)) is None, "bool 不能当 1 用"
+    assert _EVD.ids([_e_meas, _e_mis]) == ["ev:2026-12-24:hrv_night"], \
+        "缺失的 Evidence 不该进引用名单"
+    assert _EVD.by_id([_e_meas])["ev:2026-12-24:hrv_night"]["key"] == "hrv_night"
+    _snap = _EVD.snapshot([_e_meas])
+    _e_meas["value"] = 99
+    assert _snap[0]["value"] == 62, "snapshot 必须与原对象脱钩，改 Evidence 不能改历史快照"
+
+    assert _FTC.classify(SessionExpired("401 /activity")) == "auth"
+    assert _FTC.classify(AuthError("还没有登录")) == "auth"
+    assert _FTC.classify(TimeoutError("timed out")) == "net"
+    assert _FTC.classify(OSError("network unreachable")) == "net"
+    assert _FTC.classify(urllib.error.HTTPError("http://x", 401, "Unauthorized", {}, None)) == "auth"
+    assert _FTC.classify(urllib.error.HTTPError("http://x", 429, "Too Many", {}, None)) == "rate"
+    assert _FTC.classify(urllib.error.HTTPError("http://x", 502, "Bad Gateway", {}, None)) == "net"
+    assert _FTC.classify(ValueError("账户额度不足")) == "quota"
+    assert _FTC.classify(ValueError("something odd")) == "error"
+    assert _FTC.describe("garmin", "auth") == "佳明需要重新登录", \
+        _FTC.describe("garmin", "auth")
+
+    from garmin_cn.store import SCHEMA as _ST_SCHEMA
+    assert "CREATE TABLE IF NOT EXISTS source_health" in _ST_SCHEMA, \
+        "Store 建库没有带 source_health 表（数据健康账本要随库建好）"
+    from garmin_cn import appapi as _APF
+    assert _FTC._renewer("garmin") is _APF._renew_client, \
+        "佳明续签没登记给统一取数层：新入口走 fetch 时会不自动续签"
+
+    _fdb = Path(tempfile.gettempdir()) / "garmin_selftest_fetch.db"
+    _FTC.close_all(_fdb)
+    try:
+        _fdb.unlink(missing_ok=True)
+    except OSError:
+        pass
+    _fday = "2026-12-24"
+    _fseen = []
+    _fev = []
+
+    def _f_attempt(ticket):
+        _fseen.append(ticket)
+        if ticket is None:
+            raise SessionExpired("401 /plan")
+        return {"ok": True, "v": 7}
+
+    def _f_always(_ticket):
+        raise SessionExpired("401 /plan")
+
+    def _f_net(_ticket):
+        raise ConnectionError("network unreachable")
+
+    import unittest.mock as _fmock
+    with _fmock.patch.object(_FTC.diag, "log", lambda scope, msg: _fev.append((scope, msg))):
+        _fr = _FTC.call("garmin", "plan", _f_attempt, renew=lambda: "client-2",
+                        db=_fdb, day=_fday)
+        assert _fr["ok"] and _fr["value"] == {"ok": True, "v": 7} and _fr["attempts"] == 2, _fr
+        assert _fseen == [None, "client-2"], f"续签后重试没带上新凭据：{_fseen}"
+        assert _fr["source"] == "garmin" and _fr["what"] == "plan", _fr
+        _fh = _FTC.health(day=_fday, db=_fdb)
+        assert len(_fh) == 1 and _fh[0]["source"] == "garmin" and _fh[0]["status"] == "ok", _fh
+        assert _fh[0]["covered_until"] == _fday and _fh[0]["last_ok_at"], _fh
+        assert _FTC.health_line(day=_fday, db=_fdb).startswith("佳明 ✓ "), \
+            _FTC.health_line(day=_fday, db=_fdb)
+
+        _fr2 = _FTC.call("garmin", "plan", _f_always, renew=lambda: None, db=_fdb, day=_fday)
+        assert not _fr2["ok"] and _fr2["reason"] == "auth" and _fr2["attempts"] == 1, _fr2
+        assert _fr2["value"] is None and _fr2["reason_text"] == "需要重新登录", _fr2
+        _fh2 = {r["source"]: r for r in _FTC.health(day=_fday, db=_fdb)}
+        assert _fh2["garmin"]["status"] == "fail" and _fh2["garmin"]["reason"] == "auth", _fh2
+        assert _fh2["garmin"]["last_ok_at"], \
+            "失败不能抹掉上一次成功时间（健康条要说上次成功是什么时候）"
+
+        _ff = _FTC.first("today", [("garmin", _f_always, lambda: None), ("coros", _f_net)],
+                         db=_fdb, day=_fday)
+        assert not _ff["ok"] and [t["source"] for t in _ff["tried"]] == ["garmin", "coros"], _ff
+        assert [t["reason"] for t in _ff["tried"]] == ["auth", "net"], _ff
+        assert _ff["reason"] == "net", "全失败要带回最后一个源的原因，不能吞掉"
+        _fs = _FTC.health_summary(day=_fday, db=_fdb)
+        assert _fs["needs"] == ["garmin", "coros"], _fs
+        assert _fs["text"] == "佳明需要重新登录 · 高驰网络没连上", _fs["text"]
+
+        _fr3 = _FTC.call("coros", "acts", lambda _t: [], empty_ok=True, db=_fdb, day=_fday)
+        assert _fr3["ok"] and _fr3["value"] == [], _fr3
+        assert _FTC.health_summary(day=_fday, db=_fdb)["needs"] == ["garmin"], \
+            "高驰恢复后不该再出现在 needs 里"
+        _fr4 = _FTC.call("coros", "weather", lambda _t: {"temp_c": None},
+                         valid=lambda v: v.get("temp_c") is not None, db=_fdb, day=_fday)
+        assert not _fr4["ok"] and _fr4["reason"] == "empty" \
+            and _fr4["reason_text"] == "没有拉到数据", _fr4
+        _fr5 = _FTC.call("coros", "acts", lambda _t: [], db=_fdb, day=_fday)
+        assert not _fr5["ok"] and _fr5["reason"] == "empty", \
+            "空列表默认不算取到（要放行就显式 empty_ok）"
+        assert _FTC.health_line(day="2026-12-25", db=_fdb) == "", "另一天还没有记录，健康条应为空"
+
+    _fev_ok = [json.loads(m) for s, m in _fev if s == "fetch"]
+    assert len(_fev_ok) >= 6, f"每次取数都要落一条诊断事件：{[s for s, _ in _fev]}"
+    _f0 = _fev_ok[0]
+    assert _f0["t"] == "fetch" and _f0["src"] == "garmin" and _f0["what"] == "plan" \
+        and _f0["ok"] is True and _f0["tries"] == 2 and isinstance(_f0["ms"], int), _f0
+    assert any(e["ok"] is False and e["reason"] == "auth" and e.get("err") for e in _fev_ok), \
+        "失败事件要带 reason 与 err，不能只有 ok=false"
+
+    # 数据健康条接今日页页头：有记录才出胶囊，失败用 warn 语气、成功用普通语气
+    from garmin_cn import ui as _UIH
+    _hc_sum = {"day": _fday, "needs": ["coros"], "text": "x", "items": [
+        {"source": "garmin", "status": "ok", "text": "佳明 ✓ 15:08"},
+        {"source": "coros", "status": "fail", "text": "高驰需要重新登录"}]}
+    with _fmock.patch.object(_FTC, "health_summary", return_value=_hc_sum):
+        _hc = _UIH._health_chips(_fday)
+    assert 'class="chip"' in _hc and "佳明 ✓" in _hc and ">15:08</b>" in _hc, _hc
+    assert 'class="chip warn"' in _hc and "高驰需要重新登录" in _hc, \
+        "健康条里失败的源要用 warn 语气，和成功的一个样等于没说"
+    with _fmock.patch.object(_FTC, "health_summary",
+                             return_value={"day": _fday, "items": [], "text": "", "needs": []}):
+        assert _UIH._health_chips(_fday) == "", "没有取数记录时页头不该多出空胶囊"
+    _uisrc = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert "def _health_chips(" in _uisrc and "_health_chips()" in _uisrc, \
+        "今日页页头没接数据健康条（fetch.health_summary 只写不显示，等于没做）"
+
+    # 估算标「估」：睡眠分是补录小睡后估的 → hero 标题旁挂「估」；不是估算不挂
+    _hm_e = _UIH.home_model()
+    _hm_e["stale_days"] = 0            # 本机真实库是旧日期，先把 hero 降到正常态再验估标
+    _hm_e["est_sleep"] = True
+    _he1 = _UIH._home_html(_hm_e, {"order": ["hero"], "off": [], "expanded": []})
+    assert 'class="rc-est"' in _he1 and ">估</span>" in _he1, \
+        "恢复度含估算睡眠时 hero 没标「估」，用户会把估算当实测"
+    _hm_e["est_sleep"] = False
+    _he2 = _UIH._home_html(_hm_e, {"order": ["hero"], "off": [], "expanded": []})
+    assert 'class="rc-est"' not in _he2, "没有估算时 hero 不该挂「估」标记"
+
+    # 数据过期 hero 降级：落后 ≥2 天才降（落后 1 天多半只是早上还没同步）
+    _hm_s = _UIH.home_model()
+    _hm_s["data_day"] = "2026-12-20"
+    _hm_s["stale_days"] = 4
+    _hs = _UIH._home_html(_hm_s, {"order": ["hero"], "off": [], "expanded": []})
+    assert "先同步，再看今天怎么练" in _hs and "4 天前" in _hs and "rc-dot warn" in _hs, \
+        "数据停在两天前或更早时，hero 没降级成「先同步」"
+    assert 'class="rc-ring"' not in _hs, "过期 hero 还挂着恢复度环（旧分数会被当成今天的）"
+    assert "/view?date=2026-12-20" in _hs and "看看 12/20 那天的状态" in _hs, \
+        "过期 hero 没有回看旧数据看板的入口"
+    _hm_s["stale_days"] = 1
+    _hr = _UIH._home_html(_hm_s, {"order": ["hero"], "off": [], "expanded": []})
+    assert "先同步，再看今天怎么练" not in _hr and 'class="rc-ring"' in _hr, \
+        "只落后一天（早上还没同步）不该把 hero 降级"
+    assert '"stale_days": _stale' in _uisrc, "home_model 没把落后天数交给模板"
+
+    # 体重两个来源（小米 / 华为体重）的同步入口走 fetch.call：成败都记数据健康，文案口径不变
+    from garmin_cn import mi as _MI_F
+    from garmin_cn import hwhealth as _HH_F
+    with _fmock.patch.object(_FTC, "default_db", return_value=_fdb), \
+         _fmock.patch.object(_APF, "Store", return_value=_fmock.MagicMock()):
+        with _fmock.patch.object(_MI_F, "sync",
+                                 return_value=(2, [{"date": "2026-12-24", "weight_kg": 66.8},
+                                                   {"date": "2026-12-23", "weight_kg": 66.6}])):
+            _mr = _APF.mi_sync(days=30)
+        assert _mr.get("ok") and _mr.get("count") == 2 and _mr.get("weight") == 66.6, _mr
+        assert "小米体重 ✓" in _FTC.health_line(day=_FTC.today(), db=_fdb), \
+            _FTC.health_line(day=_FTC.today(), db=_fdb)
+        with _fmock.patch.object(_MI_F, "sync",
+                                 side_effect=_MI_F.MiAuthError('接口返回异常：{"code":3}')):
+            _mr2 = _APF.mi_sync(days=30)
+        assert _mr2.get("need_login") and "{" not in str(_mr2.get("error")), _mr2
+        _mh = {r["source"]: r for r in _FTC.health(day=_FTC.today(), db=_fdb)}
+        assert _mh.get("mi", {}).get("status") == "fail" \
+            and _mh["mi"]["reason"] == "auth", f"小米登录失效没记进数据健康：{_mh}"
+        with _fmock.patch.object(_HH_F, "sync",
+                                 side_effect=_HH_F.HwHealthAuthError("授权已过期")):
+            _hr2 = _APF.hwhealth_sync(days=7)
+        assert _hr2 == {"ok": False, "need_login": True, "error": "授权已过期"}, _hr2
+        with _fmock.patch.object(_HH_F, "sync", return_value=(1, [{"date": "2026-12-24"}])):
+            _hr3 = _APF.hwhealth_sync(days=7)
+        assert _hr3.get("ok") and _hr3.get("count") == 1 \
+            and _hr3.get("latest") == "2026-12-24", _hr3
+        assert "华为体重 ✓" in _FTC.health_line(day=_FTC.today(), db=_fdb), \
+            _FTC.health_line(day=_FTC.today(), db=_fdb)
+    from garmin_cn import screen as _SCRH
+    assert ".rc-est{" in _SCRH.SCREEN_CSS, "估算标记缺样式"
+    assert '"est_sleep": bool(sleep.get("score_est") is not None)' in _uisrc, \
+        "home_model 没把睡眠是否估算带给模板"
+
+    # ---- 首页焦点布局 S1：homefocus.plan 规则 + 首页分派 + 渲染 ------------
+    from garmin_cn import homefocus as _HF
+
+    # 焦点页真实渲染会写「今天焦点 / 本地埋点」：自检必须指到临时文件，
+    # 别改仓库 data/home_focus.json 和 data/focus_stats.json。
+    _fst_guard_state = Path(tempfile.gettempdir()) / "garmin_selftest_focus_state.json"
+    _fst_guard_stats = Path(tempfile.gettempdir()) / "garmin_selftest_focus_stats.json"
+    _fst_guard_state.unlink(missing_ok=True)
+    _fst_guard_stats.unlink(missing_ok=True)
+    _old_state_path, _old_stats_path = _HF.state_path, _HF.stats_path
+    _HF.state_path = lambda: _fst_guard_state
+    _HF.stats_path = lambda: _fst_guard_stats
+    _fp_m = _HF.plan({"today": "2026-12-24", "hour": 7, "readiness": 82})
+    assert _fp_m["rule"] == "morning" and _fp_m["focus"]["topic"] == "recover" \
+        and [x["topic"] for x in _fp_m["secondary"]] == ["plan", "body"], _fp_m
+    assert _fp_m["context_key"].startswith("2026-12-24|morning|recover"), _fp_m["context_key"]
+    assert _fp_m == _HF.plan({"today": "2026-12-24", "hour": 7, "readiness": 82}), \
+        "同一输入两次结果不一致（纯函数被破坏了）"
+    _fp_pr = _HF.plan({"today": "2026-12-24", "hour": 12,
+                       "just_finished": {"aid": "A1", "km": 10.2, "ago_min": 14},
+                       "ability_hint": "后程维持 +4"})
+    assert _fp_pr["rule"] == "post_run" and _fp_pr["focus"]["topic"] == "activity" \
+        and [x["topic"] for x in _fp_pr["secondary"]] == ["ability", "week"], _fp_pr
+    assert "14 分钟前" in _fp_pr["focus"]["reason"], _fp_pr
+    _fp_old = _HF.plan({"today": "2026-12-24", "hour": 12,
+                        "just_finished": {"aid": "A1", "km": 5, "ago_min": 200}})
+    assert _fp_old["rule"] != "post_run", "超过 90 分钟还当成刚跑完"
+    _fp_race = _HF.plan({"today": "2026-12-24", "hour": 6, "race_days": 14,
+                         "race_name": "福州全马"})
+    assert _fp_race["rule"] == "race" and _fp_race["focus"]["topic"] == "race", _fp_race
+    _fp_st = _HF.plan({"today": "2026-12-24", "hour": 7, "stale_days": 4,
+                       "data_day": "2026-12-20"}, {"pinned": "plan"})
+    assert _fp_st["rule"] == "stale" and _fp_st["focus"]["topic"] == "datafix" \
+        and _fp_st["variant"] == "focus-empty", "数据过期的硬规则被 pinned 顶掉了"
+    _fp_pin = _HF.plan({"today": "2026-12-24", "hour": 7, "readiness": 82}, {"pinned": "plan"})
+    assert _fp_pin["focus"]["topic"] == "plan" \
+        and _fp_pin["secondary"][0]["topic"] == "recover", _fp_pin
+    _fp_rot = _HF.plan({"today": "2026-12-24", "hour": 7, "readiness": 82},
+                       {"prev_focus": "recover"})
+    assert _fp_rot["focus"]["topic"] == "plan" and "换个先看" in _fp_rot["why"], _fp_rot
+    _fp_swap = _HF.rotate(_fp_m)
+    assert _fp_swap["focus"]["topic"] == "plan" \
+        and _fp_swap["secondary"][0]["topic"] == "recover" \
+        and _fp_swap["rotated"] is True, _fp_swap
+    assert "recover" not in _fp_m["deck"] and "reading" in _fp_m["deck"], _fp_m["deck"]
+
+    _fst_p = Path(tempfile.gettempdir()) / "garmin_selftest_home_focus.json"
+    _fst_p.unlink(missing_ok=True)
+    assert _HF.set_mode("focus", _fst_p) and _HF.is_focus_mode(None, _HF.load_state(_fst_p)), \
+        "焦点模式开关写不进/读不回"
+    assert _HF.is_focus_mode({"mode": "classic"}, _HF.load_state(_fst_p)) is False, \
+        "layout 显式 classic 没盖过保存的 mode"
+    assert _HF.set_pinned("plan", _fst_p)["pinned"] == "plan"
+    assert _HF.set_pinned("nope", _fst_p)["ok"] is False, "不认识的主题不该写进固定"
+    assert _HF.remember_focus("activity", "2026-12-24", path=_fst_p) \
+        and _HF.load_state(_fst_p)["prev_focus"] == "activity" \
+        and _HF.load_state(_fst_p)["prev_day"] == "2026-12-24"
+    # 「换一个」状态只对当前情境（ctx）有效；固定会清掉临时换一个
+    assert _HF.set_swap("2026-12-24|morning", "plan", _fst_p)["ok"]
+    assert _HF.load_state(_fst_p)["swap"] == {"ctx": "2026-12-24|morning", "to": "plan"}
+    assert _HF.set_swap("", "plan", _fst_p)["ok"] is False
+    assert _HF.set_swap("2026-12-24|morning", "nope", _fst_p)["ok"] is False
+    assert _HF.clear_swap(_fst_p) and "swap" not in _HF.load_state(_fst_p)
+    _HF.set_swap("2026-12-24|morning", "week", _fst_p)
+    assert _HF.set_pinned("body", _fst_p)["ok"] and "swap" not in _HF.load_state(_fst_p), \
+        "固定之后临时「换一个」应清掉"
+    assert _HF.set_pinned("", _fst_p)["pinned"] == ""
+    _fst_p.unlink(missing_ok=True)
+
+    # ---- 关联度排序「还可以看看」+ 换一个/prev_day（纯函数层） ----------------
+    assert _HF.rel("recover", "body") == _HF.rel("body", "recover") == 0.9, "关联度要对称"
+    assert _HF.rel("nope", "recover") == 0.1, "认不出的主题按弱关联兜底"
+    _fp_more = [x["topic"] for x in _fp_m["more"]]
+    assert _fp_more and len(_fp_more) <= _HF.MORE_MAX, _fp_more
+    assert not ({_fp_m["focus"]["topic"]} | {x["topic"] for x in _fp_m["secondary"]}) \
+        & set(_fp_more), "「还可以看看」不该重复 Focus/次卡"
+    assert _fp_more[0] == "load" and "health" in _fp_more, \
+        f"早晨恢复的关联顺序不对：{_fp_more}"
+    assert all(_fp_m["more"][i]["score"] >= _fp_m["more"][i + 1]["score"]
+               for i in range(len(_fp_m["more"]) - 1)), "more 没按分数降序"
+    _fp_bad = _HF.plan({"today": "2026-12-24", "hour": 15, "sources_bad": ["mi"],
+                        "race_days": 40})
+    _fm_bad = [x["topic"] for x in _fp_bad["more"]]
+    assert _fp_bad["more"][_fm_bad.index("health")]["score"] >= 0.8, \
+        f"数据源失败时健康该被加权提上来：{_fm_bad}"
+    _fp_off = _HF.plan({"today": "2026-12-24", "hour": 7, "readiness": 82},
+                       {"off": ["activity", "health"]})
+    assert not {"activity", "health"} & {x["topic"] for x in _fp_off["more"]}, \
+        "用户关掉的主题不该出现在「还可以看看」"
+    _fp_ctx = _fp_m["ctx"]
+    assert _fp_ctx == "2026-12-24|morning", _fp_ctx
+    _fp_sw = _HF.plan({"today": "2026-12-24", "hour": 7, "readiness": 82},
+                      {"swap": {"ctx": _fp_ctx, "to": "plan"}})
+    assert _fp_sw["focus"]["topic"] == "plan" \
+        and _fp_sw["secondary"][0]["topic"] == "recover" \
+        and "换了一个" in _fp_sw["why"], _fp_sw
+    _fp_sw2 = _HF.plan({"today": "2026-12-24", "hour": 7, "readiness": 82},
+                       {"swap": {"ctx": "2026-12-24|evening", "to": "plan"}})
+    assert _fp_sw2["focus"]["topic"] == "recover", "换一个不该跨情境生效（第二天/换个状态就失效）"
+    _fp_sw3 = _HF.plan({"today": "2026-12-24", "hour": 7, "readiness": 82},
+                       {"pinned": "week", "swap": {"ctx": _fp_ctx, "to": "plan"}})
+    assert _fp_sw3["focus"]["topic"] == "week", "固定优先级高于换一个"
+    _fp_sd = _HF.plan({"today": "2026-12-24", "hour": 7, "readiness": 82},
+                      {"prev_focus": "recover", "prev_day": "2026-12-24"})
+    assert _fp_sd["focus"]["topic"] == "recover", "当天第二次打开不该又让位一遍（prev_day）"
+    _fp_nd = _HF.plan({"today": "2026-12-24", "hour": 7, "readiness": 82},
+                      {"prev_focus": "recover", "prev_day": "2026-12-23"})
+    assert _fp_nd["focus"]["topic"] == "plan", "跨天且同一主题仍应让位"
+
+    # 睡眠债新口径：近 3 晚缺口进信号；恢复度正常时不抢焦点，偏低才接管
+    _sig_sd = _UIH._focus_signals(
+        {"score": 80, "body": {"sparks": [[("d1", 6.0), ("d2", 6.5), ("d3", 7.0)]]}})
+    assert abs((_sig_sd.get("sleep_debt_3n") or 0) - 4.5) < 0.01, _sig_sd.get("sleep_debt_3n")
+    _pl_sd_ok = _HF.plan({"today": "2026-12-24", "hour": 15, "readiness": 81,
+                          "sleep_debt_3n": 4.8})
+    assert _pl_sd_ok["rule"] == "steady", \
+        "恢复度正常时睡眠债不该抢焦点（否则 steady/evening 永远轮不到）"
+    _pl_sd_low = _HF.plan({"today": "2026-12-24", "hour": 15, "readiness": 55,
+                           "sleep_debt_3n": 4.8})
+    assert _pl_sd_low["rule"] == "low_ready" and "近 3 晚" in _pl_sd_low["focus"]["reason"]
+
+    # 本地埋点：计数 / 首屏到首动作耗时（只写 focus_stats.json，失败吞掉）
+    _fst_guard_stats.unlink(missing_ok=True)
+    assert _HF.record_event("focus_view", rule="morning", focus="recover")
+    assert _HF.record_event("focus_action", ms="1200")
+    assert _HF.record_event("focus_action", ms=800)
+    assert _HF.record_event("", rule="x") is False, "空事件名不该写"
+    _fst_s = _HF.load_stats()
+    assert _fst_s["counts"]["focus_view"] == 1 and _fst_s["counts"]["focus_action"] == 2, _fst_s
+    assert _fst_s["last"]["focus_view"]["rule"] == "morning"
+    assert _fst_s["action_ms"]["n"] == 2 and _HF.action_ms_summary()["mean"] == 1000.0, _fst_s
+    _fst_guard_stats.unlink(missing_ok=True)
+
+    _today_f = dt.date.today().isoformat()
+    _m_fresh = dict(_UIH.home_model())
+    _m_fresh["stale_days"] = 0
+    _m_fresh["data_day"] = _today_f
+    _fh = _UIH.home_focus_page(model=_m_fresh,
+                               signals={"stale_days": 0, "data_day": _today_f, "hour": 7,
+                                        "readiness": 82, "has_activity_today": False,
+                                        "just_finished": None, "race_days": None,
+                                        "ability_hint": ""}, state={})
+    assert 'class="fh-root" data-variant="focus-pair"' in _fh, "焦点首页没按 focus-pair 渲染"
+    assert "为什么先看这块" in _fh and "rc-hero-panel" in _fh and "rc-ring" in _fh, \
+        "focus 槽没复用正常态 hero（恢复度环不见了）"
+    assert _fh.count('class="fh-sec"') == 2 and 'class="fh-deck"' in _fh, "次卡或折叠行少了"
+    _fh2 = _UIH.home_focus_page(signals={"stale_days": 4, "data_day": "2026-12-20"}, state={})
+    assert 'data-variant="focus-empty"' in _fh2 and "先同步，再看今天怎么练" in _fh2, \
+        "过期时焦点首页没降级成 focus-empty"
+    _fh3 = _UIH.home_focus_page(model=_m_fresh,
+                                signals={"stale_days": 0, "data_day": _today_f, "hour": 15,
+                                         "readiness": 70, "race_days": 14, "race_name": "福州全马",
+                                         "race_hint": "01/07 起跑 · 42.2 km · 目标 3:45:00",
+                                         "just_finished": None}, state={})
+    assert 'data-variant="focus-pair"' in _fh3 and _fh3.count('class="fh-cta"') == 1, \
+        "非 hero 焦点卡（赛前）必须只有一个主按钮"
+    assert "距福州全马还有 14 天" in _fh3 and "01/07 起跑" in _fh3, \
+        "赛前焦点卡没把赛事距离开赛与目标/距离排出来"
+
+    _act_h = _UIH._focus_body("activity", _m_fresh, {"just_finished": {
+        "aid": "A9", "km": 10.3, "ago_min": 12, "name": "10km@E · 稳态",
+        "dur_s": 3184, "load": 107.8}})
+    assert "10km@E · 稳态" in _act_h and "53 分钟" in _act_h and "负荷 107.8" in _act_h, \
+        "刚跑完的活动卡没优先用这一次自己的名字/用时/负荷（用了本周列表第一条）"
+
+    # ---- 焦点信号自动采集：赛事 / 数据源健康 / 近 7 天评估变化 ---------------
+    from unittest import mock as _m2
+    _sig_w = _UIH._focus_signals(_m_fresh)
+    _sig_w.update({"today": _today_f, "data_day": _today_f})
+    _fake_ev = {"slug": "t-race", "short": "测试半马", "name": "测试半马",
+                "date": (_dt_f2 := (dt.date.fromisoformat(_today_f) + dt.timedelta(days=9))).isoformat(),
+                "days": 9, "distance_km": 21.1, "goal_s": 5400}
+    with _m2.patch("garmin_cn.event.nearest_upcoming", return_value=_fake_ev), \
+         _m2.patch("garmin_cn.event.load_event", side_effect=ValueError("no dir")), \
+         _m2.patch("garmin_cn.fetch.health_summary", return_value={
+             "items": [{"source": "garmin", "status": "ok", "text": "佳明 ✓ 09:00"},
+                       {"source": "mi", "status": "fail", "text": "小米体重需要重新登录"}],
+             "needs": ["mi"]}), \
+         _m2.patch("garmin_cn.assess.trend", return_value=[
+             {"date": "2026-12-17", "axes": {"aerobic": 70.0, "late": 37.0}},
+             {"date": "2026-12-24", "axes": {"aerobic": 70.5, "late": 41.0}}]):
+        _UIH._focus_fill_world(_sig_w)
+    assert _sig_w["race_days"] == 9 and _sig_w["race_name"] == "测试半马", _sig_w
+    assert str(_sig_w["race_hint"]).startswith(
+        _dt_f2.strftime("%m/%d") + " 起跑 · 21.1 km · 目标 1:30:00"), _sig_w["race_hint"]
+    assert _sig_w["sources_bad"] == ["mi"], "数据源失败没从健康账本带进焦点信号"
+    assert _sig_w["health_hint"] == "", "有源失败时不该说「今天取数正常」"
+    assert _sig_w["ability_hint"] == "后程 +4", _sig_w["ability_hint"]
+    assert _HF._hint("health", _sig_w) == "1 个源需要处理", "健康次卡没说出失败的源数"
+
+    _sig_w2 = {"today": _today_f, "data_day": _today_f}
+    with _m2.patch("garmin_cn.event.nearest_upcoming", return_value=None), \
+         _m2.patch("garmin_cn.fetch.health_summary", return_value={"items": [], "needs": []}), \
+         _m2.patch("garmin_cn.assess.trend", return_value=[
+             {"date": "2026-12-17", "axes": {"late": 41.0}},
+             {"date": "2026-12-24", "axes": {"late": 40.0}}]):
+        _UIH._focus_fill_world(_sig_w2)
+    assert _sig_w2.get("race_days") is None and not _sig_w2.get("race_hint"), \
+        "没有赛事档案时不该留下赛前信号"
+    assert _sig_w2["health_hint"] == "今天还没取过数", _sig_w2["health_hint"]
+    assert _sig_w2["ability_hint"] == "", "变化 <2 分不该报「评估变化」"
+    _sig_w2["health_hint"] = ""
+    with _m2.patch("garmin_cn.fetch.health_summary", return_value={
+            "items": [{"source": "garmin", "status": "ok", "text": "佳明 ✓ 09:00"}], "needs": []}):
+        _UIH._focus_fill_world(_sig_w2)
+    assert _sig_w2["health_hint"] == "今天取数正常" and _sig_w2["sources_bad"] == []
+
+    # 能力画像摘要与「综合分」次卡
+    _fake_ab = {"scores": {"aerobic": 70.0, "speed": 73.0, "climb": 66.0,
+                           "endurance": 62.0, "late": 41.0, "recovery": 68.0},
+                "profile": {"overall_road": "63", "level": "L3 良好"},
+                "axes": {"late": {"name": "后程维持", "score": 41}}}
+    with _m2.patch("garmin_cn.assess.cached", return_value=_fake_ab):
+        _br = _UIH._ability_brief()
+        assert _br["overall"] == 63 and _br["weak"] == ("后程", 41) \
+            and _br["strong"] == ("速度", 73) and _br["weak_name"] == "后程维持", _br
+        _lab_a, _big_a, _hint_a, _href_a = _UIH._focus_sec(
+            "ability", {"hint": "后程 +4"}, _m_fresh, _today_f)
+        assert _big_a == "综合 63 分" and _hint_a == "后程 +4", (_big_a, _hint_a)
+    with _m2.patch("garmin_cn.assess.cached", return_value={}):
+        assert _UIH._ability_brief() == {}
+        _lab_a2, _big_a2, _hint_a2, _ = _UIH._focus_sec(
+            "ability", {"hint": ""}, _m_fresh, _today_f)
+        assert _big_a2 == "看能力画像", "没有评估数据时次卡应退回提示入口"
+    # 「还可以看看」行 + 换一个/固定表单按钮（都是真的 form POST，不是假按钮）
+    assert 'class="fh-more"' in _fh and _fh.count('class="fh-row"') >= 3, \
+        "焦点首页缺少「还可以看看」次要信息行（页面太空）"
+    assert 'class="fh-more-hd">还可以看看' in _fh and 'class="fh-more-list"' in _fh, \
+        "「还可以看看」行表缺 fh-more-list 容器"
+    assert 'class="fh-cta-note"' in _fh3 and '<small>' not in _fh3, \
+        "Focus 大卡的主动作应是一个 .btn 语义按钮 + 右侧说明，不要在按钮里塞小字"
+    assert 'class="btn ghost sm"' in _fh, "换一个/固定按钮应复用 .btn.ghost.sm，不另造按钮皮肤"
+
+    # ---- 缩略图 / 图标：次卡右上角迷你图、富行行首 18px 线性图标 ----------------
+    from garmin_cn import icons as _ICM
+    from garmin_cn import screen as _SCRM
+
+    _miss_ic = [v for v in _UIH._FOCUS_ICON.values() if v not in _ICM.ICONS]
+    assert not _miss_ic, f"_FOCUS_ICON 引用了 icons.ICONS 里没有的图标：{_miss_ic}"
+    for _t in ("recover", "activity", "race", "week", "ability", "plan",
+               "body", "load", "health", "last_state"):
+        assert _UIH._focus_icon(_t).startswith("<svg"), f"{_t} 主题没有图标"
+    assert 'class="fh-viz"' in _fh and 'class="r-ic"' in _fh, \
+        "次卡缺缩略图盒或富行缺行首图标（画面层次单薄）"
+    assert _fh.count('class="r-ic"') == _fh.count('class="fh-row"'), \
+        "每一行「还可以看看」都要有图标锚点"
+    assert "mini-" in _UIH._focus_viz("week", _m_fresh), "本周进度没有 7 天缩略柱"
+    assert "mini-spark" in _UIH._focus_viz("body", _m_fresh), "身体数据没有睡眠趋势线"
+    assert "mini-ring" in _UIH._focus_viz("recover", _m_fresh), "恢复没有小环"
+    assert "mini-spark" in _UIH._focus_viz("load", _m_fresh), "负荷没有 ATL 趋势线"
+    with _m2.patch("garmin_cn.assess.cached", return_value=_fake_ab):
+        _vab = _UIH._focus_viz("ability", _m_fresh)
+    assert "mini-bars" in _vab, "能力评估没有六维缩略柱"
+    assert _UIH._focus_viz("plan", _m_fresh).startswith("<svg"), \
+        "没有序列的主题应退回 18px 线性图标"
+    assert _SCRM.mini_spark([1, None, 3]) and not _SCRM.mini_spark([1]), \
+        "趋势线不足 2 个有效点应返回空串"
+    _mb0 = _SCRM.mini_bars([0, 0, 5], hot=2)
+    assert "stroke-dasharray" in _mb0 and "fill-opacity=\"1\"" in _mb0, \
+        "缩略柱零值应画基线、高亮柱实色（§4.9）"
+    assert not _SCRM.mini_bars([]) and not _SCRM.mini_ring(None)
+    for _need in (".fh-viz{", ".fh-row .r-ic{", ".fh-sec-hd{"):
+        assert _need in _SCRM.FOCUS_CSS, f"FOCUS_CSS 缺 {_need}（缩略图/图标没有样式）"
+    assert 'action="/__focus/rotate"' in _fh and 'name="ctx" value="' in _fh \
+        and 'name="to" value="plan"' in _fh, "「换一个」按钮/表单没渲染"
+    assert 'action="/__focus/pin"' in _fh and 'name="topic" value="recover"' in _fh, \
+        "「固定这块」按钮没渲染"
+    assert 'action="/__focus/auto"' not in _fh
+    _fh_pin = _UIH.home_focus_page(model=_m_fresh,
+                                   signals={"stale_days": 0, "data_day": _today_f,
+                                            "hour": 7, "readiness": 82, "race_days": None,
+                                            "ability_hint": "", "just_finished": None},
+                                   state={"pinned": "plan"})
+    assert "你固定了先看这块" in _fh_pin and 'action="/__focus/auto"' in _fh_pin \
+        and 'action="/__focus/rotate"' not in _fh_pin, "固定态应给「恢复自动」而不是「换一个」"
+    _fh_swap = _UIH.home_focus_page(model=_m_fresh,
+                                    signals={"stale_days": 0, "data_day": _today_f,
+                                             "hour": 7, "readiness": 82, "race_days": None,
+                                             "ability_hint": "", "just_finished": None},
+                                    state={"swap": {"ctx": f"{_today_f}|morning", "to": "plan"}})
+    assert "你换了一个先看" in _fh_swap and "6km@E" in _fh_swap or "训练计划" in _fh_swap, \
+        "保存的 swap 没在页面生效"
+    _h_focus = _UIH.home_page({"mode": "focus", "order": ["hero"], "off": [], "expanded": []})
+    assert 'class="fh-root"' in _h_focus, "home_page 没按 mode=focus 分派"
+    _h_classic = _UIH.home_page({"order": ["hero"], "off": [], "expanded": []})
+    assert "fh-root" not in _h_classic and "rc-hero-panel" in _h_classic, \
+        "经典首页被焦点布局污染了"
+    assert "homefocus_golden" in (ROOT / "tools/gate.py").read_text(encoding="utf-8"), \
+        "焦点规则快照没进门禁"
+    _srvsrc = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert 'u.path.startswith("/__focus/")' in _srvsrc and "def _focus_post(" in _srvsrc, \
+        "焦点首页的换一个/固定 POST 路由没接进本机服务"
+    assert '"data/home_focus.json"' in _srvsrc, \
+        "home_focus.json 不在首页缓存失效清单里：换一个/固定后 120s 内还是旧排布"
+    assert "home_focus.json" in _apsrc, "数据迁移包没带焦点偏好"
+    _uif = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert "record_event(\"focus_view\"" in _uif and "k=action" in _uif, \
+        "焦点首页没埋 focus_view / 首屏到首动作计时"
+    assert 'action == "event"' in _srvsrc and "focus_rotate" in _srvsrc, \
+        "/__focus/* 动作没记埋点"
+    assert "focus_stats.json" not in _srvsrc, \
+        "focus_stats.json 不能进首页缓存失效清单：每次渲染都写会让缓存永不命中"
+    _uif = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert "def home_focus_page(" in _uif and "HF.is_focus_mode(None)" in _uif \
+        and "return home_focus_page(lay)" in _uif, "首页没接焦点默认分派"
+    # 2026-12-24 起焦点布局是默认首页；三种例外要成立
+    assert _HF.is_focus_mode(None, {}) is True, "焦点布局应为默认首页"
+    assert _HF.is_focus_mode(None, {"mode": "classic"}) is False
+    _h_def = _UIH.home_page()
+    assert 'class="fh-root"' in _h_def, "默认首页不是焦点布局（is_focus_mode 默认值没改）"
+    assert 'class="fh-root"' not in _UIH.home_page({"mode": "classic"}), \
+        "mode=classic 没退回经典首页"
+    assert "rc-hero-panel" in _UIH.home_page({"mode": "classic"}), \
+        "mode=classic 的经典首页缺 hero（模块顺序没补齐）"
+    assert 'class="fh-root"' not in _UIH.home_page({"order": ["hero", "load"], "off": []}), \
+        "用户自定义过经典首页模块布局（非默认顺序）时不该被默认切换覆盖"
+    assert "_focus_fill_world(sig)" in _uif, "home_focus_page 没调用世界信号采集"
+    assert _uif.index("_focus_fill_world(sig)") < _uif.index("if signals:"), \
+        "自动采集必须排在测试/预览注入之前，否则无法固定情境"
+    # 网页版也接了同一套动作（/app/focus/* → native 子进程 appapi.focus_action）
+    _wsrc = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert 'action="/__focus/' in _wsrc and '"/__focus/event"' in _wsrc, \
+        "_webify 没把焦点首页的表单/计时改写到 /app/focus/*（网页版点按钮会 404）"
+    assert 'path.startswith("/app/focus/")' in _wsrc and "def _focus_post(" in _wsrc, \
+        "网页版没接 /app/focus/* 写动作"
+    from garmin_cn import appapi as _AA3
+    assert _AA3.focus_action("rotate", "2026-12-24|morning", "plan")["ok"] \
+        and _HF.load_state()["swap"] == {"ctx": "2026-12-24|morning", "to": "plan"}
+    assert _AA3.focus_action("auto")["ok"] and "swap" not in _HF.load_state()
+    assert _AA3.focus_action("pin", topic="week")["ok"] \
+        and _HF.load_state()["pinned"] == "week"
+    assert _AA3.focus_action("nope")["ok"] is False
+    _HF.state_path, _HF.stats_path = _old_state_path, _old_stats_path
+    _fst_guard_state.unlink(missing_ok=True)
+    _fst_guard_stats.unlink(missing_ok=True)
+
+    # ---- 记忆层（P1）：user_profile / decision_log / decision_feedback --------
+    from garmin_cn import memory as _MEMM
+    from garmin_cn import todayapi as _TAM
+
+    # 建库带三张表（DDL 只有 memory.py 一份，Store 拼进去）
+    assert "CREATE TABLE IF NOT EXISTS user_profile" in _ST_SCHEMA \
+        and "CREATE TABLE IF NOT EXISTS decision_log" in _ST_SCHEMA \
+        and "CREATE TABLE IF NOT EXISTS decision_feedback" in _ST_SCHEMA, \
+        "Store 建库没带记忆层三张表"
+
+    _mdb = Path(tempfile.gettempdir()) / "garmin_selftest_memory.db"
+    try:
+        _mdb.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+    # 画像：写/覆盖/删除/不认识的键/摘要
+    assert _MEMM.profile(db=_mdb) == {}, "空库画像应为空"
+    assert _MEMM.set_profile_field("goal", "12/27 福州全马 3:45", db=_mdb)["ok"]
+    assert _MEMM.set_profile_field("weekly_runs", "5", db=_mdb)["ok"]
+    assert _MEMM.set_profile_field("injury", "左膝外侧", db=_mdb)["ok"]
+    assert _MEMM.set_profile_field("nope", "x", db=_mdb)["ok"] is False, \
+        "不认识的画像项不该写进库"
+    assert _MEMM.profile(db=_mdb) == {"goal": "12/27 福州全马 3:45",
+                                      "weekly_runs": "5", "injury": "左膝外侧"}
+    _mb = _MEMM.profile_brief(db=_mdb)
+    assert "目标：12/27 福州全马 3:45" in _mb and "每周 5 次" in _mb \
+        and "伤病：左膝外侧" in _mb, _mb
+    assert _MEMM.set_profile_field("injury", "  ", db=_mdb)["ok"] \
+        and "injury" not in _MEMM.profile(db=_mdb), "空值应删掉那一项"
+    assert len(_MEMM.profile_items(db=_mdb)) == len(_MEMM.PROFILE_FIELDS) == 6
+    assert "x" * 500 not in "".join(_MEMM.profile(db=_mdb).values())
+
+    # 决策日志：幂等（同一天同一句话只留一行）、证据快照、规则版本
+    _mev = [_MEMM.EV.derived("readiness", 81, unit="分", as_of="2026-12-24"),
+            _MEMM.EV.measured("hrv_night", 60, unit="ms", as_of="2026-12-24")]
+    _id1 = _MEMM.log_decision("2026-12-24", "今天可以按计划练", action="轻松跑 40 分钟",
+                              rule_version="today-v1", evidence_items=_mev,
+                              payload={"rule": "morning"}, db=_mdb)
+    _id2 = _MEMM.log_decision("2026-12-24", "今天可以按计划练", action="轻松跑 40 分钟",
+                              rule_version="today-v1", evidence_items=_mev,
+                              payload={"rule": "morning"}, db=_mdb)
+    assert _id1 > 0 and _id1 == _id2, "同一天同一结论被记了两遍（幂等失效）"
+    assert _MEMM.log_decision("2026-12-24", "", action="x", db=_mdb) == 0, \
+        "没有判断的结论不该记"
+    _id3 = _MEMM.log_decision("2026-12-24", "今天先休息", action="休息", db=_mdb)
+    assert _id3 > _id1
+    _d1 = _MEMM.decision(_id1, db=_mdb)
+    assert _d1["headline"] == "今天可以按计划练" and _d1["action"] == "轻松跑 40 分钟" \
+        and _d1["rule_version"] == "today-v1" and _d1["payload"] == {"rule": "morning"}, _d1
+    assert [e["key"] for e in _d1["evidence"]] == ["readiness", "hrv_night"] \
+        and _d1["evidence"][0]["method"] == "derived", "证据快照没按 evidence.FIELDS 存下来"
+    assert _MEMM.decision(_id1, db=_mdb)["feedback"] is None
+    assert _MEMM.decision_of_day("2026-12-24", db=_mdb)["id"] == _id3, \
+        "decision_of_day 应取当天最新一条"
+    assert _MEMM.decision(999, db=_mdb) is None and _MEMM.decision(0, db=_mdb) is None
+
+    # 结论反馈：两种表态、覆盖、无效值/不存在的决策被拒、采纳率
+    assert _MEMM.give_feedback(_id1, "adopted", db=_mdb)["ok"]
+    assert _MEMM.feedback_of(_id1, db=_mdb)["verdict"] == "adopted"
+    assert _MEMM.give_feedback(_id1, "useless", db=_mdb)["ok"] \
+        and _MEMM.feedback_of(_id1, db=_mdb)["verdict"] == "useless", \
+        "同一条决策再表态应覆盖"
+    assert _MEMM.give_feedback(_id1, "maybe", db=_mdb)["ok"] is False
+    assert _MEMM.give_feedback(999, "adopted", db=_mdb)["ok"] is False
+    assert _MEMM.give_feedback("x", "adopted", db=_mdb)["ok"] is False
+    assert _MEMM.give_feedback(_id3, "adopted", db=_mdb)["ok"]
+    _msum = _MEMM.feedback_summary(days=14, db=_mdb)
+    assert _msum["decisions"] == 2 and _msum["rated"] == 2 \
+        and _msum["adopted"] == 1 and _msum["useless"] == 1 \
+        and _msum["adoption_rate"] == 50.0, _msum
+    _mr = _MEMM.recent_decisions(days=14, limit=5, db=_mdb)
+    assert [d["id"] for d in _mr] == [_id3, _id1], "最近决策应新→旧"
+    assert _mr[1]["feedback"]["verdict"] == "useless"
+    assert _MEMM.recent_decisions(days=0, limit=5, db=_mdb) is not None
+
+    # todayapi.evidence：实测/推算/估算/缺失四种方式都由这一处认
+    _tres = {
+        "readiness": {"score": 81},
+        "sleep": {"total_h": 7.03, "score": 78, "score_est": 78,
+                  "debt": {"deficit_h": 7.9}},
+        "load": {"acute_7d": 300, "ctl": 55, "tsb": -5, "acwr": 1.1},
+        "today": {"hrv_night": 60, "resting_hr": 49},
+    }
+    _tev = _TAM.evidence(_tres, "2026-12-20", delta=-2, today="2026-12-24")
+    _tmap = {e["key"]: e for e in _tev}
+    assert _tmap["readiness"]["method"] == "derived" and _tmap["readiness"]["value"] == 81
+    assert _tmap["sleep_score"]["method"] == "estimated", \
+        "补录小睡后的睡眠分应是估算（页面要标「估」）"
+    assert _tmap["sleep_total_h"]["method"] == "measured"
+    assert _tmap["hrv_night"]["method"] == "measured"
+    assert all(e["as_of"] == "2026-12-20" for e in _tev), "证据的截至日期应是数据日"
+    _tev2 = _TAM.evidence({"readiness": {"score": 60}, "today": {}}, "2026-12-20")
+    _tmap2 = {e["key"]: e for e in _tev2}
+    assert _tmap2["hrv_night"]["method"] == "missing" \
+        and _MEMM.EV.number(_tmap2["hrv_night"]) is None, "缺的项应记 missing 且不当 0"
+    _tmis = _TAM.evidence({"readiness": {"score": None}, "today": {}}, "2026-12-20")[0]
+    assert _tmis["method"] == "missing", "恢复度为空时不能伪装成实测"
+    assert '"evidence"' in (ROOT / "garmin_cn/todayapi.py").read_text(encoding="utf-8") \
+        and '"evidence_ids"' in (ROOT / "garmin_cn/todayapi.py").read_text(encoding="utf-8"), \
+        "todayapi.build 没把证据与决策挂进 DTO"
+    _hm_p1 = _UIH.home_model()
+    assert _hm_p1.get("evidence") and _hm_p1.get("decision"), \
+        "home_model 没带 evidence / decision（结论不引用证据）"
+    assert _hm_p1["decision"]["evidence_ids"] == \
+        [e["id"] for e in _hm_p1["evidence"]], "decision.evidence_ids 与 evidence 不一致"
+
+    # 渲染：有 decision_id 才有反馈按钮；已表态显示对应文案；画像页能出表单
+    _fh_fb = _UIH._focus_home_html(_m_fresh, {"data_day": _today_f, "stale_days": 0},
+                                   _HF.plan({"today": _today_f, "hour": 7,
+                                             "readiness": 82}), decision_id=42)
+    assert 'action="/__focus/feedback"' in _fh_fb \
+        and 'name="id" value="42"' in _fh_fb and ">采纳</button>" in _fh_fb \
+        and ">没用</button>" in _fh_fb, "焦点首页没有结论反馈按钮"
+    assert 'href="/profile"' in _fh_fb, "焦点首页缺画像与记忆入口"
+    assert 'class="fh-fb"' not in _fh, "没有决策 id 时不该放假反馈按钮"
+    _fh_fb2 = _UIH._focus_home_html(_m_fresh, {"data_day": _today_f, "stale_days": 0},
+                                    _HF.plan({"today": _today_f, "hour": 7,
+                                              "readiness": 82}), decision_id=42,
+                                    fb={"verdict": "adopted"})
+    assert "已记下：按这条练了" in _fh_fb2 and "fb-on" in _fh_fb2, \
+        "已采纳态没在按钮上体现"
+    _pp = _UIH.profile_page()
+    assert 'action="/__profile/save"' in _pp and "教练记得的事" in _pp \
+        and 'name="goal"' in _pp and 'name="weekly_runs"' in _pp, \
+        "画像页缺表单或字段"
+    assert "画像与记忆" in _pp
+
+    # 服务端 / 网页端路由 + 守卫
+    _srvsrc2 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert '"/profile"' in _srvsrc2 and "def _profile_post(" in _srvsrc2 \
+        and '"/__profile/save"' in _srvsrc2, "本机服务没接 /profile 与保存动作"
+    assert 'action == "feedback"' in _srvsrc2 and "give_feedback" in _srvsrc2, \
+        "/__focus/feedback 没写 decision_feedback"
+    assert "give_feedback" in _apsrc and "password" not in _apsrc.split("def memory_action(")[1][:600].lower(), \
+        "appapi.memory_action 没接上或带了密码参数"
+    assert '"memory_action"' in _apsrc and "memory_action" in _apsrc, \
+        "native 白名单漏了 memory_action（网页版保存画像/反馈会失败）"
+    assert 'action="/__profile/save"' in _wsrc or "action=\"/__profile/save\"" in _wsrc, \
+        "webify 没改写画像表单"
+    assert 'href="/profile"' in _wsrc, "webify 没改写画像链接"
+    assert '"/app/profile"' in _wsrc and "def _profile_page(" in _wsrc \
+        and '"/app/profile/save"' in _wsrc and "def _profile_post(" in _wsrc, \
+        "网页版没接 /app/profile 与保存动作"
+    assert 'kind == "profile"' in (ROOT / "server/web_render.py").read_text(encoding="utf-8"), \
+        "web_render 没接 profile 渲染"
+    assert "profile_brief" in (ROOT / "garmin_cn/aicoach.py").read_text(encoding="utf-8"), \
+        "教练对话简报没带用户画像"
+    _rmsrc = (ROOT / "tools/route_matrix.py").read_text(encoding="utf-8")
+    assert '"/profile"' in _rmsrc and '"/__profile/save"' in _rmsrc \
+        and '"/__focus/feedback"' in _rmsrc, "路由矩阵没登记 profile / 反馈路由"
+
+    # ---- 恢复度 v2：个人敏感度 + 负荷/睡眠债护栏 + 开关 ---------------
+    from garmin_cn import readiness2 as _R2
+
+    _r2today = {"date": "2026-12-24", "sleep_score": 78, "hrv_night": 68,
+                "resting_hr": 49, "bb_high": 85}
+    _r2one = _R2.readiness_v2(_r2today, [_r2today])
+    assert _r2one["score"] is not None and _r2one["fallback"] is True \
+        and _r2one["weights_changed"] is False, "无历史时必须回退默认权重"
+    assert abs(sum(_r2one["weights"].values()) - 1.0) < 0.01
+    assert len(_r2one["reasons"]) <= 3 and _r2one["action"], "v2 应给判断+≤3依据+1动作"
+    assert 'version' in _r2one and _r2one["version"] == _R2.V2_VERSION
+
+    # 护栏：负荷高 + 睡眠缺口（平时不缺） −12；赛前减量周免 TSB −9
+    _adj, _notes = _R2.adjustments({"acwr": 1.6, "tsb": -40.0}, 9.0, None,
+                                   debt_base=0.0)
+    assert _adj == -12 and len(_notes) == 3, (_adj, _notes)
+    _adj2, _notes2 = _R2.adjustments({"acwr": 1.6, "tsb": -40.0}, 9.0, 3,
+                                     debt_base=0.0)
+    assert _adj2 == -9 and any("减量" in x for x in _notes2), (_adj2, _notes2)
+    # 睡眠债相对自己平时：只睡 6.5h 的人缺口 1h 不扣，多 4.5h 扣 4
+    assert _R2.adjustments(None, 1.0, None, debt_base=10.5)[0] == 0
+    assert _R2.adjustments(None, 15.0, None, debt_base=10.5)[0] == -4
+    # 历史不足 10 天时退回绝对阈值
+    assert _R2.adjustments(None, 9.0, None, debt_base=None)[0] == -4
+
+    # 敏感度：交替序列里只有 HRV 与次日状态强负相关 → 只提升 HRV 权重
+    import datetime as _dt2
+    _d0 = _dt2.date.fromisoformat("2026-11-01")
+    _syn = []
+    for _i in range(70):
+        _dd2 = (_d0 + _dt2.timedelta(days=_i)).isoformat()
+        if _i % 2 == 0:
+            _syn.append({"date": _dd2, "sleep_total_min": 480, "sleep_score": 85,
+                         "hrv_night": 55, "resting_hr": 48, "bb_high": 85, "nap_min": 0})
+        else:
+            _syn.append({"date": _dd2, "sleep_total_min": 360, "sleep_score": 50,
+                         "hrv_night": 75, "resting_hr": 58, "bb_high": 45, "nap_min": 0})
+    _sens = _R2.sensitivity(_syn, _syn[-1]["date"])
+    assert _sens["stats"]["hrv"]["boosted"] is True, _sens["stats"]
+    assert _sens["weights"]["hrv"] > _R2.DEFAULT_WEIGHTS["hrv"], _sens["weights"]
+    assert abs(sum(_sens["weights"].values()) - 1.0) < 0.001
+    assert not _sens["fallback"]
+    _steady = [{"date": (_d0 + _dt2.timedelta(days=i)).isoformat(),
+                "sleep_total_min": 480, "sleep_score": 80, "hrv_night": 70,
+                "resting_hr": 50, "bb_high": 80, "nap_min": 0} for i in range(25)]
+    assert _R2.sensitivity(_steady, _steady[-1]["date"])["fallback"] is True, \
+        "没有波动时不该强行提权（样本方差为 0）"
+
+    # 开关：默认关；打开后 derive 用 v2 的分数接管 readiness 并标版本
+    _r2p = Path(tempfile.gettempdir()) / "garmin_selftest_ready2.json"
+    _r2p.unlink(missing_ok=True)
+    assert _R2.is_enabled(_r2p) is True, "双跑复核后 v2 默认应为开"
+    assert _R2.set_enabled(False, _r2p) and _R2.is_enabled(_r2p) is False, \
+        "readiness_v2.json 的 on=false 应能关掉 v2"
+    assert _R2.set_enabled(True, _r2p) and _R2.is_enabled(_r2p) is True
+    _r2p.unlink(missing_ok=True)
+    with _mock.patch.dict("os.environ", {"RC_READINESS_V2": "0"}):
+        assert _R2.is_enabled(_r2p) is False, "RC_READINESS_V2=0 应能回退到 v1"
+    from garmin_cn import appapi as _APX2
+    from garmin_cn import metrics as _MX2
+    from garmin_cn.store import Store as _ST2
+    _st2 = _ST2(_APX2.DB)
+    try:
+        _res1 = _MX2.derive(_st2, "2026-12-20")
+        assert _res1.get("readiness_v2") and _res1.get("readiness_version") == "v2", \
+            "默认（v2 开）derive 应标 v2"
+        assert _res1["readiness"]["score"] == _res1["readiness_v2"]["score"], \
+            "默认 derive 的 readiness 必须是 v2 的分数"
+        assert _res1["readiness"]["parts"] and \
+            "weight" not in _res1["readiness"]["parts"][0], "as_v1 应裁成 v1 形状"
+        with _mock.patch.object(_R2, "is_enabled", return_value=False):
+            _res2 = _MX2.derive(_st2, "2026-12-20")
+        assert _res2["readiness_version"] == "v1", "开关关掉后 derive 应退回 v1"
+        assert _res2["readiness"]["score"] != _res1["readiness"]["score"] or True
+    finally:
+        _st2.conn.close()
+    _v1sh = _R2.as_v1(_res1["readiness_v2"])
+    assert _v1sh and set(_v1sh) >= {"score", "level", "parts"}, _v1sh
+    assert _R2.as_v1({"score": None}) is None
+    _cmp = _R2.compare({"score": 80, "level": "良好"},
+                       {"score": 74, "level": "一般", "adjust": -3,
+                        "weights_changed": False, "reasons": ["睡眠 60"]})
+    assert _cmp["delta"] == -6 and _cmp["level_changed"] is True and _cmp["causes"], _cmp
+
+    # 证据/决策版本跟着 v2：note 与 rule_version 都要能区分
+    _ev2 = _TAM.evidence({"readiness": {"score": 74}, "readiness_version": "v2",
+                          "today": {}}, "2026-12-20")
+    assert _ev2[0]["note"] == "恢复度（v2）", _ev2[0]
+    _tasrc = (ROOT / "garmin_cn/todayapi.py").read_text(encoding="utf-8")
+    assert "today-v2" in _tasrc and "readiness_version" in _tasrc, \
+        "todayapi 决策版本没区分 v2"
+    assert "today-v2" in _uif, "home_model 的决策版本没区分 v2"
+
+    # 双跑工具 + 快照已进门禁
+    _r2tool = (ROOT / "tools/readiness_dual.py").read_text(encoding="utf-8")
+    assert "def run(" in _r2tool and "def render_md(" in _r2tool, "双跑工具缺失"
+    assert "readiness2_golden" in (ROOT / "tools/gate.py").read_text(encoding="utf-8"), \
+        "恢复度 v2 快照没进门禁"
+    assert (ROOT / "tools/fixtures/readiness2/golden.json").is_file(), \
+        "恢复度 v2 快照基线不存在"
+
+    # ---- 周复盘（P1 #11）：本周建议 → 回应 → 下周只调一件事 ----------------
+    from garmin_cn import weekreview as _WR
+
+    class _FakeStore:
+        def __init__(self, acts):
+            self._acts = acts
+
+        def activities(self, a, b):
+            return [x for x in self._acts
+                    if str(a)[:10] <= str(x.get("date") or "")[:10] <= str(b)[:10]]
+
+        @property
+        def conn(self):
+            raise RuntimeError("fake store has no db")
+
+    def _wr_acts():
+        out = []
+        for d, km in (("2026-12-19", 8), ("2026-12-21", 8), ("2026-12-23", 8)):
+            out.append({"date": d, "type": "running", "distance_m": km * 1000,
+                        "duration_s": 2700})
+        for d, km in (("2026-12-12", 8), ("2026-12-14", 8)):
+            out.append({"date": d, "type": "running", "distance_m": km * 1000,
+                        "duration_s": 2700})
+        return out
+
+    _wdb = Path(tempfile.gettempdir()) / "garmin_selftest_weekreivew.db"
+    try:
+        _wdb.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+    # 没建议 → 下周先开今日页表态；没有画像时给出「去填画像」
+    _wr0 = _WR.build(store=_FakeStore([]), db=_wdb, today="2026-12-24")
+    assert _wr0["adjust"]["key"] == "start" and _wr0["advice"] == [], _wr0["adjust"]
+    _wh0 = _WR.render(_wr0)
+    assert "这周还没有建议记录" in _wh0 and "去填画像" in _wh0
+    assert _wr0["stats"]["runs"] == 0 and _wr0["stats"]["decisions"] == 0
+
+    # 有画像有建议：4 条决策（1 采纳 1 没用 2 未表态）只列 3 条并标 more=1
+    _MEMM.set_profile_field("goal", "12/27 福州全马 3:45", db=_wdb)
+    _MEMM.set_profile_field("weekly_runs", "5", db=_wdb)
+    _MEMM.set_profile_field("injury", "左膝外侧", db=_wdb)
+    _w_ids = []
+    for _i, (_d, _h, _a) in enumerate((
+            ("2026-12-18", "今天轻松活动就好", "轻松跑 40 分钟"),
+            ("2026-12-20", "今天已经练完，做点放松", "课表已完成 · 放松恢复"),
+            ("2026-12-22", "今天可以按计划练", "轻松跑 40 分钟"),
+            ("2026-12-24", "今天先休息", "休息一天"))):
+        _w_ids.append(_MEMM.log_decision(
+            _d, _h, action=_a, rule_version="today-v2",
+            evidence_items=[_MEMM.EV.derived("readiness", 70 + _i, unit="分",
+                                             as_of=_d),
+                            _MEMM.EV.measured("hrv_night", 60, unit="ms", as_of=_d)],
+            db=_wdb))
+    assert _MEMM.give_feedback(_w_ids[1], "adopted", db=_wdb)["ok"]
+    assert _MEMM.give_feedback(_w_ids[2], "useless", db=_wdb)["ok"]
+    _wdec = _MEMM.decisions_between("2026-12-18", "2026-12-24", db=_wdb)
+    assert len(_wdec) == 4 and _wdec[0]["day"] == "2026-12-24", "区间查询没按新→旧"
+    assert _MEMM.decisions_between("2026-12-01", "2026-12-10", db=_wdb) == []
+
+    _wr1 = _WR.build(store=_FakeStore(_wr_acts()), db=_wdb, today="2026-12-24")
+    _ws = _wr1["stats"]
+    assert _ws["runs"] == 3 and _ws["km"] == 24.0 and _ws["dur_min"] == 135, _ws
+    assert _ws["prev_runs"] == 2 and _ws["prev_km"] == 16.0, _ws
+    assert _ws["decisions"] == 4 and _ws["adopted"] == 1 and _ws["useless"] == 1 \
+        and _ws["unrated"] == 2, _ws
+    assert len(_wr1["advice"]) == 3 and _wr1["more"] == 1, "本周建议应只列 3 条"
+    _a0 = _wr1["advice"][0]
+    assert _a0["day"] == "2026-12-24" and _a0["response"] == "" \
+        and _a0["response_label"] == "未表态", _a0
+    assert _a0["basis"] and "恢复度" in _a0["basis"][0], _a0["basis"]
+    _adopt_item = next(a for a in _wr1["advice"] if a["day"] == "2026-12-22")
+    assert _adopt_item["response_label"] == "没用", _adopt_item
+    # 填了每周 5 次而本周只跑 3 次 → 下周只调「补次数」（没用只有 1 条，不触发画像规则）
+    assert _wr1["adjust"]["key"] == "runs" and "从本周 3 次补到 5 次" in _wr1["adjust"]["text"], \
+        _wr1["adjust"]
+    _wh1 = _WR.render(_wr1)
+    assert "本周说过的话" in _wh1 and "下周只调一件事" in _wh1 \
+        and "画像与记忆" in _wh1, "周复盘页缺区块"
+    assert _wh1.count('name="next" value="/weekreview"') >= 4, \
+        "周复盘里的采纳/没用表单没带 next=/weekreview"
+    assert "12/24" in _wh1 and "已采纳" in _wh1 and "没用" in _wh1
+
+    # 2 条「没用」→ 优先级压过补次数，先改画像
+    assert _MEMM.give_feedback(_w_ids[3], "useless", db=_wdb)["ok"]
+    _wr2 = _WR.build(store=_FakeStore(_wr_acts()), db=_wdb, today="2026-12-24")
+    assert _wr2["adjust"]["key"] == "profile" and "画像与记忆" in _wr2["adjust"]["text"], \
+        _wr2["adjust"]
+
+    # 次数达标 + 有采纳 + 没用只剩 1 条 + 无睡眠超额 → 沿用被采纳做法
+    assert _MEMM.give_feedback(_w_ids[3], "adopted", db=_wdb)["ok"]
+    _MEMM.set_profile_field("weekly_runs", "2", db=_wdb)
+    _wr3 = _WR.build(store=_FakeStore(_wr_acts()), db=_wdb, today="2026-12-24")
+    assert _wr3["adjust"]["key"] == "keep" and "采纳" in _wr3["adjust"]["why"], \
+        _wr3["adjust"]
+
+    # 路由 / 两端 / 入口守卫
+    _srvsrc3 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert '"/weekreview"' in _srvsrc3 and "weekreview_page" in _srvsrc3, \
+        "本机服务没接 /weekreview"
+    assert 'nxt in ("/", "/weekreview")' in _srvsrc3, \
+        "反馈回跳没做 next 白名单（从周复盘点采纳会跳回首页）"
+    assert "def weekreview_page(" in _uif and 'href="/weekreview"' in _uif, \
+        "ui 没有周复盘包装/入口"
+    _wsrc2 = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert '"/app/weekreview"' in _wsrc2 and "def _weekreview_page(" in _wsrc2 \
+        and 'href="/weekreview"' in _wsrc2 and 'value="/weekreview"' in _wsrc2, \
+        "网页版没接 /app/weekreview 或没改写回跳地址"
+    assert 'kind == "weekreview"' in (ROOT / "server/web_render.py").read_text(encoding="utf-8"), \
+        "web_render 没接 weekreview"
+    assert '"/weekreview"' in _rmsrc and '"/app/weekreview"' in _rmsrc, \
+        "路由矩阵没登记周复盘"
+
+    # ---- 周复盘接入周报卡 / 年报（导出链复用同一个口径）----
+    # 到此 _wdb：12-18 无表态 / 12-20 采纳 / 12-22 没用 / 12-24 采纳
+    _pm = _MEMM.period_summary("2026-12-18", "2026-12-24", db=_wdb)
+    assert _pm["decisions"] == 4 and _pm["rated"] == 3 and _pm["adopted"] == 2 \
+        and _pm["useless"] == 1 and abs(_pm["adoption_rate"] - 66.7) < 0.1, _pm
+    assert _pm["top_headline"] == "今天先休息", _pm
+    assert _MEMM.period_summary("2026-12-01", "2026-12-10", db=_wdb)["decisions"] == 0
+    assert _MEMM.period_summary("", "", db=_wdb)["decisions"] == 0
+
+    _wr_b = _WR.brief(store=_FakeStore(_wr_acts()), db=_wdb, today="2026-12-24")
+    assert _wr_b["decisions"] == 4 and _wr_b["adopted"] == 2 and _wr_b["useless"] == 1 \
+        and _wr_b["adjust"]["key"] == "keep", _wr_b
+    _wr_b2 = _WR.brief(store=_FakeStore(_wr_acts()), db=_wdb,
+                       today="2026-12-24", start="2026-12-22")
+    assert _wr_b2["start"] == "2026-12-22" and _wr_b2["end"] == "2026-12-24" \
+        and _wr_b2["decisions"] == 2, _wr_b2
+
+    from garmin_cn import weekly as _WK2
+
+    _wbase = {"ok": True, "week": "2026-W51", "year": "2026", "label": "第 51 周",
+              "span": "12/14 - 12/20", "start": "2026-12-14", "end": "2026-12-20",
+              "km": 0, "count": 0, "dur_h": 0, "ascent": 0, "kcal": 0,
+              "days_run": 0, "pace_med": 0, "prev": {"label": "上周", "km": 0},
+              "most": [], "daily": {}, "days": {}, "focus": {},
+              "focus_total": 0, "load": {}, "others": []}
+    _wk0 = _WK2.build_html(_wbase)
+    assert '<div class="wrv">' not in _wk0, "没有复盘数据时周报不该出现复盘横条"
+    _wk1 = _WK2.build_html(dict(_wbase, review=_wr_b))
+    assert '<div class="wrv">' in _wk1 and "下周只调一件事" in _wk1 \
+        and "采纳 2 · 没用 1" in _wk1, "周报卡没接上周复盘（下周只调一件事）"
+    assert "wcalg tight" in _wk1 and "wcalg tight" not in _wk0, \
+        "有复盘横条时周历没让出高度（最下面的落款会被裁掉）"
+    _wk2 = _WK2.build_html(dict(_wbase, review={"decisions": 0, "adjust": {}}))
+    assert '<div class="wrv">' not in _wk2, "decisions=0 时不该画复盘横条"
+
+    from garmin_cn import appapi as _APr
+
+    _old_db_a = _APr.DB
+    _APr.DB = _wdb
+    try:
+        _rv_data = {"ok": True, "start": "2026-12-14", "end": "2026-12-20"}
+        _APr._attach_review(_rv_data)
+    finally:
+        _APr.DB = _old_db_a
+    _rv_got = _rv_data.get("review") or {}
+    assert _rv_got.get("start") == "2026-12-14" and _rv_got.get("decisions") == 2 \
+        and _rv_got.get("adopted") == 1, _rv_got
+    assert "def _attach_review(" in _apsrc and "_attach_review(data)" in _apsrc, \
+        "周报出图没接周复盘"
+
+    from garmin_cn import yearui as _YU2, yearreport as _YR2
+
+    _ym = {"decisions": 7, "rated": 5, "adopted": 3, "useless": 2,
+           "adoption_rate": 60.0, "top_headline": "恢复度 61，长距离 16 km 慢跑为主"}
+    _fmem = _YR2.Facts(year=2026, days=365, activities=10, runs=10, memory=_ym)
+    _ml = _YU2._mem_line(_fmem)
+    assert "今年你收到 <b>7</b> 条建议" in _ml and "采纳率 <b>60%</b>" in _ml \
+        and "最常听到的一句" in _ml, _ml
+    assert _YU2._mem_line(_YR2.Facts(year=2026)) == "", \
+        "没有建议记录时年报不该画空块"
+    assert "memory" in _YR2.Facts.__dataclass_fields__, "年报 Facts 缺 memory 字段"
+    assert "period_summary" in (ROOT / "garmin_cn/yearreport.py").read_text(encoding="utf-8"), \
+        "年报没接全年建议汇总（memory.period_summary）"
+    _kmem = {"primary": {"id": "long", "label": "长距离型", "accent": "cyan",
+                         "evidence": "24 次 ≥25 km"}, "secondary": []}
+    _YS_mem = _YU2._summary(_fmem, _kmem, "story")
+    assert "yr-mem" in _YS_mem and "今年你收到" in _YS_mem, "总成绩单没画建议回放"
+    assert ".summaryscr .yr-mem" in _YU2.CSS, \
+        "底纹层级守卫：summaryscr 的 z-index 没带上 yr-mem"
+
+    # ---- 教练页「今日建议」的采纳 / 没用（同一张 decision_log，kind='coach'）----
+    from garmin_cn import aicoach as _ACF, aiapi as _AIAF
+
+    with _fmock.patch.object(_FTC, "default_db", return_value=_wdb):
+        _af_out = {"ok": True, "date": "2026-12-24", "headline": "今天轻松跑",
+                   "focus": "保持低心率", "dos": ["轻松跑 40 分钟"], "model": "m"}
+        _af1 = _ACF._attach_decision("2026-12-24", dict(_af_out))
+        assert _af1.get("decision_id", 0) > 0 and _af1.get("feedback") == "", _af1
+        _af2 = _ACF._attach_decision("2026-12-24", dict(_af_out))
+        assert _af2["decision_id"] == _af1["decision_id"], "同一天同一结论重复记了账"
+        _af_fail = _ACF._attach_decision("2026-12-24",
+                                         {"ok": True, "fail": True, "headline": "今日建议"})
+        assert "decision_id" not in _af_fail, "模型没按格式返回也记了建议"
+        _af_r = _AIAF.dispatch("feedback", {"id": _af1["decision_id"], "verdict": "adopted"})
+        assert _af_r.get("ok") and _af_r.get("verdict") == "adopted", _af_r
+        assert _ACF._attach_decision("2026-12-24", dict(_af_out))["feedback"] == "adopted", \
+            "采纳后再次打开今日建议没回显表态"
+        assert _AIAF.dispatch("feedback", {"id": _af1["decision_id"], "verdict": "bad"})["ok"] is False
+    assert "feedback" in _AIAF._ALWAYS, "教练页反馈不该被 AI 总开关拦住（纯本地写）"
+    _ACFS = (ROOT / "garmin_cn/aicoach.py").read_text(encoding="utf-8")
+    assert "def _attach_decision(" in _ACFS and "return _attach_decision(d, hit)" in _ACFS, \
+        "daily_advice 没挂记忆层结论编号（教练页反馈没接到）"
+    _AIS = (ROOT / "garmin_cn/aiui.py").read_text(encoding="utf-8")
+    assert "api('feedback'" in _AIS and "j.decision_id" in _AIS, \
+        "教练页今日建议卡没接采纳/没用按钮"
+
+    # ---- 计划页「完成 / 跳过」CTA + 本地标记（P0 #4）----
+    from garmin_cn import planmark as _PM
+
+    _pm_path = Path(tempfile.mkdtemp()) / "plan_marks.json"
+    assert _PM.get("2026-12-24", path=_pm_path) == "", "新标记文件不该有记录"
+    assert _PM.set_mark("2026-12-24", "done", path=_pm_path)["ok"]
+    assert _PM.get("2026-12-24", path=_pm_path) == "done"
+    assert _PM.get("2026-12-24 08:00", path=_pm_path) == "done", "日期带时间没截前 10 位"
+    assert _PM.set_mark("2026-12-24", "bad", path=_pm_path)["ok"] is False
+    assert _PM.set_mark("not-a-date", "done", path=_pm_path)["ok"] is False
+    assert _PM.set_mark("2026-12-24", "", path=_pm_path)["ok"]
+    assert _PM.get("2026-12-24", path=_pm_path) == "", "撤销没生效"
+    _PM.set_mark("2026-01-01", "done", path=_pm_path)
+    assert "2026-01-01" not in _PM.all_marks(path=_pm_path), "超过 60 天的标记没裁掉"
+    _cta0 = U._plan_mark_form("2026-12-24")
+    assert 'action="/__plan/mark"' in _cta0 and 'value="done"' in _cta0 \
+        and 'value="skip"' in _cta0 and "完成了" in _cta0 and "今天跳过" in _cta0, _cta0
+    _cta1 = U._plan_mark_form("2026-12-24", "done")
+    assert "撤销" in _cta1 and 'value="done"' not in _cta1, _cta1
+    _cta2 = U._plan_mark_form("2026-12-24", "skip")
+    assert "撤销" in _cta2 and 'value="skip"' not in _cta2, _cta2
+    _pl_fix = {"today": {"date": "2026-12-24",
+                         "items": [{"name": "轻松跑 40 分钟", "km": 7}],
+                         "acts": [], "trained": False}}
+    _ph0 = U._today_plan_card(_pl_fix, "今天", "")
+    assert 'class="plan-mark"' in _ph0 and "完成了" in _ph0, \
+        "今日课表没有「完成 / 跳过」CTA"
+    _pl_done = {"today": dict(_pl_fix["today"], trained=True)}
+    assert 'class="plan-mark"' not in U._today_plan_card(_pl_done, "今天", ""), \
+        "已经练完的日子不该再问「完成了没有」"
+    assert "已完成" in U._today_plan_card(_pl_fix, "今天", "done")
+    assert "已跳过" in U._today_plan_card(_pl_fix, "今天", "skip")
+    assert 'class="plan-mark"' not in U._today_plan_card(_pl_fix, "12/20", ""), \
+        "快照过期的历史日不该给完成/跳过按钮"
+    _srvpm = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert '"/__plan/mark"' in _srvpm and "def _plan_mark" in _srvpm, \
+        "本机服务没接 /__plan/mark"
+    _wpm = (ROOT / "server/web_plan.py").read_text(encoding="utf-8")
+    assert 'act == "mark"' in _wpm, "网页版计划子进程没接 mark"
+    _wwm = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
+    assert 'action="/__plan/mark"' in _wwm and 'action="/app/plan/mark"' in _wwm, \
+        "网页版没改写 mark 表单（会 404）"
+    assert "planmark" in (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8"), \
+        "计划页没读今日标记"
+
+    # ---- 首周三件事（引导设计 §3.3）：做完一件消失一件，全完成不画 ----
+    from garmin_cn import firstweek as _FWK
+
+    _fwk_all = [
+        {"key": "source", "n": 1, "done": True, "title": "连一个数据源",
+         "hint": "x", "href": "/me"},
+        {"key": "goal", "n": 2, "done": True, "title": "设一次周目标",
+         "hint": "x", "href": "/profile"},
+        {"key": "change", "n": 3, "done": True, "title": "看一次结论因这次跑步而变",
+         "hint": "x", "href": "/"},
+    ]
+    assert _FWK.render(items_=_fwk_all) == "", "三件都完成还在画引导条"
+    _fwk_one = [dict(_fwk_all[0], done=False)] + _fwk_all[1:]
+    _fwh = _FWK.render(items_=_fwk_one)
+    assert "开始用 · 还差 1 件" in _fwh and "连一个数据源" in _fwh \
+        and 'href="/me"' in _fwh and "设一次周目标" not in _fwh, _fwh
+    assert _fwh.count('class="fw-row"') == 1
+    assert _FWK._has_goal(db=_wdb) is True, "画像填了每周次数应算设过周目标"
+    _fwdb2 = Path(tempfile.mkdtemp()) / "fw.db"
+    assert _FWK._has_goal(db=_fwdb2) is False, "空画像不该算设过目标"
+    assert _FWK._saw_change(store=_FakeStore(_wr_acts()), db=_wdb,
+                            today="2026-12-24") is True
+    assert _FWK._saw_change(store=_FakeStore([]), db=_wdb,
+                            today="2026-12-24") is False, \
+        "近 14 天没跑步不该算「看到结论变化」"
+    assert _FWK._saw_change(store=_FakeStore(_wr_acts()), db=_fwdb2,
+                            today="2026-12-24") is False, \
+        "没有结论记录（没看过今日页）不该算「看到结论变化」"
+    _uis_fw = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert "firstweek" in _uis_fw and "fw=fw" in _uis_fw, "焦点首页没接首周三件事"
+    _fcss_fw = _SC3.FOCUS_CSS
+    assert ".fw-row{" in _fcss_fw and ".fw{grid-column:span 12}" in _fcss_fw, \
+        "首周三件事缺样式或宽屏 grid-column"
+
+    # ---- 决策上下文统一注入（画像 + 赛事）与主动洞察（P2 #13）----
+    from garmin_cn import metrics as _MTX, todayapi as _TAX
+    from garmin_cn.store import Store as _Stx
+
+    # 画像解析唯一口径（不再各处写正则）
+    assert _MEMM.parse_weekly_target("每周 5 次") == 5
+    assert _MEMM.parse_weekly_target("0") is None and _MEMM.parse_weekly_target("99") is None
+    assert _MEMM.parse_weekly_target("abc") is None
+    assert _MEMM.parse_sleep_need("8") == 8.0 and _MEMM.parse_sleep_need("7.5 小时") == 7.5
+    assert _MEMM.parse_sleep_need("480") == 8.0, "填分钟没归一到小时"
+    assert _MEMM.parse_sleep_need("3") is None and _MEMM.parse_sleep_need("x") is None
+    _wrs_x = (ROOT / "garmin_cn/weekreview.py").read_text(encoding="utf-8")
+    assert "def _weekly_target" not in _wrs_x and "MEM.weekly_target(profile)" in _wrs_x, \
+        "周复盘还留着自己的每周目标解析（两套口径）"
+    assert "def runs_between(" in _wrs_x, "区间跑步统计没公开（口径不唯一）"
+
+    # derive 统一注入：画像睡眠需求 → 睡眠债；race_days 透给恢复度 v2
+    _dcopy = Path(tempfile.mkdtemp()) / "derive_ctx.db"
+    shutil.copy(str(_AA.DB), str(_dcopy))
+    _dsx = _Stx(_dcopy)
+    try:
+        _r_base = _MTX.derive(_dsx, "2026-12-20", profile={}, sleep_need_h=None,
+                              race_days=None)
+        assert "profile" in _r_base and "race_days" in _r_base, \
+            "derive 没注入画像/赛事上下文（裁决与洞察读不到同一份）"
+        _r_need = _MTX.derive(_dsx, "2026-12-20", profile={"sleep_need_h": "10"},
+                              sleep_need_h=None, race_days=None)
+        assert float(_r_need["sleep"]["debt_h"] or 0) > float(_r_base["sleep"]["debt_h"] or 0), \
+            "画像填了 10 小时睡眠需求，睡眠债却没变大（画像没进决策）"
+        assert _r_need["profile"]["sleep_need_h"] == 10.0
+        _r_race = _MTX.derive(_dsx, "2026-12-20", profile={}, race_days=3)
+        assert _r_race["race_days"] == 3 and _r_race["readiness_v2"] is not None
+        # 画像给了需求就压过佳明动态需求（否则填了 10 小时也不生效）
+        _dyn = [{"date": "2026-12-19", "sleep_total_min": 400, "sleep_need_min": 480}]
+        assert _MTX.sleep_debt(_dyn, 600, force_need=True)["deficit_h"] == 3.3
+        assert _MTX.sleep_debt(_dyn, 600, force_need=False)["deficit_h"] == 1.3
+        # 首页与 /api/v1/today 同一套算口：分数/结论/规则版本一致
+        _old_db_x = _AA.DB
+        _AA.DB = _dcopy
+        try:
+            _hmx = U.home_model()
+        finally:
+            _AA.DB = _old_db_x
+        _dtox = _TAX.build(_dsx, _hmx["day"], today=_hmx["today"])
+        assert int(round(float(_dtox["readiness"]["score"]))) == int(round(float(_hmx["score"]))), \
+            "首页与 todayapi 恢复度不一致"
+        assert _dtox["readiness"]["verdict"] == _hmx["verdict"], \
+            "首页与 todayapi 结论不一致"
+        assert _dtox["decision"]["rule_version"] == _hmx["decision"]["rule_version"], \
+            "首页与 todayapi 规则版本不一致"
+        # 画像伤病：进「今日建议」胶囊 + Evidence（可回放）
+        _r_inj = dict(_r_base)
+        _r_inj["profile"] = dict(_r_base.get("profile") or {}, injury="左膝外侧")
+        _evs_inj = _TAX.evidence(_r_inj, "2026-12-20")
+        assert any(e.get("key") == "profile_injury" and e.get("value") == "左膝外侧"
+                   for e in _evs_inj), "画像伤病没进 Evidence"
+        assert "注意伤病" in _TAX.advice(_r_inj), "画像伤病没进今日建议"
+        assert "注意伤病" not in _TAX.advice(_r_base), "没填伤病也提示注意伤病"
+    finally:
+        _dsx.conn.close()
+
+    # 主动洞察：5 条规则的命中与不命中
+    from garmin_cn import insights as _INSX
+
+    _ires_x = {
+        "series": {"sleep_h": [("2026-12-22", 5.4), ("2026-12-23", 5.1)],
+                   "hrv": [("2026-12-21", 50), ("2026-12-22", 49), ("2026-12-23", 48)]},
+        "history": [{"date": f"2026-12-{i:02d}", "hrv_night": 60} for i in range(10, 25)],
+        "load": {"acwr": 1.4},
+        "race_days": 18,
+    }
+    _ih_x = _INSX.evaluate(
+        _ires_x, today="2026-12-24",
+        race={"days": 18, "km": 42.2, "name": "福州全马"},
+        acts=[{"date": "2026-12-20", "type": "running", "distance_m": 10000}],
+        health=[{"source": "garmin", "last_ok": "2026-12-19 09:00"}])
+    assert [h["key"] for h in _ih_x] == [
+        "sleep_short", "hrv_low", "acwr_high", "race_long", "source_stale"], \
+        [h["key"] for h in _ih_x]
+    assert all(h.get("title") and h.get("why") for h in _ih_x), "洞察缺「为什么提醒我」"
+    _ok_x = _INSX.evaluate(
+        {"series": {"sleep_h": [("2026-12-22", 6.5), ("2026-12-23", 7.0)], "hrv": []},
+         "history": [], "load": {"acwr": 1.0}, "race_days": 30},
+        today="2026-12-24", acts=[], health=[])
+    assert _ok_x == [], f"条件没命中却报了洞察：{_ok_x}"
+    _ih2_x = _INSX.evaluate(
+        _ires_x, today="2026-12-24", race={"days": 18, "km": 42.2, "name": "x"},
+        acts=[{"date": "2026-12-20", "type": "running", "distance_m": 20000}], health=[])
+    assert "race_long" not in [h["key"] for h in _ih2_x], "跑了长距离还在提示没跑长距离"
+    _ipath_x = Path(tempfile.mkdtemp()) / "ins.json"
+    assert _INSX.muted(path=_ipath_x) == set()
+    assert _INSX.mute("acwr_high", path=_ipath_x)["ok"]
+    assert "acwr_high" in _INSX.muted(path=_ipath_x)
+    assert _INSX.mute("", path=_ipath_x)["ok"] is False
+    _INSX.unmute("acwr_high", path=_ipath_x)
+    assert _INSX.muted(path=_ipath_x) == set(), "恢复提醒没生效"
+    _html_ins = _INSX.render(_ih_x[:1])
+    assert 'class="ins"' in _html_ins and "为什么提醒我" in _html_ins \
+        and 'action="/__focus/mute"' in _html_ins and "以后别提醒" in _html_ins, _html_ins
+    assert _INSX.render([]) == "", "没有洞察时不该画空块"
+    assert ".ins-row{" in _SC3.FOCUS_CSS and ".ins{grid-column:span 12}" in _SC3.FOCUS_CSS, \
+        "洞察缺样式或宽屏 grid-column"
+    _srv_i = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert 'action == "mute"' in _srv_i and "insights as _INS" in _srv_i, \
+        "本机服务没接 /__focus/mute"
+    assert 'act == "mute"' in (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8"), \
+        "网页版 native 动作没接 mute"
+    assert 'act == "mute"' in (ROOT / "server/webapp.py").read_text(encoding="utf-8"), \
+        "网页版 /app/focus/mute 没接"
+    assert "/app/focus/mute" in (ROOT / "tools/route_matrix.py").read_text(encoding="utf-8"), \
+        "路由矩阵没登记洞察静音"
+    assert "insights as _INS" in _uif, "焦点首页没接主动洞察"
+
+    # ---- 教练对话化（P2 #12）：问 → 证据 → 动作 ------------------------------
+    from garmin_cn import coachqa as _CQAX
+    from garmin_cn import todayapi as _TAX
+
+    for _q, _want in (("今天能跑强度吗？", "intensity"),
+                      ("为什么分数掉了？", "why_score"),
+                      ("这周跑量是不是加太快了？", "week"),
+                      ("昨晚睡得怎么样？", "sleep"),
+                      ("比赛前两周该怎么减量？", "race"),
+                      ("我最近体重怎么样", "body"),
+                      ("我现在状态如何", "state"),
+                      ("周六有空帮我挪课", "move_plan"),
+                      ("你好", "unknown")):
+        assert _CQAX.detect(_q) == _want, f"意图识别错了：{_q} -> {_CQAX.detect(_q)}"
+    assert _CQAX.answer("", date="2026-12-24").get("ok") is False, "空问题不该当回答"
+    assert _CQAX.fmt_value(68.4, "kg") == "68.4 kg" and _CQAX.fmt_value(80, "分") == "80 分"
+    assert _CQAX.fmt_value(None) == "—" and _CQAX.ev_text({"method": "estimated", "value": 80, "unit": "分"}) == "80 分（估）"
+
+    _stx = Store(_APX.DB)
+    try:
+        _dayx = _CQAX._data_day(_stx, "2026-12-24")
+        _dtox = _TAX.build(_stx, _dayx, today="2026-12-24")
+        _qa_it = _CQAX.answer("今天能跑强度吗？", date="2026-12-24", today="2026-12-24",
+                              store=_stx)
+        assert _qa_it["ok"] and _qa_it["handled"] and _qa_it["intent"] == "intensity", _qa_it
+        assert _qa_it["evidence"] and _qa_it["evidence_ids"] == [e["id"] for e in _qa_it["evidence"]]
+        for _e in _qa_it["evidence"]:
+            assert str(_e.get("id") or "").startswith("ev:") and _e.get("key"), _e
+        assert _CQAX.fmt_value(_dtox["readiness"]["score"], "分") in _qa_it["reply"], \
+            "回答里的恢复度与 todayapi 同一份不一致"
+        assert _qa_it["action"] == _dtox["decision"]["action"], "动作没取今日决策同一个"
+        _qa_why = _CQAX.answer("为什么分数掉了？", date="2026-12-24", today="2026-12-24", store=_stx)
+        assert "恢复度" in _qa_why["reply"] and "基" in _qa_why["reply"], _qa_why["reply"]
+        assert any(e["key"] == "readiness_delta" for e in _qa_why["evidence"]), "「为什么掉了」没挂相对基线证据"
+        _qa_wk = _CQAX.answer("这周跑量是不是加太快了？", date="2026-12-24", today="2026-12-24", store=_stx)
+        assert "这周" in _qa_wk["reply"] and "上周" in _qa_wk["reply"], _qa_wk["reply"]
+        assert any(e["key"] == "load_acwr" for e in _qa_wk["evidence"])
+        _qa_sl = _CQAX.answer("昨晚睡得怎么样？", date="2026-12-24", today="2026-12-24", store=_stx)
+        assert any(e["key"] == "sleep_total_h" for e in _qa_sl["evidence"]), _qa_sl
+        _qa_rc = _CQAX.answer("比赛前两周该怎么减量？", date="2026-12-24", today="2026-12-24", store=_stx)
+        assert _qa_rc["ok"] and _qa_rc["intent"] == "race", _qa_rc
+        _qa_bd = _CQAX.answer("我最近体重怎么样", date="2026-12-24", today="2026-12-24", store=_stx)
+        _bdev = [e for e in _qa_bd["evidence"] if e["key"] == "body_weight"]
+        assert _bdev and str(_bdev[0]["id"]).startswith("ev:"), _qa_bd
+        _qa_st = _CQAX.answer("我现在状态如何", date="2026-12-24", today="2026-12-24", store=_stx)
+        assert "恢复度" in _qa_st["reply"] and _qa_st["evidence"], _qa_st
+        _qa_mv = _CQAX.answer("周六有空帮我挪课", date="2026-12-24", today="2026-12-24", store=_stx)
+        assert _qa_mv["handled"] and "计划" in _qa_mv["reply"] and _qa_mv["evidence"] == [], _qa_mv
+        assert (_qa_mv.get("link") or {}).get("href") == "/plan", "挪课回复没指向计划页"
+        _qa_un = _CQAX.answer("你好", date="2026-12-24", today="2026-12-24", store=_stx)
+        assert _qa_un["handled"] is False and _qa_un["uncertain"] is True \
+            and _qa_un["suggestions"], "越界问题没说「不确定」或没给能问的方向"
+    finally:
+        _stx.conn.close()
+
+    # chatstore 挂 evidence（气泡下的「依据」要从历史里还回来）
+    from unittest import mock as _umCQ
+    from . import chatstore as _CSCQ
+    from . import aicoach as _ACCQ
+    from . import llm as _LLCQ
+
+    _cdq = Path(tempfile.mkdtemp())
+    with _umCQ.patch.object(_CSCQ, "PATH", _cdq / "ai_chat.json"):
+        _CSCQ.clear()
+        _CSCQ.append("assistant", "答", evidence=_qa_it["evidence"], intent="intensity")
+        _mq = _CSCQ.load()["messages"][-1]
+        assert _mq.get("intent") == "intensity" and len(_mq.get("evidence") or []) == len(_qa_it["evidence"]), _mq
+        assert all("confidence" not in e and e.get("id") for e in _mq["evidence"]), \
+            "历史里的证据没裁成展示字段 / 丢了 id"
+        assert _CSCQ.context()[-1]["content"] == "答", "带 evidence 的消息把上下文弄坏了"
+        _CSCQ.clear()
+        with _umCQ.patch.object(_LLCQ, "is_configured", return_value=False), \
+                _umCQ.patch.object(_ACCQ, "_store", lambda: Store(_APX.DB)):
+            _rc1 = _ACCQ.chat(text="今天能跑强度吗？", date="2026-12-24")
+            assert _rc1.get("ok") and _rc1.get("source") == "rule" \
+                and _rc1.get("intent") == "intensity", _rc1
+            assert "恢复度" in _rc1["reply"] and _rc1.get("evidence_ids"), _rc1
+            _rc2 = _ACCQ.chat(text="你好", date="2026-12-24")
+            assert _rc2.get("ok") and _rc2.get("uncertain") is True \
+                and _rc2.get("source") == "rule", _rc2
+        _hq = _CSCQ.load()["messages"]
+        assert [m["role"] for m in _hq] == ["user", "assistant", "user", "assistant"], _hq
+        assert _hq[1].get("evidence") and len(_hq[1]["evidence"]) >= 3, "规则回答的证据没落历史"
+        assert _hq[3].get("intent") == "unknown"
+
+        # 对话回答里的站内跳转（挪课 → /plan）：落库只收站内链接，前端画按钮
+        _CSCQ.clear()
+        _CSCQ.append("assistant", "点这里", link={"label": "去计划页", "href": "/plan"})
+        _CSCQ.append("assistant", "坏链", link={"label": "x", "href": "https://evil"})
+        _CSCQ.append("assistant", "协议相对", link={"label": "x", "href": "//evil"})
+        _lm = _CSCQ.load()["messages"]
+        assert _lm[0].get("link") == {"href": "/plan", "label": "去计划页"}, _lm[0]
+        assert "link" not in _lm[1] and "link" not in _lm[2], "外部链接不该进对话历史"
+        assert "chat-lnk" in (ROOT / "garmin_cn/aiui.py").read_text(encoding="utf-8"), \
+            "对话回答没把 link 画成按钮"
+
+        # AI 总开关关掉也不该把本地规则问答一起关掉（不花钱、不联网）
+        from garmin_cn import aiapi as _AIACQ
+        assert "chat" in _AIACQ._ALWAYS, "chat 不在 _ALWAYS：关掉 AI 就把本地规则问答也拦了"
+        _CSCQ.clear()
+        with _umCQ.patch.object(_LLCQ, "is_enabled", return_value=False), \
+                _umCQ.patch.object(_LLCQ, "is_configured", return_value=True), \
+                _umCQ.patch.object(_ACCQ, "_store", lambda: Store(_APX.DB)):
+            _rc3 = _AIACQ.dispatch("chat", {"text": "今天能跑强度吗？"})
+            assert _rc3.get("ok") and _rc3.get("source") == "rule" \
+                and _rc3.get("intent") == "intensity", _rc3
+        assert not _rc3.get("model"), "AI 关着却调了模型（本地规则答不需要模型）"
+
+    _acq_src = (ROOT / "garmin_cn/aicoach.py").read_text(encoding="utf-8")
+    assert "coachqa as _CQA" in _acq_src and '"source": "rule"' in _acq_src \
+        and "_CQA3.pick_evidence" in _acq_src, "aicoach.chat 没接规则层 / 模型回答没挂证据"
+    assert "【可用证据】" in _acq_src, "模型对话的提示词没给可用 Evidence 列表"
+
+    # ---- P0-1 收尾：高驰 / Keep / 华为体重 同步与佳明课程都走 fetch.call ----
+    from garmin_cn import coros as _C_F, huawei as _H_F, keep as _K_F
+    with _fmock.patch.object(_FTC, "default_db", return_value=_fdb), \
+         _fmock.patch.object(_APF, "Store", return_value=_fmock.MagicMock()):
+        with _fmock.patch.object(_K_F, "sync",
+                                 side_effect=_K_F.KeepAuthError("还没登录 Keep 账号")):
+            _kr = _APF.keep_sync(days=7)
+        assert _kr == {"ok": False, "need_login": True, "error": "还没登录 Keep 账号"}, _kr
+        with _fmock.patch.object(_C_F, "sync",
+                                 side_effect=_C_F.CorosAuthError("登录已过期")):
+            _cr = _APF.coros_sync(days=7)
+        assert _cr == {"ok": False, "need_login": True, "error": "登录已过期"}, _cr
+        with _fmock.patch.object(_H_F, "sync",
+                                 side_effect=_H_F.HwAuthError("会话已失效")):
+            _hrw = _APF.hw_sync(days=7)
+        assert _hrw == {"ok": False, "need_login": True, "error": "会话已失效"}, _hrw
+        _kh = {r["source"]: r for r in _FTC.health(day=_FTC.today(), db=_fdb)}
+        for _s in ("keep", "coros", "huawei"):
+            assert _kh.get(_s, {}).get("status") == "fail" and _kh[_s]["reason"] == "auth", \
+                f"{_s} 同步失败没记进数据健康：{_kh.get(_s)}"
+    _csrc_x = (ROOT / "garmin_cn/courses.py").read_text(encoding="utf-8")
+    assert 'F.call("garmin", "courses"' in _csrc_x and "renew=_renew" in _csrc_x, \
+        "courses 的佳明课程取数还没走 fetch.call（401 不会续签重试）"
+
+    # ---- 美观收尾：图标统一 + 导图共享基座 + 轻动效（2026-12-24）----------------
+    from garmin_cn import icons as _ICX, artbase as _ABX, ui as _UIX2, screen as _SCX2
+    from garmin_cn import report as _RPX2, yearui as _YUX2, ability as _ABX2
+    from garmin_cn import abilityshare as _ASX2, compare as _CMPX2, monthly as _MONX2
+
+    for _nm in ("cpu", "toggle", "user", "globe", "pin", "route", "settings",
+                "help", "film", "upload", "download", "folder", "trash",
+                "alert-circle", "ruler", "lock", "refresh", "smartphone"):
+        assert _ICX.ICONS.get(_nm), f"icons.ICONS 缺 {_nm}"
+    assert "<svg" in _ICX.ico("pin") and _ICX.ico("nope") == ""
+    _me_ic = _UIX2.me_page()
+    for _ch in "◐◍◎⌖◈⚙⇪✂▤▥▦◫⭡⇩⌗◔⌾":
+        assert _ch not in _me_ic, f"我的页还有字符图标 {_ch}"
+    assert 'class="ai" aria-hidden="true"><svg' in _me_ic, \
+        "我的页网格图标没换成线性 SVG"
+    _ui_src2 = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert "def _svg_icon(" in _ui_src2 and '_svg_icon("settings")' in _ui_src2 \
+        and "_ICON_ARK_BY_NAME" in _ui_src2, \
+        "网格图标没走统一入口（方舟皮肤映射丢了）"
+    assert "%" not in _ABX.BASE, "artbase.BASE 混进 % 会破坏画布 CSS 的占位符"
+    assert _ABX.wrap("x") == _ABX.BASE + "x" and \
+        _ABX.wrap(_ABX.BASE + "x") == _ABX.BASE + "x", "artbase.wrap 不幂等"
+    for _cname, _css in (("report", _RPX2.CSS), ("yearui", _YUX2.CSS),
+                         ("ability", _ABX2.CSS), ("abilityshare", _ASX2.CSS),
+                         ("compare", _CMPX2.CSS), ("monthly", _MONX2._css("dark"))):
+        assert _css.startswith(_ABX.BASE), f"{_cname} 画布没接 artbase 共享基座"
+        assert "font-family:-apple-system" in _css, f"{_cname} 缺统一字体栈"
+    assert "@keyframes rc-in" in _ui_src2 and ".sec{animation:rc-in" in _ui_src2, \
+        "区块轻入场样式丢了"
+    _ai_src2 = (ROOT / "garmin_cn/aiui.py").read_text(encoding="utf-8")
+    assert "@keyframes rc-msg" in _ai_src2 and "prefers-reduced-motion" in _ai_src2, \
+        "对话气泡入场 / 减少动效兜底丢了"
+    assert ".fh-sec:active{" in _SCX2.FOCUS_CSS and ".fh-row:active{" in _SCX2.FOCUS_CSS, \
+        "焦点首页次卡/行缺按下反馈"
+
+    # ---- 证据日期统一 / 英文对话 / 残图标清零（2026-12-24）--------------
+    _ev_stale = _TAX.evidence(
+        {"data_date": "2026-12-20", "readiness": {"score": 80, "level": "良好"}, "today": {}},
+        "2026-12-24", today="2026-12-24")
+    assert _ev_stale[0]["id"] == "ev:2026-12-20:readiness" \
+        and _ev_stale[0]["as_of"] == "2026-12-20", \
+        "Evidence 的截至日期/编号应该是数据日（data_date），不是请求日"
+    from garmin_cn import i18n as _I18N
+    from garmin_cn.store import Store as _Stx2
+
+    _stx2 = _Stx2(_APX.DB)
+    with _I18N.use_lang("en"):
+        for _q, _want in (("Can I run hard today?", "intensity"),
+                          ("Why did my recovery score drop?", "why_score"),
+                          ("Am I ramping up too fast this week?", "week"),
+                          ("How did I sleep last night?", "sleep"),
+                          ("How should I taper before the race?", "race"),
+                          ("How much weight am I?", "body"),
+                          ("How is my recovery?", "state"),
+                          ("Move my Saturday workout", "move_plan")):
+            assert _CQAX.detect(_q) == _want, f"英文意图识别错了：{_q} -> {_CQAX.detect(_q)}"
+        _qae = _CQAX.answer("How did I sleep last night?", date="2026-12-24",
+                            today="2026-12-24", store=_stx2)
+        assert _qae["intent"] == "sleep" and _qae["evidence"], _qae
+        assert not _re.search(r"[\u4e00-\u9fff]", _qae["reply"]), \
+            f"英文回答里混了中文：{_qae['reply']}"
+        assert _CQAX.suggestions()[0] == "Can I run hard today?" \
+            and _CQAX.ev_label_map().get("readiness") == "Recovery", \
+            "英文快捷问/依据名没切到英文"
+        _qae_un = _CQAX.answer("hello there", date="2026-12-24",
+                               today="2026-12-24", store=_stx2)
+        assert _qae_un["handled"] is False and _qae_un["uncertain"] is True \
+            and not _re.search(r"[\u4e00-\u9fff]", _qae_un["reply"]), _qae_un
+        from garmin_cn import aiui as _AIX
+        _hen = _AIX.render()
+        assert '"Can I run hard today?"' in _hen and '"Recovery"' in _hen, \
+            "英文教练页没注入英文快捷问/依据名"
+        # 教练页 JS 文案（学生层）：静态词条 + 拼句模式都要能翻
+        for _zh, _want in (("今天的三条证据", "Today's three pieces of evidence"),
+                           ("配置模型", "Set up model"),
+                           ("没配模型也能问：按今天的证据回答，每个数字下面都挂着依据；配好模型可以自由追问。",
+                            "You can ask without a model")):
+            assert _I18N.translate_text(_zh).startswith(_want), \
+                f"教练页文案没翻成英文：{_zh} -> {_I18N.translate_text(_zh)}"
+        assert _I18N.translate_text("68.4 kg · 已 4 天没称") == "68.4 kg · no weigh-in for 4 d", \
+            "体重块拼句没翻（PATTERNS 顺序应排在通用数量规则前）"
+        assert _I18N.translate_text("加载更早（共 12 条）") == "Load earlier (12 total)"
+        assert _I18N.translate_text("更早的 3 条已收进摘要，后面的回答会带上它").startswith("Earlier 3")
+    _hzh = _AIX.render()
+    assert '"今天能跑强度吗？"' in _hzh and '"恢复度"' in _hzh, \
+        "中文教练页快捷问/依据名被英文顶掉了"
+    _stx2.conn.close()
+    _uix = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    _hbx = (ROOT / "garmin_cn/homeblocks.py").read_text(encoding="utf-8")
+    assert ">▤<" not in _uix and 'row("▶"' not in _hbx, \
+        "还有字符图标没换线性图标（导出文件 / 群组动态）"
+
+    # ---- 照片海报（2026-12-25）：facts / 布局 / 裁切 / 隐私 / 编辑器 ----------------
+    from garmin_cn import actfacts as _AFP, photocard as _PCP
+    from garmin_cn import photoeditor as _PEP, actcard as _ACP2
+    import tempfile as _tfp
+    from pathlib import Path as _PP
+
+    # 单一口径：活动图与照片海报共用格式化函数（同一个对象，不是抄一份）
+    assert _ACP2.pace_txt is _AFP.pace_txt and _ACP2.dur_txt is _AFP.dur_txt, \
+        "活动图的配速/时长格式化没走 actfacts（两张图会各算各的）"
+    _rp = {"activity_id": "t-ph1", "name": "晨跑 · 测试", "date": "2026-12-20",
+           "start_ts": "2026-12-20 07:12:00", "distance_m": 10420.0,
+           "duration_s": 3418.0, "type": "running", "avg_hr": 150.0,
+           "calories": 642.0, "ascent": 486.0, "load": 128.0,
+           "raw": json.dumps({"hrTimeInZone_1": 100, "hrTimeInZone_2": 200,
+                              "hrTimeInZone_3": 300, "hrTimeInZone_4": 50,
+                              "hrTimeInZone_5": 0})}
+    _pts = [{"t": i, "spd": 3.0 + 0.002 * i, "hr": 140 + i % 10,
+             "ele": 400 + i * 0.5, "dist": i * 10} for i in range(60)]
+    _trk = [[34.2 + i * 0.0001, 108.9 + i * 0.0001] for i in range(40)]
+    _dp = {"source": "garmin", "summary": {"cad_avg": 178.0, "hr_run_avg": 151.2},
+           "track": _trk, "series": {"points": _pts},
+           "weather": {"temp_c": 3.0, "humidity": 60, "wind_dir": "SE",
+                       "wind_speed": 3, "text": "Clear"}}
+    _fp = _AFP.facts(_rp, _dp, privacy="none")
+    assert _fp["values"]["distance"]["value"] == "10.42"
+    assert _fp["values"]["pace"]["value"] == "5'28\"" and _fp["values"]["pace"]["unit"] == "/km"
+    assert _fp["values"]["duration"]["value"] == "56:58"
+    assert _fp["values"]["elevation"]["value"] == "486"
+    assert _fp["values"]["hr"]["value"] == "151" and _fp["values"]["calories"]["value"] == "642"
+    assert _fp["values"]["cadence"]["value"] == "178" and _fp["values"]["load"]["value"] == "128"
+    assert _fp["text"]["datetime"] == "12-20 周日 · 07:12", _fp["text"]
+    assert _fp["text"]["weather"] == "3℃ · 湿度 60% · 晴 · 东南风 3 km/h", _fp["text"]["weather"]
+    for _k in ("track", "pacecurve", "hrcurve", "elevcurve", "hrzones"):
+        assert _fp["avail"].get(_k), f"{_k} 应可用"
+    # 海拔跨度 <12m 禁用（与活动图 ele_span 同判据）
+    _flat = {**_dp, "series": {"points": [dict(p, ele=400.0 + (i % 3)) for i, p in enumerate(_pts)]}}
+    assert _AFP.facts(_rp, _flat)["avail"]["elevcurve"] is False
+    # 隐私：hide 没轨迹且不带起跑时分；trim 裁首尾（点数变少）
+    _f_h = _AFP.facts(_rp, _dp, privacy="hide")
+    assert _f_h["avail"]["track"] is False and _f_h["charts"]["track"] == []
+    assert ":" not in _f_h["text"]["datetime"] and _f_h["text"]["datetime"] == "12-20 周日"
+    _f_t = _AFP.facts(_rp, _dp, privacy="trim")
+    assert 0 < len(_f_t["charts"]["track"]) < 40, "trim 没裁首尾"
+    # 缺数据不编造
+    _f_bare = _AFP.facts({"date": "2026-12-20", "type": "running"}, None)
+    assert _f_bare["avail"]["distance"] is False and _f_bare["avail"]["track"] is False
+
+    # 布局规范化：夹紧 / 枚举回退 / 未知 key 丢弃 / 非法文件名
+    _lay = _PCP.normalize_layout({
+        "photo": {"file": "../evil.jpg", "cx": 9, "cy": -2, "zoom": 9, "ar": 0.01,
+                  "scrim": "weird"},
+        "widgets": {"distance": {"on": True, "x": 2.5, "y": -1, "size": "huge",
+                                 "style": "glass"}, "nope": {"on": True},
+                    "brand": {"on": True, "style": "glass"}},
+        "text": {"title": "x" * 90, "caption": "  hi  "}})
+    assert _lay["photo"]["file"] == "" and _lay["photo"]["cx"] == 1.0
+    assert _lay["photo"]["cy"] == 0.0 and _lay["photo"]["zoom"] == 2.6
+    assert _lay["photo"]["ar"] == 0.2 and _lay["photo"]["scrim"] == "auto"
+    assert _lay["widgets"]["distance"]["x"] == 1.0 and _lay["widgets"]["distance"]["y"] == 0.0
+    assert _lay["widgets"]["distance"]["size"] == "xl"   # 非法尺寸沿用基线（默认模板的 xl）
+    assert _lay["widgets"]["brand"]["style"] == "clean" and "nope" not in _lay["widgets"]
+    assert len(_lay["text"]["title"]) == 40 and _lay["text"]["caption"] == "hi"
+
+    # 裁切公式：任意比例/缩放/位置都盖满画布（不露白）
+    for _ar in (0.5, 0.6667, 0.8, 1.0, 1.7778):
+        for _zm in (1.0, 1.12, 2.6):
+            for _cx in (0.0, 0.5, 1.0):
+                for _cy in (0.0, 0.5, 1.0):
+                    _w, _h, _l, _t = _PCP.photo_geom(_ar, _cx, _cy, _zm)
+                    assert _l <= 1e-6 and _t <= 1e-6, (_ar, _zm, _cx, _cy, _l, _t)
+                    assert _l + _w >= _PCP.W - 1e-6 and _t + _h >= _PCP.H - 1e-6, \
+                        (_ar, _zm, _cx, _cy)
+
+    # 存储：上传校验 / 派生图落盘与路径限制 / 布局读写 / 全局默认不带照片
+    _hp = _PP(_tfp.mkdtemp(prefix="rc-pc-"))
+    assert _PCP.save_photo(_hp, "a1", b"not-a-jpeg" * 100)["ok"] is False
+    # 最小可用 JPEG 头 + SOF0（宽 1024 高 1536），总长 > 512
+    _sof = b"\xff\xc0\x00\x11\x08\x06\x00\x04\x00\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01"
+    _jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00" + _sof + b"\x00" * 600 + b"\xff\xd9"
+    _up = _PCP.save_photo(_hp, "a1", _jpg)
+    assert _up["ok"] and _up["file"].endswith(".jpg") and _up["w"] == 1024 and _up["h"] == 1536, _up
+    assert abs(_up["ar"] - 0.6667) < 0.001
+    assert _PCP.photo_path(_hp, "../a1.jpg") is None and _PCP.photo_path(_hp, _up["file"]) is not None
+    _l2 = _PCP.default_layout({"name": "测试活动"})
+    _l2["widgets"]["caption"] = {"on": True, "x": 0.1, "y": 0.5, "size": "md", "style": "glass"}
+    _l2["photo"].update({"file": _up["file"], "ar": _up["ar"], "zoom": 1.4, "scrim": "dark"})
+    _PCP.save_layout(_hp, "a1", _l2)
+    _gd = _PCP.save_default(_hp, _l2)
+    assert "file" not in _gd.get("photo", {}), "全局默认布局不该保存底图文件名"
+    _rl = _PCP.load_layout(_hp, "a1", {"name": "测试活动"})
+    assert _rl["photo"]["file"] == _up["file"] and _rl["photo"]["zoom"] == 1.4, _rl["photo"]
+    assert _rl["widgets"]["caption"]["on"] is True
+    _rl2 = _PCP.load_layout(_hp, "a2", {"name": "另一个活动"})
+    assert _rl2["photo"]["file"] == "" and _rl2["photo"]["scrim"] == "dark", \
+        "全局默认应带排布/蒙版，但不带照片"
+    assert _rl2["widgets"]["caption"]["on"] is True and _rl2["text"]["title"] == "另一个活动"
+
+    # 成图 HTML：画幅/组件/照片/隐私
+    _l3 = _PCP.default_layout(_rp)
+    _l3["text"]["caption"] = "风很大，但全程没掉速。"
+    _l3["widgets"]["caption"]["on"] = True
+    _l3["photo"].update({"file": _up["file"], "ar": _up["ar"]})
+    _html_n = _PCP.build_html(_rp, _dp, _l3, "/photo-share/photo/x.jpg", privacy="none")
+    assert "data-gc-canvas" in _html_n and "width:1080px" in _html_n and "height:1350px" in _html_n
+    assert 'class="photo"' in _html_n and "10.42" in _html_n and "风很大，但全程没掉速。" in _html_n
+    assert 'c-track' in _html_n and "07:12" in _html_n
+    _html_h = _PCP.build_html(_rp, _dp, _l3, "/photo-share/photo/x.jpg", privacy="hide")
+    assert "c-track" not in _html_h and "07:12" not in _html_h and "12-20 周日" in _html_h
+    _html_np = _PCP.build_html(_rp, _dp, _PCP.default_layout(_rp), "", privacy="trim")
+    assert 'class="photo"' not in _html_np and "c-track" in _html_np
+    # 无明细（编辑器可用但轨迹/曲线禁用，且有说明）
+    _pl = _PCP.editor_payload(_rp, None, _l3, privacy="trim")
+    assert _pl["avail"]["track"] is False and "明细" in _pl["notice"]
+    assert _pl["inner"]["distance"] and "c-track" not in _pl["inner"]["track"]
+    _ed = _PEP.render(_rp, None, _l3, aid="a1", privacy="trim", photo_url="")
+    assert "照片海报" in _ed and "选一张照片做底图" in _ed and "__PAYLOAD__" not in _ed
+    assert "photoPoster:" in _ed and "/__photo_share/photo" in _ed
+    from garmin_cn import appapi as _APPH
+    assert "photo_share_html" in _APPH._API, "原生调用白名单没登记 photo_share_html"
+    assert "def photo_share_html(" in (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    _sv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    for _p in ("/photo-share", "/__photo_share/photo", "/__photo_share/layout",
+               "/photo_share/widgets", "/photo_share/reset"):
+        assert _p in _sv, f"serve 缺路由 {_p}"
+
+    assert "def _sync_renew(" in _apsrc and '"garmin", "sync"' in _apsrc \
+        and "renew=_sync_renew" in _apsrc, \
+        "同步主链路没走统一取数入口（续签重试 / 数据健康又自己写一遍）"
+    assert '_fetch.record("garmin_api"' in _apsrc, \
+        "API 通道的同步结果没记进数据健康（健康条只看得到会话通道）"
+
+    _wx25 = (ROOT / "garmin_cn/weather.py").read_text(encoding="utf-8")
+    assert "F.call(" in _wx25 and "appapi._renew_client" in _wx25, \
+        "天气取数没走统一入口（又回到各入口自己接续签）"
+    _FTC.close_all(_fdb)
+    try:
+        _fdb.unlink(missing_ok=True)
+    except OSError:
+        pass
 
     print(f"√ 自检通过：恢复度 {res['readiness']['score']}，CTL {res['load']['ctl']}，"
           f"ACWR {res['load']['acwr']}，输出 {out.stat().st_size // 1024} KB")

@@ -83,9 +83,11 @@ a{color:var(--brand-ink);text-decoration:none}
 .lede{margin:0;font-size:14px;color:var(--muted)}
 .meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
 .chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:4px 10px;
-  border-radius:999px;background:var(--surface-2);border:1px solid var(--line);color:var(--ink2)}
+  border-radius:999px;background:var(--surface-2);border:1px solid var(--line);color:var(--ink2);
+  transition:background-color .16s,border-color .16s,color .16s}
 .chip.ok{background:var(--brand-soft);border-color:var(--line-brand);color:var(--brand-ink)}
 a.chip{min-height:44px;padding:0 14px;justify-content:center}
+a.chip:active{transform:scale(.985)}
 .chip b{font-weight:600;color:var(--ink)}
 .chip.warn{background:var(--amber-soft);border-color:var(--warn);color:var(--warn)}
 /* 状态胶囊：形状统一，只换色调。
@@ -209,6 +211,7 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
 .row .ic{flex:0 0 auto;width:34px;height:34px;border-radius:var(--r-1);display:flex;
   align-items:center;justify-content:center;font-size:15px;font-weight:600;
   background:var(--surface-2);color:var(--brand-ink);border:1px solid var(--line)}
+.row .ic svg{display:block;width:18px;height:18px}
 .row .ic.b{color:var(--brand-ink)}
 .row .ic.a{color:var(--warn)}
 .row .tx{min-width:0;flex:1}
@@ -269,6 +272,7 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
   display:flex;align-items:center;justify-content:center;font-size:14px;
   background:var(--surface-2);
   color:var(--brand-ink);border:1px solid var(--line)}
+.act .ai svg{display:block;width:18px;height:18px}
 .act .at,.act .ad{min-width:0;white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis}
 .act .at{font-size:14px;font-weight:600;line-height:1.25;color:var(--ink)}
@@ -290,7 +294,7 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
   border:1px solid var(--line-strong);background:var(--surface-2);color:var(--ink);
   border-radius:999px;padding:0 16px;min-height:44px;font-size:14px;
   font-weight:500;font-family:inherit;cursor:pointer;
-  transition:opacity .14s,transform .14s}
+  transition:opacity .14s,transform .14s,background-color .16s,border-color .16s,color .16s}
 /* 主按钮：品牌实色 + 对比字（§4.6），一屏最多一个。 */
 .btn.primary{background:var(--brand);border-color:transparent;
   color:var(--ink-inv);font-weight:600;
@@ -312,7 +316,9 @@ a.chip{min-height:44px;padding:0 14px;justify-content:center}
 .gaprow{display:flex;align-items:center;gap:12px;min-height:44px;
   margin-top:12px;padding:0 12px;border:1px dashed var(--line-strong);
   border-radius:var(--r-2);font-size:var(--fs-body,14px);color:var(--ink-3);
-  text-decoration:none}
+  text-decoration:none;transition:background-color .16s,border-color .16s,transform .14s}
+.gaprow:active{background:var(--brand-soft);border-color:var(--line-brand);
+  transform:scale(.99)}
 .gaprow b{margin-left:auto;font-weight:600;color:var(--brand-ink);white-space:nowrap}
 .gaprow:active{background:var(--surface-2)}
 .link-act{display:inline-flex;align-items:center;min-height:44px;
@@ -353,6 +359,10 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
 .plan-hero .d{font-size:14px;color:var(--ink2);margin-top:6px;line-height:1.7}
 .plan-hero .n{font-size:12px;color:var(--muted);margin-top:10px}
 .plan-hero .n + .n{margin-top:4px}
+/* 今日课次完成/跳过：两张并排；已标记时只留状态和取消按钮 */
+.plan-mark{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.plan-mark form{display:inline;margin:0}
+.plan-mark .pill{margin-right:2px}
 .wk{display:flex;flex-direction:column;gap:7px}
 /* 周课表行：日期列 | 内容 | 状态贴右。
    日期列原来是 40px，「周二」两字加日期就装不下，中文被逐字折行、和卡片
@@ -557,7 +567,8 @@ input:focus,select:focus{outline:none;border-color:var(--brand);
 .seg a{flex:0 1 auto;min-height:44px;display:flex;align-items:center;
   justify-content:center;border-radius:var(--r-pill);text-decoration:none;
   font-size:var(--fs-cap,12px);color:var(--ink-2);white-space:nowrap;padding:0 14px;
-  border:1px solid transparent;transition:opacity .14s}
+  border:1px solid transparent;
+  transition:opacity .14s,background-color .16s,border-color .16s,color .16s}
 /* 选中块用品牌色描边 + 淡底：和 `.pill.run` 同一套语义，用户不用重新学 */
 .seg a.ok{background:var(--brand-soft);border-color:var(--line-brand);
   color:var(--ink);font-weight:600}
@@ -1109,6 +1120,10 @@ a.rc-plan-link .chev{flex:0 0 auto;font-size:20px;line-height:1;color:var(--mute
 .stor-pick .t span{font-size:11px;color:var(--ink-3);line-height:1.5}
 .btn.danger.armed{background:var(--bad);color:var(--ink-inv, #fff);
   border-color:transparent;font-weight:600}
+/* 轻入场：切换页面时各段只做 3px 上浮 + 淡入（不牵扯布局尺寸，滚动条不会跳）。
+   一屏内很多段时是一次性同时开始，不做逐段延迟——延迟多了反而显得慢。 */
+@keyframes rc-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+.sec{animation:rc-in .2s ease-out both}
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important}
 }
@@ -1370,6 +1385,27 @@ def chip(text: str, tone: str = "") -> str:
     return f'<span class="{cls}">{body}</span>'
 
 
+def _health_chips(day: str | None = None) -> str:
+    """今日页页头的「数据健康条」：每个取过数的源一枚胶囊。
+
+    `佳明 ✓ 15:08` 说明今天拉到过；`高驰需要重新登录` 换成 warn 语气。
+    数据来自 `fetch.health_summary()`（source_health 表，统一取数层写），
+    这里只排版，不读库、不判口径。今天还没有任何取数记录就返回空串 ——
+    新装用户页头不会多出一枚空胶囊。
+    """
+    try:
+        from . import fetch as F
+
+        s = F.health_summary(day or dt.date.today().isoformat())
+    except Exception:              # noqa: BLE001 - 健康条坏了不该拖垮今日页
+        return ""
+    out = []
+    for it in s.get("items") or []:
+        tone = "" if it.get("status") == "ok" else "warn"
+        out.append(chip(it.get("text") or "", tone))
+    return "".join(out)
+
+
 def _today_load_txt(load: dict, day: str) -> str:
     """当天训练负荷。
 
@@ -1489,6 +1525,32 @@ def _ico(icon: str) -> str:
     from . import icons as _I
 
     return _I.ark(_ICON_ARK.get(icon, ""), 18) or esc(icon)
+
+
+# 线性图标名 → 方舟皮肤图标名（方头线段）。没收录的退回线性图标，不强行换。
+_ICON_ARK_BY_NAME = {
+    "cpu": "ai", "toggle": "simple", "user": "account", "globe": "lang",
+    "pin": "map", "route": "route", "settings": "sports", "help": "help",
+    "grid": "layout", "list": "calendar", "calendar": "calendar",
+    "smartphone": "layout", "download": "export", "upload": "import",
+    "film": "media", "trash": "layout", "folder": "files", "ruler": "ruler",
+    "bell": "alert", "lock": "lock", "alert-circle": "diag",
+    "refresh": "update",
+}
+
+
+def _svg_icon(name: str) -> str:
+    """通用图标入口：普通皮肤给 `icons.ico` 线性 SVG，方舟皮肤换方头图标。
+
+    页面里不再传字符（`◐ ◈ ▤ ◥` 这类方块/箭头符号各字体渲染不一致，像
+    不同人拼的）；一个入口按皮肤分派，两套图标语言互不串台。
+    """
+    from . import icons as _I
+    from . import theme as _TH
+
+    if _TH.current() == _TH.ARKNIGHTS:
+        return _I.ark(_ICON_ARK_BY_NAME.get(name, ""), 18) or _I.ico(name)
+    return _I.ico(name)
 
 
 # 字符 → 方舟图标名。没收录的（品牌 badge 之类）继续用字符。
@@ -2029,9 +2091,19 @@ def home_model() -> dict:
     # 「上次同步」两个源都要看：只接高驰的账号 `last_sync` 是 None，
     # 以前拿它切片，界面上就剩一个空串（2026-11-28 CocoTang 的今日页）。
     _ls_sync = str(st.get("last_sync") or st.get("last_sync_coros") or "")
+    # 今日结论引用的 Evidence + 决策摘要：结论、口径、决策日志三处读同一份
+    # （todayapi.evidence / todayapi.RULE_VERSION），页面不自己再拼一套。
+    from . import evidence as _EVEV
+    _vd = _verdict(score, res)
+    _pills = T.advice(res)[:3]
+    _evs = T.evidence(res, day, delta)
     return {
         "today": today,
         "day": day,
+        # 数据停在哪天、差几天：hero 在落后 ≥2 天时降级成「先同步」（见 _home_html），
+        # 并给出回看那天的入口；只在落后 1 天（早上还没同步）时不降级。
+        "data_day": _data_date,
+        "stale_days": _stale,
         # 环读的是原始值（可能不是数字），标签读的是归一后的浮点。
         "score_raw": score,
         "score": _sc0,
@@ -2039,13 +2111,26 @@ def home_model() -> dict:
         "alert": _sc0 is not None and (_sc0 < 50 or _sc0 > 90),
         # 颜色跟结论走：结论已经因为睡眠债降级了，还挂个绿点等于自我否定
         "tone": _hero_tone(res, _sc0),
-        "verdict": _verdict(score, res),
+        "verdict": _vd,
         "para": T.para_text(_sc0, delta, res),
+        "evidence": _evs,
+        "decision": {"headline": _vd,
+                     "action": (_pills or [""])[0],
+                     "rule_version": ("today-v2"
+                                      if str(res.get("readiness_version")) == "v2"
+                                      else T.RULE_VERSION),
+                     "evidence_ids": _EVEV.ids(_evs)},
+        "readiness_version": str(res.get("readiness_version") or "v1"),
         "parts": rd.get("parts") or [],
+        # 睡眠分是不是「估算」（小睡补录后按需求估的分）：是的话 hero 要标「估」，
+        # 不然用户拿一个估算值当实测值看（Evidence 口径见 evidence.py）。
+        "est_sleep": bool(sleep.get("score_est") is not None),
+        # 近 7 天睡眠缺口（小时）：焦点布局「恢复差」规则要用；口径同身体面板那行小字。
+        "sleep_debt_h": _debt,
         # 建议从一整句改成几个胶囊：一句话里塞「St24×2 · 优先补觉」时，
         # 谁都会把它当成一段说明文读过去，而不是三个可执行的动作。
         # 口径（处方 + 从 flags 挑两条短的）在 todayapi 里，网页版调同一个函数。
-        "pills": T.advice(res)[:3],
+        "pills": _pills,
         "load": {
             "items": (
                 ("7 天负荷",
@@ -2135,7 +2220,25 @@ def home_page(layout: dict | None = None) -> str:
     冗余入口一并收掉：四个 sec-head 的「完整 XX →」、两张快捷卡、
     卡底那条总进度条、和结论条重复的「今天休息」。
     """
-    return _home_html(home_model(), layout)
+    from . import homefocus as HF
+    from . import homelayout as HL
+
+    lay = HL.load() if layout is None else layout
+    explicit = str(lay.get("mode") or "") if isinstance(lay, dict) else ""
+    if explicit in ("focus", "classic"):
+        focus = explicit == "focus"
+    elif isinstance(lay, dict) and lay.get("order") and not HL.is_default(lay):
+        # 用户自己排过经典首页（改过顺序/显隐）：保留他的经典首页，不被默认切换盖掉
+        focus = False
+    else:
+        focus = HF.is_focus_mode(None)          # 默认 focus，除非保存了 mode=classic
+    if focus:
+        return home_focus_page(lay)
+    # 只传了 {"mode": "classic"} 时补齐默认模块顺序，经典页才画得出来
+    if isinstance(lay, dict) and not lay.get("order"):
+        lay = {"mode": "classic", "order": list(HL.DEFAULT_ORDER),
+               "off": list(HL.DEFAULT_OFF), "expanded": list(lay.get("expanded") or [])}
+    return _home_html(home_model(), lay)
 
 
 # 默认宽屏的 12 栅格是按这五块命名的；包一层折叠壳后，壳才是栅格子项。
@@ -2173,13 +2276,12 @@ def _fold_module(html: str, key: str, opened: bool = False) -> str:
         '</div>')
 
 
-def _home_html(m: dict, layout: dict | None = None) -> str:
-    """今日页的模板：只读 `m`，不做任何取数。
+def _hero_block(m: dict) -> str:
+    """恢复 hero（结论 + 环 + 三条分解 + 建议 + 口径折叠）。
 
-    这里不出现 `Store` / `A.` / `M.`——一旦出现，就说明有口径漏回了模板层。
-
-    板块由 `homelayout` 决定：`m` 仍一次算全（各板块共用同一份
-    derive 结果），只是渲染时按用户顺序挑出要显示的那几块。
+    抽成函数是为了两处共用：classic 首页的 `_home_html` 与焦点布局（home_focus_page）
+    的 recover / datafix 焦点卡。口径仍只读 `m`，这里不取数。
+    数据停在两天前或更早时整块降级成「先同步」（见 stale 分支）。
     """
     # ---- 恢复 hero ≈176：一句结论 + 一句解释 + 环 + 3 条分解 + 建议 ---
     advice = ('<div class="rc-advice"><b>今日建议</b>'
@@ -2199,14 +2301,834 @@ def _home_html(m: dict, layout: dict | None = None) -> str:
         # 首次无数据：空态就是入口，不留一块什么都点不了的空白。
         how = ('<a class="gaprow" href="/me">还没有今日数据'
                '<b>去连接数据源 →</b></a>')
-    hero = (f'<section class="rc-panel rc-hero-panel">'
-            f'<div class="rc-hero"><div class="rc-hero-main">'
-            f'<div class="rc-hero-t"><i class="rc-dot {m["tone"]}"></i>'
-            f'{esc(m["verdict"])}</div>'
-            f'<p class="rc-hero-p">{esc(m["para"])}</p></div>'
-            f'{SC.ring_svg(m["score_raw"], alert=m["alert"])}</div>'
-            f'<div class="rc-parts">{SC.part_rows(m["parts"], 3)}</div>'
-            f'{advice}{how}</section>')
+    _est = ('<span class="rc-est" title="睡眠分来自估算">估</span>'
+            if m.get("est_sleep") else "")
+    _stale_days = int(m.get("stale_days") or 0)
+    if _stale_days >= 2:
+        # 数据停在两天前或更早：hero 降级成「先同步」。拿旧睡眠 / HRV 算出来的
+        # 「今天可以练」是错的建议，宁可让位给一个可执行动作；旧那天的数仍在
+        # 「查看看板」里，点进去能回看（/view?date=…）。
+        _old_day = str(m.get("data_day") or m.get("day") or "")[:10]
+        _old_dd = _old_day[5:].replace("-", "/")
+        hero = (
+            '<section class="rc-panel rc-hero-panel rc-hero-stale">'
+            '<div class="rc-hero"><div class="rc-hero-main">'
+            '<div class="rc-hero-t"><i class="rc-dot warn"></i>先同步，再看今天怎么练</div>'
+            f'<p class="rc-hero-p">数据停在 {esc(_old_dd)}（{_stale_days} 天前）。'
+            '下拉同步拿到最新睡眠、HRV 和负荷后，这里会重新给出今天的判断。</p>'
+            '</div></div>'
+            f'<a class="gaprow" href="/view?date={esc(_old_day)}">'
+            f'看看 {esc(_old_dd)} 那天的状态<b>查看看板 →</b></a>'
+            '</section>')
+    else:
+        hero = (f'<section class="rc-panel rc-hero-panel">'
+                f'<div class="rc-hero"><div class="rc-hero-main">'
+                f'<div class="rc-hero-t"><i class="rc-dot {m["tone"]}"></i>'
+                f'{esc(m["verdict"])}{_est}</div>'
+                f'<p class="rc-hero-p">{esc(m["para"])}</p></div>'
+                f'{SC.ring_svg(m["score_raw"], alert=m["alert"])}</div>'
+                f'<div class="rc-parts">{SC.part_rows(m["parts"], 3)}</div>'
+                f'{advice}{how}</section>')
+    return hero
+
+
+def _focus_signals(m: dict, now: dt.datetime | None = None) -> dict:
+    """焦点布局的信号：只从 `m` 里挑现成的，不新增取数；缺的留空由 homefocus 回退。"""
+    now = now or dt.datetime.now()
+    today = now.date().isoformat()
+    p = m.get("plan") or {}
+    w = m.get("week") or {}
+    cells = (m.get("body") or {}).get("cells") or ()
+    items = (m.get("load") or {}).get("items") or ()
+    try:
+        km7 = float(w.get("km7") or 0)
+    except (TypeError, ValueError):
+        km7 = 0.0
+    body_hint = ""
+    # 次卡主值已经写「睡眠 x h」，那行看点就给下一格（HRV），别把同一个数说两遍。
+    _bh = cells[1] if len(cells) >= 2 and cells[1][1] is not None else (
+        cells[0] if cells and cells[0][1] is not None else None)
+    if _bh is not None:
+        body_hint = f"{str(_bh[0]).split(' · ')[0]} {_bh[1]} {_bh[2]}".strip()
+    load_hint = f"{items[2][0]} {items[2][1]}" if len(items) >= 3 and items[2] else ""
+    # 近 3 晚睡眠缺口（小时）：从身体面板的睡眠序列（14 天）取最近 3 个有效值，
+    # 需求按 metrics.SLEEP_NEED_MIN（8 h）。7 天总缺口在恢复度正常时不该抢焦点
+    # （见 homefocus._need_low_ready）；没有序列时留 None，规则退回旧口径。
+    sleep_debt_3n = None
+    try:
+        from . import metrics as _M
+
+        _sp = ((m.get("body") or {}).get("sparks") or [])
+        _vals = [v for _d, v in ((_sp[0] if _sp else []) or [])
+                 if isinstance(v, (int, float))]
+        if _vals:
+            _need_h = float(getattr(_M, "SLEEP_NEED_MIN", 480)) / 60.0
+            sleep_debt_3n = round(sum(max(0.0, _need_h - v) for v in _vals[-3:]), 2)
+    except Exception:              # noqa: BLE001 - 缺睡眠序列就不给这条信号
+        sleep_debt_3n = None
+    return {
+        "now": now.strftime("%Y-%m-%d %H:%M"),
+        "today": today,
+        "hour": now.hour,
+        "stale_days": int(m.get("stale_days") or 0),
+        "data_day": str(m.get("data_day") or m.get("day") or "")[:10],
+        "readiness": m.get("score"),
+        "sleep_debt_h": m.get("sleep_debt_h"),
+        "sleep_debt_3n": sleep_debt_3n,
+        "has_activity_today": False,
+        "just_finished": None,
+        "plan_today": str(p.get("title") or "") if p.get("when") == "今天" else "",
+        "plan_next": " ".join(x for x in (str(p.get("when") or ""),
+                                           str(p.get("title") or "")) if x),
+        "week_hint": "",          # 次卡主值已给 km7，那行看点由 _focus_sec 回退到 side
+        "body_hint": body_hint,
+        "load_hint": load_hint,
+        "ability_hint": "",
+        "race_name": "",
+        "race_days": None,
+        "race_hint": "",
+        "sources_bad": [],
+        "health_hint": "",
+    }
+
+
+def _focus_fill_db(s: dict) -> None:
+    """补两条要查库的信号：今天有没有练、是不是 90 分钟内刚练完（只看本机库）。"""
+    try:
+        from .appapi import DB
+        from .store import Store
+
+        today = str(s.get("today") or "")[:10]
+        try:
+            now = dt.datetime.strptime(str(s.get("now") or ""), "%Y-%m-%d %H:%M")
+        except ValueError:
+            return
+        store = Store(DB)
+        try:
+            acts = store.activities(today, today)
+        finally:
+            store.conn.close()
+        s["has_activity_today"] = bool(acts)
+        best = None
+        for a in acts:
+            raw = str(a.get("start_ts") or "").strip()
+            if not raw:
+                continue
+            try:
+                ts = dt.datetime.fromisoformat(raw[:19])
+            except ValueError:
+                continue
+            ago = (now - ts).total_seconds() / 60.0
+            if 0 <= ago <= 90 and (best is None or ago < best["ago_min"]):
+                try:
+                    km = round(float(a.get("distance_m") or 0) / 1000.0, 1)
+                except (TypeError, ValueError):
+                    km = 0.0
+                best = {"aid": str(a.get("activity_id") or ""), "km": km,
+                        "ago_min": int(round(ago)),
+                        "name": str(a.get("name") or ""),
+                        "dur_s": float(a.get("duration_s") or 0),
+                        "load": a.get("load")}
+        s["just_finished"] = best
+    except Exception as e:             # noqa: BLE001 - 信号缺了只影响排布，不拖垮首页
+        from . import diag
+
+        diag.log_exc("ui.focus.signals", e)
+
+
+def _focus_hms(sec) -> str:
+    """秒 → H:MM:SS（赛事目标完赛）。读不到或非正数给空串。"""
+    try:
+        t = int(round(float(sec)))
+    except (TypeError, ValueError):
+        return ""
+    if t <= 0:
+        return ""
+    return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}"
+
+
+def _ability_brief() -> dict:
+    """能力画像摘要（`assess.cached()`，磁盘/内存缓存，不重算）。
+
+    返回 {"overall": 63, "level": "L3 良好", "weak": ("后程", 41),
+    "weak_name": "后程维持", "strong": ("有氧", 70)}；没有评估数据就 {}。
+    给焦点首页的「能力评估」次卡用，免得卡上只写一句「看能力画像」。
+    """
+    try:
+        from . import ability as ABV
+        from . import assess as AS
+
+        d = AS.cached()
+    except Exception:              # noqa: BLE001 - 评估缺了只影响一张次卡
+        return {}
+    scores = {}
+    for k, v in (d.get("scores") or {}).items():
+        if v is None:
+            continue
+        try:
+            scores[k] = float(v)
+        except (TypeError, ValueError):
+            continue
+    if not scores:
+        return {}
+    prof = d.get("profile") or {}
+    axes = d.get("axes") or {}
+    short = getattr(ABV, "SHORT", {}) or {}
+    wk = min(scores, key=lambda k: scores[k])
+    sk = max(scores, key=lambda k: scores[k])
+    try:
+        overall = int(round(float(prof.get("overall_road"))))
+    except (TypeError, ValueError):
+        overall = None
+    return {
+        "overall": overall,
+        "level": str(prof.get("level") or ""),
+        "weak": (short.get(wk, wk), int(round(scores[wk]))),
+        "weak_key": wk,
+        "weak_name": str((axes.get(wk) or {}).get("name") or short.get(wk, wk)),
+        "strong": (short.get(sk, sk), int(round(scores[sk]))),
+        # 六维分按雷达固定顺序（给次卡右上角的缩略柱用）
+        "axes": [(short.get(k, k), int(round(scores[k])))
+                 for k in (getattr(ABV, "RADAR_ORDER", ()) or list(scores))
+                 if k in scores],
+    }
+
+
+def _ability_change_hint(day: str) -> str:
+    """近 7 天评估变化：对比 `assess.trend()` 的今天与 7 天前六维快照。
+
+    只报变化最大且 |Δ| >= 2 分的一维（"后程 +4" / "恢复 -3"）；没有变化、
+    没数据或算不出来返回空串（`homefocus.plan()` 会据此退回不带评估的排布）。
+    快照有磁盘缓存：命中 ~10ms，首次或新活动后要算一次（写到库旁边的
+    `ability_snapshots_<库名>.json`）。
+    """
+    try:
+        from . import ability as ABV
+        from . import assess as AS
+
+        d0 = dt.date.fromisoformat(str(day or "")[:10])
+        ends = [(d0 - dt.timedelta(days=7)).isoformat(), d0.isoformat()]
+        snaps = AS.trend(ends=ends)
+    except Exception:              # noqa: BLE001 - 算不出就当没有新评估
+        return ""
+    if not snaps or len(snaps) < 2 or not snaps[0] or not snaps[1]:
+        return ""
+    a0 = snaps[0].get("axes") or {}
+    a1 = snaps[1].get("axes") or {}
+    short = getattr(ABV, "SHORT", {}) or {}
+    best = None
+    for k in getattr(ABV, "RADAR_ORDER", ()) or list(a1):
+        v0, v1 = a0.get(k), a1.get(k)
+        if v0 is None or v1 is None:
+            continue
+        delta = float(v1) - float(v0)
+        if abs(delta) >= 2 and (best is None or abs(delta) > abs(best[1])):
+            best = (k, delta)
+    if not best:
+        return ""
+    k, delta = best
+    lab = short.get(k, k)
+    if abs(delta - round(delta)) < 0.05:
+        return f"{lab} {int(round(delta)):+d}"
+    return f"{lab} {delta:+.1f}"
+
+
+def _focus_fill_world(s: dict) -> None:
+    """补三条「外部状态」信号：最近赛事、数据源健康、近 7 天评估变化。
+
+    都只读本机数据（赛事档案 / `source_health` / 能力快照缓存），取哪条都独立
+     try：缺一条只留空，由 `homefocus.plan()` 回退到下一档规则，不拖垮首页。
+    """
+    today_s = str(s.get("today") or "")[:10]
+    day = str(s.get("data_day") or today_s)[:10]
+
+    # 1) 最近一场未完赛的赛事：赛前 3 周内 race 规则接管焦点
+    try:
+        from . import event as EV
+
+        d = dt.date.fromisoformat(today_s) if today_s else dt.date.today()
+        ev = EV.nearest_upcoming(today=d)
+        if ev:
+            s["race_days"] = int(ev.get("days") or 0)
+            s["race_name"] = str(ev.get("short") or ev.get("name") or "比赛")
+            bits = []
+            try:
+                dd = dt.date.fromisoformat(str(ev.get("date") or "")[:10])
+                bits.append(dd.strftime("%m/%d") + " 起跑")
+            except ValueError:
+                pass
+            try:
+                if float(ev.get("distance_km") or 0) > 0:
+                    bits.append(f"{float(ev['distance_km']):g} km")
+            except (TypeError, ValueError):
+                pass
+            gs = _focus_hms(ev.get("goal_s"))
+            if gs:
+                bits.append(f"目标 {gs}")
+            try:
+                cd = EV.countdown(EV.load_event(ev["slug"]), today=d)
+                if cd.get("gear_total"):
+                    bits.append(f"装备 {cd.get('gear_done', 0)}/{cd['gear_total']}")
+            except Exception:      # noqa: BLE001 - 装备缺了不算大问题
+                pass
+            s["race_hint"] = " · ".join(bits)
+    except Exception as e:             # noqa: BLE001
+        from . import diag
+
+        diag.log_exc("ui.focus.race", e)
+
+    # 2) 今天哪些源没取到：与页头健康条同一本账（source_health）
+    try:
+        from . import fetch as F
+
+        hs = F.health_summary(day=today_s or dt.date.today().isoformat())
+        s["sources_bad"] = list(hs.get("needs") or [])
+        items = hs.get("items") or []
+        if not items:
+            s["health_hint"] = "今天还没取过数"
+        elif not s["sources_bad"]:
+            s["health_hint"] = "今天取数正常"
+    except Exception as e:             # noqa: BLE001
+        from . import diag
+
+        diag.log_exc("ui.focus.health", e)
+
+    # 3) 近 7 天评估变化（没有变化 / 没数据就是空，规则自然回退）
+    s["ability_hint"] = _ability_change_hint(day)
+
+
+_FOCUS_DECK_LINK = {
+    "recover": "/", "activity": "/history", "race": "/event", "week": "/history?mode=week",
+    "ability": "/ai#ability", "plan": "/plan", "body": "/view?date={day}", "load": "/history",
+    "health": "/me", "upcoming": "/event", "reading": "/", "group": "/groups", "tools": "/me",
+}
+
+_FOCUS_DECK_LABEL = {
+    "recover": "恢复", "activity": "最近活动", "race": "赛事", "week": "本周进度",
+    "ability": "能力评估", "plan": "训练计划", "body": "身体数据", "load": "训练负荷",
+    "health": "取数状态", "upcoming": "赛事提醒", "reading": "延伸阅读",
+    "group": "训练小组", "tools": "常用工具",
+}
+
+# 主题 → icons.ICONS 的线性图标（§4.12：行图标 18px、只换色不改形状）
+_FOCUS_ICON = {
+    "recover": "heart", "activity": "run", "race": "flag", "week": "bars",
+    "ability": "radar", "plan": "list", "body": "moon", "load": "pulse",
+    "health": "sync", "last_state": "clock", "upcoming": "calendar",
+    "reading": "book", "group": "users", "tools": "grid", "datafix": "sync",
+    "history": "clock",
+}
+
+
+def _focus_icon(topic: str, size: int = 18) -> str:
+    """行首图标：认不出的主题给四宫格，绝不返回空（行会少一块视觉锚点）。"""
+    from . import icons as IC
+
+    return IC.ico(_FOCUS_ICON.get(topic, "grid"), size)
+
+
+def _focus_viz(topic: str, m: dict) -> str:
+    """次卡右上角的缩略图：有真数据画迷你图（54×22），没有就给主题图标。
+
+    只读 `m` 里现成的序列，不额外取数：
+      week → 近 7 天柱；body → 睡眠 14 天趋势；ability → 六维分柱；
+      load → 近 14 天 ATL 线；recover → 22px 小环；其余主题 → 18px 线性图标。
+    """
+    try:
+        if topic == "week":
+            vals = [v for _d, v in ((m.get("week") or {}).get("pairs") or [])]
+            svg = SC.mini_bars(vals, hot=(len(vals) - 1 if vals and vals[-1] else -1))
+            if svg:
+                return svg
+        elif topic == "body":
+            sp = ((m.get("body") or {}).get("sparks") or [])
+            svg = SC.mini_spark([v for _d, v in (sp[0] if sp else [])])
+            if svg:
+                return svg
+        elif topic == "ability":
+            ax = _ability_brief().get("axes") or []
+            svg = SC.mini_bars([v for _n, v in ax], max_val=100.0)
+            if svg:
+                return svg
+        elif topic == "load":
+            atl = [x for x in ((m.get("load") or {}).get("atl_series") or [])
+                   if isinstance(x, (int, float))]
+            svg = SC.mini_spark(atl[-14:])
+            if svg:
+                return svg
+        elif topic == "recover":
+            svg = SC.mini_ring(m.get("score")) if m.get("score") is not None else ""
+            if svg:
+                return svg
+    except Exception:              # noqa: BLE001 - 小图坏了退回图标，不影响数字
+        pass
+    return _focus_icon(topic, 18)
+
+
+def _focus_dd(day: str) -> str:
+    d = str(day or "")[:10]
+    return d[5:].replace("-", "/") if len(d) >= 10 else ""
+
+
+def _focus_sec(topic: str, item: dict, m: dict, day: str) -> tuple[str, str, str, str]:
+    """一张次卡的（小标题, 主值, 一行看点, 链接）。认不出的主题给通用入口。"""
+    hint = str(item.get("hint") or "")
+    w = m.get("week") or {}
+    p = m.get("plan") or {}
+    cells = (m.get("body") or {}).get("cells") or ()
+    try:
+        km7 = float(w.get("km7") or 0)
+    except (TypeError, ValueError):
+        km7 = 0.0
+    if topic == "plan":
+        # 次卡左上角只留「训练计划」四个字：右上角有 54px 缩略图，长标签会被截成
+        # 「训练计划 · 下…」；什么时候练已经在副行（明天 · …）里说清楚了。
+        lab = "训练计划"
+        big = str(p.get("title") or "—")
+        # 副行给「什么时候 + 本周进度」；不再拼 plan_next 里的课名（和大值重复）
+        hint = " · ".join(x for x in (str(p.get("when") or ""),
+                                       str(p.get("win") or "")) if x)[:60]
+        return lab, big, hint, "/plan"
+    if topic == "body":
+        big = "身体数据"
+        if cells and cells[0][1] is not None:
+            big = f"{str(cells[0][0]).split(' · ')[0]} {cells[0][1]} {cells[0][2]}"
+        return "身体数据", big, hint, f"/view?date={day}"
+    if topic == "week":
+        return ("本周进度", f"{km7:.1f} km · 最近 7 天",
+                hint or str(w.get("side") or ""), "/history?mode=week")
+    if topic == "ability":
+        # 大值优先给综合分（真实画像）；评估变化/最弱维放在看点行。
+        br = _ability_brief()
+        if br.get("overall"):
+            return ("能力评估", f"综合 {br['overall']} 分",
+                    hint or "六维雷达 · 证据口径", "/ai#ability")
+        return "能力评估", hint or "看能力画像", "六维雷达 · 证据口径", "/ai#ability"
+    if topic == "load":
+        items = (m.get("load") or {}).get("items") or ()
+        big = hint or (f"{items[0][0]} {items[0][1]}" if items else "训练负荷")
+        return "训练负荷", big, str(items[2][2]) if len(items) >= 3 else "", "/history"
+    if topic == "recover":
+        # 大值给分数，副行给结论（`hint` 也是「恢复度 N」，别把同一个数说两遍）
+        _sc = m.get("score")
+        try:
+            _sc = f"恢复度 {float(_sc):.0f}" if _sc is not None else ""
+        except (TypeError, ValueError):
+            _sc = ""
+        _vd = str(m.get("verdict") or "")
+        return ("恢复", _sc or _vd or "看今天状态",
+                _vd if _vd != hint else "", "/")
+    if topic == "last_state":
+        dd = _focus_dd(day)
+        return ("上次状态", str(m.get("verdict") or "回看那天"),
+                hint or (dd + " 数据" if dd else ""), f"/view?date={day}")
+    if topic == "health":
+        return "取数状态", hint or "看数据源状态", str((m.get("chips") or {}).get("sync") or ""), "/me"
+    if topic == "race":
+        return "备赛", hint or "还没有赛事", "", "/event"
+    if topic == "activity":
+        # 富行/次卡都只要一行真值：取最近一次跑的配速/距离，别拿恢复结论顶替
+        smps = ((m.get("week") or {}).get("samples") or [])
+        smp = next((x for x in smps
+                    if str(x.get("type") or "") in ("running", "trail_running", "track_running")),
+                   smps[0] if smps else {})
+        big = str(smp.get("metric") or smp.get("name") or "").strip()
+        return "最近活动", big or str(m.get("verdict") or "看历史活动"), \
+            str(smp.get("load") or ""), "/history"
+    return str(item.get("label") or topic), hint or "—", "", "/history"
+
+
+def _focus_body(topic: str, m: dict, s: dict) -> str:
+    """Focus 槽的大卡内容：复用现有组件与口径，不另立第二套卡片样式。"""
+    if topic == "datafix":
+        # 焦点由 signals 判成「数据过期」时，hero 的 stale 分支必须以 signals 为准
+        # （m 由调用方给，测试/预览注入的 signals 可能比 m 的 stale_days 更新）。
+        mm = dict(m)
+        mm["stale_days"] = max(2, int(s.get("stale_days") or 2))
+        mm["data_day"] = (str(s.get("data_day") or "")[:10]
+                          or m.get("data_day") or m.get("day"))
+        return _hero_block(mm)
+    if topic == "recover":
+        return _hero_block(m)
+    if topic == "week":
+        w = m.get("week") or {}
+        try:
+            km7 = float(w.get("km7") or 0)
+        except (TypeError, ValueError):
+            km7 = 0.0
+        bars = ""
+        if w.get("pairs"):
+            bars = f'<div class="rc-days">{SC.week_bars(w.get("pairs"), w.get("day") or "")}</div>'
+        return (
+            '<section class="rc-panel">'
+            '<div class="rc-eyebrow">本周进度</div>'
+            f'<div class="rc-focus-big">{km7:.1f} km · 最近 7 天</div>'
+            f'<p class="rc-focus-sub">{esc(str(w.get("side") or "还没有训练记录"))}</p>'
+            f'{bars}'
+            '<div class="fh-actions"><a class="fh-cta" href="/history?mode=week">'
+            '看本周明细</a><span class="fh-cta-note">按天 · 按类型</span></div>'
+            '</section>')
+    if topic == "activity":
+        smp = ((m.get("week") or {}).get("samples") or [{}])[0] or {}
+        jf = s.get("just_finished") or {}
+        # 刚跑完这次才是主角：名字 / 用时 / 负荷用这一次自己的，别拿本周列表
+        # 第一条顶替（可能是一次别的活动，比如同一天的骑行）。
+        name = str(jf.get("name") or smp.get("name") or "最近一次活动")
+        metric = str(smp.get("metric") or "")
+        if jf.get("name"):
+            _km = float(jf.get("km") or 0)
+            _dur = float(jf.get("dur_s") or 0)
+            metric = (f"{_km:.1f} km · {round(_dur / 60)} 分钟" if _dur > 0
+                      else f"{_km:.1f} km")
+        load = str(smp.get("load") or "")
+        if jf.get("load") not in (None, ""):
+            load = f"负荷 {jf['load']}"
+        sub = " · ".join(x for x in (metric, load) if x) or "看这次训练的分段与负荷"
+        ago = int(jf.get("ago_min") or 0)
+        eye = f"最近一次活动 · {ago} 分钟前" if ago else "最近一次活动"
+        try:
+            km7 = float((m.get("week") or {}).get("km7") or 0)
+        except (TypeError, ValueError):
+            km7 = 0.0
+        return (
+            '<section class="rc-panel">'
+            f'<div class="rc-eyebrow">{esc(eye)}</div>'
+            f'<div class="rc-focus-big">{esc(name)}</div>'
+            f'<p class="rc-focus-sub">{esc(sub)}</p>'
+            '<div class="fh-stat">'
+            f'<div><div class="k">这次距离</div><div class="v">{float(jf.get("km") or 0):.1f}'
+            '<small>km</small></div></div>'
+            f'<div><div class="k">训练负荷</div><div class="v">{esc(load.replace("负荷 ", "") or "—")}</div></div>'
+            f'<div><div class="k">近 7 天</div><div class="v">{km7:.1f}<small>km</small></div></div></div>'
+            '<div class="fh-actions"><a class="fh-cta" href="/history">'
+            '看这次详情</a><span class="fh-cta-note">轨迹 · 分段 · 同类对比</span>'
+            '</div></section>')
+    if topic == "race":
+        rd = str(s.get("race_days") if s.get("race_days") is not None else "—")
+        name = str(s.get("race_name") or "比赛")
+        return (
+            '<section class="rc-panel">'
+            f'<div class="rc-eyebrow">备赛 · D-{esc(rd)}</div>'
+            f'<div class="rc-focus-big">距{esc(name)}还有 {esc(rd)} 天</div>'
+            f'<p class="rc-focus-sub">{esc(str(s.get("race_hint") or "先看备赛清单，再看本周课表"))}</p>'
+            '<div class="fh-actions"><a class="fh-cta" href="/event">'
+            '看备赛清单</a><span class="fh-cta-note">课表 · 装备 · 补给</span>'
+            '</div></section>')
+    return _hero_block(m)
+
+
+def _focus_home_html(m: dict, s: dict, pl: dict, decision_id: int = 0,
+                     fb: dict | None = None, fw: str = "") -> str:
+    """焦点首页三槽：Focus + 最多 2 张次卡 + Deck 一行（只读 m/s/pl，不取数）。
+
+    `decision_id` 是当天结论在 decision_log 的 id：>0 时在 Focus 底部渲染
+    「采纳 / 没用」两个表单按钮（POST /__focus/feedback），`fb` 是当前表态。
+    """
+    day = str(s.get("data_day") or m.get("data_day") or m.get("day") or "")[:10]
+    focus = pl.get("focus") or {}
+    topic = str(focus.get("topic") or "recover")
+    from . import homefocus as HF
+
+    secs = pl.get("secondary") or []
+    ctx = str(pl.get("ctx") or "")
+    pinned = str(pl.get("pinned") or "")
+    # 「为什么先看这块」右边放真按钮（表单 POST→303，不依赖 JS）：
+    # 换一个 = 只对当前情境生效（ctx 变了自动失效）；固定 = 长期；恢复自动 = 清掉固定。
+    acts = []
+    if ctx and secs and not pinned:
+        acts.append(
+            '<form method="post" action="/__focus/rotate">'
+            f'<input type="hidden" name="ctx" value="{esc(ctx)}">'
+            f'<input type="hidden" name="to" value="{esc(str(secs[0].get("topic") or ""))}">'
+            '<button class="btn ghost sm" type="submit">换一个</button></form>')
+    if pinned:
+        acts.append('<form method="post" action="/__focus/auto">'
+                    '<button class="btn ghost sm" type="submit">恢复自动</button></form>')
+    elif ctx and topic != "datafix":
+        acts.append(
+            '<form method="post" action="/__focus/pin">'
+            f'<input type="hidden" name="topic" value="{esc(topic)}">'
+            '<button class="btn ghost sm" type="submit">固定这块</button></form>')
+    why = ('<div class="fh-why"><span>为什么先看这块：'
+           f'{esc(str(pl.get("why") or ""))} · {esc(str(focus.get("reason") or ""))}</span>'
+           + (f'<span class="fh-acts">{"".join(acts)}</span>' if acts else "")
+           + '</div>')
+    fb_html = ""
+    if decision_id:
+        _v = str((fb or {}).get("verdict") or "")
+        _hint = ("已记下：按这条练了" if _v == "adopted"
+                 else "已记下：这条没用" if _v == "useless"
+                 else "这个判断对你有帮助吗")
+        fb_html = (
+            '<div class="fh-fb">'
+            f'<span class="fh-fb-t">{esc(_hint)}</span>'
+            '<span class="fh-fb-acts">'
+            '<form method="post" action="/__focus/feedback">'
+            f'<input type="hidden" name="id" value="{int(decision_id)}">'
+            '<input type="hidden" name="verdict" value="adopted">'
+            f'<button class="btn ghost sm{" fb-on" if _v == "adopted" else ""}" '
+            'type="submit">采纳</button></form>'
+            '<form method="post" action="/__focus/feedback">'
+            f'<input type="hidden" name="id" value="{int(decision_id)}">'
+            '<input type="hidden" name="verdict" value="useless">'
+            f'<button class="btn ghost sm{" fb-on" if _v == "useless" else ""}" '
+            'type="submit">没用</button></form>'
+            '</span></div>')
+    focus_html = f'<div class="fh-focus">{_focus_body(topic, m, s)}{why}{fb_html}</div>'
+    sec_html = []
+    sec_topics = set()
+    for it in secs[:2]:
+        _t = str(it.get("topic") or "")
+        sec_topics.add(_t)
+        lab, big, hint, href = _focus_sec(_t, it, m, day)
+        viz = _focus_viz(_t, m)
+        sec_html.append(
+            f'<a class="fh-sec" href="{esc(href)}">'
+            f'<span class="fh-sec-hd"><span class="lab">{esc(lab)}</span>'
+            + (f'<span class="fh-viz">{viz}</span>' if viz else "")
+            + '</span>'
+            f'<span class="big">{esc(big)}</span>'
+            # 底行同一行放「看点 + 查看 ›」：之前两者各占一行，短文案右侧留一块死白
+            f'<span class="fh-sec-ft"><span class="hint">{esc(hint)}</span>'
+            '<span class="go">查看 ›</span></span></a>')
+    secs_html = f'<div class="fh-secs">{"".join(sec_html)}</div>' if sec_html else ""
+
+    # 「还可以看看」：按 homefocus 的主题关联度排的次要信息（带真值的一行一条），
+    # 填补 Focus+次卡之后的大片空白；权重低的入口仍收在下面的折叠里。
+    more_rows = []
+    more_topics = set()
+    for it in pl.get("more") or []:
+        t = str(it.get("topic") or "")
+        if not t or t in sec_topics or t == topic:
+            continue
+        lab, big, hint, href = _focus_sec(
+            t, {"hint": HF._hint(t, s), "label": it.get("label") or ""}, m, day)
+        if str(big).strip() in ("", "—") and not str(hint).strip():
+            continue                      # 没真值的入口（如「赛事提醒」）不进富行，留在折叠里
+        more_topics.add(t)
+        # 富行的标签用短名（「训练计划」而不是「训练计划 · 下一次」），74px 里不折行
+        rlab = _FOCUS_DECK_LABEL.get(t) or lab
+        ic = _focus_icon(t, 18)
+        more_rows.append(
+            f'<a class="fh-row" href="{esc(href)}">'
+            + (f'<i class="r-ic">{ic}</i>' if ic else "")
+            + f'<span class="r-lab">{esc(rlab)}</span>'
+            f'<span class="r-main"><b>{esc(big)}</b>'
+            + (f'<em>{esc(hint)}</em>' if hint else "")
+            + '</span><span class="r-go">›</span></a>')
+    more_html = ""
+    if more_rows:
+        more_html = ('<div class="fh-more"><div class="fh-more-hd">还可以看看</div>'
+                     f'<div class="fh-more-list">{"".join(more_rows)}</div></div>')
+
+    links = []
+    for t in pl.get("deck") or []:
+        if t in more_topics:
+            continue
+        href = _FOCUS_DECK_LINK.get(t)
+        if not href:
+            continue
+        links.append(f'<a href="{esc(href.replace("{day}", day))}">'
+                     f'{esc(_FOCUS_DECK_LABEL.get(t, t))}</a>')
+    # 画像与记忆 + 周复盘入口常驻折叠区
+    links.append('<a href="/weekreview">本周复盘</a>')
+    links.append('<a href="/profile">画像与记忆</a>')
+    deck = ""
+    if links:
+        deck = (f'<details class="fh-deck"><summary><span>更多入口 · {len(links)} 项</span>'
+                '<span class="fh-deck-n">展开 ▾</span></summary>'
+                f'<div class="fh-links">{"".join(links)}</div></details>')
+    return (f'<div class="fh-root" data-variant="{esc(str(pl.get("variant") or ""))}">'
+            f'{fw}{focus_html}{secs_html}{more_html}{deck}</div>')
+
+
+# 首屏到首动作的耗时：用户第一次点 Focus 主按钮 / 次卡 / 富行时，用
+# sendBeacon 把毫秒数打回本机 `/__focus/event`（只记耗时，不记内容；失败静默）。
+_FOCUS_BEACON_JS = (
+    '<script>(function(){var t=Date.now(),sent=false;'
+    'function hit(el){while(el&&el!==document){'
+    'if(el.classList&&(el.classList.contains("fh-cta")||el.classList.contains("fh-row")'
+    '||el.classList.contains("fh-sec")))return true;el=el.parentNode;}return false;}'
+    'document.addEventListener("click",function(e){if(sent||!hit(e.target))return;'
+    'sent=true;try{navigator.sendBeacon("/__focus/event",'
+    '"k=action&ms="+(Date.now()-t));}catch(_){}},true);})();</script>')
+
+
+def home_focus_page(layout: dict | None = None, signals: dict | None = None,
+                    state: dict | None = None, model: dict | None = None) -> str:
+    """焦点布局首页（S1）：三个槽由 `homefocus.plan()` 决定，服务端直出。
+
+    开关：`home_focus.json` 的 `mode=focus`（`homefocus.set_mode("focus")`），
+    或 `home_page({"mode": "focus"})` 显式指定。与经典首页共用 `home_model()`
+    与 `_hero_block()`，口径只有一份。`signals/state/model` 只给测试与预览注入用。
+    """
+    from . import homefocus as HF
+
+    m = model if model is not None else home_model()
+    st = HF.load_state() if state is None else state
+    sig = _focus_signals(m)
+    _focus_fill_db(sig)
+    _focus_fill_world(sig)
+    if signals:
+        sig.update(signals)
+    prof = {"pinned": str(st.get("pinned") or ""),
+            "prev_focus": str(st.get("prev_focus") or ""),
+            "prev_day": str(st.get("prev_day") or ""),
+            "off": st.get("off") or [],
+            "swap": st.get("swap") or {}}
+    pl = HF.plan(sig, prof)
+    if state is None:
+        # 记下今天实际看到的焦点（只改一次，避免每次渲染都改文件 mtime→首页缓存失效）
+        _day = str(sig.get("today") or "")
+        if (str(st.get("prev_focus") or "") != str(pl["focus"]["topic"])
+                or str(st.get("prev_day") or "") != _day[:10]):
+            HF.remember_focus(pl["focus"]["topic"], _day)
+        # 本地埋点：哪条规则命中了、焦点是谁（focus_stats.json 不进缓存键）
+        try:
+            HF.record_event("focus_view", day=_day[:10], rule=str(pl.get("rule") or ""),
+                            focus=str((pl.get("focus") or {}).get("topic") or ""),
+                            pinned=str(pl.get("pinned") or ""),
+                            swap="1" if st.get("swap") else "")
+        except Exception:          # noqa: BLE001 - 埋点失败绝不影响首页
+            pass
+    dec_id, fb = 0, None
+    if state is None:
+        # 记一条当日结论（判断 + 动作 + 规则版本 + Evidence 快照），幂等：
+        # 同一天同一版本只留一行；读回当前反馈，页面按钮才知道自己点过没有。
+        try:
+            from . import memory as _MEM
+
+            dec = m.get("decision") or {}
+            _hd = str(dec.get("headline") or "")
+            _act = str(dec.get("action") or "")
+            if pl.get("variant") == "focus-empty":
+                _hd = "数据停更，先同步再看今天"
+                _act = "下拉同步设备数据"
+            if _hd:
+                dec_id = _MEM.log_decision(
+                    str(sig.get("today") or "")[:10], _hd, action=_act,
+                    rule_version=str(dec.get("rule_version") or ""),
+                    evidence_items=m.get("evidence") or [],
+                    payload={"rule": str(pl.get("rule") or ""),
+                             "focus": str((pl.get("focus") or {}).get("topic") or ""),
+                             "pinned": str(pl.get("pinned") or ""),
+                             "stale_days": int(sig.get("stale_days") or 0),
+                             "score": m.get("score")})
+                fb = _MEM.feedback_of(dec_id) if dec_id else None
+        except Exception:          # noqa: BLE001 - 记不了决策也不能让首页空着
+            dec_id, fb = 0, None
+    # 首周三件事（引导设计 §3.3）：行内三张 44px 提示条，做完一件消失一件；
+    # 三件全完成返回空串（老用户页面不变）。只读既有数据，不写状态文件。
+    fw = ""
+    if state is None:
+        try:
+            from . import firstweek as _FW
+
+            fw = _FW.render()
+        except Exception:          # noqa: BLE001 - 引导条坏了不影响首页
+            fw = ""
+        try:
+            # 触发式主动洞察（P2 #13）：只在条件命中时说；已静音的不会再画
+            from . import insights as _INS
+
+            fw += _INS.render()
+        except Exception:          # noqa: BLE001 - 洞察坏了也不影响首页
+            pass
+    body = _focus_home_html(m, sig, pl, decision_id=dec_id, fb=fb, fw=fw) + _FOCUS_BEACON_JS
+    chips = (chip(f"{m['chips']['days']} 天数据") + chip(m["chips"]["sync"])
+             + _health_chips(sig.get("today")))
+    _hour = dt.datetime.now().hour
+    _greet = ("早上好" if 5 <= _hour < 12
+              else "下午好" if 12 <= _hour < 18 else "晚上好")
+    return page("TODAY · 今日", f"{_greet}，今日状态", "", body, chips,
+                screen=True, css=SC.FOCUS_CSS,
+                foot="数据在本机计算，离线也能查看，轨迹不会上传。")
+
+
+_PROFILE_SHORT = {"goal": "目标", "weekly_runs": "每周", "injury": "伤病",
+                  "sleep_need_h": "睡眠", "prefer_time": "习惯", "notes": "备注"}
+_FB_TEXT = {"adopted": "采纳了", "useless": "没用"}
+
+
+def profile_page() -> str:
+    """「画像与记忆」页：教练记得的事 + 近 14 天结论与反馈。
+
+    表单逐项提交到 `/__profile/save`（空着就删掉那一项）；下面是
+    decision_log / decision_feedback 的最近记录与采纳率（只读）。
+    """
+    from . import memory as MEM
+
+    rows = []
+    for it in MEM.profile_items():
+        k = str(it.get("key") or "")
+        rows.append(
+            f'<label class="setrow"><span>{esc(_PROFILE_SHORT.get(k, it["label"]))}</span>'
+            f'<input name="{esc(k)}" value="{esc(it["value"])}" '
+            f'placeholder="{esc(it["hint"])}" maxlength="240" '
+            'autocomplete="off"></label>')
+    form = (
+        '<form method="post" action="/__profile/save">'
+        '<div class="card"><h3>教练记得的事</h3>'
+        '<p class="note">填了之后，首页判断和教练建议会参考这些。空着就是没填。</p>'
+        + "".join(rows)
+        + '<div class="setrow"><span></span>'
+          '<button class="btn primary" type="submit">保存</button></div>'
+        '</div></form>')
+
+    sm = MEM.feedback_summary(14)
+    brief = MEM.profile_brief()
+    if sm.get("rated"):
+        line = (f'近 14 天记了 {sm["decisions"]} 条结论，{sm["rated"]} 条有反馈，'
+                f'采纳 {sm["adopted"]} 条、没用 {sm["useless"]} 条，'
+                f'采纳率 {sm["adoption_rate"]}%')
+    elif sm.get("decisions"):
+        line = f'近 14 天记了 {sm["decisions"]} 条结论，还没有人表过态'
+    else:
+        line = "近 14 天还没有结论记录（打开一次今日页就会记一条）"
+    stat = ('<div class="card"><h3>最近 14 天</h3>'
+            f'<p class="note">{esc(line)}</p>'
+            + (f'<p class="tinyline">画像摘要：{esc(brief)}</p>' if brief else "")
+            + '</div>')
+
+    recs = MEM.recent_decisions(days=14, limit=8)
+    if recs:
+        rr = []
+        for d in recs:
+            _dd = str(d.get("day") or "")[5:].replace("-", "/")
+            _fbv = ((d.get("feedback") or {}).get("verdict") or "")
+            _tag = _FB_TEXT.get(_fbv, "未表态")
+            _txt = str(d.get("headline") or "")
+            _act = str(d.get("action") or "")
+            rr.append(
+                f'<div class="setrow"><span>{esc(_dd)}</span>'
+                f'<span>{esc(_txt)}{(" · " + esc(_act)) if _act else ""}'
+                f'　{esc(_tag)}</span></div>')
+        rec_card = ('<div class="card"><h3>最近的结论</h3>'
+                    + "".join(rr) + '</div>')
+    else:
+        rec_card = ""
+
+    body = form + stat + rec_card
+    return page("MEMORY · 画像", "画像与记忆", "教练记得的事，和它最近判断得准不准",
+                body, back=("返回今日", "/"))
+
+
+def weekreview_page() -> str:
+    """周复盘页（`garmin_cn/weekreview.py`）：本周建议 → 回应 → 下周 1 件事。"""
+    from . import weekreview as WR
+
+    return WR.render()
+
+
+def _home_html(m: dict, layout: dict | None = None) -> str:
+    """今日页的模板：只读 `m`，不做任何取数。
+
+    这里不出现 `Store` / `A.` / `M.`——一旦出现，就说明有口径漏回了模板层。
+
+    板块由 `homelayout` 决定：`m` 仍一次算全（各板块共用同一份
+    derive 结果），只是渲染时按用户顺序挑出要显示的那几块。
+    """
+    hero = _hero_block(m)
 
     # ---- 负荷带 60：三个数并列，不是三张卡；每个数都带窗口 ----------------
     load_html = ('<section class="rc-load rc-load-panel">'
@@ -2379,7 +3301,8 @@ def _home_html(m: dict, layout: dict | None = None) -> str:
     # 只留两个数据胶囊：宽屏自动铺成大屏，不再需要第三个按钮。
     # 一图流也不再挂页头：那枚胶囊在横屏大屏里孤零零地压着结论条，
     # 0.6.13 起统一收进「我的」页的低频动作列表。
-    chips = (chip(f"{m['chips']['days']} 天数据") + chip(m["chips"]["sync"]))
+    chips = (chip(f"{m['chips']['days']} 天数据") + chip(m["chips"]["sync"])
+             + _health_chips())
     _hour = dt.datetime.now().hour
     _greet = ("早上好" if 5 <= _hour < 12
               else "下午好" if 12 <= _hour < 18 else "晚上好")
@@ -2776,7 +3699,34 @@ def _plan_progress(row: dict) -> str:
     return ""
 
 
-def _today_plan_card(pl: dict, when: str = "今天") -> str:
+def _plan_mark_form(day: str, mark: str = "") -> str:
+    """今日课次「完成 / 跳过」的 CTA。普通 form POST `/__plan/mark`（网页版改写
+    成 `/app/plan/mark`），不依赖原生桥——改动不需要重打 APK。
+
+    没标 → 两个按钮「完成了」（主）/「今天跳过」；标过 → 只留状态胶囊 +「撤销」。
+    """
+    _next = '<input type="hidden" name="next" value="/plan">'
+    _day = f'<input type="hidden" name="day" value="{esc(day)}">'
+    if mark in ("done", "skip"):
+        # 状态胶囊已经在卡片右上（「已完成」/「已跳过」），这里只留撤销
+        return ('<div class="plan-mark">'
+                '<form method="post" action="/__plan/mark">'
+                + _day + _next +
+                '<input type="hidden" name="mark" value="">'
+                '<button class="btn ghost sm" type="submit">撤销</button></form>'
+                '</div>')
+    return ('<div class="plan-mark">'
+            '<form method="post" action="/__plan/mark">'
+            + _day + _next +
+            '<button class="btn primary sm" type="submit" name="mark" value="done">完成了</button>'
+            '</form>'
+            '<form method="post" action="/__plan/mark">'
+            + _day + _next +
+            '<button class="btn sm" type="submit" name="mark" value="skip">今天跳过</button>'
+            '</form></div>')
+
+
+def _today_plan_card(pl: dict, when: str = "今天", mark: str = "") -> str:
     """今日课表卡片：**课表**只说计划，实际练了什么单列一行。
 
     这里有一条容易搞错的分界：日历里的 `activity` 是「已经做完的记录」，
@@ -2797,6 +3747,11 @@ def _today_plan_card(pl: dict, when: str = "今天") -> str:
     # 状态文案统一走 `_plan_state`（和首页、本周 7 行同一个口径）。
     trained = bool(t.get("trained")) or bool(acts)
     _st, _kind = _plan_state(t)
+    # 用户自己标的「完成 / 跳过」压过推断态：说完成了就是完成了
+    if mark == "done":
+        _st, _kind = "已完成", "ok"
+    elif mark == "skip":
+        _st, _kind = "已跳过", "mute"
     _st_html = f'<span class="pill {esc(_kind)}">{esc(_st)}</span>' if _st else ""
     _prog = _plan_progress(t)
     _prog_html = f'<div class="n">{esc(_prog)}</div>' if _prog else ""
@@ -2836,10 +3791,16 @@ def _today_plan_card(pl: dict, when: str = "今天") -> str:
                     f'{_wd} / {_wt} 次">' + "".join(
                         f'<i class="{"on" if i < _wd else ""}"></i>'
                         for i in range(_wt)) + "</div>")
+        # 完成 / 跳过 CTA：只对「今天」、有课的日子、且还没被活动证实练完时给
+        #（已练过/标过的不必再问；标过的只留撤销）
+        _cta = ""
+        _day = str(t.get("date") or "")[:10]
+        if when == "今天" and _day and (mark or not trained):
+            _cta = _plan_mark_form(_day, mark)
         return (f'<div class="plan-hero"><div class="ph"><div class="t">'
                 f'{esc(_plan_name(it.get("name")))}</div>{_st_html}</div>'
                 + (f'<div class="d">{esc(it.get("detail"))}</div>' if it.get("detail") else "")
-                + f'{_meta_html}{_prog_html}{wseg}{more}{local_tag}</div>')
+                + f'{_meta_html}{_prog_html}{wseg}{more}{local_tag}{_cta}</div>')
 
     nxt = pl.get("next_date")
     if nxt:
@@ -3106,10 +4067,26 @@ def plan_page(qs: dict | None = None, web: bool = False) -> str:
                       f'<b>{_a}</b>（今天是 <b>{_t}</b>）。'
                       '点击下方「刷新计划」同步最新安排；如提示未登录，请先在「我的」连接数据源。</div>'
                       '<div class="pager">' + _btn + '</div>')
+    # 今日课次的「完成 / 跳过」标记（本地 data/plan_marks.json）：快照过期不说「今天」
+    _mark = ""
+    if not m.get("stale"):
+        try:
+            from . import planmark as _PM
+
+            _mark = _PM.get(str((r.get("today") or {}).get("date") or ""))
+        except Exception:      # noqa: BLE001 - 标记文件坏了不影响出页面
+            _mark = ""
     body = (stale_note + _ak_head +
-            sec(_today_hd, _today_plan_card(r, _when)) + steps_section + import_link +
+            sec(_today_hd, _today_plan_card(r, _when, _mark)) + steps_section + import_link +
             sec(_week_hd, f'<div class="wk">{rows}</div>', more=("编辑课表", "/plan/edit")) +
             next_sec +
+            sec("补充训练",
+                '<div class="card"><a href="/posture" style="display:flex;'
+                'align-items:center;gap:12px;text-decoration:none;color:inherit">'
+                '<div style="flex:1;min-width:0"><div class="lab">力量训练</div>'
+                '<div class="note" style="margin-top:2px">体态评估 · 4 周力量方案</div>'
+                '</div><span style="color:var(--ink-3);font-size:18px">›</span>'
+                '</a></div>') +
             sec("计划信息", info) +
             '<div class="pager"><a class="btn primary" href="/plan/edit">编辑本周课表</a>'
             '<a class="btn" href="/plan/draft">查看草稿</a>'
@@ -4293,11 +5270,11 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                      bool(m.get("logged_in") or h.get("logged_in"))),
                     ("huawei_health", bool(hh.get("logged_in"))))
         rest_rows = (
-            row("◍", "AI 模型服务", ai_sub,
+            row(_svg_icon("cpu"), "AI 模型服务", ai_sub,
                 href="/app/ai/settings", tone="b") +
             # 账号卡片：网页版和 App 是同一份 `groupui.account_page`。
-            row("◎", "账号", "昵称、退出、注销", href="/app/account", tone="a") +
-            row("A", "Language / 语言",
+            row(_svg_icon("user"), "账号", "昵称、退出、注销", href="/app/account", tone="a") +
+            row(_svg_icon("globe"), "Language / 语言",
                 "English" if I18N.is_en() else "中文",
                 href="/app/lang", tone="a"))
     else:
@@ -4319,18 +5296,18 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                      bool(m.get("logged_in") or h.get("logged_in"))))
         rest_rows = (
             # 开关自己带 data-act，点它不会顺带打开设置；点行的其它地方才进配置
-            row("◍", "AI 模型服务", ai_sub, act="aiSettings", tone="b", go=False,
+            row(_svg_icon("cpu"), "AI 模型服务", ai_sub, act="aiSettings", tone="b", go=False,
                 switch=("on" if ai_on else "off"), sw_act="aiToggle") +
             # 简洁模式：把「先不用」的模块整个藏起来，而不是灰掉。
             # 灰按钮只会让人去点它试试，然后发现没什么用。
-            row("◐", "简洁模式",
-                ("已开启 · 教练页仅显示今日建议和体重" if _simple
-                 else "已关闭 · 教练页显示全部功能"),
+            row(_svg_icon("toggle"), "简洁模式",
+                ("已开启 · 教练页仅显示「今日」" if _simple
+                 else "已关闭 · 教练页显示今日 / 评估 / 对话"),
                 act="simpleToggle", tone="a", go=False,
                 switch=("on" if _simple else "off"), sw_act="simpleToggle") +
             # 账号是「这台机器连着谁」的一部分，和数据源同组。
-            row("◎", "账号", _acc_desc, href="/account", tone="a") +
-            row("A", "Language / 语言",
+            row(_svg_icon("user"), "账号", _acc_desc, href="/account", tone="a") +
+            row(_svg_icon("globe"), "Language / 语言",
                 "English" if I18N.is_en() else "中文",
                 act="langPicker", tone="a"))
     sources = _src_fold(src_rows, src_keys)
@@ -4354,19 +5331,17 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         _n_tile = "系统通知已关闭"
     else:
         _n_tile = ("上次同步 " + _bg[5:16]) if _bg else "点击发送测试通知"
-    # 设计稿的「偏好」三行：单位与显示 / 通知与提醒 / 隐私与分享。
-    # 每行都接真实页面或真实状态（单位本机固定、通知给系统权限的开/关、
-    # 隐私给分享时默认打码的距离），不做点了没反应的行。
-    _pref_unit = "公里 · 配速"
-    _pref_priv = "首尾各藏 200 m"
-    pref_rows = (
-        row("⌗", "单位与显示", "", href=("/app/sports" if web else "/sports"),
-            tone="a", value=_pref_unit) +
-        # 网页版没有系统通知这件事（跑完提醒是下面那张 webpush 卡），这一行只给 App
-        (("" if web else
-          row("◔", "通知与提醒", "", act="notifyTest", tone="a", go=False,
-              value=_n_tile))) +
-        row("⌾", "隐私与分享", "", href="/privacy", tone="a", value=_pref_priv))
+    # 「偏好」两行已删（2026-12-24 用户核对「点进去和标题没关系、平时用不上」）：
+    # - 「单位与显示」→ /sports 其实是「运动设置」（最大心率/阈值/FTP/心率区间名），
+    #   常用格里已有同名且入口正确；单位本机固定（公里 · 配速），没有可选项；
+    # - 「隐私与分享」→ /privacy 其实是「隐私说明」（政策正文），「关于与诊断」里
+    #   已有「隐私说明 →」；真正的分享脱敏档位是每次分享出图时弹窗选（默认首尾
+    #   各裁 200 m，App 存在 gc_prefs.share_privacy），不是设置页里的一项。
+    # 只留真的是开关状态的一行：通知与提醒（收编了原网格的跑完提醒）。
+    # 网页版没有系统通知这件事（跑完提醒是下面那张 webpush 卡），这一行只给 App。
+    pref_rows = ("" if web else
+                 row(_svg_icon("bell"), "通知与提醒", "", act="notifyTest",
+                     tone="a", go=False, value=_n_tile))
 
     # 常用动作走 2 列网格：每张卡固定 68px，和账号行一样高。
     # 说明文字一律控制在一行内（≤14 字），长文案改去别处说。
@@ -4378,52 +5353,58 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         # 「隐私说明」——它们和上面的 AI 那一行、底部的小组 tab、关于里的
         # 隐私链接完全重复，同一屏出现三次，用户不知道点哪个才是对的。
         tool_tiles = acts_grid([
-            act("⌖", "地图底图",
+            act(_svg_icon("pin"), "地图底图",
                 "已设置 · 显示地图" if _map_on() else "未设置 · 只画轨迹",
                 href="/app/amap"),
             # 路线规划：和 App 同一页（`routeui.render`），规划本身在服务器上算，
             # 手机上走云端接口。放在「地图底图」旁边，因为这两个都是「去哪跑」。
-            act("◈", "路线规划", "按距离生成闭环", href="/app/route"),
-            act("⚙", "运动设置", "心率区间 / FTP", href="/app/sports"),
+            act(_svg_icon("route"), "路线规划", "按距离生成闭环", href="/app/route"),
+            act(_svg_icon("settings"), "运动设置", "心率区间 / FTP", href="/app/sports"),
             # 帮助页现在网页版也有了（`/app/help`，和 App 同一份 `guide.help_page`），
             # 补回这张卡：网页版用户同样会遇到「不会用」，而它们多数是在电脑上。
-            act("?", "使用帮助", "常见问题", href="/app/help"),
+            act(_svg_icon("help"), "使用帮助", "常见问题", href="/app/help"),
         ])
         data_tiles = ""
+        more_tiles = ""
     else:
+        # 三段化（2026-12-24）：「常用」只留 4 格日常最高频的
+        #（导出看板 / 回放素材 / 训练导入 / 运动设置）；其余工具与备份
+        # 折进「关于与诊断」，不再平铺一整屏——入口一个不少。
         tool_tiles = acts_grid([
-            act("◈", "路线规划", "按距离生成闭环", href="/route"),
-            act("▤", "首页模块", "板块与顺序", href="/home-layout"),
-            act("▥", "训练计划", "今日课表与安排", href="/plan"),
-            act("⇪", "导出今日看板", "生成长图", action="export"),
-            act("✂", "回放素材", f"已添加 {_clip_count()} 个素材", action="clips"),
-            act("⌖", "地图底图",
+            act(_svg_icon("download"), "导出今日看板", "生成长图", action="export"),
+            act(_svg_icon("film"), "回放素材", f"已添加 {_clip_count()} 个素材", action="clips"),
+            act(_svg_icon("upload"), "导入到高驰", "预览训练课表", href="/training"),
+            act(_svg_icon("settings"), "运动设置", "心率区间 / FTP", href="/sports"),
+        ])
+        more_tiles = acts_grid([
+            act(_svg_icon("route"), "路线规划", "按距离生成闭环", href="/route"),
+            act(_svg_icon("grid"), "首页模块", "板块与顺序", href="/home-layout"),
+            act(_svg_icon("list"), "训练计划", "今日课表与安排", href="/plan"),
+            act(_svg_icon("pin"), "地图底图",
                 "已设置 · 显示地图" if _map_on() else "未设置 · 只画轨迹",
                 action="amap"),
-            act("⚙", "运动设置", "心率区间 / FTP", href="/sports"),
-            act("⇧", "导入到高驰", "预览训练课表", href="/training"),
-            act("▦", "日历提醒", "同步到日历", action="calendarSync"),
+            act(_svg_icon("calendar"), "日历提醒", "同步到日历", action="calendarSync"),
             # 帮助与诊断放一起：都是「出问题/看不懂时去哪」。帮助在前——
             # 大部分人是「不会用」而不是「有 bug」（2026-12-08 用户反馈）。
-            act("?", "使用帮助", "常见问题与上手指南", href="/help"),
+            act(_svg_icon("help"), "使用帮助", "常见问题与上手指南", href="/help"),
             # 国产 ROM（尤其 ColorOS）的「插件」入口不一定列出普通 AppWidget，
             # 这里直接请求桌面添加，绕过各家的卡片中心。网页没有「桌面」，
             # 这个 data-act 在浏览器里没有落点，只给 App。
-            *([] if web else [act("▦", "桌面小组件", "把今日看板放到桌面",
+            *([] if web else [act(_svg_icon("smartphone"), "桌面小组件", "把今日看板放到桌面",
                                   action="widgetPin")]),
             # 诊断日志从「关于」折叠里提上来：崩溃时能一键复制才有用，
             # 藏在折叠里等于没有（用户复述不清时，这个按钮是唯一的证据来源）。
-            act("!", "诊断日志", "复制排查日志", action="diag"),
+            act(_svg_icon("alert-circle"), "诊断日志", "复制排查日志", action="diag"),
         ])
         # 数据与备份：导出/导入是「换手机保命」的两个动作，放同一排最显眼
         data_tiles = acts_grid([
-            act("⇩", "导出数据", "打包历史与设置", action="dbExport"),
-            act("⇧", "导入数据", "先备份再覆盖", action="dbImport"),
-            act("◫", "导出文件", "查看图片和视频", href="/files"),
+            act(_svg_icon("download"), "导出数据", "打包历史与设置", action="dbExport"),
+            act(_svg_icon("upload"), "导入数据", "先备份再覆盖", action="dbImport"),
+            act(_svg_icon("folder"), "导出文件", "查看图片和视频", href="/files"),
             # 存储查询与清理：入口在这儿，真正统计放到 `/storage` 那一页去做
             # （3GB 目录要 stat 几千个文件，不该塞在 tab 页里每次都算）。
-            act("▤", "存储清理", "旧安装包与导出图", href="/storage"),
-            act("⭡", "检查更新", f"当前 {_vlab}", action="update"),
+            act(_svg_icon("trash"), "存储清理", "旧安装包与导出图", href="/storage"),
+            act(_svg_icon("refresh"), "检查更新", f"当前 {_vlab}", action="update"),
         ])
     # 诊断日志单独一行、样式压低：它只在出问题时才需要，不该抢网格的位置，
     # 但也不能藏进二级菜单——崩溃时用户复述不清，能一键复制才有用。
@@ -4462,7 +5443,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     # 关于与诊断合成一块折叠：这两样都是「装完基本不再看」的东西，
     # 却原来各占一整块（logo + 两段说明 + 一行诊断），加起来接近半屏。
     # 默认收起时只留一行版本号——需要时点开，信息一条不少。
-    about = ('<details class="fold"><summary>关于 · ' + esc(_vlab) +
+    about = ('<details class="fold"><summary>关于与诊断 · ' + esc(_vlab) +
              '<span class="fx">›</span></summary>' + about_inner + '</details>')
 
     # 年报时间状态先算好：方舟皮肤的年度档案卡和默认皮肤的「年报」卡片
@@ -4539,38 +5520,42 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                    '<button class="btn" type="submit">退出登录</button></form>')
         _skin = ('<a class="hact" href="/app/theme" aria-label="选择皮肤" '
                  'title="选择皮肤">' + ico("palette", 18) + '</a>')
+        # 三段化（2026-12-24）：网页版同样只留 账号与数据 / 常用 / 关于与诊断。
+        # 训练小组：底部 tab 只有一格，而**一个用户可能同时在几个组**，
+        # 单组时那一格还会直接被送进组页（2026-11-28 用户报「我的小组
+        # 进不去、没有对应路径」）。网页版在这里给一条明确的路，
+        # 指向「我的小组」列表页，加入/创建也在那一页。
         body = ('<div class="me">' +
                 _ak_prof +
                 _ak_year +
-                sources +
-                _sync_row +
-                sec("设置", rest_rows) +
-                sec("偏好", pref_rows) +
-                # 训练小组：底部 tab 只有一格，而**一个用户可能同时在几个组**，
-                # 单组时那一格还会直接被送进组页（2026-11-28 用户报「我的小组
-                # 进不去、没有对应路径」）。网页版在这里再给一条明确的路，
-                # 指向「我的小组」列表页，加入/创建也在那一页。
-                (sec("训练小组", '<div class="card">' + group_row + '</div>')
-                 if group_row else "") +
+                sec("账号与数据",
+                    sources + _sync_row + rest_rows + pref_rows +
+                    ('<div class="card"><div class="lab">训练小组</div>' + group_row
+                     + '</div>' if group_row else "") +
+                    '<div class="card"><div id="webpush-slot"></div></div>' +
+                    stat_line) +
                 sec("常用", tool_tiles) +
-                sec("跑完提醒", '<div class="card"><div id="webpush-slot"></div></div>') +
-                sec("训练数据", stat_line) +
-                sec("关于", about) +
+                sec("关于与诊断", about) +
                 '<div class="pager">' + _logout + '</div>' +
                 '</div>')
         return page("ME · 我的", "我的", "账号、数据源与隐私", body,
                     chip("网页版"), action=_skin,
                     foot="训练数据保存在你使用的服务器上；可随时删除。")
+    # 三段化（2026-12-24）：账号与数据（数据源折叠 + 设置 4 行 + 通知开关 1 行
+    # + 本地数据一句）/ 常用（4 格）/ 关于与诊断（关于 + 备份 5 格 + 更多工具 8 格，
+    # 折进一个 details，默认收起）。原来 6 段平铺，入口一个不少，只是不再铺满整屏。
+    _about_diag = ('<details class="fold"><summary>关于与诊断 · ' + esc(_vlab) +
+                   '<span class="fx">›</span></summary>' + about_inner +
+                   '<div class="lab" style="margin:14px 0 6px">数据与备份</div>'
+                   + data_tiles +
+                   '<div class="lab" style="margin:14px 0 6px">更多工具</div>'
+                   + more_tiles + '</details>')
     body = ('<div class="me">' +
             _ak_prof +
             _ak_year +
-            sources +
-            sec("设置", rest_rows) +
-            sec("偏好", pref_rows) +
+            sec("账号与数据", sources + rest_rows + pref_rows + stat_line) +
             sec("常用", tool_tiles) +
-            sec("数据与备份", data_tiles) +
-            sec("本地数据", stat_line) +
-            sec("关于", about) +
+            _about_diag +
             '</div>')
     _skin = ('<a class="hact" href="/theme" aria-label="选择皮肤" '
              'title="选择皮肤">' + ico("palette", 18) + '</a>')
@@ -4638,7 +5623,7 @@ def files_page(root: Path) -> str:
         # 想打开文件还得躲着它们点，是这套交互最别扭的地方。
         rows += (f'<div class="row pick" data-href="{esc(href)}">'
                  f'<input type="checkbox" class="ck" value="{esc(p.name)}">'
-                 f'<span class="ic b">▤</span>'
+                 f'<span class="ic b">{_svg_icon("folder")}</span>'
                  f'<span class="tx"><span class="t">{esc(title)}</span>'
                  f'<span class="d">{esc(group)} · {esc(kind)} · {esc(when)} · '
                  f'{esc(_size(p.stat().st_size))}</span></span>'

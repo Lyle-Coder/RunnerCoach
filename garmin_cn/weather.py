@@ -22,30 +22,27 @@ def ok(wx) -> bool:
 
 
 def fetch(activity_id) -> dict | None:
-    """取一次天气。票死了就续签重试（和同步同一套口径）。
+    """取一次天气。走统一取数入口（fetch.call）：续签重试、失败归类、记账都在那里。
 
-    **必须兜 `_renew_client()`**：手机上的 `JWT_WEB` 只有几小时有效，票过期
+    **必须兜 `appapi._renew_client`**：手机上的 `JWT_WEB` 只有几小时有效，票过期
     但 SSO 会话还在时，`_client()` 照样返回一个能发请求的 client，只是每个
     请求都 401。同步早就补了「续签再重试」，这里没补就会静默返回 None ——
-    表现正是「天气一直补不上」。
+    表现正是「天气一直补不上」。现在续签作为 renew 传给 fetch.call：只在
+    401 类失败后调一次，续上的新 client 会作为 ticket 传回 _attempt。
     """
     from . import appapi
+    from . import fetch as F
     from .activity import build_weather
 
     aid = str(activity_id)
-    for getter in (appapi._client, appapi._renew_client):
-        try:
-            client = getter()
-        except Exception:      # noqa: BLE001 - 没登录/没网：换下一条路
-            continue
-        if client is None:
-            continue
-        try:
-            return build_weather(client.get(
-                f"/activity-service/activity/{aid}/weather", timeout=6, retries=1))
-        except Exception:      # noqa: BLE001 - 401/超时都算这条没成
-            continue
-    return None
+
+    def _attempt(ticket):
+        client = ticket if ticket is not None else appapi._client()
+        return build_weather(client.get(
+            f"/activity-service/activity/{aid}/weather", timeout=6, retries=1))
+
+    res = F.call("garmin", "weather", _attempt, renew=appapi._renew_client, valid=ok)
+    return res["value"] if res["ok"] else None
 
 
 def ensure(activity_id, detail: dict | None, save=None) -> dict | None:

@@ -58,7 +58,8 @@ body{margin:0;color:var(--ink);background:
 .tabs{display:flex;gap:4px;margin-bottom:20px}
 .tabs button{flex:1;height:44px;border:1px solid var(--line);border-radius:var(--r-1);
   background:var(--surface);color:var(--ink-2);font:inherit;font-size:14px;
-  font-weight:500;cursor:pointer;transition:opacity .14s,transform .14s}
+  font-weight:500;cursor:pointer;
+  transition:opacity .14s,transform .14s,background-color .16s,border-color .16s,color .16s}
 .tabs button:active{transform:scale(.98)}
 .tabs button.on{background:var(--brand-soft);border-color:var(--line-brand);
   color:var(--ink);font-weight:600}
@@ -100,7 +101,8 @@ body{margin:0;color:var(--ink);background:
 /* ---- 按钮 ---- */
 .btn{border:1px solid var(--line-strong);background:var(--surface-2);color:var(--ink);
   border-radius:var(--r-1);padding:9px 14px;font-size:14px;font-weight:500;font-family:inherit;
-  cursor:pointer;white-space:nowrap;transition:opacity .14s,transform .14s}
+  cursor:pointer;white-space:nowrap;
+  transition:opacity .14s,transform .14s,background-color .16s,border-color .16s,color .16s}
 .btn:active{opacity:.82;transform:scale(.98)}
 .btn.primary{background:var(--brand);border-color:transparent;color:var(--ink-inv);
   font-weight:600;box-shadow:0 1px 0 rgba(255,255,255,.18) inset}
@@ -148,7 +150,9 @@ svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
 /* ---- 对话 ---- */
 .chat{display:flex;flex-direction:column;gap:10px;min-height:40vh}
 .msg{max-width:86%;padding:10px 13px;border-radius:14px;font-size:14px;
-  line-height:1.65;white-space:pre-wrap;word-break:break-word}
+  line-height:1.65;white-space:pre-wrap;word-break:break-word;
+  animation:rc-msg .18s ease-out both}
+@keyframes rc-msg{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 .msg.u{align-self:flex-end;background:var(--brand);color:var(--ink-inv);
   border-bottom-right-radius:5px}
 .msg.a{align-self:flex-start;background:var(--surface);border:1px solid var(--line);
@@ -169,11 +173,19 @@ svg.spark{width:100%;height:96px;display:block;margin:2px 0 6px}
   border:1px dashed var(--line);color:var(--ink-3);font-size:12px;
   padding:5px 10px;border-radius:10px}
 .chat .more{align-self:center;margin:2px auto 4px;color:var(--ink-3);border-style:dashed}
+.chat-ev{align-self:flex-start;max-width:86%;display:flex;flex-wrap:wrap;
+  gap:6px;align-items:center;margin-top:-4px;padding:0 2px}
+.chat-ev .eb{font-size:11px;color:var(--ink-3)}
+.chat-ev .evc{font-size:11px;line-height:1.5;color:var(--ink-3);
+  border:1px solid var(--line);border-radius:var(--r-pill);padding:2px 8px;
+  background:var(--surface)}
+.chat-lnk{align-self:flex-start;margin-top:2px;text-decoration:none}
 .quick{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px;justify-content:center}
 .quick button{border:1px solid var(--line);background:var(--surface-2);
   border-radius:var(--r-pill);padding:7px 12px;font-size:12px;color:var(--ink-2);
   font-family:inherit;cursor:pointer;min-height:40px;display:inline-flex;
-  align-items:center}
+  align-items:center;transition:background-color .16s,border-color .16s,transform .14s}
+.quick button:active{transform:scale(.97)}
 .composer{position:sticky;bottom:0;background:linear-gradient(180deg,transparent 0%,var(--bg) 32%);
   padding:10px 0 calc(10px + env(safe-area-inset-bottom))}
 .composer .row{display:flex;gap:8px;align-items:flex-end;background:var(--surface);
@@ -277,6 +289,9 @@ details.adv[open] summary{margin-bottom:8px}
 .sk{border-radius:10px;background:linear-gradient(90deg,var(--surface-2) 25%,var(--surface-3) 37%,var(--surface-2) 63%);
   background-size:400% 100%;animation:sh 1.2s ease infinite}
 .foot{text-align:center;font-size:11px;color:var(--ink-3);line-height:1.7;margin-top:24px}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important}
+}
 """
 
 BODY = """
@@ -1053,6 +1068,28 @@ function buildAdvice(home) {
     const b = el('button', 'btn sm', '重新生成');
     b.onclick = () => load(true);
     bar.appendChild(b);
+    /* 这条建议有没有用：采纳 / 没用落到记忆层（kind='coach'），周复盘 / 周报卡 /
+       年报按同一条链读；表过态就回显，仍可改主意。decision_id 由 /ai/daily 返回。 */
+    if (j.decision_id) {
+      const st = el('span', 'dim small',
+        j.feedback === 'adopted' ? '已采纳'
+          : (j.feedback === 'useless' ? '没用' : '这条建议：'));
+      st.style.marginLeft = '10px';
+      bar.appendChild(st);
+      ['adopted', 'useless'].forEach(function (v) {
+        if (j.feedback === v) return;
+        const bt = el('button', 'btn sm', v === 'adopted' ? '采纳' : '没用');
+        bt.style.marginLeft = '6px';
+        bt.onclick = async function () {
+          bt.disabled = true;
+          const r = await api('feedback', {id: j.decision_id, verdict: v});
+          if (!r.ok) { st.textContent = r.error || '没记上'; bt.disabled = false; return; }
+          j.feedback = v;
+          paint(j);
+        };
+        bar.appendChild(bt);
+      });
+    }
     body.appendChild(bar);
   }
 
@@ -1163,19 +1200,26 @@ async function viewToday(force) {
      指标，慢好几百毫秒——不能让它挡在「随手记一口」前面。 */
   const home = await loadHome();
   const meal = buildMeal(home);
+  const weightBlock = buildWeightBlock();   // 原「体重」段控：并进今日页
   const frag = document.createDocumentFragment();
   frag.appendChild(meal.card);
   frag.appendChild(buildAdvice(home));
   frag.appendChild(buildReview(home));
+  frag.appendChild(weightBlock.card);
   v.replaceChildren(frag);
 
   loadStatus().then(today => {
     meal.setTarget(today);
+    weightBlock.paint(today);
     const items = (((today || {}).plan || {}).today || {}).items || [];
     const course = items.map(x => x.name).filter(Boolean).join(' · ');
     const rd = (today || {}).readiness || {};
     setHead(kick, course || '今天',
             [rd.score != null ? '恢复度 ' + rd.score : '', rd.verdict || '']);
+    if (STATE.jumpWeight) {
+      STATE.jumpWeight = false;
+      try { weightBlock.card.scrollIntoView({block: 'start'}); } catch (e) { /* 忽略 */ }
+    }
   });
 }
 
@@ -1254,7 +1298,7 @@ async function viewAbility(force) {
   }
 }
 
-/* ---------------- 体重 ---------------- */
+/* 折线小图：体重块（以及别处按需）用；points 是 [{date, weight}]。 */
 function spark(points, key) {
   const W = 320, H = 96, P = 8;
   if (!points || points.length < 2) return el('div', 'note', '至少有两次记录才能看到趋势。');
@@ -1279,122 +1323,64 @@ function spark(points, key) {
   return svg;
 }
 
-/* ---------------- 体重 ---------------- */
-function weightHeadParts(j) {
-  const pts = j.points || [];
-  const last = pts.length ? pts[pts.length - 1] : null;
-  const dl = Number(j.delta_total || 0);
-  const dw = Number(j.delta_per_week || 0);
-  const big = (last && last.weight != null) ? (Number(last.weight)).toFixed(1) + ' kg' : '—';
-  return ['体重 · 最近 ' + (j.days || 60) + ' 天', big, [
-    (dl > 0 ? '+' : '') + dl.toFixed(1) + ' kg',
-    (dw > 0 ? '+' : '') + dw.toFixed(2) + ' kg/周',
-    (j.stale_days ? '已 ' + j.stale_days + ' 天没称' : '')
-  ]];
-}
-
-async function viewWeight(force) {
-  const v = $('#view');
-  if (cache.weight && !force) {
-    if (cache.weightHead) setHead(cache.weightHead[0], cache.weightHead[1], cache.weightHead[2]);
-    v.replaceChildren(cache.weight);
-    return;
-  }
-  v.replaceChildren(el('div', 'card', ''));
-  v.firstChild.appendChild(skeletons(4));
-
-  const j = await api('weight', {days: 60, force: !!force});
-  if (!j.ok) {
-    setHead('体重 · 最近 60 天', '—', []);
-    const box = el('div');
-    box.appendChild(errBox(j, () => viewWeight(false)));
-    v.replaceChildren(box);
-    return;
-  }
-  const hp = weightHeadParts(j);
-  setHead(hp[0], hp[1], hp[2]);
-  cache.weightHead = hp;
-
-  const pts = j.points || [];
-  const last = pts.length ? pts[pts.length - 1] : null;
-  const frag = document.createDocumentFragment();
-
-  /* ① 曲线先出来：这一页最常被打开的理由是「我今天多少斤」，不是解读。 */
-  const c1 = el('div', 'card');
-  c1.appendChild(spark(pts, 'weight'));
-  if (pts.length) {
-    const foot = el('div', 'mfoot');
-    foot.appendChild(el('span', 'dim small',
-      (pts[0].date || '—') + ' → ' + (last.date || '—')));
-    foot.appendChild(el('span', 'dim small', pts.length + ' 次称重'));
-    c1.appendChild(foot);
-  }
-  frag.appendChild(c1);
-
-  /* ② 解读：慢的那一张，自己转圈，不挡曲线。 */
-  const c2 = el('div', 'card');
+/* ---------------- 体重块（原「体重」段控，并入今日页） ----------------
+   曲线来自 /api/v1/today 的 body.series（本地、不依赖模型），解读再异步补
+   /ai/weight；没配模型只显示曲线，不显示错误框（曲线本身就有用）。 */
+function buildWeightBlock() {
+  const card = el('div', 'card');
   const head = el('header');
-  head.appendChild(el('span', 'eyebrow', '解读'));
-  const meta = el('span', 'dim small',
-    (j.cached ? '缓存 · ' : '') + (j.model || '') + (j.elapsed ? ' · ' + j.elapsed + 's' : ''));
+  head.appendChild(el('span', 'eyebrow', '体重'));
+  const meta = el('span', 'dim small', '');
   head.appendChild(meta);
-  c2.appendChild(head);
-  c2.appendChild(el('b', 'dhead', esc(j.summary || '体重趋势')));
-  const mkList = (arr, cls, mark) => {
-    if (!(arr || []).length) return;
-    const ul = el('ul', 'list');
-    ul.style.marginTop = '9px';
-    arr.forEach(t => {
-      const li = el('li');
-      li.appendChild(el('span', 'ic ' + cls, mark));
-      li.appendChild(el('span', null, esc(t)));
-      ul.appendChild(li);
-    });
-    c2.appendChild(ul);
-  };
-  mkList(j.actions, 'yes', '✓');
-  mkList(j.cautions, 'warn', '!');
-  if (j.rate_verdict) {
-    const d = el('details', 'det');
-    d.appendChild(el('summary', null, '这个速度合适吗'));
-    d.appendChild(el('div', null, esc(j.rate_verdict)));
-    c2.appendChild(d);
-  }
-  const bar = el('div');
-  bar.style.marginTop = '10px';
-  const rb = el('button', 'btn sm', '重新分析');
-  rb.onclick = () => viewWeight(true);
-  bar.appendChild(rb);
-  c2.appendChild(bar);
-  frag.appendChild(c2);
+  card.appendChild(head);
+  const body = el('div');
+  card.appendChild(body);
+  let filled = false;
 
-  /* ③ 吃法：目标四格 + 一句话。 */
-  if (j.nutrition || (j.target && j.target.target_kcal)) {
-    const c3 = el('div', 'card');
-    c3.appendChild(el('div', 'c-lvl3', '饮食建议'));
-    if (j.nutrition) c3.appendChild(el('div', 'c-why', esc(j.nutrition)));
-    const t = j.target || {};
-    if (t.target_kcal) {
-      const kv = el('div', 'kv');
-      [['热量', t.target_kcal + '', 'kcal'], ['蛋白', t.protein_g + '', 'g'],
-       ['碳水', t.carb_g + '', 'g'], ['脂肪', t.fat_g + '', 'g']].forEach(([k, v, u]) => {
-        const d = el('div');
-        d.appendChild(el('div', 'v', esc(v)));
-        d.appendChild(el('div', 'k', k + ' · ' + u));
-        kv.appendChild(d);
-      });
-      c3.appendChild(kv);
+  function paint(today) {
+    const b = (today || {}).body || {};
+    const ser = (b.series || []).map(p => ({date: p.date, weight: p.kg}));
+    if (b.weight != null) {
+      meta.textContent = Number(b.weight).toFixed(1) + ' kg'
+        + (b.stale_days ? ' · 已 ' + b.stale_days + ' 天没称' : '');
     }
-    frag.appendChild(c3);
+    if (filled) return;
+    filled = true;
+    if (ser.length >= 2) {
+      body.appendChild(spark(ser, 'weight'));
+      const foot = el('div', 'mfoot');
+      foot.appendChild(el('span', 'dim small',
+        (ser[0].date || '—') + ' → ' + (ser[ser.length - 1].date || '—')));
+      foot.appendChild(el('span', 'dim small', ser.length + ' 次称重'));
+      body.appendChild(foot);
+    } else if (b.weight != null) {
+      body.appendChild(el('div', 'note',
+        '最近体重 ' + Number(b.weight).toFixed(1) + ' kg（至少两次记录才能画趋势）。'));
+    } else {
+      body.appendChild(el('div', 'note',
+        '还没有体重记录。连接体重秤或导入 CSV 后这里会出现曲线。'));
+    }
+    /* 解读要模型：没开/没配就到此为止，不显示报错（曲线本身已经有用）。 */
+    const c = STATE.config || {};
+    if (c.ai_enabled === false || !c.configured) return;
+    api('weight', {days: 60}).then(j => {
+      if (!j.ok) return;
+      const box = el('div');
+      box.style.marginTop = '10px';
+      box.appendChild(el('div', 'c-lvl3', esc(j.summary || '体重趋势')));
+      (j.actions || []).forEach(t => box.appendChild(el('div', 'note', '✓ ' + esc(t))));
+      (j.cautions || []).forEach(t => box.appendChild(el('div', 'note', '! ' + esc(t))));
+      body.appendChild(box);
+    });
   }
-
-  cache.weight = frag;
-  v.replaceChildren(frag);
+  return {card: card, paint: paint};
 }
 
 
 /* ---------------- 对话 ---------------- */
-const QUICK = ['今天的心率区间怎么控制？', '这周跑量是不是加太快了？', '比赛前两周该怎么减量？'];
+/* 快捷问 / 依据芯片名由服务端按语言注入（coachqa.suggestions / ev_label_map），
+   不在这里写死——中英文两套 UI 共用一份，规则层改词这里自动跟上。 */
+const QUICK = __QUICK__;
 
 /* 历史只在服务端：每次进对话页都拉一遍，页面里的 CHAT 只是渲染缓存。
    以前 CHAT 是唯一存储，切一次 tab 回来就空了。 */
@@ -1403,7 +1389,9 @@ async function loadChatHistory(more) {
     const off = more ? (STATE.chatLoaded || 0) : 0;
     const j = await api('chat_history', {limit: 80, offset: off});
     if (!j.ok) return;
-    const got = (j.messages || []).map(m => ({role: m.role, content: m.content, ts: m.ts}));
+    const got = (j.messages || []).map(m => ({role: m.role, content: m.content,
+      ts: m.ts, ev: (m.evidence && m.evidence.length) ? m.evidence : null,
+      lk: m.link || null}));
     CHAT = more ? got.concat(CHAT) : got;
     STATE.chatLoaded = j.offset || CHAT.length;   // 已加载条数，下次翻更早从这继续
     STATE.chatMore = !!j.has_more;
@@ -1422,9 +1410,84 @@ function chatToBottom() {
   });
 }
 
+/* 没配模型时的「对话」：不是去设置模型的死胡同，而是把今天的三条证据
+   + 一个动作直接给出来（规则判断，本地就有，与首页同一份 todayapi.evidence）；
+   配好模型才出现输入框。 */
+const EV_NAME = __EV_NAME__;
+
+/* 一条回答引用的证据：气泡下的小芯片。每颗 chip 的 data-ev / title 是
+   Evidence 编号（ev:日期:键），点开溯源或做测试都能对回 todayapi.evidence。 */
+function evRow(evs) {
+  const wrap = el('div', 'chat-ev');
+  wrap.appendChild(el('span', 'eb', '依据'));
+  (evs || []).forEach(e => {
+    if (!e || !e.key) return;
+    const chip = el('span', 'evc', esc((EV_NAME[e.key] || e.key) + ' ' + evText(e)));
+    chip.title = e.id || '';
+    chip.dataset.ev = e.id || '';
+    wrap.appendChild(chip);
+  });
+  return wrap;
+}
+
+function evText(ev) {
+  if (!ev || ev.method === 'missing' || ev.value == null) return '—';
+  const v = Number(ev.value);
+  /* 小数位：<10 的保留两位（负荷比 1.18 不能显示成 1.2），更大的留一位（睡眠 7.03 h） */
+  let t = isFinite(v)
+    ? (Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v))
+       : (Math.abs(v) < 10 ? String(Number(v.toFixed(2))) : v.toFixed(1)))
+    : String(ev.value);
+  if (ev.unit) t += ' ' + ev.unit;
+  if (ev.method === 'estimated') t += '（估）';
+  return t;
+}
+
+function renderChatLocal(today) {
+  const frag = document.createDocumentFragment();
+  const card = el('div', 'card');
+  const head = el('header');
+  head.appendChild(el('span', 'eyebrow', '今天的三条证据'));
+  card.appendChild(head);
+  const by = {};
+  ((today || {}).evidence || []).forEach(e => { if (e && e.key) by[e.key] = e; });
+  const want = ['readiness', 'sleep_score', 'sleep_total_h', 'hrv_night',
+                'resting_hr', 'load_acwr'];
+  const picked = want.filter(k => by[k] && by[k].method !== 'missing'
+    && by[k].value != null).slice(0, 3);
+  if (picked.length) {
+    const ul = el('ul', 'list');
+    ul.style.marginTop = '9px';
+    picked.forEach(k => {
+      const li = el('li');
+      li.appendChild(el('span', 'ic yes', '•'));
+      li.appendChild(el('span', null, esc((EV_NAME[k] || k) + ' ' + evText(by[k]))));
+      ul.appendChild(li);
+    });
+    card.appendChild(ul);
+  } else {
+    card.appendChild(el('div', 'note', '今天的数值还没同步上来，同步后这里会列出三条依据。'));
+  }
+  const dec = (today || {}).decision || {};
+  if (dec.action) {
+    const a = el('div');
+    a.style.marginTop = '10px';
+    a.appendChild(el('div', 'c-lvl3', '今天的一个动作'));
+    a.appendChild(el('div', 'focus', esc(dec.action)));
+    card.appendChild(a);
+  }
+  frag.appendChild(card);
+  return frag;
+}
+
 async function viewChat() {
   setHead('教练 · 对话', '问教练', []);
   STATE.chatLoaded = 0;          // 每次进页面都从最新一批重新拉，避免越翻越乱
+  const c = STATE.config || {};
+  /* 没配模型也照样能问：高频问题走本地规则问答（问 → 证据 → 动作），
+     答不了的直说不确定，不再是一句死胡同。 */
+  STATE.chatLocal = !!(c.ai_enabled === false || !c.configured);
+  if (STATE.chatLocal) await loadStatus();   // 空态要画「今天的三条证据」
   await loadChatHistory(false);
   renderChat();
   chatToBottom();
@@ -1435,9 +1498,12 @@ function renderChat() {
   const frag = document.createDocumentFragment();
   const box = el('div', 'chat');
   if (!CHAT.length) {
+    if (STATE.chatLocal) box.appendChild(renderChatLocal(STATE.today || {}));
     const e = el('div', 'empty');
-    e.appendChild(el('b', null, '问点什么'));
-    e.appendChild(el('div', null, '可以问今天怎么练，或结合恢复度、睡眠和体重记录聊聊训练安排。'));
+    e.appendChild(el('b', null, STATE.chatLocal ? '直接问我' : '问点什么'));
+    e.appendChild(el('div', null, STATE.chatLocal
+      ? '没配模型也能问：按今天的证据回答，每个数字下面都挂着依据；配好模型可以自由追问。'
+      : '可以问今天怎么练，或结合恢复度、睡眠和体重记录聊聊训练安排。'));
     const q = el('div', 'quick');
     QUICK.forEach(t => {
       const b = el('button', null, esc(t));
@@ -1445,6 +1511,14 @@ function renderChat() {
       q.appendChild(b);
     });
     e.appendChild(q);
+    if (STATE.chatLocal) {
+      const bar = el('div');
+      bar.style.marginTop = '10px';
+      const b = el('button', 'btn sm', '配置模型');
+      b.onclick = openSheet;
+      bar.appendChild(b);
+      e.appendChild(bar);
+    }
     box.appendChild(e);
   } else {
     if (STATE.chatMore) {
@@ -1458,7 +1532,15 @@ function renderChat() {
       box.appendChild(el('div', 'msg sys',
         '更早的 ' + (STATE.digest.upto || 0) + ' 条已收进摘要，后面的回答会带上它'));
     }
-    CHAT.forEach(m => box.appendChild(el('div', 'msg ' + (m.role === 'user' ? 'u' : 'a'), renderRich(m.content))));
+    CHAT.forEach(m => {
+      box.appendChild(el('div', 'msg ' + (m.role === 'user' ? 'u' : 'a'), renderRich(m.content)));
+      if (m.role !== 'user' && m.ev && m.ev.length) box.appendChild(evRow(m.ev));
+      if (m.role !== 'user' && m.lk && m.lk.href) {
+        const a = el('a', 'btn sm chat-lnk', esc(m.lk.label || '打开'));
+        a.href = m.lk.href;
+        box.appendChild(a);
+      }
+    });
   }
   frag.appendChild(box);
 
@@ -1499,7 +1581,9 @@ async function send(text) {
     v.querySelector('.chat').appendChild(box);
     return;
   }
-  CHAT.push({role: 'assistant', content: j.reply});
+  CHAT.push({role: 'assistant', content: j.reply,
+             ev: (j.evidence && j.evidence.length) ? j.evidence : null,
+             lk: j.link || null});
   if (j.archived) await loadChatHistory();   // 刚归档过，摘要变了，顺手刷新
   renderChat();
   chatToBottom();
@@ -1765,16 +1849,15 @@ function refreshSub() {
 }
 
 function switchTab(t) {
-  // 备赛（/event）和力量（/posture）都是独立文档，只能整页跳过去。
-  // 以前备赛没有任何入口，只能在导入 GPX 之后被动跳一次，等于做完没人能进。
-  if (t === 'event') { location.href = '/event'; return; }
-  if (t === 'posture') { location.href = '/posture'; return; }
+  /* 6 段控 → 3 段（今日 / 评估 / 对话）之后：体重块并入今日页；
+     /ai#weight 这类旧链接落到今日页并滚到体重块；备赛在赛事页、力量在计划页，
+     整页跳转都挪到那两处入口，不再占教练页的段控。 */
+  if (t === 'weight') { STATE.jumpWeight = true; t = 'today'; }
   STATE.tab = t;
   cache.abilitySeq = (cache.abilitySeq || 0) + 1;   // 切走就取消上一页的懒补循环
   if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t);
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === t));
   if (t === 'today') viewToday(false);
-  if (t === 'weight') viewWeight(false);
   if (t === 'ability') viewAbility(false);
   if (t === 'chat') viewChat();
 }
@@ -1857,7 +1940,9 @@ document.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => pay(b.dat
   const h = (location.hash || '').replace('#', '');
   // 简洁模式下「对话 / 备赛 / 力量」的按钮根本不存在：按 DOM 判断，
   // 别用写死的白名单——否则 hash 指到被关掉的 tab 会白屏。
-  const start = document.querySelector('#tabs button[data-v="' + h + '"]') ? h : 'today';
+  const hasBtn = v => !!document.querySelector('#tabs button[data-v="' + v + '"]');
+  // 旧链接 /ai#weight 仍可用：落到今日页并滚到体重块
+  const start = hasBtn(h) ? h : (h === 'weight' ? 'weight' : 'today');
   switchTab(start);
   if (h === 'settings') setTimeout(openSheet, 200);
   // 首次没配好，直接引导到设置
@@ -1874,23 +1959,32 @@ def render(state: dict | None = None) -> str:
 
     _theme_css = _TH.css()
     _theme_bg = _TH.meta_color()
-    # 简洁模式：只留「今日 / 体重」。备赛、力量、对话都是「先不用」的模块，
-    # 按钮不出现比灰掉更干净——灰按钮只会让人去点它试试。
+    # 教练页 3 段控（2026-12-24 收口）：今日 / 评估 / 对话。
+    # 体重并进今日页的「体重」块；备赛入口在赛事页（/event）；力量训练入口
+    # 在计划页（/posture）——它们不再是教练页的段控（6 段控 → 3 段）。
+    # 简洁模式只留「今日」：今日页里已经有饮食 / 建议 / 解读 / 体重。
     try:
         from . import appapi as _A
 
         _simple = _A.simple_mode()
     except Exception:
         _simple = False
-    _tabs = [("today", "今日"), ("weight", "体重")]
+    _tabs = [("today", "今日")]
     if not _simple:
-        # 评估是本地计算，不依赖模型服务；简洁模式仍只留今日/体重。
-        _tabs += [("ability", "评估"), ("chat", "对话"), ("event", "备赛"),
-                  ("posture", "力量")]
+        # 评估是本地计算，不依赖模型服务；简洁模式只留今日一个段控。
+        _tabs += [("ability", "评估"), ("chat", "对话")]
     _tabs_html = "".join(
         f'<button data-v="{k}"{" class=\"on\"" if i == 0 else ""}>{v}</button>'
         for i, (k, v) in enumerate(_tabs))
     body = BODY.replace("__TABS__", _tabs_html)
+    # 对话层的中英文文案：快捷问与依据芯片名从 coachqa 取（单源 + 跟着语言走）
+    try:
+        from . import coachqa as _CQ
+
+        _js = JS.replace("__QUICK__", json.dumps(_CQ.suggestions(), ensure_ascii=False))
+        _js = _js.replace("__EV_NAME__", json.dumps(_CQ.ev_label_map(), ensure_ascii=False))
+    except Exception:          # noqa: BLE001 - 规则层坏了不影响整页
+        _js = JS.replace("__QUICK__", "[]").replace("__EV_NAME__", "{}")
     # 装饰层：教练页是自包含模板，不走 ui.page()，这里单独注入。
     # 只有主题声明了 ART 才有内容，默认皮肤零开销。
     from . import ornament as _ORN
@@ -1925,6 +2019,6 @@ def render(state: dict | None = None) -> str:
 {_lt}
 {body}
 <div style="display:none" id="boot">{_h.escape(json.dumps({"date": today}, ensure_ascii=False))}</div>
-<script>{JS}</script>
+<script>{_js}</script>
 {I18N.client_js()}
 </body></html>""")

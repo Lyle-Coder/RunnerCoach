@@ -718,6 +718,7 @@ def _webify(html: str) -> str:
         # `/app/plan/*`（会话鉴权），由 `_plan_op_post` → `web_plan.py` 子进程执行。
         # 表单的 action 必须逐条改：漏一条就是「点了没反应 / 掉到落地页」。
         # 先长后短、先具体后笼统，避免 `/plan/edit` 被 `/plan` 吃掉。
+        ('action="/__plan/mark"', 'action="/app/plan/mark"'),
         ('action="/__plan/push"', 'action="/app/plan/push"'),
         ('action="/__plan/save"', 'action="/app/plan/save"'),
         ('action="/__plan/generate"', 'action="/app/plan/generate"'),
@@ -753,6 +754,8 @@ def _webify(html: str) -> str:
         # location.href 跳过去。网页版的地址在 /app 下，不改写就是 404。
         ("location.href = '/event'", "location.href = '/app/event'"),
         ("location.href = '/posture'", "location.href = '/app/posture'"),
+        # 教练页段控收成 3 段后，力量入口挪进计划页（href 链接，不是 location.href）
+        ('href="/posture"', 'href="/app/posture"'),
         ("fetch('/__posture/assess", "fetch('/app/posture/assess"),
         ("fetch('/__posture/clear'", "fetch('/app/posture/clear'"),
         # 教练页「拍照 / 描述」：网页版没有原生桥，改上传到 /app/meal/est
@@ -772,6 +775,16 @@ def _webify(html: str) -> str:
         # 皮肤页：皮肤选择页上的那张表单打的是 App 的 `/__theme`（只认回环），
         # 网页版换成 `/app/theme`，页面本身同一份 `ui.theme_page`。
         ('action="/__theme"', 'action="/app/theme"'),
+        # 焦点首页的换一个/固定/恢复自动 + 首屏动作计时（2026-12-24 起默认首页）：
+        # App 打 /__focus/*，网页版换 /app/focus/*，落盘由 native 子进程写用户目录。
+        ('action="/__focus/', 'action="/app/focus/'),
+        ('"/__focus/event"', '"/app/focus/event"'),
+        # 画像与记忆页：App 打 /profile 与 /__profile/save，网页版在 /app 下
+        ('action="/__profile/save"', 'action="/app/profile/save"'),
+        ('href="/profile"', 'href="/app/profile"'),
+        # 周复盘：页面与反馈后的回跳地址都在 /app 下
+        ('href="/weekreview"', 'href="/app/weekreview"'),
+        ('value="/weekreview"', 'value="/app/weekreview"'),
         ('href="/theme"', 'href="/app/theme"'),
         ('href="/"', 'href="/app"'),
     )
@@ -4393,6 +4406,79 @@ def _skin_page(handler, me, qs: dict) -> None:
     _send_html(handler, _shell(html, "/app/me"))
 
 
+def _weekreview_page(handler, me, qs: dict) -> None:
+    """周复盘（网页版）：和 App 同一份 weekreview.render，渲染走子进程。"""
+    uid = int(me["user_id"])
+    html = _render(uid, "weekreview", qs)
+    return _send_html(handler, _shell(html, "", _banner(uid)))
+
+
+def _profile_page(handler, me, qs: dict) -> None:
+    """画像与记忆（网页版）：和 App 同一份 ui.profile_page，渲染走子进程。
+
+    渲染子进程按 GARMIN_HOME 读这个用户自己的库，表单里的数据就是他的。
+    """
+    uid = int(me["user_id"])
+    html = _render(uid, "profile", qs)
+    return _send_html(handler, _shell(html, "/app/me", _banner(uid)))
+
+
+def _profile_post(handler, me, form: dict) -> None:
+    """保存画像（网页版）：走 native 子进程的 appapi.memory_action。"""
+    uid = int(me["user_id"])
+    payload = {k: (v[0] if v else "") for k, v in form.items()}
+    out = _api_call(uid, "native", {
+        "fn": "memory_action",
+        "args": ["profile", json.dumps(payload, ensure_ascii=False)],
+    })
+    if not out.get("ok"):
+        return _redirect(handler, "/app/profile?msg=" + urllib.parse.quote(
+            "没存上：" + str(out.get("error") or "未知原因")))
+    return _redirect(handler, "/app/profile")
+
+
+def _focus_post(handler, me, form: dict, act: str) -> None:
+    """焦点首页写动作（网页版）。状态在用户自己的 data/home_focus.json，
+    父进程是多用户的，所以走 native 子进程
+    （`appapi.focus_action`，和 `/__focus/*` 同一套状态与埋点）。"""
+    uid = int(me["user_id"])
+    vals = {k: (form.get(k) or [""])[0]
+            for k in ("ctx", "to", "topic", "k", "ms", "id", "verdict", "key")}
+    if act == "feedback":
+        # 结论反馈（采纳 / 没用）：和 App 一样写 memory.decision_feedback
+        out = _api_call(uid, "native", {
+            "fn": "memory_action",
+            "args": ["feedback", json.dumps({"id": vals["id"],
+                                             "verdict": vals["verdict"]},
+                                            ensure_ascii=False)]})
+        if not out.get("ok"):
+            return _redirect(handler, "/app?msg=" + urllib.parse.quote(
+                "没记上：" + str(out.get("error") or "未知原因")))
+        _nxt = str(vals.get("next") or "").strip()
+        return _redirect(handler, "/app/weekreview"
+                         if _nxt in ("/weekreview", "/app/weekreview") else "/app")
+    if act == "mute":
+        # 主动洞察「以后别提醒这类」：key 经 topic 位传给 appapi.focus_action
+        out = _api_call(uid, "native", {
+            "fn": "focus_action",
+            "args": ["mute", "", "", vals["key"], "", ""],
+        })
+        if not out.get("ok"):
+            return _redirect(handler, "/app?msg=" + urllib.parse.quote(
+                "没记上：" + str(out.get("error") or "未知原因")))
+        return _redirect(handler, "/app")
+    out = _api_call(uid, "native", {
+        "fn": "focus_action",
+        "args": [act, vals["ctx"], vals["to"], vals["topic"], vals["k"], vals["ms"]],
+    })
+    if act == "event":
+        return _json(handler, {"ok": bool(out.get("ok"))})
+    if not out.get("ok"):
+        return _redirect(handler, "/app?msg=" + urllib.parse.quote(
+            "没改成：" + str(out.get("error") or "未知原因")))
+    return _redirect(handler, "/app")
+
+
 def _skin_post(handler, me, form: dict) -> None:
     """换皮肤：写操作换成 `/app/theme`（App 打的是 `/__theme`，只认本机）。
 
@@ -5574,6 +5660,10 @@ def handle_get(handler) -> None:
 
     if path == "/app":
         return _today_page(handler, me, qs)
+    if path == "/app/profile":
+        return _profile_page(handler, me, qs)
+    if path == "/app/weekreview":
+        return _weekreview_page(handler, me, qs)
     if path == "/app/history":
         return _history_page(handler, me, qs)
     if path == "/app/compare":
@@ -5969,6 +6059,11 @@ def handle_post(handler) -> None:
     if path.startswith("/app/compare/"):
         # 用户对比组：采纳建议 / 从活动列表建组或加入 / 改名 / 移出 / 删除
         return _compare_op_post(handler, me, path.rsplit("/", 1)[-1], form)
+    if path.startswith("/app/focus/"):
+        # 焦点首页写动作：换一个 / 固定 / 恢复自动 / 计时埋点 / 结论反馈（与 App 同源）
+        return _focus_post(handler, me, form, path.rsplit("/", 1)[-1])
+    if path == "/app/profile/save":
+        return _profile_post(handler, me, form)
     if path == "/app/ai/settings":
         return _ai_settings_post(handler, form, me)
     if path == "/app/amap":

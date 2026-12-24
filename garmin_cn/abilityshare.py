@@ -11,6 +11,7 @@ import html as _html
 import math
 import re
 
+from . import artbase as _ARB
 from . import assess as AB
 
 W, H = 1080, 1920
@@ -659,7 +660,7 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
 .iz-c b small{font-size:15px;font-weight:500;opacity:.75;margin-left:1px}
 .iz-bar{flex:none;display:flex;height:14px;border-radius:7px;overflow:hidden;margin-top:12px;background:rgba(126,205,224,.08)}
 .iz-bar i{display:block;height:100%}
-.iz-ticks{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:6px;font-size:10.5px;color:#6F8A99;letter-spacing:.2px}
+.iz-ticks{flex:none;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:6px;font-size:11px;color:#6F8A99;letter-spacing:.2px}
 .iz-ticks span{white-space:nowrap}
 .iz-tip{flex:none;font-size:13px;line-height:1.55;color:#93AEBD;margin-top:8px;text-wrap:balance}
 .iz-tip b{color:#DCEAF2;font-weight:600}
@@ -700,3 +701,4 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
 .ft{flex:none;display:flex;align-items:center;justify-content:space-between;height:24px;font-size:11px;color:#5F7A89;letter-spacing:.2px}
 .ft b{color:#8FAEBD;font-weight:600;letter-spacing:1.2px}
 """
+CSS = _ARB.wrap(CSS)

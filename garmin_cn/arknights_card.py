@@ -366,7 +366,7 @@ body { color:#DCE8EE; position:relative; background:#0C1115;
 .kv4.two { grid-template-columns:repeat(2,1fr); gap:12px 16px; }
 .kv4 .x b { display:block; font-size:24px; font-weight:600; color:#F2F8FB; }
 .kv4 .x b s { text-decoration:none; font-size:12px; color:#6E8C9A; margin-left:3px; }
-.kv4 .x s { display:block; text-decoration:none; font-size:10.5px; color:#5E7A88; margin-top:4px; letter-spacing:1px; }
+.kv4 .x s { display:block; text-decoration:none; font-size:11px; color:#5E7A88; margin-top:4px; letter-spacing:1px; }
 .sp { margin-top:8px; padding:6px 16px 7px; }
 .sp .l { display:flex; justify-content:space-between; font-size:11px; letter-spacing:1px; color:#5E7A88; margin-bottom:3px; }
 .sp svg { width:100%; height:38px; display:block; }

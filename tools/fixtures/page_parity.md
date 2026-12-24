@@ -6,14 +6,14 @@
 
 | 页面 | App 节点 | 网页节点 | 差异行 |
 |---|---|---|---|
-| home | 186 | 186 | 0 |
-| plan | 105 | 106 | 3 |
-| history | 81 | 81 | 0 |
-| me | 150 | 104 | 92 |
-| privacy | 57 | 55 | 34 |
-| posture | 461 | 461 | 0 |
+| home | 149 | 149 | 0 |
+| plan | 115 | 116 | 3 |
+| history | 94 | 94 | 0 |
+| me | 224 | 160 | 110 |
+| privacy | 59 | 56 | 35 |
+| posture | 462 | 462 | 0 |
 | event | 51 | 51 | 0 |
-| ai | 106 | 106 | 0 |
+| ai | 118 | 118 | 0 |
 | training | 52 | 54 | 4 |
 
 ## plan
@@ -32,17 +32,15 @@
 -div.row
 +a.row
 -div.row
--span.b.ic
--span.tx
--span.t
--span.d
--span.go
++a.row
 -div.row
--span.a.ic
--span.tx
--span.t
--span.d
--span.go
+-span.brand.ic
++div.pager
++form
++button.btn.primary
++a.btn
++a.row
++span.b.ic
 -div.row
 -span.b.ic
 -span.tx
@@ -57,46 +55,30 @@
 -span.d
 -span.off.sw
 -i
+-div.row
 +a.row
-+span.b.ic
-+span.tx
-+span.t
-+span.d
-+span.go
-+a.row
-+span.a.ic
-+span.tx
-+span.t
-+span.d
-+span.go
-+div.pager
-+form
-+button.btn.primary
-+a.btn
+-div.row
+-span.a.ic
+-span.tx
+-span.t
+-span.d
+-span.rv
++div.card
++div#webpush-slot
 -div.act
 -span.ai
 -span.at
 -span.ad
 -div.act
--span.ai
--span.at
--span.ad
--div.act
--span.ai
--span.at
--span.ad
--div.act
--span.ai
--span.at
--span.ad
--div.act
--span.ai
--span.at
--span.ad
--div.act
--span.ai
--span.at
--span.ad
++a.act
++a.act
++span.ai
++span.at
++span.ad
++section.sec
++div.sec-head
++h2
+-div.lab
 -div.acts
 -div.act
 -span.ai
@@ -107,7 +89,25 @@
 -span.at
 -span.ad
 -a.act
-... 另有 12 行
+-span.ai
+-span.at
+-span.ad
+-a.act
+-span.ai
+-span.at
+-span.ad
+-div.act
+-span.ai
+-span.at
+-span.ad
+-div.lab
+-div.acts
+-a.act
+-span.ai
+-span.at
+-span.ad
+-a.act
+... 另有 30 行
 ```
 
 ## privacy
@@ -131,6 +131,7 @@
 -br
 -b
 -br
+-b
 +section.sec
 +div.sec-head
 +h2

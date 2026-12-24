@@ -73,6 +73,13 @@ _check("selftest", _py("cli.py", "selftest"), lambda f: True,
 _check("kernel_golden", _py("tools/kernel_golden.py"),
        _any("kernel/", "garmin_cn/interval.py", "garmin_cn/easteregg.py"),
        "内核纯函数，83 条真实明细锁行为")
+_check("homefocus_golden", _py("tools/homefocus_golden.py"),
+       _any("garmin_cn/homefocus.py", "tools/homefocus_golden.py"),
+       "首页焦点规则快照（信号→排布计划，29 条）")
+_check("readiness2_golden", _py("tools/readiness2_golden.py", "--check"),
+       _any("garmin_cn/readiness2.py", "garmin_cn/metrics.py",
+            "tools/readiness2_golden.py"),
+       "恢复度 v2 口径快照（权重回退/敏感度/护栏/减量周，8 条）")
 _check("page_golden", _py("tools/page_golden.py", "--check"),
        _any("garmin_cn/ui.py", "garmin_cn/history.py", "garmin_cn/aiui.py",
             "garmin_cn/postureui.py", "garmin_cn/eventui.py",

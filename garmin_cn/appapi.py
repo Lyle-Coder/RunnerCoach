@@ -36,6 +36,7 @@ import zipfile
 from pathlib import Path
 
 from . import __version__
+from . import fetch as _fetch
 from . import i18n as I18N
 from .auth import AuthError, GarminCNAuth, MfaRequired
 from .client import GarminCNClient, SessionExpired
@@ -110,6 +111,84 @@ def set_lang(value: str) -> dict:
     except Exception as e:
         return {"ok": False, "error": f"写不进配置：{e}"}
     return {"ok": True, "lang": value}
+
+
+def focus_action(action: str, ctx: str = "", to: str = "", topic: str = "",
+                 k: str = "", ms: str = "") -> dict:
+    """焦点首页的写动作（网页版 `/app/focus/*` 走 native 子进程调这里）。
+
+    和 App 本机 `/__focus/*` 同一套状态与埋点：rotate=只对 ctx 生效的「换一个」，
+    pin=固定/取消固定，auto=恢复自动，event=首屏到首动作耗时（k=action&ms=...）。
+    """
+    from . import homefocus as HF
+
+    act = str(action or "").strip()
+    ctx, to, topic = str(ctx or "").strip(), str(to or "").strip(), str(topic or "").strip()
+    if act == "rotate":
+        res = HF.set_swap(ctx, to)
+        if res.get("ok"):
+            HF.record_event("focus_rotate", ctx=ctx, to=to)
+        return res
+    if act == "pin":
+        res = HF.set_pinned(topic)
+        if res.get("ok"):
+            if topic:
+                HF.clear_swap()
+            HF.record_event("focus_pin" if topic else "focus_unpin", topic=topic)
+        return res
+    if act == "auto":
+        HF.set_pinned("")
+        HF.clear_swap()
+        HF.record_event("focus_auto")
+        return {"ok": True}
+    if act == "event":
+        if str(k or "") == "action":
+            HF.record_event("focus_action", ms=str(ms or ""))
+        return {"ok": True}
+    if act == "mute":
+        # 主动洞察静音（key 放在 topic 参数里传：native 桥只收字符串位置参数）
+        from . import insights as _INS
+
+        res = _INS.mute(topic)
+        if res.get("ok"):
+            HF.record_event("insight_mute", key=topic)
+        return res
+    return {"ok": False, "error": "不支持的操作"}
+
+
+def memory_action(action: str, payload: str = "") -> dict:
+    """画像 / 结论反馈的写动作（网页版 `/app/profile/save`、`/app/focus/feedback`
+    经 native 子进程调这里；和 App 本机同一套 memory 表）。
+
+    `payload` 是 JSON 字符串（native 桥只传字符串参数）：
+      feedback → {"id": 结论编号, "verdict": "adopted" | "useless"}
+      profile  → {key: value, ...}（空串 = 删掉那一项）
+    """
+    import json as _J
+
+    try:
+        p = _J.loads(payload or "{}") or {}
+    except (TypeError, ValueError):
+        p = {}
+    if not isinstance(p, dict):
+        p = {}
+    from . import memory as MEM
+
+    act = str(action or "").strip()
+    if act == "feedback":
+        return MEM.give_feedback(p.get("id"), str(p.get("verdict") or ""))
+    if act == "profile":
+        hit = False
+        for k in MEM.PROFILE_KEYS:
+            if k in p:
+                r = MEM.set_profile_field(k, p.get(k))
+                if not r.get("ok"):
+                    return r
+                hit = True
+        if not hit:
+            return {"ok": False, "error": "没有要保存的画像项"}
+        return {"ok": True}
+    return {"ok": False, "error": "不支持的操作"}
 
 
 def set_theme(name: str) -> dict:
@@ -254,6 +333,11 @@ def _renew_client(revalidate: bool = False,
         return None
 
 
+# 佳明续签登记给统一取数层：新入口走 fetch.call / fetch.first 时不用再自己接续签
+# （以前 38 处引用各写一遍，漏一次就表现成「会话过期，去点一次登录」）。
+_fetch.register_renew("garmin", _renew_client)
+
+
 def _login_hint(err: object = "") -> str:
     """「需要登录」这句话该怎么说。
 
@@ -293,6 +377,7 @@ def _today(store: Store) -> dict:
 _API = {
     "env_info", "status", "login", "submit_mfa", "sync", "sync_range",
     "dashboard", "card_html", "ability_card_html", "act_card_html", "expedition_card_html",
+    "photo_share_html",
     "monthly_html", "monthly_data", "pain_save", "pain_get", "pain_list",
     "grid_html", "week_html", "week_data",
     "runs", "activities", "days_index",
@@ -309,6 +394,7 @@ _API = {
     "clips_remove_many", "clips_update",
     "set_llm_config", "get_llm_config", "ai", "ai_toggle", "simple_toggle",
     "simple_state", "lang_state", "set_lang", "theme_state", "set_theme",
+    "focus_action", "memory_action",
     "mi_status", "mi_login", "mi_captcha", "mi_send_code", "mi_verify_code",
     "mi_logout", "mi_sync", "mi_pending_info", "mi_login_captcha",
     "mi_pending_clear", "mi_prepare_login", "mi_pend_unsend",
@@ -1111,23 +1197,31 @@ def mi_sync(days: int = 30) -> dict:
     from . import mi as M
 
     store = Store(DB)
-    try:
-        n, recs = M.sync(store, HOME, days=min(max(int(days), 7), 120))
-    except M.MiAuthError as e:
-        msg = str(e)
-        # 登录换票路径会把网关的一小段 JSON 带进异常消息；need_login 已经
-        # 说明情况，error 只留一句能照着做的话，别再让界面显示原始报文。
-        if "{" in msg:
-            msg = "小米登录已失效，请重新授权"
-        return {"ok": False, "need_login": True, "error": msg}
-    except M.MiError as e:
-        # 兜底：小米换个状态码或换句文案时也要弹重新登录，别只甩一段 JSON。
-        if M.is_auth_error(e):
-            return {"ok": False, "need_login": True,
-                    "error": "小米登录已失效，请重新授权"}
-        return {"ok": False, "error": _friendly_mi_error(str(e))}
-    except Exception as e:
-        return {"ok": False, "error": _friendly_mi_error(f"{type(e).__name__}: {e}")}
+
+    # 走统一取数入口（fetch.call）：失败归类 / 数据健康 / 诊断事件一处管。
+    # 小米没有「免密续签再重试」这一步（令牌在 MiCloud 内部换），所以不传 renew。
+    res = _fetch.call(
+        "mi", "weight",
+        lambda _t: M.sync(store, HOME, days=min(max(int(days), 7), 120)),
+        auto_renew=False)
+    if not res["ok"]:
+        raw = res["error"]
+        name, sep, text = raw.partition(": ")
+        if not sep:
+            name, text = "", raw
+        if name == "MiAuthError":
+            # 登录换票路径会把网关的一小段 JSON 带进异常消息；need_login 已经
+            # 说明情况，error 只留一句能照着做的话，别再让界面显示原始报文。
+            msg = text if "{" not in text else "小米登录已失效，请重新授权"
+            return {"ok": False, "need_login": True, "error": msg}
+        if name == "MiError":
+            # 兜底：小米换个状态码或换句文案时也要弹重新登录，别只甩一段 JSON。
+            if res["reason"] == "auth" or M.is_auth_error(text):
+                return {"ok": False, "need_login": True,
+                        "error": "小米登录已失效，请重新授权"}
+            return {"ok": False, "error": _friendly_mi_error(text)}
+        return {"ok": False, "error": _friendly_mi_error(raw)}
+    n, recs = res["value"]
     return {"ok": True, "count": n,
             "latest": recs[-1]["date"] if recs else None,
             "weight": recs[-1].get("weight_kg") if recs else None}
@@ -1229,15 +1323,25 @@ def hw_sync(days: int = 0) -> dict:
 
     store = Store(DB)
     try:
-        n, recs = H.sync(store, HOME, days=max(int(days), 0))
-    except H.HwAuthError as e:
-        return {"ok": False, "need_login": True, "error": str(e)}
-    except H.HwError as e:
-        return {"ok": False, "error": str(e)}
-    except Exception as e:
-        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        # 统一取数入口：失败归类 / 数据健康（huawei 源）/ 诊断事件一处管。
+        # 华为体重没有「免密续签再重试」这一步（refresh 在 HuaweiCloud 内部换）。
+        res = _fetch.call(
+            "huawei", "weight",
+            lambda _t: H.sync(store, HOME, days=max(int(days), 0)),
+            auto_renew=False)
     finally:
         store.conn.close()
+    if not res["ok"]:
+        raw = res["error"]
+        name, sep, text = raw.partition(": ")
+        if not sep:
+            name, text = "", raw
+        if name == "HwAuthError" or res.get("reason") == "auth":
+            return {"ok": False, "need_login": True, "error": text or raw}
+        if name == "HwError":
+            return {"ok": False, "error": text}
+        return {"ok": False, "error": raw}
+    n, recs = res["value"]
     return {"ok": True, "count": n,
             "latest": recs[-1]["date"] if recs else None,
             "weight": recs[-1].get("weight_kg") if recs else None}
@@ -1347,15 +1451,25 @@ def hwhealth_sync(days: int = 30) -> dict:
 
     store = Store(DB)
     try:
-        n, recs = HH.sync(store, HOME, days=max(1, min(int(days), 365)))
-    except HH.HwHealthAuthError as e:
-        return {"ok": False, "need_login": True, "error": str(e)}
-    except HH.HwHealthError as e:
-        return {"ok": False, "error": str(e)}
-    except Exception as e:
-        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        # 统一取数入口：失败归类 / 数据健康（hwhealth 源）/ 诊断事件一处管；
+        # 华为体重没有免密续签换票这一步，失败就是要人重新授权一次。
+        res = _fetch.call(
+            "hwhealth", "weight",
+            lambda _t: HH.sync(store, HOME, days=max(1, min(int(days), 365))),
+            auto_renew=False)
     finally:
         store.conn.close()
+    if not res["ok"]:
+        raw = res["error"]
+        name, sep, text = raw.partition(": ")
+        if not sep:
+            name, text = "", raw
+        if name == "HwHealthAuthError":
+            return {"ok": False, "need_login": True, "error": text}
+        if name == "HwHealthError":
+            return {"ok": False, "error": text}
+        return {"ok": False, "error": raw}
+    n, recs = res["value"]
     return {"ok": True, "count": n,
             "latest": recs[-1]["date"] if recs else None}
 
@@ -2148,16 +2262,26 @@ def keep_sync(days: int = 30, mobile: str = "", password: str = "") -> dict:
 
     store = Store(DB)
     try:
-        r = K.sync(store, HOME, days=days, mobile=mobile, password=password)
-        return {"ok": True, **r}
-    except K.KeepAuthError as e:
-        return {"ok": False, "need_login": True, "error": str(e)}
-    except K.KeepError as e:
-        return {"ok": False, "error": str(e)}
-    except Exception as e:
-        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        # 统一取数入口：失败归类 / 数据健康（keep 源）/ 诊断事件一处管。
+        # 账密重登在 K.sync 内部按 401 自动做一次，不经过续签钩子。
+        res = _fetch.call(
+            "keep", "sync",
+            lambda _t: K.sync(store, HOME, days=days, mobile=mobile,
+                              password=password),
+            auto_renew=False)
     finally:
         store.conn.close()
+    if not res["ok"]:
+        raw = res["error"]
+        name, sep, text = raw.partition(": ")
+        if not sep:
+            name, text = "", raw
+        if name == "KeepAuthError" or res.get("reason") == "auth":
+            return {"ok": False, "need_login": True, "error": text or raw}
+        if name == "KeepError":
+            return {"ok": False, "error": text}
+        return {"ok": False, "error": raw}
+    return {"ok": True, **(res["value"] or {})}
 
 
 def coros_logout() -> dict:
@@ -2176,14 +2300,26 @@ def coros_sync(days: int = 30, email: str = "", password: str = "") -> dict:
 
     store = Store(DB)
     try:
-        r = C.sync(store, HOME, days=days,
-                   email=email or None, password=password or None)
-    except C.CorosAuthError as e:
-        return {"ok": False, "need_login": True, "error": str(e)}
-    except C.CorosError as e:
-        return {"ok": False, "error": str(e)}
-    except Exception as e:
-        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        # 统一取数入口：失败归类 / 数据健康（coros 源）/ 诊断事件一处管。
+        # 静默重登在 C.sync → _with_relogin 里做，不经过续签钩子。
+        res = _fetch.call(
+            "coros", "sync",
+            lambda _t: C.sync(store, HOME, days=days,
+                              email=email or None, password=password or None),
+            auto_renew=False)
+    finally:
+        store.conn.close()
+    if not res["ok"]:
+        raw = res["error"]
+        name, sep, text = raw.partition(": ")
+        if not sep:
+            name, text = "", raw
+        if name == "CorosAuthError" or res.get("reason") == "auth":
+            return {"ok": False, "need_login": True, "error": text or raw}
+        if name == "CorosError":
+            return {"ok": False, "error": text}
+        return {"ok": False, "error": raw}
+    r = res["value"] or {}
     # 授权过官方 MCP 的话顺带补睡眠：REST 里没有睡眠，这一步失败不影响同步结果
     sleep_days = 0
     try:
@@ -2295,11 +2431,17 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
             _dg2.log_exc("sync.api.auth", e)
             _api_auth_failed = True
             got = None
+            _fetch.record("garmin_api", False, reason="auth")
         except Exception as e:      # noqa: BLE001 - 任何意外都退回会话
             from . import diag as _dg2
 
             _dg2.log_exc("sync.api", e)
             got = None
+            _fetch.record("garmin_api", False, reason=_fetch.classify(e))
+        else:
+            # 数据健康账本：API 通道这一轮到底成没成（健康条据此显示 佳明 API ✓）
+            _fetch.record("garmin_api", bool(got and got.get("ok")),
+                          reason="" if (got and got.get("ok")) else "empty")
         if got and got.get("ok"):
             # 官方 API 有几天只回活动、不回日汇总/睡眠/HRV（端点权限或返回体差异）。
             # 那几天的关键格会空着，首页就只剩「—」。有会话时用会话补一次——
@@ -2353,42 +2495,69 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
         return {"ok": False, "need_login": True, "error": str(e)}
 
     store = Store(DB)
-    svc = SyncService(client, store)
-    try:
-        res = svc.sync(days=days, end=end, extras=False, progress=cb,
-                       force=force, activity_pages=activity_pages, bulk=bulk,
-                       incremental=incremental, deep=deep)
-    except SessionExpired:
-        # 会话在同步途中过期：**先试免密码续期**，再决定是否让用户登录。
-        #
-        # 这里以前只在「存了邮箱+密码」时才重试，而明文密码早已按安全口径
-        # 删掉（`_save_cfg` 里 pop），于是这个分支永远走到「请重新登录」——
-        # 真机一天被弹好几次，就是它。`renew()` 不碰密码，失败也不比原来糟。
+
+    def _sync_try(cli):
+        return SyncService(cli, store).sync(
+            days=days, end=end, extras=False, progress=cb, force=force,
+            activity_pages=activity_pages, bulk=bulk,
+            incremental=incremental, deep=deep)
+
+    _renew_err = {"mfa": False, "err": ""}
+
+    def _sync_renew():
+        """会话在同步途中过期：先试免密码续期再重建 client（旧逻辑原样保留）。
+
+        旧代码在这条分支里分三层说话（SSO 还在只是没连上 / key 失效别喊登录 /
+        真的只剩登一次）；fetch.call 只看到「续上没续上」，所以这里把需要
+        单独说清的两种情况记下来，失败分支再按老口径返回。
+        """
         renewed = False
         try:
-            renewed = GarminCNAuth(HOME).renew()
+            renewed = bool(GarminCNAuth(HOME).renew())
         except Exception:      # noqa: BLE001 - 续期失败按「需要登录」处理
             renewed = False
         if not renewed and not (email and password):
-            if _api_auth_failed or _key_expired:
-                return {"ok": False, "need_key": True,
-                        "error": "佳明 API 密钥已失效，去「我的 → 佳明」换一张"}
-            if _api_tried:
-                # 有 key 只是这次没连上：别喊登录（理由同上）
-                return {"ok": False, "error": "佳明这次没连上，稍后会自动重试"}
-            return {"ok": False, "need_login": True, "error": "会话已过期"}
+            return None
         try:
-            client = _client(email, password, min_interval=_gap)
-            res = SyncService(client, store).sync(
-                days=days, end=end, extras=False, progress=cb,
-                force=force, activity_pages=activity_pages, bulk=bulk,
-                incremental=incremental, deep=deep)
+            return _client(email, password, min_interval=_gap)
         except MfaRequired:
+            _renew_err["mfa"] = True
+            return None
+        except Exception as e:  # noqa: BLE001
+            _renew_err["err"] = f"{type(e).__name__}: {e}"
+            return None
+
+    # 会话在同步途中过期：走统一取数入口（fetch.call），401 类失败免密续签重试一次。
+    # 这里以前只在「存了邮箱+密码」时才重试，而明文密码早已按安全口径删掉
+    # （`_save_cfg` 里 pop），于是这个分支永远走到「请重新登录」——真机一天被弹
+    # 好几次，就是它。`renew()` 不碰密码，失败也不比原来糟。
+    _sres = _fetch.call(
+        "garmin", "sync",
+        lambda ticket: _sync_try(client if ticket is None else ticket),
+        renew=_sync_renew)
+    if not _sres["ok"]:
+        if str(_sres["error"]).startswith("MfaRequired"):
             return {"ok": False, "need_mfa": True, "error": "续期需要验证码"}
-        except Exception as e:
-            return {"ok": False, "need_login": True, "error": f"{type(e).__name__}: {e}"}
-    except Exception as e:
-        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        if _sres["attempts"] > 1:
+            # 续签后重试仍失败：旧口径一律按「需要登录」（即便这次是断网/解析错），
+            # 带上具体异常。
+            return {"ok": False, "need_login": True,
+                    "error": _sres["error"] or "会话已过期"}
+        if _sres["reason"] != "auth":
+            # 非登录类失败（断网 / 解析 / 服务端错误）：带原始异常说话，延续老口径
+            return {"ok": False, "error": _sres["error"] or "同步失败"}
+        if _renew_err["mfa"]:
+            return {"ok": False, "need_mfa": True, "error": "续期需要验证码"}
+        if _renew_err["err"]:
+            return {"ok": False, "need_login": True, "error": _renew_err["err"]}
+        if _api_auth_failed or _key_expired:
+            return {"ok": False, "need_key": True,
+                    "error": "佳明 API 密钥已失效，去「我的 → 佳明」换一张"}
+        if _api_tried:
+            # 有 key 只是这次没连上：别喊登录（理由同上）
+            return {"ok": False, "error": "佳明这次没连上，稍后会自动重试"}
+        return {"ok": False, "need_login": True, "error": "会话已过期"}
+    res = _sres["value"]
 
     out = {"ok": True, "range": res["range"], "days": res["days"],
            "fetched": res.get("fetched", res["days"]),
@@ -3866,6 +4035,36 @@ def week_data(day: str | None = None, types: str = "run") -> dict:
     }
 
 
+def _attach_review(data: dict) -> None:
+    """周报卡接周复盘：往 `data["review"]` 挂 `weekreview.brief()`。
+
+    周报按自然周（周一~周日），复盘页按「截至今天的最近 7 天」；两者在周末
+    正好重合。看历史周报用那一周的周日，当周还没过完用今天（`start` 传周报
+    自己的周一，窗口就对齐成「周一..今天」）。读不到 memory 就当没记录，
+    不影响出图。
+    """
+    if not data.get("ok"):
+        return
+    end = str(data.get("end") or "")[:10]
+    today = dt.date.today().isoformat()
+    day = min(end, today) if end else today
+    start = str(data.get("start") or "")[:10] or None
+    st = None
+    try:
+        from . import weekreview as WR
+
+        st = Store(DB)
+        data["review"] = WR.brief(st, db=DB, today=day, start=start)
+    except Exception:              # noqa: BLE001 - 复盘读不到不影响周报出图
+        data.setdefault("review", {})
+    finally:
+        if st is not None:
+            try:
+                st.conn.close()
+            except Exception:      # noqa: BLE001
+                pass
+
+
 def week_html(day: str | None = None) -> dict:
     """周报 HTML（1080x1350）。"""
     from .weekly import H as WH
@@ -3875,6 +4074,7 @@ def week_html(day: str | None = None) -> dict:
     if not data.get("ok"):
         return data
     attach_ability(data, "week")
+    _attach_review(data)
     from . import theme as _TH
 
     html = build_week(data, theme=_TH.current())
@@ -4741,29 +4941,31 @@ def plan(refresh: bool = False, date: str | None = None,
         except Exception as e:
             return _plan_local(today, days,
                                note=f"佳明连接失败：{type(e).__name__}")
-        try:
-            data = fetch(client, today, out_path=path, source=source,
-                         activity_days=days)
-        except SessionExpired:
-            # 票死了但 SSO 会话多半还在：先免密码续一次再重拉。
-            # 少了这一步，用户点了「刷新计划」看到的是「会话过期」→ 再去点
-            # 登录（点击登录做的就是续签）→ 立刻又能用，等于让他替程序点一次。
-            retry = _renew_client()
-            if retry is not None:
-                try:
-                    data = fetch(retry, today, out_path=path, source=source,
-                                 activity_days=days)
-                except Exception as e:  # noqa: BLE001 - 续完还失败就走本地
-                    data = None
-                    note = f"佳明读取失败：{type(e).__name__}"
-                else:
-                    note = ""
+        # 票死了但 SSO 会话多半还在：走统一取数入口（fetch.call），401 时免密
+        # 续签再重拉一次。少了这一步，用户点了「刷新计划」看到的是「会话过期」→
+        # 再去点登录（点击登录做的就是续签）→ 立刻又能用，等于让他替程序点一次。
+        def _attempt(ticket):
+            return fetch(ticket if ticket is not None else client, today,
+                         out_path=path, source=source, activity_days=days)
+
+        res = _fetch.call("garmin", "plan", _attempt, renew=_renew_client,
+                          empty_ok=True)
+        if res["ok"]:
+            data = res["value"]
+            if data is None:
+                return _plan_local(today, days, note="佳明会话过期，已改用本地课表")
+        elif res["reason"] == "auth":
+            if res["attempts"] > 1 and res["error"]:
+                # 续签后重拉仍失败：老口径说清是哪类错，再退本地课表
+                note = "佳明读取失败：" + (res["error"].split(":", 1)[0] or "Error")
             else:
+                # 续不上（没有 SSO 会话）：只能人去登一次，别写「稍后自动重试」
                 note = _login_hint()
-            if not data:
-                return _plan_local(today, days, note=note or "佳明会话过期，已改用本地课表")
-        except Exception as e:
-            data = {"available": False, "reason": f"{type(e).__name__}: {e}"}
+            return _plan_local(today, days,
+                               note=note or "佳明会话过期，已改用本地课表")
+        else:
+            # 非登录类失败（断网 / 超时 / 服务端错误）：下游按「佳明无课表：原因」兜底
+            data = {"available": False, "reason": res["error"]}
     if not data or not data.get("available"):
         reason = (data or {}).get("reason") or ""
         local = _plan_local(today, days, note=f"佳明无课表：{reason}" if reason else "")
@@ -5535,51 +5737,51 @@ def act_card_html(activity_id: str, title: str | None = None,
             if (detail and (detail.get("laps_source") == "series"
                             or (detail.get("laps_source") is None and _laps_auto))
                     and _looks_interval(row)):
-                _real = None
-                try:
-                    _real = act.ensure(store, _client(email, password), aid, force=True)
-                except (AuthError, SessionExpired):
-                    # 票过期但 SSO 会话还在：免密续一次再抓。splits 只有登录态
-                    # 通道有，API key 档位是 404——续不上就真的拿不到分圈。
-                    try:
-                        _rc = _renew_client()
-                        _real = (act.ensure(store, _rc, aid, force=True)
-                                 if _rc is not None else None)
-                    except Exception:      # noqa: BLE001
-                        _real = None
-                    if not _real:
-                        # 续签也失败：卡片上要说「重登」，别只说「待补全」——
-                        # 分圈在登录态通道，API key 那条永远补不出来。
-                        spl_login = True
-                except Exception:          # noqa: BLE001 - 断网等
-                    _real = None
+                # 票过期但 SSO 会话还在：走统一取数入口，401 时免密续一次再抓。
+                # splits 只有登录态通道有，API key 档位是 404——续不上就真的
+                # 拿不到分圈，卡片上要说「重登」，别只说「待补全」。
+                def _splits_attempt(ticket):
+                    cli = ticket if ticket is not None else _client(email, password)
+                    return act.ensure(store, cli, aid, force=True)
+
+                _sres = _fetch.call("garmin", "splits", _splits_attempt,
+                                    renew=_renew_client)
+                _real = _sres["value"] if _sres["ok"] else None
+                if not _real and (_sres["reason"] == "auth" or _sres["attempts"] > 1):
+                    spl_login = True
                 if _real and _real.get("laps_source") != "series":
                     detail = _real
                     _force = False
             if not detail or _force:
-                try:
-                    detail = act.ensure(store, _client(email, password), aid,
-                                        force=_force)
-                except (AuthError, SessionExpired):
-                    # 点开活动图才走到这里：票死了但 SSO 会话多半还在，
-                    # 续一次再抓，别一上来就弹「需要登录」。续不上才提示。
-                    retry = _renew_client()
-                    if retry is not None:
-                        try:
-                            detail = act.ensure(store, retry, aid)
-                        except Exception:      # noqa: BLE001
-                            detail = None
-                    if not detail:
-                        return {"ok": False, "need_login": True, "source": "garmin",
-                                "error": "这条活动的明细还没缓存，" + _login_hint()}
-                    # 票死了、续不上：分圈补不全，卡片上要说清是登录的事，
-                    # 别让用户以为是分组丢了（2026-12-03 现场就是 401）。
+                # 点开活动图才走到这里：票死了但 SSO 会话多半还在，续一次再抓，
+                # 别一上来就弹「需要登录」。走统一取数入口（fetch.call），
+                # 续上的新 client 作为 ticket 传回第二次 attempt。
+                def _detail_attempt(ticket):
+                    if ticket is None:
+                        return act.ensure(store, _client(email, password), aid,
+                                          force=_force)
+                    return act.ensure(store, ticket, aid)
+
+                _dres = _fetch.call("garmin", "activity_detail", _detail_attempt,
+                                    renew=_renew_client, empty_ok=True)
+                if _dres["ok"] and _dres["value"]:
+                    detail = _dres["value"]
+                    if _dres["attempts"] > 1:
+                        # 票死了、续签后才拿到：分圈补不全，卡片上要说清是登录的事，
+                        # 别让用户以为是分组丢了（2026-12-03 现场就是 401）。
+                        spl_login = True
+                elif _dres["reason"] == "auth" and _dres["attempts"] == 1 and detail:
                     spl_login = True
-                except Exception as e:
+                elif _dres["reason"] == "auth" or _dres["attempts"] > 1:
+                    return {"ok": False, "need_login": True, "source": "garmin",
+                            "error": "这条活动的明细还没缓存，" + _login_hint()}
+                else:
                     if not detail:
-                        return {"ok": False,
-                                "source": provider,
-                                "error": f"获取佳明活动明细失败：{e}"}
+                        if _dres["error"]:
+                            return {"ok": False,
+                                    "source": provider,
+                                    "error": f"获取佳明活动明细失败：{_dres['error']}"}
+                        detail = None
         if not detail:
             return {"ok": False, "error": "没拿到活动明细"}
         # 兜底：任何路径都不能用「按 1 km 切的时序圈」覆盖已有的真分圈。
@@ -5672,6 +5874,143 @@ def act_card_html(activity_id: str, title: str | None = None,
                 "laps": n_laps, "render_scale": 2,
                 **_spec(trim=True, tall=_tall, act=True, max_h=_max_h)}
     except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def _photo_share_detail(store, row: dict, aid: str, email=None, password=None,
+                        coros_email: str = "", coros_password: str = ""):
+    """照片海报需要的活动明细：有缓存就用，没有才联网抓（与活动图同一通道）。
+
+    返回 `(detail, err)`：`err` 为 None 表示正常；可能是 `need_login` 的字典。
+    编辑器页（没有凭据）也会调这里——能靠会话续签拿到就拿，拿不到返回
+    `(None, err)`，页面仍可只用行数据出图，只是轨迹/曲线禁用。
+    """
+    detail = store.get_detail(aid)
+    if detail:
+        return detail, None
+    from . import coros_activity as CA
+    try:
+        provider = CA.source(row)
+    except Exception:              # noqa: BLE001
+        provider = "garmin"
+    if provider == "coros":
+        from .coros import CorosAuthError
+        try:
+            d = CA.ensure(store, HOME, row, coros_email or None,
+                          coros_password or None)
+            return store.get_detail(aid) or d, None
+        except CorosAuthError as e:
+            return None, {"need_login": True, "source": "coros", "error": str(e)}
+        except Exception as e:     # noqa: BLE001
+            return None, {"source": "coros",
+                          "error": f"抓高驰明细失败（需要联网）：{type(e).__name__}: {e}"}
+    try:
+        from . import activity as act
+        cli = _client(email, password)
+        d = act.ensure(store, cli, aid)
+        detail = store.get_detail(aid) or d
+    except Exception as e:         # noqa: BLE001
+        name = type(e).__name__
+        msg = str(e) or name
+        if name in ("AuthError", "SessionExpired") or "登录" in msg or "过期" in msg \
+                or "auth" in msg.lower():
+            return None, {"need_login": True, "source": "garmin",
+                          "error": f"这条活动的明细还没缓存，{_login_hint(e)}"}
+        return None, {"source": "garmin",
+                      "error": f"获取佳明活动明细失败：{name}: {msg}"}
+    # 天气不在明细里（另一个端点、只有登录态有）：补一次，成功落库
+    try:
+        from . import weather as WX
+        if detail:
+            WX.ensure(aid, detail, save=lambda: store.save_detail(aid, dict(detail)))
+            detail = store.get_detail(aid) or detail
+    except Exception:              # noqa: BLE001 - 补不到就少一行天气
+        pass
+    return detail, None
+
+
+def photo_share_context(activity_id: str, privacy: str = "trim",
+                        email=None, password=None, coros_email: str = "",
+                        coros_password: str = "") -> dict:
+    """照片海报的一整组上下文：活动行、明细、布局、底图 URL。
+
+    编辑器页 / 成图接口 / 复位接口都走它，保证「同一活动同一份布局与数值」。
+    明细抓不到不阻断（只返回 warning + detail=None）；只有活动不存在才 ok=False。
+    """
+    from . import photocard as PC
+
+    try:
+        store = Store(DB)
+    except Exception as e:         # noqa: BLE001
+        return {"ok": False, "error": f"读库失败：{type(e).__name__}: {e}"}
+    try:
+        row = store.get_activity(activity_id=str(activity_id))
+        if not row:
+            return {"ok": False, "error": "库里没有这条活动，先同步一次"}
+        aid = str(row["activity_id"])
+        detail, err = _photo_share_detail(
+            store, row, aid, email, password, coros_email, coros_password)
+        layout = PC.load_layout(HOME, aid, row)
+        f = (layout.get("photo") or {}).get("file") or ""
+        photo_url = (f"/photo-share/photo/{f}" if f and PC.photo_path(HOME, f) else "")
+        if not photo_url:
+            layout["photo"]["file"] = ""
+        return {"ok": True, "row": row, "detail": detail, "aid": aid,
+                "layout": layout, "photo_url": photo_url,
+                "home": str(HOME), "warning": err}
+    finally:
+        try:
+            store.conn.close()
+        except Exception:          # noqa: BLE001
+            pass
+
+
+def photo_share_html(activity_id: str, privacy: str = "trim",
+                     email=None, password=None, coros_email: str = "",
+                     coros_password: str = "") -> dict:
+    """照片海报成图 HTML：1080×1350 固定画幅，App 离屏 WebView 截图。
+
+    与 `act_card_html` 分开（不改它的签名/行为，旧 APK 完全不受影响）。
+    脱敏在渲染前完成：轨迹用同一条 `PV.mask_track`，hide 档不画轨迹、
+    日期不带时分；照片底图是配送时已去除 EXIF/GPS 的派生 JPEG。
+    """
+    from . import photocard as PC
+    from . import privacy as PV
+
+    try:
+        ctx = photo_share_context(activity_id, privacy, email, password,
+                                  coros_email, coros_password)
+        if not ctx.get("ok"):
+            return ctx
+        row, detail, aid = ctx["row"], ctx["detail"], ctx["aid"]
+        if not detail:
+            w = ctx.get("warning") or {}
+            out = {"ok": False, "error": w.get("error") or "没拿到活动明细"}
+            if w.get("need_login"):
+                out["need_login"] = True
+                out["source"] = w.get("source") or "garmin"
+            return out
+        layout, photo_url = ctx["layout"], ctx["photo_url"]
+        mode = PV.normalize(privacy)
+        html = PC.build_html(row, detail, layout, photo_url, privacy=mode)
+        from . import i18n as I18N
+        html = I18N.localize_html(html)
+        suffix = "" if mode == PV.MODE_NONE else f"-{mode}"
+        out_p = OUT / f"poster-{row.get('date') or 'unknown'}-{aid}{suffix}.html"
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(html, encoding="utf-8")
+        mask_info = {}
+        try:
+            from . import actfacts as AF
+            mask_info = (AF.facts(row, detail, privacy=mode) or {}).get("mask") or {}
+        except Exception:          # noqa: BLE001
+            pass
+        return {"ok": True, "html": str(out_p), "name": row.get("name") or "活动",
+                "date": row.get("date"), "width": PC.W, "height": PC.H,
+                "privacy": mode, "privacy_note": PV.note(mode, mask_info),
+                "render_scale": 2,
+                **export_spec(PC.BG, trim=False, height=PC.H)}
+    except Exception as e:         # noqa: BLE001
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
 
@@ -7177,6 +7516,8 @@ BUNDLE_EXTRAS = ("plan.json", "manual.json", "meals.json", "clips.json",
                  "sports.json", "ai_chat.json", "posture.json",
                  # 首页模块顺序/显隐属于「换手机也想要」的设置
                  "home_layout.json",
+                 # 焦点首页的固定偏好（换一个只对当天情境生效，不必带）
+                 "home_focus.json",
                  # 皮肤选择也是界面偏好，换机跟着走
                  "theme.json")
 BUNDLE_TABLES = ("daily", "activities", "activity_detail", "body",

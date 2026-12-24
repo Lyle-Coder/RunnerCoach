@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 
 from . import brand as BR
+from . import artbase as _ARB
 from . import i18n as I18N
 from .coach import brief
 from .metrics import baseline, num
@@ -144,8 +145,8 @@ td.name{color:var(--ink);max-width:220px;overflow:hidden;text-overflow:ellipsis;
 .bcell{background:rgba(9,14,22,.55);border:1px solid var(--line-2);
   border-radius:10px;padding:8px 10px;min-width:0}
 .bcell b{display:block;font-size:16.5px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.3}
-.bcell b small{font-size:10.5px;font-weight:400;color:var(--muted);margin-left:2px}
-.bcell span{font-size:10.5px;color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bcell b small{font-size:11px;font-weight:400;color:var(--muted);margin-left:2px}
+.bcell span{font-size:11px;color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 html[lang="en"] .bcell span{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35}
 .bnote{font-size:11.5px;color:var(--faint);line-height:1.75;margin-top:10px}
 .nbar{display:flex;height:10px;border-radius:5px;overflow:hidden;margin:4px 0 12px;background:var(--line-2)}
@@ -208,6 +209,7 @@ html[lang="en"] .bcell span{white-space:normal;overflow:visible;text-overflow:cl
 .foot .rc-foot{color:var(--blue);font-weight:600}
 .foot .rc-foot .rc-badge{width:18px;height:18px}
 """
+CSS = _ARB.wrap(CSS)
 
 # 「教练点评」的异步补全脚本。看板是服务端渲染的静态页，配好模型后
 # 点评要现写（一次几秒），所以先给占位、再由页面轮询 /ai/note 把文字换进来。
@@ -726,14 +728,14 @@ IMP_CSS = """
   background:rgba(34,211,238,.08);border:1px solid rgba(34,211,238,.3);font-size:11.5px;
   color:var(--muted);white-space:nowrap}
 .imp-flag b{font-size:15px;font-weight:600;color:var(--cyan)}
-.imp-flag em{font-style:normal;font-size:10.5px;color:var(--muted)}
+.imp-flag em{font-style:normal;font-size:11px;color:var(--muted)}
 .imp-main{display:grid;grid-template-columns:338px minmax(0,1fr);gap:12px;margin-top:14px;align-items:stretch}
 /* 六维雷达：当前能力形状 + 本次指向 / P0 短板；颜色全取主题变量 */
 .imp-radar{border:1px solid var(--line-2);border-radius:12px;padding:10px 8px 8px;
   background:var(--surface-2);min-width:0;display:flex;flex-direction:column;justify-content:space-between}
 .imp-rh{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 5px;
   font-size:11.5px;color:var(--muted);font-weight:600;letter-spacing:.3px}
-.imp-rh em{font-style:normal;font-size:10.5px;font-weight:400;color:var(--faint);letter-spacing:0}
+.imp-rh em{font-style:normal;font-size:11px;font-weight:400;color:var(--faint);letter-spacing:0}
 .imp-rsvg{display:block;width:100%;max-width:324px;height:auto;margin:2px auto 0;overflow:visible}
 .imp-ring{fill:none;stroke:var(--line);stroke-width:1}
 .imp-fair{fill:none;stroke:var(--brand);stroke-opacity:.48;stroke-width:1.2;stroke-dasharray:4 4}
@@ -752,7 +754,7 @@ IMP_CSS = """
 .imp-pt.tgt{fill:var(--brand)}
 .imp-pt.weak{fill:var(--red)}
 .imp-rl{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;padding:2px 5px 0;
-  font-size:10.5px;color:var(--muted)}
+  font-size:11px;color:var(--muted)}
 .imp-rl span{display:inline-flex;align-items:center;gap:5px}
 .imp-rl i{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
 .imp-rl i.t{background:var(--brand)}
@@ -762,7 +764,7 @@ IMP_CSS = """
 .imp-col h4{margin:0 0 6px;font-size:11.5px;font-weight:600;color:var(--muted);letter-spacing:.5px;
   display:flex;align-items:center;gap:6px}
 .imp-n{display:inline-flex;width:16px;height:16px;border-radius:50%;background:var(--line-2);
-  color:var(--ink-2);font-size:10px;font-style:normal;align-items:center;justify-content:center;flex:none}
+  color:var(--ink-2);font-size:11px;font-style:normal;align-items:center;justify-content:center;flex:none}
 .imp-big{font-size:19px;font-weight:600;line-height:1.25;color:var(--ink);font-variant-numeric:tabular-nums}
 .imp-big small{font-size:11.5px;font-weight:400;color:var(--muted);margin-left:2px}
 .imp-big s{text-decoration:none;color:var(--muted);font-weight:500}
@@ -1076,9 +1078,9 @@ def render(res: dict, store, out_path: Path, sync_at: str | None = None) -> Path
     slp_v, slp_l = _cmp(num(t.get("sleep_total_min")), sl_base, "分", digits=0)
     base_rows = (
         f'<div class="kv" style="margin-top:16px">'
-        f'<div><span>HRV</span>{hrv_v}<span style="font-size:10.5px">{hrv_l}</span></div>'
-        f'<div><span>静息心率</span>{rhr_v}<span style="font-size:10.5px">{rhr_l}</span></div>'
-        f'<div><span>睡眠</span>{slp_v}<span style="font-size:10.5px">{slp_l}</span></div>'
+        f'<div><span>HRV</span>{hrv_v}<span style="font-size:11px">{hrv_l}</span></div>'
+        f'<div><span>静息心率</span>{rhr_v}<span style="font-size:11px">{rhr_l}</span></div>'
+        f'<div><span>睡眠</span>{slp_v}<span style="font-size:11px">{slp_l}</span></div>'
         f"</div>"
     )
 
@@ -1224,7 +1226,7 @@ def render(res: dict, store, out_path: Path, sync_at: str | None = None) -> Path
       <div><b>{fmt(today_load)}</b><span>今日负荷</span></div>
     </div>
     <p class="sess-why" style="margin-top:12px;font-size:12.5px">
-      {vo_v}<span style="font-size:10.5px"> {vo_l}</span> ·
+      {vo_v}<span style="font-size:11px"> {vo_l}</span> ·
       当前 HRV {fmt(t.get('hrv_night'), ' ms')}，基线 {fmt(t.get('hrv_weekly'), ' ms')}。
     </p>
     <p class="m-delta" style="margin-top:6px">当前数据源未提供睡眠分期，此栏显示体能指标</p>

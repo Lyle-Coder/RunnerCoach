@@ -211,9 +211,13 @@ def _calendar(d: dict) -> str:
             + '</div>'
             f'<div class="wdd">{art}</div>'
             f'<div class="wdb">{badges}</div>{band}</div>')
+    # 带复盘横条时版面多占一行（.wrv 约 40px）：周报 .page 高度写死 1350，
+    # 周历格子让出对应高度（380→340），否则最下面的落款会被裁掉。
+    # 用类名而不是 :has()——App 里的 WebView 旧版本不认 :has。
+    tight = " tight" if (d.get("review") or {}).get("decisions") else ""
     return ('<div class="card wcal"><div class="ctitle">这一周'
             f'{_cal_meta(d)}'
-            '</div><div class="wcalg">' + "".join(out) + '</div></div>')
+            f'</div><div class="wcalg{tight}">' + "".join(out) + '</div></div>')
 
 
 def _dual(d: dict) -> str:
@@ -313,6 +317,36 @@ def _others(d: dict) -> str:
     return f'<div class="others">另有 {txt}</div>'
 
 
+def _review(d: dict) -> str:
+    """周复盘接进周报：下周只调一件事 + 一句回应统计（来自 weekreview.brief）。
+
+    没建议记录（decisions=0）整块不画——分享图不放「这周没有记录」的空提示；
+    有记录时也只写一句可执行的事，和复盘页同一个 `adjust` 来源，不另写文案。
+    做成一条紧凑横条而不是新卡：周报 .page 是固定 1350 高，多一张 90px 的卡
+    会把最下面的落款挤出画布（overflow:hidden 直接裁掉）。
+    """
+    rv = d.get("review") or {}
+    if not int(rv.get("decisions") or 0):
+        return ""
+    adj = rv.get("adjust") or {}
+    text = str(adj.get("text") or "")
+    if not text:
+        return ""
+    adopted = int(rv.get("adopted") or 0)
+    useless = int(rv.get("useless") or 0)
+    bits = [f'本周 {int(rv.get("decisions") or 0)} 条建议']
+    bits.append(f'采纳 {adopted} · 没用 {useless}' if (adopted + useless)
+                else "还没表态")
+    why = str(adj.get("why") or "")
+    return (
+        '<div class="wrv">'
+        '<span class="wrv-k">下周只调一件事</span>'
+        f'<span class="wrv-t">{esc(text)}</span>'
+        f'<span class="wrv-m">{esc(" · ".join(bits))}'
+        + (f'（{esc(why)}）' if why else "")
+        + '</span></div>')
+
+
 def _foot(d: dict) -> str:
     from . import brand
 
@@ -355,6 +389,8 @@ EXTRA_CSS = """
 .wd{height:380px;border-radius:12px;background:%(cellrun)s;border:1px solid %(line2)s;
   position:relative;overflow:hidden;padding:9px 10px 0;display:flex;
   flex-direction:column}
+/* 有「下周只调一件事」横条时让周历格子变矮：导出卡固定 1350 高 */
+.wcalg.tight .wd{height:340px}
 .wd.rest{background:%(cellrest)s;border-color:%(line4)s}
 .wdh{display:flex;align-items:baseline;gap:5px;font-size:12px;color:%(t3)s}
 .wdh b{font-size:14px;color:%(t17)s;font-weight:600}
@@ -374,13 +410,13 @@ EXTRA_CSS = """
   stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .wdd .ic{width:46px;height:46px;color:%(t23)s}
 .wd .mo path{stroke:%(moon)s;stroke-width:1.1;fill:none}
-.wdb{display:flex;align-items:center;gap:5px;height:20px;font-size:10px;
+.wdb{display:flex;align-items:center;gap:5px;height:20px;font-size:11px;
   color:%(t10)s;flex:none;padding-bottom:8px}
 .wdb i{font-style:normal;display:inline-flex;align-items:center;gap:1px}
 .wdb .bstr{color:%(str)s}
 .wdb .bbike{color:#5FA8E0}
 .wdb .basc{color:#D6A75A;font-weight:600}
-.wdb .bpain{background:#E06A5F;color:#fff;font-size:9px;font-weight:700;
+.wdb .bpain{background:#E06A5F;color:#fff;font-size:11px;font-weight:700;
   line-height:11px;padding:0 4px;border-radius:6px}
 .wd .fbd{position:absolute;left:0;right:0;bottom:0;height:3px}
 
@@ -407,16 +443,16 @@ EXTRA_CSS = """
    柱子还会溢出卡片（2026-12-06 截图）。 */
 .dual .bars,.dual .labs{grid-template-columns:repeat(8,minmax(0,1fr))}
 .dual .bars{gap:6px}
-.dual .labs{font-size:10px}
+.dual .labs{font-size:11px}
 .dual .grp b{font-size:11px}
 /* 8 周只有月报一半的列宽：两个数值各让一点字号，并锁死不换行，
    否则 W44 的 10/14 会糊成一坨。爬升柱头必须有数——只靠柱高读不出量。 */
-.dual .grp b{font-size:9.5px;white-space:nowrap;letter-spacing:-.3px}
+.dual .grp b{font-size:11px;white-space:nowrap;letter-spacing:-.3px}
 .dual .grp .bb i{margin:0 -2px}
 /* 爬升的数字用琥珀，和跑量的灰青分开：两列数挨着，同色根本分不清谁是谁 */
 .dual .grp i.as b{color:%(amber3)s}
 .dual .grp.on i.as b{color:#D6A75A}
-.dual .grp span{font-size:10px}
+.dual .grp span{font-size:11px}
 
 .wdual{display:flex;gap:14px;flex:0 0 auto}
 .wcol{flex:1;padding:16px 22px 18px}
@@ -429,6 +465,17 @@ EXTRA_CSS = """
 .ws b{font-size:26px;font-weight:600;letter-spacing:-.6px;
   font-variant-numeric:tabular-nums;min-width:74px}
 .ws span{font-size:12.5px;color:%(mut)s}
+
+/* 周复盘（weekreview.brief）接进周报：一条紧凑横条，不新起卡面，
+   避免把固定 1350 高的版面顶出画布。 */
+.wrv{flex:0 0 auto;display:flex;align-items:baseline;gap:10px;
+  padding:9px 18px;border-radius:12px;background:%(surf)s;
+  border:1px solid %(line2)s;border-left:3px solid %(tr)s;min-width:0}
+.wrv-k{font-size:11px;letter-spacing:.8px;color:%(tr)s;font-weight:600;flex:none}
+.wrv-t{font-size:14px;font-weight:600;color:%(ink)s;flex:none;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:560px}
+.wrv-m{font-size:11px;color:%(mut)s;flex:1 1 auto;min-width:0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 """
 
 
@@ -452,6 +499,7 @@ def build_html(d: dict, theme: str = "dark") -> str:
         + _ability(d)
         + _stats(d)
         + _others(d)
+        + _review(d)
         + _foot(d)
         + "</div>")
     html = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'

@@ -104,8 +104,10 @@ class PythonTest(unittest.TestCase):
         self.assertIn("run_new", SYNCJOB_KT, "后台拉到新活动没交给通知")
         self.assertIn("notify_state", (ROOT / "garmin_cn" / "ui.py").read_text(
             encoding="utf-8"), "我的页没显示通知状态/测试入口")
-        self.assertIn('action="notifyTest"', (ROOT / "garmin_cn" / "ui.py").read_text(
-            encoding="utf-8"), "我的页没有「跑完提醒」卡片")
+        # 2026-12-24 我的页改三段后，通知从独立卡片收成「通知与提醒」一行，
+        # 标记从 action= 变成 act=（row() 生成的 data-act），断言跟着改。
+        self.assertIn('act="notifyTest"', (ROOT / "garmin_cn" / "ui.py").read_text(
+            encoding="utf-8"), "我的页没有通知与提醒入口")
 
     def test_throttle(self):
         self.assertRegex(BG_PY, r"MIN_GAP\s*=\s*20\s*\*\s*60",

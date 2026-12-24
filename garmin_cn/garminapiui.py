@@ -187,11 +187,12 @@ def render(qs: dict | None = None, web: bool = False) -> str:
         + legacy_note + '</div>'
         '<div class="pager">' + legacy_act + '</div></div>')
 
-    body = flash + hero + stats + steps + form + tools + diff + legacy
-
     foot = ("密钥加密后保存在服务器上，仅用于读取你自己的佳明数据，可随时清除。"
             if web else
             "密钥仅保存在这台设备中，直接与佳明通信，不经过第三方服务器。")
+    # 存哪的说明进正文：`ui.page` 页脚只留品牌行，挂在 foot= 上用户看不到
+    body = (flash + hero + stats + steps + form + tools + diff + legacy
+            + f'<p class="note" style="padding:8px 4px 0">{foot}</p>')
     return ui.page(
         "数据源 · 佳明",
         "官方 API",

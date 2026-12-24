@@ -14,6 +14,7 @@ import html
 import math
 from pathlib import Path
 
+from . import artbase as _ARB
 from . import yearart, yearreport
 
 W, H = 360, 640          # 故事屏逻辑尺寸（×3 = 1080×1920）
@@ -207,9 +208,9 @@ body{overflow-x:hidden}
   border:1px solid var(--line);border-radius:22px;overflow:hidden;
   display:flex;flex-direction:column}
 .scr.share{height:450px;padding:26px 24px 22px}
-.idx{position:absolute;right:18px;top:16px;font-size:10px;color:var(--ink-3);
+.idx{position:absolute;right:18px;top:16px;font-size:11px;color:var(--ink-3);
   letter-spacing:.8px}
-.kick{font-size:10.5px;letter-spacing:1.6px;color:var(--acc);opacity:.82;
+.kick{font-size:11px;letter-spacing:1.6px;color:var(--acc);opacity:.82;
   text-transform:uppercase}
 .big{font-size:56px;font-weight:700;letter-spacing:-1.5px;line-height:1;
   font-variant-numeric:tabular-nums;margin-top:10px}
@@ -226,7 +227,7 @@ body{overflow-x:hidden}
 .grow{flex:1;min-height:8px}
 .mid{margin:auto 0;width:100%}
 .bodylines{flex:1;display:flex;flex-direction:column;justify-content:space-evenly;margin:0}
-.foot{font-size:10.5px;color:var(--ink-3);line-height:1.6}
+.foot{font-size:11px;color:var(--ink-3);line-height:1.6}
 .four{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);
   border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:16px}
 .four div{background:var(--surface);padding:13px 12px}
@@ -237,7 +238,7 @@ body{overflow-x:hidden}
   background:var(--soft);margin-top:12px}
 .split i{display:block;height:100%}
 .split i:first-child{background:var(--acc)}
-.four small{color:var(--ink-3);font-size:10.5px}
+.four small{color:var(--ink-3);font-size:11px}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .chips span{font-size:11px;color:var(--ink-2);border:1px solid var(--line-strong);
   padding:4px 9px;border-radius:999px}
@@ -267,18 +268,22 @@ body{overflow-x:hidden}
 .share .bars{height:60px}
 .share .spark{margin-top:8px}
 .share .spark svg{height:64px}
-.share .note{font-size:10.5px;margin-top:8px;padding-left:8px}
+.share .note{font-size:11px;margin-top:8px;padding-left:8px}
 .share .chips{margin-top:8px}
 .share .kwev{margin-top:6px}
 .share .kwbig{font-size:34px}
 .share .halo{width:170px;height:170px;top:40%}
-.wm{position:absolute;right:18px;top:16px;font-size:9.5px;color:var(--ink-3);
+.wm{position:absolute;right:18px;top:16px;font-size:11px;color:var(--ink-3);
   letter-spacing:.4px}
 .row{display:flex;align-items:baseline;justify-content:space-between;gap:10px;
   padding:9px 0;border-bottom:1px solid var(--line);font-size:12px}
 .row:last-child{border-bottom:0}
 .row b{font-size:17px;font-variant-numeric:tabular-nums;letter-spacing:-.3px}
-.row span{color:var(--ink-3);font-size:10.5px}
+.row span{color:var(--ink-3);font-size:11px}
+.yr-mem{margin-top:8px;font-size:11px;line-height:1.65;color:var(--ink-2);
+  border-left:2px solid var(--line-strong);padding-left:8px}
+.yr-mem b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.share .yr-mem{font-size:11px;margin-top:6px;padding-left:7px;line-height:1.55}
 .hero-track{width:100%;height:178px;display:block;margin-top:10px}
 /* 地图底图：只当氛围。上下用 mask 渐隐，避免和图上的数字抢注意力，
    也顺手解决「图片上下边缘被卡片圆角切一刀」的硬边。 */
@@ -307,7 +312,7 @@ body{overflow-x:hidden}
 .map i.hot{background:var(--cyan)}
 .zbar{display:flex;height:14px;border-radius:7px;overflow:hidden;margin-top:16px}
 .zbar i{display:block;height:100%}
-.legt{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;font-size:10.5px;
+.legt{display:flex;gap:12px;flex-wrap:wrap;margin-top:10px;font-size:11px;
   color:var(--ink-3)}
 .legt b{color:var(--ink-2);font-weight:600}
 .sw{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:5px}
@@ -320,7 +325,7 @@ body{overflow-x:hidden}
   background:radial-gradient(circle,var(--soft) 0%,transparent 68%);
   left:50%;top:44%;transform:translate(-50%,-50%);pointer-events:none}
 .spark{display:grid;grid-template-columns:44px 1fr 34px;align-items:center;gap:8px;
-  font-size:10px;color:var(--ink-3);margin-top:12px}
+  font-size:11px;color:var(--ink-3);margin-top:12px}
 .spark svg{width:100%;height:96px;display:block}
 .spark b{font-size:12px;color:var(--ink-2);text-align:right;
   font-variant-numeric:tabular-nums}
@@ -335,15 +340,15 @@ body{overflow-x:hidden}
 .ybase{stroke:var(--line-strong);stroke-width:1;fill:none;
   vector-effect:non-scaling-stroke}
 .ymark{fill:none;stroke-width:1;vector-effect:non-scaling-stroke}
-.axis{display:flex;justify-content:space-between;font-size:9.5px;color:var(--ink-3);
+.axis{display:flex;justify-content:space-between;font-size:11px;color:var(--ink-3);
   margin-top:2px;letter-spacing:.2px}
 .sparkaxis{display:flex;justify-content:space-between;
-  padding:0 40px 0 52px;margin-top:6px;font-size:9.5px;
+  padding:0 40px 0 52px;margin-top:6px;font-size:11px;
   color:var(--ink-3);letter-spacing:.2px}
 .ringrow{display:flex;align-items:center;gap:14px;margin-top:8px}
 .ringrow svg{flex:0 0 176px;width:176px;height:176px;margin-left:-6px}
 .ringleg{display:grid;gap:10px}
-.ringleg div{font-size:10.5px;color:var(--ink-3)}
+.ringleg div{font-size:11px;color:var(--ink-3)}
 .ringleg b{display:block;font-size:22px;color:var(--ink);letter-spacing:-.3px;
   font-variant-numeric:tabular-nums}
 .clockwrap{display:flex;justify-content:center;margin-top:4px}
@@ -353,17 +358,17 @@ body{overflow-x:hidden}
 .pbrow .fill{position:absolute;left:0;bottom:0;height:100%;
   background:linear-gradient(90deg,var(--soft),transparent);border-radius:2px}
 .pbrow .d{position:relative;font-size:11px;color:var(--ink-2)}
-.pbrow .d small{display:block;font-size:9.5px;color:var(--ink-3);margin-top:2px}
+.pbrow .d small{display:block;font-size:11px;color:var(--ink-3);margin-top:2px}
 .pbrow .t{position:relative;text-align:right}
 .pbrow .t b{font-size:17px;letter-spacing:-.3px;font-variant-numeric:tabular-nums}
-.pbrow .t small{display:block;font-size:9.5px;color:var(--ink-3)}
+.pbrow .t small{display:block;font-size:11px;color:var(--ink-3)}
 .cover-ring{position:absolute;right:-70px;top:38px;width:230px;height:230px;
   border-radius:50%;border:1px solid var(--soft);
   box-shadow:inset 0 0 0 28px transparent;pointer-events:none}
 .cover-ring:after{content:"";position:absolute;inset:34px;border-radius:50%;
   border:1px dashed rgba(255,255,255,.06)}
 .summaryscr .big,.summaryscr .lead,.summaryscr .chips,.summaryscr .row,
-.summaryscr .note,.summaryscr .idx{position:relative;z-index:1}
+.summaryscr .note,.summaryscr .idx,.summaryscr .yr-mem{position:relative;z-index:1}
 .kwbig{font-size:40px;font-weight:700;letter-spacing:-1px;line-height:1.1;
   margin-top:6px}
 .kwev{font-size:12px;color:var(--ink-3);margin-top:8px;line-height:1.7}
@@ -375,7 +380,7 @@ body{overflow-x:hidden}
 .stat3 div{background:var(--surface);padding:10px 9px}
 .stat3 b{display:block;font-size:16px;letter-spacing:-.3px;
   font-variant-numeric:tabular-nums}
-.stat3 small{font-size:9.5px;color:var(--ink-3)}
+.stat3 small{font-size:11px;color:var(--ink-3)}
 .wrapdeck{display:grid;grid-template-columns:repeat(3,360px);gap:18px;
   padding:18px;justify-content:center}
 .wrapdeck .slot{width:360px;height:640px}
@@ -432,6 +437,7 @@ body{overflow-x:hidden}
   .yr-prog i{transition:none}
 }
 """
+CSS = _ARB.wrap(CSS)
 
 JS = r"""
 (function(){
@@ -1399,6 +1405,30 @@ def _keyword(f, kw, mode) -> str:
             '<div class="note">关键词均来自全年真实训练数据。</div>')
 
 
+def _mem_line(f) -> str:
+    """总成绩单上的「这一年的建议」：全年建议条数、采纳/没用、最常听到的一句。
+
+    无记录（decisions=0）整块不出现——年报不硬塞空块；数据来自
+    `memory.period_summary`，和周复盘 / 周报卡同一条链。
+    """
+    m = getattr(f, "memory", None) or {}
+    n = int(m.get("decisions") or 0)
+    if n <= 0:
+        return ""
+    bits = [f"今年你收到 <b>{n}</b> 条建议"]
+    rated = int(m.get("adopted") or 0) + int(m.get("useless") or 0)
+    if rated:
+        bits.append(f"采纳 <b>{int(m.get('adopted') or 0)}</b> · 没用 "
+                    f"{int(m.get('useless') or 0)}")
+        if m.get("adoption_rate") is not None:
+            bits.append(f"采纳率 <b>{float(m['adoption_rate']):.0f}%</b>")
+    out = '<div class="yr-mem">' + " · ".join(bits)
+    top = str(m.get("top_headline") or "").strip()
+    if top:
+        out += f'<br>最常听到的一句：{esc(top)}'
+    return out + '</div>'
+
+
 def _summary(f, kw, mode) -> str:
     p = kw["primary"]
     return (f'<div class="wm-year">{f.year}</div>'
@@ -1408,7 +1438,8 @@ def _summary(f, kw, mode) -> str:
             f'<div class="chips"><span>{esc(p["label"])}</span>'
             f'<span>{f.long25} 次 ≥25 km</span>'
             f'<span>{f.active_days} 天在动</span></div>'
-            '<div style="margin-top:10px">'
+            + _mem_line(f)
+            + '<div style="margin-top:10px">'
             f'<div class="row"><b>{f.run_km/max(1,f.runs):.1f} km</b>'
             '<span>平均每次</span></div>'
             f'<div class="row"><b>{(f.longest or {}).get("km", 0)} km</b>'

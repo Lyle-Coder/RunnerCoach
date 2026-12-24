@@ -646,19 +646,53 @@ def garmin_client():
 
 def _gc_get(path: str, params: dict | None = None, timeout: int = 25):
     """打 /gc-api/。返回 (status, text)。注意它不是普通 HTTP：缺 Sec-Fetch-*
-    头和 Connect-Csrf-Token 会得到空 403（看起来像没权限）。"""
-    cli = garmin_client()
-    if cli is None:
-        return 0, ""
+    头和 Connect-Csrf-Token 会得到空 403（看起来像没权限）。
+
+    走统一取数入口（`fetch.call`）：401/403 免密续签重试一次、失败归类、
+    记一笔数据健康（garmin · courses）；会话不可用 / 续签失败仍返回
+    (0, "")，调用方的失败文案不变。
+    """
+    global _GC
+
     from urllib.parse import urlencode
 
-    from .client import BASE
+    from . import fetch as F
+    from .client import BASE, SessionExpired
 
     url = BASE + path + ("?" + urlencode(params) if params else "")
-    try:
-        return cli.net.request("GET", url, headers=cli._headers(), timeout=timeout)
-    except Exception:                           # noqa: BLE001
+
+    def _attempt(_t):
+        global _GC
+        cli = _t or garmin_client()
+        if _t is not None:
+            _GC = _t
+        if cli is None:
+            raise SessionExpired("佳明会话不可用（没登录或续签失败）")
+        st, txt = cli.net.request("GET", url, headers=cli._headers(),
+                                  timeout=timeout)
+        code = int(st)
+        if code in (401, 403):
+            raise SessionExpired(f"HTTP {code}")
+        return (code, str(txt))
+
+    def _renew():
+        global _GC
+        # 连会话都没有（garmin_client() 内部已试过一次续签）就别再跑网络
+        if _GC is None:
+            return None
+        try:
+            from . import appapi as _A
+
+            _GC = _A._renew_client()
+        except Exception:                       # noqa: BLE001 没登录/续签失败
+            _GC = None
+        return _GC
+
+    res = F.call("garmin", "courses", _attempt, renew=_renew, auto_renew=True)
+    if not res.get("ok"):
         return 0, ""
+    val = res.get("value")
+    return val if isinstance(val, tuple) and len(val) == 2 else (0, "")
 
 
 def garmin_public(limit: int = 20, start: int = 0) -> dict:

@@ -84,14 +84,56 @@ def save(d: dict) -> None:
     os.replace(tmp, PATH)
 
 
-def append(role: str, content: str) -> dict:
-    """追加一条并落盘，返回最新全量。空内容直接忽略。"""
+def _slim_ev(evs) -> list[dict]:
+    """只存展示要用的字段：完整 Evidence 的 confidence / source 等不必进历史。"""
+    out: list[dict] = []
+    for e in (evs or []):
+        if not isinstance(e, dict) or not e.get("key"):
+            continue
+        rec = {k: e.get(k) for k in ("id", "key", "value", "unit", "method", "as_of")
+               if k in e}
+        out.append(rec)
+    return out
+
+
+def _slim_link(link) -> dict | None:
+    """只收站内链接：`{"label": "去计划页", "href": "/plan"}`。
+
+    外部地址、`//host` 这种协议相对链接一律丢掉；标签限长，避免历史里存
+    一大段 HTML。"""
+    if not isinstance(link, dict):
+        return None
+    href = str(link.get("href") or "").strip()
+    if not href.startswith("/") or href.startswith("//"):
+        return None
+    label = str(link.get("label") or "").strip()[:40]
+    if not label:
+        return None
+    return {"href": href[:200], "label": label}
+
+
+def append(role: str, content: str, *, evidence=None, intent: str = "",
+           link=None) -> dict:
+    """追加一条并落盘，返回最新全量。空内容直接忽略。
+
+    `evidence`：这条回答引用的 Evidence（规则问答 / 模型回答都挂），
+    前端在气泡下画「依据」；`intent`：规则命中的意图键（可选的统计用）。
+    """
     text = (content or "").strip()
     if not text:
         return load()
     with _LOCK:
         d = load()
-        d["messages"].append({"role": role, "content": text, "ts": _now()})
+        rec: dict = {"role": role, "content": text, "ts": _now()}
+        ev = _slim_ev(evidence)
+        if ev:
+            rec["evidence"] = ev
+        if intent:
+            rec["intent"] = str(intent)[:24]
+        lk = _slim_link(link)
+        if lk:
+            rec["link"] = lk
+        d["messages"].append(rec)
         # 本地文件别无限长：从最老的裁，同时把 upto 往前挪同样的量，
         # 否则 upto 会指到不存在的下标上，窗口就错位了。
         over = len(d["messages"]) - MAX_FILE

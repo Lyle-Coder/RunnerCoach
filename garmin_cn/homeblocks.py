@@ -856,6 +856,8 @@ def group() -> str:
     except Exception:      # noqa: BLE001
         fd = {}
     feed_rows = ""
+    from . import icons as _ICF
+
     for a in (fd.get("rows") or [])[:3]:
         km = float(a.get("distance_m") or 0) / 1000.0
         dur = int(a.get("duration_s") or 0)
@@ -864,7 +866,8 @@ def group() -> str:
             bits.append(f"{km:.1f} km")
         if dur:
             bits.append(f"{dur // 60}:{dur % 60:02d}")
-        feed_rows += row("▶", f'{a.get("alias") or "队友"} · '
+        feed_rows += row(_ICF.sport_ico(str(a.get("kind") or "")),
+                         f'{a.get("alias") or "队友"} · '
                          f'{a.get("kind_name") or "运动"}',
                          f'{str(a.get("date") or "")[5:]} · ' + " · ".join(bits),
                          href=f"/groups/{gid}")

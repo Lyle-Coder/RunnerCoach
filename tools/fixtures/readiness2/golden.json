@@ -1,0 +1,673 @@
+{
+  "version": "r2",
+  "cases": [
+    {
+      "name": "no_history",
+      "out": {
+        "version": "r2",
+        "score": 80,
+        "level": "良好",
+        "color": "#4E9F3D",
+        "base": 80.1,
+        "adjust": 0,
+        "weights": {
+          "sleep": 0.7,
+          "battery": 0.3
+        },
+        "weights_all": {
+          "sleep": 0.35,
+          "hrv": 0.3,
+          "rhr": 0.2,
+          "battery": 0.15
+        },
+        "weights_changed": false,
+        "sensitivity": {
+          "sleep": {
+            "r": null,
+            "n": 0,
+            "weight": 0.35,
+            "boosted": false
+          },
+          "hrv": {
+            "r": null,
+            "n": 0,
+            "weight": 0.3,
+            "boosted": false
+          },
+          "rhr": {
+            "r": null,
+            "n": 0,
+            "weight": 0.2,
+            "boosted": false
+          },
+          "battery": {
+            "r": null,
+            "n": 0,
+            "weight": 0.15,
+            "boosted": false
+          }
+        },
+        "sensitivity_n": 0,
+        "fallback": true,
+        "debt_base": null,
+        "parts": [
+          {
+            "name": "睡眠",
+            "score": 78,
+            "weight": 0.7,
+            "detail": "睡眠评分 78"
+          },
+          {
+            "name": "身体电量",
+            "score": 85,
+            "weight": 0.3,
+            "detail": "最高 85"
+          }
+        ],
+        "reasons": [
+          "睡眠 78 分（权重 70%）：睡眠评分 78",
+          "身体电量 85 分（权重 30%）：最高 85",
+          "最好的一项 睡眠 78：睡眠评分 78"
+        ],
+        "notes": [],
+        "action": "可以练，别加量",
+        "why": "睡眠 78 分（权重 70%）：睡眠评分 78；身体电量 85 分（权重 30%）：最高 85；最好的一项 睡眠 78：睡眠评分 78"
+      }
+    },
+    {
+      "name": "steady_default",
+      "out": {
+        "version": "r2",
+        "score": 90,
+        "level": "状态优秀",
+        "color": "#1D9E75",
+        "base": 90.0,
+        "adjust": 0,
+        "weights": {
+          "sleep": 0.35,
+          "hrv": 0.3,
+          "rhr": 0.2,
+          "battery": 0.15
+        },
+        "weights_all": {
+          "sleep": 0.35,
+          "hrv": 0.3,
+          "rhr": 0.2,
+          "battery": 0.15
+        },
+        "weights_changed": false,
+        "sensitivity": {
+          "sleep": {
+            "r": null,
+            "n": 18,
+            "weight": 0.35,
+            "boosted": false
+          },
+          "hrv": {
+            "r": null,
+            "n": 16,
+            "weight": 0.3,
+            "boosted": false
+          },
+          "rhr": {
+            "r": null,
+            "n": 16,
+            "weight": 0.2,
+            "boosted": false
+          },
+          "battery": {
+            "r": null,
+            "n": 18,
+            "weight": 0.15,
+            "boosted": false
+          }
+        },
+        "sensitivity_n": 19,
+        "fallback": true,
+        "debt_base": 0.0,
+        "parts": [
+          {
+            "name": "睡眠",
+            "score": 80,
+            "weight": 0.35,
+            "detail": "睡眠评分 80"
+          },
+          {
+            "name": "HRV",
+            "score": 100,
+            "weight": 0.3,
+            "detail": "70 ms / 基线 70"
+          },
+          {
+            "name": "静息心率",
+            "score": 100,
+            "weight": 0.2,
+            "detail": "50 bpm / 基线 50"
+          },
+          {
+            "name": "身体电量",
+            "score": 80,
+            "weight": 0.15,
+            "detail": "最高 80"
+          }
+        ],
+        "reasons": [
+          "睡眠 80 分（权重 35%）：睡眠评分 80",
+          "身体电量 80 分（权重 15%）：最高 80",
+          "最好的一项 HRV 100：70 ms / 基线 70"
+        ],
+        "notes": [],
+        "action": "可以按计划练",
+        "why": "睡眠 80 分（权重 35%）：睡眠评分 80；身体电量 80 分（权重 15%）：最高 80；最好的一项 HRV 100：70 ms / 基线 70"
+      }
+    },
+    {
+      "name": "hrv_sensitive",
+      "out": {
+        "version": "r2",
+        "score": 63,
+        "level": "一般",
+        "color": "#C98A16",
+        "base": 62.9,
+        "adjust": 0,
+        "weights": {
+          "sleep": 0.3059,
+          "hrv": 0.3881,
+          "rhr": 0.1748,
+          "battery": 0.1311
+        },
+        "weights_all": {
+          "sleep": 0.3059,
+          "hrv": 0.3881,
+          "rhr": 0.1748,
+          "battery": 0.1311
+        },
+        "weights_changed": true,
+        "sensitivity": {
+          "sleep": {
+            "r": 0.921,
+            "n": 68,
+            "weight": 0.3059,
+            "boosted": false
+          },
+          "hrv": {
+            "r": -0.609,
+            "n": 66,
+            "weight": 0.3881,
+            "boosted": true
+          },
+          "rhr": {
+            "r": 0.923,
+            "n": 66,
+            "weight": 0.1748,
+            "boosted": false
+          },
+          "battery": {
+            "r": 0.921,
+            "n": 68,
+            "weight": 0.1311,
+            "boosted": false
+          }
+        },
+        "sensitivity_n": 69,
+        "fallback": false,
+        "debt_base": 8.0,
+        "parts": [
+          {
+            "name": "睡眠",
+            "score": 50,
+            "weight": 0.3059,
+            "detail": "睡眠评分 50"
+          },
+          {
+            "name": "HRV",
+            "score": 100,
+            "weight": 0.3881,
+            "detail": "75 ms / 基线 65"
+          },
+          {
+            "name": "静息心率",
+            "score": 17,
+            "weight": 0.1748,
+            "detail": "58 bpm / 基线 53"
+          },
+          {
+            "name": "身体电量",
+            "score": 45,
+            "weight": 0.1311,
+            "detail": "最高 45"
+          }
+        ],
+        "reasons": [
+          "睡眠 50 分（权重 31%）：睡眠评分 50",
+          "静息心率 17 分（权重 17%）：58 bpm / 基线 53"
+        ],
+        "notes": [],
+        "action": "今天轻松活动就好",
+        "why": "睡眠 50 分（权重 31%）：睡眠评分 50；静息心率 17 分（权重 17%）：58 bpm / 基线 53"
+      }
+    },
+    {
+      "name": "load_guard_high",
+      "out": {
+        "version": "r2",
+        "score": 37,
+        "level": "需要恢复",
+        "color": "#C2453F",
+        "base": 49.0,
+        "adjust": -12,
+        "weights": {
+          "sleep": 0.35,
+          "hrv": 0.3,
+          "rhr": 0.2,
+          "battery": 0.15
+        },
+        "weights_all": {
+          "sleep": 0.35,
+          "hrv": 0.3,
+          "rhr": 0.2,
+          "battery": 0.15
+        },
+        "weights_changed": false,
+        "sensitivity": {
+          "sleep": {
+            "r": null,
+            "n": 14,
+            "weight": 0.35,
+            "boosted": false
+          },
+          "hrv": {
+            "r": null,
+            "n": 12,
+            "weight": 0.3,
+            "boosted": false
+          },
+          "rhr": {
+            "r": null,
+            "n": 12,
+            "weight": 0.2,
+            "boosted": false
+          },
+          "battery": {
+            "r": null,
+            "n": 14,
+            "weight": 0.15,
+            "boosted": false
+          }
+        },
+        "sensitivity_n": 15,
+        "fallback": true,
+        "debt_base": 0.0,
+        "parts": [
+          {
+            "name": "睡眠",
+            "score": 60,
+            "weight": 0.35,
+            "detail": "睡眠评分 60"
+          },
+          {
+            "name": "HRV",
+            "score": 52,
+            "weight": 0.3,
+            "detail": "60 ms / 基线 70"
+          },
+          {
+            "name": "静息心率",
+            "score": 17,
+            "weight": 0.2,
+            "detail": "55 bpm / 基线 50"
+          },
+          {
+            "name": "身体电量",
+            "score": 60,
+            "weight": 0.15,
+            "detail": "最高 60"
+          }
+        ],
+        "reasons": [
+          "静息心率 17 分（权重 20%）：55 bpm / 基线 50",
+          "HRV 52 分（权重 30%）：60 ms / 基线 70",
+          "急慢性负荷比 1.60（偏高） −5"
+        ],
+        "notes": [
+          "急慢性负荷比 1.60（偏高） −5",
+          "训练状态 -40.0（连续高负荷） −3",
+          "7 天睡眠缺口 9.0 小时（比平时多 9.0） −4"
+        ],
+        "action": "今天先休息",
+        "why": "静息心率 17 分（权重 20%）：55 bpm / 基线 50；HRV 52 分（权重 30%）：60 ms / 基线 70；急慢性负荷比 1.60（偏高） −5"
+      }
+    },
+    {
+      "name": "taper_week",
+      "out": {
+        "version": "r2",
+        "score": 40,
+        "level": "需要恢复",
+        "color": "#C2453F",
+        "base": 49.0,
+        "adjust": -9,
+        "weights": {
+          "sleep": 0.35,
+          "hrv": 0.3,
+          "rhr": 0.2,
+          "battery": 0.15
+        },
+        "weights_all": {
+          "sleep": 0.35,
+          "hrv": 0.3,
+          "rhr": 0.2,
+          "battery": 0.15
+        },
+        "weights_changed": false,
+        "sensitivity": {
+          "sleep": {
+            "r": null,
+            "n": 14,
+            "weight": 0.35,
+            "boosted": false
+          },
+          "hrv": {
+            "r": null,
+            "n": 12,
+            "weight": 0.3,
+            "boosted": false
+          },
+          "rhr": {
+            "r": null,
+            "n": 12,
+            "weight": 0.2,
+            "boosted": false
+          },
+          "battery": {
+            "r": null,
+            "n": 14,
+            "weight": 0.15,
+            "boosted": false
+          }
+        },
+        "sensitivity_n": 15,
+        "fallback": true,
+        "debt_base": 0.0,
+        "parts": [
+          {
+            "name": "睡眠",
+            "score": 60,
+            "weight": 0.35,
+            "detail": "睡眠评分 60"
+          },
+          {
+            "name": "HRV",
+            "score": 52,
+            "weight": 0.3,
+            "detail": "60 ms / 基线 70"
+          },
+          {
+            "name": "静息心率",
+            "score": 17,
+            "weight": 0.2,
+            "detail": "55 bpm / 基线 50"
+          },
+          {
+            "name": "身体电量",
+            "score": 60,
+            "weight": 0.15,
+            "detail": "最高 60"
+          }
+        ],
+        "reasons": [
+          "静息心率 17 分（权重 20%）：55 bpm / 基线 50",
+          "HRV 52 分（权重 30%）：60 ms / 基线 70",
+          "急慢性负荷比 1.60（偏高） −5"
+        ],
+        "notes": [
+          "急慢性负荷比 1.60（偏高） −5",
+          "赛前减量周：不因高负荷扣分",
+          "7 天睡眠缺口 9.0 小时（比平时多 9.0） −4"
+        ],
+        "action": "今天先休息",
+        "why": "静息心率 17 分（权重 20%）：55 bpm / 基线 50；HRV 52 分（权重 30%）：60 ms / 基线 70；急慢性负荷比 1.60（偏高） −5"
+      }
+    },
+    {
+      "name": "debt_relative_small",
+      "out": {
+        "version": "r2",
+        "score": 86,
+        "level": "良好",
+        "color": "#4E9F3D",
+        "base": 86.5,
+        "adjust": 0,
+        "weights": {
+          "sleep": 0.35,
+          "hrv": 0.3,
+          "rhr": 0.2,
+          "battery": 0.15
+        },
+        "weights_all": {
+          "sleep": 0.35,
+          "hrv": 0.3,
+          "rhr": 0.2,
+          "battery": 0.15
+        },
+        "weights_changed": false,
+        "sensitivity": {
+          "sleep": {
+            "r": null,
+            "n": 25,
+            "weight": 0.35,
+            "boosted": false
+          },
+          "hrv": {
+            "r": null,
+            "n": 23,
+            "weight": 0.3,
+            "boosted": false
+          },
+          "rhr": {
+            "r": null,
+            "n": 23,
+            "weight": 0.2,
+            "boosted": false
+          },
+          "battery": {
+            "r": null,
+            "n": 25,
+            "weight": 0.15,
+            "boosted": false
+          }
+        },
+        "sensitivity_n": 26,
+        "fallback": true,
+        "debt_base": 10.5,
+        "parts": [
+          {
+            "name": "睡眠",
+            "score": 70,
+            "weight": 0.35,
+            "detail": "睡眠评分 70"
+          },
+          {
+            "name": "HRV",
+            "score": 100,
+            "weight": 0.3,
+            "detail": "70 ms / 基线 70"
+          },
+          {
+            "name": "静息心率",
+            "score": 100,
+            "weight": 0.2,
+            "detail": "50 bpm / 基线 50"
+          },
+          {
+            "name": "身体电量",
+            "score": 80,
+            "weight": 0.15,
+            "detail": "最高 80"
+          }
+        ],
+        "reasons": [
+          "睡眠 70 分（权重 35%）：睡眠评分 70",
+          "身体电量 80 分（权重 15%）：最高 80",
+          "最好的一项 HRV 100：70 ms / 基线 70"
+        ],
+        "notes": [],
+        "action": "可以按计划练",
+        "why": "睡眠 70 分（权重 35%）：睡眠评分 70；身体电量 80 分（权重 15%）：最高 80；最好的一项 HRV 100：70 ms / 基线 70"
+      }
+    },
+    {
+      "name": "debt_relative_big",
+      "out": {
+        "version": "r2",
+        "score": 82,
+        "level": "良好",
+        "color": "#4E9F3D",
+        "base": 86.5,
+        "adjust": -4,
+        "weights": {
+          "sleep": 0.35,
+          "hrv": 0.3,
+          "rhr": 0.2,
+          "battery": 0.15
+        },
+        "weights_all": {
+          "sleep": 0.35,
+          "hrv": 0.3,
+          "rhr": 0.2,
+          "battery": 0.15
+        },
+        "weights_changed": false,
+        "sensitivity": {
+          "sleep": {
+            "r": null,
+            "n": 25,
+            "weight": 0.35,
+            "boosted": false
+          },
+          "hrv": {
+            "r": null,
+            "n": 23,
+            "weight": 0.3,
+            "boosted": false
+          },
+          "rhr": {
+            "r": null,
+            "n": 23,
+            "weight": 0.2,
+            "boosted": false
+          },
+          "battery": {
+            "r": null,
+            "n": 25,
+            "weight": 0.15,
+            "boosted": false
+          }
+        },
+        "sensitivity_n": 26,
+        "fallback": true,
+        "debt_base": 10.5,
+        "parts": [
+          {
+            "name": "睡眠",
+            "score": 70,
+            "weight": 0.35,
+            "detail": "睡眠评分 70"
+          },
+          {
+            "name": "HRV",
+            "score": 100,
+            "weight": 0.3,
+            "detail": "70 ms / 基线 70"
+          },
+          {
+            "name": "静息心率",
+            "score": 100,
+            "weight": 0.2,
+            "detail": "50 bpm / 基线 50"
+          },
+          {
+            "name": "身体电量",
+            "score": 80,
+            "weight": 0.15,
+            "detail": "最高 80"
+          }
+        ],
+        "reasons": [
+          "睡眠 70 分（权重 35%）：睡眠评分 70",
+          "身体电量 80 分（权重 15%）：最高 80",
+          "7 天睡眠缺口 15.0 小时（比平时多 4.5） −4"
+        ],
+        "notes": [
+          "7 天睡眠缺口 15.0 小时（比平时多 4.5） −4"
+        ],
+        "action": "可以练，别加量",
+        "why": "睡眠 70 分（权重 35%）：睡眠评分 70；身体电量 80 分（权重 15%）：最高 80；7 天睡眠缺口 15.0 小时（比平时多 4.5） −4"
+      }
+    },
+    {
+      "name": "single_component",
+      "out": {
+        "version": "r2",
+        "score": 25,
+        "level": "需要恢复",
+        "color": "#C2453F",
+        "base": 25.0,
+        "adjust": 0,
+        "weights": {
+          "rhr": 1.0
+        },
+        "weights_all": {
+          "sleep": 0.35,
+          "hrv": 0.3,
+          "rhr": 0.2,
+          "battery": 0.15
+        },
+        "weights_changed": false,
+        "sensitivity": {
+          "sleep": {
+            "r": null,
+            "n": 0,
+            "weight": 0.35,
+            "boosted": false
+          },
+          "hrv": {
+            "r": null,
+            "n": 0,
+            "weight": 0.3,
+            "boosted": false
+          },
+          "rhr": {
+            "r": null,
+            "n": 0,
+            "weight": 0.2,
+            "boosted": false
+          },
+          "battery": {
+            "r": null,
+            "n": 0,
+            "weight": 0.15,
+            "boosted": false
+          }
+        },
+        "sensitivity_n": 3,
+        "fallback": true,
+        "debt_base": null,
+        "parts": [
+          {
+            "name": "静息心率",
+            "score": 25,
+            "weight": 1.0,
+            "detail": "56 bpm / 基线 52"
+          }
+        ],
+        "reasons": [
+          "静息心率 25 分（权重 100%）：56 bpm / 基线 52"
+        ],
+        "notes": [],
+        "action": "今天先休息",
+        "why": "静息心率 25 分（权重 100%）：56 bpm / 基线 52"
+      }
+    }
+  ]
+}

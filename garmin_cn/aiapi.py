@@ -28,8 +28,11 @@ _WRITABLE = ("mode", "provider", "base_url", "model", "api_key", "proxy",
 
 # 关掉 AI 后仍要能读/改配置，否则开关本身点不动。
 # 历史是用户资产：AI 关着也该能翻、能清，所以这两个动作不进闸门。
+# `chat` 也放进来：高频问题走本地规则问答（不调模型、不花钱），关掉 AI 只是
+# 不再自由追问；`aicoach.chat` 里自己按 configured && enabled 决定走不走模型。
 _ALWAYS = ("config.get", "config.set", "test", "status",
-           "chat_history", "chat_clear", "ability", "ability_topup")
+           "chat_history", "chat_clear", "ability", "ability_topup",
+           "feedback", "chat")
 
 
 def _truthy(v) -> bool:
@@ -79,6 +82,19 @@ def dispatch(action: str, payload: dict | None = None) -> dict:
 
         if action == "daily":
             return aicoach.daily_advice(force=_truthy(p.get("force")))
+        if action == "feedback":
+            # 教练页「今日建议」的采纳 / 没用：写 memory（decision_log/feedback），
+            # 纯本地不花钱，所以进 _ALWAYS（AI 关闭时也不会走到这里）。
+            from . import memory as _MEM
+
+            did = p.get("id") if p.get("id") is not None else p.get("decision_id")
+            verdict = str(p.get("verdict") or "").strip()
+            r = _MEM.give_feedback(did, verdict)
+            if not r.get("ok"):
+                return {"ok": False, "kind": "input",
+                        "error": str(r.get("error") or "没记上")}
+            return {"ok": True, "id": int(r.get("decision_id") or 0),
+                    "verdict": verdict}
         if action == "note":
             # 看板的「教练点评」用它轮询：没写好就返回 pending，页面继续等。
             return aicoach.coach_note(

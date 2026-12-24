@@ -89,6 +89,9 @@ _BASE = """
 .rc-hero-main{flex:1;min-width:0}
 .rc-hero-t{display:flex;align-items:center;gap:8px;font-size:var(--fs-h2,20px);
   font-weight:600;letter-spacing:-.4px;color:var(--ink,#E9F0F8);line-height:1.3}
+/* 估算标记：只用 Evidence 的「估」字，颜色沿用 warn，免得把估算当实测看。 */
+.rc-est{flex:0 0 auto;padding:1px 5px;border-radius:6px;font-size:11px;font-weight:500;
+  color:var(--warn,#F5A524);border:1px solid var(--warn,#F5A524);line-height:1.4}
 /* 状态灯：绿=可以练 / 琥珀=降量 / 红=休息。9px 的小圆点，光晕很淡，
    只是让「结论」有个形状，不参与页面级辉光。 */
 .rc-dot{flex:0 0 9px;width:9px;height:9px;border-radius:50%}
@@ -820,3 +823,276 @@ def week_bars(pairs: list[tuple[str, float]], hot: str,
             f'{dot}<span class="bar" style="height:{h:.0f}px"></span>'
             f'<span class="lbl">{_e(lbl)}</span></a>')
     return "".join(out)
+
+
+# ---------------------------------------------------------------- 焦点布局（S1）
+# 首页焦点模式的页面级样式：只做三件事——三槽纵向排布、次卡两列、底部余量行。
+# 与 classic 首页的 rc-* 组件共用（Focus 里直接复用 rc-hero-panel 等），
+# 所以这里只补槽位容器与「为什么先看这块」那一行，不复制任何卡片样式。
+# 宽屏 ≥900：12 栅格，Focus 占 7 列、两个次卡各占 5 列堆叠（板式固定，不自由拼贴）。
+# ---------------------------------------------------------------- 焦点布局（S1）
+# 首页焦点模式的页面级样式。**不新造卡片/按钮皮肤**，全部按 docs/设计语言.md
+# 与 design.py 的 token 说话，免得这块「像另一个产品」：
+#   * 一级 hero：复用 .rc-panel/.rc-hero-panel（--e2，一屏唯一发光点）
+#   * 二级次卡：--surface + 1px --line + --r-2 小卡（12 内边距）
+#   * 三级「还可以看看」：不是 5 张卡，是一张无框行表（44 高、发丝线分隔、
+#     标签 12/600 --ink-3、值 14/600 --ink），右侧 › 用 --ink-3 不用品牌蓝
+#   * 按钮：主按钮沿用 .btn 语义（44 高 / --r-1 / 14/600 / 品牌实色），次按钮
+#     直接用 .btn.ghost.sm；不再自造「满宽蓝条 + 右侧小字」
+#   * 字号只用 8 档、圆角只用 4 档（selftest 的 §7 白名单也扫这块 CSS）
+#   * ≥900px：12 栅格 —— Focus 占 7 列、次卡 5 列；「还可以看看」两列铺满 12 列
+# ---------------------------------------------------------------- 缩略图（次卡右上角）
+# 三类小图供焦点首页的次卡用：54×22 的线 / 柱，和 22 的小环；都不写坐标轴与文字，
+# 只做「形状」，数值仍由卡片正文给。依据 docs/设计语言.md §4.14：
+# 一条序列用 --brand；面积同色 14% 且只给第一条；零值画基线不画 0 高柱（§4.9）。
+def mini_spark(vals, *, w: int = 54, h: int = 22) -> str:
+    """缩略趋势线。`vals` 是数值或 None 的列表；None 保留 x 位置（缺测不挤掉）。"""
+    pts = [(i, float(v)) for i, v in enumerate(vals or [])
+           if isinstance(v, (int, float))]
+    if len(pts) < 2:
+        return ""
+    lo = min(v for _, v in pts)
+    hi = max(v for _, v in pts)
+    span = (hi - lo) or 1.0
+    n = max(len(vals) - 1, 1)
+    pad = 2.0
+
+    def x(i: int) -> float:
+        return pad + (w - 2 * pad) * i / n
+
+    def y(v: float) -> float:
+        return h - pad - (h - 2 * pad) * (v - lo) / span
+
+    line = " ".join(f"{x(i):.1f},{y(v):.1f}" for i, v in pts)
+    area = (f"{x(pts[0][0]):.1f},{h - pad:.1f} " + line
+            + f" {x(pts[-1][0]):.1f},{h - pad:.1f}")
+    return (f'<svg class="mini-spark" viewBox="0 0 {w} {h}" width="{w}" height="{h}" '
+            'aria-hidden="true">'
+            f'<polygon points="{area}" fill="var(--brand,#2563EB)" fill-opacity=".14"/>'
+            f'<polyline points="{line}" fill="none" stroke="var(--brand,#2563EB)" '
+            'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+
+
+def mini_bars(vals, *, hot: int = -1, max_val: float | None = None,
+              w: int = 54, h: int = 22) -> str:
+    """缩略柱：周柱（近 7 天）与六维分。高亮项实色，其余 45%（§4.9 同色系）。"""
+    nums = []
+    for v in (vals or []):
+        try:
+            nums.append(float(v or 0))
+        except (TypeError, ValueError):
+            nums.append(0.0)
+    if not nums:
+        return ""
+    top = float(max_val) if max_val else (max(nums) or 1.0)
+    top = top or 1.0
+    n = len(nums)
+    gap = 3.0
+    bw = max(2.0, (w - gap * (n - 1)) / n)
+    base = h - 1.0
+    out = []
+    for i, v in enumerate(nums):
+        bx = i * (bw + gap)
+        hh = max(0.0, min(1.0, v / top)) * (h - 4.0)
+        if hh < 1.0:
+            out.append(
+                f'<line x1="{bx:.1f}" y1="{base:.1f}" x2="{bx + bw:.1f}" y2="{base:.1f}" '
+                'stroke="var(--line-strong,rgba(255,255,255,.15))" stroke-width="1.5" '
+                'stroke-dasharray="2 2"/>')
+            continue
+        op = "1" if i == hot else ".45"
+        out.append(
+            f'<rect x="{bx:.1f}" y="{base - hh:.1f}" width="{bw:.1f}" height="{hh:.1f}" '
+            f'rx="1" fill="var(--brand,#2563EB)" fill-opacity="{op}"/>')
+    return (f'<svg class="mini-bars" viewBox="0 0 {w} {h}" width="{w}" height="{h}" '
+            'aria-hidden="true">' + "".join(out) + "</svg>")
+
+
+def mini_ring(score, *, size: int = 22) -> str:
+    """缩略环：只有弧，不放数字；0–100 的值（恢复度 / 达成率）。"""
+    try:
+        pct = max(0.0, min(100.0, float(score)))
+    except (TypeError, ValueError):
+        return ""
+    half = size / 2.0
+    r = half - 2.0
+    c = 2 * math.pi * r
+    dash = c * pct / 100.0
+    return (f'<svg class="mini-ring" viewBox="0 0 {size} {size}" width="{size}" '
+            f'height="{size}" aria-hidden="true">'
+            f'<circle cx="{half}" cy="{half}" r="{r:.2f}" fill="none" '
+            'stroke="var(--line-strong,rgba(255,255,255,.15))" stroke-width="3"/>'
+            f'<circle cx="{half}" cy="{half}" r="{r:.2f}" fill="none" '
+            'stroke="var(--brand,#2563EB)" stroke-width="3" stroke-linecap="round" '
+            f'stroke-dasharray="{dash:.2f} {c:.2f}" '
+            f'transform="rotate(-90 {half} {half})"/></svg>')
+
+
+FOCUS_CSS = """
+.fh-root{display:flex;flex-direction:column;gap:var(--sp-3,12px)}
+.fh-focus{display:flex;flex-direction:column;gap:0;min-width:0}
+.fh-focus>.rc-panel{margin:0}
+.fh-why{display:flex;align-items:center;justify-content:space-between;
+  gap:var(--sp-2,8px);flex-wrap:wrap;padding:var(--sp-2,8px) 2px 0;
+  font-size:var(--fs-cap,12px);line-height:1.65;color:var(--ink-3,#8296AE)}
+.fh-why .fh-acts{display:flex;gap:var(--sp-2,8px);flex:0 0 auto;align-items:center;
+  margin-left:auto}
+.fh-why .fh-acts form{display:inline;margin:0}
+/* 结论反馈行：在「为什么先看这块」下方，和那一行同一档的三级视觉 */
+.fh-fb{display:flex;align-items:center;justify-content:space-between;
+  gap:var(--sp-2,8px);flex-wrap:wrap;padding:var(--sp-2,8px) 2px 0;
+  border-top:1px solid var(--line,rgba(255,255,255,.075))}
+.fh-fb-t{font-size:var(--fs-cap,12px);line-height:1.65;
+  color:var(--ink-3,#8296AE)}
+.fh-fb-acts{display:flex;gap:var(--sp-2,8px);align-items:center}
+.fh-fb-acts form{display:inline;margin:0}
+.btn.ghost.sm.fb-on{border-color:var(--brand,#2563EB);
+  color:var(--brand-ink,#9CC6FF);background:var(--brand-soft,rgba(37,99,235,.14))}
+.fh-secs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:var(--sp-3,12px)}
+.fh-sec{display:flex;flex-direction:column;gap:var(--sp-1,4px);min-width:0;
+  background:var(--surface,#0E1624);
+  border:1px solid var(--line,rgba(255,255,255,.075));
+  border-radius:var(--r-2,14px);padding:var(--sp-3,12px);
+  text-decoration:none;color:inherit;
+  transition:background-color .16s,border-color .16s,transform .14s}
+.fh-sec:active{border-color:var(--line-brand,rgba(77,163,255,.34));transform:scale(.99)}
+.fh-sec-hd{display:flex;align-items:center;justify-content:space-between;
+  gap:var(--sp-2,8px);min-height:22px}
+.fh-sec .lab{font-size:var(--fs-cap,12px);line-height:1.65;min-width:0;
+  color:var(--ink-3,#8296AE);overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap}
+/* 次卡右上角缩略图（22 高，宽 54）：有数据就画迷你图，没数据就是线性图标 */
+.fh-viz{flex:0 0 auto;display:inline-flex;align-items:center;
+  justify-content:flex-end;width:54px;height:22px;color:var(--ink-3,#8296AE)}
+.fh-viz svg{display:block}
+.fh-sec .big{font-size:var(--fs-title,16px);font-weight:600;line-height:1.4;
+  color:var(--ink,#EDF3FA);font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere}
+.fh-sec .hint{flex:1;min-width:0;font-size:var(--fs-cap,12px);line-height:1.65;
+  color:var(--ink-2,#AFC0D6);overflow-wrap:anywhere}
+/* 底行：「看点」在左、「查看 ›」贴右，同一基线——不再各占一行在右下留死白 */
+.fh-sec-ft{display:flex;align-items:baseline;justify-content:space-between;
+  gap:var(--sp-2,8px);margin-top:auto;padding-top:var(--sp-1,4px)}
+.fh-sec .go{flex:0 0 auto;font-size:var(--fs-cap,12px);line-height:1.65;
+  color:var(--brand-ink,#9CC6FF);white-space:nowrap}
+/* 三级：「还可以看看」行表 */
+.fh-more{display:flex;flex-direction:column;min-width:0}
+.fh-more-hd{font-size:var(--fs-cap,12px);font-weight:600;line-height:1.65;
+  color:var(--ink-3,#8296AE);padding:var(--sp-1,4px) 2px var(--sp-2,8px)}
+.fh-more-list{display:flex;flex-direction:column;
+  border-top:1px solid var(--line,rgba(255,255,255,.075))}
+.fh-row{display:flex;align-items:center;gap:var(--sp-2,8px);min-height:44px;
+  padding:var(--sp-2,8px) 2px;text-decoration:none;color:inherit;
+  border-bottom:1px solid var(--line,rgba(255,255,255,.075));
+  transition:background-color .16s}
+.fh-row:active{background:var(--surface-2,#111B29)}
+/* 行首 18px 线性图标（§4.12）；三级区用 --ink-3，不抢 Focus 的主视觉 */
+.fh-row .r-ic{flex:0 0 18px;display:inline-flex;align-items:center;
+  justify-content:center;color:var(--ink-3,#8296AE)}
+.fh-row .r-ic svg{display:block}
+.fh-row .r-lab{flex:0 0 56px;font-size:var(--fs-cap,12px);font-weight:600;
+  line-height:1.65;color:var(--ink-3,#8296AE);white-space:nowrap}
+.fh-row .r-main{flex:1;min-width:0;display:flex;flex-wrap:wrap;
+  align-items:baseline;gap:0 var(--sp-2,8px)}
+.fh-row b{font-size:var(--fs-body,14px);font-weight:600;line-height:1.6;
+  color:var(--ink,#EDF3FA);font-variant-numeric:tabular-nums}
+.fh-row em{font-style:normal;font-size:var(--fs-cap,12px);line-height:1.65;
+  color:var(--ink-3,#8296AE);overflow-wrap:anywhere}
+.fh-row .r-go{flex:0 0 auto;font-size:var(--fs-cap,12px);line-height:1;
+  color:var(--ink-3,#8296AE)}
+.fh-deck{border-top:1px solid var(--line,rgba(255,255,255,.075));
+  border-bottom:1px solid var(--line,rgba(255,255,255,.075));
+  font-size:var(--fs-cap,12px);line-height:1.65;color:var(--ink-2,#AFC0D6)}
+.fh-deck>summary{cursor:pointer;list-style:none;display:flex;align-items:center;
+  justify-content:space-between;gap:var(--sp-2,8px);min-height:44px;padding:0 2px;
+  color:var(--ink-3,#8296AE)}
+.fh-deck>summary::-webkit-details-marker{display:none}
+.fh-deck .fh-deck-n{flex:0 0 auto}
+.fh-deck .fh-links{display:flex;flex-wrap:wrap;gap:0 var(--sp-4,16px);
+  padding:0 2px}
+.fh-deck .fh-links a{font-size:var(--fs-cap,12px);color:var(--ink-2,#AFC0D6);
+  text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
+/* Focus 大卡（非 hero 的四种主题，仍是一张普通面板 + 一个主按钮） */
+.fh-focus .rc-panel{padding:var(--sp-4,16px)}
+.fh-focus .rc-focus-big{font-size:var(--fs-h2,20px);font-weight:600;line-height:1.3;
+  letter-spacing:-.4px;margin:var(--sp-1,4px) 0;color:var(--ink,#EDF3FA);
+  font-variant-numeric:tabular-nums}
+.fh-focus .rc-focus-sub{margin:0 0 var(--sp-3,12px);font-size:var(--fs-body,14px);
+  line-height:1.6;color:var(--ink-2,#AFC0D6)}
+/* 三格数据：一张卡、格间 1px 发丝线（§4.4 strip），不是三张卡里套卡 */
+.fh-stat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  margin:var(--sp-3,12px) 0;background:var(--surface-2,#141F32);
+  border:1px solid var(--line,rgba(255,255,255,.075));
+  border-radius:var(--r-2,14px)}
+.fh-stat>div{padding:var(--sp-3,12px);min-width:0}
+.fh-stat>div+div{border-left:1px solid var(--line,rgba(255,255,255,.075))}
+.fh-stat .k{font-size:var(--fs-micro,11px);line-height:1.6;
+  color:var(--ink-3,#8296AE);white-space:nowrap}
+.fh-stat .v{font-size:var(--fs-h2,20px);font-weight:600;line-height:1.3;
+  margin-top:2px;color:var(--ink,#EDF3FA);font-variant-numeric:tabular-nums;
+  white-space:nowrap}
+/* 单位比数字小两档（§4.4）：否则 20px 的「109.3 km」在 390 三格里会折行 */
+.fh-stat .v small{font-size:var(--fs-cap,12px);font-weight:400;
+  color:var(--ink-3,#8296AE);margin-left:4px}
+/* 主动作：一个真按钮（.btn 的语义：44 高 / --r-1 / 14 / 600 / 品牌实色） */
+.fh-actions{display:flex;align-items:center;gap:var(--sp-3,12px);flex-wrap:wrap;
+  margin-top:var(--sp-3,12px)}
+.fh-cta{display:inline-flex;align-items:center;justify-content:center;
+  min-height:44px;padding:0 18px;border-radius:var(--r-1,10px);
+  background:var(--brand,#2563EB);color:var(--ink-inv,#F4F8FF);
+  font-size:var(--fs-body,14px);font-weight:600;text-decoration:none;
+  box-shadow:0 1px 0 rgba(255,255,255,.18) inset}
+.fh-cta:active{opacity:.85}
+.fh-cta-note{font-size:var(--fs-cap,12px);line-height:1.65;
+  color:var(--ink-3,#8296AE)}
+/* 首周三件事（引导设计 §3.3）：行内三张 44px 提示条，做完一件消失一件 */
+.fw{display:flex;flex-direction:column;
+  background:var(--surface,#0E1624);
+  border:1px solid var(--line,rgba(255,255,255,.075));
+  border-radius:var(--r-2,14px);overflow:hidden}
+.fw-hd{padding:var(--sp-2,8px) var(--sp-3,12px);
+  font-size:var(--fs-cap,12px);line-height:1.65;color:var(--ink-3,#8296AE)}
+.fw-row{display:flex;align-items:center;gap:var(--sp-2,8px);
+  min-height:44px;padding:0 var(--sp-3,12px);
+  border-top:1px solid var(--line,rgba(255,255,255,.075));
+  text-decoration:none;color:inherit}
+.fw-n{flex:0 0 auto;width:18px;height:18px;border-radius:50%;
+  display:inline-flex;align-items:center;justify-content:center;
+  font-size:var(--fs-cap,12px);font-weight:600;color:var(--ink-3,#8296AE);
+  border:1px solid var(--line-strong,rgba(255,255,255,.14))}
+.fw-t{flex:0 0 auto;font-size:var(--fs-body,14px);font-weight:600;
+  color:var(--ink,#EDF3FA)}
+.fw-h{flex:1;min-width:0;font-size:var(--fs-cap,12px);color:var(--ink-3,#8296AE);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fw-go{flex:0 0 auto;color:var(--ink-3,#8296AE)}
+/* 触发式主动洞察（P2 #13）：条件命中才画；每条带「为什么」与「以后别提醒」 */
+.ins{display:flex;flex-direction:column;background:var(--surface,#0E1624);
+  border:1px solid var(--line,rgba(255,255,255,.075));
+  border-radius:var(--r-2,14px);overflow:hidden}
+.ins-hd{padding:var(--sp-2,8px) var(--sp-3,12px);font-size:var(--fs-cap,12px);
+  line-height:1.65;color:var(--ink-3,#8296AE)}
+.ins-row{display:flex;align-items:flex-start;gap:var(--sp-2,8px);
+  padding:var(--sp-2,8px) var(--sp-3,12px);
+  border-top:1px solid var(--line,rgba(255,255,255,.075))}
+.ins-dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;margin-top:6px;
+  background:var(--brand,#2563EB)}
+.ins-dot.warn{background:var(--warn,#D89A3C)}
+.ins-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ins-t{font-size:var(--fs-body,14px);font-weight:600;line-height:1.45;
+  color:var(--ink,#EDF3FA)}
+.ins-why{font-size:var(--fs-cap,12px);line-height:1.6;color:var(--ink-3,#8296AE)}
+.ins-row form{flex:0 0 auto;margin:0}
+@media(min-width:900px){
+  .fh-root{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));
+    gap:var(--sp-3,12px);align-items:start}
+  .fh-focus{grid-column:span 7}
+  .fh-secs{grid-column:span 5;grid-template-columns:1fr;align-content:start}
+  .fh-more{grid-column:span 12}
+  .fh-more-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+    column-gap:var(--sp-6,24px)}
+  .fh-deck{grid-column:span 12}
+  .fw{grid-column:span 12}
+  .ins{grid-column:span 12}
+}
+"""
