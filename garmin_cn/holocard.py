@@ -43,19 +43,19 @@ TEMPLATE = {
 
 RINGS = [
     {"g0": .012, "g1": .400, "gap": 2.8, "margin": 1.4, "hiMax": 48},
-    {"g0": .440, "g1": .720, "gap": 3.0, "margin": 1.4, "hiMax": 56},
+    {"g0": .440, "g1": .720, "gap": 3.0, "margin": 1.4, "hiMax": 64},
     {"g0": .750, "g1": .985, "gap": 2.8, "margin": 1.2, "hiMax": 58},
 ]
 # ring / side / orient / cw,ch 设计盒 / off 径向错落 / pad 内边距（数值同原型 v4）
 BLOCKS = [
     {"id": "dist", "ring": 0, "side": "low", "orient": "rad", "cw": 236, "ch": 136,
      "maxS": 1.02, "off": 0.55, "pad": 6},
-    {"id": "route", "ring": 0, "side": "high", "orient": "tan", "cw": 108, "ch": 134,
-     "maxS": 1.04, "off": -0.50, "pad": 6},
+    {"id": "route", "ring": 0, "side": "high", "orient": "tan", "cw": 106, "ch": 168,
+     "maxS": 1.04, "off": -0.10, "pad": 6},
     {"id": "pace", "ring": 1, "side": "low", "orient": "rad", "cw": 150, "ch": 180,
      "maxS": 1.08, "off": 0.70, "pad": 6},
-    {"id": "zones", "ring": 1, "side": "high", "orient": "tan", "cw": 330, "ch": 126,
-     "maxS": 1.05, "off": 0.05, "pad": 6, "polar": True},
+    {"id": "zones", "ring": 1, "side": "high", "orient": "tan", "cw": 372, "ch": 126,
+     "maxS": 1.06, "off": 0.05, "pad": 6, "polar": True},
     {"id": "time", "ring": 2, "side": "low", "orient": "rad", "cw": 124, "ch": 110,
      "maxS": 1.0, "off": 0.60, "pad": 5},
     {"id": "cad", "ring": 2, "side": "low", "orient": "rad", "cw": 132, "ch": 110,
@@ -349,8 +349,8 @@ class _Cell:
         if o.get("glow") and "halo" not in o:
             o.pop("halo", None)
         elif o.get("halo") is None:
-            o["halo"] = 1.1
-            o["halo_op"] = .36
+            o["halo"] = 2.0
+            o["halo_op"] = .58
         return _text_attrs(self.aff(x, y), txt, o)
 
     def line(self, x1, y1, x2, y2, o=None):
@@ -493,33 +493,35 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
         g = ""
 
         if c.id == "dist":
-            g += T(2, 19, "DISTANCE · 本次距离", {"size": 12, "ls": 1.9, "fill": "#BFEFFF", "op": .88})
-            g += T(234, 19, "01", {"size": 10.5, "mono": True, "ls": 1, "fill": "#7FE9FF",
-                                    "op": .55, "anchor": "end"})
-            g += L(2, 29, 234, 29, {"stroke": "#7FE9FF", "w": 1.1, "op": .32})
-            g += T(0, 106, _esc(dist_v), {"size": 72, "w": 700, "mono": True,
-                                          "fill": "#F4FEFF", "glow": "big"})
-            g += T(203, 84, _esc(dist_u), {"size": 21, "w": 600, "mono": True, "fill": "#9BEEFF"})
-            g += L(2, 122, 112, 122, {"stroke": "#7FE9FF", "w": 1, "op": .26})
+            g += T(2, 19, "DISTANCE · 本次距离", {"size": 13, "ls": 1.6, "fill": "#D8FBFF", "op": .96})
+            g += T(234, 19, "01", {"size": 10.5, "mono": True, "ls": 1, "fill": "#9BEEFF",
+                                    "op": .7, "anchor": "end"})
+            g += L(2, 29, 234, 29, {"stroke": "#7FE9FF", "w": 1.1, "op": .4})
+            unit_span = (f'<tspan font-size="22" font-weight="600" fill="#A6F2FF" dx="7">'
+                         f'{_esc(dist_u)}</tspan>' if dist_u else "")
+            dfs = 72 if len(dist_v) <= 5 else 58        # 100km 以上缩字号，别被区块裁掉
+            g += T(0, 106, _esc(dist_v) + unit_span, {"size": dfs, "w": 700, "mono": True,
+                                                      "fill": "#F4FEFF", "glow": "big"})
+            g += L(2, 122, 112, 122, {"stroke": "#7FE9FF", "w": 1, "op": .32})
 
         elif c.id == "pace":
             lab = "AVG SPEED · 平均速度" if is_bike else "AVG PACE · 平均配速"
             sub = f"{_esc(pace_u)} · " + ("平均速度" if is_bike else "每公里")
-            g += T(2, 46, lab, {"size": 11.5, "ls": 1.2, "fill": "#BFEFFF", "op": .88})
-            g += T(140, 46, "02", {"size": 11, "mono": True, "ls": 1, "fill": "#7FE9FF",
-                                    "op": .52, "anchor": "end"})
-            g += L(2, 58, 148, 58, {"stroke": "#7FE9FF", "w": 1.1, "op": .3})
+            g += T(2, 46, lab, {"size": 12.5, "ls": 1.1, "fill": "#D8FBFF", "op": .96})
+            g += T(140, 46, "02", {"size": 11, "mono": True, "ls": 1, "fill": "#9BEEFF",
+                                    "op": .7, "anchor": "end"})
+            g += L(2, 58, 148, 58, {"stroke": "#7FE9FF", "w": 1.1, "op": .38})
             fs = 48 if len(pace_v) <= 5 else 36
             g += T(0, 118, _esc(pace_v), {"size": fs, "w": 600, "mono": True,
                                           "fill": "#F3FEFF", "glow": True})
-            g += T(2, 142, sub, {"size": 13.5, "ls": .8, "fill": "#9BEEFF", "op": .86})
-            g += L(2, 156, 148, 156, {"stroke": "#7FE9FF", "w": 1, "op": .22})
+            g += T(2, 142, sub, {"size": 13.5, "ls": .8, "fill": "#A6F2FF", "op": .92})
+            g += L(2, 156, 148, 156, {"stroke": "#7FE9FF", "w": 1, "op": .28})
 
         elif c.id == "route":
-            g += T(54, 16, "ROUTE · 路线", {"size": 11, "ls": 1.2, "fill": "#BFEFFF",
-                                            "op": .88, "anchor": "middle"})
-            g += T(96, 130, "03", {"size": 9.5, "mono": True, "ls": 1, "fill": "#7FE9FF",
-                                    "op": .5, "anchor": "end"})
+            g += T(53, 16, "ROUTE · 路线", {"size": 12, "ls": 1.1, "fill": "#D8FBFF",
+                                            "op": .96, "anchor": "middle"})
+            g += T(98, 160, "03", {"size": 9.5, "mono": True, "ls": 1, "fill": "#9BEEFF",
+                                    "op": .68, "anchor": "end"})
             track = charts.get("track") or []
             step = max(1, len(track) // 80)
             keep = track[::step]
@@ -528,7 +530,7 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
             xy = []
             try:
                 from .activity import project as _proj_track
-                xy = _proj_track(keep, 82, 94, pad=0)
+                xy = _proj_track(keep, 92, 126, pad=0)
             except Exception:      # noqa: BLE001
                 xy = []
             if len(xy) >= 2:
@@ -536,17 +538,17 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                 ys = [p[1] for p in xy]
                 minx, maxx = min(xs), max(xs)
                 miny, maxy = min(ys), max(ys)
-                sx = 82.0 / (maxx - minx) if maxx - minx > 1e-9 else 0.0
-                sy = 94.0 / (maxy - miny) if maxy - miny > 1e-9 else 0.0
+                sx = 92.0 / (maxx - minx) if maxx - minx > 1e-9 else 0.0
+                sy = 126.0 / (maxy - miny) if maxy - miny > 1e-9 else 0.0
                 k = min(sx, sy) if (sx and sy) else 0.0
-                ox = 14 + (82 - (maxx - minx) * k) / 2.0
-                oy = 28 + (94 - (maxy - miny) * k) / 2.0
+                ox = 6 + (92 - (maxx - minx) * k) / 2.0
+                oy = 26 + (126 - (maxy - miny) * k) / 2.0
                 pts = [(ox + (x - minx) * k, oy + (y - miny) * k) for x, y in xy]
             else:
                 pts = []
-            g += L(12, 28, 12, 122, {"stroke": "#7FE9FF", "w": .8, "op": .15})
-            g += L(100, 28, 100, 122, {"stroke": "#7FE9FF", "w": .8, "op": .15})
-            g += L(12, 28, 100, 28, {"stroke": "#7FE9FF", "w": .7, "op": .12, "dash": "2 4"})
+            g += L(6, 26, 6, 152, {"stroke": "#7FE9FF", "w": .8, "op": .2})
+            g += L(98, 26, 98, 152, {"stroke": "#7FE9FF", "w": .8, "op": .2})
+            g += L(6, 26, 98, 26, {"stroke": "#7FE9FF", "w": .7, "op": .16, "dash": "2 4"})
             if pts:
                 g += c.path(pts, {"stroke": "rgba(126,240,255,.30)", "w": 8.5 * s,
                                   "cap": "round", "join": "round"})
@@ -562,20 +564,20 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                            'fill="none" stroke="#FFD08A" stroke-width="1.1" opacity=".6"')
 
         elif c.id == "hr":
-            g += T(5, 19, "HEART RATE · 心率", {"size": 11.5, "ls": 1.4, "fill": "#BFEFFF", "op": .88})
-            g += T(158, 19, "04", {"size": 10.5, "mono": True, "ls": 1, "fill": "#7FE9FF",
-                                    "op": .52, "anchor": "end"})
-            g += T(4, 66, _esc(hr_v), {"size": 44, "w": 700, "mono": True,
-                                       "fill": "#F4FEFF", "glow": True})
-            g += T(84, 64, _esc(hr_u), {"size": 14, "w": 500, "mono": True,
-                                        "fill": "#9BEEFF", "op": .92})
+            g += T(5, 19, "HEART RATE · 心率", {"size": 12.5, "ls": 1.2, "fill": "#D8FBFF", "op": .96})
+            g += T(158, 19, "04", {"size": 10.5, "mono": True, "ls": 1, "fill": "#9BEEFF",
+                                    "op": .7, "anchor": "end"})
+            unit_span = (f'<tspan font-size="14" font-weight="500" fill="#A6F2FF" dx="5">'
+                         f'{_esc(hr_u)}</tspan>' if hr_u else "")
+            g += T(4, 66, _esc(hr_v) + unit_span, {"size": 44, "w": 700, "mono": True,
+                                                   "fill": "#F4FEFF", "glow": True})
             series = _norm_series(charts.get("hr")) if P.get("curve") else []
             if series:
                 x0, x1, yb, yt = 6, 160, 126, 88
-                g += L(x0, yb, x1, yb, {"stroke": "#7FE9FF", "w": 1, "op": .3})
+                g += L(x0, yb, x1, yb, {"stroke": "#7FE9FF", "w": 1, "op": .36})
                 g += L(x0, (yb + yt) / 2, x1, (yb + yt) / 2,
-                       {"stroke": "#7FE9FF", "w": .8, "op": .14, "dash": "3 5"})
-                g += L(x0, yt, x1, yt, {"stroke": "#7FE9FF", "w": .8, "op": .14, "dash": "3 5"})
+                       {"stroke": "#7FE9FF", "w": .8, "op": .18, "dash": "3 5"})
+                g += L(x0, yt, x1, yt, {"stroke": "#7FE9FF", "w": .8, "op": .18, "dash": "3 5"})
                 n = len(series)
                 pts = [(x0 + (x1 - x0) * i / (n - 1), yb - v * (yb - yt))
                        for i, v in enumerate(series)]
@@ -588,36 +590,35 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                 g += c.dot(ep[0], ep[1], 3.3 * s, f'fill="#FFD08A"{gf}')
 
         elif c.id == "time":
-            g += T(3, 36, "TIME · 用时", {"size": 11.5, "ls": 1.0, "fill": "#BFEFFF", "op": .88})
-            g += T(112, 36, "05", {"size": 10, "mono": True, "fill": "#7FE9FF", "op": .5,
+            g += T(3, 36, "TIME · 用时", {"size": 12.5, "ls": .9, "fill": "#D8FBFF", "op": .96})
+            g += T(112, 36, "05", {"size": 10, "mono": True, "fill": "#9BEEFF", "op": .68,
                                    "anchor": "end"})
             fs = 37 if len(dur_v) <= 5 else 28
             g += T(2, 76, _esc(dur_v), {"size": fs, "w": 600, "mono": True,
                                          "fill": "#F4FEFF", "glow": "soft"})
 
         elif c.id == "cad":
-            g += T(3, 36, "CADENCE · 步频", {"size": 11.5, "ls": 1.0, "fill": "#BFEFFF", "op": .88})
-            g += T(120, 36, "06", {"size": 10, "mono": True, "fill": "#7FE9FF", "op": .5,
+            g += T(3, 36, "CADENCE · 步频", {"size": 12.5, "ls": .9, "fill": "#D8FBFF", "op": .96})
+            g += T(120, 36, "06", {"size": 10, "mono": True, "fill": "#9BEEFF", "op": .68,
                                     "anchor": "end"})
-            unit_span = (f'<tspan font-size="15" fill="#9BEEFF" dx="3">{_esc(cad_u)}</tspan>'
+            unit_span = (f'<tspan font-size="15" fill="#A6F2FF" dx="3">{_esc(cad_u)}</tspan>'
                          if cad_u else "")
             g += T(2, 76, _esc(cad_v) + unit_span,
                    {"size": 36, "w": 600, "mono": True, "fill": "#F4FEFF", "glow": "soft"})
 
         elif c.id == "elev":
-            g += T(3, 35, "ELEV · 爬升", {"size": 11.5, "ls": 1.3, "fill": "#BFEFFF", "op": .88})
-            g += T(128, 35, "07", {"size": 10, "mono": True, "ls": 1, "fill": "#7FE9FF",
-                                    "op": .5, "anchor": "end"})
+            g += T(3, 35, "ELEV · 爬升", {"size": 12.5, "ls": 1.1, "fill": "#D8FBFF", "op": .96})
+            g += T(128, 35, "07", {"size": 10, "mono": True, "ls": 1, "fill": "#9BEEFF",
+                                    "op": .68, "anchor": "end"})
             vfs = 37 if len(elev_v) <= 3 else 33
-            g += T(2, 77, _esc(elev_v), {"size": vfs, "w": 650, "mono": True,
-                                          "fill": "#F4FEFF", "glow": "soft"})
-            ux = 64 if len(elev_v) <= 3 else 80
-            g += T(ux, 75, _esc(elev_u), {"size": 16, "w": 500, "mono": True,
-                                           "fill": "#9BEEFF", "op": .92})
+            unit_span = (f'<tspan font-size="16" font-weight="500" fill="#A6F2FF" dx="4">'
+                         f'{_esc(elev_u)}</tspan>' if elev_u else "")
+            g += T(2, 77, _esc(elev_v) + unit_span, {"size": vfs, "w": 650, "mono": True,
+                                                     "fill": "#F4FEFF", "glow": "soft"})
             series = _norm_series(charts.get("elev")) if P.get("curve") else []
             if series:
-                x0, x1, yb, yt = (88 if len(elev_v) <= 3 else 100), 136, 86, 58
-                g += L(x0, yb, x1, yb, {"stroke": "#7FE9FF", "w": 1, "op": .26})
+                x0, x1, yb, yt = (96 if len(elev_v) <= 3 else 104), 136, 86, 58
+                g += L(x0, yb, x1, yb, {"stroke": "#7FE9FF", "w": 1, "op": .32})
                 n = len(series)
                 pts = [(x0 + (x1 - x0) * i / (n - 1), yb - v * (yb - yt))
                        for i, v in enumerate(series)]
@@ -633,8 +634,8 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
             g += c.dot(4, 7, 2.6, f'fill="#FFD08A"{gf}')
             g += T(16, 26, _esc(t_txt), {"size": t_fs, "w": 700, "fill": "#F4FEFF"})
             if dt_txt:
-                g += T(16, 49, _esc(dt_txt), {"size": 12.5, "mono": True, "ls": 1.2,
-                                               "fill": "#9BEEFF", "op": .9})
+                g += T(16, 49, _esc(dt_txt), {"size": 13, "mono": True, "ls": 1.1,
+                                               "fill": "#A6F2FF", "op": .96})
 
         elif c.id == "zones" and c.polar:
             g += _draw_zones(c, proj, zones, P, glow_on)
@@ -646,75 +647,91 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
         gf = ' filter="url(#hc-glow)"' if glow_on else ""
         r_in = c.rA + 9 * s
         r_out = c.rB - 8 * s
-        r_title = r_out - 17 * s
+        r_title = r_out - 16 * s
         g += _pTxt(proj, r_title, c.phim, "HR ZONES · 心率区间",
-                   {"size": 14.5 * s, "ls": 1.1 * s, "fill": "#C6F6FF", "op": .94,
+                   {"size": 14 * s, "ls": 1.0 * s, "fill": "#D8FBFF", "op": .97,
                     "anchor": "middle", "halo": 2.4 * s, "halo_op": .8}, "")
-        bars_top = r_out - 29 * s
-        bars_bot = r_in + 2 * s
+        bars_top = r_out - 27 * s
+        bars_bot = r_in + 3 * s
         n = len(zlist)
         band = (bars_top - bars_bot) / max(1, n)
-        bar_w = max(3.5, min(9.5 * s, band * .46))
+        bar_w = max(4.0, min(11.0 * s, band * .52))
         phi_bar0 = c.phi0 + 3.0
-        phi_bar_end = c.phi1 - 11.0
+        phi_bar_end = c.phi1 - 12.0
         max_share = max(z[1] for z in zlist) or 1.0
         bar_span = max(2.0, phi_bar_end - phi_bar0)
+        lab_size = 11.5 * s
         for i, (zname, share, color) in enumerate(zlist):
             rc = bars_bot + band * (i + .5)
             ang1 = phi_bar0 + (share / max_share) * bar_span
             arc = _arc_pts(proj, rc, phi_bar0, ang1, 16)
             track = _path_of(_arc_pts(proj, rc, phi_bar0, phi_bar_end, 20))
             d = _path_of(arc)
-            g += (f'<path d="{track}" fill="none" stroke="rgba(127,233,255,.22)" '
+            g += (f'<path d="{track}" fill="none" stroke="rgba(127,233,255,.26)" '
                   f'stroke-width="{_f2(bar_w)}" stroke-linecap="round"/>')
             g += (f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{_f2(bar_w + 4)}" '
-                  f'stroke-linecap="round" opacity=".20" filter="url(#hc-soft)"/>')
+                  f'stroke-linecap="round" opacity=".22" filter="url(#hc-soft)"/>')
             g += (f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{_f2(bar_w)}" '
-                  f'stroke-linecap="round" opacity=".95"{gf}/>')
+                  f'stroke-linecap="round" opacity=".96"{gf}/>')
             e = proj.P(rc, ang1)
             g += (f'<circle cx="{_f1(e[0])}" cy="{_f1(e[1])}" r="{_f2(2.4 * s)}" '
                   f'fill="#F4FEFF" opacity=".92"{gf}/>')
-            g += _pTxt(proj, rc, ang1 + 1.7, f"{zname} {round(share * 100)}%",
-                       {"size": 12.5 * s, "mono": True, "fill": "#F4FEFF", "op": .98,
-                        "halo": 2.8 * s, "halo_op": .84}, "")
+            # 标签跟着柱端走；每行半径不同（band > 字高）所以不会互相压住，
+            # 只需要保证不出区块边界
+            txt = f"{zname} {round(share * 100)}%"
+            w_ang = (0.62 * lab_size * len(txt) + 8.0) / max(60.0, rc) / RAD
+            phi = ang1 + 1.7
+            if phi + w_ang > c.phi1 - 1.0:
+                phi = c.phi1 - 1.0 - w_ang
+            if phi < ang1 + 0.6:                 # 柱太长放不下 → 收进柱内右对齐
+                g += _pTxt(proj, rc, ang1 - 1.4, txt,
+                           {"size": lab_size, "mono": True, "fill": "#F4FEFF", "op": .98,
+                            "anchor": "end", "halo": 2.0 * s, "halo_op": .8}, "")
+                continue
+            g += _pTxt(proj, rc, phi, txt,
+                       {"size": lab_size, "mono": True, "fill": "#F4FEFF", "op": .98,
+                        "halo": 2.0 * s, "halo_op": .8}, "")
         return g
 
     # ---------- defs ----------
     defs = []
+    # 区块底：从「浅青雾面」改成「深色玻璃」，亮底照片上文字才立得住
     defs.append(
         f'<radialGradient id="hc-cellFillA" gradientUnits="userSpaceOnUse" cx="{ANCHOR[0]}" '
         f'cy="{ANCHOR[1]}" r="{_f1(r1 + 40)}">'
-        '<stop offset="0%" stop-color="#A6F6FF" stop-opacity=".22"/>'
-        '<stop offset="28%" stop-color="#60E4FF" stop-opacity=".095"/>'
-        '<stop offset="64%" stop-color="#3EC8FF" stop-opacity=".055"/>'
-        '<stop offset="100%" stop-color="#39B8FF" stop-opacity=".02"/></radialGradient>')
+        '<stop offset="0%" stop-color="#0E4256" stop-opacity=".34"/>'
+        '<stop offset="30%" stop-color="#0B3446" stop-opacity=".28"/>'
+        '<stop offset="66%" stop-color="#09293A" stop-opacity=".24"/>'
+        '<stop offset="100%" stop-color="#082230" stop-opacity=".20"/></radialGradient>')
     defs.append(
         f'<radialGradient id="hc-cellFillB" gradientUnits="userSpaceOnUse" cx="{ANCHOR[0]}" '
         f'cy="{ANCHOR[1]}" r="{_f1(r1 + 40)}">'
-        '<stop offset="0%" stop-color="#7FE9FF" stop-opacity=".17"/>'
-        '<stop offset="28%" stop-color="#4FD4FF" stop-opacity=".075"/>'
-        '<stop offset="64%" stop-color="#3EC8FF" stop-opacity=".04"/>'
-        '<stop offset="100%" stop-color="#39B8FF" stop-opacity=".015"/></radialGradient>')
+        '<stop offset="0%" stop-color="#104A60" stop-opacity=".30"/>'
+        '<stop offset="30%" stop-color="#0C3A4E" stop-opacity=".25"/>'
+        '<stop offset="66%" stop-color="#0A2E40" stop-opacity=".21"/>'
+        '<stop offset="100%" stop-color="#082536" stop-opacity=".18"/></radialGradient>')
     defs.append(
         f'<radialGradient id="hc-beamGrad" gradientUnits="userSpaceOnUse" cx="{ANCHOR[0]}" '
         f'cy="{ANCHOR[1]}" r="{_f1(r1 + 30)}">'
-        '<stop offset="0%" stop-color="#D6FCFF" stop-opacity=".62"/>'
-        '<stop offset="18%" stop-color="#7FE9FF" stop-opacity=".30"/>'
-        '<stop offset="46%" stop-color="#40CFFF" stop-opacity=".12"/>'
+        '<stop offset="0%" stop-color="#D6FCFF" stop-opacity=".46"/>'
+        '<stop offset="18%" stop-color="#7FE9FF" stop-opacity=".22"/>'
+        '<stop offset="46%" stop-color="#40CFFF" stop-opacity=".09"/>'
         '<stop offset="100%" stop-color="#2FA8FF" stop-opacity="0"/></radialGradient>')
     defs.append(
         f'<radialGradient id="hc-spill" gradientUnits="userSpaceOnUse" cx="{ANCHOR[0]}" '
         f'cy="{ANCHOR[1]}" r="300">'
-        '<stop offset="0%" stop-color="#CFFAFF" stop-opacity=".62"/>'
-        '<stop offset="22%" stop-color="#6FE6FF" stop-opacity=".34"/>'
-        '<stop offset="55%" stop-color="#33C4FF" stop-opacity=".10"/>'
+        '<stop offset="0%" stop-color="#CFFAFF" stop-opacity=".40"/>'
+        '<stop offset="22%" stop-color="#6FE6FF" stop-opacity=".24"/>'
+        '<stop offset="55%" stop-color="#33C4FF" stop-opacity=".08"/>'
         '<stop offset="100%" stop-color="#33C4FF" stop-opacity="0"/></radialGradient>')
+    # 表盘光源：只留一圈柔光，表盘内容要透得出来（投影源得看得见）
     defs.append(
         f'<radialGradient id="hc-flare" gradientUnits="userSpaceOnUse" cx="{ANCHOR[0]}" '
-        f'cy="{ANCHOR[1]}" r="86">'
-        '<stop offset="0%" stop-color="#F2FEFF" stop-opacity="1"/>'
-        '<stop offset="22%" stop-color="#A6F4FF" stop-opacity=".72"/>'
-        '<stop offset="58%" stop-color="#4FD8FF" stop-opacity=".22"/>'
+        f'cy="{ANCHOR[1]}" r="92">'
+        '<stop offset="0%" stop-color="#F2FEFF" stop-opacity=".16"/>'
+        '<stop offset="46%" stop-color="#A6F4FF" stop-opacity=".12"/>'
+        '<stop offset="74%" stop-color="#7FE9FF" stop-opacity=".30"/>'
+        '<stop offset="88%" stop-color="#4FD8FF" stop-opacity=".16"/>'
         '<stop offset="100%" stop-color="#3EC8FF" stop-opacity="0"/></radialGradient>')
     defs.append(
         f'<radialGradient id="hc-dimGrad" gradientUnits="userSpaceOnUse" cx="{ANCHOR[0]}" '
@@ -734,9 +751,9 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
     defs.append(
         '<linearGradient id="hc-sheen" x1="0" y1="0" x2="1" y2="1">'
         '<stop offset="0%" stop-color="#9BEEFF" stop-opacity="0"/>'
-        '<stop offset="34%" stop-color="#B9F8FF" stop-opacity=".14"/>'
-        '<stop offset="48%" stop-color="#FFFFFF" stop-opacity=".09"/>'
-        '<stop offset="64%" stop-color="#7FE9FF" stop-opacity=".04"/>'
+        '<stop offset="34%" stop-color="#B9F8FF" stop-opacity=".10"/>'
+        '<stop offset="48%" stop-color="#FFFFFF" stop-opacity=".06"/>'
+        '<stop offset="64%" stop-color="#7FE9FF" stop-opacity=".03"/>'
         '<stop offset="100%" stop-color="#7FE9FF" stop-opacity="0"/></linearGradient>')
     defs.append(
         '<filter id="hc-glow" x="-80%" y="-80%" width="260%" height="260%">'
@@ -771,32 +788,46 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
     defs.append(
         '<pattern id="hc-bands" width="920" height="150" patternUnits="userSpaceOnUse" '
         'patternTransform="rotate(-14)">'
-        '<rect width="920" height="44" fill="#9BEEFF" opacity=".085"/>'
-        '<rect y="78" width="920" height="16" fill="#FFFFFF" opacity=".055"/></pattern>')
+        '<rect width="920" height="44" fill="#9BEEFF" opacity=".06"/>'
+        '<rect y="78" width="920" height="16" fill="#FFFFFF" opacity=".04"/></pattern>')
     for c in cells:
         defs.append(f'<clipPath id="hc-cp-{c.id}"><path d="{c.sector}"/></clipPath>')
     all_cells = " ".join(c.sector for c in cells) if cells else "M0 0"
     defs.append(f'<clipPath id="hc-cellsClip"><path d="{all_cells}"/></clipPath>')
+    # 扇面羽化遮罩：把两条径向直边和内外缘都糊掉，扇面不再是「一块玻璃板」
+    defs.append(
+        f'<filter id="hc-feather" filterUnits="userSpaceOnUse" x="0" y="0" '
+        f'width="{W}" height="{H}"><feGaussianBlur stdDeviation="15"/></filter>')
+    fan_d = _sector(proj, R0 + 4, r1 + 22, a0 - 3.0, a1 + 3.0, 64)
+    defs.append(
+        f'<mask id="hc-fanMask" maskUnits="userSpaceOnUse" x="0" y="0" '
+        f'width="{W}" height="{H}"><rect x="0" y="0" width="{W}" height="{H}" fill="#000"/>'
+        f'<path d="{fan_d}" fill="#fff" filter="url(#hc-feather)"/></mask>')
 
     # ---------- 输出 ----------
     out = ["<defs>" + "".join(defs) + "</defs>"]
     glow_f = ' filter="url(#hc-glow)"' if glow_on else ""
 
-    # 照片压暗 + 表盘冷光溢出
+    # 照片压暗 + 扇面内局部压暗（只压扇面，扇面外照片保持原样）
     if dim > 0:
         out.append(f'<rect x="0" y="0" width="{W}" height="{H}" fill="url(#hc-dimGrad)" '
                    f'opacity="{dim:.3f}"/>')
+    scrim_op = min(0.58, (0.18 + 0.42 * dim)) * min(1.0, alpha)
+    out.append(f'<rect x="0" y="0" width="{W}" height="{H}" fill="#04202C" '
+               f'opacity="{scrim_op:.3f}" mask="url(#hc-fanMask)"/>')
     out.append(f'<circle cx="{ANCHOR[0]}" cy="{ANCHOR[1]}" r="300" fill="url(#hc-spill)" '
-               f'style="mix-blend-mode:screen" opacity="{.7 * min(1.15, alpha + .1):.3f}"/>')
+               f'style="mix-blend-mode:screen" opacity="{.5 * min(1.15, alpha + .1):.3f}"/>')
 
     out.append(f'<g opacity="{alpha:.3f}">')
 
-    # 1) 投影光束 + 雾化光晕 + 光丝
+    # 1) 投影光束 + 雾化光晕 + 光丝（整组走羽化遮罩，没有硬直边）
     beam = _sector(proj, 70, r1 + 26, a0 - 0.8, a1 + 0.8, 64)
+    out.append('<g mask="url(#hc-fanMask)">')
     out.append(f'<path d="{_sector(proj, R0, r1 + 6, a0 - 2, a1 + 2, 56)}" fill="#3FD2FF" '
-               f'opacity=".26" filter="url(#hc-haze)" style="mix-blend-mode:screen"/>')
+               f'opacity=".14" filter="url(#hc-haze)" style="mix-blend-mode:screen"/>')
     out.append(f'<path d="{beam}" fill="url(#hc-beamGrad)" '
-               f'style="mix-blend-mode:screen" opacity=".85"/>')
+               f'style="mix-blend-mode:screen" opacity=".7"/>')
+    out.append("</g>")
     if P.get("particles"):
         import random
         rnd = random.Random(99117)
@@ -808,10 +839,10 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                        f'y2="{_f1(q[1])}" stroke="#B9F8FF" stroke-width="{0.8 + rnd.random():.1f}" '
                        f'opacity="{.08 + rnd.random() * .1:.2f}" style="mix-blend-mode:screen"/>')
 
-    # 2) 表盘发射光环
+    # 2) 表盘发射光环（只画环，不糊表盘）
     out.append(f'<circle cx="{ANCHOR[0]}" cy="{ANCHOR[1]}" r="118" fill="none" '
                f'stroke="#7FE9FF" stroke-width="10" opacity=".18" filter="url(#hc-soft)"/>')
-    out.append(f'<circle cx="{ANCHOR[0]}" cy="{ANCHOR[1]}" r="86" fill="url(#hc-flare)" opacity=".98"/>')
+    out.append(f'<circle cx="{ANCHOR[0]}" cy="{ANCHOR[1]}" r="92" fill="url(#hc-flare)"/>')
     out.append(f'<circle cx="{ANCHOR[0]}" cy="{ANCHOR[1]}" r="96" fill="none" stroke="#CFFAFF" '
                f'stroke-width="1.9" opacity=".9"{glow_f}/>')
     out.append(f'<circle cx="{ANCHOR[0]}" cy="{ANCHOR[1]}" r="105" fill="none" stroke="#9BF1FF" '
@@ -882,8 +913,6 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
     for idx, c in enumerate(cells):
         fill = "hc-cellFillB" if idx % 2 else "hc-cellFillA"
         out.append(f'<path d="{c.sector}" fill="url(#{fill})"/>')
-        out.append(f'<path d="{c.sector}" fill="none" stroke="#7FE9FF" stroke-width="8" '
-                   f'opacity=".34" filter="url(#hc-soft)"/>')
         out.append(f'<g clip-path="url(#hc-cp-{c.id})">{draw_block(c)}</g>')
         out.append(f'<path d="{c.arc_out}" fill="none" stroke="#6FE6FF" stroke-width="9" '
                    f'opacity=".30" filter="url(#hc-soft)"/>')
@@ -891,8 +920,9 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                    f'opacity=".98" stroke-linecap="round"{glow_f}/>')
         out.append(f'<path d="{c.arc_in}" fill="none" stroke="#7FE9FF" stroke-width="1.1" '
                    f'opacity=".38"/>')
-        out.append(f'<path d="{c.edge0}" fill="none" stroke="rgba(155,238,255,.30)" stroke-width="1"/>')
-        out.append(f'<path d="{c.edge1}" fill="none" stroke="rgba(155,238,255,.30)" stroke-width="1"/>')
+        # 两条径向直边只留很淡的细线：扇面外轮廓靠弧线，不靠直边
+        out.append(f'<path d="{c.edge0}" fill="none" stroke="rgba(155,238,255,.16)" stroke-width="1"/>')
+        out.append(f'<path d="{c.edge1}" fill="none" stroke="rgba(155,238,255,.16)" stroke-width="1"/>')
         out.append(f'<path d="{c.arc_in}" fill="none" stroke="#CFFAFF" stroke-width="3.2" '
                    f'opacity=".42" filter="url(#hc-soft)"/>')
         q0, q1 = proj.P(c.rB, c.phi0), proj.P(c.rB, c.phi1)
@@ -900,10 +930,10 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                    f'opacity=".9"{glow_f}/>')
         out.append(f'<circle cx="{_f1(q1[0])}" cy="{_f1(q1[1])}" r="2.8" fill="#E6FCFF" '
                    f'opacity=".9"{glow_f}/>')
-        bloom_paths.append(f'<path d="{c.sector}" fill="none" stroke="#57DCFF" stroke-width="3" opacity=".8"/>'
-                           f'<path d="{c.arc_out}" fill="none" stroke="#9BEEFF" stroke-width="4.5" opacity=".9"/>')
+        bloom_paths.append(f'<path d="{c.arc_out}" fill="none" stroke="#9BEEFF" stroke-width="4.5" opacity=".9"/>'
+                           f'<path d="{c.arc_in}" fill="none" stroke="#57DCFF" stroke-width="2.6" opacity=".7"/>')
     if glow_on:
-        out.append('<g style="mix-blend-mode:screen" opacity=".78" filter="url(#hc-bloomBig)">'
+        out.append('<g style="mix-blend-mode:screen" opacity=".7" filter="url(#hc-bloomBig)">'
                    + "".join(bloom_paths)
                    + f'<circle cx="{ANCHOR[0]}" cy="{ANCHOR[1]}" r="96" fill="none" stroke="#7FE9FF" '
                      'stroke-width="7" opacity=".7"/>'
@@ -914,11 +944,11 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
     if P.get("scan"):
         out.append('<g clip-path="url(#hc-cellsClip)">'
                    + f'<rect x="{_f1(ANCHOR[0] - 280)}" y="{_f1(ANCHOR[1] - 840)}" '
-                     'width="1120" height="990" fill="url(#hc-scan)" opacity=".24"/>'
+                     'width="1120" height="990" fill="url(#hc-scan)" opacity=".16"/>'
                    + f'<rect x="0" y="0" width="{W}" height="{H}" fill="url(#hc-bands)" '
-                     'opacity=".8" style="mix-blend-mode:screen"/>'
+                     'opacity=".7" style="mix-blend-mode:screen"/>'
                    + f'<rect x="0" y="0" width="{W}" height="{H}" fill="url(#hc-sheen)" '
-                     'opacity=".75" style="mix-blend-mode:screen"/></g>')
+                     'opacity=".7" style="mix-blend-mode:screen"/></g>')
 
     # 7) 外缘刻度 + 断口支架弧
     n_t = int(round(span / 2.5))
