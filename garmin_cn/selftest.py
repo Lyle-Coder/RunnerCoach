@@ -14623,6 +14623,30 @@ def run() -> int:
     assert _AA3.focus_action("auto")["ok"] and "swap" not in _HF.load_state()
     assert _AA3.focus_action("pin", topic="week")["ok"] \
         and _HF.load_state()["pinned"] == "week"
+    # 首页样式开关（2026-12-25）：自适应首页 / 经典首页 互切，用户不适应时有出口
+    assert 'action == "mode"' in _srvsrc and 'action="/__focus/mode"' in _uif, \
+        "缺 /__focus/mode 开关路由或首页开关表单"
+    assert "_home_mode_bar(\"focus\")" in _uif and "_home_mode_bar(\"classic\")" in _uif, \
+        "焦点页 / 经典页底部的首页样式切换条没接"
+    assert 'vals["mode"] if act == "mode" else vals["topic"]' in _wsrc, \
+        "网页版 /app/focus/mode 没把 mode 透传给 appapi.focus_action"
+    assert _AA3.focus_action("mode", topic="classic")["ok"] \
+        and _HF.load_state().get("mode") == "classic" and not _HF.is_focus_mode(None), \
+        "appapi.focus_action mode=classic 没生效"
+    assert 'class="fh-root"' not in _UIH.home_page(), "开关切到经典后首页还走焦点布局"
+    assert "改用自适应首页" in _UIH.home_page(), "经典首页底部缺「改用自适应首页」开关"
+    assert _AA3.focus_action("mode", topic="focus")["ok"] and _HF.is_focus_mode(None)
+    assert 'class="fh-root"' in _UIH.home_page(), "开关切回自适应后首页没走焦点布局"
+    assert "切回经典首页" in _UIH.home_page(), "焦点首页底部缺「切回经典首页」开关"
+    assert 'class="fh-root"' in _UIH.home_page({"order": ["hero", "load"], "off": []}), \
+        "明确选过自适应首页后，自定义经典布局不该再把它拦住"
+    assert _AA3.focus_action("mode", topic="nope")["ok"] is False, "非法首页样式应拒绝"
+    # 还原成「没选过」，别给后面的断言留状态
+    _st = _HF.load_state()
+    _st.pop("mode", None)
+    _HF.save_state(_st)
+    assert 'class="fh-root"' not in _UIH.home_page({"order": ["hero", "load"], "off": []}), \
+        "没显式选过时，自定义经典布局仍应保留（默认切换不覆盖个人整理）"
     assert _AA3.focus_action("nope")["ok"] is False
     _HF.state_path, _HF.stats_path = _old_state_path, _old_stats_path
     _fst_guard_state.unlink(missing_ok=True)

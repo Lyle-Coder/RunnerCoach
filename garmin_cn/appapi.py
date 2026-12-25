@@ -145,6 +145,15 @@ def focus_action(action: str, ctx: str = "", to: str = "", topic: str = "",
         if str(k or "") == "action":
             HF.record_event("focus_action", ms=str(ms or ""))
         return {"ok": True}
+    if act == "mode":
+        # 首页样式开关（网页版 /app/focus/mode）：mode 放在 topic 位传
+        _m = str(topic or "").strip()
+        if _m not in ("focus", "classic"):
+            return {"ok": False, "error": "不支持的首页样式"}
+        if not HF.set_mode(_m):
+            return {"ok": False, "error": "没存上"}
+        HF.record_event("focus_mode", mode=_m)
+        return {"ok": True}
     if act == "mute":
         # 主动洞察静音（key 放在 topic 参数里传：native 桥只收字符串位置参数）
         from . import insights as _INS

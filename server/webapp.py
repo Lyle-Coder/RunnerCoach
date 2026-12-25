@@ -4443,7 +4443,7 @@ def _focus_post(handler, me, form: dict, act: str) -> None:
     （`appapi.focus_action`，和 `/__focus/*` 同一套状态与埋点）。"""
     uid = int(me["user_id"])
     vals = {k: (form.get(k) or [""])[0]
-            for k in ("ctx", "to", "topic", "k", "ms", "id", "verdict", "key")}
+            for k in ("ctx", "to", "topic", "k", "ms", "id", "verdict", "key", "mode")}
     if act == "feedback":
         # 结论反馈（采纳 / 没用）：和 App 一样写 memory.decision_feedback
         out = _api_call(uid, "native", {
@@ -4467,9 +4467,11 @@ def _focus_post(handler, me, form: dict, act: str) -> None:
             return _redirect(handler, "/app?msg=" + urllib.parse.quote(
                 "没记上：" + str(out.get("error") or "未知原因")))
         return _redirect(handler, "/app")
+    # 首页样式开关（/app/focus/mode）把 mode 放在 topic 位传给 appapi.focus_action
     out = _api_call(uid, "native", {
         "fn": "focus_action",
-        "args": [act, vals["ctx"], vals["to"], vals["topic"], vals["k"], vals["ms"]],
+        "args": [act, vals["ctx"], vals["to"],
+                 vals["mode"] if act == "mode" else vals["topic"], vals["k"], vals["ms"]],
     })
     if act == "event":
         return _json(handler, {"ok": bool(out.get("ok"))})

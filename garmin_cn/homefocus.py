@@ -450,6 +450,17 @@ def is_focus_mode(layout: dict | None = None, state: dict | None = None) -> bool
     return _s(st.get("mode")) != "classic"
 
 
+def saved_mode(state: dict | None = None) -> str:
+    """用户**显式**选过的首页样式（focus / classic）；没选过返回空串。
+
+    区别在于「没选过」要走默认（焦点页，但保留自定义过的经典布局），
+    「明确选了 focus」就连自定义经典布局也盖过去——首页底部的开关靠它生效。
+    """
+    st = load_state() if state is None else state
+    m = _s(st.get("mode"))
+    return m if m in ("focus", "classic") else ""
+
+
 def set_mode(mode: str, path: Path | None = None) -> bool:
     if mode not in ("focus", "classic"):
         return False
