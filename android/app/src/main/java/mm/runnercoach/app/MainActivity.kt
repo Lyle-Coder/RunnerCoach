@@ -5025,6 +5025,9 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
                     false,
                     r.optInt("render_scale", 2),
                     r.optInt("export_max_height", 6000),
+                    // 照片海报是满幅照片，必须铺满 1080×1350：不补安全边、
+                    // 不多加 32px 高度余量，否则四周会露出一圈导出底色（黑边）。
+                    r.optBoolean("export_fill", false),
                 )
             }
         }
@@ -5839,6 +5842,7 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
         url: String, w: Int, h: Int, prefix: String, shareTitle: String,
         exportW: Int, exportH: Int, bgHex: String, trimSrc: Boolean = true,
         tall: Boolean = false, scale: Int = 1, maxH: Int = 6000,
+        fill: Boolean = false,
     ) {
         // `scale` 是超采样倍数：画布 CSS 尺寸不变，控件与 initialScale 一起放大，
         // 文字/SVG 按更大的栅格重绘（不是把小图放大）。月报 1080×1350 在长屏上
@@ -5926,13 +5930,13 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
                 // 只留一条兜底：内容比画框高出 35% 以上时仍然拉伸成长图 ——
                 // 那说明服务端的判断明显不对（比如短距离但圈数极多），
                 // 硬塞进 9:16 会把字缩到看不清。正常差值（几个百分点）交给 contain。
-                val tallReal = tall || cropped.height > (exportH * k * 1.35).toInt()
+                val tallReal = !fill && (tall || cropped.height > (exportH * k * 1.35).toInt())
                 if (tallReal != tall) {
                     Log.d(TAG, "auto tall: cropped=${cropped.height} frame=${exportH * k}")
                 }
                 // maxH 是 CSS px，按超采样倍数换成设备像素再比较
                 val out = fitToFrame(cropped, exportW * k, exportH * k, bg,
-                    tallReal, maxH * k)
+                    tallReal, maxH * k, fill)
                 Log.d(TAG, "render view=${vw}x${vh} " +
                     "crop=[$left,$top ${right - left}x${bottom - top}] " +
                     "out=${out.width}x${out.height} bg=$bgHex targetH=$targetH")
@@ -5977,12 +5981,17 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
             val f = if (cssW > 0 && visibleCss > 0)
                 (visibleCss.toDouble() / cssW).coerceIn(0.1, 4.0) else 1.0
             // 归一之后内容高度 = cssH * vw / cssW，与 density、页面缩放无关。
+            // fill 模式（满幅照片）不能多给余量：多出来的那 32px 会被当成底色
+            // 留在成品最下边，变成一条黑边。
             val needed = if (cssW > 0)
-                ceil(cssH * vw.toDouble() / cssW).toInt() + 32 else 0
+                ceil(cssH * vw.toDouble() / cssW).toInt() + (if (fill) 0 else 32) else 0
             // 探针给的是**真实内容高度**：比初始画幅大就延展、小就收紧。
             // 以前只增不减，短活动就会带着一大片空白出图（页脚下面空一大块）。
-            if (needed > targetH) targetH = needed
-            else if (needed > 400) targetH = needed
+            // fill（满幅照片）不动高度：画幅本身就是成品比例，改一像素都会露底。
+            if (!fill) {
+                if (needed > targetH) targetH = needed
+                else if (needed > 400) targetH = needed
+            }
             Log.d(TAG, "render probe='$raw' view=${vw}x${v.height} " +
                 "visibleCss=$visibleCss f=$f needed=$needed dpr=$dpr")
 
@@ -6148,7 +6157,8 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
      *   全糊；宁可图变长、分享预览只露一截，也不把内容压小。
      */
     private fun fitToFrame(src: Bitmap, dw: Int, dh: Int, bg: Int,
-                           tall: Boolean = false, maxH: Int = TALL_MAX_H): Bitmap {
+                           tall: Boolean = false, maxH: Int = TALL_MAX_H,
+                           fill: Boolean = false): Bitmap {
         if (tall) {
             // 按**宽度**定标：成品宽度恒为 dw（铺满手机屏），高度随内容延展。
             // 左右各留 24px 深色边——裁掉页面 padding 之后卡片是贴边的，
@@ -6172,7 +6182,9 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
             if (scaled !== src) scaled.recycle()
             return out
         }
-        val pad = max(12, (dh * 0.016).roundToInt())
+        // fill 模式：满幅页面（照片海报）源图本来就和成品同比例，别再补安全边，
+        // 补了就是成品四周一圈导出底色；直接等比铺满整幅。
+        val pad = if (fill) 0 else max(12, (dh * 0.016).roundToInt())
         val boxW = (dw - 2 * pad).coerceAtLeast(1)
         val boxH = (dh - 2 * pad).coerceAtLeast(1)
         val s = min(boxW.toDouble() / src.width, boxH.toDouble() / src.height)

@@ -6134,7 +6134,7 @@ def photo_share_html(activity_id: str, privacy: str = "trim",
                 "date": row.get("date"), "width": PC.W, "height": PC.H,
                 "privacy": mode, "privacy_note": PV.note(mode, mask_info),
                 "render_scale": 2,
-                **export_spec(PC.BG, trim=False, height=PC.H)}
+                **export_spec(PC.BG, trim=False, height=PC.H, fill=True)}
     except Exception as e:         # noqa: BLE001
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 

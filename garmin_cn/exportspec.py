@@ -132,7 +132,8 @@ def check() -> None:
 
 
 def spec(bg: str, trim: bool = True, tall: bool = False,
-         height: int | None = None, max_h: int | None = None) -> dict:
+         height: int | None = None, max_h: int | None = None,
+         fill: bool = False) -> dict:
     """给 appapi 的返回值用的导出契约字段（不改动原有 width/height）。
 
     `trim` 表示出图前要不要把页面四周的底色留白裁掉：
@@ -170,6 +171,10 @@ def spec(bg: str, trim: bool = True, tall: bool = False,
             "export_mode": "width",
             "export_max_height": int(max_h or TALL_MAX_H),
         })
+    if fill:
+        # 满幅页面（照片海报）：源图与成品同比例，App 端不再补安全边、
+        # 也不多留探针余量，直接铺满整幅。旧 APK 不认这个字段、行为不变。
+        out["export_fill"] = True
     return out
 
 

@@ -237,8 +237,17 @@ def run() -> int:
     assert '"export_tall"' in _kt_main, "App 没读长图标记，>10 圈还是被缩进 9:16"
     assert "private val TALL_MAX_H" in _kt_main, "长图没有高度上限，四十圈会 OOM"
     assert "fitToFrame(cropped, exportW * k, exportH * k, bg," in _kt_main and \
-        "tallReal, maxH * k)" in _kt_main, \
-        "出图收框没把长图模式 / 高度上限 / 超采样倍数传下去"
+        "tallReal, maxH * k, fill)" in _kt_main, \
+        "出图收框没把长图模式 / 高度上限 / 超采样倍数 / 满幅模式传下去"
+    # 满幅模式（照片海报）：不补安全边、不额外加 32px 余量，否则四周一圈底色=黑边
+    assert '"export_fill"' in _kt_main and "fill: Boolean = false" in _kt_main, \
+        "App 没读满幅导出标记 export_fill"
+    assert "val pad = if (fill) 0 else max(12," in _kt_main, \
+        "满幅模式还在补安全边（成品会带黑边）"
+    assert "if (fill) 0 else 32" in _kt_main, "满幅模式还多留了 32px 探针余量"
+    _sp_fill = EX.spec(EX.BG_ACT, height=1350, fill=True)
+    assert _sp_fill.get("export_fill") is True and "export_fill" not in EX.spec(EX.BG_ACT), \
+        "满幅标记只该给满幅页面"
     # 超采样：控件、initialScale、成品尺寸必须一起乘 k，少一处就白算
     assert "val k = scale.coerceIn(1, 3)" in _kt_main, "没有超采样倍数"
     assert "100.0 * k / density" in _kt_main, "initialScale 没乘倍数"
@@ -8587,8 +8596,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.2.4 → 2.2.5：静默续签重试/超时/失败留痕）。
-    assert 'versionCode = 284' in (
+    # 每次发版要同步改这里（本次 2.2.5 → 2.2.6：照片海报导出铺满画幅、去掉黑边）。
+    assert 'versionCode = 285' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。
@@ -15767,7 +15776,10 @@ def run() -> int:
     assert "photoPoster:" in _ed and "/__photo_share/photo" in _ed
     from garmin_cn import appapi as _APPH
     assert "photo_share_html" in _APPH._API, "原生调用白名单没登记 photo_share_html"
-    assert "def photo_share_html(" in (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    _apsrc_ph = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def photo_share_html(" in _apsrc_ph
+    assert "export_spec(PC.BG, trim=False, height=PC.H, fill=True)" in _apsrc_ph, \
+        "照片海报成图没要满幅导出（会带黑边）"
     _sv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
     for _p in ("/photo-share", "/__photo_share/photo", "/__photo_share/layout",
                "/photo_share/widgets", "/photo_share/template", "/photo_share/reset",
