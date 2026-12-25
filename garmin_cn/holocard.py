@@ -252,30 +252,80 @@ def _layout_cells(proj, a0, a1, r1, block_ids):
     return out
 
 
-# ---------------------------------------------------------------- 文本 / 图元辅助
-def _text_attrs(matrix, txt, o):
-    size = o.get("size", 12)
-    ls = o.get("ls", 0)
+# ---------------------------------------------------------------- 排版 token（全息层唯一一套）
+# 字号/字距/字重/字色都从这儿取，各区块不再各写各的（之前 10~13 号、.9~1.9 字距、
+# 四种描边色混着用，同一个层级在不同区块长得不一样）。
+C_INK = "#F4FEFF"        # 主数字
+C_UNIT = "#A6F2FF"       # 单位 / 副文案
+C_LABEL = "#D8FBFF"      # 区块标签
+C_IDX = "#9BEEFF"        # 区号 / 弱信息
+C_LINE = "#7FE9FF"       # 线、描边
+C_ACCENT = "#FFD08A"     # 强调点
+
+FS_LABEL = 12.5          # 区块标签 / 区间标题
+FS_IDX = 10.0            # 区号 01..07
+FS_SUB = 13.0            # 副文案（日期、每公里…）
+FS_VAL = {"xl": 72.0, "lg": 48.0, "md": 44.0, "sm": 36.0}
+FS_UNIT = {"xl": 22.0, "lg": 15.0, "md": 14.0, "sm": 15.0}
+FW_VAL = {"xl": 700, "lg": 700, "md": 700, "sm": 650}
+FW_UNIT = 600
+
+# 字宽表（em）：逐字贴面、标题定宽都要靠它，宁可比真实字宽略宽一点（留缝不叠字）
+_AW = {
+    **dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+               (.68, .62, .68, .70, .57, .55, .72, .72, .27, .52, .62, .53, .88,
+                .72, .74, .60, .74, .65, .61, .60, .70, .65, .94, .64, .62, .61))),
+    **dict(zip("abcdefghijklmnopqrstuvwxyz",
+               (.55, .57, .53, .57, .55, .34, .55, .56, .25, .25, .53, .25, .85,
+                .56, .57, .57, .57, .36, .50, .35, .56, .51, .73, .51, .51, .49))),
+    **{c: .57 for c in "0123456789"},
+    " ": .28, ".": .28, ",": .28, ":": .28, ";": .28, "-": .36, "/": .40,
+    "'": .24, '"': .38, "@": .74, "·": .50, "_": .57, "+": .58, "%": .81,
+    "!": .28, "?": .51, "(": .33, ")": .33, "#": .62, "&": .66, "…": 1.0, "—": 1.0,
+    "（": 1.0, "）": 1.0, "，": 1.0, "、": 1.0, "。": 1.0,
+}
+
+
+def _adv(ch: str) -> float:
+    if ord(ch) > 0x2E80:
+        return 1.0
+    return _AW.get(ch, 0.56)
+
+
+def _text_width(txt: str, size: float, ls: float = 0.0) -> float:
+    t = str(txt or "")
+    if not t:
+        return 0.0
+    return sum(_adv(ch) for ch in t) * float(size) + ls * (len(t) - 1)
+
+
+def _glyph_svg(matrix, ch, o):
+    """单个字：用自己的仿射矩阵贴到扇面平面上（透视形变就靠这个）。"""
     s = (f'transform="matrix({matrix[0]:.4f} {matrix[1]:.4f} {matrix[2]:.4f} '
          f'{matrix[3]:.4f} {_f1(matrix[4])} {_f1(matrix[5])})" '
-         f'font-size="{_f2(size)}" font-weight="{o.get("w", 500)}" '
-         f'fill="{o.get("fill", "#D9FBFF")}" fill-opacity="{o.get("op", 1)}" '
-         f'text-anchor="{o.get("anchor", "start")}" letter-spacing="{_f2(ls)}" '
+         f'font-size="{_f2(o.get("size", 12))}" font-weight="{o.get("w", 500)}" '
+         f'fill="{o.get("fill", C_INK)}" fill-opacity="{o.get("op", 1)}" '
          f'font-family="{MONO if o.get("mono") else SANS}"')
-    if o.get("glow"):
-        gv = o.get("glow")
-        gid = "#hc-glowBig" if gv == "big" else ("#hc-glowSoft" if gv == "soft" else "#hc-glow")
-        s += f' filter="url({gid})"'
     halo = o.get("halo")
     if halo:
         s += (f' stroke="#03111a" stroke-opacity="{o.get("halo_op", .45)}" '
               f'stroke-width="{_f2(halo)}" stroke-linejoin="round" paint-order="stroke"')
-    return "<text " + s + ">" + txt + "</text>"
+    return "<text " + s + ">" + _esc(ch) + "</text>"
 
 
-def _pTxt(proj, r, phi, txt, o, glow_f):
-    """极坐标文字（用于弧形柱状图标签）：+x 沿顺时针切线，+y 朝圆心（向下阅读）。"""
-    o = o or {}
+def _wrap_text(body: str, txt: str, o: dict) -> str:
+    """整串文字的外层 <g>：带 data-t（整串原文，给自检/无障碍读）+ 一次 glow 滤镜。"""
+    t = " ".join(str(txt or "").split())
+    attrs = f' data-t="{_esc(t)}"' if len(t) > 1 else ""
+    gv = o.get("glow")
+    if gv:
+        gid = "#hc-glowBig" if gv == "big" else ("#hc-glowSoft" if gv == "soft" else "#hc-glow")
+        return f'<g{attrs} filter="url({gid})">{body}</g>'
+    return f"<g{attrs}>{body}</g>" if attrs else body
+
+
+def _polar_aff(proj: "_Proj", r: float, phi: float):
+    """极坐标处的一阶仿射：+x 沿顺时针切线，+y 朝圆心（向下阅读）。"""
     a = phi * RAD
     cph, sph = math.cos(a), math.sin(a)
     u0, v0 = r * cph, r * sph
@@ -284,8 +334,29 @@ def _pTxt(proj, r, phi, txt, o, glow_f):
     p0 = proj.at(u0, v0)
     px = proj.at(u0 + b1[0], v0 + b1[1])
     py = proj.at(u0 + b2[0], v0 + b2[1])
-    m = (px[0] - p0[0], px[1] - p0[1], py[0] - p0[0], py[1] - p0[1], p0[0], p0[1])
-    return _text_attrs(m, txt, o)
+    return (px[0] - p0[0], px[1] - p0[1], py[0] - p0[0], py[1] - p0[1], p0[0], p0[1])
+
+
+def _pTxt(proj, r, phi, txt, o, glow_f=""):
+    """极坐标文字（心率区间标签）：逐字贴着弧的切线摆，每个字用自己的透视仿射。"""
+    o = o or {}
+    txt = str(txt or "")
+    if not txt:
+        return ""
+    size = float(o.get("size", 12))
+    ls = float(o.get("ls", 0))
+    total = _text_width(txt, size, ls)
+    anchor = o.get("anchor", "start")
+    off = -(total / 2.0 if anchor == "middle" else total if anchor == "end" else 0.0)
+    parts = []
+    arc = off
+    for ch in txt:
+        a = _adv(ch) * size
+        if ch.strip():
+            # 字的前进方向是顺时针（phi 减小的方向），别写反，否则整串读出来是镜像
+            parts.append(_glyph_svg(_polar_aff(proj, r, phi - arc / max(1.0, r) / RAD), ch, o))
+        arc += a + ls
+    return _wrap_text("".join(parts), txt, o)
 
 
 class _Cell:
@@ -342,16 +413,35 @@ class _Cell:
         return (px[0] - p0[0], px[1] - p0[1], py[0] - p0[0], py[1] - p0[1], p0[0], p0[1])
 
     def text(self, x, y, txt, o=None):
+        """逐字贴面：每个字用自己的仿射（x,y 处的一阶投影），整串会随扇面透视
+        产生近大远小/梯形收敛；只用一个仿射时整串像一张平贴的贴纸。"""
         o = dict(o or {})
-        glow = o.get("glow")
-        if glow and not self.params.get("glow"):
+        txt = str(txt or "")
+        if not txt:
+            return ""
+        if o.get("glow") and not self.params.get("glow"):
             o.pop("glow", None)
         if o.get("glow") and "halo" not in o:
             o.pop("halo", None)
         elif o.get("halo") is None:
             o["halo"] = 2.0
             o["halo_op"] = .58
-        return _text_attrs(self.aff(x, y), txt, o)
+        size = float(o.get("size", 12))
+        ls = float(o.get("ls", 0))
+        total = _text_width(txt, size, ls)
+        anchor = o.get("anchor", "start")
+        cx = x - (total / 2.0 if anchor == "middle" else total if anchor == "end" else 0.0)
+        parts = []
+        for ch in txt:
+            a = _adv(ch) * size
+            if ch.strip():
+                parts.append(_glyph_svg(self.aff(cx, y), ch, o))
+            cx += a + ls
+        return _wrap_text("".join(parts), txt, o)
+
+    def tw(self, txt, size, ls=0.0):
+        """设计盒坐标下的字宽（单位同设计盒，用于把单位紧跟数字 / 标签排版）。"""
+        return _text_width(txt, size, ls)
 
     def line(self, x1, y1, x2, y2, o=None):
         o = o or {}
@@ -390,16 +480,31 @@ class _Cell:
         return (f'<circle cx="{_f1(p[0])}" cy="{_f1(p[1])}" r="{_f2(r)}" {attrs}/>')
 
 
-def _fit_title(t: str):
-    t = " ".join(str(t or "").split())
-    if not t:
-        t = "跑步记录"
-    if len(t) > 18:
-        t = t[:17] + "…"
-    vis = sum(1.0 if ord(ch) > 0x2E80 else 0.55 for ch in t)
-    vis = max(0.6, vis)
-    fs = max(13.0, min(21.0, 208.0 / vis))
-    return t, fs
+def _fit_title(t: str, max_w: float = 222.0):
+    """把活动名排进 title 区块（设计盒宽 max_w）：一行放得下就用一行（21→14 号），
+    放不下折两行，第二行还放不下才省略 —— 不再靠「18 字截断」猜宽度（会溢出边界）。"""
+    t = " ".join(str(t or "").split()) or "跑步记录"
+    for fs in (21.0, 19.0, 17.0, 15.0, 14.0):
+        if _text_width(t, fs) <= max_w:
+            return [t], fs
+    fs = 14.0
+    cut, acc = 0, 0.0
+    for i, ch in enumerate(t):
+        w = _adv(ch) * fs
+        if acc + w > max_w:
+            break
+        acc += w
+        cut = i + 1
+    cut = max(1, cut)
+    if cut >= len(t):
+        return [t], fs
+    l1 = t[:cut].rstrip()
+    l2 = t[cut:].lstrip()
+    if _text_width(l2, fs) > max_w:
+        while l2 and _text_width(l2 + "…", fs) > max_w:
+            l2 = l2[:-1]
+        l2 = l2.rstrip() + "…"
+    return [l1, l2], fs
 
 
 def _norm_series(vals, n=34):
@@ -492,36 +597,52 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
         L = c.line
         g = ""
 
+        # 统一排版：标签 / 区号 / 主数字+单位 各只有一个写法
+        def tag(x, y, txt, anchor="start"):
+            return T(x, y, txt, {"size": FS_LABEL, "ls": 1.0, "fill": C_LABEL,
+                                 "op": .96, "anchor": anchor})
+
+        def no(x, y, n):
+            return T(x, y, n, {"size": FS_IDX, "mono": True, "ls": 1.0, "fill": C_IDX,
+                               "op": .66, "anchor": "end"})
+
+        def big(x, y, v, key, unit="", glow="soft", gap=6, max_w=0.0):
+            """主数字 + 紧跟单位；超出区块可用宽度时整体等比缩（不再各自写死字号）。"""
+            size = FS_VAL[key]
+            us = FS_UNIT[key]
+            full = c.tw(v, size) + ((gap + c.tw(unit, us)) if unit else 0.0)
+            if max_w and full > max_w:
+                k = max(0.62, max_w / full)
+                size *= k
+                us *= k
+                gap *= k
+            out = T(x, y, v, {"size": size, "w": FW_VAL[key], "mono": True,
+                              "fill": C_INK, "glow": glow})
+            if unit:
+                out += T(x + c.tw(v, size) + gap, y, unit,
+                         {"size": us, "w": FW_UNIT, "mono": True, "fill": C_UNIT, "op": .95})
+            return out
+
         if c.id == "dist":
-            g += T(2, 19, "DISTANCE · 本次距离", {"size": 13, "ls": 1.6, "fill": "#D8FBFF", "op": .96})
-            g += T(234, 19, "01", {"size": 10.5, "mono": True, "ls": 1, "fill": "#9BEEFF",
-                                    "op": .7, "anchor": "end"})
-            g += L(2, 29, 234, 29, {"stroke": "#7FE9FF", "w": 1.1, "op": .4})
-            unit_span = (f'<tspan font-size="22" font-weight="600" fill="#A6F2FF" dx="7">'
-                         f'{_esc(dist_u)}</tspan>' if dist_u else "")
-            dfs = 72 if len(dist_v) <= 5 else 58        # 100km 以上缩字号，别被区块裁掉
-            g += T(0, 106, _esc(dist_v) + unit_span, {"size": dfs, "w": 700, "mono": True,
-                                                      "fill": "#F4FEFF", "glow": "big"})
-            g += L(2, 122, 112, 122, {"stroke": "#7FE9FF", "w": 1, "op": .32})
+            g += tag(2, 19, "DISTANCE · 本次距离")
+            g += no(234, 19, "01")
+            g += L(2, 29, 234, 29, {"stroke": C_LINE, "w": 1.1, "op": .4})
+            g += big(0, 106, dist_v, "xl", dist_u, glow="big", gap=7, max_w=232)
+            g += L(2, 122, 112, 122, {"stroke": C_LINE, "w": 1, "op": .32})
 
         elif c.id == "pace":
-            lab = "AVG SPEED · 平均速度" if is_bike else "AVG PACE · 平均配速"
-            sub = f"{_esc(pace_u)} · " + ("平均速度" if is_bike else "每公里")
-            g += T(2, 46, lab, {"size": 12.5, "ls": 1.1, "fill": "#D8FBFF", "op": .96})
-            g += T(140, 46, "02", {"size": 11, "mono": True, "ls": 1, "fill": "#9BEEFF",
-                                    "op": .7, "anchor": "end"})
-            g += L(2, 58, 148, 58, {"stroke": "#7FE9FF", "w": 1.1, "op": .38})
-            fs = 48 if len(pace_v) <= 5 else 36
-            g += T(0, 118, _esc(pace_v), {"size": fs, "w": 600, "mono": True,
-                                          "fill": "#F3FEFF", "glow": True})
-            g += T(2, 142, sub, {"size": 13.5, "ls": .8, "fill": "#A6F2FF", "op": .92})
-            g += L(2, 156, 148, 156, {"stroke": "#7FE9FF", "w": 1, "op": .28})
+            lab, sub = ("AVG SPEED · 平均速度", "") if is_bike else ("AVG PACE · 平均配速", "每公里")
+            g += tag(2, 46, lab)
+            g += no(140, 46, "02")
+            g += L(2, 58, 148, 58, {"stroke": C_LINE, "w": 1.1, "op": .38})
+            g += big(0, 118, pace_v, "lg", pace_u, glow=True, gap=6, max_w=146)
+            if sub:
+                g += T(2, 142, sub, {"size": FS_SUB, "ls": .7, "fill": C_UNIT, "op": .92})
+            g += L(2, 156, 148, 156, {"stroke": C_LINE, "w": 1, "op": .28})
 
         elif c.id == "route":
-            g += T(53, 16, "ROUTE · 路线", {"size": 12, "ls": 1.1, "fill": "#D8FBFF",
-                                            "op": .96, "anchor": "middle"})
-            g += T(98, 160, "03", {"size": 9.5, "mono": True, "ls": 1, "fill": "#9BEEFF",
-                                    "op": .68, "anchor": "end"})
+            g += tag(53, 16, "ROUTE · 路线", "middle")
+            g += no(98, 160, "03")
             track = charts.get("track") or []
             step = max(1, len(track) // 80)
             keep = track[::step]
@@ -546,9 +667,9 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                 pts = [(ox + (x - minx) * k, oy + (y - miny) * k) for x, y in xy]
             else:
                 pts = []
-            g += L(6, 26, 6, 152, {"stroke": "#7FE9FF", "w": .8, "op": .2})
-            g += L(98, 26, 98, 152, {"stroke": "#7FE9FF", "w": .8, "op": .2})
-            g += L(6, 26, 98, 26, {"stroke": "#7FE9FF", "w": .7, "op": .16, "dash": "2 4"})
+            g += L(6, 26, 6, 152, {"stroke": C_LINE, "w": .8, "op": .2})
+            g += L(98, 26, 98, 152, {"stroke": C_LINE, "w": .8, "op": .2})
+            g += L(6, 26, 98, 26, {"stroke": C_LINE, "w": .7, "op": .16, "dash": "2 4"})
             if pts:
                 g += c.path(pts, {"stroke": "rgba(126,240,255,.30)", "w": 8.5 * s,
                                   "cap": "round", "join": "round"})
@@ -556,28 +677,24 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                                   "join": "round", "glow": True})
                 p0, p1 = pts[0], pts[-1]
                 gf = ' filter="url(#hc-glow)"' if glow_on else ""
-                g += c.dot(p0[0], p0[1], 3.8 * s, f'fill="#7FE9FF"{gf}')
+                g += c.dot(p0[0], p0[1], 3.8 * s, f'fill="{C_LINE}"{gf}')
                 g += c.dot(p0[0], p0[1], 7.4 * s,
-                           'fill="none" stroke="#7FE9FF" stroke-width="1.1" opacity=".55"')
-                g += c.dot(p1[0], p1[1], 3.9 * s, f'fill="#FFD08A"{gf}')
+                           f'fill="none" stroke="{C_LINE}" stroke-width="1.1" opacity=".55"')
+                g += c.dot(p1[0], p1[1], 3.9 * s, f'fill="{C_ACCENT}"{gf}')
                 g += c.dot(p1[0], p1[1], 7.8 * s,
-                           'fill="none" stroke="#FFD08A" stroke-width="1.1" opacity=".6"')
+                           f'fill="none" stroke="{C_ACCENT}" stroke-width="1.1" opacity=".6"')
 
         elif c.id == "hr":
-            g += T(5, 19, "HEART RATE · 心率", {"size": 12.5, "ls": 1.2, "fill": "#D8FBFF", "op": .96})
-            g += T(158, 19, "04", {"size": 10.5, "mono": True, "ls": 1, "fill": "#9BEEFF",
-                                    "op": .7, "anchor": "end"})
-            unit_span = (f'<tspan font-size="14" font-weight="500" fill="#A6F2FF" dx="5">'
-                         f'{_esc(hr_u)}</tspan>' if hr_u else "")
-            g += T(4, 66, _esc(hr_v) + unit_span, {"size": 44, "w": 700, "mono": True,
-                                                   "fill": "#F4FEFF", "glow": True})
+            g += tag(5, 19, "HEART RATE · 心率")
+            g += no(158, 19, "04")
+            g += big(4, 66, hr_v, "md", hr_u, glow=True, gap=5, max_w=154)
             series = _norm_series(charts.get("hr")) if P.get("curve") else []
             if series:
                 x0, x1, yb, yt = 6, 160, 126, 88
-                g += L(x0, yb, x1, yb, {"stroke": "#7FE9FF", "w": 1, "op": .36})
+                g += L(x0, yb, x1, yb, {"stroke": C_LINE, "w": 1, "op": .36})
                 g += L(x0, (yb + yt) / 2, x1, (yb + yt) / 2,
-                       {"stroke": "#7FE9FF", "w": .8, "op": .18, "dash": "3 5"})
-                g += L(x0, yt, x1, yt, {"stroke": "#7FE9FF", "w": .8, "op": .18, "dash": "3 5"})
+                       {"stroke": C_LINE, "w": .8, "op": .18, "dash": "3 5"})
+                g += L(x0, yt, x1, yt, {"stroke": C_LINE, "w": .8, "op": .18, "dash": "3 5"})
                 n = len(series)
                 pts = [(x0 + (x1 - x0) * i / (n - 1), yb - v * (yb - yt))
                        for i, v in enumerate(series)]
@@ -587,38 +704,27 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                                   "cap": "round", "glow": True})
                 ep = pts[-1]
                 gf = ' filter="url(#hc-glow)"' if glow_on else ""
-                g += c.dot(ep[0], ep[1], 3.3 * s, f'fill="#FFD08A"{gf}')
+                g += c.dot(ep[0], ep[1], 3.3 * s, f'fill="{C_ACCENT}"{gf}')
 
         elif c.id == "time":
-            g += T(3, 36, "TIME · 用时", {"size": 12.5, "ls": .9, "fill": "#D8FBFF", "op": .96})
-            g += T(112, 36, "05", {"size": 10, "mono": True, "fill": "#9BEEFF", "op": .68,
-                                   "anchor": "end"})
-            fs = 37 if len(dur_v) <= 5 else 28
-            g += T(2, 76, _esc(dur_v), {"size": fs, "w": 600, "mono": True,
-                                         "fill": "#F4FEFF", "glow": "soft"})
+            g += tag(3, 36, "TIME · 用时")
+            g += no(112, 36, "05")
+            g += big(2, 76, dur_v, "sm", glow="soft", max_w=116)
 
         elif c.id == "cad":
-            g += T(3, 36, "CADENCE · 步频", {"size": 12.5, "ls": .9, "fill": "#D8FBFF", "op": .96})
-            g += T(120, 36, "06", {"size": 10, "mono": True, "fill": "#9BEEFF", "op": .68,
-                                    "anchor": "end"})
-            unit_span = (f'<tspan font-size="15" fill="#A6F2FF" dx="3">{_esc(cad_u)}</tspan>'
-                         if cad_u else "")
-            g += T(2, 76, _esc(cad_v) + unit_span,
-                   {"size": 36, "w": 600, "mono": True, "fill": "#F4FEFF", "glow": "soft"})
+            g += tag(3, 36, "CADENCE · 步频")
+            g += no(120, 36, "06")
+            g += big(2, 76, cad_v, "sm", cad_u, glow="soft", gap=4, max_w=122)
 
         elif c.id == "elev":
-            g += T(3, 35, "ELEV · 爬升", {"size": 12.5, "ls": 1.1, "fill": "#D8FBFF", "op": .96})
-            g += T(128, 35, "07", {"size": 10, "mono": True, "ls": 1, "fill": "#9BEEFF",
-                                    "op": .68, "anchor": "end"})
-            vfs = 37 if len(elev_v) <= 3 else 33
-            unit_span = (f'<tspan font-size="16" font-weight="500" fill="#A6F2FF" dx="4">'
-                         f'{_esc(elev_u)}</tspan>' if elev_u else "")
-            g += T(2, 77, _esc(elev_v) + unit_span, {"size": vfs, "w": 650, "mono": True,
-                                                     "fill": "#F4FEFF", "glow": "soft"})
+            g += tag(3, 35, "ELEV · 爬升")
+            g += no(128, 35, "07")
             series = _norm_series(charts.get("elev")) if P.get("curve") else []
+            sx0 = 96 if (not series or len(elev_v) <= 3) else 104
+            g += big(2, 77, elev_v, "sm", elev_u, glow="soft", gap=5, max_w=sx0 - 6)
             if series:
-                x0, x1, yb, yt = (96 if len(elev_v) <= 3 else 104), 136, 86, 58
-                g += L(x0, yb, x1, yb, {"stroke": "#7FE9FF", "w": 1, "op": .32})
+                x0, x1, yb, yt = sx0, 136, 86, 58
+                g += L(x0, yb, x1, yb, {"stroke": C_LINE, "w": 1, "op": .32})
                 n = len(series)
                 pts = [(x0 + (x1 - x0) * i / (n - 1), yb - v * (yb - yt))
                        for i, v in enumerate(series)]
@@ -628,14 +734,20 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                                   "cap": "round", "glow": True})
 
         elif c.id == "title":
-            t_txt, t_fs = _fit_title(title)
-            g += L(4, 10, 4, 56, {"stroke": "#7FE9FF", "w": 2.2, "op": .78})
+            lines, t_fs = _fit_title(title)
+            g += L(4, 10, 4, 56, {"stroke": C_LINE, "w": 2.2, "op": .78})
             gf = ' filter="url(#hc-glow)"' if glow_on else ""
-            g += c.dot(4, 7, 2.6, f'fill="#FFD08A"{gf}')
-            g += T(16, 26, _esc(t_txt), {"size": t_fs, "w": 700, "fill": "#F4FEFF"})
+            g += c.dot(4, 7, 2.6, f'fill="{C_ACCENT}"{gf}')
+            if len(lines) == 1:
+                g += T(16, 26, lines[0], {"size": t_fs, "w": 700, "fill": C_INK})
+                dy = 49
+            else:
+                g += T(16, 20, lines[0], {"size": t_fs, "w": 700, "fill": C_INK})
+                g += T(16, 37, lines[1], {"size": t_fs, "w": 700, "fill": C_INK})
+                dy = 54
             if dt_txt:
-                g += T(16, 49, _esc(dt_txt), {"size": 13, "mono": True, "ls": 1.1,
-                                               "fill": "#A6F2FF", "op": .96})
+                g += T(16, dy, dt_txt, {"size": FS_SUB, "mono": True, "ls": 1.0,
+                                        "fill": C_UNIT, "op": .96})
 
         elif c.id == "zones" and c.polar:
             g += _draw_zones(c, proj, zones, P, glow_on)
@@ -649,7 +761,7 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
         r_out = c.rB - 8 * s
         r_title = r_out - 16 * s
         g += _pTxt(proj, r_title, c.phim, "HR ZONES · 心率区间",
-                   {"size": 14 * s, "ls": 1.0 * s, "fill": "#D8FBFF", "op": .97,
+                   {"size": FS_LABEL * 1.12 * s, "ls": 1.0 * s, "fill": C_LABEL, "op": .96,
                     "anchor": "middle", "halo": 2.4 * s, "halo_op": .8}, "")
         bars_top = r_out - 27 * s
         bars_bot = r_in + 3 * s
@@ -660,7 +772,7 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
         phi_bar_end = c.phi1 - 12.0
         max_share = max(z[1] for z in zlist) or 1.0
         bar_span = max(2.0, phi_bar_end - phi_bar0)
-        lab_size = 11.5 * s
+        lab_size = FS_LABEL * 0.92 * s
         for i, (zname, share, color) in enumerate(zlist):
             rc = bars_bot + band * (i + .5)
             ang1 = phi_bar0 + (share / max_share) * bar_span
@@ -679,17 +791,18 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
             # 标签跟着柱端走；每行半径不同（band > 字高）所以不会互相压住，
             # 只需要保证不出区块边界
             txt = f"{zname} {round(share * 100)}%"
-            w_ang = (0.62 * lab_size * len(txt) + 8.0) / max(60.0, rc) / RAD
-            phi = ang1 + 1.7
-            if phi + w_ang > c.phi1 - 1.0:
-                phi = c.phi1 - 1.0 - w_ang
-            if phi < ang1 + 0.6:                 # 柱太长放不下 → 收进柱内右对齐
+            w_ang = (_text_width(txt, lab_size) + 8.0) / max(60.0, rc) / RAD
+            # 字往 phi 减小方向读：起点（左端）角 = 柱端 + 缝 + 整串角宽
+            phi = ang1 + 1.7 + w_ang
+            if phi > c.phi1 - 1.0:
+                phi = c.phi1 - 1.0
+            if phi - w_ang < ang1 + 0.6:         # 柱太长放不下 → 收进柱内右对齐
                 g += _pTxt(proj, rc, ang1 - 1.4, txt,
-                           {"size": lab_size, "mono": True, "fill": "#F4FEFF", "op": .98,
+                           {"size": lab_size, "mono": True, "fill": C_INK, "op": .98,
                             "anchor": "end", "halo": 2.0 * s, "halo_op": .8}, "")
                 continue
             g += _pTxt(proj, rc, phi, txt,
-                       {"size": lab_size, "mono": True, "fill": "#F4FEFF", "op": .98,
+                       {"size": lab_size, "mono": True, "fill": C_INK, "op": .98,
                         "halo": 2.0 * s, "halo_op": .8}, "")
         return g
 
