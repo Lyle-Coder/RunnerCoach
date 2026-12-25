@@ -1127,6 +1127,10 @@ a.rc-plan-link .chev{flex:0 0 auto;font-size:20px;line-height:1;color:var(--mute
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{transition-duration:0s!important;animation-duration:0s!important}
 }
+/* 「我的」页里的开关行用 <button> 提交表单（不带 data-act，点击即切）。
+   必须放在 ui.CSS 里：放进 DASH_FIX 的话普通页面拿不到，按钮会退回默认居中/窄宽。 */
+.fm-form{display:block;margin:0}
+button.row{width:100%;font:inherit;text-align:left;appearance:none;-webkit-appearance:none}
 """ + BR.BRAND_CSS + SC.SCREEN_CSS
 
 # 看板是独立的宽版 HTML：在 App 里强制单列/收紧留白，别让三栏挤成一小坨。
@@ -1156,9 +1160,6 @@ table{display:block;overflow-x:auto;white-space:nowrap}
   border-radius:10px;background:var(--surface-2,var(--surface));color:var(--ink);font-family:inherit}
 #gc-nav form{display:inline-flex;gap:6px;align-items:center;margin:0}
 #gc-nav .tag{margin-left:auto;border:0;background:none;color:var(--ink-3,var(--muted));min-height:auto;padding:0}
-/* 「我的」页里的开关行用 <button> 提交表单（不带 data-act，点击即切） */
-.fm-form{display:block;margin:0}
-button.row{width:100%;font:inherit;text-align:left;appearance:none;-webkit-appearance:none}
 """
 
 # AI 页自带完整 CSS，只统一最大宽度与底部安全区；不再覆盖卡片阴影或注入旧蓝标。
@@ -2876,9 +2877,11 @@ def _focus_home_html(m: dict, s: dict, pl: dict, decision_id: int = 0,
             '<form method="post" action="/__focus/pin">'
             f'<input type="hidden" name="topic" value="{esc(topic)}">'
             '<button class="fh-tact" type="submit">固定这块</button></form>')
+    # 操作用「· 」开头接在说明文字后面，跟着段落自然换行（不再右对齐浮在边上）
+    _acts = "".join('· ' + a for a in acts)
     why = ('<div class="fh-why"><span>为什么先看这块：'
            f'{esc(str(pl.get("why") or ""))} · {esc(str(focus.get("reason") or ""))}</span>'
-           + (f'<span class="fh-acts">{"".join(acts)}</span>' if acts else "")
+           + (f'<span class="fh-acts">{_acts}</span>' if acts else "")
            + '</div>')
     fb_html = ""
     if decision_id:
@@ -2890,12 +2893,12 @@ def _focus_home_html(m: dict, s: dict, pl: dict, decision_id: int = 0,
             '<div class="fh-fb">'
             f'<span class="fh-fb-t">{esc(_hint)}</span>'
             '<span class="fh-fb-acts">'
-            '<form method="post" action="/__focus/feedback">'
+            '· <form method="post" action="/__focus/feedback">'
             f'<input type="hidden" name="id" value="{int(decision_id)}">'
             '<input type="hidden" name="verdict" value="adopted">'
             f'<button class="fh-tact{" fb-on" if _v == "adopted" else ""}" '
             'type="submit">采纳</button></form>'
-            '<form method="post" action="/__focus/feedback">'
+            '· <form method="post" action="/__focus/feedback">'
             f'<input type="hidden" name="id" value="{int(decision_id)}">'
             '<input type="hidden" name="verdict" value="useless">'
             f'<button class="fh-tact{" fb-on" if _v == "useless" else ""}" '
