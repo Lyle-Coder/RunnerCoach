@@ -8587,8 +8587,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.2.3 → 2.2.4：照片海报 / 活动导出新玩法）。
-    assert 'versionCode = 283' in (
+    # 每次发版要同步改这里（本次 2.2.4 → 2.2.5：静默续签重试/超时/失败留痕）。
+    assert 'versionCode = 284' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。
