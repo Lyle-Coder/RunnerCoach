@@ -15551,18 +15551,18 @@ def run() -> int:
     assert [t["id"] for t in _PCP.TEMPLATES] == ["classic", "morning", "race", "trail"]
     assert _PCP.template_layout("nope") is None and _PCP.with_template("nope") is None
     for _t in _PCP.TEMPLATES:
-        _tl = _PCP.template_layout(_t["id"], _rp)
+        _tl = _PCP.template_layout(_t["id"], _rp, home=_hp)
         assert _tl and _tl["photo"]["scrim"] == _t["scrim"], _t["id"]
         for _k, _ws in _tl["widgets"].items():
             assert _k in _PCP.WIDGETS and "on" in _ws
             assert 0.0 <= _ws["x"] <= 1.0 and 0.0 <= _ws["y"] <= 1.0, (_t["id"], _k)
             assert _ws["size"] in _PCP.WIDGETS[_k]["sizes"], (_t["id"], _k, _ws["size"])
             assert _ws["style"] in _PCP.STYLES, (_t["id"], _k)
-        assert _PCP.match_template(_tl) == _t["id"], f"模板 {_t['id']} 认不出来"
+        assert _PCP.match_template(_tl, home=_hp) == _t["id"], f"模板 {_t['id']} 认不出来"
     _keep = _PCP.default_layout(_rp)
     _keep["photo"].update({"file": _up["file"], "ar": _up["ar"], "zoom": 1.4, "cx": 0.3})
     _keep["text"]["caption"] = "带原文"
-    _mt = _PCP.with_template("race", _rp, _keep)
+    _mt = _PCP.with_template("race", _rp, _keep, home=_hp)
     assert _mt["photo"]["file"] == _up["file"] and _mt["photo"]["zoom"] == 1.4 \
         and _mt["photo"]["cx"] == 0.3 and _mt["photo"]["scrim"] == "dark" \
         and _mt["text"]["caption"] == "带原文", _mt["photo"]
@@ -15570,16 +15570,86 @@ def run() -> int:
     assert not _mt["widgets"]["track"]["on"]
     _hm = _PCP.build_html(_rp, _dp, _mt, "/photo-share/photo/x.jpg", privacy="none")
     assert "c-pacecurve" in _hm and "c-title" in _hm and "c-track" not in _hm
-    _ht = _PCP.build_html(_rp, _dp, _PCP.with_template("trail", _rp), "", privacy="none")
+    _ht = _PCP.build_html(_rp, _dp, _PCP.with_template("trail", _rp, home=_hp), "", privacy="none")
     assert "c-elevcurve" in _ht and "c-elevation" in _ht and "c-cadence" not in _ht
-    _hm2 = _PCP.build_html(_rp, _dp, _PCP.with_template("morning", _rp), "", privacy="none")
+    _hm2 = _PCP.build_html(_rp, _dp, _PCP.with_template("morning", _rp, home=_hp), "", privacy="none")
     assert "c-cadence" in _hm2 and "c-weather" in _hm2 and "c-hr" not in _hm2
-    _edited = _PCP.with_template("race", _rp, _keep)
+    _edited = _PCP.with_template("race", _rp, _keep, home=_hp)
     _edited["widgets"]["distance"]["x"] = 0.12
-    assert _PCP.match_template(_edited) == ""
-    _pl2 = _PCP.editor_payload(_rp, None, _mt, privacy="trim")
+    assert _PCP.match_template(_edited, home=_hp) == ""
+    _pl2 = _PCP.editor_payload(_rp, None, _mt, privacy="trim", home=_hp)
     assert _pl2["template"] == "race" and len(_pl2["templates"]) == 4, _pl2["templates"]
     assert [t["id"] for t in _pl2["templates"]] == ["classic", "morning", "race", "trail"]
+
+    # 自定义模板（本机 data/photo_share_templates.json）：存/覆盖/改名/上限/套用/识别/重命名/删除
+    import copy as _cpx
+    _u1 = _PCP.default_layout(_rp)
+    _u1["photo"]["scrim"] = "soft"
+    _u1["widgets"]["distance"] = {"on": True, "x": 0.1, "y": 0.6, "size": "lg", "style": "clean"}
+    _u1["widgets"]["pace"] = {"on": True, "x": 0.1, "y": 0.78, "size": "sm", "style": "glass"}
+    assert _PCP.save_user_template(_hp, "和内置一样", _PCP.default_layout(_rp))["ok"] is False, \
+        "和内置模板完全一样的排布不该另存"
+    assert _PCP.save_user_template(_hp, "   ", _u1)["ok"] is False
+    assert _PCP.load_user_templates(_hp) == []
+    _ts = _PCP.save_user_template(_hp, "  我的晨跑  ", _u1)
+    assert _ts["ok"] and _ts["updated"] is False and _re.fullmatch(r"u[0-9a-f]{8}", _ts["id"]), _ts
+    _uid = _ts["id"]
+    _tm = _PCP.templates_meta(_hp)
+    assert [t["id"] for t in _tm][:4] == ["classic", "morning", "race", "trail"] \
+        and _tm[-1]["id"] == _uid and _tm[-1]["user"] is True and _tm[-1]["name"] == "我的晨跑", _tm
+    # 同排布换名 → 只改名不新增；同名 → 覆盖排布
+    _ts2 = _PCP.save_user_template(_hp, "晨跑备用", _u1)
+    assert _ts2["ok"] and _ts2["updated"] is True and _ts2["id"] == _uid and _ts2["items"] == 1, _ts2
+    assert _PCP.load_user_templates(_hp)[0]["name"] == "晨跑备用"
+    _u2 = _cpx.deepcopy(_u1)
+    _u2["widgets"]["distance"]["x"] = 0.2
+    _ts3 = _PCP.save_user_template(_hp, "晨跑备用", _u2)
+    assert _ts3["ok"] and _ts3["updated"] is True and _ts3["id"] == _uid and _ts3["items"] == 1
+    assert abs(_PCP.load_user_templates(_hp)[0]["widgets"]["distance"]["x"] - 0.2) < 1e-6
+    # 套用用户模板：保留底图/裁切/文字，识别成用户模板
+    _uk = _PCP.default_layout(_rp)
+    _uk["photo"].update({"file": _up["file"], "ar": _up["ar"], "zoom": 1.3})
+    _uk["text"]["caption"] = "留给我的"
+    _mu = _PCP.with_template(_uid, _rp, _uk, home=_hp)
+    assert _mu and _mu["photo"]["file"] == _up["file"] and _mu["photo"]["zoom"] == 1.3 \
+        and _mu["photo"]["scrim"] == "soft" and _mu["text"]["caption"] == "留给我的"
+    assert _mu["widgets"]["pace"]["style"] == "glass" and _mu["widgets"]["pace"]["size"] == "sm"
+    assert _PCP.match_template(_mu, home=_hp) == _uid
+    _pl3 = _PCP.editor_payload(_rp, None, _mu, privacy="trim", home=_hp)
+    assert _pl3["template"] == _uid and _pl3["templates"][-1]["user"] is True
+    _edh = _PEP.render(_rp, None, _mu, aid="a1", privacy="trim", home=_hp)
+    for _ep in ("/__photo_share/template/save", "/__photo_share/template/rename",
+                "/__photo_share/template/delete"):
+        assert _ep in _edh, f"编辑器缺自定义模板接口 {_ep}"
+    # 重命名：空名/未知 id 拒绝；正常改名；撞名拒绝
+    assert _PCP.rename_user_template(_hp, _uid, "  ")["ok"] is False
+    assert _PCP.rename_user_template(_hp, "u00000000", "x")["ok"] is False
+    _rn = _PCP.rename_user_template(_hp, _uid, "周末长距离")
+    assert _rn["ok"] and _rn["name"] == "周末长距离" \
+        and _PCP.load_user_templates(_hp)[0]["name"] == "周末长距离"
+    # 上限 10：补到 10 个后第 11 个被拒
+    for _i in range(9):
+        _ux = _cpx.deepcopy(_u1)
+        _ux["widgets"]["distance"]["x"] = round(0.1 + 0.03 * (_i + 1), 4)
+        _ur = _PCP.save_user_template(_hp, f"模板{_i + 1}", _ux)
+        assert _ur["ok"], (_i, _ur)
+    assert len(_PCP.load_user_templates(_hp)) == 10
+    _other = next(t["id"] for t in _PCP.load_user_templates(_hp) if t["id"] != _uid)
+    assert _PCP.rename_user_template(_hp, _other, "周末长距离")["ok"] is False, \
+        "重命名不该撞上已有模板名"
+    _ux = _cpx.deepcopy(_u1)
+    _ux["widgets"]["distance"]["x"] = 0.9
+    assert _PCP.save_user_template(_hp, "第 11 个", _ux)["ok"] is False
+    # 删除：删后套用返回 None、重复删报错
+    _dl = _PCP.delete_user_template(_hp, _uid)
+    assert _dl["ok"] and len(_PCP.load_user_templates(_hp)) == 9
+    assert _PCP.with_template(_uid, _rp, home=_hp) is None
+    assert _PCP.delete_user_template(_hp, _uid)["ok"] is False
+    assert _PCP.template_layout(_uid, _rp, home=_hp) is None
+    _sv2 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    for _p in ("/__photo_share/template/save", "/__photo_share/template/rename",
+               "/__photo_share/template/delete"):
+        assert _p in _sv2, f"serve 缺自定义模板接口 {_p}"
     # 无明细（编辑器可用但轨迹/曲线禁用，且有说明）
     _pl = _PCP.editor_payload(_rp, None, _l3, privacy="trim")
     assert _pl["avail"]["track"] is False and "明细" in _pl["notice"]

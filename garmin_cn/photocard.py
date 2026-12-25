@@ -18,6 +18,7 @@ import html
 import json
 import os
 import re
+import time
 from pathlib import Path
 
 from . import actfacts
@@ -227,17 +228,37 @@ def normalize_layout(raw, base: dict | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- 模板
-def templates_meta() -> list:
-    return [{"id": t["id"], "name": t["name"], "desc": t["desc"]}
-            for t in TEMPLATES]
+_TPL_MAX = 10                 # 自定义模板上限
+_TPL_NAME_MAX = 12
+_TPL_ID_RE = re.compile(r"^u[0-9a-f]{8}$")
 
 
-def _find_template(tpl_id: str) -> dict | None:
-    return next((t for t in TEMPLATES if t["id"] == tpl_id), None)
+def _all_templates(home=None) -> list:
+    """内置 4 套 + 本机存的自定义模板（id 形如 u<8位hex>，user=True）。"""
+    out = [{"id": t["id"], "name": t["name"], "desc": t["desc"],
+            "scrim": t["scrim"], "widgets": t["widgets"], "user": False}
+           for t in TEMPLATES]
+    for u in load_user_templates(home):
+        on = sum(1 for w in u["widgets"].values() if w.get("on"))
+        out.append({"id": u["id"], "name": u["name"],
+                    "desc": f"自定义 · {on} 个组件",
+                    "scrim": u["scrim"], "widgets": u["widgets"], "user": True})
+    return out
 
 
-def template_layout(tpl_id: str, row: dict | None = None) -> dict | None:
-    t = _find_template(str(tpl_id or ""))
+def templates_meta(home=None) -> list:
+    return [{"id": t["id"], "name": t["name"], "desc": t["desc"],
+             "user": bool(t["user"])}
+            for t in _all_templates(home)]
+
+
+def _find_template(tpl_id: str, home=None) -> dict | None:
+    return next((t for t in _all_templates(home) if t["id"] == tpl_id), None)
+
+
+def template_layout(tpl_id: str, row: dict | None = None,
+                    home=None) -> dict | None:
+    t = _find_template(str(tpl_id or ""), home)
     if t is None:
         return None
     lay = default_layout(row)
@@ -247,9 +268,9 @@ def template_layout(tpl_id: str, row: dict | None = None) -> dict | None:
 
 
 def with_template(tpl_id: str, row: dict | None = None,
-                  keep: dict | None = None) -> dict | None:
+                  keep: dict | None = None, home=None) -> dict | None:
     """套模板：只换组件排布与蒙版；保留底图/裁切与文字（keep 为当前布局）。"""
-    lay = template_layout(tpl_id, row)
+    lay = template_layout(tpl_id, row, home)
     if lay is None:
         return None
     if isinstance(keep, dict):
@@ -279,14 +300,19 @@ def _same_widgets(a: dict, b: dict, tol: float = 1e-4) -> bool:
     return True
 
 
-def match_template(layout, row: dict | None = None) -> str:
+def match_template(layout, row: dict | None = None, home=None) -> str:
     """当前布局正好等于哪套模板（只看开着的组件与蒙版）；都不是返回空串。"""
     lay = normalize_layout(layout, default_layout(row) if row else None)
     sc = lay["photo"].get("scrim")
-    for t in TEMPLATES:
+    # 内置优先：自定义模板保存时不许与内置完全一样，所以不会歧义
+    for t in _all_templates(home):
         if sc == t["scrim"] and _same_widgets(lay["widgets"], t["widgets"]):
             return t["id"]
     return ""
+
+
+def _tpl_name(name) -> str:
+    return re.sub(r"\s+", " ", str(name or "").strip())[:_TPL_NAME_MAX]
 
 
 # ---------------------------------------------------------------- 存储
@@ -358,6 +384,108 @@ def save_default(home, layout) -> dict:
             "text": {"title": "", "caption": ""}}
     _write_json(_default_path(Path(home)), slim)
     return slim
+
+
+# ---------------------------------------------------------------- 自定义模板（本机）
+def _user_tpl_path(home: Path) -> Path:
+    return Path(home) / "data" / "photo_share_templates.json"
+
+
+def _today() -> str:
+    return time.strftime("%Y-%m-%d")
+
+
+def load_user_templates(home=None) -> list:
+    """读自定义模板；每条都过一遍规范化（枚举回退、坐标夹紧、坏条目丢弃）。"""
+    d = _read_json(_user_tpl_path(home_dir(home))) or {}
+    raw = d.get("items") if isinstance(d.get("items"), list) else []
+    out = []
+    for it in raw:
+        if not isinstance(it, dict):
+            continue
+        tid = str(it.get("id") or "")
+        nm = _tpl_name(it.get("name"))
+        if not _TPL_ID_RE.fullmatch(tid) or not nm:
+            continue
+        lay = normalize_layout({"widgets": it.get("widgets"),
+                                "photo": {"scrim": it.get("scrim")}})
+        out.append({"id": tid, "name": nm, "scrim": lay["photo"]["scrim"],
+                    "widgets": lay["widgets"], "at": str(it.get("at") or "")[:10]})
+        if len(out) >= _TPL_MAX:
+            break
+    return out
+
+
+def _write_user_templates(home, items) -> None:
+    _write_json(_user_tpl_path(home_dir(home)),
+                {"v": 1, "items": list(items)[:_TPL_MAX]})
+
+
+def save_user_template(home, name, layout) -> dict:
+    """把当前排布存成自定义模板（只存组件+蒙版，不含照片/文字）。
+
+    同名 → 覆盖该模板的排布；排布与已有自定义模板相同 → 只改名；
+    与内置模板完全一样 → 拒绝（不用另存）。
+    """
+    nm = _tpl_name(name)
+    if not nm:
+        return {"ok": False, "error": "先给模板起个名字（12 字内）"}
+    if not isinstance(layout, dict):
+        return {"ok": False, "error": "缺少布局"}
+    lay = normalize_layout(layout)
+    widgets, scrim = lay["widgets"], lay["photo"]["scrim"]
+    for b in TEMPLATES:
+        if scrim == b["scrim"] and _same_widgets(widgets, b["widgets"]):
+            return {"ok": False, "error": f"这套排布和内置「{b['name']}」完全一样，调整后再存"}
+    items = load_user_templates(home)
+    same = next((t for t in items if t["name"] == nm), None)
+    dup = next((t for t in items if t["scrim"] == scrim
+                and _same_widgets(t["widgets"], widgets)), None)
+    updated = False
+    if same:
+        same.update({"widgets": widgets, "scrim": scrim, "at": _today()})
+        tgt, updated = same, True
+    elif dup:
+        dup.update({"name": nm, "at": _today()})
+        tgt, updated = dup, True
+    else:
+        if len(items) >= _TPL_MAX:
+            return {"ok": False,
+                    "error": f"最多存 {_TPL_MAX} 个自定义模板，先删掉不用的"}
+        seed = f"{nm}|{scrim}|{time.time()}"
+        tid = "u" + hashlib.md5(seed.encode("utf-8")).hexdigest()[:8]
+        while any(t["id"] == tid for t in items):
+            tid = "u" + hashlib.md5((tid + seed).encode("utf-8")).hexdigest()[:8]
+        tgt = {"id": tid, "name": nm, "scrim": scrim,
+               "widgets": widgets, "at": _today()}
+        items.append(tgt)
+    _write_user_templates(home, items)
+    return {"ok": True, "id": tgt["id"], "name": tgt["name"],
+            "updated": updated, "items": len(items)}
+
+
+def rename_user_template(home, tid, name) -> dict:
+    nm = _tpl_name(name)
+    if not nm:
+        return {"ok": False, "error": "模板名不能为空（12 字内）"}
+    items = load_user_templates(home)
+    t = next((x for x in items if x["id"] == str(tid or "")), None)
+    if t is None:
+        return {"ok": False, "error": "没有这个自定义模板"}
+    if any(x["id"] != t["id"] and x["name"] == nm for x in items):
+        return {"ok": False, "error": f"已有同名模板「{nm}」"}
+    t["name"] = nm
+    _write_user_templates(home, items)
+    return {"ok": True, "id": t["id"], "name": nm, "items": len(items)}
+
+
+def delete_user_template(home, tid) -> dict:
+    items = load_user_templates(home)
+    keep = [x for x in items if x["id"] != str(tid or "")]
+    if len(keep) == len(items):
+        return {"ok": False, "error": "没有这个自定义模板"}
+    _write_user_templates(home, keep)
+    return {"ok": True, "id": str(tid), "items": len(keep)}
 
 
 def _jpeg_size(data: bytes) -> tuple[int, int]:
@@ -715,7 +843,8 @@ def build_html(row: dict, detail: dict | None, layout: dict,
 
 # ---------------------------------------------------------------- 编辑器载荷
 def editor_payload(row: dict, detail: dict | None, layout: dict,
-                   *, privacy: str = "none", photo_url: str = "") -> dict:
+                   *, privacy: str = "none", photo_url: str = "",
+                   home=None) -> dict:
     """给编辑器页注入的一份 JSON：布局 + 组件内部 HTML + 可用性 + 说明。"""
     mode = PV.normalize(privacy)
     layout = normalize_layout(layout)
@@ -736,8 +865,8 @@ def editor_payload(row: dict, detail: dict | None, layout: dict,
         "avail": f["avail"],
         "defs": defs,
         "order": list(WIDGET_ORDER),
-        "templates": templates_meta(),
-        "template": match_template(layout, row),
+        "templates": templates_meta(home),
+        "template": match_template(layout, row, home),
         "privacy": mode,
         "privacyNote": PV.note(mode, f.get("mask") or {}),
         "photoUrl": photo_url,

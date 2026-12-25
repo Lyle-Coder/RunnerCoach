@@ -95,15 +95,20 @@ body.cropping .stage{cursor:move}
   align-items:center;gap:6px;white-space:nowrap}
 .pillbtn.on{background:#EAF3FF;color:#0A1018;border-color:#EAF3FF;font-weight:600}
 .pillbtn:active{transform:scale(.97)}
-.tplgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tplgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:212px;
+  overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px;
+  grid-auto-rows:max-content;align-content:start}
 .tplcard{text-align:left;border:1px solid var(--line);background:var(--surface-2);
-  border-radius:12px;padding:9px 11px;display:flex;flex-direction:column;gap:3px;
-  min-height:62px;transition:background .15s,border-color .15s}
-.tplcard b{font-size:13px;font-weight:600;color:var(--ink2)}
-.tplcard span{font-size:11px;color:var(--ink3);line-height:1.45}
+  border-radius:12px;padding:7px 10px;display:flex;flex-direction:column;gap:2px;
+  min-height:54px;transition:background .15s,border-color .15s}
+.tplcard b{font-size:12.5px;font-weight:600;color:var(--ink2)}
+.tplcard span{font-size:10.5px;color:var(--ink3);line-height:1.4}
 .tplcard.on{border-color:rgba(96,165,250,.55);background:var(--brand-soft)}
 .tplcard.on b{color:#EAF3FF}
 .tplcard:active{transform:scale(.98)}
+.tpltag{display:inline-block;margin-left:6px;padding:0 4px;border:1px solid rgba(96,165,250,.45);
+  border-radius:4px;font-size:9.5px;font-weight:600;color:#9CC4FF;vertical-align:1px;letter-spacing:.02em}
+.ghostlink.del-lk{color:#FF9D9D;margin-left:0}
 .pnote{font-size:11px;color:var(--ink3);line-height:1.6;margin-top:8px}
 .ghostlink{margin-left:auto;font-size:12px;color:var(--ink3);text-decoration:underline;
   text-underline-offset:3px;flex:0 0 auto;background:none}
@@ -147,6 +152,7 @@ _JS = r"""
   let privacy = P.privacy || 'trim';
   let privacyNote = P.privacyNote || '';
   let tpl = P.template || '';
+  let renameOpen = false, delArm = false, delTimer = null;
   let sel = null, tab = (state.photo && state.photo.file) ? 'num' : 'photo';
   let crop = false, scale = 1, busy = false;
   const undoStack = [];
@@ -352,19 +358,72 @@ _JS = r"""
       return;
     }
     if (tab === 'tpl') {
+      const list = P.templates || [];
+      const cur = list.find(t => t.id === tpl);
+      const mine = !!(cur && cur.user);
+      let mgr = '';
+      if (mine) {
+        mgr = '<div class="prow" style="margin-top:10px">'
+          + '<span class="plabel">我的</span>'
+          + (renameOpen
+              ? '<input class="tin" id="tplRn" maxlength="12" value="' + esc(cur.name) + '" placeholder="模板名（12 字内）">'
+                + '<button class="pillbtn on" id="tplRnOk">保存</button>'
+                + '<button class="ghostlink" id="tplRnNo">取消</button>'
+              : '<b class="tplnm" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'
+                + esc(cur.name) + '</b>'
+                + '<button class="ghostlink" id="tplRename">重命名</button>'
+                + '<button class="ghostlink del-lk" id="tplDel">' + (delArm ? '再点一次删除' : '删除') + '</button>')
+          + '</div>';
+      }
       panel.innerHTML =
         (P.notice ? '<div class="notice">' + esc(P.notice) + '</div>' : '')
         + '<div class="tplgrid">'
-        + (P.templates || []).map(t =>
-            '<button class="tplcard ' + (tpl === t.id ? 'on' : '') + '" data-tpl="' + esc(t.id) + '">'
-            + '<b>' + esc(t.name) + '</b><span>' + esc(t.desc) + '</span></button>').join('')
+        + list.map(t =>
+            '<button class="tplcard ' + (tpl === t.id ? 'on' : '') + (t.user ? ' mine' : '')
+            + '" data-tpl="' + esc(t.id) + '">'
+            + '<b>' + esc(t.name) + (t.user ? '<span class="tpltag">我的</span>' : '') + '</b>'
+            + '<span>' + esc(t.desc) + '</span></button>').join('')
         + '</div>'
+        + mgr
         + '<div class="prow" style="margin-top:10px">'
-        + '<span class="pnote" style="margin-top:0;flex:1">套模板只换组件排布与蒙版，底图、裁切和文字保留；'
-        + '之后仍可拖动微调。</span>'
+        + '<span class="plabel">存为</span>'
+        + '<input class="tin" id="tplName" maxlength="12" placeholder="模板名字（12 字内）">'
+        + '<button class="pillbtn on" id="tplSave">存为模板</button></div>'
+        + '<div class="prow" style="margin-top:8px">'
+        + '<span class="pnote" style="margin-top:0;flex:1">模板只记组件排布与蒙版，不带照片和文字；'
+        + '同名会覆盖更新，最多存 10 个。</span>'
         + '<button class="ghostlink" id="saveDefault">设为默认</button></div>';
       panel.querySelectorAll('[data-tpl]').forEach(b => b.onclick = () => applyTpl(b.dataset.tpl));
       $('#saveDefault').onclick = saveAsDefault;
+      $('#tplSave').onclick = () => saveTpl();
+      const nmIn = $('#tplName');
+      if (nmIn) nmIn.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); saveTpl(); } };
+      if (mine) {
+        if (renameOpen) {
+          const rn = $('#tplRn');
+          if (rn) {
+            rn.focus(); rn.select();
+            rn.onkeydown = ev => {
+              if (ev.key === 'Enter') { ev.preventDefault(); renameTpl(rn.value); }
+              if (ev.key === 'Escape') { renameOpen = false; renderPanel(); }
+            };
+          }
+          $('#tplRnOk').onclick = () => renameTpl(rn ? rn.value : '');
+          $('#tplRnNo').onclick = () => { renameOpen = false; renderPanel(); };
+        } else {
+          $('#tplRename').onclick = () => { renameOpen = true; delArm = false; renderPanel(); };
+          $('#tplDel').onclick = () => {
+            if (!delArm) {
+              delArm = true; renderPanel();
+              clearTimeout(delTimer);
+              delTimer = setTimeout(() => {
+                delArm = false;
+                if (tab === 'tpl' && !renameOpen) renderPanel();
+              }, 3000);
+            } else { clearTimeout(delTimer); deleteTpl(); }
+          };
+        }
+      }
       return;
     }
     const keys = ORDER.filter(k => DEFS[k] && DEFS[k].group === tab);
@@ -633,6 +692,7 @@ _JS = r"""
       Object.assign(AVAIL, j.avail || {});
       privacyNote = j.privacyNote || '';
       tpl = j.template || id;
+      renameOpen = false; delArm = false;
       sel = null; setCrop(false);
       renderAll(); saveSoon();
       toast('已套用「' + (j.name || id) + '」');
@@ -647,6 +707,48 @@ _JS = r"""
       const j = await r.json();
       toast(j.ok ? '已设为默认排布：以后新活动先用它' : (j.error || '保存失败'));
     } catch(e) { toast('保存失败：网络异常'); }
+  }
+  /* ---------------- 自定义模板：存 / 重命名 / 删除（本机 data/photo_share_templates.json） ---------------- */
+  function setTemplates(list){ if (Array.isArray(list)) P.templates = list; }
+  async function tplPost(path, body){
+    try {
+      const r = await fetch(path, { method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body) });
+      return await r.json();
+    } catch(e) { return { ok: false, error: '网络异常' }; }
+  }
+  async function saveTpl(){
+    const inp = $('#tplName');
+    const nm = ((inp && inp.value) || '').trim();
+    if (!nm) { toast('先给模板起个名字（12 字内）'); if (inp) inp.focus(); return; }
+    const j = await tplPost('/__photo_share/template/save', {
+      name: nm,
+      layout: { v: 1, canvas: '4x5', photo: { scrim: state.photo.scrim }, widgets: state.widgets }
+    });
+    if (!j.ok) { toast(j.error || '保存模板失败'); return; }
+    setTemplates(j.templates);
+    tpl = j.id; renameOpen = false; delArm = false;
+    renderAll();
+    toast((j.updated ? '已更新自定义模板「' : '已存为自定义模板「') + j.name + '」');
+  }
+  async function renameTpl(name){
+    const nm = String(name || '').trim();
+    if (!nm) { toast('模板名不能为空'); return; }
+    const j = await tplPost('/__photo_share/template/rename', { id: tpl, name: nm });
+    if (!j.ok) { toast(j.error || '重命名失败'); return; }
+    setTemplates(j.templates);
+    renameOpen = false; renderAll();
+    toast('已重命名为「' + j.name + '」');
+  }
+  async function deleteTpl(){
+    const id = tpl; if (!id) return;
+    const j = await tplPost('/__photo_share/template/delete', { id: id });
+    if (!j.ok) { toast(j.error || '删除失败'); return; }
+    setTemplates(j.templates);
+    if (tpl === id) tpl = '';
+    renameOpen = false; delArm = false; renderAll();
+    toast('已删除模板（当前画布排布保留）');
   }
 
   /* ---------------- 顶部按钮 / 完成 ---------------- */
@@ -666,7 +768,9 @@ _JS = r"""
     }
   };
   document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
-    tab = b.dataset.tab; renderPanel(); renderTabs();
+    tab = b.dataset.tab;
+    if (tab !== 'tpl') { renameOpen = false; delArm = false; clearTimeout(delTimer); }
+    renderPanel(); renderTabs();
   });
 
   /* ---------------- 启动 ---------------- */
@@ -751,10 +855,11 @@ def _subtitle(row: dict, layout: dict) -> str:
 
 
 def render(row: dict, detail: dict | None, layout: dict, *, aid: str,
-           privacy: str = "trim", photo_url: str = "", back: str = "/history") -> str:
+           privacy: str = "trim", photo_url: str = "", back: str = "/history",
+           home=None) -> str:
     """生成编辑器页 HTML。"""
     payload = PC.editor_payload(row, detail, layout, privacy=privacy,
-                                photo_url=photo_url)
+                                photo_url=photo_url, home=home)
     payload["aid"] = str(aid)
     js = _JS.replace("__PAYLOAD__", json.dumps(payload, ensure_ascii=False,
                                                separators=(",", ":")))

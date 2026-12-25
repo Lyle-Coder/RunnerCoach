@@ -1301,7 +1301,7 @@ class _Handler(SimpleHTTPRequestHandler):
                 200)
         html = PE.render(ctx["row"], ctx["detail"], ctx["layout"], aid=ctx["aid"],
                          privacy=mode, photo_url=ctx.get("photo_url") or "",
-                         back="/history")
+                         back="/history", home=A.HOME)
         return self._html(html)
 
     def _photo_share_export(self, u) -> None:
@@ -1367,15 +1367,18 @@ class _Handler(SimpleHTTPRequestHandler):
         ctx = A.photo_share_context(aid, mode)
         if not ctx.get("ok"):
             return self._json(ctx, 404)
-        layout = PC.with_template(tpl, ctx["row"], ctx.get("layout"))
+        layout = PC.with_template(tpl, ctx["row"], ctx.get("layout"),
+                                  home=A.HOME)
         if layout is None:
             return self._json({"ok": False, "error": "没有这个模板"}, 400)
         out = PC.editor_payload(ctx["row"], ctx["detail"], layout,
                                 privacy=mode,
-                                photo_url=ctx.get("photo_url") or "")
+                                photo_url=ctx.get("photo_url") or "",
+                                home=A.HOME)
         out["ok"] = True
         out["template"] = tpl
-        out["name"] = next((t["name"] for t in PC.TEMPLATES if t["id"] == tpl), tpl)
+        out["name"] = next((t["name"] for t in PC.templates_meta(A.HOME)
+                            if t["id"] == tpl), tpl)
         return self._json(out)
 
     def _photo_share_reset(self, u) -> None:
@@ -1400,7 +1403,8 @@ class _Handler(SimpleHTTPRequestHandler):
         layout["photo"]["scrim"] = (ph.get("scrim") or "auto")
         out = PC.editor_payload(ctx["row"], ctx["detail"], layout,
                                 privacy=mode,
-                                photo_url=ctx.get("photo_url") or "")
+                                photo_url=ctx.get("photo_url") or "",
+                                home=A.HOME)
         out["ok"] = True
         return self._json(out)
 
@@ -1438,6 +1442,23 @@ class _Handler(SimpleHTTPRequestHandler):
                 raise ValueError("body 必须是对象")
         except Exception as e:     # noqa: BLE001
             return self._json({"ok": False, "error": f"参数不合法：{e}"}, 400)
+        if u.path == "/__photo_share/template/save":
+            out = PC.save_user_template(A.HOME, payload.get("name"),
+                                        payload.get("layout"))
+            if out.get("ok"):
+                out["templates"] = PC.templates_meta(A.HOME)
+            return self._json(out, 200 if out.get("ok") else 400)
+        if u.path == "/__photo_share/template/rename":
+            out = PC.rename_user_template(A.HOME, payload.get("id"),
+                                          payload.get("name"))
+            if out.get("ok"):
+                out["templates"] = PC.templates_meta(A.HOME)
+            return self._json(out, 200 if out.get("ok") else 400)
+        if u.path == "/__photo_share/template/delete":
+            out = PC.delete_user_template(A.HOME, payload.get("id"))
+            if out.get("ok"):
+                out["templates"] = PC.templates_meta(A.HOME)
+            return self._json(out, 200 if out.get("ok") else 400)
         layout = payload.get("layout")
         if not isinstance(layout, dict):
             return self._json({"ok": False, "error": "缺少布局"}, 400)
