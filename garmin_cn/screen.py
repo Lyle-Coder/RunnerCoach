@@ -932,30 +932,27 @@ FOCUS_CSS = """
 .fh-root{display:flex;flex-direction:column;gap:var(--sp-3,12px)}
 .fh-focus{display:flex;flex-direction:column;gap:0;min-width:0}
 .fh-focus>.rc-panel{margin:0}
-.fh-why{display:flex;align-items:center;justify-content:space-between;
-  gap:var(--sp-2,8px);flex-wrap:wrap;padding:var(--sp-2,8px) 2px 0;
+.fh-why{display:block;padding:var(--sp-2,8px) 2px 0;
   font-size:var(--fs-cap,12px);line-height:1.65;color:var(--ink-3,#8296AE)}
-.fh-why .fh-acts{display:flex;gap:2px;flex:0 0 auto;align-items:center;
-  margin-left:auto}
-.fh-why .fh-acts form{display:inline;margin:0}
-/* 轻量文字操作：换一个 / 固定这块 / 采纳 / 没用 都是说明行的延伸，
-   不做描边胶囊——两组方角按钮横在正文中间太抢眼（2026-12-25）。 */
-.fh-tact{display:inline-flex;align-items:center;min-height:44px;
-  padding:2px 8px;border:0;background:none;border-radius:10px;
-  font-size:12px;font-weight:500;font-family:inherit;line-height:1.5;
-  color:var(--ink-3,#8296AE);cursor:pointer;
-  transition:color .14s,background-color .14s}
-.fh-tact:active{background:var(--surface-2,rgba(255,255,255,.06))}
-.fh-tact.fb-on{color:var(--brand-ink,#9CC6FF);
-  background:var(--brand-soft,rgba(37,99,235,.14))}
-/* 结论反馈行：在「为什么先看这块」下方，和那一行同一档的三级视觉 */
-.fh-fb{display:flex;align-items:center;justify-content:space-between;
-  gap:var(--sp-2,8px);flex-wrap:wrap;padding:var(--sp-2,8px) 2px 0;
-  border-top:1px solid var(--line,rgba(255,255,255,.075))}
+/* 操作是说明句子的一部分：接在文字后随段落换行（不右对齐、不单独占一行）。
+   负的上下外边距让 40px 命中区不把行高撑开——看到的仍是普通文字行。 */
+.fh-why .fh-acts,.fh-fb-acts{display:inline}
+.fh-why .fh-acts form,.fh-fb-acts form{display:inline;margin:0}
+.fh-tact{display:inline-flex;align-items:center;min-height:40px;
+  margin:-12px 0;padding:0 2px;border:0;background:none;
+  font-size:12px;font-weight:500;font-family:inherit;line-height:1.65;
+  color:var(--ink-2,#A9BACE);cursor:pointer;
+  text-decoration:underline;text-underline-offset:2px;
+  text-decoration-color:rgba(130,150,174,.42);
+  transition:color .14s,text-decoration-color .14s}
+.fh-tact:active{color:var(--brand-ink,#9CC6FF)}
+.fh-tact.fb-on{color:var(--brand-ink,#9CC6FF);font-weight:600;
+  text-decoration-color:var(--brand,#2563EB)}
+/* 结论反馈行：同一档三级文字，与上方说明行连成一段 */
+.fh-fb{display:block;padding:2px 2px 0;
+  font-size:var(--fs-cap,12px);line-height:1.65;color:var(--ink-3,#8296AE)}
 .fh-fb-t{font-size:var(--fs-cap,12px);line-height:1.65;
   color:var(--ink-3,#8296AE)}
-.fh-fb-acts{display:flex;gap:2px;align-items:center}
-.fh-fb-acts form{display:inline;margin:0}
 .fh-secs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
   gap:var(--sp-3,12px)}
 .fh-sec{display:flex;flex-direction:column;gap:var(--sp-1,4px);min-width:0;
