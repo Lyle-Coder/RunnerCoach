@@ -15694,6 +15694,53 @@ def run() -> int:
     _uph = _PCP.holo_update(_rp, _dp, {"spread": 80, "radius": 520, "glow": False},
                             privacy="trim")
     assert _uph["ok"] and "<svg" in _uph["holoHtml"] and _uph["holoHtml"] != _plh["holoHtml"]
+
+    # ---- 全息排版：token 统一 / 逐字贴面透视 / 标题不溢出 ----
+    assert _HCP.FS_VAL["xl"] == 72.0 and _HCP.FS_LABEL == 12.5, "排版 token 没了"
+    assert _HCP._adv("跑") == 1.0 and _HCP._adv("5") < 0.7, "字宽表不对（中文 1em、数字约半 em）"
+    assert _HCP._text_width("跑跑", 20) == 40.0 and _HCP._text_width("", 20) == 0.0
+    # 逐字贴面：一串字被拆成多个 <text>，整串原文留在 data-t 里（自检/无障碍读）
+    _hw = _HCP.build_svg(_fp, _HCP.normalize_params(None, on=True))
+    assert _hw.count("<text") > 120, "文字没有逐字贴面（只有一个仿射＝不随透视变形）"
+    assert 'data-t="DISTANCE · 本次距离"' in _hw and 'data-t="HR ZONES · 心率区间"' in _hw, \
+        "整串原文没带出来（data-t 丢了）"
+    # 标签统一：字号/字色/字距只取 token
+    assert _hw.count('font-size="12.50"') >= 8, "区块标签字号没统一到 FS_LABEL"
+    assert _hw.count('fill="#D8FBFF"') >= 8, "区块标签字色没统一"
+    # 逐字仿射随面板透视变化：同一串字在强透视下首尾缩放不同
+    import math as _mh2
+    _pp = _HCP.normalize_params({"focal": 1100, "yaw": 30, "tilt": 10}, on=True)
+    _prj = _HCP._Proj(_pp)
+    _a0, _a1 = _pp["base"] - _pp["spread"] / 2, _pp["base"] + _pp["spread"] / 2
+    _items = _HCP._layout_cells(_prj, _a0, _a1, _pp["radius"],
+                               {"dist", "route", "pace", "zones", "time", "cad",
+                                "elev", "title", "hr"})
+    _dit = [x for x in _items if x["def"]["id"] == "dist"][0]
+    _dc = _HCP._Cell(_dit["def"], _dit, _dit["phi0"], _dit["phi1"], _dit["rA"], _dit["rB"],
+                     _prj, _pp)
+    _sc0 = _mh2.hypot(*_dc.aff(0, 106)[:2])
+    _sc1 = _mh2.hypot(*_dc.aff(220, 106)[:2])
+    assert abs(_sc1 / _sc0 - 1.0) > 0.05, "逐字仿射没有透视缩放（整串还是一个平面缩放）"
+    # 标题：长名字折两行 / 超长省略，每行宽度都不超过区块可用宽度
+    _one, _fs1 = _HCP._fit_title("晨跑")
+    assert len(_one) == 1 and _fs1 == 21.0
+    _t2 = "2026 西安马拉松训练 第 8 周 周五 6 公里轻松跑"
+    _t3 = "这是一个非常非常长的活动名称用来测试两行折行与省略号的处理效果到底怎么样呢"
+    _ln, _fs2 = _HCP._fit_title(_t2)
+    assert len(_ln) == 2, _ln
+    _kv, _fs3 = _HCP._fit_title(_t3)
+    assert len(_kv) == 2 and _kv[1].endswith("…"), _kv
+    for _lns, _fs in ((_ln, _fs2), (_kv, _fs3)):
+        for _l in _lns:
+            assert _HCP._text_width(_l, _fs) <= 222.0 + 1e-6, (_l, _HCP._text_width(_l, _fs))
+    _lt = _PCP.build_html({**_rp, "name": _t3}, _dp,
+                          _PCP.template_layout("holo", _rp), "", privacy="none")
+    assert 'data-t="' + _kv[0] + '"' in _lt and 'data-t="' + _kv[1] + '"' in _lt, \
+        "超长标题的折行/省略没进成图"
+    _lt1 = _PCP.build_html({**_rp, "name": _t2}, _dp,
+                           _PCP.template_layout("holo", _rp), "", privacy="none")
+    assert 'data-t="' + _ln[0] + '"' in _lt1 and 'data-t="' + _ln[1] + '"' in _lt1, \
+        "长标题没折成两行"
     _hed = _PEP.render(_rp, _dp, _mh, aid="a1", privacy="trim", home=_hp)
     for _tok in ("holoLayer", "holoCross", "/photo_share/holo", "holoCalib", "holoMode"):
         assert _tok in _hed, f"编辑器缺全息模板接入：{_tok}" 
