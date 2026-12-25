@@ -15760,6 +15760,27 @@ def run() -> int:
     _sc0 = _mh2.hypot(*_dc.aff(0, 106)[:2])
     _sc1 = _mh2.hypot(*_dc.aff(220, 106)[:2])
     assert abs(_sc1 / _sc0 - 1.0) > 0.05, "逐字仿射没有透视缩放（整串还是一个平面缩放）"
+    # 与径向垂直的区块（tan：title / hr / route）沿扇面弧度排布：
+    # 同一条设计盒横线的中点必须拱出弦线（平面贴法弓高恒为 0）
+    def _sag(cell, x0, x1, y):
+        _l, _m, _r = cell.pol_pt(x0, y), cell.pol_pt((x0 + x1) / 2.0, y), cell.pol_pt(x1, y)
+        _c = _mh2.hypot(_r[0] - _l[0], _r[1] - _l[1]) or 1.0
+        return abs((_r[0] - _l[0]) * (_m[1] - _l[1]) - (_r[1] - _l[1]) * (_m[0] - _l[0])) / _c
+
+    for _bid, _x0, _x1, _y, _min_sag in (("title", 10, 236, 26, 10.0),
+                                         ("hr", 5, 160, 19, 2.5),
+                                         ("route", 6, 98, 16, 2.5)):
+        _it2 = [x for x in _items if x["def"]["id"] == _bid][0]
+        _cc = _HCP._Cell(_it2["def"], _it2, _it2["phi0"], _it2["phi1"],
+                         _it2["rA"], _it2["rB"], _prj, _pp)
+        assert _cc.orient == "tan" and _sag(_cc, _x0, _x1, _y) > _min_sag, \
+            f"{_bid} 区块没有沿弧弯（tan 区块文字应该跟着扇面走弧）"
+        _ptx = _cc.pol_text(_x0, _y, "弧度排布", {"size": _HCP.FS_LABEL * 2})
+        assert _ptx.count("<text") == 4 and 'data-t="弧度排布"' in _ptx, \
+            f"{_bid} 极坐标文字没逐字贴面 / 丢了 data-t"
+    # rad 区块（dist / pace / time / cad / elev）阅读方向本来就是半径方向，
+    # 仍走原来的切平面：只有与径向垂直的 tan 区块才改成弧度排布
+    assert _dit["def"]["orient"] == "rad"
     # 标题：长名字折两行 / 超长省略，每行宽度都不超过区块可用宽度
     _one, _fs1 = _HCP._fit_title("晨跑")
     assert len(_one) == 1 and _fs1 == 21.0

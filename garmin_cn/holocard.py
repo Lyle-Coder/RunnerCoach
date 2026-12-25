@@ -479,6 +479,96 @@ class _Cell:
         p = self.pt(x, y)
         return (f'<circle cx="{_f1(p[0])}" cy="{_f1(p[1])}" r="{_f2(r)}" {attrs}/>')
 
+    # ---- 切线区块（orient=tan：与径向垂直的文字）的极坐标贴面 ----
+    # 以前这些区块整块用中点处的切平面铺：中间贴弧、两头离弧，看起来像贴在扇面上
+    # 的矩形横条。这里把设计盒 (x,y) 直接映射成 (弧角, 半径)：x 沿弧、y 沿半径，
+    # 文字/分隔线/图表一起随扇面弯，和心率区间的 _pTxt 同一套投影。
+    def _polar_map(self, x, y):
+        r = self.rc - (y - self.ch / 2.0) * self.s
+        phi = self.phim - (x - self.cw / 2.0) * self.s / max(1.0, self.rc) / RAD
+        return r, phi
+
+    def pol_pt(self, x, y):
+        r, phi = self._polar_map(x, y)
+        return self.proj.P(r, phi)
+
+    def pol_text(self, x, y, txt, o=None):
+        """沿弧排布的文字：x 定起始角、y 定基线半径；逐字用各自位置的极坐标仿射。"""
+        o = dict(o or {})
+        txt = str(txt or "")
+        if not txt:
+            return ""
+        if o.get("glow") and not self.params.get("glow"):
+            o.pop("glow", None)
+        if o.get("glow") and "halo" not in o:
+            o.pop("halo", None)
+        elif o.get("halo") is None:
+            o["halo"] = 2.0
+            o["halo_op"] = .58
+        # 设计盒里的字号是相对区块尺度的，贴到扇面上要乘区块缩放 s
+        size = float(o.get("size", 12)) * self.s
+        ls = float(o.get("ls", 0)) * self.s
+        o["size"] = size
+        r, phi = self._polar_map(x, y)
+        total = _text_width(txt, size, ls)
+        anchor = o.get("anchor", "start")
+        off = -(total / 2.0 if anchor == "middle" else total if anchor == "end" else 0.0)
+        parts = []
+        arc = off
+        for ch in txt:
+            a = _adv(ch) * size
+            if ch.strip():
+                # 阅读方向是顺时针（phi 减小），写反整串会镜像
+                parts.append(_glyph_svg(
+                    _polar_aff(self.proj, r, phi - arc / max(1.0, r) / RAD), ch, o))
+            arc += a + ls
+        return _wrap_text("".join(parts), txt, o)
+
+    def _stroke_attr(self, o):
+        s = (f' stroke="{o.get("stroke", C_LINE)}" stroke-width="{o.get("w", 1)}" '
+             f'opacity="{o.get("op", 1)}"')
+        if o.get("cap"):
+            s += f' stroke-linecap="{o["cap"]}"'
+        if o.get("join"):
+            s += f' stroke-linejoin="{o["join"]}"'
+        if o.get("dash"):
+            s += f' stroke-dasharray="{o["dash"]}"'
+        if o.get("glow") and self.params.get("glow"):
+            s += ' filter="url(#hc-glow)"'
+        return s
+
+    def pol_line(self, x1, y1, x2, y2, o=None):
+        """极坐标直线：同一半径的横线走弧，同一角度的竖线走半径，斜线按极坐标插值。"""
+        o = o or {}
+        if abs(y1 - y2) < 1e-6:
+            r, p1 = self._polar_map(x1, y1)
+            _, p2 = self._polar_map(x2, y2)
+            lo, hi = (p2, p1) if p1 > p2 else (p1, p2)
+            n = max(6, min(48, int((hi - lo) * 1.4) + 4))
+            pts = _arc_pts(self.proj, r, lo, hi, n)
+        elif abs(x1 - x2) < 1e-6:
+            pts = [self.pol_pt(x1, y1), self.pol_pt(x2, y2)]
+        else:
+            n = 16
+            pts = []
+            for i in range(n + 1):
+                t = i / float(n)
+                pts.append(self.pol_pt(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t))
+        return f'<path d="{_path_of(pts)}" fill="none"{self._stroke_attr(o)}/>'
+
+    def pol_path(self, pts, o=None):
+        """折线/填充区：每个顶点先落到极坐标再到投影面（HR 曲线、路线、填充面）。"""
+        o = o or {}
+        pp = [self.pol_pt(x, y) for x, y in pts]
+        s = f'<path d="{_path_of(pp)}" fill="{o.get("fill", "none")}"'
+        if o.get("stroke"):
+            s += self._stroke_attr(o)
+        return s + "/>"
+
+    def pol_dot(self, x, y, r, attrs):
+        p = self.pol_pt(x, y)
+        return f'<circle cx="{_f1(p[0])}" cy="{_f1(p[1])}" r="{_f2(r)}" {attrs}/>'
+
 
 def _fit_title(t: str, max_w: float = 222.0):
     """把活动名排进 title 区块（设计盒宽 max_w）：一行放得下就用一行（21→14 号），
@@ -593,8 +683,13 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
     # ---------- 各区块内容 ----------
     def draw_block(c: _Cell) -> str:
         s = c.s
-        T = c.text
-        L = c.line
+        # 与径向垂直的区块（tan：title / hr / route）：文字、分隔线、图表整块贴合
+        # 扇面弧度；rad 区块的阅读方向本来就是半径方向，仍走原来的切平面。
+        curv = c.orient == "tan" and not c.polar
+        T = c.pol_text if curv else c.text
+        L = c.pol_line if curv else c.line
+        PTH = c.pol_path if curv else c.path
+        DOT = c.pol_dot if curv else c.dot
         g = ""
 
         # 统一排版：标签 / 区号 / 主数字+单位 各只有一个写法
@@ -671,18 +766,18 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
             g += L(98, 26, 98, 152, {"stroke": C_LINE, "w": .8, "op": .2})
             g += L(6, 26, 98, 26, {"stroke": C_LINE, "w": .7, "op": .16, "dash": "2 4"})
             if pts:
-                g += c.path(pts, {"stroke": "rgba(126,240,255,.30)", "w": 8.5 * s,
-                                  "cap": "round", "join": "round"})
-                g += c.path(pts, {"stroke": "#E9FDFF", "w": 2.2 * s, "cap": "round",
-                                  "join": "round", "glow": True})
+                g += PTH(pts, {"stroke": "rgba(126,240,255,.30)", "w": 8.5 * s,
+                               "cap": "round", "join": "round"})
+                g += PTH(pts, {"stroke": "#E9FDFF", "w": 2.2 * s, "cap": "round",
+                               "join": "round", "glow": True})
                 p0, p1 = pts[0], pts[-1]
                 gf = ' filter="url(#hc-glow)"' if glow_on else ""
-                g += c.dot(p0[0], p0[1], 3.8 * s, f'fill="{C_LINE}"{gf}')
-                g += c.dot(p0[0], p0[1], 7.4 * s,
-                           f'fill="none" stroke="{C_LINE}" stroke-width="1.1" opacity=".55"')
-                g += c.dot(p1[0], p1[1], 3.9 * s, f'fill="{C_ACCENT}"{gf}')
-                g += c.dot(p1[0], p1[1], 7.8 * s,
-                           f'fill="none" stroke="{C_ACCENT}" stroke-width="1.1" opacity=".6"')
+                g += DOT(p0[0], p0[1], 3.8 * s, f'fill="{C_LINE}"{gf}')
+                g += DOT(p0[0], p0[1], 7.4 * s,
+                         f'fill="none" stroke="{C_LINE}" stroke-width="1.1" opacity=".55"')
+                g += DOT(p1[0], p1[1], 3.9 * s, f'fill="{C_ACCENT}"{gf}')
+                g += DOT(p1[0], p1[1], 7.8 * s,
+                         f'fill="none" stroke="{C_ACCENT}" stroke-width="1.1" opacity=".6"')
 
         elif c.id == "hr":
             g += tag(5, 19, "HEART RATE · 心率")
@@ -698,13 +793,15 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                 n = len(series)
                 pts = [(x0 + (x1 - x0) * i / (n - 1), yb - v * (yb - yt))
                        for i, v in enumerate(series)]
-                area = pts + [(x1, yb), (x0, yb)]
-                g += c.path(area, {"fill": "url(#hc-hrArea)"})
-                g += c.path(pts, {"stroke": "#E9FDFF", "w": 2.1 * s, "join": "round",
-                                  "cap": "round", "glow": True})
+                # 填充底边沿基线弧多采样几段：切线区块里一条直弦会切进扇形内侧
+                area = pts + [(x1, yb)] + [(x1 + (x0 - x1) * i / 12.0, yb)
+                                            for i in range(13)]
+                g += PTH(area, {"fill": "url(#hc-hrArea)"})
+                g += PTH(pts, {"stroke": "#E9FDFF", "w": 2.1 * s, "join": "round",
+                               "cap": "round", "glow": True})
                 ep = pts[-1]
                 gf = ' filter="url(#hc-glow)"' if glow_on else ""
-                g += c.dot(ep[0], ep[1], 3.3 * s, f'fill="{C_ACCENT}"{gf}')
+                g += DOT(ep[0], ep[1], 3.3 * s, f'fill="{C_ACCENT}"{gf}')
 
         elif c.id == "time":
             g += tag(3, 36, "TIME · 用时")
@@ -729,9 +826,9 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                 pts = [(x0 + (x1 - x0) * i / (n - 1), yb - v * (yb - yt))
                        for i, v in enumerate(series)]
                 area = pts + [(x1, yb), (x0, yb)]
-                g += c.path(area, {"fill": "url(#hc-elevArea)"})
-                g += c.path(pts, {"stroke": "#DDFBFF", "w": 1.7 * s, "join": "round",
-                                  "cap": "round", "glow": True})
+                g += PTH(area, {"fill": "url(#hc-elevArea)"})
+                g += PTH(pts, {"stroke": "#DDFBFF", "w": 1.7 * s, "join": "round",
+                               "cap": "round", "glow": True})
 
         elif c.id == "title":
             lines, t_fs = _fit_title(title)
