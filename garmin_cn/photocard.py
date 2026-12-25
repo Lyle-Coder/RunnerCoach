@@ -84,6 +84,69 @@ DEFAULT_WIDGETS = {
     "hrzones": {"on": False, "x": 0.0593, "y": 0.45, "size": "md", "style": "clean"},
 }
 
+def _tpl_widgets(over: dict) -> dict:
+    """模板只写用到的组件（x, y, size[, style]）；其余沿用默认坐标但关闭。"""
+    out = {}
+    for k in WIDGET_ORDER:
+        base = copy.deepcopy(DEFAULT_WIDGETS.get(k) or {
+            "on": False, "x": 0.06, "y": 0.1,
+            "size": WIDGETS[k]["sizes"][0], "style": "clean"})
+        base["on"] = False
+        base["style"] = "clean"
+        if k in over:
+            got = over[k]
+            base.update({"on": True, "x": got[0], "y": got[1], "size": got[2],
+                         "style": got[3] if len(got) > 3 else "clean"})
+            if WIDGETS[k]["kind"] in ("meta", "brand") or base["size"] not in WIDGETS[k]["sizes"]:
+                base["style"] = "clean"
+        out[k] = base
+    return out
+
+
+# 模板：只决定组件排布与蒙版（底图/裁切/文字不跟着换）。第一套即默认模板。
+TEMPLATES = [
+    {"id": "classic", "name": "经典", "scrim": "auto",
+     "desc": "日期与轨迹在上、距离大字在下：最稳妥的默认排布",
+     "widgets": copy.deepcopy(DEFAULT_WIDGETS)},
+    {"id": "morning", "name": "晨跑日常", "scrim": "soft",
+     "desc": "留白清爽：天气 + 大距离 + 配速/用时/步频",
+     "widgets": _tpl_widgets({
+         "datetime": (0.0593, 0.049, "sm"),
+         "weather": (0.0593, 0.081, "sm"),
+         "distance": (0.0593, 0.665, "lg"),
+         "pace": (0.0593, 0.795, "md"),
+         "duration": (0.3704, 0.795, "md"),
+         "cadence": (0.66, 0.795, "md"),
+         "brand": (0.745, 0.94, "sm"),
+     })},
+    {"id": "race", "name": "比赛日", "scrim": "dark",
+     "desc": "活动名 + 超大距离 + 玻璃数据牌 + 配速曲线",
+     "widgets": _tpl_widgets({
+         "datetime": (0.0593, 0.045, "sm"),
+         "title": (0.0593, 0.086, "lg"),
+         "distance": (0.0593, 0.415, "xl"),
+         "pace": (0.0593, 0.60, "md", "glass"),
+         "duration": (0.36, 0.60, "md", "glass"),
+         "elevation": (0.63, 0.60, "md", "glass"),
+         "hr": (0.0593, 0.735, "md", "glass"),
+         "pacecurve": (0.36, 0.735, "md", "glass"),
+         "brand": (0.745, 0.94, "sm"),
+     })},
+    {"id": "trail", "name": "越野爬升", "scrim": "auto",
+     "desc": "累计爬升大号 + 海拔剖面主图 + 轨迹与平均心率",
+     "widgets": _tpl_widgets({
+         "datetime": (0.0593, 0.045, "sm"),
+         "track": (0.70, 0.04, "md"),
+         "elevation": (0.0593, 0.44, "xl"),
+         "pace": (0.0593, 0.625, "md"),
+         "duration": (0.3704, 0.625, "md"),
+         "hr": (0.648, 0.625, "md"),
+         "elevcurve": (0.0593, 0.715, "lg", "glass"),
+         "brand": (0.745, 0.94, "sm"),
+     })},
+]
+_TEMPLATE_IDS = tuple(t["id"] for t in TEMPLATES)
+
 _FILE_RE = re.compile(r"^[A-Za-z0-9_-]{1,56}\.jpg$")
 _MAX_PHOTO = 12 * 1024 * 1024
 
@@ -161,6 +224,69 @@ def normalize_layout(raw, base: dict | None = None) -> dict:
     out["v"] = SCHEMA_V
     out["canvas"] = CANVAS
     return out
+
+
+# ---------------------------------------------------------------- 模板
+def templates_meta() -> list:
+    return [{"id": t["id"], "name": t["name"], "desc": t["desc"]}
+            for t in TEMPLATES]
+
+
+def _find_template(tpl_id: str) -> dict | None:
+    return next((t for t in TEMPLATES if t["id"] == tpl_id), None)
+
+
+def template_layout(tpl_id: str, row: dict | None = None) -> dict | None:
+    t = _find_template(str(tpl_id or ""))
+    if t is None:
+        return None
+    lay = default_layout(row)
+    lay["widgets"] = copy.deepcopy(t["widgets"])
+    lay["photo"]["scrim"] = t["scrim"]
+    return lay
+
+
+def with_template(tpl_id: str, row: dict | None = None,
+                  keep: dict | None = None) -> dict | None:
+    """套模板：只换组件排布与蒙版；保留底图/裁切与文字（keep 为当前布局）。"""
+    lay = template_layout(tpl_id, row)
+    if lay is None:
+        return None
+    if isinstance(keep, dict):
+        old = normalize_layout(keep, lay)
+        ph, oph = lay["photo"], old["photo"]
+        for k in ("file", "cx", "cy", "zoom", "ar"):
+            ph[k] = oph.get(k, ph[k])
+        lay["text"] = dict(old.get("text") or lay["text"])
+    return lay
+
+
+def _same_widgets(a: dict, b: dict, tol: float = 1e-4) -> bool:
+    for k in WIDGET_ORDER:
+        x = a.get(k) or {}
+        y = b.get(k) or {}
+        if bool(x.get("on")) != bool(y.get("on")):
+            return False
+        if not x.get("on"):
+            continue
+        for f in ("x", "y"):
+            if abs(float(x.get(f) or 0) - float(y.get(f) or 0)) > tol:
+                return False
+        if x.get("size") != y.get("size"):
+            return False
+        if (x.get("style") or "clean") != (y.get("style") or "clean"):
+            return False
+    return True
+
+
+def match_template(layout, row: dict | None = None) -> str:
+    """当前布局正好等于哪套模板（只看开着的组件与蒙版）；都不是返回空串。"""
+    lay = normalize_layout(layout, default_layout(row) if row else None)
+    sc = lay["photo"].get("scrim")
+    for t in TEMPLATES:
+        if sc == t["scrim"] and _same_widgets(lay["widgets"], t["widgets"]):
+            return t["id"]
+    return ""
 
 
 # ---------------------------------------------------------------- 存储
@@ -610,6 +736,8 @@ def editor_payload(row: dict, detail: dict | None, layout: dict,
         "avail": f["avail"],
         "defs": defs,
         "order": list(WIDGET_ORDER),
+        "templates": templates_meta(),
+        "template": match_template(layout, row),
         "privacy": mode,
         "privacyNote": PV.note(mode, f.get("mask") or {}),
         "photoUrl": photo_url,

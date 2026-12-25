@@ -358,6 +358,8 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._photo_share_photo(u)
         if u.path == "/photo_share/widgets":
             return self._photo_share_widgets(u)
+        if u.path == "/photo_share/template":
+            return self._photo_share_template(u)
         if u.path == "/photo_share/reset":
             return self._photo_share_reset(u)
         if u.path.startswith("/api/v1/"):
@@ -1349,6 +1351,31 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._json(ctx, 404)
         out = PC.widgets_payload(ctx["row"], ctx["detail"], ctx["layout"],
                                  privacy=mode)
+        return self._json(out)
+
+    def _photo_share_template(self, u) -> None:
+        """套用模板：只换组件排布与蒙版；保留底图/裁切/文字（配当前草稿）。"""
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        from . import appapi as A
+        from . import photocard as PC
+
+        q = parse_qs(u.query)
+        aid = str((q.get("aid") or [""])[0] or "").strip()
+        tpl = str((q.get("id") or [""])[0] or "").strip()
+        mode = self._photo_share_mode(q)
+        ctx = A.photo_share_context(aid, mode)
+        if not ctx.get("ok"):
+            return self._json(ctx, 404)
+        layout = PC.with_template(tpl, ctx["row"], ctx.get("layout"))
+        if layout is None:
+            return self._json({"ok": False, "error": "没有这个模板"}, 400)
+        out = PC.editor_payload(ctx["row"], ctx["detail"], layout,
+                                privacy=mode,
+                                photo_url=ctx.get("photo_url") or "")
+        out["ok"] = True
+        out["template"] = tpl
+        out["name"] = next((t["name"] for t in PC.TEMPLATES if t["id"] == tpl), tpl)
         return self._json(out)
 
     def _photo_share_reset(self, u) -> None:

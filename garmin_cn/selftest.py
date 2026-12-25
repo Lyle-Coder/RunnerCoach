@@ -15547,6 +15547,39 @@ def run() -> int:
     assert "c-track" not in _html_h and "07:12" not in _html_h and "12-20 周日" in _html_h
     _html_np = _PCP.build_html(_rp, _dp, _PCP.default_layout(_rp), "", privacy="trim")
     assert 'class="photo"' not in _html_np and "c-track" in _html_np
+    # 模板（P1）：4 套；套用只换排布+蒙版，保留底图/裁切/文字；能识别当前模板
+    assert [t["id"] for t in _PCP.TEMPLATES] == ["classic", "morning", "race", "trail"]
+    assert _PCP.template_layout("nope") is None and _PCP.with_template("nope") is None
+    for _t in _PCP.TEMPLATES:
+        _tl = _PCP.template_layout(_t["id"], _rp)
+        assert _tl and _tl["photo"]["scrim"] == _t["scrim"], _t["id"]
+        for _k, _ws in _tl["widgets"].items():
+            assert _k in _PCP.WIDGETS and "on" in _ws
+            assert 0.0 <= _ws["x"] <= 1.0 and 0.0 <= _ws["y"] <= 1.0, (_t["id"], _k)
+            assert _ws["size"] in _PCP.WIDGETS[_k]["sizes"], (_t["id"], _k, _ws["size"])
+            assert _ws["style"] in _PCP.STYLES, (_t["id"], _k)
+        assert _PCP.match_template(_tl) == _t["id"], f"模板 {_t['id']} 认不出来"
+    _keep = _PCP.default_layout(_rp)
+    _keep["photo"].update({"file": _up["file"], "ar": _up["ar"], "zoom": 1.4, "cx": 0.3})
+    _keep["text"]["caption"] = "带原文"
+    _mt = _PCP.with_template("race", _rp, _keep)
+    assert _mt["photo"]["file"] == _up["file"] and _mt["photo"]["zoom"] == 1.4 \
+        and _mt["photo"]["cx"] == 0.3 and _mt["photo"]["scrim"] == "dark" \
+        and _mt["text"]["caption"] == "带原文", _mt["photo"]
+    assert _mt["widgets"]["pacecurve"]["on"] and _mt["widgets"]["pacecurve"]["style"] == "glass"
+    assert not _mt["widgets"]["track"]["on"]
+    _hm = _PCP.build_html(_rp, _dp, _mt, "/photo-share/photo/x.jpg", privacy="none")
+    assert "c-pacecurve" in _hm and "c-title" in _hm and "c-track" not in _hm
+    _ht = _PCP.build_html(_rp, _dp, _PCP.with_template("trail", _rp), "", privacy="none")
+    assert "c-elevcurve" in _ht and "c-elevation" in _ht and "c-cadence" not in _ht
+    _hm2 = _PCP.build_html(_rp, _dp, _PCP.with_template("morning", _rp), "", privacy="none")
+    assert "c-cadence" in _hm2 and "c-weather" in _hm2 and "c-hr" not in _hm2
+    _edited = _PCP.with_template("race", _rp, _keep)
+    _edited["widgets"]["distance"]["x"] = 0.12
+    assert _PCP.match_template(_edited) == ""
+    _pl2 = _PCP.editor_payload(_rp, None, _mt, privacy="trim")
+    assert _pl2["template"] == "race" and len(_pl2["templates"]) == 4, _pl2["templates"]
+    assert [t["id"] for t in _pl2["templates"]] == ["classic", "morning", "race", "trail"]
     # 无明细（编辑器可用但轨迹/曲线禁用，且有说明）
     _pl = _PCP.editor_payload(_rp, None, _l3, privacy="trim")
     assert _pl["avail"]["track"] is False and "明细" in _pl["notice"]
@@ -15559,8 +15592,12 @@ def run() -> int:
     assert "def photo_share_html(" in (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     _sv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
     for _p in ("/photo-share", "/__photo_share/photo", "/__photo_share/layout",
-               "/photo_share/widgets", "/photo_share/reset"):
+               "/photo_share/widgets", "/photo_share/template", "/photo_share/reset"):
         assert _p in _sv, f"serve 缺路由 {_p}"
+    _pesrc = (ROOT / "garmin_cn/photoeditor.py").read_text(encoding="utf-8")
+    assert "/photo_share/template" in _pesrc and 'data-tab="tpl"' in _pesrc \
+        and "saveAsDefault" in _pesrc and "/__photo_share/default" in _pesrc, \
+        "编辑器缺模板页/套模板/设为默认入口"
 
     assert "def _sync_renew(" in _apsrc and '"garmin", "sync"' in _apsrc \
         and "renew=_sync_renew" in _apsrc, \

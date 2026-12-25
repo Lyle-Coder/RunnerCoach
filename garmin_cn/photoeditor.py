@@ -95,6 +95,15 @@ body.cropping .stage{cursor:move}
   align-items:center;gap:6px;white-space:nowrap}
 .pillbtn.on{background:#EAF3FF;color:#0A1018;border-color:#EAF3FF;font-weight:600}
 .pillbtn:active{transform:scale(.97)}
+.tplgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tplcard{text-align:left;border:1px solid var(--line);background:var(--surface-2);
+  border-radius:12px;padding:9px 11px;display:flex;flex-direction:column;gap:3px;
+  min-height:62px;transition:background .15s,border-color .15s}
+.tplcard b{font-size:13px;font-weight:600;color:var(--ink2)}
+.tplcard span{font-size:11px;color:var(--ink3);line-height:1.45}
+.tplcard.on{border-color:rgba(96,165,250,.55);background:var(--brand-soft)}
+.tplcard.on b{color:#EAF3FF}
+.tplcard:active{transform:scale(.98)}
 .pnote{font-size:11px;color:var(--ink3);line-height:1.6;margin-top:8px}
 .ghostlink{margin-left:auto;font-size:12px;color:var(--ink3);text-decoration:underline;
   text-underline-offset:3px;flex:0 0 auto;background:none}
@@ -137,6 +146,7 @@ _JS = r"""
   let state = JSON.parse(JSON.stringify(P.layout));
   let privacy = P.privacy || 'trim';
   let privacyNote = P.privacyNote || '';
+  let tpl = P.template || '';
   let sel = null, tab = (state.photo && state.photo.file) ? 'num' : 'photo';
   let crop = false, scale = 1, busy = false;
   const undoStack = [];
@@ -154,8 +164,10 @@ _JS = r"""
   function snap(){ try { undoStack.push(JSON.stringify(state)); if (undoStack.length > 40) undoStack.shift(); } catch(e){} }
   function undo(){
     const s = undoStack.pop(); if (!s) return;
-    state = JSON.parse(s); sel = null; renderAll(); saveSoon();
+    state = JSON.parse(s); sel = null; tpl = ''; renderAll(); saveSoon();
   }
+  /* 改过组件排布/蒙版就不再算模板（文字与底图不算） */
+  function dirtyTpl(){ tpl = ''; }
 
   /* ---------------- 保存（防抖；完成时 await） ---------------- */
   let saveTimer = null;
@@ -287,13 +299,13 @@ _JS = r"""
     h += '<button class="del" data-del="1">移除</button>';
     fix.innerHTML = h;
     fix.querySelectorAll('[data-size]').forEach(b => b.onclick = () => {
-      snap(); s.size = b.dataset.size; renderAll(); saveSoon();
+      snap(); s.size = b.dataset.size; dirtyTpl(); renderAll(); saveSoon();
     });
     fix.querySelectorAll('[data-style]').forEach(b => b.onclick = () => {
-      snap(); s.style = b.dataset.style; renderAll(); saveSoon();
+      snap(); s.style = b.dataset.style; dirtyTpl(); renderAll(); saveSoon();
     });
     fix.querySelector('[data-del]').onclick = () => {
-      snap(); s.on = false; sel = null; renderAll(); saveSoon();
+      snap(); s.on = false; sel = null; dirtyTpl(); renderAll(); saveSoon();
     };
   }
 
@@ -327,15 +339,32 @@ _JS = r"""
           if (j.ok) {
             state = JSON.parse(JSON.stringify(j.layout));
             Object.assign(INNER, j.inner || {}); Object.assign(AVAIL, j.avail || {});
-            privacyNote = j.privacyNote || ''; sel = null; setCrop(false);
+            privacyNote = j.privacyNote || ''; sel = null; tpl = j.template || '';
+            setCrop(false);
             renderAll(); saveSoon(); toast('已恢复默认布局');
           } else toast(j.error || '复位失败');
         } catch(e) { toast('复位失败：网络异常'); }
       };
       panel.querySelectorAll('[data-scrim]').forEach(b => b.onclick = () => {
-        snap(); state.photo.scrim = b.dataset.scrim; renderAll(); saveSoon();
+        snap(); state.photo.scrim = b.dataset.scrim; dirtyTpl(); renderAll(); saveSoon();
       });
       panel.querySelectorAll('[data-priv]').forEach(b => b.onclick = () => setPrivacy(b.dataset.priv));
+      return;
+    }
+    if (tab === 'tpl') {
+      panel.innerHTML =
+        (P.notice ? '<div class="notice">' + esc(P.notice) + '</div>' : '')
+        + '<div class="tplgrid">'
+        + (P.templates || []).map(t =>
+            '<button class="tplcard ' + (tpl === t.id ? 'on' : '') + '" data-tpl="' + esc(t.id) + '">'
+            + '<b>' + esc(t.name) + '</b><span>' + esc(t.desc) + '</span></button>').join('')
+        + '</div>'
+        + '<div class="prow" style="margin-top:10px">'
+        + '<span class="pnote" style="margin-top:0;flex:1">套模板只换组件排布与蒙版，底图、裁切和文字保留；'
+        + '之后仍可拖动微调。</span>'
+        + '<button class="ghostlink" id="saveDefault">设为默认</button></div>';
+      panel.querySelectorAll('[data-tpl]').forEach(b => b.onclick = () => applyTpl(b.dataset.tpl));
+      $('#saveDefault').onclick = saveAsDefault;
       return;
     }
     const keys = ORDER.filter(k => DEFS[k] && DEFS[k].group === tab);
@@ -360,7 +389,7 @@ _JS = r"""
     panel.querySelectorAll('[data-key]').forEach(b => b.onclick = () => {
       const k = b.dataset.key, w = state.widgets[k];
       if (!w || AVAIL[k] === false) return;
-      snap();
+      snap(); dirtyTpl();
       if (w.on) { w.on = false; if (sel === k) sel = null; }
       else { w.on = true; sel = k; }
       renderAll(); saveSoon();
@@ -447,7 +476,7 @@ _JS = r"""
     if (!drag) return;
     const moved = drag.moved;
     hideGuides(); drag = null;
-    if (moved) { renderAll(); saveSoon(); }
+    if (moved) { dirtyTpl(); renderAll(); saveSoon(); }
   });
   window.addEventListener('pointercancel', () => {
     if (drag) { hideGuides(); drag = null; renderAll(); }
@@ -586,6 +615,40 @@ _JS = r"""
     renderAll(); saveSoon();
   }
 
+  /* ---------------- 模板：只换排布+蒙版（服务端算好再回传，口径唯一） ---------------- */
+  let tplBusy = false;
+  async function applyTpl(id){
+    if (!id || tplBusy) return;
+    if (id === tpl) { toast('现在用的就是这套模板'); return; }
+    tplBusy = true;
+    try {
+      const r = await fetch('/photo_share/template?aid=' + encodeURIComponent(AID)
+        + '&id=' + encodeURIComponent(id) + '&privacy=' + encodeURIComponent(privacy));
+      const j = await r.json();
+      if (!j.ok) { toast(j.error || '套用模板失败'); return; }
+      snap();
+      state = JSON.parse(JSON.stringify(j.layout));
+      Object.assign(INNER, j.inner || {});
+      Object.keys(AVAIL).forEach(k => delete AVAIL[k]);
+      Object.assign(AVAIL, j.avail || {});
+      privacyNote = j.privacyNote || '';
+      tpl = j.template || id;
+      sel = null; setCrop(false);
+      renderAll(); saveSoon();
+      toast('已套用「' + (j.name || id) + '」');
+    } catch(e) { toast('套用模板失败：网络异常'); }
+    finally { tplBusy = false; }
+  }
+  async function saveAsDefault(){
+    try {
+      const r = await fetch('/__photo_share/default', { method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(layoutBody()) });
+      const j = await r.json();
+      toast(j.ok ? '已设为默认排布：以后新活动先用它' : (j.error || '保存失败'));
+    } catch(e) { toast('保存失败：网络异常'); }
+  }
+
   /* ---------------- 顶部按钮 / 完成 ---------------- */
   $('#btnUndo').onclick = undo;
   $('#btnDone').onclick = async function(){
@@ -659,6 +722,7 @@ _HTML = """<!DOCTYPE html>
   <footer class="tray">
     <div class="tabs" id="tabs">
       <button data-tab="photo">照片</button>
+      <button data-tab="tpl">模板</button>
       <button data-tab="num">数字</button>
       <button data-tab="chart">图表</button>
       <button data-tab="text">文字</button>

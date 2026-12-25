@@ -135,6 +135,8 @@ MATRIX = [
      "`data/photos/share/` 派生 JPEG（≤2048、去 EXIF/GPS）"),
     ("照片海报组件刷新", "/photo_share/widgets", "", APP,
      "切脱敏档位重算轨迹/日期等组件 HTML"),
+    ("照片海报套模板", "/photo_share/template", "", APP,
+     "换组件排布+蒙版（经典/晨跑日常/比赛日/越野爬升），保留底图与文字"),
     ("照片海报复位", "/photo_share/reset", "", APP,
      "恢复默认模板（保留底图）"),
 
