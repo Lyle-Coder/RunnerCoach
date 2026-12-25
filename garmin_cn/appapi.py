@@ -5573,20 +5573,28 @@ def activities(start: str | None = None, end: str | None = None,
             return {"ok": False, "error": "开始日期不能晚于结束日期"}
         rows = store.activities(s, e)
         kind = (types or "").strip().lower()
-        from .sports import allowed_types, metric, metric_text
+        from .sports import (allowed_types, family, metric, metric_text,
+                             pace_seconds)
         allow = allowed_types(kind)
         picked = [r for r in rows if allow is None or (r.get("type") or "") in allow]
         lim = max(1, min(500, int(limit or 100)))
         off = max(0, int(offset or 0))
+        page_rows = picked[off:off + lim]
         items = []
-        for r in picked[off:off + lim]:
+        for base in page_rows:
+            aid = str(base.get("activity_id") or "")
+            # Store.activities 已把明细 row_metrics 合并进活动行，与活动卡分享同口径。
+            r = base
             dist = (r.get("distance_m") or 0) / 1000
-            pace = r.get("pace_s_km") or 0
-            pace_s = f"{int(pace) // 60}'{int(pace) % 60:02d}\"" if pace else "—"
+            psec = pace_seconds(r)
+            if family(r.get("type")) == "bike":
+                pace_s = metric_text(r) if psec else "—"
+            else:
+                pace_s = (f"{int(round(psec)) // 60}'{int(round(psec)) % 60:02d}\"" if psec else "—")
             dur = r.get("duration_s") or 0
             dur_s = f"{int(dur) // 60}:{int(dur) % 60:02d}"
             items.append({
-                "id": str(r.get("activity_id") or ""),
+                "id": aid,
                 "date": r.get("date") or "",
                 "start": (r.get("start_ts") or "")[11:16],
                 "name": r.get("name") or "活动",

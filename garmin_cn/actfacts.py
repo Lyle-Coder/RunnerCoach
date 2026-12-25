@@ -12,7 +12,7 @@ import json
 
 from .metrics import num
 from .sports import family as sport_family
-from .sports import pace_seconds
+from .sports import merged_row, pace_seconds
 
 # 天气/风向的中文词表（原来在 actcard.py，挪到这里供两处共用；actcard 仍
 # 通过 from .actfacts import 暴露同名符号，旧的 `from .actcard import ...` 不断）
@@ -127,7 +127,7 @@ def facts(row: dict, detail: dict | None, *, privacy: str = "none") -> dict:
     """
     from . import privacy as PV
 
-    row = dict(row or {})
+    row = merged_row(row, detail if isinstance(detail, dict) else None)
     detail = detail if isinstance(detail, dict) else {}
     mode = PV.normalize(privacy)
     s = detail.get("summary") or {}

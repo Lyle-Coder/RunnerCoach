@@ -27,6 +27,14 @@ ACT_COLS = [
     "pace_s_km", "ascent", "source", "raw",
 ]
 
+# 明细 row_metrics 会回写到 activities 的这些列（列表接口可能有旧口径，
+# 明细原生值优先）。row_metrics 本身另存一份 JSON，供 avg_speed_mps 等
+# 没有独立列的字段在读取时合并。
+ACTIVITY_METRIC_COLS = (
+    "avg_hr", "max_hr", "ascent", "load", "calories",
+    "pace_s_km", "aerobic_te", "anaerobic_te",
+)
+
 # 结构版本。1 = 2026-11 之前的库（没有版本号，只能靠逐列探测认），
 # 2 = 起用 PRAGMA user_version 记账。以后改表就 +1，并在这里写清楚改了什么：
 #   2: 引入 user_version（补齐既有的 nap/体重/电量/source 列）
@@ -35,7 +43,8 @@ ACT_COLS = [
 #   5: 加 explore_grid / explore_seen（探索徽章的 500 m 网格账本）
 #   6: 加 source_health（数据健康账本：每个源每天一行，由 garmin_cn/fetch.py 写）
 #   7: 加 user_profile / decision_log / decision_feedback（记忆层三张表，见 memory.py）
-SCHEMA_VERSION = 7
+#   8: 加 activities.row_metrics（明细原生指标回写到活动行，统一历史预览与分享口径）
+SCHEMA_VERSION = 8
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS daily (
@@ -62,7 +71,8 @@ CREATE TABLE IF NOT EXISTS activities (
     date TEXT, start_ts TEXT, type TEXT, name TEXT,
     duration_s REAL, distance_m REAL, avg_hr REAL, max_hr REAL,
     calories REAL, load REAL, aerobic_te REAL, anaerobic_te REAL,
-    pace_s_km REAL, ascent REAL, source TEXT, raw TEXT
+    pace_s_km REAL, ascent REAL, source TEXT, raw TEXT,
+    row_metrics TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_act_date ON activities(date);
 CREATE TABLE IF NOT EXISTS coach_notes (
@@ -185,8 +195,81 @@ class Store:
         have_act = {r[1] for r in self.conn.execute("PRAGMA table_info(activities)")}
         if "source" not in have_act:
             self.conn.execute("ALTER TABLE activities ADD COLUMN source TEXT")
+        if "row_metrics" not in have_act:
+            self.conn.execute("ALTER TABLE activities ADD COLUMN row_metrics TEXT")
+        if cur < 8:
+            self._backfill_activity_row_metrics()
         self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self.conn.commit()
+
+    def _apply_row_metrics(self, activity_id: str, rm) -> None:
+        """把一份明细 row_metrics 回写到 activities（JSON + 已建列）。
+
+        写入路径和历史迁移共用，避免「打开详情后写一份、老库迁移只写半份」。
+        """
+        if isinstance(rm, str):
+            try:
+                rm = json.loads(rm)
+            except (ValueError, TypeError):
+                rm = None
+        if not isinstance(rm, dict):
+            return
+        clean = {k: v for k, v in rm.items() if v is not None}
+        if not clean:
+            return
+        sets, vals = [], []
+        for col in ACTIVITY_METRIC_COLS:
+            if clean.get(col) is not None:
+                sets.append(f"{col}=?")
+                vals.append(clean[col])
+        sets.append("row_metrics=?")
+        vals.append(json.dumps(clean, ensure_ascii=False))
+        vals.append(str(activity_id))
+        self.conn.execute(
+            f"UPDATE activities SET {','.join(sets)} WHERE activity_id=?", vals
+        )
+
+    def _backfill_activity_row_metrics(self) -> None:
+        """老库：把 activity_detail.payload 里的 row_metrics 回填到 activities 行。
+
+        历史预览、看板、照片海报都从 activities 行读，回填后无需逐条查明细即可
+        与活动卡分享保持一致。优先用 JSON1（只取一小段），不可用时再逐个解析。
+        """
+        sub = ("SELECT json_extract(d.payload, '$.row_metrics') FROM activity_detail d "
+               "WHERE d.activity_id = activities.activity_id")
+        sets = [f"row_metrics = ({sub})"]
+        for col in ACTIVITY_METRIC_COLS:
+            sets.append(
+                f"{col} = COALESCE((SELECT json_extract(d.payload, '$.row_metrics.{col}') "
+                "FROM activity_detail d WHERE d.activity_id = activities.activity_id), "
+                f"{col})"
+            )
+        try:
+            self.conn.execute(
+                "UPDATE activities SET " + ", ".join(sets) +
+                " WHERE row_metrics IS NULL AND EXISTS ("
+                " SELECT 1 FROM activity_detail d"
+                " WHERE d.activity_id = activities.activity_id)"
+            )
+            return
+        except Exception:
+            pass
+        try:
+            rows = self.conn.execute(
+                "SELECT d.activity_id, d.payload FROM activity_detail d "
+                "JOIN activities a ON a.activity_id = d.activity_id "
+                "WHERE a.row_metrics IS NULL"
+            ).fetchall()
+            for r in rows:
+                try:
+                    pay = json.loads(r["payload"] or "{}")
+                except Exception:
+                    continue
+                rm = pay.get("row_metrics") if isinstance(pay, dict) else None
+                if isinstance(rm, dict) and rm:
+                    self._apply_row_metrics(str(r["activity_id"]), rm)
+        except Exception:
+            pass
 
     # ---------- 写入 ----------
     def upsert_daily(self, row: dict, merge: bool = False,
@@ -304,10 +387,22 @@ class Store:
             data["raw"] = json.dumps(data["raw"], ensure_ascii=False)
         cols = ",".join(ACT_COLS)
         ph = ",".join("?" * len(ACT_COLS))
-        updates = ",".join(f"{c}=excluded.{c}" for c in ACT_COLS if c != "activity_id")
+        updates = []
+        for c in ACT_COLS:
+            if c == "activity_id":
+                continue
+            if c in ACTIVITY_METRIC_COLS:
+                # 已缓存明细的指标以 row_metrics 为准，列表增量重拉不能把
+                # 回写过的原生均值/最大心率又盖回旧口径。
+                updates.append(
+                    f"{c}=CASE WHEN row_metrics IS NOT NULL THEN {c}"
+                    f" ELSE excluded.{c} END"
+                )
+            else:
+                updates.append(f"{c}=excluded.{c}")
         self.conn.execute(
             f"INSERT INTO activities ({cols}) VALUES ({ph}) "
-            f"ON CONFLICT(activity_id) DO UPDATE SET {updates}",
+            f"ON CONFLICT(activity_id) DO UPDATE SET {','.join(updates)}",
             [data[c] for c in ACT_COLS],
         )
         if commit:
@@ -396,23 +491,12 @@ class Store:
                 json.dumps(payload, ensure_ascii=False),
             ),
         )
-        # 高驰列表接口没有 maxHr（只有 avgHr），activities.max_hr 入库时是 NULL；
-        # 明细 summary 的 row_metrics 里有。落明细时把活动表里还空着的列补回去
-        # （只补 NULL/空，不覆盖列表口径），否则「能力评估」的 HRmax 会一直
-        # 回落到默认 190，心率分区、最佳 1 km、后程筛选都会偏。
+        # 明细 summary 的 row_metrics 是设备原生口径（平均速度、最大心率等）。
+        # 落明细时整包回写 activities.row_metrics 和对应列；之后历史预览/
+        # 看板/分享都先经 sports.merged_row，口径只有一份。
         rm = payload.get("row_metrics") or {}
         if isinstance(rm, dict) and rm:
-            cols = ("avg_hr", "max_hr", "ascent", "load", "calories",
-                    "pace_s_km", "aerobic_te", "anaerobic_te")
-            for col in cols:
-                v = rm.get(col)
-                if v is None:
-                    continue
-                self.conn.execute(
-                    f"UPDATE activities SET {col}=? WHERE activity_id=?"
-                    f" AND ({col} IS NULL OR {col}='')",
-                    (v, str(activity_id)),
-                )
+            self._apply_row_metrics(activity_id, rm)
         self.conn.commit()
 
     def get_detail(self, activity_id: str) -> dict | None:
@@ -430,7 +514,7 @@ class Store:
             row = self.conn.execute(
                 "SELECT * FROM activities WHERE date=? ORDER BY duration_s DESC LIMIT 1", (date,)
             ).fetchone()
-        return dict(row) if row else None
+        return self._activity_effective(row) if row else None
 
     # ---------- 疼痛记录 ----------
     def save_pain(self, date: str, score: int, site: str = "", km: float | None = None,
@@ -508,6 +592,20 @@ class Store:
         ).fetchall()
         return [dict(r) for r in reversed(rows)]
 
+    @staticmethod
+    def _activity_effective(row) -> dict:
+        """活动行 + 已落库的明细 row_metrics。
+
+        所有 `Store.activities()` / `get_activity()` 的调用方拿到的都是同一份
+        有效指标，历史预览与分享不会再一边用列表均值一边用明细均值。
+        """
+        try:
+            from .sports import merged_row
+
+            return merged_row(dict(row))
+        except Exception:
+            return dict(row)
+
     def activities(self, start: str, end: str, *, dedupe: bool = True) -> list[dict]:
         """区间内的活动。
 
@@ -518,7 +616,7 @@ class Store:
             "SELECT * FROM activities WHERE date BETWEEN ? AND ? ORDER BY date DESC, start_ts DESC",
             (start, end),
         ).fetchall()
-        out = [dict(r) for r in rows]
+        out = [self._activity_effective(r) for r in rows]
         if dedupe and len(out) > 1:
             from . import dedupe as DD
 

@@ -65,7 +65,31 @@ def preferred(res=None) -> str:
     return "bike" if family(key) == "bike" else "run"
 
 
+def merged_row(row, detail=None) -> dict:
+    """活动行 + 明细原生指标的合并口径（历史预览 / 分享 / 看板唯一入口）。
+
+    优先级：activities.row_metrics（已从明细回写） < 本次 detail.row_metrics。
+    明细里的 avg_speed_mps / pace_s_km 是原生均值，列表接口的均值可能被总用时
+    或不同设备口径带偏；两边都先经过这里，速度就不会再分成两套。
+    """
+    out = dict(row or {})
+    persisted = out.pop("row_metrics", None)
+    if isinstance(persisted, str):
+        try:
+            persisted = json.loads(persisted)
+        except (ValueError, TypeError):
+            persisted = None
+    if isinstance(persisted, dict):
+        out.update({k: v for k, v in persisted.items() if v is not None})
+    if isinstance(detail, dict):
+        rm = detail.get("row_metrics")
+        if isinstance(rm, dict):
+            out.update({k: v for k, v in rm.items() if v is not None})
+    return out
+
+
 def pace_seconds(row) -> float | None:
+    row = merged_row(row)
     if family(row.get("type")) == "bike":
         # A detail card may carry a more authoritative native average.
         speed = number(row.get("avg_speed_mps"))

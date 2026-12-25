@@ -218,7 +218,8 @@ def one(row: dict, detail: dict, *, place: str = "") -> str:
     `place` 传空时自动读底图缓存里的省市。图片**不写进正文**：正文是给人看的，
     一个文件名对它没意义；图由调用方单独附上（`--json` 的 `image` 字段给机器人用）。
     """
-    row = {**row, **(detail.get("row_metrics") or {})}
+    from .sports import merged_row
+    row = merged_row(row, detail)
     lines = []
     head = _heading(row)
     loc = place if place else region(row.get("activity_id"))
