@@ -1156,6 +1156,12 @@ table{display:block;overflow-x:auto;white-space:nowrap}
   border-radius:10px;background:var(--surface-2,var(--surface));color:var(--ink);font-family:inherit}
 #gc-nav form{display:inline-flex;gap:6px;align-items:center;margin:0}
 #gc-nav .tag{margin-left:auto;border:0;background:none;color:var(--ink-3,var(--muted));min-height:auto;padding:0}
+/* 首页底部的「首页样式」切换条：自适应 / 经典 互相切（焦点页与经典页共用） */
+.fh-mode{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;
+  gap:8px;padding:12px 2px 4px;font-size:12px;line-height:1.6;
+  color:var(--ink-3,var(--muted))}
+.fh-mode form{display:inline;margin:0}
+.fh-mode-n{min-width:0}
 """
 
 # AI 页自带完整 CSS，只统一最大宽度与底部安全区；不再覆盖卡片阴影或注入旧蓝标。
@@ -2225,8 +2231,12 @@ def home_page(layout: dict | None = None) -> str:
 
     lay = HL.load() if layout is None else layout
     explicit = str(lay.get("mode") or "") if isinstance(lay, dict) else ""
+    saved = HF.saved_mode()
     if explicit in ("focus", "classic"):
         focus = explicit == "focus"
+    elif saved in ("focus", "classic"):
+        # 用户在「自适应首页」开关里明确选过：以他为准（自定义过经典布局也照办）
+        focus = saved == "focus"
     elif isinstance(lay, dict) and lay.get("order") and not HL.is_default(lay):
         # 用户自己排过经典首页（改过顺序/显隐）：保留他的经典首页，不被默认切换盖掉
         focus = False
@@ -2817,6 +2827,23 @@ def _focus_body(topic: str, m: dict, s: dict) -> str:
     return _hero_block(m)
 
 
+def _home_mode_bar(mode: str) -> str:
+    """首页底部的「首页样式」开关：焦点页切回经典、经典页改用自适应。
+
+    普通表单 POST → `/__focus/mode`（PRG 回首页），网页版由 `webapp._webify`
+    改写成 `/app/focus/mode`。默认走自适应，但给不习惯的人一个明确出口。
+    """
+    if mode == "classic":
+        to, lab, note = "focus", "改用自适应首页", "按情境推荐今天先看什么，随时可切回"
+    else:
+        to, lab, note = "classic", "切回经典首页", "自适应排版不习惯时随时切回固定模块"
+    return ('<div class="fh-mode">'
+            '<form method="post" action="/__focus/mode">'
+            f'<input type="hidden" name="mode" value="{to}">'
+            f'<button class="btn ghost sm" type="submit">{lab}</button></form>'
+            f'<span class="fh-mode-n">{note}</span></div>')
+
+
 def _focus_home_html(m: dict, s: dict, pl: dict, decision_id: int = 0,
                      fb: dict | None = None, fw: str = "") -> str:
     """焦点首页三槽：Focus + 最多 2 张次卡 + Deck 一行（只读 m/s/pl，不取数）。
@@ -2939,7 +2966,8 @@ def _focus_home_html(m: dict, s: dict, pl: dict, decision_id: int = 0,
                 '<span class="fh-deck-n">展开 ▾</span></summary>'
                 f'<div class="fh-links">{"".join(links)}</div></details>')
     return (f'<div class="fh-root" data-variant="{esc(str(pl.get("variant") or ""))}">'
-            f'{fw}{focus_html}{secs_html}{more_html}{deck}</div>')
+            f'{fw}{focus_html}{secs_html}{more_html}{deck}'
+            f'{_home_mode_bar("focus")}</div>')
 
 
 # 首屏到首动作的耗时：用户第一次点 Focus 主按钮 / 次卡 / 富行时，用
@@ -3297,7 +3325,8 @@ def _home_html(m: dict, layout: dict | None = None) -> str:
     if _has_fold:
         _cls += " rc-has-fold"
     body_html_all = (f'<div class="{_cls}">' + _FOLD_BOOT
-                     + "".join(_chunks) + '</div>')
+                     + "".join(_chunks) + '</div>'
+                     + _home_mode_bar("classic"))
     # 只留两个数据胶囊：宽屏自动铺成大屏，不再需要第三个按钮。
     # 一图流也不再挂页头：那枚胶囊在横屏大屏里孤零零地压着结论条，
     # 0.6.13 起统一收进「我的」页的低频动作列表。
@@ -5186,7 +5215,6 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     # 三个数字在「本地数据」那一行也说了。同一份信息写两遍，读者会以为
     # 上面那个和下面那个不一样——这是把页面读长最省力的方式。
     chips = chip("数据只在本机", "ok")
-
     # AI 模型服务：和数据源并列——这两类都在回答「这台机器现在连着什么服务」。
     # 副标题要能一眼看出「开没开 / 用哪个模型 / 打到哪个域名」，
     # 具体的 Key 与供应商仍然点进去改（抽屉在教练页，这里用 aiSettings 直接拉起来）。

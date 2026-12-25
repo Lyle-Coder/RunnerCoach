@@ -247,6 +247,8 @@ POSTS = [
     ("焦点恢复自动", "/__focus/auto", "/app/focus/auto", "焦点首页：清掉固定与换一个"),
     ("焦点计时埋点", "/__focus/event", "/app/focus/event",
      "焦点首页：首屏到首动作 sendBeacon，只记毫秒数"),
+    ("首页样式开关", "/__focus/mode", "/app/focus/mode",
+     "自适应首页 / 经典首页 互切（home_focus.json mode）"),
     ("结论反馈", "/__focus/feedback", "/app/focus/feedback",
      "采纳 / 没用 → memory.decision_feedback"),
     ("洞察静音", "/__focus/mute", "/app/focus/mute",

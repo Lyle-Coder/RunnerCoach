@@ -1576,6 +1576,20 @@ class _Handler(SimpleHTTPRequestHandler):
             _RENDER_CACHE.clear()
             _HOME_CACHE.update(key=None, html="", at=0.0)
             return self._see_other("/")
+        if action == "mode":
+            # 首页样式开关：classic=固定模块首页，focus=自适应首页（默认）
+            _m = str(vals.get("mode") or "").strip()
+            if _m not in ("focus", "classic"):
+                return self._json({"ok": False, "error": "不支持的首页样式"}, 400)
+            if not HF.set_mode(_m):
+                return self._json({"ok": False, "error": "没存上"}, 400)
+            try:
+                HF.record_event("focus_mode", mode=_m)
+            except Exception:      # noqa: BLE001 - 埋点失败不影响切换
+                pass
+            _RENDER_CACHE.clear()
+            _HOME_CACHE.update(key=None, html="", at=0.0)
+            return self._see_other("/")
         if action == "rotate":
             res = HF.set_swap(str(vals.get("ctx") or ""),
                               str(vals.get("to") or ""))
