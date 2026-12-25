@@ -1723,7 +1723,7 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     不传时行为与以前完全一致。
     """
     mode = PV.normalize(privacy)
-    row = {**row, **(detail.get("row_metrics") or {})}
+    row = SP.merged_row(row, detail)
     # 只有 arknights 皮肤下，跑步类才走设计稿模板；其他皮肤保持各自的导出图，
     # 这也是皮肤页那句「只影响界面；导出图片配色不变」的另一半：
     # 选了什么皮肤，导出图就是什么语言。

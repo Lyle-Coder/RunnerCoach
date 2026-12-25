@@ -5580,13 +5580,11 @@ def activities(start: str | None = None, end: str | None = None,
         lim = max(1, min(500, int(limit or 100)))
         off = max(0, int(offset or 0))
         page_rows = picked[off:off + lim]
-        # 明细里的原生均速优先（例如高驰 row_metrics.avg_speed_mps），与活动卡
-        # 分享同一口径；否则历史列表用列表接口的旧均值，和分享图对不上。
-        rms = store.detail_row_metrics([str(r.get("activity_id") or "") for r in page_rows])
         items = []
         for base in page_rows:
             aid = str(base.get("activity_id") or "")
-            r = {**base, **rms.get(aid, {})}
+            # Store.activities 已把明细 row_metrics 合并进活动行，与活动卡分享同口径。
+            r = base
             dist = (r.get("distance_m") or 0) / 1000
             psec = pace_seconds(r)
             if family(r.get("type")) == "bike":

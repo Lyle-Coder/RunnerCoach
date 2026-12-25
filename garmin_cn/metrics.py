@@ -470,14 +470,6 @@ def derive(store, date: str, window: int = 30,
     except (TypeError, ValueError):
         stale_days = 0
     acts = store.activities(daterange_end_back(date, 35)[0], date)
-    try:
-        _arms = store.detail_row_metrics(
-            [str(a.get("activity_id") or "") for a in acts])
-        if _arms:
-            acts = [{**a, **_arms.get(str(a.get("activity_id") or ""), {})}
-                    for a in acts]
-    except Exception:
-        pass
     from .sports import config, family, preferred
     sport_cfg = config()
     profiles = sport_cfg.get("sport_profiles") or {}
