@@ -263,6 +263,19 @@ def log_decision(day: str, headline: str, *, action: str = "",
     rule_version = str(rule_version or "").strip()[:40]
     kind = str(kind or "today").strip()[:20] or "today"
     key = _dedupe(kind, day, rule_version, headline, action)
+    # 先查后写：同一天同一版本已经记过就直接返回，不开写事务。
+    # 首页每次渲染都会走到这里；哪怕 `INSERT OR IGNORE` 没插进新行，commit
+    # 也会改 garmin.db 的 mtime —— 首页缓存（serve._home_stamp）与能力评估
+    # 指纹（assess._build_fp）都靠文件 mtime 失效，会被自己这行写操作反复
+    # 击穿，返回首页就得重算整份能力评估（2026-12-25 实测数秒卡顿）。
+    try:
+        with _open(db) as c:
+            row = c.execute("SELECT id FROM decision_log WHERE dedupe = ?",
+                            (key,)).fetchone()
+        if row:
+            return int(row["id"])
+    except Exception:                 # noqa: BLE001 - 查不了按没记过继续走写入
+        pass
     try:
         snaps = EV.snapshot(evidence_items or [])
         with _open(db) as c:

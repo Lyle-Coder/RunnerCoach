@@ -14702,6 +14702,14 @@ def run() -> int:
                               rule_version="today-v1", evidence_items=_mev,
                               payload={"rule": "morning"}, db=_mdb)
     assert _id1 > 0 and _id1 == _id2, "同一天同一结论被记了两遍（幂等失效）"
+    # 重复记同一个结论必须是纯读：哪怕 INSERT OR IGNORE 没插新行，commit 也会改
+    # garmin.db 的 mtime，把首页缓存与能力评估指纹一起击穿（返回首页秒级卡顿）。
+    _mt = os.stat(str(_mdb)).st_mtime_ns
+    _id2b = _MEMM.log_decision("2026-12-24", "今天可以按计划练", action="轻松跑 40 分钟",
+                               rule_version="today-v1", evidence_items=_mev,
+                               payload={"rule": "morning"}, db=_mdb)
+    assert _id2b == _id1 and os.stat(str(_mdb)).st_mtime_ns == _mt, \
+        "重复记同一条结论不应再写库（mtime 变了会击穿首页与能力评估缓存）"
     assert _MEMM.log_decision("2026-12-24", "", action="x", db=_mdb) == 0, \
         "没有判断的结论不该记"
     _id3 = _MEMM.log_decision("2026-12-24", "今天先休息", action="休息", db=_mdb)
