@@ -935,19 +935,27 @@ FOCUS_CSS = """
 .fh-why{display:flex;align-items:center;justify-content:space-between;
   gap:var(--sp-2,8px);flex-wrap:wrap;padding:var(--sp-2,8px) 2px 0;
   font-size:var(--fs-cap,12px);line-height:1.65;color:var(--ink-3,#8296AE)}
-.fh-why .fh-acts{display:flex;gap:var(--sp-2,8px);flex:0 0 auto;align-items:center;
+.fh-why .fh-acts{display:flex;gap:2px;flex:0 0 auto;align-items:center;
   margin-left:auto}
 .fh-why .fh-acts form{display:inline;margin:0}
+/* 轻量文字操作：换一个 / 固定这块 / 采纳 / 没用 都是说明行的延伸，
+   不做描边胶囊——两组方角按钮横在正文中间太抢眼（2026-12-25）。 */
+.fh-tact{display:inline-flex;align-items:center;min-height:44px;
+  padding:2px 8px;border:0;background:none;border-radius:10px;
+  font-size:12px;font-weight:500;font-family:inherit;line-height:1.5;
+  color:var(--ink-3,#8296AE);cursor:pointer;
+  transition:color .14s,background-color .14s}
+.fh-tact:active{background:var(--surface-2,rgba(255,255,255,.06))}
+.fh-tact.fb-on{color:var(--brand-ink,#9CC6FF);
+  background:var(--brand-soft,rgba(37,99,235,.14))}
 /* 结论反馈行：在「为什么先看这块」下方，和那一行同一档的三级视觉 */
 .fh-fb{display:flex;align-items:center;justify-content:space-between;
   gap:var(--sp-2,8px);flex-wrap:wrap;padding:var(--sp-2,8px) 2px 0;
   border-top:1px solid var(--line,rgba(255,255,255,.075))}
 .fh-fb-t{font-size:var(--fs-cap,12px);line-height:1.65;
   color:var(--ink-3,#8296AE)}
-.fh-fb-acts{display:flex;gap:var(--sp-2,8px);align-items:center}
+.fh-fb-acts{display:flex;gap:2px;align-items:center}
 .fh-fb-acts form{display:inline;margin:0}
-.btn.ghost.sm.fb-on{border-color:var(--brand,#2563EB);
-  color:var(--brand-ink,#9CC6FF);background:var(--brand-soft,rgba(37,99,235,.14))}
 .fh-secs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
   gap:var(--sp-3,12px)}
 .fh-sec{display:flex;flex-direction:column;gap:var(--sp-1,4px);min-width:0;

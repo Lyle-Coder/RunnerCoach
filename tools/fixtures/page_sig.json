@@ -1,15 +1,15 @@
 {
  "/": {
-  "nodes": 171,
-  "sig": "3d75b63ca6227e1d486129e76773c7162aff230d"
+  "nodes": 166,
+  "sig": "735556afb2475ba331f48cb619a66d25d85907e1"
  },
  "/history": {
   "nodes": 94,
   "sig": "9adc6720f5e7249f72c56b7ae561496addda84ed"
  },
  "/me": {
-  "nodes": 210,
-  "sig": "bdbe04700be43ba4f465ba24e31f4e35b39f5293"
+  "nodes": 219,
+  "sig": "e0d8dec2c4756b251db838d1a066b23b1d06f3f4"
  },
  "/plan?d=2026-11-26": {
   "nodes": 124,
