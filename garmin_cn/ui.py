@@ -1156,12 +1156,9 @@ table{display:block;overflow-x:auto;white-space:nowrap}
   border-radius:10px;background:var(--surface-2,var(--surface));color:var(--ink);font-family:inherit}
 #gc-nav form{display:inline-flex;gap:6px;align-items:center;margin:0}
 #gc-nav .tag{margin-left:auto;border:0;background:none;color:var(--ink-3,var(--muted));min-height:auto;padding:0}
-/* 首页底部的「首页样式」切换条：自适应 / 经典 互相切（焦点页与经典页共用） */
-.fh-mode{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;
-  gap:8px;padding:12px 2px 4px;font-size:12px;line-height:1.6;
-  color:var(--ink-3,var(--muted))}
-.fh-mode form{display:inline;margin:0}
-.fh-mode-n{min-width:0}
+/* 「我的」页里的开关行用 <button> 提交表单（不带 data-act，点击即切） */
+.fm-form{display:block;margin:0}
+button.row{width:100%;font:inherit;text-align:left;appearance:none;-webkit-appearance:none}
 """
 
 # AI 页自带完整 CSS，只统一最大宽度与底部安全区；不再覆盖卡片阴影或注入旧蓝标。
@@ -2827,21 +2824,24 @@ def _focus_body(topic: str, m: dict, s: dict) -> str:
     return _hero_block(m)
 
 
-def _home_mode_bar(mode: str) -> str:
-    """首页底部的「首页样式」开关：焦点页切回经典、经典页改用自适应。
+def _focus_mode_row(on: bool) -> str:
+    """「我的」页里的「自适应首页」开关行（App / 网页版同一份）。
 
-    普通表单 POST → `/__focus/mode`（PRG 回首页），网页版由 `webapp._webify`
-    改写成 `/app/focus/mode`。默认走自适应，但给不习惯的人一个明确出口。
+    和「简洁模式」同款开关视觉：整行是表单 POST → `/__focus/mode`（PRG 回原页），
+    网页版由 `webapp._webify` 改写成 `/app/focus/mode`，不依赖 JS。默认自适应，
+    给不习惯的人一个明确出口；不占首页正文，避免打断观感。
     """
-    if mode == "classic":
-        to, lab, note = "focus", "改用自适应首页", "按情境推荐今天先看什么，随时可切回"
-    else:
-        to, lab, note = "classic", "切回经典首页", "自适应排版不习惯时随时切回固定模块"
-    return ('<div class="fh-mode">'
-            '<form method="post" action="/__focus/mode">'
+    to = "classic" if on else "focus"
+    desc = ("已开启 · 按情境推荐今天先看什么" if on
+            else "已关闭 · 用固定模块首页")
+    return ('<form method="post" action="/__focus/mode" class="fm-form">'
             f'<input type="hidden" name="mode" value="{to}">'
-            f'<button class="btn ghost sm" type="submit">{lab}</button></form>'
-            f'<span class="fh-mode-n">{note}</span></div>')
+            '<button class="row" type="submit">'
+            f'<span class="ic a" aria-hidden="true">{_ico(_svg_icon("toggle"))}</span>'
+            '<span class="tx"><span class="t">自适应首页</span>'
+            f'<span class="d">{esc(desc)}</span></span>'
+            f'<span class="sw {"on" if on else "off"}" aria-hidden="true"><i></i></span>'
+            '</button></form>')
 
 
 def _focus_home_html(m: dict, s: dict, pl: dict, decision_id: int = 0,
@@ -2867,15 +2867,15 @@ def _focus_home_html(m: dict, s: dict, pl: dict, decision_id: int = 0,
             '<form method="post" action="/__focus/rotate">'
             f'<input type="hidden" name="ctx" value="{esc(ctx)}">'
             f'<input type="hidden" name="to" value="{esc(str(secs[0].get("topic") or ""))}">'
-            '<button class="btn ghost sm" type="submit">换一个</button></form>')
+            '<button class="fh-tact" type="submit">换一个</button></form>')
     if pinned:
         acts.append('<form method="post" action="/__focus/auto">'
-                    '<button class="btn ghost sm" type="submit">恢复自动</button></form>')
+                    '<button class="fh-tact" type="submit">恢复自动</button></form>')
     elif ctx and topic != "datafix":
         acts.append(
             '<form method="post" action="/__focus/pin">'
             f'<input type="hidden" name="topic" value="{esc(topic)}">'
-            '<button class="btn ghost sm" type="submit">固定这块</button></form>')
+            '<button class="fh-tact" type="submit">固定这块</button></form>')
     why = ('<div class="fh-why"><span>为什么先看这块：'
            f'{esc(str(pl.get("why") or ""))} · {esc(str(focus.get("reason") or ""))}</span>'
            + (f'<span class="fh-acts">{"".join(acts)}</span>' if acts else "")
@@ -2893,12 +2893,12 @@ def _focus_home_html(m: dict, s: dict, pl: dict, decision_id: int = 0,
             '<form method="post" action="/__focus/feedback">'
             f'<input type="hidden" name="id" value="{int(decision_id)}">'
             '<input type="hidden" name="verdict" value="adopted">'
-            f'<button class="btn ghost sm{" fb-on" if _v == "adopted" else ""}" '
+            f'<button class="fh-tact{" fb-on" if _v == "adopted" else ""}" '
             'type="submit">采纳</button></form>'
             '<form method="post" action="/__focus/feedback">'
             f'<input type="hidden" name="id" value="{int(decision_id)}">'
             '<input type="hidden" name="verdict" value="useless">'
-            f'<button class="btn ghost sm{" fb-on" if _v == "useless" else ""}" '
+            f'<button class="fh-tact{" fb-on" if _v == "useless" else ""}" '
             'type="submit">没用</button></form>'
             '</span></div>')
     focus_html = f'<div class="fh-focus">{_focus_body(topic, m, s)}{why}{fb_html}</div>'
@@ -2966,8 +2966,7 @@ def _focus_home_html(m: dict, s: dict, pl: dict, decision_id: int = 0,
                 '<span class="fh-deck-n">展开 ▾</span></summary>'
                 f'<div class="fh-links">{"".join(links)}</div></details>')
     return (f'<div class="fh-root" data-variant="{esc(str(pl.get("variant") or ""))}">'
-            f'{fw}{focus_html}{secs_html}{more_html}{deck}'
-            f'{_home_mode_bar("focus")}</div>')
+            f'{fw}{focus_html}{secs_html}{more_html}{deck}</div>')
 
 
 # 首屏到首动作的耗时：用户第一次点 Focus 主按钮 / 次卡 / 富行时，用
@@ -3325,8 +3324,7 @@ def _home_html(m: dict, layout: dict | None = None) -> str:
     if _has_fold:
         _cls += " rc-has-fold"
     body_html_all = (f'<div class="{_cls}">' + _FOLD_BOOT
-                     + "".join(_chunks) + '</div>'
-                     + _home_mode_bar("classic"))
+                     + "".join(_chunks) + '</div>')
     # 只留两个数据胶囊：宽屏自动铺成大屏，不再需要第三个按钮。
     # 一图流也不再挂页头：那枚胶囊在横屏大屏里孤零零地压着结论条，
     # 0.6.13 起统一收进「我的」页的低频动作列表。
@@ -5215,6 +5213,9 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     # 三个数字在「本地数据」那一行也说了。同一份信息写两遍，读者会以为
     # 上面那个和下面那个不一样——这是把页面读长最省力的方式。
     chips = chip("数据只在本机", "ok")
+    # 「自适应首页」开关状态（「我的」页开关行）
+    from . import homefocus as _HFm
+    _fm_on = _HFm.is_focus_mode(None)
     # AI 模型服务：和数据源并列——这两类都在回答「这台机器现在连着什么服务」。
     # 副标题要能一眼看出「开没开 / 用哪个模型 / 打到哪个域名」，
     # 具体的 Key 与供应商仍然点进去改（抽屉在教练页，这里用 aiSettings 直接拉起来）。
@@ -5306,6 +5307,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         rest_rows = (
             row(_svg_icon("cpu"), "AI 模型服务", ai_sub,
                 href="/app/ai/settings", tone="b") +
+            _focus_mode_row(_fm_on) +
             # 账号卡片：网页版和 App 是同一份 `groupui.account_page`。
             row(_svg_icon("user"), "账号", "昵称、退出、注销", href="/app/account", tone="a") +
             row(_svg_icon("globe"), "Language / 语言",
@@ -5339,6 +5341,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                  else "已关闭 · 教练页显示今日 / 评估 / 对话"),
                 act="simpleToggle", tone="a", go=False,
                 switch=("on" if _simple else "off"), sw_act="simpleToggle") +
+            _focus_mode_row(_fm_on) +
             # 账号是「这台机器连着谁」的一部分，和数据源同组。
             row(_svg_icon("user"), "账号", _acc_desc, href="/account", tone="a") +
             row(_svg_icon("globe"), "Language / 语言",

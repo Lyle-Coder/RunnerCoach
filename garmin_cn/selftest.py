@@ -8221,8 +8221,10 @@ def run() -> int:
     # 用户核对「点进去和标题没关系、平时用不上」：前者点进去是运动设置（常用格
     # 已有）、单位本机固定；后者点进去是隐私说明（关于折叠已有，分享脱敏是每次
     # 分享出图时弹窗选）。留下真的开关状态「通知与提醒」（收编了原网格的跑完
-    # 提醒）。再往上加行仍然要先并进别处。
-    assert _me.count('class="row') <= 9, f"我的页还是长列表：{_me.count('class=\"row')} 行"
+    # 提醒）。
+    # 9 → 10（2026-12-25）：用户明确要求把「自适应首页」开关收进「我的」页，
+    # 与「简洁模式」同款开关行；不再在首页底部挂切换条，首页正文保持干净。
+    assert _me.count('class="row') <= 10, f"我的页还是长列表：{_me.count('class=\"row')} 行"
     assert "单位与显示" not in _me and "隐私与分享" not in _me, \
         "我的页又出现名不副实的「单位与显示 / 隐私与分享」行"
     assert "通知与提醒" in _me and 'href="/sports"' in _me and 'href="/privacy"' in _me, \
@@ -14523,7 +14525,8 @@ def run() -> int:
         "「还可以看看」行表缺 fh-more-list 容器"
     assert 'class="fh-cta-note"' in _fh3 and '<small>' not in _fh3, \
         "Focus 大卡的主动作应是一个 .btn 语义按钮 + 右侧说明，不要在按钮里塞小字"
-    assert 'class="btn ghost sm"' in _fh, "换一个/固定按钮应复用 .btn.ghost.sm，不另造按钮皮肤"
+    assert 'class="fh-tact"' in _fh and 'class="btn ghost sm"' not in _fh, \
+        "换一个/固定按钮应是轻量文字操作 .fh-tact，不再是描边胶囊按钮"
 
     # ---- 缩略图 / 图标：次卡右上角迷你图、富行行首 18px 线性图标 ----------------
     from garmin_cn import icons as _ICM
@@ -14626,18 +14629,22 @@ def run() -> int:
     # 首页样式开关（2026-12-25）：自适应首页 / 经典首页 互切，用户不适应时有出口
     assert 'action == "mode"' in _srvsrc and 'action="/__focus/mode"' in _uif, \
         "缺 /__focus/mode 开关路由或首页开关表单"
-    assert "_home_mode_bar(\"focus\")" in _uif and "_home_mode_bar(\"classic\")" in _uif, \
-        "焦点页 / 经典页底部的首页样式切换条没接"
+    assert "def _focus_mode_row(" in _uif and "_focus_mode_row(_fm_on)" in _uif, \
+        "「我的」页的自适应首页开关行没接"
+    assert "切回经典首页" not in _uif and "改用自适应首页" not in _uif, \
+        "首页底部不该再挂切换条（应放在「我的」页）"
     assert 'vals["mode"] if act == "mode" else vals["topic"]' in _wsrc, \
         "网页版 /app/focus/mode 没把 mode 透传给 appapi.focus_action"
     assert _AA3.focus_action("mode", topic="classic")["ok"] \
         and _HF.load_state().get("mode") == "classic" and not _HF.is_focus_mode(None), \
         "appapi.focus_action mode=classic 没生效"
     assert 'class="fh-root"' not in _UIH.home_page(), "开关切到经典后首页还走焦点布局"
-    assert "改用自适应首页" in _UIH.home_page(), "经典首页底部缺「改用自适应首页」开关"
+    assert "自适应首页" in _UIH.me_page(web=False), "切到经典后「我的」页缺自适应首页开关"
     assert _AA3.focus_action("mode", topic="focus")["ok"] and _HF.is_focus_mode(None)
     assert 'class="fh-root"' in _UIH.home_page(), "开关切回自适应后首页没走焦点布局"
-    assert "切回经典首页" in _UIH.home_page(), "焦点首页底部缺「切回经典首页」开关"
+    assert "自适应首页" in _UIH.me_page(web=False), "回到自适应后「我的」页缺开关行"
+    assert 'class="fh-tact"' not in _UIH.me_page(web=False), \
+        "「我的」页开关不该用首页轻量文字操作样式"
     assert 'class="fh-root"' in _UIH.home_page({"order": ["hero", "load"], "off": []}), \
         "明确选过自适应首页后，自定义经典布局不该再把它拦住"
     assert _AA3.focus_action("mode", topic="nope")["ok"] is False, "非法首页样式应拒绝"
