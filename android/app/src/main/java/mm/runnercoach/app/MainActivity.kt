@@ -698,8 +698,14 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
         BgSync.nudge(this)
         // 佳明 SSO 只有真浏览器能换票（Cloudflare 挑战挡掉机房和非浏览器指纹），
         // 所以续签交给隐藏 WebView：进来一次就走一趟登录页，把滑动窗口喂住。
-        // 内部有 20 分钟节流与失败静默，不弹任何东西。
-        SilentGarmin.maybeRenew(this) { name, arg ->
+        // 内部有 20 分钟节流、首轮失败重试一次与超时；失败静默，不弹任何东西。
+        // 真换到票后让页面撤掉「需要登录」的旧提示并重新自动同步一次。
+        SilentGarmin.maybeRenew(this, onRenewed = {
+            ui {
+                if (this@MainActivity::web.isInitialized) web.evaluateJavascript(
+                    "(window.__gcOnRenew&&window.__gcOnRenew())", null)
+            }
+        }) { name, arg ->
             if (arg == null) apiCall(name) else apiCall(name, arg)
         }
         val now = SystemClock.elapsedRealtime()

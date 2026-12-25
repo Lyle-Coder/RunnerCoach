@@ -719,3 +719,23 @@ def ka_state(home: Path) -> dict:
         return d if isinstance(d, dict) else {}
     except Exception:      # noqa: BLE001
         return {}
+
+
+def ka_reset(home: Path, ok: bool = True, reason: str = "") -> None:
+    """外部渠道（手动网页登录 / 隐藏 WebView）换到新会话后，把保鲜账本改回成功。
+
+    为什么要写：`keepalive()` 失败会累加 `fails`（门户 403 直接拉到 5），
+    `_garmin_renewable()` 看到连续两次失败就判定「续不上，去登录一次」。
+    手动/静默登录其实已经把 SSO 会话换新了，不重置的话界面仍会拦着说不能续签。
+    """
+    p = Path(home) / "data" / KA_FILE
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"at": int(time.time()), "ok": bool(ok),
+                                   "fresh": bool(ok), "reason": str(reason or ""),
+                                   "fails": 0}, ensure_ascii=False),
+                       encoding="utf-8")
+        tmp.replace(p)
+    except OSError:
+        pass

@@ -3376,7 +3376,10 @@ _AUTO_SYNC_JS = """<script>(function(){
     if(ms>0)setTimeout(function(){m&&m.parentNode&&m.remove();},ms);
     return m;
   }
-  setTimeout(function(){
+  function run(){
+    // 每次重跑前撤掉旧提示：隐藏 WebView 续签成功后要清掉「需要登录」那条
+    var old=document.getElementById('rc-auto');
+    if(old&&old.parentNode)old.parentNode.removeChild(old);
     fetch('/__sync/today',{credentials:'same-origin'})
      .then(function(r){return r.json();})
      .then(function(d){
@@ -3419,7 +3422,10 @@ _AUTO_SYNC_JS = """<script>(function(){
        tip('已同步 '+d.new+' 条新活动',0);
        setTimeout(function(){location.reload();},1200);
      }).catch(function(){});
-  },2200);
+  }
+  setTimeout(run,2200);
+  // 隐藏 WebView 续签成功后由原生调进来（SilentGarmin.onRenewed）：再同步一次
+  window.__gcOnRenew=function(){ setTimeout(run,300); };
 })();</script>"""
 
 

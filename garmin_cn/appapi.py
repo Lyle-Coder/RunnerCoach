@@ -637,6 +637,87 @@ def _clear_login_nag() -> None:
         pass
 
 
+# ---------------------------------------------------------------- 隐藏 WebView 续签（App 前台）
+# 原生 `SilentGarmin` 在 onResume 调 `garmin_renew_prepare` 起隐藏 WebView 换票，
+# 成功/失败都回到 `garmin_adopt`。这个账本记「这一次续签什么时候开始的、成了没」：
+#   - 首屏自动同步会跟它并发（sync 遇 AuthError 时 `wait_silent_renew` 等几秒再重试一次）；
+#   - 失败原因落 diag（原来只在 logcat，远程看不出是超时/被挑战/校验没过）；
+#   - 成功时把保鲜账本（garmin_ka.json）改回 ok，界面不再说「不能自动续签」。
+_SILENT = {"at": 0.0, "ok_at": 0.0, "fail_at": 0.0, "logged_at": 0.0}
+
+
+def _silent_pending() -> bool:
+    at = float(_SILENT.get("at") or 0.0)
+    if not at:
+        return False
+    return (float(_SILENT.get("ok_at") or 0.0) < at
+            and float(_SILENT.get("fail_at") or 0.0) < at
+            and time.time() - at < 55.0)
+
+
+def wait_silent_renew(timeout: float = 6.0) -> bool:
+    """隐藏 WebView 正在续签时等它落盘：等到了新会话返回 True，否则 False。
+
+    只在**已经失败一次**之后调（sync 的 AuthError 分支）：正常路径不等待。
+    隐藏 WebView 不是严格 25 秒超时——两轮尝试 + 页面加载可能拖到一分钟，
+    所以 pending 的窗口取 55 秒；调用方自己控制最多等几秒。
+    """
+    if not _silent_pending():
+        return False
+    end = time.time() + max(0.0, float(timeout))
+    while time.time() < end:
+        at = float(_SILENT.get("at") or 0.0)
+        if float(_SILENT.get("ok_at") or 0.0) >= at:
+            return True
+        if float(_SILENT.get("fail_at") or 0.0) >= at:
+            return False
+        time.sleep(0.15)
+    at = float(_SILENT.get("at") or 0.0)
+    return float(_SILENT.get("ok_at") or 0.0) >= at
+
+
+def _silent_stale_check() -> None:
+    """上一次隐藏 WebView 续签没回音（超时/被杀）：惰性补一条 diag。只记一次。"""
+    at = float(_SILENT.get("at") or 0.0)
+    if not at or float(_SILENT.get("ok_at") or 0.0) >= at \
+            or float(_SILENT.get("fail_at") or 0.0) >= at \
+            or float(_SILENT.get("logged_at") or 0.0) == at:
+        return
+    if time.time() - at < 55.0:
+        return
+    _SILENT["logged_at"] = at
+    try:
+        from . import diag as _dg
+
+        _dg.log("garmin.silent", "隐藏 WebView 续签超时：没等到新 JWT（被挑战/卡登录页/无 SSO 会话）")
+    except Exception:      # noqa: BLE001
+        pass
+
+
+def _silent_mark_fail(why: str) -> None:
+    at = float(_SILENT.get("at") or 0.0)
+    if at and float(_SILENT.get("ok_at") or 0.0) < at \
+            and float(_SILENT.get("fail_at") or 0.0) < at:
+        _SILENT["fail_at"] = time.time()
+        _SILENT["logged_at"] = at
+        try:
+            from . import diag as _dg
+
+            _dg.log("garmin.silent", f"隐藏 WebView 续签未生效：{why}")
+        except Exception:      # noqa: BLE001
+            pass
+
+
+def _ka_mark_ok() -> None:
+    """手动或隐藏 WebView 换到新会话后，把保鲜账本改回 ok（界面才会说「可续签」）。"""
+    try:
+        from .auth import ka_reset as _kr
+
+        _kr(HOME)
+    except Exception:      # noqa: BLE001
+        pass
+
+
 def garmin_renew_prepare() -> dict:
     """给原生「静默续签」准备 Cookie。只看本地文件，不联网。
 
@@ -648,6 +729,7 @@ def garmin_renew_prepare() -> dict:
     返回的 `need` 是「值不值得开一次页面」：只有本地确实有会话（JWT_WEB /
     SESSIONID / CASTGC）才开。没有会话时静默刷新什么也做不了——那要人输密码。
     """
+    _silent_stale_check()
     try:
         from . import auth as AA
 
@@ -672,6 +754,8 @@ def garmin_renew_prepare() -> dict:
             })
         names = {i["name"] for i in items}
         need = bool(names & {"JWT_WEB", "SESSIONID", "session", "SESSION", "CASTGC"})
+        if need:
+            _SILENT["at"] = time.time()
         return {"ok": True, "need": need, "cookies": items,
                 "count": len(items),
                 "reason": "" if need else "会话里没有任何佳明凭据"}
@@ -688,26 +772,49 @@ def garmin_adopt(cookies_json: str) -> dict:
     `[{name,value,domain}]` 交过来，这里交给 `auth.adopt_cookies()`：补 CSRF、
     落盘、用数据接口验一遍，验证不过就不算登录成功。
     """
+    _silent_stale_check()
+    silent = _silent_pending()
     try:
         items = json.loads(cookies_json or "[]")
     except ValueError:
-        return {"ok": False, "error": "登录态格式不对，重开一次浏览器登录"}
+        err = "登录态格式不对，重开一次浏览器登录"
+        if silent:
+            _silent_mark_fail(err)
+        return {"ok": False, "error": err}
     if not isinstance(items, list) or not items:
-        return {"ok": False, "error": "浏览器里没拿到任何 Cookie，登录可能没做完"}
+        err = "浏览器里没拿到任何 Cookie，登录可能没做完"
+        if silent:
+            _silent_mark_fail(err)
+        return {"ok": False, "error": err}
     names = {str(x.get("name") or "") for x in items if isinstance(x, dict)}
     if "JWT_WEB" not in names:
-        return {"ok": False,
-                "error": "登录态里没有 JWT_WEB，佳明那边可能还没登录成功"}
+        err = "登录态里没有 JWT_WEB，佳明那边可能还没登录成功"
+        if silent:
+            _silent_mark_fail(err)
+        return {"ok": False, "error": err}
 
     auth = GarminCNAuth(HOME)
     try:
         result = auth.adopt_cookies(items)
     except AuthError as e:
+        if silent:
+            _silent_mark_fail(str(e))
         return {"ok": False, "error": str(e)}
     except Exception as e:      # noqa: BLE001
+        if silent:
+            _silent_mark_fail(f"{type(e).__name__}: {e}")
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
 
     _clear_login_nag()
+    _ka_mark_ok()
+    if silent:
+        _SILENT["ok_at"] = time.time()
+        try:
+            from . import diag as _dg
+
+            _dg.log("garmin.silent", "隐藏 WebView 续签成功：已换到新票")
+        except Exception:      # noqa: BLE001
+            pass
     p = result.get("profile") or {}
     name = " ".join(x for x in (p.get("displayName"), p.get("fullName")) if x)
     return {"ok": True, "name": name, "fresh": bool(result.get("fresh"))}
@@ -2483,16 +2590,33 @@ def sync(days: int = 30, email: str | None = None, password: str | None = None,
     except MfaRequired:
         return {"ok": False, "need_mfa": True, "error": "续期需要邮箱验证码，请重新登录"}
     except AuthError as e:
-        if _api_auth_failed or _key_expired:
-            # key 失效 + 会话也不行：这时候喊「请登录」是错的引导——用户手里
-            # 有一张坏 key，去换一张比再登一次更快，而且不会让人以为密码丢了。
-            return {"ok": False, "need_key": True,
-                    "error": "佳明 API 密钥已失效，去「我的 → 佳明」换一张"}
-        if _api_tried and not (email and password):
-            # 有 key 但这次没连上（网络/DNS/佳明抽风）：不是「该登录」。
-            # 只配 key 的机器没有密码，弹登录框会把人引到一条走不通的路。
-            return {"ok": False, "error": "佳明这次没连上，稍后会自动重试"}
-        return {"ok": False, "need_login": True, "error": str(e)}
+        # App 刚回到前台时，首屏自动同步和 onResume 触发的隐藏 WebView 续签
+        # 是并发的：WebView 换到新票通常要几秒，这里若续签正在进行就等它落盘
+        # 再建一次 client——否则先报「需要登录」，几秒后续上了提示还挂着，
+        # 用户就以为必须去点网页登录。
+        client = None
+        if wait_silent_renew(6.0):
+            try:
+                client = _client(email, password, revalidate=True,
+                                 min_interval=_gap)
+            except MfaRequired:
+                return {"ok": False, "need_mfa": True,
+                        "error": "续期需要邮箱验证码，请重新登录"}
+            except AuthError as e2:
+                e = e2
+            except Exception:      # noqa: BLE001 - 照样按下面的原因说
+                pass
+        if client is None:
+            if _api_auth_failed or _key_expired:
+                # key 失效 + 会话也不行：这时候喊「请登录」是错的引导——用户手里
+                # 有一张坏 key，去换一张比再登一次更快，而且不会让人以为密码丢了。
+                return {"ok": False, "need_key": True,
+                        "error": "佳明 API 密钥已失效，去「我的 → 佳明」换一张"}
+            if _api_tried and not (email and password):
+                # 有 key 但这次没连上（网络/DNS/佳明抽风）：不是「该登录」。
+                # 只配 key 的机器没有密码，弹登录框会把人引到一条走不通的路。
+                return {"ok": False, "error": "佳明这次没连上，稍后会自动重试"}
+            return {"ok": False, "need_login": True, "error": str(e)}
 
     store = Store(DB)
 
@@ -4299,6 +4423,7 @@ def _garmin_renewable() -> bool:
     连续两次换不到票就说明人得登一次了 —— 继续说「稍后会自动重试」只会让
     用户一直等，日志也一直报（2026-12-08 用户反馈）。
     """
+    _silent_stale_check()
     try:
         auth = GarminCNAuth(HOME)
         if not auth.has_sso_session():

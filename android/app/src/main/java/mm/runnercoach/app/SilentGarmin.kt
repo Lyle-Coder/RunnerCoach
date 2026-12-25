@@ -40,8 +40,12 @@ object SilentGarmin {
     /** 两次静默续签的最小间隔。SSO 空闲窗口约 1 小时，20 分钟喂一次足够。 */
     private const val MIN_GAP_MS = 20 * 60 * 1000L
 
-    /** 单次尝试的上限。换到票通常在 3 秒内，25 秒还没动静就是换不到。 */
-    private const val TIMEOUT_MS = 25_000L
+    /** 单次尝试的上限。换到票通常在 3 秒内，30 秒还没动静就是被挑战/卡住了。 */
+    private const val TIMEOUT_MS = 30_000L
+
+    /** 首轮没换到票再接一次。Cloudflare 挑战偶尔第一轮过不去，第二轮多半能过。 */
+    private const val MAX_TRIES = 2
+    private const val RETRY_AFTER_MS = 1_200L
 
     @Volatile private var running = false
     @Volatile private var lastAt = 0L
@@ -50,8 +54,12 @@ object SilentGarmin {
     /**
      * 值不值得刷一次：先问 Python 本地还有没有会话（它读 session.json），
      * 有才开 WebView——没有会话时开页面只能看到登录框，白跑。
+     *
+     * [onRenewed] 只在真的换到新票并 adopt 成功后调（主线程）：让页面撤掉
+     * 「需要登录」的提示并重新自动同步一次，免得用户看到旧提示去点网页登录。
      */
-    fun maybeRenew(activity: Activity, call: (String, String?) -> JSONObject) {
+    fun maybeRenew(activity: Activity, onRenewed: (() -> Unit)? = null,
+                   call: (String, String?) -> JSONObject) {
         val now = System.currentTimeMillis()
         if (running || now - lastAt < MIN_GAP_MS) return
         lastAt = now
@@ -94,7 +102,7 @@ object SilentGarmin {
         running = true
         activity.runOnUiThread {
             try {
-                start(activity, call)
+                start(activity, call, onRenewed, 1)
             } catch (t: Throwable) {
                 Log.w(TAG, "start failed", t)
                 running = false
@@ -123,7 +131,8 @@ object SilentGarmin {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun start(activity: Activity, call: (String, String?) -> JSONObject) {
+    private fun start(activity: Activity, call: (String, String?) -> JSONObject,
+                      onRenewed: (() -> Unit)? = null, attempt: Int = 1) {
         val web = WebView(activity)
         val box = FrameLayout(activity).apply {
             addView(web, FrameLayout.LayoutParams(1, 1))
@@ -137,20 +146,7 @@ object SilentGarmin {
         var done = false
         val handler = Handler(Looper.getMainLooper())
 
-        fun finish(ok: Boolean) {
-            if (done) return
-            done = true
-            running = false
-            handler.removeCallbacksAndMessages(null)
-            try {
-                if (ok) {
-                    val json = cookiesJson()
-                    val r = call("garmin_adopt", json)
-                    Log.i(TAG, "adopt ok=${r.optBoolean("ok")} ${r.optString("error")}")
-                }
-            } catch (t: Throwable) {
-                Log.w(TAG, "adopt failed", t)
-            }
+        fun destroy() {
             try {
                 (box.parent as? android.view.ViewGroup)?.removeView(box)
                 web.stopLoading()
@@ -160,6 +156,55 @@ object SilentGarmin {
             } catch (t: Throwable) {
                 Log.w(TAG, "destroy failed", t)
             }
+        }
+
+        fun finish(ok: Boolean) {
+            if (done) return
+            done = true
+            handler.removeCallbacksAndMessages(null)
+            var adopted = false
+            try {
+                if (ok) {
+                    val json = cookiesJson()
+                    val r = call("garmin_adopt", json)
+                    adopted = r.optBoolean("ok", false)
+                    Log.i(TAG, "adopt ok=$adopted ${r.optString("error")}")
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "adopt failed", t)
+            }
+            running = false
+            destroy()
+            // 只有真的换到票才通知页面：换不到时让 Python 的 need_login 提示照常走
+            if (adopted && onRenewed != null) {
+                try {
+                    onRenewed.invoke()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "onRenewed failed", t)
+                }
+            }
+        }
+
+        fun retryOrGiveUp() {
+            if (done) return
+            done = true
+            handler.removeCallbacksAndMessages(null)
+            destroy()
+            if (attempt < MAX_TRIES) {
+                // 首轮没等到新票（挑战/网络抖动）：隔一会儿用一个干净的 WebView 再来一次。
+                // CookieManager 里已有 SSO 会话，不需要重新灌 Cookie；旧 JWT 已被摘掉。
+                Handler(Looper.getMainLooper()).postDelayed({
+                    try {
+                        start(activity, call, onRenewed, attempt + 1)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "retry start failed", t)
+                        running = false
+                    }
+                }, RETRY_AFTER_MS)
+                return
+            }
+            running = false
+            Log.i(TAG, "silent renew gave up after $attempt tries")
         }
 
         web.settings.apply {
@@ -181,7 +226,7 @@ object SilentGarmin {
                 if (!done && hasJwt()) finish(true)
             }
         }
-        handler.postDelayed({ finish(false) }, TIMEOUT_MS)
+        handler.postDelayed({ retryOrGiveUp() }, TIMEOUT_MS)
         web.loadUrl(GarminLoginActivity.SIGNIN)
     }
 

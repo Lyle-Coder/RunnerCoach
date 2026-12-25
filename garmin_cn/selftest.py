@@ -8597,11 +8597,76 @@ def run() -> int:
         "原生静默续签拿不到本地 Cookie"
     _main_src = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt"
                  ).read_text(encoding="utf-8")
-    assert "SilentGarmin.maybeRenew(this)" in _main_src, \
+    assert "SilentGarmin.maybeRenew(this, onRenewed = {" in _main_src, \
         "onResume 没挂静默续签：佳明票过期后只能人工重登"
+    assert "window.__gcOnRenew" in _main_src, \
+        "静默续签成功后没通知页面清提示/重新同步"
+    assert "window.__gcOnRenew" in (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8"), \
+        "首页自动同步脚本缺 __gcOnRenew 钩子"
     _sg = (ROOT / "android/app/src/main/java/mm/runnercoach/app/SilentGarmin.kt")
     assert _sg.is_file(), "SilentGarmin.kt 不见了"
     _sgs = _sg.read_text(encoding="utf-8")
+    # 2026-12-25：首轮被挑战/超时就静默放弃 → 用户总要手动点网页登录。
+    # 现在单轮超时放宽到 30s，首轮失败隔 1.2s 再试一轮；成功要回调 onRenewed。
+    assert "TIMEOUT_MS = 30_000L" in _sgs and "MAX_TRIES = 2" in _sgs, \
+        "静默续签超时/重试参数被改回去了"
+    assert "retryOrGiveUp" in _sgs and "onRenewed" in _sgs, \
+        "静默续签缺首轮重试或成功回调"
+    _aap = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def wait_silent_renew(" in _aap and "wait_silent_renew(6.0)" in _aap, \
+        "同步碰到 AuthError 时没等隐藏 WebView 续签落盘再重试"
+    assert "def _silent_mark_fail(" in _aap and "garmin.silent" in _aap, \
+        "隐藏 WebView 续签失败没写 diag"
+    _auth_src = (ROOT / "garmin_cn/auth.py").read_text(encoding="utf-8")
+    assert "def ka_reset(" in _auth_src and "_ka_mark_ok()" in _aap, \
+        "手动/隐藏 WebView 续签成功后没把保鲜账本改回 ok"
+    # 静默续签账本：等落盘 / 失败记 diag / 超时补记 / ka 复位
+    import threading as _thr
+    import tempfile as _tfk
+    import pathlib as _plk
+
+    _aa = _AA_RENEW
+    _old_silent = dict(_aa._SILENT)
+    try:
+        _aa._SILENT.update(at=0.0, ok_at=0.0, fail_at=0.0, logged_at=0.0)
+        assert _aa.wait_silent_renew(0.3) is False, "没有续签在跑时不该等待"
+        _aa._SILENT.update(at=time.time(), ok_at=0.0, fail_at=0.0)
+        _t0 = time.time()
+        _thr.Timer(0.25, lambda: _aa._SILENT.__setitem__("ok_at", time.time())).start()
+        assert _aa.wait_silent_renew(2.0) is True and time.time() - _t0 < 1.8, \
+            "同步没等到隐藏 WebView 续签落盘"
+        _aa._SILENT.update(at=time.time(), ok_at=0.0, fail_at=time.time())
+        assert _aa.wait_silent_renew(0.4) is False, "续签已失败还一直等"
+        _seen = []
+        from . import diag as _dg2
+
+        _old_log = _dg2.log
+        _dg2.log = lambda scope, msg: _seen.append((scope, msg))
+        try:
+            _aa._SILENT.update(at=time.time(), ok_at=0.0, fail_at=0.0, logged_at=0.0)
+            _aa._silent_mark_fail("测试：被 Cloudflare 挑战")
+            _aa._SILENT.update(at=time.time() - 60, ok_at=0.0, fail_at=0.0, logged_at=0.0)
+            _aa._silent_stale_check()
+            _aa._silent_stale_check()
+        finally:
+            _dg2.log = _old_log
+        _sl = [m for s, m in _seen if s == "garmin.silent"]
+        assert len(_sl) == 2 and "测试" in _sl[0] and "超时" in _sl[1], \
+            f"静默续签失败/超时 diag 没记或重复记：{_seen}"
+    finally:
+        _aa._SILENT.clear()
+        _aa._SILENT.update(_old_silent)
+    from . import auth as _AUTHK
+
+    _kh = _plk.Path(_tfk.mkdtemp(prefix="rc-ka-"))
+    (_kh / "data").mkdir(parents=True, exist_ok=True)
+    (_kh / "data" / "garmin_ka.json").write_text(
+        json.dumps({"at": 1, "ok": False, "fails": 5, "reason": "403"}),
+        encoding="utf-8")
+    _AUTHK.ka_reset(_kh)
+    _kd = _AUTHK.ka_state(_kh)
+    assert _kd.get("ok") is True and int(_kd.get("fails") or 0) == 0 \
+        and _kd.get("fresh") is True, _kd
     # 2026-12-10 事故：静默续签先把 session.json 里的旧 JWT_WEB 灌进 WebView，
     # 登录页第一帧 `onPageFinished` 就看到旧票、立刻 adopt，CAS 根本没换票。
     # 必须先摘旧票，并且只认「和旧值不同」的新票。
