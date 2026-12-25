@@ -61,11 +61,17 @@ body.holoMode .cropgrid{display:none}
 .holoCross::after{top:50%;left:-34px;right:-34px;height:2px;margin-top:-1px}
 .holoCross b{position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;
   border-radius:50%;background:#FFD08A;box-shadow:0 0 12px rgba(255,208,138,.9)}
-.hgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
-.hcell{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--ink3)}
-.hcell .hrow{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.hcell input[type=range]{width:100%;accent-color:#63e8ff;height:20px;margin:0}
-.hcell .hv{color:var(--ink2);font-variant-numeric:tabular-nums}
+.hgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px 8px}
+.hcell{display:flex;flex-direction:column;gap:1px;font-size:10.5px;color:var(--ink3);min-width:0}
+.hcell .hrow{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.hcell .hrow span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hcell input[type=range]{width:100%;accent-color:#63e8ff;height:18px;margin:0}
+.hcell .hv{color:var(--ink2);font-variant-numeric:tabular-nums;flex:0 0 auto}
+.htogs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.htog{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--ink2);
+  border:1px solid var(--line);border-radius:999px;padding:4px 9px;background:var(--surface-2)}
+.htog input{accent-color:#63e8ff;margin:0}
+body.holoMode .app{padding-bottom:72px}
 .cropgrid{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .15s;z-index:3}
 body.cropping .cropgrid{opacity:1}
 .cropgrid i{position:absolute;background:rgba(255,255,255,.42)}
@@ -411,23 +417,34 @@ _JS = r"""
             + '<span>' + esc(t.desc) + '</span></button>').join('')
         + '</div>';
       if (holoOn()) {
-        const hp = Object.assign({spread:100, base:48, tilt:32, radius:640}, state.holo || {});
-        const rows = [['spread','张开角度',60,130,1],['base','展开方向',20,80,1],
-                      ['tilt','俯仰',0,62,1],['radius','半径',440,700,4]];
-        const hg = rows.map(r =>
-          '<div class="hcell"><div class="hrow"><span>' + r[1] + '</span>'
-          + '<span class="hv" data-hv="' + r[0] + '">' + Math.round(hp[r[0]]) + '</span></div>'
-          + '<input type="range" data-holo="' + r[0] + '" min="' + r[2] + '" max="' + r[3]
-          + '" step="' + r[4] + '" value="' + hp[r[0]] + '"></div>').join('');
+        const HP = state.holo || {};
+        const rows = [['spread','扇面张角',60,130,1],['base','展开方向',20,80,1],
+                      ['tilt','俯仰',0,62,1],['yaw','偏航',-35,35,1],
+                      ['roll','滚转',-25,25,1],['radius','半径',440,700,4],
+                      ['focal','透视强度',1100,3200,20],['alpha','全息亮度',0.5,1.25,0.01],
+                      ['dim','底图压暗',0,0.65,0.01]];
+        const fmtH = (k, v) => (k === 'alpha' || k === 'dim') ? (+v).toFixed(2) : String(Math.round(v));
+        const hg = rows.map(r => {
+          const v = HP[r[0]] == null ? r[2] : HP[r[0]];
+          return '<div class="hcell"><div class="hrow"><span>' + r[1] + '</span>'
+            + '<span class="hv" data-hv="' + r[0] + '">' + fmtH(r[0], v) + '</span></div>'
+            + '<input type="range" data-holo="' + r[0] + '" min="' + r[2] + '" max="' + r[3]
+            + '" step="' + r[4] + '" value="' + v + '"></div>';
+        }).join('');
+        const togs = [['scan','扫描线'],['particles','粒子'],['curve','数据图表'],['glow','发光']];
+        const togHtml = togs.map(t =>
+          '<label class="htog"><input type="checkbox" data-htog="' + t[0] + '"'
+          + (HP[t[0]] !== false ? ' checked' : '') + '>' + t[1] + '</label>').join('');
         panel.innerHTML =
           (P.notice ? '<div class="notice">' + esc(P.notice) + '</div>' : '')
           + cards.replace('class="tplgrid"', 'class="tplgrid hscroll"')
           + '<div class="hgrid" style="margin-top:10px">' + hg + '</div>'
+          + '<div class="htogs">' + togHtml + '</div>'
           + '<div class="prow" style="margin-top:10px">'
           + '<button class="pillbtn" id="holoCalib">校准表盘位置</button>'
           + '<button class="ghostlink" id="holoReset">恢复默认形态</button></div>'
-          + '<div class="pnote">全息模板的区块随本次活动数据自动生成；滑杆调形态，校准底图让表盘圆心对准准星。'
-          + '参数保存在当前活动草稿里，切回其他模板即可继续自由排版。</div>';
+          + '<div class="pnote">全息模板的区块随本次活动数据自动生成；滑杆与开关调形态/质感，'
+          + '校准底图让表盘圆心对准准星。参数随当前活动草稿保存，切回其他模板即可继续自由排版。</div>';
         const hscroll = panel.querySelector('.tplgrid.hscroll');
         const onCard = hscroll && hscroll.querySelector('.tplcard.on');
         if (hscroll && onCard) {
@@ -440,8 +457,15 @@ _JS = r"""
           if (!state.holo) return;
           state.holo[k] = parseFloat(el.value);
           const hv = el.parentNode.querySelector('.hv');
-          if (hv) hv.textContent = String(Math.round(state.holo[k]));
+          if (hv) hv.textContent = fmtH(k, state.holo[k]);
           clearTimeout(holoTimer); holoTimer = setTimeout(refreshHolo, 120);
+          saveSoon();
+        });
+        panel.querySelectorAll('[data-htog]').forEach(el => el.onchange = () => {
+          const k = el.dataset.htog;
+          if (!state.holo) return;
+          state.holo[k] = !!el.checked;
+          clearTimeout(holoTimer); holoTimer = setTimeout(refreshHolo, 100);
           saveSoon();
         });
         $('#holoCalib').onclick = () => { tab = 'photo'; setCrop(true); };

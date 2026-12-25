@@ -902,12 +902,13 @@ def build_svg(facts: dict, params: dict | None = None) -> str:
                    f'opacity=".9"{glow_f}/>')
         bloom_paths.append(f'<path d="{c.sector}" fill="none" stroke="#57DCFF" stroke-width="3" opacity=".8"/>'
                            f'<path d="{c.arc_out}" fill="none" stroke="#9BEEFF" stroke-width="4.5" opacity=".9"/>')
-    out.append('<g style="mix-blend-mode:screen" opacity=".78" filter="url(#hc-bloomBig)">'
-               + "".join(bloom_paths)
-               + f'<circle cx="{ANCHOR[0]}" cy="{ANCHOR[1]}" r="96" fill="none" stroke="#7FE9FF" '
-                 'stroke-width="7" opacity=".7"/>'
-               + f'<path d="{_path_of(_arc_pts(proj, r1, a0, a1, 64))}" fill="none" '
-                 'stroke="#4FD8FF" stroke-width="4" opacity=".7"/></g>')
+    if glow_on:
+        out.append('<g style="mix-blend-mode:screen" opacity=".78" filter="url(#hc-bloomBig)">'
+                   + "".join(bloom_paths)
+                   + f'<circle cx="{ANCHOR[0]}" cy="{ANCHOR[1]}" r="96" fill="none" stroke="#7FE9FF" '
+                     'stroke-width="7" opacity=".7"/>'
+                   + f'<path d="{_path_of(_arc_pts(proj, r1, a0, a1, 64))}" fill="none" '
+                     'stroke="#4FD8FF" stroke-width="4" opacity=".7"/></g>')
 
     # 6) 扫描线 / 干涉光带 / 斜向流光（只铺在区块内）
     if P.get("scan"):
