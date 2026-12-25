@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 from . import actfacts
+from . import holocard as HC
 from . import privacy as PV
 
 W, H = 1080, 1350
@@ -175,6 +176,7 @@ def default_layout(row: dict | None = None) -> dict:
                   "ar": 1.0, "scrim": "auto"},
         "widgets": copy.deepcopy(DEFAULT_WIDGETS),
         "text": {"title": title, "caption": ""},
+        "holo": HC.normalize_params(None),
     }
 
 
@@ -222,6 +224,9 @@ def normalize_layout(raw, base: dict | None = None) -> dict:
             out["text"]["title"] = str(tx_raw.get("title") or "").strip()[:40]
         if "caption" in tx_raw:
             out["text"]["caption"] = str(tx_raw.get("caption") or "").strip()[:40]
+    h_raw = raw.get("holo")
+    if isinstance(h_raw, dict):
+        out["holo"] = HC.normalize_params(h_raw, on=bool(h_raw.get("on")))
     out["v"] = SCHEMA_V
     out["canvas"] = CANVAS
     return out
@@ -234,10 +239,13 @@ _TPL_ID_RE = re.compile(r"^u[0-9a-f]{8}$")
 
 
 def _all_templates(home=None) -> list:
-    """内置 4 套 + 本机存的自定义模板（id 形如 u<8位hex>，user=True）。"""
+    """内置 4 套 + 全息投影 + 本机存的自定义模板（id 形如 u<8位hex>，user=True）。"""
     out = [{"id": t["id"], "name": t["name"], "desc": t["desc"],
             "scrim": t["scrim"], "widgets": t["widgets"], "user": False}
            for t in TEMPLATES]
+    out.append({"id": HC.TEMPLATE["id"], "name": HC.TEMPLATE["name"],
+                "desc": HC.TEMPLATE["desc"], "scrim": HC.TEMPLATE["scrim"],
+                "widgets": None, "holo": True, "user": False})
     for u in load_user_templates(home):
         on = sum(1 for w in u["widgets"].values() if w.get("on"))
         out.append({"id": u["id"], "name": u["name"],
@@ -262,6 +270,10 @@ def template_layout(tpl_id: str, row: dict | None = None,
     if t is None:
         return None
     lay = default_layout(row)
+    if t.get("holo"):
+        lay["photo"]["scrim"] = "none"
+        lay["holo"] = HC.normalize_params(None, on=True)
+        return lay
     lay["widgets"] = copy.deepcopy(t["widgets"])
     lay["photo"]["scrim"] = t["scrim"]
     return lay
@@ -303,9 +315,13 @@ def _same_widgets(a: dict, b: dict, tol: float = 1e-4) -> bool:
 def match_template(layout, row: dict | None = None, home=None) -> str:
     """当前布局正好等于哪套模板（只看开着的组件与蒙版）；都不是返回空串。"""
     lay = normalize_layout(layout, default_layout(row) if row else None)
+    if HC.is_holo(lay):
+        return HC.TEMPLATE["id"]
     sc = lay["photo"].get("scrim")
     # 内置优先：自定义模板保存时不许与内置完全一样，所以不会歧义
     for t in _all_templates(home):
+        if t.get("holo"):
+            continue
         if sc == t["scrim"] and _same_widgets(lay["widgets"], t["widgets"]):
             return t["id"]
     return ""
@@ -381,7 +397,8 @@ def save_default(home, layout) -> dict:
     slim = {"v": SCHEMA_V, "canvas": CANVAS,
             "photo": {"scrim": out["photo"]["scrim"]},
             "widgets": out["widgets"],
-            "text": {"title": "", "caption": ""}}
+            "text": {"title": "", "caption": ""},
+            "holo": HC.normalize_params(None)}
     _write_json(_default_path(Path(home)), slim)
     return slim
 
@@ -433,6 +450,8 @@ def save_user_template(home, name, layout) -> dict:
     if not isinstance(layout, dict):
         return {"ok": False, "error": "缺少布局"}
     lay = normalize_layout(layout)
+    if HC.is_holo(lay):
+        return {"ok": False, "error": "全息投影模板不支持另存为自定义模板"}
     widgets, scrim = lay["widgets"], lay["photo"]["scrim"]
     for b in TEMPLATES:
         if scrim == b["scrim"] and _same_widgets(widgets, b["widgets"]):
@@ -725,6 +744,8 @@ img.photo{position:absolute;left:0;top:0;display:block;pointer-events:none;user-
   radial-gradient(105% 85% at 50% 42%,rgba(4,8,14,0) 36%,rgba(4,8,14,.62) 100%)}
 .scrim.none{background:none}
 .widgets{position:absolute;inset:0}
+.holo{position:absolute;inset:0;pointer-events:none;z-index:2}
+.holo svg{display:block;width:1080px;height:1350px}
 .w{position:absolute;color:#fff;
   text-shadow:0 2px 26px rgba(0,0,0,.55),0 1px 2px rgba(0,0,0,.35);
   --lab:27px;--val:64px;--unit:.34em}
@@ -808,6 +829,8 @@ def build_page(row: dict, detail: dict | None, layout: dict,
                       f'src="{esc(photo_url)}" '
                       f'style="width:{w:.1f}px;height:{h:.1f}px;'
                       f'left:{left:.1f}px;top:{top:.1f}px">')
+    if HC.is_holo(layout):
+        return photo_html + HC.overlay_html(f, layout.get("holo"))
     scrim = ph.get("scrim") if ph.get("scrim") in SCRIMS else "auto"
     parts = []
     for key in WIDGET_ORDER:
@@ -871,7 +894,18 @@ def editor_payload(row: dict, detail: dict | None, layout: dict,
         "privacyNote": PV.note(mode, f.get("mask") or {}),
         "photoUrl": photo_url,
         "notice": note,
+        "holoHtml": (HC.overlay_html(f, layout.get("holo"))
+                     if HC.is_holo(layout) else ""),
     }
+
+
+def holo_update(row: dict, detail: dict | None, params: dict,
+                *, privacy: str = "none") -> dict:
+    """全息模板调形态/切脱敏档位后重算叠加层 SVG（不落盘；保存仍走 layout）。"""
+    mode = PV.normalize(privacy)
+    f = actfacts.facts(row, detail, privacy=mode)
+    out = HC.normalize_params(params, on=True)
+    return {"ok": True, "holoHtml": HC.overlay_html(f, out)}
 
 
 def widgets_payload(row: dict, detail: dict | None, layout: dict,
@@ -883,4 +917,6 @@ def widgets_payload(row: dict, detail: dict | None, layout: dict,
     inner = {k: widget_inner(k, layout["widgets"].get(k), f, layout.get("text"))
              for k in WIDGET_ORDER}
     return {"ok": True, "inner": inner, "avail": f["avail"],
-            "privacy": mode, "privacyNote": PV.note(mode, f.get("mask") or {})}
+            "privacy": mode, "privacyNote": PV.note(mode, f.get("mask") or {}),
+            "holoHtml": (HC.overlay_html(f, layout.get("holo"))
+                         if HC.is_holo(layout) else "")}

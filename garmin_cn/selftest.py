@@ -15643,8 +15643,51 @@ def run() -> int:
     _edited["widgets"]["distance"]["x"] = 0.12
     assert _PCP.match_template(_edited, home=_hp) == ""
     _pl2 = _PCP.editor_payload(_rp, None, _mt, privacy="trim", home=_hp)
-    assert _pl2["template"] == "race" and len(_pl2["templates"]) == 4, _pl2["templates"]
-    assert [t["id"] for t in _pl2["templates"]] == ["classic", "morning", "race", "trail"]
+    assert _pl2["template"] == "race" and len(_pl2["templates"]) == 5, _pl2["templates"]
+    assert [t["id"] for t in _pl2["templates"]] == ["classic", "morning", "race", "trail", "holo"]
+
+    # ---- 全息投影模板（照片海报内置第 5 套）：参数/套用/隐私/缺数据/编辑器 ----
+    from garmin_cn import holocard as _HCP
+    _hl = _PCP.template_layout("holo", _rp, home=_hp)
+    assert _hl and _hl["holo"]["on"] and _hl["photo"]["scrim"] == "none"
+    assert _PCP.match_template(_hl, home=_hp) == "holo"
+    _hbad = _PCP.normalize_layout({"holo": {"on": True, "spread": 999, "radius": 1,
+                                            "focal": "x", "glow": 0, "dim": -3}})
+    assert _hbad["holo"]["on"] and _hbad["holo"]["spread"] == 130 \
+        and _hbad["holo"]["radius"] == 440 and _hbad["holo"]["focal"] == 1700 \
+        and _hbad["holo"]["glow"] is False and _hbad["holo"]["dim"] == 0, _hbad["holo"]
+    _hkeep = _PCP.default_layout(_rp)
+    _hkeep["photo"].update({"file": _up["file"], "ar": _up["ar"], "zoom": 1.3, "cx": 0.2})
+    _mh = _PCP.with_template("holo", _rp, _hkeep, home=_hp)
+    assert _mh["photo"]["file"] == _up["file"] and _mh["photo"]["zoom"] == 1.3 \
+        and _mh["photo"]["cx"] == 0.2 and _mh["holo"]["on"], _mh["holo"]
+    _back = _PCP.with_template("classic", _rp, _mh, home=_hp)
+    assert _back["holo"]["on"] is False and _PCP.match_template(_back, home=_hp) == "classic"
+    assert _PCP.save_user_template(_hp, "全息", _mh)["ok"] is False, \
+        "全息投影模板不该另存为自定义模板"
+    _hh = _PCP.build_html(_rp, _dp, _mh, "/photo-share/photo/x.jpg", privacy="none")
+    assert 'class="holo"' in _hh and "<svg" in _hh and "c-distance" not in _hh
+    for _tok in ("DISTANCE · 本次距离", "10.42", "AVG PACE", "56:58", "HEART RATE",
+                 "CADENCE", "ELEV", "HR ZONES", "ROUTE · 路线", "RUNNERCOACH // HOLO",
+                 "晨跑 · 测试", "12-20 周日 · 07:12"):
+        assert _tok in _hh, f"全息模板缺内容：{_tok}"
+    _hh_h = _PCP.build_html(_rp, _dp, _mh, "/photo-share/photo/x.jpg", privacy="hide")
+    assert "ROUTE · 路线" not in _hh_h and "07:12" not in _hh_h and "HR ZONES" in _hh_h
+    _bare_row = {"activity_id": "t-bare", "name": "室内跑", "date": "2026-12-20",
+                 "type": "running", "distance_m": 5000.0, "duration_s": 1800.0}
+    _hh_bare = _PCP.build_html(_bare_row, None, _PCP.template_layout("holo", _bare_row),
+                               "", privacy="none")
+    assert 'class="holo"' in _hh_bare and "5.00" in _hh_bare \
+        and "ROUTE · 路线" not in _hh_bare and "HR ZONES" not in _hh_bare, \
+        "缺轨迹/区间时全息模板应直接省掉对应区块"
+    _plh = _PCP.editor_payload(_rp, _dp, _mh, privacy="trim", home=_hp)
+    assert _plh["template"] == "holo" and "<svg" in _plh["holoHtml"]
+    _uph = _PCP.holo_update(_rp, _dp, {"spread": 80, "radius": 520, "glow": False},
+                            privacy="trim")
+    assert _uph["ok"] and "<svg" in _uph["holoHtml"] and _uph["holoHtml"] != _plh["holoHtml"]
+    _hed = _PEP.render(_rp, _dp, _mh, aid="a1", privacy="trim", home=_hp)
+    for _tok in ("holoLayer", "holoCross", "/photo_share/holo", "holoCalib", "holoMode"):
+        assert _tok in _hed, f"编辑器缺全息模板接入：{_tok}" 
 
     # 自定义模板（本机 data/photo_share_templates.json）：存/覆盖/改名/上限/套用/识别/重命名/删除
     import copy as _cpx
@@ -15727,7 +15770,8 @@ def run() -> int:
     assert "def photo_share_html(" in (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
     _sv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
     for _p in ("/photo-share", "/__photo_share/photo", "/__photo_share/layout",
-               "/photo_share/widgets", "/photo_share/template", "/photo_share/reset"):
+               "/photo_share/widgets", "/photo_share/template", "/photo_share/reset",
+               "/photo_share/holo"):
         assert _p in _sv, f"serve 缺路由 {_p}"
     _pesrc = (ROOT / "garmin_cn/photoeditor.py").read_text(encoding="utf-8")
     assert "/photo_share/template" in _pesrc and 'data-tab="tpl"' in _pesrc \

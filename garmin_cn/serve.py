@@ -360,6 +360,8 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._photo_share_widgets(u)
         if u.path == "/photo_share/template":
             return self._photo_share_template(u)
+        if u.path == "/photo_share/holo":
+            return self._photo_share_holo(u)
         if u.path == "/photo_share/reset":
             return self._photo_share_reset(u)
         if u.path.startswith("/api/v1/"):
@@ -1379,6 +1381,29 @@ class _Handler(SimpleHTTPRequestHandler):
         out["template"] = tpl
         out["name"] = next((t["name"] for t in PC.templates_meta(A.HOME)
                             if t["id"] == tpl), tpl)
+        return self._json(out)
+
+    def _photo_share_holo(self, u) -> None:
+        """全息模板：按形态参数与脱敏档位重算叠加层 SVG（仅本机）。"""
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        from . import appapi as A
+        from . import photocard as PC
+
+        q = parse_qs(u.query)
+        aid = str((q.get("aid") or [""])[0] or "").strip()
+        mode = self._photo_share_mode(q)
+        ctx = A.photo_share_context(aid, mode)
+        if not ctx.get("ok"):
+            return self._json(ctx, 404)
+        params = {}
+        for k in ("spread", "base", "tilt", "yaw", "roll", "radius", "focal", "alpha", "dim"):
+            if q.get(k):
+                params[k] = q[k][0]
+        for k in ("scan", "particles", "curve", "glow"):
+            if q.get(k):
+                params[k] = str(q[k][0]).lower() in ("1", "true", "on", "yes")
+        out = PC.holo_update(ctx["row"], ctx["detail"], params, privacy=mode)
         return self._json(out)
 
     def _photo_share_reset(self, u) -> None:

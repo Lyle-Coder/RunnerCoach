@@ -49,6 +49,23 @@ a{color:inherit;text-decoration:none}
   box-shadow:0 0 0 1px rgba(0,0,0,.35)}
 .w.sel.style-glass{outline-offset:8px}
 .w .txt.ph{opacity:.45}
+.holo{position:absolute;inset:0;pointer-events:none;z-index:2}
+.holo svg{display:block;width:1080px;height:1350px}
+.holoCross{position:absolute;left:398px;top:861px;width:216px;height:216px;margin:-108px 0 0 -108px;
+  border-radius:50%;border:2px dashed rgba(234,253,255,.92);z-index:4;display:none;pointer-events:none;
+  box-shadow:0 0 0 1px rgba(0,0,0,.35),0 0 26px rgba(127,233,255,.45)}
+body.holoMode.cropping .holoCross{display:block}
+body.holoMode .cropgrid{display:none}
+.holoCross::before,.holoCross::after{content:"";position:absolute;background:rgba(234,253,255,.9);pointer-events:none}
+.holoCross::before{left:50%;top:-34px;bottom:-34px;width:2px;margin-left:-1px}
+.holoCross::after{top:50%;left:-34px;right:-34px;height:2px;margin-top:-1px}
+.holoCross b{position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;
+  border-radius:50%;background:#FFD08A;box-shadow:0 0 12px rgba(255,208,138,.9)}
+.hgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
+.hcell{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--ink3)}
+.hcell .hrow{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.hcell input[type=range]{width:100%;accent-color:#63e8ff;height:20px;margin:0}
+.hcell .hv{color:var(--ink2);font-variant-numeric:tabular-nums}
 .cropgrid{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .15s;z-index:3}
 body.cropping .cropgrid{opacity:1}
 .cropgrid i{position:absolute;background:rgba(255,255,255,.42)}
@@ -98,6 +115,8 @@ body.cropping .stage{cursor:move}
 .tplgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:212px;
   overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px;
   grid-auto-rows:max-content;align-content:start}
+.tplgrid.hscroll{display:flex;overflow-x:auto;overflow-y:hidden;max-height:none;gap:8px;padding-bottom:4px;align-items:flex-start}
+.tplgrid.hscroll .tplcard{flex:0 0 148px;min-height:56px}
 .tplcard{text-align:left;border:1px solid var(--line);background:var(--surface-2);
   border-radius:12px;padding:7px 10px;display:flex;flex-direction:column;gap:2px;
   min-height:54px;transition:background .15s,border-color .15s}
@@ -152,8 +171,11 @@ _JS = r"""
   let privacy = P.privacy || 'trim';
   let privacyNote = P.privacyNote || '';
   let tpl = P.template || '';
+  let HOLO_HTML = P.holoHtml || '', holoRendered = '';
+  let holoSeq = 0, holoTimer = null;
+  function holoOn(){ return !!(state.holo && state.holo.on); }
   let renameOpen = false, delArm = false, delTimer = null;
-  let sel = null, tab = (state.photo && state.photo.file) ? 'num' : 'photo';
+  let sel = null, tab = holoOn() ? 'tpl' : ((state.photo && state.photo.file) ? 'num' : 'photo');
   let crop = false, scale = 1, busy = false;
   const undoStack = [];
   window.__gcBack = function(){
@@ -171,6 +193,7 @@ _JS = r"""
   function undo(){
     const s = undoStack.pop(); if (!s) return;
     state = JSON.parse(s); sel = null; tpl = ''; renderAll(); saveSoon();
+    if (holoOn()) refreshHolo();
   }
   /* 改过组件排布/蒙版就不再算模板（文字与底图不算） */
   function dirtyTpl(){ tpl = ''; }
@@ -178,8 +201,10 @@ _JS = r"""
   /* ---------------- 保存（防抖；完成时 await） ---------------- */
   let saveTimer = null;
   function layoutBody(){
-    return { aid: AID, layout: { v: 1, canvas: '4x5',
-      photo: state.photo, widgets: state.widgets, text: state.text } };
+    const lay = { v: 1, canvas: '4x5',
+      photo: state.photo, widgets: state.widgets, text: state.text };
+    if (state.holo) lay.holo = state.holo;
+    return { aid: AID, layout: lay };
   }
   async function saveLayout(){
     try {
@@ -260,7 +285,18 @@ _JS = r"""
   }
   function renderWidgets(){
     const host = $('#widgets'); if (!host) return;
+    const hl = $('#holoLayer');
+    if (hl) {
+      if (holoOn()) {
+        hl.style.display = 'block';
+        if (holoRendered !== HOLO_HTML) { hl.innerHTML = HOLO_HTML; holoRendered = HOLO_HTML; }
+      } else {
+        hl.style.display = 'none';
+        if (holoRendered) { hl.innerHTML = ''; holoRendered = ''; }
+      }
+    }
     host.innerHTML = '';
+    if (holoOn()) return;
     ORDER.forEach(key => {
       const s = state.widgets[key], d = DEFS[key];
       if (!s || !s.on || !d) return;
@@ -285,7 +321,7 @@ _JS = r"""
   /* ---------------- 选中工具条 ---------------- */
   function renderCtx(){
     const bar = $('#ctxbar'), fix = $('#ctxfix');
-    if (!sel || crop || AVAIL[sel] === false) { bar.classList.remove('on'); fix.innerHTML = ''; return; }
+    if (!sel || crop || AVAIL[sel] === false || holoOn()) { bar.classList.remove('on'); fix.innerHTML = ''; return; }
     const d = DEFS[sel], s = state.widgets[sel];
     if (!d || !s || !s.on) { bar.classList.remove('on'); return; }
     bar.classList.add('on');
@@ -319,25 +355,30 @@ _JS = r"""
   function renderPanel(){
     const panel = $('#panel'); if (!panel) return;
     if (tab === 'photo') {
+      const holo = holoOn();
       const scrims = [['auto','自动'],['soft','柔光'],['dark','暗角'],['none','无']];
       const privs = [['none','完整轨迹'],['trim','裁首尾 200m'],['hide','隐藏轨迹']];
       panel.innerHTML =
         (P.notice ? '<div class="notice">' + esc(P.notice) + '</div>' : '')
         + '<div class="prow"><span class="plabel">底图</span>'
         + '<button class="pillbtn" id="pickPhoto">换一张照片</button>'
-        + '<button class="pillbtn ' + (crop ? 'on' : '') + '" id="cropToggle">' + (crop ? '完成裁切' : '裁切照片') + '</button>'
-        + '<button class="ghostlink" id="resetAll">复位</button></div>'
-        + '<div class="prow"><span class="plabel">蒙版</span><div class="chips">'
-        + scrims.map(x => '<button class="chip ' + (state.photo.scrim === x[0] ? 'on' : '') + '" data-scrim="' + x[0] + '">' + x[1] + '</button>').join('')
-        + '</div></div>'
+        + '<button class="pillbtn ' + (crop ? 'on' : '') + '" id="cropToggle">'
+        + (crop ? (holo ? '完成校准' : '完成裁切') : (holo ? '校准表盘位置' : '裁切照片')) + '</button>'
+        + (holo ? '' : '<button class="ghostlink" id="resetAll">复位</button>') + '</div>'
+        + (holo ? '<div class="prow"><span class="pnote" style="margin:0">拖动照片 / 缩放，把手表表盘圆心对准十字准星，全息扇面会从表盘展开。</span></div>' : '')
+        + (holo ? '' : '<div class="prow"><span class="plabel">蒙版</span><div class="chips">'
+          + scrims.map(x => '<button class="chip ' + (state.photo.scrim === x[0] ? 'on' : '') + '" data-scrim="' + x[0] + '">' + x[1] + '</button>').join('')
+          + '</div></div>')
         + '<div class="prow"><span class="plabel">轨迹</span><div class="chips">'
         + privs.map(x => '<button class="chip ' + (privacy === x[0] ? 'on' : '') + '" data-priv="' + x[0] + '">' + x[1] + '</button>').join('')
         + '</div></div>'
         + '<div class="pnote" id="privacyNote">' + esc(privacyNote || '分享前会按这里的选择处理轨迹与时间。') + '</div>'
-        + '<div class="pnote">照片会先在本机缩到 2048px 并重编码，不带位置与 EXIF；导出时按轨迹档位处理。</div>';
+        + '<div class="pnote">照片会先在本机缩到 2048px 并重编码，不带位置与 EXIF；导出时按轨迹档位处理。'
+        + (holo ? '全息模板自带压暗与发光，不受蒙版影响。' : '') + '</div>';
       $('#pickPhoto').onclick = () => $('#filePick').click();
       $('#cropToggle').onclick = () => setCrop(!crop);
-      $('#resetAll').onclick = async () => {
+      const rs = $('#resetAll');
+      if (rs) rs.onclick = async () => {
         snap();
         try {
           const r = await fetch('/photo_share/reset?aid=' + encodeURIComponent(AID) + '&privacy=' + encodeURIComponent(privacy));
@@ -346,6 +387,7 @@ _JS = r"""
             state = JSON.parse(JSON.stringify(j.layout));
             Object.assign(INNER, j.inner || {}); Object.assign(AVAIL, j.avail || {});
             privacyNote = j.privacyNote || ''; sel = null; tpl = j.template || '';
+            HOLO_HTML = j.holoHtml || ''; holoRendered = '';
             setCrop(false);
             renderAll(); saveSoon(); toast('已恢复默认布局');
           } else toast(j.error || '复位失败');
@@ -361,6 +403,51 @@ _JS = r"""
       const list = P.templates || [];
       const cur = list.find(t => t.id === tpl);
       const mine = !!(cur && cur.user);
+      const cards = '<div class="tplgrid">'
+        + list.map(t =>
+            '<button class="tplcard ' + (tpl === t.id ? 'on' : '') + (t.user ? ' mine' : '')
+            + '" data-tpl="' + esc(t.id) + '">'
+            + '<b>' + esc(t.name) + (t.user ? '<span class="tpltag">我的</span>' : '') + '</b>'
+            + '<span>' + esc(t.desc) + '</span></button>').join('')
+        + '</div>';
+      if (holoOn()) {
+        const hp = Object.assign({spread:100, base:48, tilt:32, radius:640}, state.holo || {});
+        const rows = [['spread','张开角度',60,130,1],['base','展开方向',20,80,1],
+                      ['tilt','俯仰',0,62,1],['radius','半径',440,700,4]];
+        const hg = rows.map(r =>
+          '<div class="hcell"><div class="hrow"><span>' + r[1] + '</span>'
+          + '<span class="hv" data-hv="' + r[0] + '">' + Math.round(hp[r[0]]) + '</span></div>'
+          + '<input type="range" data-holo="' + r[0] + '" min="' + r[2] + '" max="' + r[3]
+          + '" step="' + r[4] + '" value="' + hp[r[0]] + '"></div>').join('');
+        panel.innerHTML =
+          (P.notice ? '<div class="notice">' + esc(P.notice) + '</div>' : '')
+          + cards.replace('class="tplgrid"', 'class="tplgrid hscroll"')
+          + '<div class="hgrid" style="margin-top:10px">' + hg + '</div>'
+          + '<div class="prow" style="margin-top:10px">'
+          + '<button class="pillbtn" id="holoCalib">校准表盘位置</button>'
+          + '<button class="ghostlink" id="holoReset">恢复默认形态</button></div>'
+          + '<div class="pnote">全息模板的区块随本次活动数据自动生成；滑杆调形态，校准底图让表盘圆心对准准星。'
+          + '参数保存在当前活动草稿里，切回其他模板即可继续自由排版。</div>';
+        const hscroll = panel.querySelector('.tplgrid.hscroll');
+        const onCard = hscroll && hscroll.querySelector('.tplcard.on');
+        if (hscroll && onCard) {
+          const l = onCard.getBoundingClientRect().left - hscroll.getBoundingClientRect().left;
+          hscroll.scrollLeft = Math.max(0, hscroll.scrollLeft + l - 10);
+        }
+        panel.querySelectorAll('[data-tpl]').forEach(b => b.onclick = () => applyTpl(b.dataset.tpl));
+        panel.querySelectorAll('[data-holo]').forEach(el => el.oninput = () => {
+          const k = el.dataset.holo;
+          if (!state.holo) return;
+          state.holo[k] = parseFloat(el.value);
+          const hv = el.parentNode.querySelector('.hv');
+          if (hv) hv.textContent = String(Math.round(state.holo[k]));
+          clearTimeout(holoTimer); holoTimer = setTimeout(refreshHolo, 120);
+          saveSoon();
+        });
+        $('#holoCalib').onclick = () => { tab = 'photo'; setCrop(true); };
+        $('#holoReset').onclick = resetHoloParams;
+        return;
+      }
       let mgr = '';
       if (mine) {
         mgr = '<div class="prow" style="margin-top:10px">'
@@ -377,13 +464,7 @@ _JS = r"""
       }
       panel.innerHTML =
         (P.notice ? '<div class="notice">' + esc(P.notice) + '</div>' : '')
-        + '<div class="tplgrid">'
-        + list.map(t =>
-            '<button class="tplcard ' + (tpl === t.id ? 'on' : '') + (t.user ? ' mine' : '')
-            + '" data-tpl="' + esc(t.id) + '">'
-            + '<b>' + esc(t.name) + (t.user ? '<span class="tpltag">我的</span>' : '') + '</b>'
-            + '<span>' + esc(t.desc) + '</span></button>').join('')
-        + '</div>'
+        + cards
         + mgr
         + '<div class="prow" style="margin-top:10px">'
         + '<span class="plabel">存为</span>'
@@ -426,6 +507,11 @@ _JS = r"""
       }
       return;
     }
+    if (holoOn()) {
+      panel.innerHTML = '<div class="pnote" style="margin-top:4px">全息投影模板的区块由数据自动生成，不支持单独增删组件；'
+        + '在「模板」里可调形态或换回其他模板继续自由排版。</div>';
+      return;
+    }
     const keys = ORDER.filter(k => DEFS[k] && DEFS[k].group === tab);
     let extra = '';
     if (tab === 'text') {
@@ -463,8 +549,12 @@ _JS = r"""
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   }
   function renderAll(){
+    document.body.classList.toggle('holoMode', holoOn());
     renderWidgets(); renderCtx(); renderPanel(); renderTabs();
     const sc = $('#scrim'); if (sc) sc.className = 'scrim ' + (state.photo.scrim || 'auto');
+    const cd = $('#cropDone'); if (cd) cd.textContent = holoOn() ? '完成校准' : '完成裁切';
+    const cx = document.querySelector('.crophint .cx');
+    if (cx) cx.textContent = holoOn() ? '拖动照片对准准星' : '拖动照片';
     applyPhoto();
   }
 
@@ -669,9 +759,38 @@ _JS = r"""
         Object.keys(AVAIL).forEach(k => delete AVAIL[k]);
         Object.assign(AVAIL, j.avail || {});
         privacyNote = j.privacyNote || '';
+        HOLO_HTML = j.holoHtml || ''; holoRendered = '';
       }
     } catch (e) { toast('切换脱敏档位失败'); }
     renderAll(); saveSoon();
+  }
+
+  /* ---------------- 全息模板：形态参数 / 刷新 SVG ---------------- */
+  function holoQuery(){
+    const h = state.holo || {};
+    const ks = ['spread','base','tilt','yaw','roll','radius','focal','alpha','dim'];
+    let q = ks.map(k => k + '=' + encodeURIComponent(h[k])).join('&');
+    ['scan','particles','curve','glow'].forEach(k => { q += '&' + k + '=' + (h[k] ? 1 : 0); });
+    return q;
+  }
+  async function refreshHolo(){
+    if (!holoOn()) return;
+    const seq = ++holoSeq;
+    try {
+      const r = await fetch('/photo_share/holo?aid=' + encodeURIComponent(AID)
+        + '&privacy=' + encodeURIComponent(privacy) + '&' + holoQuery());
+      const j = await r.json();
+      if (seq === holoSeq && j.ok && j.holoHtml != null) {
+        HOLO_HTML = j.holoHtml; renderWidgets();
+      }
+    } catch(e){}
+  }
+  function resetHoloParams(){
+    if (!state.holo) return;
+    state.holo = {on: true, spread: 100, base: 48, tilt: 32, yaw: 14, roll: -4,
+      radius: 640, focal: 1700, alpha: 1, dim: .42,
+      scan: true, particles: true, curve: true, glow: true};
+    renderAll(); refreshHolo(); saveSoon(); toast('已恢复默认形态');
   }
 
   /* ---------------- 模板：只换排布+蒙版（服务端算好再回传，口径唯一） ---------------- */
@@ -691,6 +810,7 @@ _JS = r"""
       Object.keys(AVAIL).forEach(k => delete AVAIL[k]);
       Object.assign(AVAIL, j.avail || {});
       privacyNote = j.privacyNote || '';
+      HOLO_HTML = j.holoHtml || ''; holoRendered = '';
       tpl = j.template || id;
       renameOpen = false; delArm = false;
       sel = null; setCrop(false);
@@ -700,6 +820,7 @@ _JS = r"""
     finally { tplBusy = false; }
   }
   async function saveAsDefault(){
+    if (holoOn()) { toast('全息模板不设为默认排布'); return; }
     try {
       const r = await fetch('/__photo_share/default', { method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -719,6 +840,7 @@ _JS = r"""
     } catch(e) { return { ok: false, error: '网络异常' }; }
   }
   async function saveTpl(){
+    if (holoOn()) { toast('全息投影模板不支持另存为自定义模板'); return; }
     const inp = $('#tplName');
     const nm = ((inp && inp.value) || '').trim();
     if (!nm) { toast('先给模板起个名字（12 字内）'); if (inp) inp.focus(); return; }
@@ -801,6 +923,7 @@ _HTML = """<!DOCTYPE html>
       <div class="stage page" id="stage">
         <img class="photo" id="photo" alt="" draggable="false" style="display:none">
         <div class="scrim auto" id="scrim"></div>
+        <div class="holo" id="holoLayer" style="display:none"></div>
         <div class="emptyPhoto" id="emptyPhoto">
           <b>选一张照片做底图</b>
           <span>从相册挑一张跑步时拍的照片</span>
@@ -811,6 +934,7 @@ _HTML = """<!DOCTYPE html>
           <i class="v" style="left:33.333%"></i><i class="v" style="left:66.666%"></i>
           <i class="h" style="top:33.333%"></i><i class="h" style="top:66.666%"></i>
         </div>
+        <div class="holoCross" id="holoCross"><b></b></div>
         <div class="guide v" id="guideV"></div>
         <div class="guide h" id="guideH"></div>
       </div>
