@@ -421,6 +421,56 @@ class Store:
         ).fetchone()
         return json.loads(row["payload"]) if row else None
 
+    def detail_row_metrics(self, activity_ids) -> dict[str, dict]:
+        """批量取明细里的 row_metrics（只解析出这一小段，不加载整包 payload）。
+
+        历史列表/看板/照片海报都应以明细的原生均速为准，与活动卡分享同一口径。
+        SQLite 没有 JSON1 时退回逐个解析 payload；解析失败不影响页面。
+        """
+        ids = [str(i) for i in (activity_ids or []) if i]
+        if not ids:
+            return {}
+        out: dict[str, dict] = {}
+        marks = ",".join("?" * len(ids))
+
+        def _put(aid, rm) -> None:
+            if isinstance(rm, str):
+                try:
+                    rm = json.loads(rm)
+                except Exception:
+                    return
+            if not isinstance(rm, dict):
+                return
+            clean = {k: v for k, v in rm.items() if v is not None}
+            if clean:
+                out[str(aid)] = clean
+
+        try:
+            rows = self.conn.execute(
+                f"SELECT activity_id, json_extract(payload, '$.row_metrics') AS rm "
+                f"FROM activity_detail WHERE activity_id IN ({marks})", ids
+            ).fetchall()
+            for r in rows:
+                _put(r["activity_id"], r["rm"])
+            return out
+        except Exception:
+            pass
+        try:
+            rows = self.conn.execute(
+                f"SELECT activity_id, payload FROM activity_detail WHERE activity_id IN ({marks})",
+                ids,
+            ).fetchall()
+            for r in rows:
+                try:
+                    pay = json.loads(r["payload"] or "{}")
+                except Exception:
+                    continue
+                if isinstance(pay, dict):
+                    _put(r["activity_id"], pay.get("row_metrics"))
+        except Exception:
+            pass
+        return out
+
     def get_activity(self, activity_id: str | None = None, date: str | None = None) -> dict | None:
         if activity_id:
             row = self.conn.execute(

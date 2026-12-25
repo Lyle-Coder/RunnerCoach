@@ -129,6 +129,9 @@ def facts(row: dict, detail: dict | None, *, privacy: str = "none") -> dict:
 
     row = dict(row or {})
     detail = detail if isinstance(detail, dict) else {}
+    rm = detail.get("row_metrics")
+    if isinstance(rm, dict):
+        row.update({k: v for k, v in rm.items() if v is not None})
     mode = PV.normalize(privacy)
     s = detail.get("summary") or {}
     raw = _raw_dict(row)

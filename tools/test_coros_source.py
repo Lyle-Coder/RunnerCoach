@@ -298,6 +298,54 @@ class BikeSpeedUnitsTest(unittest.TestCase):
             self.assertIsNone(C.speed_mps(value, 1))
         self.assertIsNone(C.speed_mps(2500, 99))
 
+    def test_history_preview_and_photo_facts_use_detail_average(self):
+        """历史列表/照片海报必须和活动卡分享一样优先采用明细原生均速。"""
+        import datetime as dt
+        import shutil
+        import tempfile
+        from pathlib import Path
+
+        from garmin_cn import actfacts, appapi
+        from garmin_cn.store import Store
+
+        home = Path(tempfile.mkdtemp(prefix="rc-bike-preview-"))
+        try:
+            st = Store(home / "data" / "garmin.db")
+            day = dt.date.today().isoformat()
+            raw = self.raw(avgSpeed=2400, avgSpeedV2=None)  # 列表口径 24 km/h
+            st.upsert_activity({
+                "activity_id": "bike-preview", "date": day,
+                "start_ts": day + "T08:00:00", "type": "road_biking",
+                "name": "骑行", "duration_s": 4500, "distance_m": 25000,
+                "avg_hr": 140, "pace_s_km": 180, "source": "coros",
+                "raw": json.dumps(raw, ensure_ascii=False),
+            })
+            detail = {"source": "coros", "row_metrics": {
+                "avg_speed_mps": 25 / 3.6, "pace_s_km": 144,
+                "distance_m": 25000, "duration_s": 4500,
+                "avg_hr": 140, "load": 80}}
+            st.save_detail("bike-preview", detail)
+            st.conn.commit()
+            self.assertIn("avg_speed_mps", st.detail_row_metrics(["bike-preview"])["bike-preview"])
+
+            old_db = appapi.DB
+            appapi.DB = home / "data" / "garmin.db"
+            try:
+                r = appapi.activities(None, None, "bike", 10, 0)
+            finally:
+                appapi.DB = old_db
+            self.assertTrue(r.get("ok"), r)
+            it = r["items"][0]
+            self.assertIn("25.0 km/h", it["metric_text"])
+            self.assertIn("25.0 km/h", it["pace"])
+
+            row = st.get_activity(activity_id="bike-preview")
+            f = actfacts.facts(row, detail)
+            self.assertEqual(f["values"]["pace"]["label"], "平均速度")
+            self.assertEqual(f["values"]["pace"]["value"], "25.0")
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+
     def test_running_pace_and_garmin_speed_are_unchanged(self):
         running = {**self.row(), "type": "running", "pace_s_km": 300}
         self.assertEqual(sports.metric_text(running), "5′00″/km")
