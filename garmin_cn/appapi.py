@@ -3175,6 +3175,19 @@ def widget_data(date: str | None = None) -> dict:
             plan = from_coach(res, today=d)
     except Exception:
         pass
+    # 快照里的 done / trained 是**生成快照那天**标注的：练完之后小组件被系统
+    # 重新拉起也只是读旧快照，会一直显示「待完成」（2026-12-26 反馈）。
+    # 与 appapi.plan() 同一口径：本地库活动日 + 近 21 天活动行都算完成证据，
+    # 每次出组件数据前重算一遍，不靠等下一次日历同步。
+    try:
+        from .plan import annotate as _annotate
+        _ad = _activity_days(d)
+        _aev = store.activities(
+            (dt.date.fromisoformat(d) - dt.timedelta(days=21)).isoformat(), d)
+        plan = _annotate(plan if isinstance(plan, dict) else {}, _ad, d,
+                         _aev or (res.get("activities") or []))
+    except Exception:                 # noqa: BLE001 - 标注失败也要把课表画出来
+        pass
     plan = plan if isinstance(plan, dict) else {}
     pt = plan.get("today") or {}
     first = (pt.get("items") or [{}])[0] or {}
