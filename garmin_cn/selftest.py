@@ -4128,14 +4128,14 @@ def run() -> int:
             "available": True, "classify": PL.CLASSIFY_REV, "source": "calendar",
             "name": "测试计划",
             "today": {"date": "2026-12-21",
-                      "items": [{"name": "周一 10km@E", "km": 10.0}],
+                      "items": [{"name": "周一 10km@E", "km": 10.0, "sport": "跑步", "sport_key": "running"}],
                       "acts": [], "rest": False},
             "week": [
                 {"date": "2026-12-21", "dow": "周一",
-                 "items": [{"name": "周一 10km@E", "km": 10.0}],
+                 "items": [{"name": "周一 10km@E", "km": 10.0, "sport": "跑步", "sport_key": "running"}],
                  "acts": [], "rest": False, "source": "calendar"},
                 {"date": "2026-12-22", "dow": "周二",
-                 "items": [{"name": "周二 8km@E", "km": 8.0, "minutes": 45}],
+                 "items": [{"name": "周二 8km@E", "km": 8.0, "minutes": 45, "sport": "跑步", "sport_key": "running"}],
                  "acts": [], "rest": False, "source": "calendar"},
             ],
             "week_done": 0, "week_planned": 2,
@@ -4146,6 +4146,13 @@ def run() -> int:
         for _i in (2, 1, 0):
             _ws.upsert_daily({"date": f"2026-12-{22 - _i:02d}",
                               "resting_hr": 50, "hrv_night": 60, "distance_m": 5000})
+        # 练完之后快照里的 done 还是生成那天标的：小组件取数时要用本地库活动重算
+        # 完成度，不能一直显示「待完成」（2026-12-26 反馈）
+        _ws.upsert_activity({
+            "activity_id": "w-plan-1", "date": "2026-12-22",
+            "start_ts": "2026-12-22 07:00:00", "name": "周二 8km@E",
+            "type": "running", "distance_m": 8000.0, "duration_s": 2700.0,
+        })
         _ws.conn.close()
         _wold = _os.environ.get("GARMIN_HOME")
         _os.environ["GARMIN_HOME"] = str(_wtd)
@@ -4158,6 +4165,13 @@ def run() -> int:
             _wout = _AAW.widget_data("2026-12-22")
             assert (_wout.get("plan") or {}).get("title") == "周二 8km@E", \
                 f"小组件把昨天的规划当今天显示了: {(_wout.get('plan') or {}).get('title')}"
+            # 当天已有 8km 跑步活动（课表 8km）：done 必须随活动重算成 True
+            assert (_wout.get("plan") or {}).get("done") is True, \
+                f"已完成训练的小组件仍显示待完成: {(_wout.get('plan') or {})}"
+            _wtue = [x for x in ((_wout.get("plan") or {}).get("week") or [])
+                     if x.get("d") == "二"]
+            assert _wtue and _wtue[0].get("state") == "done", \
+                f"周表周二没标完成: {_wtue}"
             _wp29 = PL.attach({"date": "2026-12-29"}).get("plan") or {}
             assert (_wp29.get("today") or {}).get("date") == "2026-12-21", \
                 "周表没有当天时 attach 不该乱改 today（由调用方兜底）"
@@ -8904,6 +8918,8 @@ def run() -> int:
     _wsrc = _apsrc[_apsrc.index("def widget_data("):_apsrc.index("def decorate_art(")]
     assert 'str(pt0.get("date") or "")[:10] != d' in _wsrc, \
         "widget_data 没校验快照 today 的日期（会把昨天的课当今日训练）"
+    assert "_annotate(" in _wsrc, \
+        "widget_data 没按本地活动重算 done（练完仍显示待完成）"
     assert "def row_for(" in (ROOT / "garmin_cn/plan.py").read_text(encoding="utf-8"), \
         "plan 缺按日期取今日课表的 row_for()"
     assert "override fun onConfigurationChanged(newConfig: Configuration)" in _kt3, \
