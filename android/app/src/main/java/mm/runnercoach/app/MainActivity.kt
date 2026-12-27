@@ -5068,7 +5068,15 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
         }
     }
 
-    /** 把每段视频按 12fps 抽成缩略 JPEG，再写 `_clips.json` 给页面按 ci 取图。 */
+    /**
+     * 把每段视频按 12fps 抽成缩略 JPEG，再写 `_clips.json` 给页面按 ci 取图。
+     *
+     * 帧数必须跟着**素材时长**走：页面要求 12fps（`CLIP_FPS`），旧版把
+     * maxFrames 硬编码成 96，任何 ≥8 秒的素材都只抽 96 帧（10s→9.6fps、
+     * 20s→4.8fps、30s→3.2fps），画面卡成幻灯片，而且长短视频抽出来的格数
+     * 一模一样（2026-12-27 反馈）。现在按 `ceil(dur × 12)` 给足，只有超过
+     * 2 分钟的素材才会撞上 1440 帧防呆上限而降格率。
+     */
     private fun prepareClipFrames(r: org.json.JSONObject) {
         val arr = r.optJSONArray("clips") ?: return
         val dir = r.optString("dir")
@@ -5079,12 +5087,18 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
             val c = arr.optJSONObject(i) ?: continue
             val ci = c.optInt("ci", i)
             val t0 = System.currentTimeMillis()
-            // 12fps / 720px / 96 格：8fps 时卡片画面明显一顿一顿，成片 24fps
-            // 只是把它按住 3 帧。提到 12fps 顺很多，分辨率让到 720 换回体积
-            // （12/8 × (720/840)² ≈ 1.10，抽帧总量基本不变）。
+            val dur = c.optDouble("dur", 0.0)
+            val want = if (dur > 0.0) {
+                Math.ceil(dur * REEL_CLIP_FPS).toInt().coerceIn(1, REEL_CLIP_FRAMES_MAX)
+            } else {
+                REEL_CLIP_FRAMES_FALLBACK
+            }
+            // 12fps / 720px：8fps 时卡片画面明显一顿一顿，成片 24fps 只是把
+            // 它按住 3 帧。分辨率让到 720 换回体积。帧数按时长给足，页面会
+            // 按滑动窗口惰性解码，不再一次性把整段帧塞进内存（见 motion.py）。
             val info = MotionClips.extract(
-                c.optString("file"), java.io.File(root, "c$ci"), 12, 96, 720,
-                c.optInt("rotate", 0))
+                c.optString("file"), java.io.File(root, "c$ci"),
+                REEL_CLIP_FPS, want, 720, c.optInt("rotate", 0))
             try {
                 index.put(ci.toString(), org.json.JSONObject()
                     .put("n", info.n).put("fps", info.fps)
@@ -5092,7 +5106,7 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
             } catch (_: Throwable) {}
             Log.i(TAG, "motion clip ${c.optString("name")}: ${info.n} 帧 @ " +
                 "${String.format(Locale.US, "%.1f", info.fps)}fps " +
-                "${info.w}x${info.h}, " +
+                "${info.w}x${info.h}, 时长 ${String.format(Locale.US, "%.1f", dur)}s, " +
                 "${(System.currentTimeMillis() - t0) / 1000}s")
         }
         try {
@@ -7016,6 +7030,13 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
 
     private companion object {
         const val TAG = "GarminCoach"
+
+        /** 回放卡片素材帧率：必须与 motion.py 的 `CLIP_FPS` 一致。 */
+        const val REEL_CLIP_FPS = 12
+        /** 单段素材抽帧防呆上限：12fps × 120 秒（超过 2 分钟才降格率）。 */
+        const val REEL_CLIP_FRAMES_MAX = REEL_CLIP_FPS * 120
+        /** 清单里缺 `dur` 时的兜底格数（旧口径 8 秒素材）。 */
+        const val REEL_CLIP_FRAMES_FALLBACK = 96
 
         /**
          * 回放导出的超时语义（v44）：**慢不是失败，卡死才是**。

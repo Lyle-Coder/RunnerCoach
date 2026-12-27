@@ -60,10 +60,25 @@ object MotionClips {
                 for (i in 0 until n) {
                     if (cancelled()) break
                     val us = (i * 1_000_000L / max(0.001, fps)).toLong()
-                    val bmp = rd.frame(us, longEdge, rotate) ?: continue
-                    if (outW == 0) { outW = bmp.width; outH = bmp.height }
                     val dst = if (prefix.isEmpty()) File(outDir, "$i.jpg")
                               else File(outDir, String.format(Locale.US, "%s%05d.jpg", prefix, i))
+                    val bmp = rd.frame(us, longEdge, rotate)
+                    if (bmp == null) {
+                        // 单格取帧失败（个别关键帧/解码器抖动）：沿用上一格 JPEG，
+                        // 编号保持 0..n-1 连续。以前直接 continue 跳过，文件缺号
+                        // 而 _clips.json 的 n 用的是成功数，页面按连续编号取图
+                        // 会错位/出现空帧。
+                        val prev = if (prefix.isEmpty()) File(outDir, "${i - 1}.jpg")
+                                   else File(outDir, String.format(Locale.US, "%s%05d.jpg", prefix, i - 1))
+                        if (i > 0 && prev.isFile) {
+                            try {
+                                prev.copyTo(dst, overwrite = true)
+                                done++
+                            } catch (_: Throwable) {}
+                        }
+                        continue
+                    }
+                    if (outW == 0) { outW = bmp.width; outH = bmp.height }
                     try {
                         FileOutputStream(dst).use {
                             bmp.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it)
