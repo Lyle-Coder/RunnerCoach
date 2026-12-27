@@ -4714,12 +4714,15 @@ def run() -> int:
     # waitReady(4000) 每帧最多空等 4 秒、11 段视频各存一张全分辨率首帧。
     assert "const CLIP_FPS = 12" in _msrc and "const VSTEP = new Map()" in _msrc, \
         "视频卡片没有抽帧网格，导出仍会逐帧 seek（8fps 时卡顿感明显）"
-    # 页面按 CLIP_FPS 选格子，原生必须按同一个帧率抽帧，否则要么白抽要么一顿一顿
+    # 页面按 CLIP_FPS 选格子，原生必须按同一个帧率、并按**素材时长**给足帧数：
+    # 旧版 maxFrames 写死 96，≥8s 素材都被钉在 96 帧（10s→9.6fps、20s→4.8fps）。
     _kt_motion = (KT / "MainActivity.kt").read_text(encoding="utf-8")
     _mi = _kt_motion.find("MotionClips.extract(")
-    _mchunk = _kt_motion[_mi:_mi + 320] if _mi >= 0 else ""
-    assert "12, 96, 720" in _mchunk, \
-        f"原生抽帧参数与页面 CLIP_FPS=12 不一致：{_mchunk[:80]}"
+    _mchunk = _kt_motion[_mi:_mi + 360] if _mi >= 0 else ""
+    assert "REEL_CLIP_FPS, want, 720" in _mchunk, \
+        f"原生抽帧没按 CLIP_FPS/时长给帧数：{_mchunk[:100]}"
+    assert "Math.ceil(dur * REEL_CLIP_FPS).toInt().coerceIn(1, REEL_CLIP_FRAMES_MAX)" in _kt_motion, \
+        "抽帧帧数没跟素材时长走（长素材会再次降格率卡顿）"
     assert "const VDONE = new Map()" in _msrc and "const WAITED = new Set()" in _msrc, \
         "缺「同格只抓一次 / 只等一次就绪」的状态"
     assert "Math.floor(VREL * CLIP_FPS)" in _msrc, \
@@ -4779,13 +4782,17 @@ def run() -> int:
         "if (v.readyState < 2) { VPFAIL.add(clip.src); return; }" in _msrc and \
         "!VPFAIL.has(src)" in _msrc, \
         "预抽失败没有回退路径，视频解不出画面会把导出卡死"
-    # 帧率优先：12fps / 96 格 / 720px。8fps 时卡片画面明显一顿一顿，
-    # 12/8 × (720/840)² ≈ 1.10，抽帧总量基本不变，只是每帧略小。
+    # 帧率优先：12fps / 720px，帧数随素材时长走（不是固定 96 格）。
+    # 8fps 时卡片画面明显一顿一顿，成片 24fps 只是把它按住 3 帧。
     _ck53 = (_kt_dir / "MotionClips.kt").read_text(encoding="utf-8")
     assert "private const val JPEG_QUALITY = 92" in _ck53, \
         "抽帧 JPEG 质量又降回去了，卡片会有块状伪影"
-    assert "java.io.File(root, \"c$ci\"), 12, 96, 720," in _main, \
-        "抽帧参数不是 12fps / 96 格 / 720px，流畅度或体积要失守"
+    assert "c.optString(\"file\"), java.io.File(root, \"c$ci\")," in _main and \
+        "REEL_CLIP_FPS, want, 720" in _main, \
+        "抽帧参数不是 12fps / 时长决定帧数 / 720px"
+    assert "const val REEL_CLIP_FPS = 12" in _main and \
+        "const val REEL_CLIP_FRAMES_MAX = REEL_CLIP_FPS * 120" in _main, \
+        "回放素材帧率 / 防呆上限常量丢了"
     assert "ctx.imageSmoothingQuality = 'high';" in _msrc and \
         "try { ctx.imageSmoothingQuality = 'high'; } catch (e) {}" in _msrc, \
         "导出期没有开高质量缩放"
@@ -4793,22 +4800,31 @@ def run() -> int:
         "PC 兜底画布/格数没跟上画质优先的口径"
     assert "preload: info" in _msrc and "motion preload:" in _main, \
         "真机拿不到每段预抽结果，出问题没法定位"
-    # 预抽索引映射：短素材保持 12fps；长素材自动降格率，索引仍单调不越界
-    for _dur47, _label in ((6.0, "6 秒"), (60.0, "60 秒"), (256.0, "长片")):
-        _n47 = max(1, min(150, int(_dur47 * 12 + 0.999)))
+    # 抽帧索引映射：1~120 秒素材都保持 12fps（旧版 ≥8s 全钉在 96 帧），
+    # 只有超过 2 分钟才撞 1440 帧防呆上限降格率；索引仍单调不越界。
+    _reel_max = 12 * 120
+    for _dur47, _want in ((5.0, 60), (8.0, 96), (10.0, 120), (20.0, 240),
+                          (30.0, 360), (60.0, 720), (120.0, 1440)):
+        _n47 = max(1, min(_reel_max, int(_dur47 * 12 + 0.999)))
+        assert _n47 == _want, f"{_dur47}s 素材应抽 {_want} 帧，实际 {_n47}"
         _fps47 = _n47 / _dur47
+        assert abs(_fps47 - 12.0) < 1e-6, \
+            f"{_dur47}s 素材帧率掉到 {_fps47:.2f}fps，长视频会卡顿"
         _seq47 = [max(0, min(_n47 - 1, int(_i / 24 * _fps47)))
                   for _i in range(int(_dur47 * 24))]
-        assert len(_seq47) > 0 and _seq47[0] == 0, f"{_label}：首格不对"
+        assert len(_seq47) > 0 and _seq47[0] == 0, f"{_dur47}s：首格不对"
         assert all(b >= a for a, b in zip(_seq47, _seq47[1:])), \
-            f"{_label}：画面索引回退，成片里视频会倒放"
-        assert max(_seq47) < _n47, f"{_label}：索引越界会取到空帧"
-        assert _n47 <= 150, f"{_label}：单段预抽超过内存上限"
+            f"{_dur47}s：画面索引回退，成片里视频会倒放"
+        assert max(_seq47) < _n47, f"{_dur47}s：索引越界会取到空帧"
+        assert _seq47[-1] >= _n47 - 4, f"{_dur47}s：尾帧没播到（长素材被截尾）"
+    _n47 = max(1, min(_reel_max, int(180.0 * 12 + 0.999)))
+    assert _n47 == _reel_max and abs(_n47 / 180.0 - 8.0) < 1e-6, \
+        "超过 2 分钟的素材防呆上限不对"
     # 预抽语义模拟：旧路径在渲染循环里每换一格就随机 seek 一次；新路径整段
     # 只在进入窗口时顺序抽一次，渲染循环零 seek。零 seek 既消除了逐帧解码
     # 等待，也让「seek 超时 → 抓到旧帧 → 画面停住」这条链不再存在。
     def _render47(_dur, _frames, preload):
-        _n = max(1, min(150, int(_dur * 12 + 0.999)))
+        _n = max(1, min(_reel_max, int(_dur * 12 + 0.999)))
         _fps = _n / _dur
         _seeks, _idx = 0, []
         for _i in range(_frames):
@@ -4881,10 +4897,11 @@ def run() -> int:
     _fallback48 = _msrc.find("const v = VIDS.get(clip.src);")
     assert 0 < _ci_ret < _fallback48, \
         "CIREADY 的静态封面分支在 WebView 抽帧之后，App 端仍会走同步解码那条路"
-    assert "im.decode ? im.decode().catch" in _msrc, \
+    assert "im.decode().catch" in _msrc, \
         "原生帧没有预解码，首帧 drawImage 还会卡在解码上"
-    # 原生帧索引：n 被原生 maxFrames=150 截断，fps=n/dur，页面按 floor(rel*fps)
-    for _dur48, _n48 in ((6.0, 72), (30.0, 150), (256.0, 150)):
+    # 原生帧索引：n 由「时长 × 12fps」决定（上限 1440），fps=n/dur，
+    # 页面按 floor(rel*fps) 取帧
+    for _dur48, _n48 in ((6.0, 72), (30.0, 360), (256.0, 1440)):
         _f48 = _n48 / _dur48
         _seq48 = [max(0, min(_n48 - 1, int(_i / 24 * _f48)))
                   for _i in range(int(_dur48 * 24))]
@@ -4892,6 +4909,38 @@ def run() -> int:
             f"{_dur48}s 素材的原生帧索引越界"
         assert all(b >= a for a, b in zip(_seq48, _seq48[1:])), \
             f"{_dur48}s 素材的原生帧索引会倒退，成片里视频倒放"
+
+    # ---- 2.2.7：长素材抽帧不再钉死 96 帧 + 滑动窗口惰性解码 ----------------
+    # 用户报「>10s 的素材明显卡顿、长短视频抽帧数一样」：旧版 prepareClipFrames
+    # 写死 maxFrames=96，任何 ≥8s 素材都只抽 96 帧；同时 loadClipImages 会一次
+    # 性 decode 全部素材全部帧，直接放开帧数会 OOM，所以必须同步改滑动窗口。
+    assert "const CLIP_WIN_AHEAD = 24" in _msrc and \
+        "const CLIP_WIN_KEEP = 6" in _msrc, \
+        "原生帧没有滑动窗口常量（长素材全量解码会 OOM）"
+    _load_i = _msrc.find("async function loadClipImages(")
+    _win_i = _msrc.find("async function ensureClipWindow(")
+    assert 0 < _load_i < _win_i, "ensureClipWindow 没定义在 loadClipImages 之后"
+    _load_body = _msrc[_load_i:_win_i]
+    assert "new Image()" not in _load_body and "im.decode" not in _load_body, \
+        "loadClipImages 又在一次性解码全部帧（长素材 360 帧≈400MB 会 OOM）"
+    assert "base: '_frames/' + run + '/c' + k + '/'" in _load_body, \
+        "清单只存元数据后缺帧 URL 前缀"
+    assert "VPRE.frames = new Array(c.n)" in _msrc and \
+        "await ensureClipWindow(clip, 0);" in _msrc, \
+        "preloadClip 没有挂稀疏帧数组 / 没解码开头窗口"
+    assert "await ensureClipWindow(clip, Math.max(0, t - w.a - (clip.lead || 0)));" in _msrc, \
+        "导出循环画之前没把当前时间点的窗口帧解码好"
+    assert "for (let j = 0; j < lo; j++)" in _msrc and \
+        "VPRE.frames[j] = null;" in _msrc, \
+        "滑动窗口没释放身后旧帧"
+    assert "for (let j = i - 1; j >= 0 && j >= i - 12; j--)" in _msrc, \
+        "窗口帧没 decode 完时没有回退上一帧，会闪黑/空框"
+    assert "prev.copyTo(dst, overwrite = true)" in _ck, \
+        "单格取帧失败时没沿用上一格补连续编号（缺号会让页面错帧）"
+    # 窗口上界模拟：30 秒 360 帧素材，任意时刻常驻解码帧 ≤ AHEAD+KEEP+1=31
+    _win_max = max(min(359, _i + 24) - max(0, _i - 6) + 1 for _i in range(360))
+    assert _win_max == 31 and 360 // _win_max >= 10, \
+        f"滑动窗口上界 {_win_max} 帧没把长素材内存压到 1/10 以下"
 
     # ---- v49：首页「今日负荷」始终显示 —（键名写错） ------------------------
     # `derive()["load"]` 是 `training_status()` 的结果，字段是 loads / ctl /
@@ -8612,8 +8661,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.2.5 → 2.2.6：照片海报导出铺满画幅、去掉黑边）。
-    assert 'versionCode = 285' in (
+    # 每次发版要同步改这里（本次 2.2.6 → 2.2.7：回放素材抽帧按时长给足 12fps + 惰性窗口）。
+    assert 'versionCode = 286' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。

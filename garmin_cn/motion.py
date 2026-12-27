@@ -2008,21 +2008,27 @@ const vpctx = VPROBE.getContext('2d', {willReadFrequently: true});
 // 上「画面中间暂停、声音正常」。
 // 现在改成：进入某段素材时一次性**顺序**把整段抽成小画布数组，渲染循环
 // 只读缓存位图，零 seek、零解码等待。按段缓存、切段释放，内存有硬上限。
-const VPRE = { src: null, fps: CLIP_FPS, frames: [], w: 0, h: 0, lit: 0 };
+const VPRE = { src: null, fps: CLIP_FPS, frames: [], w: 0, h: 0, lit: 0,
+               native: false, base: '', n: 0, dead: new Set() };
 const VPFAIL = new Set();      // 预抽失败的素材回退到逐格 seek
 let exportMode = false;
 let VREL = 0;                  // 当前帧在素材内的相对秒数（缓存索引用）
 const PRE_MAX = 72;            // PC 端兜底上限（App 端走原生抽帧，不进这里）
 const PRE_SEEK_MS = 150;       // 兜底单格 seek 上限；PC Chrome 上几十毫秒就到位
 const PRE_LONG = 840;          // 预抽画布长边 = 卡片显示上限，1:1 不放大
+// 原生帧的滑动窗口：只保留「前方 2 秒 + 身后 0.5 秒」的已解码帧。
+// 长素材按时长抽足 12fps（30 秒 360 帧、60 秒 720 帧），全量 decode 要
+// 400~800MB，必须按播放位置惰性解码、释放身后的旧帧，内存恒定在 ~34MB。
+const CLIP_WIN_AHEAD = 24;
+const CLIP_WIN_KEEP = 6;
 
 // 原生抽好的素材帧（v48）：App 在起 WebView 之前就用 MediaMetadataRetriever
 // 把每段视频按 12fps 抽成缩略 JPEG，页面只读 <img>。
-// `CIMG.get(ci)` = {imgs, fps, n, w, h}；`CIREADY` 表示 `_clips.json` 读到了。
-// 一旦 CIREADY，凡是没有图（n === 0）的素材一律静态封面 —— 绝不再在
-// WebView 里 `drawImage(<video>)`：那一步会**同步**等解码器出帧，主线程被占住
-// 时 setTimeout 兜底也跑不了，真机上能把一段 6 秒素材拖到 5 分钟以上，
-// 最后被编码线程判死（提示「第 N 帧没送到」）。
+// `CIMG.get(ci)` = {base, n, fps, w, h}（只存元数据，帧见 ensureClipWindow）；
+// `CIREADY` 表示 `_clips.json` 读到了。一旦 CIREADY，凡是没有帧（n === 0）
+// 的素材一律静态封面 —— 绝不再在 WebView 里 `drawImage(<video>)`：那一步
+// 会**同步**等解码器出帧，主线程被占住时 setTimeout 兜底也跑不了，真机上
+// 能把一段 6 秒素材拖到 5 分钟以上，最后被编码线程判死（「第 N 帧没送到」）。
 const CIMG = new Map();
 let CIREADY = false;
 async function loadClipImages(run) {
@@ -2031,29 +2037,49 @@ async function loadClipImages(run) {
     const r = await fetch('_frames/' + run + '/_clips.json', {cache: 'no-store'});
     if (!r.ok) return;
     const obj = await r.json();
-    const jobs = [];
     for (const k in obj) {
       const it = obj[k] || {};
       const n = it.n | 0;
-      if (n <= 0) {
-        CIMG.set(+k, {imgs: [], fps: CLIP_FPS, n: 0, w: 0, h: 0});
-        continue;
-      }
-      const imgs = [];
-      const base = '_frames/' + run + '/c' + k + '/';
-      for (let i = 0; i < n; i++) {
-        const im = new Image();
-        im.src = base + i + '.jpg';
-        imgs.push(im);
-        jobs.push(im.decode ? im.decode().catch(() => null)
-                             : Promise.resolve());
-      }
-      CIMG.set(+k, {imgs: imgs, fps: it.fps || CLIP_FPS, n: n,
-                    w: it.w | 0, h: it.h | 0});
+      CIMG.set(+k, {n: n, fps: it.fps || CLIP_FPS, w: it.w | 0, h: it.h | 0,
+                    base: '_frames/' + run + '/c' + k + '/'});
     }
-    await Promise.all(jobs);   // 全部解码完再开跑，首帧不会卡在解码上
     CIREADY = true;
   } catch (e) { /* 没有原生帧（PC 端 / 老服务）就走页面预抽兜底 */ }
+}
+
+// 原生帧滑动窗口：把 [idx-身后, idx+前方] 的帧解码好，释放窗口外的旧帧。
+// 导出按时间单调前进，每次只新增 0~2 帧 decode；切段时 preloadClip 清空
+// VPRE.frames 释放整组。以前 loadClipImages 一次性 decode 全部素材的全部帧
+// （96 帧≈107MB/段，长素材按 12fps 抽 360 帧≈400MB/段）会直接 OOM。
+async function ensureClipWindow(clip, rel) {
+  if (!VPRE.native || !clip || VPRE.src !== clip.src) return;
+  const idx = Math.max(0, Math.min(VPRE.n - 1,
+    Math.floor(Math.max(0, rel) * VPRE.fps)));
+  const lo = Math.max(0, idx - CLIP_WIN_KEEP);
+  const hi = Math.min(VPRE.n - 1, idx + CLIP_WIN_AHEAD);
+  for (let j = 0; j < lo; j++) {
+    if (VPRE.frames[j]) VPRE.frames[j] = null;
+  }
+  const jobs = [];
+  for (let j = lo; j <= hi; j++) {
+    if (VPRE.frames[j] || VPRE.dead.has(j)) continue;
+    const im = new Image();
+    im.src = VPRE.base + j + '.jpg';
+    VPRE.frames[j] = im;
+    jobs.push({j: j, im: im});
+  }
+  if (!jobs.length) return;
+  await Promise.all(jobs.map(function (x) {
+    return x.im.decode ? x.im.decode().catch(() => null) : Promise.resolve();
+  }));
+  // 坏图（404/解码失败）拨掉并记住，不重复重试；videoFrame 会退回上一帧
+  for (let k = 0; k < jobs.length; k++) {
+    const x = jobs[k];
+    if (!x.im.naturalWidth) {
+      VPRE.dead.add(x.j);
+      if (VPRE.frames[x.j] === x.im) VPRE.frames[x.j] = null;
+    }
+  }
 }
 
 // 这一段素材**真正的画面比例**：以解码出来的帧为准。
@@ -2123,13 +2149,19 @@ function probeLit(v) {
 // 既不会中途冻结，也不会闪黑。每格是独立画布，不是共用一张。
 async function preloadClip(clip) {
   VPRE.src = clip.src; VPRE.frames = []; VPRE.lit = 0; VREL = 0;
+  VPRE.native = false; VPRE.base = ''; VPRE.n = 0;
+  VPRE.dead = new Set();
   const ci = (clip.ci == null) ? -1 : +clip.ci;
-  // 原生已经抽好：直接接管，零解码、零 seek
+  // 原生已经抽好：只挂元数据 + 解码开头窗口，零 seek。
+  // 全套帧不再一次性 decode（长素材 360 帧≈400MB），后面的帧在导出循环里
+  // 由 ensureClipWindow 随播放位置滑动解码 / 释放。
   if (exportMode && CIMG.has(ci)) {
     const c = CIMG.get(ci);
-    if (!c.n || !c.imgs.length) { VPFAIL.add(clip.src); return; }
-    VPRE.frames = c.imgs; VPRE.fps = c.fps; VPRE.lit = c.n;
+    if (!c.n) { VPFAIL.add(clip.src); return; }
+    VPRE.frames = new Array(c.n); VPRE.fps = c.fps; VPRE.lit = c.n;
     VPRE.w = c.w; VPRE.h = c.h;
+    VPRE.native = true; VPRE.base = c.base; VPRE.n = c.n;
+    await ensureClipWindow(clip, 0);
     return;
   }
   // 清单读到了却没有这一段（含 n=0）：静态封面，别回 WebView 里抽
@@ -2232,9 +2264,18 @@ function videoFrame(src, v, w, h, rot) {
   // 这是整条流水线提速的关键——渲染循环里不再有解码等待，也不再有
   // 「seek 没到位却抓到旧帧」这种让画面停住的机会。
   if (exportMode && VPRE.src === src && VPRE.frames.length && !VPFAIL.has(src)) {
-    const i = Math.max(0, Math.min(VPRE.frames.length - 1,
+    const n = VPRE.frames.length;
+    const i = Math.max(0, Math.min(n - 1,
       Math.floor(Math.max(0, VREL) * VPRE.fps)));
-    return VPRE.frames[i];
+    let im = VPRE.frames[i];
+    if (!im) {
+      // 窗口帧还在 decode（极端情况）：退回身后最近的已解码帧，不画空框
+      for (let j = i - 1; j >= 0 && j >= i - 12; j--) {
+        if (VPRE.frames[j]) { im = VPRE.frames[j]; break; }
+      }
+    }
+    if (im) return im;
+    return fallbackFrame(src, fw, fh);
   }
   // 回退路径（播放模式 / 预抽失败）：同一抽帧格里不再探测亮度、不再把
   // 视频帧重画到 w×h 离屏画布。
@@ -2789,7 +2830,15 @@ async function runExport() {
     const clip = (w && w.clip && w.clip.kind !== 'image') ? w.clip : null;
     const src = clip ? clip.src : null;
     if (src && src !== VPRE.src && !VPFAIL.has(src)) await preloadClip(clip);
-    if (!src && VPRE.frames.length) { VPRE.frames = []; VPRE.src = null; }
+    if (!src && VPRE.frames.length) {
+      VPRE.frames = []; VPRE.src = null; VPRE.native = false; VPRE.n = 0;
+      VPRE.dead = new Set();
+    }
+    // 长素材帧数按时长抽足 12fps（不再钉死 96）：画之前先把这个时间点
+    // 需要的窗口帧 decode 好、释放身后的旧帧；否则这一帧取不到图会闪黑。
+    if (clip && VPRE.native && VPRE.src === src) {
+      await ensureClipWindow(clip, Math.max(0, t - w.a - (clip.lead || 0)));
+    }
     await seekTo(t);
     const ok = await postFrame(i, grabJpeg());
     // 连续失败说明不是偶发（页面被判隐藏 / 服务断了），记一笔并让原生知道，
