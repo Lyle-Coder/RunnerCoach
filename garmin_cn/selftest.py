@@ -14677,6 +14677,10 @@ def run() -> int:
                                         "just_finished": None, "race_days": None,
                                         "ability_hint": ""}, state={})
     assert 'class="fh-root" data-variant="focus-pair"' in _fh, "焦点首页没按 focus-pair 渲染"
+    # 2026-12-25 自适应首页成默认时漏挂了自动同步脚本 → 打开 App 不再自动拉数据，
+    # 首页一直停在「数据同步」过期卡（双端用户反馈「同步一直没成功」）
+    assert "/__sync/today" in _fh and "window.__gcOnRenew" in _fh, \
+        "自适应首页漏了首屏自动同步脚本（/__sync/today）"
     assert "为什么先看这块" in _fh and "rc-hero-panel" in _fh and "rc-ring" in _fh, \
         "focus 槽没复用正常态 hero（恢复度环不见了）"
     assert _fh.count('class="fh-sec"') == 2 and 'class="fh-deck"' in _fh, "次卡或折叠行少了"
