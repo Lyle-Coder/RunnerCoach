@@ -9920,6 +9920,9 @@ def run() -> int:
     assert "保存一图流" in _ysrc and "/year/poster.png?" in _ysrc, \
         "年报尾屏没有保存一图流入口"
     assert "/year/poster.png" in _ysrv, "本地服务没有一图流路由"
+    # 本地 PNG 缓存文件名要带版式修订号，否则旧图会一直被复用（新版式发不出去）
+    assert "poster-r{" in _ysrv and "REV = " in (ROOT / "garmin_cn/yearcard.py").read_text(encoding="utf-8"), \
+        "一图流本地缓存没有版式修订号（旧 PNG 会顶住新版式）"
     assert 'kind == "year_poster"' in _wrsrc and 'def _year_poster_page(' in _wa_src \
         and 'path == "/app/year/poster"' in _wa_src, "网页版缺一图流海报页"
     # 官网 / 网页版下载按钮：不能再写死 APK 版本号（写过 v2.0.2 挂了几个版本），
