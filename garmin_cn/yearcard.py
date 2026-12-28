@@ -9,29 +9,30 @@
 360×640 逻辑像素设计，外层 `transform:scale(3)`，与年报分享卡 `share_html`
 同一条渲染管线。
 
-信息分层（与 `yearcard` 版面一一对应）
---------------------------------------
+信息分层（与版面自上而下一致）
+------------------------------
 1. 身份锚：年份、第 N 个跑步年、关键词主标签、总里程主数字、像素跑者
 2. 总量四宫格：次数 / 时长 / 爬升 / 活跃天数
-3. 时间图形带：12 月里程面积图 + 52 周 CTL 线（共用同一段横向时间）
-4. 独有差异瓦片：探索格子点阵 / 24 辐条钟盘 / 强度三段环 / PB 四条
-   （缺数据时依次用单次最长、周末占比、平均每次、爬升密度顶上，不硬留空框）
-5. 大日子：单次最长的日期、里程、时长、爬升 + 海拔剖面
-6. 注脚：出勤率、周数、≥25 km 次数、夜跑占比、建议采纳率
-7. 收尾：品牌 + 生成时间
+3. 时间图形带：12 月里程面积图 + 52 周 CTL 线
+4. 成绩带（PB）：5K / 10K / 半马 / 全马 各自的当年最佳成绩（逐项列出，
+   不再缩成「4 项」一个数；有几项列几项）
+5. 强度带：轻松 / 阈值 / 间歇 三段堆叠条 + 三段百分比
+6. 城市·赛事带：跑过的城市（个数 + 城市名）、今年参加的比赛（城市 + 赛事名 +
+   距离）、大日子的海拔剖面；格子点阵用 `i:j` 网格坐标不依赖底图
+7. 注脚：出勤率、周数、≥25 km 次数、常出发时刻、建议采纳率
+8. 页脚：品牌 + 生成时间
 
 口径与颜色
 ----------
-- 数据只从 `yearreport.build()` 的 Facts 取，不新增口径、不编造数字；
-  缺失就整块跳过或换下一条证据（见 `_tiles`）。
+- 数据只从 `yearreport.build()` 的 Facts 取，不新增口径、不编造数字；缺数据
+  整块跳过（成绩/强度/城市/时间各自独立），不留空框。
 - 颜色只用 `design.TOKENS` 的 token；整张图只有一个强调色（总成绩单章节色
-  `--y-gold` = `yearui.THEMES[11]["acc"]`），强度三段和 PB 条用同一色相的
-  不同透明度分层，避免「一屏多强调色」。
+  `--y-gold` = `yearui.THEMES[11]["acc"]`），强度三段用同一色相的透明度
+  分层，避免「一屏多强调色」。
 """
 from __future__ import annotations
 
 import datetime as dt
-import math
 from pathlib import Path
 
 from . import design, yearart, yearreport
@@ -41,12 +42,15 @@ W, H = 1080, 1920
 LOGIC_W, LOGIC_H = 360, 640
 TH = THEMES[11]                 # 总成绩单章节色：整张图只用这一个强调色
 
-# 图形带 / 瓦片 SVG 的统一尺寸（viewBox 宽高，逻辑 px）
+# 图形带 / 小图的统一尺寸（viewBox 宽高，逻辑 px）
 BAND_W = 296
-MONTH_H = 44
-CTL_H = 28
-TILE_W = 44
-TILE_H = 40
+MONTH_H = 34
+CTL_H = 20
+GRID_W, GRID_H = 40, 28
+PROF_H = 16
+
+# 四个标准距离 → 显示名
+PB_NAMES = {5.0: "5K", 10.0: "10K", 21.0975: "半马", 42.195: "全马"}
 
 
 def _root_css() -> str:
@@ -63,24 +67,26 @@ html,body{margin:0;padding:0;background:var(--bg);width:1080px;height:1920px;ove
 body{color:var(--ink);
   font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
   -webkit-font-smoothing:antialiased}
-.yc{position:relative;width:360px;height:640px;padding:20px 20px 12px;
+.yc{position:relative;width:360px;height:640px;padding:14px 20px 10px;
   transform:scale(3);transform-origin:top left;
   background:
     radial-gradient(120% 68% at 86% -8%, var(--soft) 0%, transparent 58%),
     radial-gradient(90% 58% at -10% 106%, var(--soft2) 0%, transparent 62%),
     linear-gradient(180deg, var(--bg1) 0%, var(--bg) 100%);
-  display:flex;flex-direction:column;gap:8px;overflow:hidden}
+  display:flex;flex-direction:column;gap:4px;overflow:hidden}
 .yc>*{flex:0 0 auto;position:relative;z-index:1}
-.yc::before{content:attr(data-year);position:absolute;right:-8px;bottom:34px;font-size:118px;font-weight:800;letter-spacing:-7px;line-height:1;color:var(--acc);opacity:.045;pointer-events:none;z-index:0}
+.yc::before{content:attr(data-year);position:absolute;right:-8px;bottom:34px;
+  font-size:118px;font-weight:800;letter-spacing:-7px;line-height:1;
+  color:var(--acc);opacity:.045;pointer-events:none;z-index:0}
 .yc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:6px}
 .yc-main{min-width:0}
 .yc-side{flex:0 0 auto}
 .yc-kick{font-size:11px;letter-spacing:1.2px;color:var(--acc);opacity:.86}
-.yc-big{font-size:44px;font-weight:700;letter-spacing:-1.6px;line-height:1;
+.yc-big{font-size:40px;font-weight:700;letter-spacing:-1.6px;line-height:1;
   font-variant-numeric:tabular-nums;margin-top:7px}
 .yc-big .u{font-size:14px;color:var(--ink-3);font-weight:400;margin-left:4px;letter-spacing:0}
-.yc-lead{font-size:12px;line-height:1.6;color:var(--ink-2);margin-top:5px}
-.yc-tags{display:flex;align-items:center;gap:5px;margin-top:7px;flex-wrap:wrap}
+.yc-lead{font-size:12px;line-height:1.55;color:var(--ink-2);margin-top:4px}
+.yc-tags{display:flex;align-items:center;gap:5px;margin-top:5px;flex-wrap:wrap}
 .yc-tag{font-size:11px;color:var(--acc);background:var(--soft);border:1px solid var(--soft);
   padding:2px 8px;border-radius:999px;line-height:1.6}
 .yc-chip{font-size:11px;color:var(--ink-2);border:1px solid var(--line-strong);
@@ -88,29 +94,38 @@ body{color:var(--ink);
 .yc-run{image-rendering:pixelated;display:block}
 .yc-kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);
   border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.yc-kpi>div{background:var(--surface);padding:8px 8px 7px}
+.yc-kpi>div{background:var(--surface);padding:6px 8px 5px}
 .yc-kpi b{display:block;font-size:17px;font-weight:700;letter-spacing:-.4px;
   font-variant-numeric:tabular-nums;line-height:1.2}
 .yc-kpi b i{font-style:normal;font-size:11px;font-weight:400;color:var(--ink-3);margin-left:2px}
 .yc-kpi small{display:block;font-size:11px;color:var(--ink-3);margin-top:1px}
 .yc-kpi>div:first-child b{color:var(--acc)}
-.yc-band{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:7px 12px}
+.yc-band{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:6px 12px}
 .yc-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
-  font-size:11px;color:var(--ink-3);letter-spacing:.2px;margin-bottom:4px}
+  font-size:11px;color:var(--ink-3);letter-spacing:.2px;margin-bottom:3px}
 .yc-h em{font-style:normal;color:var(--ink-2);white-space:nowrap}
-.yc-h2{margin-top:6px}
+.yc-h2{margin-top:3px}
 .yc-svg{display:block;width:100%;height:auto}
-.yc-tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.yc-tile{display:flex;align-items:center;gap:8px;background:var(--surface);
-  border:1px solid var(--line);border-radius:14px;padding:6px 10px;min-height:50px}
-.yc-tile .pic{flex:0 0 44px;width:44px;height:40px}
-.yc-tile .pic svg{display:block}
-.yc-tile .txt{min-width:0}
-.yc-tile .v{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;
-  letter-spacing:-.3px;line-height:1.2}
-.yc-tile .v i{font-style:normal;font-size:11px;font-weight:400;color:var(--ink-3);margin-left:2px}
-.yc-tile .k{font-size:11px;color:var(--ink-3);margin-top:2px;line-height:1.3}
-.yc-fine{font-size:11px;line-height:1.65;color:var(--ink-3)}
+.yc-pb{display:grid;gap:1px;background:var(--line);border-radius:10px;overflow:hidden}
+.yc-pb>div{background:var(--surface-2);padding:4px 6px}
+.yc-pb b{display:block;font-size:11px;font-weight:400;color:var(--ink-3);line-height:1.3}
+.yc-pb span{display:block;font-size:14px;font-weight:700;letter-spacing:-.3px;
+  font-variant-numeric:tabular-nums;line-height:1.25;margin-top:1px}
+.yc-pb>div:last-child span{color:var(--acc)}
+.yc-zbar{display:flex;height:8px;gap:2px;margin-top:2px}
+.yc-zbar i{display:block;height:100%;background:var(--acc);border-radius:2px}
+.yc-pl{display:flex;gap:10px;align-items:center;margin-top:1px}
+.yc-gmap{flex:0 0 40px;width:40px;height:28px}
+.yc-cts{display:flex;flex-wrap:wrap;gap:2px 7px;min-width:0}
+.yc-cts span{font-size:11px;color:var(--ink-2);line-height:1.5;white-space:nowrap}
+.yc-cts span.more{color:var(--ink-3)}
+.yc-race{display:flex;align-items:baseline;gap:6px;font-size:11px;line-height:1.5;
+  margin-top:1px}
+.yc-race b{flex:0 0 30px;font-weight:400;color:var(--ink-3)}
+.yc-race em{flex:1;min-width:0;font-style:normal;color:var(--ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.yc-race span{flex:0 0 auto;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.yc-fine{font-size:11px;line-height:1.5;color:var(--ink-3)}
 .yc-fine b{color:var(--ink-2);font-weight:600}
 .yc-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;
   font-size:11px;color:var(--ink-3);border-top:1px solid var(--line);
@@ -138,6 +153,12 @@ def _num(v) -> str:
 def _short(s, n: int = 16) -> str:
     s = str(s or "").strip()
     return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def _ev_name(name: str) -> str:
+    """活动名去掉「城市 - 」前缀，只留赛事/活动本身。"""
+    n = str(name or "").strip()
+    return n.split(" - ", 1)[1].strip() if " - " in n else n
 
 
 # ---------------------------------------------------------------------------
@@ -220,102 +241,17 @@ def _grid_svg(f) -> str:
         allp = sorted(allp, key=lambda p: ((p[0] * 73856093) ^ (p[1] * 19349663)) & 0x7FFFFFFF)[:cap]
     gw = max(1, j1 - j0 + 1)
     gh = max(1, i1 - i0 + 1)
-    s = min((TILE_W - 3) / gw, (TILE_H - 3) / gh)
+    s = min((GRID_W - 3) / gw, (GRID_H - 3) / gh)
     cell = max(1.2, s * 0.84)
-    ox = (TILE_W - gw * s) / 2
-    oy = (TILE_H - gh * s) / 2
+    ox = (GRID_W - gw * s) / 2
+    oy = (GRID_H - gh * s) / 2
     rects = []
     for i, j in allp:
         x = ox + (j - j0) * s
         y = oy + (i1 - i) * s
         rects.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{cell:.1f}" height="{cell:.1f}" rx=".5"/>')
-    return (f'<svg viewBox="0 0 {TILE_W} {TILE_H}" width="{TILE_W}" height="{TILE_H}" aria-hidden="true">'
+    return (f'<svg viewBox="0 0 {GRID_W} {GRID_H}" width="{GRID_W}" height="{GRID_H}" aria-hidden="true">'
             f'<g fill="var(--acc)" fill-opacity=".72">{"".join(rects)}</g></svg>')
-
-
-def _clock_svg(sh) -> str:
-    """24 辐条钟盘：辐条长度 = 该小时出发次数，众数小时最亮。"""
-    vals = [int(v or 0) for v in (sh or [])[:24]]
-    if not vals or sum(vals) <= 0:
-        return ""
-    c = (TILE_W / 2, TILE_H / 2)
-    mx = max(vals)
-    segs = []
-    for h, v in enumerate(vals):
-        if v <= 0:
-            continue
-        ang = math.radians((h + 0.5) * 15 - 90)
-        r1 = 9.5
-        r2 = r1 + 2.5 + (v / mx) * 6.5
-        x1 = c[0] + math.cos(ang) * r1
-        y1 = c[1] + math.sin(ang) * r1
-        x2 = c[0] + math.cos(ang) * r2
-        y2 = c[1] + math.sin(ang) * r2
-        op = 0.32 + 0.63 * (v / mx)
-        segs.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
-                    f'stroke-opacity="{op:.2f}"/>')
-    return (f'<svg viewBox="0 0 {TILE_W} {TILE_H}" width="{TILE_W}" height="{TILE_H}" aria-hidden="true">'
-            f'<circle cx="{c[0]:.1f}" cy="{c[1]:.1f}" r="8.6" fill="none" '
-            'stroke="var(--line-strong)" stroke-width=".8"/>'
-            f'<g stroke="var(--acc)" stroke-width="2" stroke-linecap="round">{"".join(segs)}</g>'
-            '</svg>')
-
-
-def _zones_svg(z) -> str:
-    """强度三段环：同色相三档透明度（easy 实 → it 淡），不引入第二强调色。"""
-    easy = float(z.get("easy") or 0)
-    thr = float(z.get("thr") or 0)
-    it = float(z.get("it") or 0)
-    tot = easy + thr + it
-    if tot <= 0:
-        return ""
-    cx, cy, r = TILE_W / 2, TILE_H / 2, 14.8
-    circ = 2 * math.pi * r
-    segs = []
-    off = 0.0
-    for frac, op in ((easy / tot, .95), (thr / tot, .62), (it / tot, .34)):
-        if frac <= 0:
-            continue
-        dash = frac * circ
-        segs.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r}" fill="none" '
-                    f'stroke="var(--acc)" stroke-opacity="{op}" stroke-width="5" '
-                    f'stroke-dasharray="{dash:.2f} {circ:.2f}" '
-                    f'stroke-dashoffset="{-off:.2f}" transform="rotate(-90 {cx:.1f} {cy:.1f})"/>')
-        off += dash
-    return (f'<svg viewBox="0 0 {TILE_W} {TILE_H}" width="{TILE_W}" height="{TILE_H}" aria-hidden="true">'
-            f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="{r}" fill="none" '
-            'stroke="var(--line)" stroke-width="5"/>'
-            + "".join(segs) + '</svg>')
-
-
-def _pb_svg(pb) -> str:
-    """PB 四条：横条长度按配速相对 3:20–6:00 的位置，快的更长。"""
-    items = sorted(pb, key=lambda p: float(p.get("distance") or 0))[:4]
-    bars = []
-    for k, p in enumerate(items):
-        pace = float(p.get("pace") or 0)
-        if pace <= 0:
-            continue
-        frac = max(0.18, min(1.0, (360 - pace) / 160.0))
-        y = 5.5 + k * 8.4
-        w = 4 + frac * (TILE_W - 7)
-        op = max(0.3, 0.9 - k * 0.18)
-        bars.append(f'<rect x="3.5" y="{y:.1f}" width="{w:.1f}" height="3.6" rx="1.8" '
-                    f'fill="var(--acc)" fill-opacity="{op:.2f}"/>')
-    if not bars:
-        return ""
-    return (f'<svg viewBox="0 0 {TILE_W} {TILE_H}" width="{TILE_W}" height="{TILE_H}" aria-hidden="true">'
-            + "".join(bars) + '</svg>')
-
-
-def _pb_txt(pb) -> str:
-    names = {5.0: "5K", 10.0: "10K", 21.0975: "半马", 42.195: "全马"}
-    out = []
-    for p in sorted(pb, key=lambda p: float(p.get("distance") or 0))[:1]:
-        d = round(float(p.get("distance") or 0), 4)
-        nm = names.get(d) or f"{d:.0f}K"
-        out.append(f"{nm} {_dur(p.get('sec') or 0)}")
-    return " · ".join(out)
 
 
 def _profile_svg(prof) -> str:
@@ -327,13 +263,13 @@ def _profile_svg(prof) -> str:
             continue
     if len(pts) < 2:
         return ""
-    W, H = BAND_W, 28
+    W, H = BAND_W, PROF_H
     x1 = max(p[0] for p in pts) or 1.0
     y0 = min(p[1] for p in pts)
     y1 = max(p[1] for p in pts)
     rng = max(1.0, y1 - y0)
     line = " ".join(
-        f"{2 + p[0] / x1 * (W - 4):.1f},{H - 2 - (p[1] - y0) / rng * (H - 8):.1f}"
+        f"{2 + p[0] / x1 * (W - 4):.1f},{H - 2 - (p[1] - y0) / rng * (H - 6):.1f}"
         for p in pts)
     return (f'<svg class="yc-svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" aria-hidden="true">'
             f'<line x1="2" y1="{H - 1.5}" x2="{W - 2}" y2="{H - 1.5}" '
@@ -408,65 +344,107 @@ def _band(f) -> str:
     return '<div class="yc-band">' + "".join(blocks) + '</div>'
 
 
-def _tile(pic: str, val: str, unit: str, cap: str) -> str:
-    p = f'<div class="pic">{pic}</div>' if pic else ""
-    return ('<div class="yc-tile">' + p +
-            f'<div class="txt"><div class="v">{val}<i>{unit}</i></div>'
-            f'<div class="k">{esc(cap)}</div></div></div>')
-
-
-def _tiles(f) -> str:
-    """四块独有差异；缺图的前四条依次由「单次最长 / 周末占比 / 平均每次 / 爬升密度」补位。"""
-    out = []
-    if f.map_cells:
-        km2 = f"约 {f.map_km2:.0f} km²" if f.map_km2 else f"最集中的 {f.map_other + 1} 片"
-        out.append(_tile(_grid_svg(f), f"{int(f.cells):,}", "格", km2))
-    sh = list(f.start_hours or [])
-    if sh and sum(sh) > 0:
-        h = max(range(len(sh)), key=lambda i: sh[i])
-        cap = "最常出发"
-        out.append(_tile(_clock_svg(sh), f"{h:02d}", "时", cap))
-    z = f.zones or {}
-    if z:
-        easy = float(z.get("easy") or 0)
-        thr = float(z.get("thr") or 0)
-        out.append(_tile(_zones_svg(z), f"{easy * 100:.0f}", "%",
-                         "轻松跑为主"))
-    if f.pb:
-        out.append(_tile(_pb_svg(f.pb), f"{len(f.pb)}", "项", _pb_txt(f.pb)))
-    if len(out) < 4 and (f.longest or {}).get("km"):
-        lo = f.longest
-        out.append(_tile("", f"{float(lo['km']):.1f}", "km",
-                         "单次最长 · " + _md(lo.get("date") or "")))
-    if len(out) < 4 and f.weekend_km:
-        out.append(_tile("", f"{f.weekend_km * 100:.0f}", "%", "里程在周末"))
-    if len(out) < 4 and f.runs:
-        out.append(_tile("", f"{f.run_km / max(1, f.runs):.1f}", "km", "平均每次"))
-    if len(out) < 4 and f.climb_per_km:
-        out.append(_tile("", f"{f.climb_per_km:.0f}", "m/km", "平均每公里爬升"))
-    if not out:
+def _pb_band(f) -> str:
+    """全年最快：5K/10K/半马/全马 逐项列出成绩，有几项列几项。"""
+    pb = sorted((f.pb or []), key=lambda p: float(p.get("distance") or 0))[:4]
+    if not pb:
         return ""
-    return '<div class="yc-tiles">' + "".join(out[:4]) + '</div>'
-
-
-def _bigday(f) -> str:
-    lo = f.longest or {}
-    if not lo or not float(lo.get("km") or 0):
-        return ""
-    bd = f.big_day or {}
-    head = f'{_md(lo.get("date") or "")} · {float(lo["km"]):.1f} km'
-    if lo.get("hours"):
-        head += f' · {float(lo["hours"]):.1f} h'
-    if lo.get("ascent"):
-        head += f' · +{int(lo["ascent"]):,} m'
-    svg = _profile_svg(bd.get("profile") or [])
+    cells = []
+    for p in pb:
+        d = round(float(p.get("distance") or 0), 4)
+        nm = PB_NAMES.get(d) or f"{d:.0f}K"
+        cells.append(f'<div><b>{nm}</b><span>{_dur(p.get("sec") or 0)}</span></div>')
+    if int(f.pb_improved or 0) > 0:
+        right = f'<em>{int(f.pb_improved)} 项比去年快</em>'
+    else:
+        right = '<em>各距离最快</em>'
     return ('<div class="yc-band">'
-            f'<div class="yc-h"><span>大日子</span><em>{esc(head)}</em></div>'
-            f'{svg}</div>')
+            f'<div class="yc-h"><span>全年最快 · {len(pb)} 项</span>{right}</div>'
+            f'<div class="yc-pb" style="grid-template-columns:repeat({len(pb)},1fr)">'
+            + "".join(cells) + '</div></div>')
+
+
+def _zone_band(f) -> str:
+    """强度结构：三段堆叠条 + 三段百分比（轻松/阈值/间歇）。"""
+    z = f.zones or {}
+    easy, thr, it = (max(0.0, float(z.get(k) or 0)) for k in ("easy", "thr", "it"))
+    tot = easy + thr + it
+    if tot <= 0:
+        return ""
+    return ('<div class="yc-band">'
+            '<div class="yc-h"><span>强度结构</span>'
+            f'<em>轻松 {easy / tot * 100:.0f}% · 阈值 {thr / tot * 100:.0f}% · '
+            f'间歇 {it / tot * 100:.0f}%</em></div>'
+            '<div class="yc-zbar">'
+            f'<i style="flex:{easy:.3f};opacity:.95"></i>'
+            f'<i style="flex:{thr:.3f};opacity:.62"></i>'
+            f'<i style="flex:{it:.3f};opacity:.34"></i>'
+            '</div></div>')
+
+
+def _places_band(f) -> str:
+    """跑过的城市 + 今年比赛（城市·赛事名·距离）+ 大日子海拔剖面。"""
+    cities = f.cities or []
+    races = list(f.races or [])
+    lo = f.longest or {}
+    bd = f.big_day or {}
+    if not cities and not races and not (lo.get("km")):
+        return ""
+
+    # 头行：左「N 座城市 · M 场赛事」，右「格子 · 面积」
+    left = []
+    if cities:
+        left.append(f"{len(cities)} 座城市")
+    if races:
+        left.append(f"{len(races)} 场赛事")
+    right = []
+    if f.cells:
+        right.append(f"{int(f.cells):,} 格")
+    if f.map_km2:
+        right.append(f"{f.map_km2:.0f} km²")
+    head = ('<div class="yc-h"><span>' + esc(" · ".join(left) or "大日子") + '</span>'
+            + (f'<em>{esc(" · ".join(right))}</em>' if right else '') + '</div>')
+
+    body = ""
+    if cities and f.map_cells:
+        names = [c.get("name") for c in cities[:6] if c.get("name")]
+        extra = len(cities) - len(names)
+        chips = "".join(f'<span>{esc(n)}</span>' for n in names)
+        if extra > 0:
+            chips += f'<span class="more">＋{extra}</span>'
+        body += (f'<div class="yc-pl"><div class="yc-gmap">{_grid_svg(f)}</div>'
+                 f'<div class="yc-cts">{chips}</div></div>')
+
+    # 比赛列表：大日子那场排第一（带剖面），其余按日期倒序，最多 4 行
+    big_ev = _ev_name(lo.get("name") or "") if lo else ""
+    rs = sorted(races, key=lambda r: str(r.get("date") or ""), reverse=True)
+    big_r = next((r for r in rs if str(r.get("name") or "") == big_ev), None)
+    if big_r:
+        rs = [big_r] + [r for r in rs if r is not big_r]
+    elif lo and float(lo.get("km") or 0):
+        rs = [{"date": lo.get("date") or "",
+               "city": yearreport.city_of(lo.get("name") or ""),
+               "name": big_ev, "km": float(lo.get("km") or 0)}] + rs
+    for r in rs[:4]:
+        d = str(r.get("date") or "")
+        mon = f"{int(d[5:7])} 月" if len(d) >= 7 and d[5:7].isdigit() else ""
+        city = str(r.get("city") or "")
+        nm = str(r.get("name") or "")
+        km = float(r.get("km") or 0)
+        pre = f"{city} · " if city else ""
+        body += (f'<div class="yc-race"><b>{mon}</b>'
+                 f'<em>{esc(pre + nm)}</em>'
+                 + (f'<span>{km:.1f} km</span>' if km > 0 else '') + '</div>')
+        if r is big_r:
+            body += _profile_svg(bd.get("profile") or [])
+
+    if not body:
+        return ""
+    return '<div class="yc-band">' + head + body + '</div>'
 
 
 def _fine(f, kw) -> str:
-    """注脚两行：第一行出勤/周数/长距离/夜跑，第二行建议采纳或关键词证据。"""
+    """注脚两行：出勤/周数/长距离/常出发时刻 + 建议采纳或关键词证据。"""
     bits = []
     if f.days:
         bits.append(f'出勤 <b>{f.active_days / f.days * 100:.0f}%</b>')
@@ -474,21 +452,24 @@ def _fine(f, kw) -> str:
         bits.append(f'<b>{int(f.weeks)}</b> 周有跑')
     if f.long25:
         bits.append(f'<b>{int(f.long25)}</b> 次 ≥25 km')
-    if f.night >= 0.05:
-        bits.append(f'夜跑 <b>{f.night * 100:.0f}%</b>')
+    sh = list(f.start_hours or [])
+    if sh and sum(sh) > 0:
+        h = max(range(len(sh)), key=lambda i: sh[i])
+        bits.append(f'常 <b>{h:02d}</b> 时出发')
     line1 = " · ".join(bits)
 
     line2 = ""
     m = f.memory or {}
-    if int(m.get("decisions") or 0) > 0:
+    # 建议条目太少（<10）不做「采纳率/最常听到」——几个样本撑不起一个结论
+    if int(m.get("decisions") or 0) >= 10:
         line2 = f'收到 <b>{int(m["decisions"])}</b> 条建议'
         rate = m.get("adoption_rate")
         if rate is not None:
             line2 += f'，采纳率 <b>{float(rate):.0f}%</b>'
         top = _short(m.get("top_headline"), 14)
-        if top and int(m["decisions"]) >= 10:
+        if top:
             line2 += " · 最常听到：" + esc(top)
-    elif (kw or {}).get("secondary"):
+    if not line2 and (kw or {}).get("secondary"):
         ev = str((kw["secondary"][0] or {}).get("evidence") or "").strip()
         if ev:
             line2 = esc(_short(ev, 26))
@@ -514,8 +495,8 @@ def build(f, kw, generated: dt.datetime | None = None) -> str:
     """由 Facts + keywords 生成整张图的 HTML（1080×1920，内部 360×640 逻辑）。"""
     generated = generated or dt.datetime.now()
     body = "".join([
-        _head(f, kw), _kpi(f), _band(f), _tiles(f),
-        _bigday(f), _fine(f, kw), _foot(f, generated),
+        _head(f, kw), _kpi(f), _band(f), _pb_band(f), _zone_band(f),
+        _places_band(f), _fine(f, kw), _foot(f, generated),
     ])
     return ('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
             f'<title>{int(f.year)} 年度总成绩单</title>'

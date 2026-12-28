@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import re
 import statistics
 from dataclasses import dataclass, field
 
@@ -123,6 +124,8 @@ class Facts:
     load_weekly: list = field(default_factory=list) # 周 km / load / CTL
     body: dict = field(default_factory=dict)        # 睡眠/HRV/RHR/体重
     memory: dict = field(default_factory=dict)      # 全年建议/回应（memory.period_summary）
+    cities: list = field(default_factory=list)       # [{name, km, count}] 按里程倒序
+    races: list = field(default_factory=list)        # [{date, city, name, km, hours}] 按日期
     first_year: int = 0
     note: str = ""
 
@@ -257,6 +260,7 @@ def collect(store, year: int, today: dt.date | None = None) -> Facts:
     f.first_marathon = _first_marathon(store, runs, year)
     _scan_details(store, year, f, rows)
     _body_stats(store, year, f)
+    _places(rows, f)
     # 全年建议回放（周复盘同一条链：decision_log + decision_feedback）。
     # 读不到 memory 就给空 dict，年报其余屏照常出。
     try:
@@ -268,6 +272,71 @@ def collect(store, year: int, today: dt.date | None = None) -> Facts:
     except Exception:              # noqa: BLE001 - 没有记忆层不影响年报
         f.memory = {}
     return f
+
+
+# 城市/赛事：活动名是佳明自动命名（「福州市 - 2026福州马拉松」/「西安市 跑步」），
+# 首段是城市，` - ` 后是自定义/赛事名。只做字符串解析，不做逆地理编码。
+_PLACE_SUF = ("自治州", "市", "县", "区", "盟", "州")
+_ETHNIC = re.compile("(?:" + "|".join((
+    "维吾尔", "哈萨克", "柯尔克孜", "乌孜别克", "塔吉克", "塔塔尔", "俄罗斯",
+    "鄂温克", "鄂伦春", "达斡尔", "蒙古", "回", "藏", "苗", "彝", "壮",
+    "布依", "朝鲜", "满", "侗", "瑶", "白", "土家", "哈尼", "傣", "黎",
+    "傈僳", "佤", "畲", "高山", "拉祜", "水", "东乡", "纳西", "景颇",
+    "仫佬", "羌", "布朗", "撒拉", "毛南", "仡佬", "锡伯", "阿昌", "普米",
+    "怒", "德昂", "保安", "裕固", "京", "独龙", "赫哲", "门巴", "珞巴", "基诺",
+)) + ")族$")
+_RACE_KW = ("马拉松", "半马", "全马", "半程", "挑战赛", "越野赛", "越野跑",
+            "接力", "路跑", "精英赛", "公开赛", "山径", "跑山", "杯")
+
+
+def city_of(name: str) -> str:
+    """活动名首段的城市名：「扬州市 - 2026中国银行扬州半程马拉松」→「扬州」。"""
+    n = str(name or "").strip()
+    if not n:
+        return ""
+    head = re.split(r"\s+-\s+|\s+", n, maxsplit=1)[0]
+    for suf in _PLACE_SUF:
+        if head.endswith(suf) and len(head) > len(suf):
+            head = head[: -len(suf)]
+            if suf == "自治州":
+                while _ETHNIC.search(head):
+                    head = _ETHNIC.sub("", head, count=1)
+            return head if 1 < len(head) <= 8 else ""
+    return ""
+
+
+def race_of(name: str) -> str:
+    """赛事名：` - ` 后的名字里带赛事关键词才算（「W1 周二 10km@E」不算）。"""
+    n = str(name or "")
+    if " - " not in n:
+        return ""
+    ev = n.split(" - ", 1)[1].strip()
+    return ev if ev and any(k in ev for k in _RACE_KW) else ""
+
+
+def _places(rows: list, f: Facts) -> None:
+    """全年城市账（按里程倒序）与比赛清单（按日期）。"""
+    km: dict[str, float] = {}
+    cnt: dict[str, int] = {}
+    races: dict[tuple, dict] = {}
+    for r in rows:
+        nm = str(r.get("name") or "")
+        c = city_of(nm)
+        d = _num(r.get("distance_m")) / 1000.0
+        if c:
+            km[c] = km.get(c, 0.0) + d
+            cnt[c] = cnt.get(c, 0) + 1
+        ev = race_of(nm)
+        if ev:
+            day = str(r.get("date") or "")[:10]
+            key = (day, ev)
+            if key not in races:
+                races[key] = {"date": day, "city": c, "name": ev,
+                              "km": round(d, 1),
+                              "hours": round(_num(r.get("duration_s")) / 3600.0, 2)}
+    f.cities = [{"name": k, "km": round(km[k], 1), "count": cnt[k]}
+                for k in sorted(km, key=lambda x: (-km[x], x))]
+    f.races = [races[k] for k in sorted(races)]
 
 
 def _best_efforts(store, runs: list, year: int) -> list:
