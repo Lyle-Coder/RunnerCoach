@@ -13213,8 +13213,14 @@ def run() -> int:
     # 贴边容差：活动结束 32 秒后拍的视频（2026-12-27 福州马拉松：07:31:06 出发、
     # 10645 s 完赛=10:28:31，视频 10:29:03 拍）曾被 ±30 秒窗口判成「不在活动时段」，
     # 位置被丢到整场正中（HUD 停在 86:42）。容差放宽到 5 分钟并贴到轨迹头/尾。
-    assert "SEG_EDGE_TOL" in _ov26 and "t_a = min(max(t_a, 0.0), dur)" in _ov26, \
+    assert "SEG_EDGE_TOL" in _ov26 and "t_a = track_end" in _ov26, \
         "活动头尾外几十秒的素材又会被判「不在时段」并居中（赛后视频位置全错）"
+    # route 时间轴终点可能比活动计时长（2026 福州马拉松：计时 10645 s=2:57:25，
+    # GPS 轨迹到 10705 s；42.57 km 在轨迹终点，计时结束那一刻只有 42.3 km）。
+    # 完赛后拍的素材必须贴到轨迹终点，总长/进度也按轨迹轴，否则终点画面
+    # 距离永远差几百米（用户报「全马终点距离才 41.88 km」）。
+    assert "track_end" in _ov26 and "track_dur" in _ov26, \
+        "HUD 时间轴又只认 duration_s：全马终点距离会停在 42.3 km（差几百米）"
     from garmin_cn import overlay as _OVB
     _t0s = 1798450000.0
     _brow = {"name": "测试", "date": "2026-12-27",
@@ -13249,6 +13255,24 @@ def run() -> int:
     _nt = _ovb_at(None)
     assert _nt and _nt["segWhy"] == "no_time" and _nt["approx"] is True, \
         "没有拍摄时间的素材没标估算"
+    _brt2 = dict(_brt, t=[0, 100, 230], d=[0, 200, 460])
+    _bdet2 = {"route": _brt2, "series": {"points": []}, "weather": None}
+
+    def _ovb2(tu):
+        _it = [{"id": "cT", "kind": "video", "exists": True, "name": "t",
+                "path": "C:/x/t.mp4", "dur": 57.0, "w": 1080, "h": 1920,
+                "rotate": 0,
+                "t_utc": (None if tu is None else (_t0s + tu) * 1000.0)}]
+        with _mock.patch.object(_OVB, "load", return_value=(_brow, _bdet2)), \
+                _mock.patch.object(_OVB, "_hrmax", return_value=185), \
+                _mock.patch("garmin_cn.appapi.clips_list",
+                            return_value={"ok": True, "items": _it}):
+            return _OVB.build("aT", "cT", web=False)
+
+    _t2 = _ovb2(232.0)     # 计时 200 s 已过，轨迹到 230 s
+    assert _t2 and _t2["segA"] == 230.0 and _t2["dur"] == 230.0 \
+        and _t2["d"][-1] == 460.0 and _t2["approx"] is False, \
+        "完赛后拍的素材没贴到轨迹终点（距离到不了手表总里程）或总长没用轨迹轴"
     assert '?v={ver}' in _ov26 or "?v=" in _ov26, \
         "视频地址没带 ?v=：转码后同 URL 会命中浏览器缓存，看到的还是旧的 74MB 那份"
     _tc26 = (ROOT / "garmin_cn/transcode.py").read_text(encoding="utf-8")

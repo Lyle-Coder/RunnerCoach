@@ -230,8 +230,17 @@ def build(aid: str, clip_id: str = "", web: bool = True,
 
     start_ts = str(row.get("start_ts") or "")
     t_start = _secs(start_ts.split(" ")[-1]) if start_ts else 0
-    dur = _f(row.get("duration_s"))
+    dur = _f(row.get("duration_s"))          # 活动表计时时长（成绩口径）
     total = _f(row.get("distance_m"))
+    # 轨迹时间轴的终点：`route.t` 是 GPS elapsed 秒，可能比活动计时长出一截
+    # （2026 福州马拉松：计时 10645 s = 2:57:25，polyline 时间轴到 10705 s；
+    # 42.57 km 在 10705 s 处，计时结束那一刻只有 42.3 km）。HUD 的取样、进度、
+    # 「用时 / 总长」必须统一按**轨迹轴**走，否则终点画面距离永远差几百米
+    # （用户报「全马终点距离才 41.88 km」）。
+    track_end = _f((rt.get("t") or [0])[-1]) if rt.get("t") else 0.0
+    if track_end <= 0 or track_end < dur:
+        track_end = dur
+    track_dur = track_end
 
     # 视频在整场里的区间（秒）。没有拍摄时间就摆在正中，页面会标「位置为估算」。
     approx = False
@@ -249,23 +258,26 @@ def build(aid: str, clip_id: str = "", web: bool = True,
     SEG_EDGE_TOL = 300.0
     if clip and clip.get("t_utc") and base > 0:
         t_a = _utc_sec(clip["t_utc"]) - base
-        if t_a < -SEG_EDGE_TOL or t_a > dur + SEG_EDGE_TOL:
+        if t_a < -SEG_EDGE_TOL or t_a > track_end + SEG_EDGE_TOL:
             # 不在本次活动时段内：如实说差多少，别默默居中让人以为对上了
-            seg_gap = t_a - min(max(t_a, 0.0), dur)
+            seg_gap = t_a - min(max(t_a, 0.0), track_end)
             seg_why = "before" if t_a < 0 else "after"
-            t_a, approx = dur / 2 - 120, True
-        else:
-            # 贴着活动头/尾：位置夹在 [0, dur]，HUD 会停在起点/完赛数据
-            # （页面和 PanelHud 的取样在两端本来就 clamp）；与边界的差留给
-            # 校准框提示（「与活动相差约 N 秒」），不标「位置是估算」。
-            if t_a < 0:
-                seg_gap = -t_a
-            elif t_a > dur:
-                seg_gap = t_a - dur
-            t_a = min(max(t_a, 0.0), dur)
+            t_a, approx = track_end / 2 - 120, True
+        elif t_a < 0:
+            # 起跑前热身：贴到起点
+            seg_gap = -t_a
+            t_a = 0.0
+        elif t_a > dur:
+            # 已过活动计时终点（完赛后才拍的）：贴到**轨迹终点**，HUD 停在
+            # 完赛数据（用时 = 总长、距离 = 手表总里程）。若比轨迹终点还晚，
+            # 差值留给校准框提示（「与活动相差约 N 秒」），不标「位置是估算」。
+            seg_gap = max(0.0, t_a - track_end)
+            t_a = track_end
+        elif t_a > track_end:
+            t_a = track_end
     else:
         seg_why = "no_time"
-        t_a, approx = dur / 2 - 120, True
+        t_a, approx = track_end / 2 - 120, True
 
     # ---- 画布方向跟着**素材**走 ------------------------------------------
     # 横拍（1920×1080）出 1920×1080 横版成片，竖拍出 1080×1920：画面铺满、
@@ -288,7 +300,7 @@ def build(aid: str, clip_id: str = "", web: bool = True,
         "date": str(row.get("date") or ""),
         "start": start_ts,
         "dateLabel": _date_label(str(row.get("date") or ""), t_start),
-        "dur": round(dur, 1), "dist": round(total, 1),
+        "dur": round(track_dur, 1), "dist": round(total, 1),
         "t": rt["t"], "d": rt["d"], "hr": rt["hr"], "v": rt["v"], "cad": cad,
         # 心率区间判定用（Z1–Z5）。为 0 时 HUD 不上区间色，不猜。
         "hrmax": _hrmax(),
