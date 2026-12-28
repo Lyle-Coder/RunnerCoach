@@ -52,7 +52,7 @@ P = {
     "sh": "#232D48", "sh_h": "#3A4A72",
     "bib": "#F7F9FD", "txt": "#1B2233", "gold": "#E9C46A",
     "gl": "#2ED0F4", "gl_d": "#1190C8", "gl_h": "#D6FAFF",
-    "shoe": "#F6F7FB", "shoe_d": "#C4CDE0", "sole": "#FF9FBC", "sole_d": "#D9708F",
+    "shoe": "#F6F7FB", "shoe_d": "#C4CDE0", "sole": "#F2504A", "sole_d": "#B8362F",
     "sock": "#FDFDFE",
 }
 
@@ -125,6 +125,30 @@ def build() -> list[list[tuple | None]]:
     def put(x, y, k):
         if 0 <= x < 36 and 0 <= y < 43 and out[y][x] is not None:
             out[y][x] = rgb(k)
+
+    def setp(x, y, k):
+        if 0 <= x < 36 and 0 <= y < 43:
+            out[y][x] = rgb(k)
+
+    # ---- 黑色棒球帽反戴：帽檐从后脑（左侧）伸出；前额露出 ----
+    for x, k in ((15, "hair"), (16, "hair_h")):
+        setp(x, 2, k)
+    for x in (13, 14, 15, 16):
+        setp(x, 3, "hair")
+    for x in (13, 14, 15, 16):
+        setp(x, 4, "hair_h" if x <= 14 else "hair")
+    setp(13, 3, "hair_h")                    # 帽檐上沿一点高光
+    for x, y in ((23, 3), (24, 3)):          # 反戴不挡前额：额头露出来
+        put(x, y, "skin")
+
+    # ---- 无袖背心：肩头露皮肤，两侧袖口内收 ----
+    for x, y in ((13, 10), (14, 10), (13, 11), (14, 11), (14, 12), (15, 12)):
+        put(x, y, "skin")
+    for x, y in ((22, 10), (23, 10), (22, 11), (23, 11), (22, 12), (23, 12)):
+        put(x, y, "skin")
+    # 肩带下沿压一格暗肤，读出「腋下/袖口」而不是袖子
+    for x, y in ((14, 13), (15, 13), (22, 13), (23, 13)):
+        put(x, y, "skin_d")
 
     # ---- 墨镜（脸部 y5-6，朝右） ----
     for x, k in ((20, "gl"), (21, "gl"), (22, "gl"), (23, "gl_h")):
