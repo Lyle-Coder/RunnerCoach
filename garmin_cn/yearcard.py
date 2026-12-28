@@ -33,6 +33,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from pathlib import Path
 
@@ -45,9 +46,10 @@ TH = THEMES[11]                 # 总成绩单章节色：整张图只用这一�
 
 # 图形带 / 小图的统一尺寸（viewBox 宽高，逻辑 px）
 BAND_W = 296
-MONTH_H = 34
-CTL_H = 20
-GRID_W, GRID_H = 40, 22
+MONTH_H = 24
+CTL_H = 14
+# 中国版图（「跑过哪些省份」）高度，逻辑 px；宽度按经纬跨度算出来
+MAP_H = 84
 
 # 四个标准距离 → 显示名
 PB_NAMES = {5.0: "5K", 10.0: "10K", 21.0975: "半马", 42.195: "全马"}
@@ -82,47 +84,54 @@ body{color:var(--ink);
 .yc-main{min-width:0}
 .yc-side{flex:0 0 auto}
 .yc-kick{font-size:11px;letter-spacing:1.2px;color:var(--acc);opacity:.86}
-.yc-big{font-size:40px;font-weight:700;letter-spacing:-1.6px;line-height:1;
-  font-variant-numeric:tabular-nums;margin-top:7px}
+.yc-big{font-size:36px;font-weight:700;letter-spacing:-1.4px;line-height:1;
+  font-variant-numeric:tabular-nums;margin-top:4px}
 .yc-big .u{font-size:14px;color:var(--ink-3);font-weight:400;margin-left:4px;letter-spacing:0}
-.yc-lead{font-size:12px;line-height:1.55;color:var(--ink-2);margin-top:4px}
-.yc-tags{display:flex;align-items:center;gap:5px;margin-top:5px;flex-wrap:wrap}
+.yc-lead{font-size:12px;line-height:1.5;color:var(--ink-2);margin-top:3px}
+.yc-tags{display:flex;align-items:center;gap:5px;margin-top:3px;flex-wrap:wrap}
 .yc-tag{font-size:11px;color:var(--acc);background:var(--soft);border:1px solid var(--soft);
-  padding:2px 8px;border-radius:999px;line-height:1.6}
+  padding:1px 8px;border-radius:999px;line-height:1.5}
 .yc-chip{font-size:11px;color:var(--ink-2);border:1px solid var(--line-strong);
-  padding:2px 8px;border-radius:999px;line-height:1.6}
+  padding:1px 8px;border-radius:999px;line-height:1.5}
 .yc-run{image-rendering:pixelated;display:block}
 .yc-kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);
   border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.yc-kpi>div{background:var(--surface);padding:6px 8px 5px}
+.yc-kpi>div{background:var(--surface);padding:4px 8px 4px}
 .yc-kpi b{display:block;font-size:17px;font-weight:700;letter-spacing:-.4px;
-  font-variant-numeric:tabular-nums;line-height:1.2}
+  font-variant-numeric:tabular-nums;line-height:1.15}
 .yc-kpi b i{font-style:normal;font-size:11px;font-weight:400;color:var(--ink-3);margin-left:2px}
-.yc-kpi small{display:block;font-size:11px;color:var(--ink-3);margin-top:1px}
+.yc-kpi small{display:block;font-size:11px;color:var(--ink-3);line-height:1.3}
 .yc-kpi>div:first-child b{color:var(--acc)}
-.yc-band{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:6px 12px}
+.yc-band{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:5px 12px}
 .yc-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
-  font-size:11px;color:var(--ink-3);letter-spacing:.2px;margin-bottom:3px}
+  font-size:11px;color:var(--ink-3);letter-spacing:.2px;margin-bottom:2px}
 .yc-h em{font-style:normal;color:var(--ink-2);white-space:nowrap}
-.yc-h2{margin-top:3px}
+.yc-h2{margin-top:2px}
 .yc-svg{display:block;width:100%;height:auto}
 .yc-pb{display:grid;gap:1px;background:var(--line);border-radius:10px;overflow:hidden}
-.yc-pb>div{background:var(--surface-2);padding:4px 6px}
-.yc-pb b{display:block;font-size:11px;font-weight:400;color:var(--ink-3);line-height:1.3}
+.yc-pb>div{background:var(--surface-2);padding:2px 6px}
+.yc-pb b{display:block;font-size:11px;font-weight:400;color:var(--ink-3);line-height:1.2}
 .yc-pb b i.up{font-style:normal;font-weight:400;color:var(--acc);margin-left:2px}
 .yc-pb span{display:block;font-size:14px;font-weight:700;letter-spacing:-.3px;
-  font-variant-numeric:tabular-nums;line-height:1.25;margin-top:1px}
+  font-variant-numeric:tabular-nums;line-height:1.2}
 .yc-pb>div:last-child span{color:var(--acc)}
-.yc-zbar{display:flex;height:8px;gap:2px;margin-top:2px}
+.yc-zbar{display:flex;height:7px;gap:2px;margin-top:1px}
 .yc-zbar i{display:block;height:100%;background:var(--acc);border-radius:2px}
 .yc-pl{display:flex;gap:10px;align-items:center;margin-top:1px}
-.yc-gmap{flex:0 0 40px;width:40px;height:22px}
+.yc-geo{display:flex;gap:10px;align-items:center;margin-top:1px}
+.yc-map{flex:0 0 auto;height:84px}
+.yc-side2{flex:1 1 auto;min-width:0}
+.yc-pv{display:flex;flex-wrap:wrap;gap:2px 4px}
+.yc-pv span{font-size:11px;line-height:1.42;color:var(--acc);background:var(--soft);
+  border:1px solid var(--soft);border-radius:6px;padding:0 4px;white-space:nowrap}
+.yc-pv span.more,.yc-cts span.more{color:var(--ink-3);background:none;border-color:transparent}
 .yc-cts{display:flex;flex-wrap:wrap;gap:2px 7px;min-width:0}
 .yc-cts span{font-size:11px;color:var(--ink-2);line-height:1.5;white-space:nowrap}
 .yc-cts span.more{color:var(--ink-3)}
+.yc-side2 .yc-cts{margin-top:3px;flex-wrap:nowrap;overflow:hidden;height:16px}
 .yc-rcs{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:3px}
 .yc-rc{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;
-  padding:4px 7px 5px;min-width:0}
+  padding:3px 7px 4px;min-width:0}
 .yc-rct{display:flex;align-items:center;gap:4px}
 .yc-rct b{font-size:11px;font-weight:400;color:var(--ink-3)}
 .yc-rct i{font-style:normal;font-size:11px;color:var(--ink-2)}
@@ -130,13 +139,13 @@ body{color:var(--ink);
   color:var(--acc);background:var(--soft);border:1px solid var(--acc);
   border-radius:6px;padding:2px 4px;margin-left:auto;white-space:nowrap}
 .yc-rct u.up{background:var(--acc);color:var(--bg)}
-.yc-rcn{margin-top:2px;font-size:11px;line-height:1.35;color:var(--ink);
+.yc-rcn{margin-top:1px;font-size:11px;line-height:1.3;color:var(--ink);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.yc-fine{font-size:11px;line-height:1.5;color:var(--ink-3)}
+.yc-fine{font-size:11px;line-height:1.42;color:var(--ink-3)}
 .yc-fine b{color:var(--ink-2);font-weight:600}
 .yc-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;
   font-size:11px;color:var(--ink-3);border-top:1px solid var(--line);
-  padding-top:7px;margin-top:auto}
+  padding-top:5px;margin-top:auto}
 """
 
 
@@ -235,39 +244,130 @@ def _ctl_svg(f) -> str:
         '</svg>')
 
 
-def _grid_svg(f) -> str:
-    """探索格子点阵：直接用格子 id 的 i:j 网格坐标，不依赖底图。"""
-    pts = []
-    for c in (f.map_cells or []):
-        try:
-            i, j = str(c).split(":")
-            pts.append((int(i), int(j)))
-        except (TypeError, ValueError):
+_MAP_CACHE: dict = {}
+
+
+def _rings_path(rings, proj) -> str:
+    """多边形环 → 一条紧凑 path：坐标单位 0.1 逻辑 px，相对坐标用整数。"""
+    parts = []
+    for r in rings:
+        pts = []
+        for lon, lat in r:
+            q = proj(lon, lat)
+            if not pts or pts[-1] != q:
+                pts.append(q)
+        if len(pts) >= 2 and pts[0] == pts[-1]:
+            pts.pop()
+        if len(pts) < 3:
             continue
-    if not pts:
-        return ""
-    allp = sorted(set(pts))
-    i0 = min(p[0] for p in allp)
-    i1 = max(p[0] for p in allp)
-    j0 = min(p[1] for p in allp)
-    j1 = max(p[1] for p in allp)
-    cap = 900
-    if len(allp) > cap:
-        # 按格子坐标的确定性哈希抽样：每次渲染一致，分布也不偏
-        allp = sorted(allp, key=lambda p: ((p[0] * 73856093) ^ (p[1] * 19349663)) & 0x7FFFFFFF)[:cap]
-    gw = max(1, j1 - j0 + 1)
-    gh = max(1, i1 - i0 + 1)
-    s = min((GRID_W - 3) / gw, (GRID_H - 3) / gh)
-    cell = max(1.2, s * 0.84)
-    ox = (GRID_W - gw * s) / 2
-    oy = (GRID_H - gh * s) / 2
-    rects = []
-    for i, j in allp:
-        x = ox + (j - j0) * s
-        y = oy + (i1 - i) * s
-        rects.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{cell:.1f}" height="{cell:.1f}" rx=".5"/>')
-    return (f'<svg viewBox="0 0 {GRID_W} {GRID_H}" width="{GRID_W}" height="{GRID_H}" aria-hidden="true">'
-            f'<g fill="var(--acc)" fill-opacity=".72">{"".join(rects)}</g></svg>')
+        px, py = pts[0]
+        dv = []
+        for x, y in pts[1:]:
+            dv.append(f"{x - px} {y - py}")
+            px, py = x, y
+        parts.append(f"M{pts[0][0]} {pts[0][1]}l" + " ".join(dv) + "Z")
+    return "".join(parts)
+
+
+def _map_geom() -> dict:
+    """全国省级版图几何（静态缓存）：省界 path + 右下角南海诸岛插图。
+
+    坐标全部量化到 0.1 逻辑 px（viewBox 用整数，path 才能压到几 KB）。
+    版图数据来自 `chinamap`（DataV 官方省级边界简化版，含台湾、港澳、
+    南海诸岛九段线）；等距圆柱投影、中纬按 cos 修正，够看轮廓与点亮。
+    """
+    if _MAP_CACHE:
+        return _MAP_CACHE
+    from . import chinamap
+
+    polys = chinamap.polygons()
+    xs: list[float] = []
+    ys: list[float] = []
+    for rings in polys.values():
+        for r in rings:
+            for x, y in r:
+                xs.append(x)
+                ys.append(y)
+    lon0, lon1 = min(xs), max(xs)
+    lat0, lat1 = min(ys), max(ys)
+    k = math.cos(math.radians((lat0 + lat1) / 2))
+    h10 = MAP_H * 10
+    pad = 6
+    scale = (h10 - pad * 2) / (lat1 - lat0)
+    w10 = int(round((lon1 - lon0) * k * scale + pad * 2))
+
+    def proj(lon: float, lat: float) -> tuple[int, int]:
+        return (int(round(pad + (lon - lon0) * k * scale)),
+                int(round(pad + (lat1 - lat) * scale)))
+
+    paths: dict[str, str] = {}
+    for name, rings in polys.items():
+        d = _rings_path(rings, proj)
+        if d:
+            paths[name] = d
+
+    # 右下角插图：南海诸岛（九段线 + 岛礁点）
+    ilon0, ilon1 = 106.5, 123.5
+    ilat0, ilat1 = 2.5, 25.0
+    ih = 205
+    ik = math.cos(math.radians((ilat0 + ilat1) / 2))
+    isc = (ih - 14) / (ilat1 - ilat0)
+    iw = int(round((ilon1 - ilon0) * ik * isc + 14))
+
+    def iproj(lon: float, lat: float) -> tuple[int, int]:
+        return (int(round(7 + (lon - ilon0) * ik * isc)),
+                int(round(7 + (ilat1 - lat) * isc)))
+
+    dashes = []
+    for seg in chinamap.nine_dash():
+        if len(seg) < 2:
+            continue
+        a = iproj(*seg[0])
+        b = iproj(*seg[-1])
+        dashes.append(f"M{a[0]} {a[1]}L{b[0]} {b[1]}")
+    dashes = "".join(dashes)
+    seen: set[tuple[int, int]] = set()
+    dots: list[tuple[int, int]] = []
+    for dl, da in chinamap.SOUTH_DOTS:
+        key = (int(round(dl / 2.0)), int(round(da / 2.0)))
+        if key in seen:
+            continue
+        seen.add(key)
+        dots.append(iproj(dl, da))
+
+    _MAP_CACHE.update({
+        "paths": paths, "w": w10, "h": h10,
+        "inset": {"w": iw, "h": ih, "d": dashes, "dots": dots},
+    })
+    return _MAP_CACHE
+
+
+def _china_svg(f) -> str:
+    """全国省级版图：点亮今年跑过的省份，右下角带南海诸岛插图。"""
+    g = _map_geom()
+    w, h = g["w"], g["h"]
+    lit = [p for p in (f.provinces or []) if p in g["paths"]]
+    lit_set = set(lit)
+    dark = "".join(f'<path d="{d}"/>' for k, d in g["paths"].items() if k not in lit_set)
+    gold = "".join(f'<path d="{g["paths"][k]}"/>' for k in lit)
+    ins = g["inset"]
+    ix, iy = w - ins["w"] - 4, h - ins["h"] - 4
+    dots = "".join(f'<circle cx="{x}" cy="{y}" r="4.5"/>' for x, y in ins["dots"])
+    return (
+        f'<svg viewBox="0 0 {w} {h}" width="{w / 10:.0f}" height="{h / 10:.0f}" '
+        'style="display:block;width:auto;height:100%" aria-hidden="true">'
+        '<g fill="rgba(255,255,255,.085)" stroke="rgba(255,255,255,.21)" stroke-width="3" '
+        f'stroke-linejoin="round">{dark}</g>'
+        '<g fill="var(--acc)" fill-opacity=".95" stroke="rgba(9,14,24,.92)" stroke-width="3" '
+        f'stroke-linejoin="round">{gold}</g>'
+        f'<svg x="{ix}" y="{iy}" width="{ins["w"]}" height="{ins["h"]}" '
+        f'viewBox="0 0 {ins["w"]} {ins["h"]}">'
+        f'<rect x="1.5" y="1.5" width="{ins["w"] - 3}" height="{ins["h"] - 3}" rx="9" '
+        'fill="rgba(10,16,26,.55)" stroke="rgba(255,255,255,.2)" stroke-width="3"/>'
+        f'<path d="{ins["d"]}" fill="none" stroke="rgba(255,255,255,.66)" '
+        'stroke-width="7" stroke-linecap="round"/>'
+        f'<g fill="rgba(255,255,255,.5)">{dots}</g>'
+        '</svg></svg>')
 
 
 # ---------------------------------------------------------------------------
@@ -375,14 +475,17 @@ def _zone_band(f) -> str:
 
 
 def _places_band(f) -> str:
-    """跑过的城市（点阵 + 城市名）与今年的比赛卡片（PB / PB↑ 角标）。"""
+    """地理带：全国版图点亮跑过的省份 + 省名/城市名 + 今年的比赛卡片。"""
     cities = f.cities or []
     races = list(f.races or [])
+    provinces = [p for p in (f.provinces or []) if p]
     lo = f.longest or {}
-    if not cities and not races and not (lo.get("km")):
+    if not cities and not races and not provinces and not (lo.get("km")):
         return ""
 
     left = []
+    if provinces:
+        left.append(f"{len(provinces)} 个省级行政区")
     if cities:
         left.append(f"{len(cities)} 座城市")
     if races:
@@ -396,14 +499,42 @@ def _places_band(f) -> str:
             + (f'<em>{esc(" · ".join(right))}</em>' if right else '') + '</div>')
 
     body = ""
-    if cities and f.map_cells:
-        names = [c.get("name") for c in cities[:6] if c.get("name")]
-        extra = len(cities) - len(names)
-        chips = "".join(f'<span>{esc(n)}</span>' for n in names)
-        if extra > 0:
-            chips += f'<span class="more">＋{extra}</span>'
-        body += (f'<div class="yc-pl"><div class="yc-gmap">{_grid_svg(f)}</div>'
-                 f'<div class="yc-cts">{chips}</div></div>')
+    all_names = [c.get("name") for c in cities if c.get("name")]
+    names: list[str] = []
+    used_w = 0
+    for n in all_names[:6]:
+        wpx = len(str(n)) * 11 + 7
+        if names and used_w + wpx > 118:      # 右列宽约 150px，再放放不下
+            break
+        names.append(str(n))
+        used_w += wpx
+    extra = len(all_names) - len(names)
+    cts = ""
+    if names:
+        cts = ('<div class="yc-cts">'
+               + "".join(f'<span>{esc(n)}</span>' for n in names)
+               + (f'<span class="more">＋{extra}</span>' if extra > 0 else '') + '</div>')
+    if provinces:
+        # 2026-12-28 用户反馈：格子点阵看不出是什么 —— 改全国版图，点亮跑过的省份
+        # 右列只有约 145px 宽、要跟地图（84px 高）齐平：省名最多占 3 行，
+        # 按估算宽度截（宁少勿溢，多出来的写 ＋N；地图上照样全点亮）
+        shown: list[str] = []
+        acc_w = 0
+        for pv in provinces:
+            w_chip = len(pv) * 11 + 10 + 4
+            if shown and acc_w + w_chip > 424:
+                break
+            shown.append(pv)
+            acc_w += w_chip
+        rest_p = len(provinces) - len(shown)
+        chips = "".join(f'<span>{esc(p)}</span>' for p in shown)
+        if rest_p > 0:
+            chips += f'<span class="more">＋{rest_p}</span>'
+        body += ('<div class="yc-geo"><div class="yc-map">' + _china_svg(f) + '</div>'
+                 '<div class="yc-side2"><div class="yc-pv">' + chips + '</div>'
+                 + cts + '</div></div>')
+    elif names:
+        body += f'<div class="yc-pl"><div class="yc-cts">{cts}</div></div>'
 
     # 比赛卡片：大日子那场置顶，其余按日期倒序，最多 4 张
     big_ev = _ev_name(lo.get("name") or "") if lo else ""
