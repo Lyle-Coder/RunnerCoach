@@ -566,6 +566,25 @@ class _Handler(SimpleHTTPRequestHandler):
                     return self._json({"ok": False,
                                        "error": f"生成失败：{e}"}, 500)
             return self._send_body(out.read_bytes(), "image/png")
+        if u.path in ("/year/poster.png", "/year/poster"):
+            # 年度总成绩单一图流（1080×1920）：和 12 屏故事并存，同一份 Facts
+            from . import appapi as _A
+            from . import yearcard
+            from .store import Store
+
+            q = parse_qs(u.query)
+            try:
+                year = int((q.get("year") or [str(dt.date.today().year)])[0])
+            except ValueError:
+                year = dt.date.today().year
+            out = _A.DB.parent / "year" / f"{year}-poster.png"
+            if not out.exists():
+                try:
+                    yearcard.render(Store(_A.DB), year, out)
+                except Exception as e:      # noqa: BLE001
+                    return self._json({"ok": False,
+                                       "error": f"生成失败：{e}"}, 500)
+            return self._send_body(out.read_bytes(), "image/png")
         if u.path in ("/route", "/route.html"):
             # 路线规划：页面和网页版同一份（`routeui.render`）。规划本身走
             # `routing.client`——手机上没有共享路网，它会落到云端接口。
