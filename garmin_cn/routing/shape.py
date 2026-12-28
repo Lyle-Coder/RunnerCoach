@@ -205,25 +205,79 @@ def loop_candidates_tree(g, sub, home, dist, prev, target_m, want=1, max_b=8,
     return out[:want] if want else out
 
 
-def outback_candidates(g, home, dist, prev, target_m, limit=1):
-    """单段折返的候选：离起点「半程」最近的若干个点（不同方向各来几个）。
+def _tree_lengths(g, home, prev) -> dict:
+    """沿带权最短路树 `prev` 累计每个节点的**真实单程里程**和边数。
 
-    只要一条时取最近的那个；要多样时按方向铺开——同一个里程，往北多是平路、
-    往南进山爬升差好几倍，选爬升必须靠这个方向差。
+    为什么不能拿 `dist`（纯几何最短路）当单程长度：实际走的是 `prev` 树，
+    它绕开主干道（避让权重 ×25），真实里程常比几何距离长 10–20%。原先按
+    `|几何距离 - 半程|` 排序挑折返点，等于用「直线尺」量「绕行路」，会系统
+    性交出偏长的折返（用户目标 26.27 km 却得到 28.8 km）。
+
+    树的累计是 O(V+E)：每个节点的父边只加一次，不用对每个候选重走一遍路径。
     """
-    half = target_m / 2.0
-    # 几何距离和**实际往返长度**不是一回事：带权最短路会绕开主干道，
-    # 20 km 的直线距离可能对应 24 km 的路（导入 OSM 后尤其明显）。
-    # 所以几何窗口放宽，再用真实长度卡目标。
-    cands = sorted((abs(d - half), n) for n, d in dist.items()
-                   if n != home and half * 0.55 <= d <= half * 1.50)
+    kids = {}
+    for n, item in prev.items():
+        p, e = item[0], item[1]
+        kids.setdefault(p, []).append((n, e.length_m))
+    out = {home: (0.0, 0)}
+    stack = [home]
+    while stack:
+        u = stack.pop()
+        base, cnt = out[u]
+        for v, ln in kids.get(u, ()):
+            if v in out:
+                continue
+            out[v] = (base + ln, cnt + 1)
+            stack.append(v)
+    return out
+
+
+def outback_candidates(g, home, dist, prev, target_m, limit=1):
+    """单段折返的候选：按**实际往返里程**挑离目标最近的若干个折返点。
+
+    只要一条时取最贴近目标的那条；要多样时按 8 个方位轮询铺开——同一个
+    里程，往北多是平路、往南进山爬升差好几倍，选爬升必须靠这个方向差。
+
+    `dist` 只保留签名兼容，不再参与排序：折返点的单程长度以 `prev` 树的
+    实际里程为准（见 `_tree_lengths`）。候选只收往返落目标 ±LOOP_TOL 内的，
+    因此 26.27 km 会拿到 26.1~26.4 这类路网节点上最贴的那条，而不是「几何
+    最接近半程、实际跑出来 +9.7%」的那条。
+    """
+    if not prev:
+        return []
+    lens = _tree_lengths(g, home, prev)
+    tol = target_m * LOOP_TOL
+    cands = [(abs(2.0 * ln - target_m), n)
+             for n, (ln, ne) in lens.items()
+             if n != home and ne >= 6 and abs(2.0 * ln - target_m) <= tol]
+    if not cands:
+        return []
+    cands.sort()
+    if limit <= 1:
+        order = [n for _, n in cands[:3000]]
+    else:
+        la0, lo0 = g.nodes[home][0], g.nodes[home][1]
+        buckets: dict[int, list] = {}
+        for dev, n in cands:
+            la, lo = g.nodes[n][0], g.nodes[n][1]
+            sec = int((math.degrees(math.atan2(lo - lo0, la - la0)) + 180) // 45) % 8
+            b = buckets.setdefault(sec, [])
+            if len(b) < limit:
+                b.append(n)
+        order = []
+        for idx in range(limit):
+            for sec in sorted(buckets):
+                b = buckets[sec]
+                if idx < len(b):
+                    order.append(b[idx])
+        order = order[:3000]
     out = []
-    for _, n in cands[:3000]:
+    for n in order:
         p = _path_from_prev(g, home, n, prev)
         if not p or len(p.edges) < 6:
             continue
         rt = round_trip(p)
-        if abs(rt.length_m - target_m) > target_m * LOOP_TOL:
+        if abs(rt.length_m - target_m) > tol:
             continue
         out.append(rt)
         if len(out) >= limit:
