@@ -13033,12 +13033,22 @@ def run() -> int:
     # 整条 HUD 就一起错位，用户只会觉得「算法算错了」。
     assert "def panel_plan(" in _aa25b and '"panel_plan",' in _aa25b, \
         "appapi 没暴露 panel_plan：App 出片前拿不到「这段素材对应第几秒」"
+    # 素材旋转必须一路透传到原生抽帧：overlay.build 的 clip 以前没带 rotate，
+    # panel_html 的 clip.rotate 恒为 0 —— 旋转过的素材生成面板视频，视频帧
+    # 还是按原始方向抽，成片方向被「还原」（2026-12-28 用户反馈）。
+    assert '"rotate": _rot' in _ov25, \
+        "overlay.build 的 clip 没透传 rotate：面板出片拿不到素材旋转角"
+    assert 'int(clip.get("rotate") or clip_item.get("rotate") or 0) % 360' in _aa25b, \
+        "panel_html 的 clip.rotate 没兜底素材记录的 rotate（旋转过的素材出片方向被还原）"
     assert "offset: float = 0.0" in _aa25b and "offset=off" in _aa25b, \
         "panel_html 没把校准偏移传给出片页"
     assert "__OFFSET__" in _ov25 and "var OFFSET = __OFFSET__;" in _ov25, \
         "出片页没接校准偏移：滑块调了也不会变"
     _main25b = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt") \
         .read_text(encoding="utf-8")
+    assert 'cl.optInt("rotate", 0)' in _main25b and \
+        "MotionClips.extract(src, dir" in _main25b, \
+        "面板抽帧没把 clip.rotate 传给 MotionClips.extract（画面按原始方向抽）"
     # ---- 面板成片进回放：继承拍摄时间 + 顶替原片 + 批量 + 进度条 ----
     assert "def panel_commit(" in _aa25b and '"panel_commit",' in _aa25b, \
         "appapi 没暴露 panel_commit：成片进不了素材库，也就插不回轨迹回放"

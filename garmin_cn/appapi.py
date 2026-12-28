@@ -6910,8 +6910,12 @@ def panel_html(activity_id: str, clip_id: str = "", fps: int = 30,
             "clip": {
                 "path": path, "file": src or Path(path).name,
                 "dur": round(dur, 3),
-                "rotate": int(clip.get("rotate") or 0) % 360,
-                "w": int(clip.get("w") or 0), "h": int(clip.get("h") or 0),
+                # 用户旋转（素材页「旋转 90°」累计值）：抽帧由原生按它把画面
+                # 摆正。和 panel_plan 一样兜底读素材记录——以前只读 overlay
+                # 的 clip（没带 rotate），恒为 0，旋转过的素材成片方向被还原。
+                "rotate": int(clip.get("rotate") or clip_item.get("rotate") or 0) % 360,
+                "w": int(clip.get("w") or clip_item.get("w") or 0),
+                "h": int(clip.get("h") or clip_item.get("h") or 0),
             },
         }
     except Exception as e:      # noqa: BLE001 - 原生侧只认 ok/error
