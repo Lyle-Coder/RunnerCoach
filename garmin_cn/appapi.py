@@ -7739,6 +7739,7 @@ _BUNDLE_README = """RunnerCoach 数据包
 包含：
   garmin.db      日汇总、活动、活动明细、体成分、赛事成绩、教练点评
   extras/        计划快照、手工补录、饮食记录、素材清单、AI 对话与姿态评估记录（有就带）
+  events/        赛事档案（报名信息、赛道分段、换装与补给，换机别丢）
   manifest.json  导出时间、版本与各表条数
 
 不包含（故意的）：
@@ -7805,6 +7806,23 @@ def db_export() -> dict:
         sport_values["bike_workout"] = sports.profile("bike", sport_cfg).get("workout", "endurance")
         if "sports.json" not in extras:
             extras.append("sports.json")
+        # 赛事档案（data/events/<slug>/...）也是用户自己攒的数据：换机/恢复到新
+        # 设备必须跟着走。2026-12-28 踩过：手机上没这份档案，年报赛事清单就少了
+        # 「秦岭山地马拉松」，只剩能从活动名推断的那几场。
+        ev_files: list[tuple[str, Path]] = []
+        ev_root = HOME / "data" / "events"
+        if ev_root.is_dir():
+            for fp in sorted(ev_root.rglob("*")):
+                if not fp.is_file():
+                    continue
+                try:
+                    rel = fp.relative_to(ev_root).as_posix()
+                except ValueError:
+                    continue
+                if any(part.startswith(".") for part in rel.split("/")):
+                    continue
+                ev_files.append((rel, fp))
+        ev_slugs = sorted({rel.split("/")[0] for rel, _ in ev_files if "/" in rel})
         manifest = {
             "kind": BUNDLE_KIND,
             "bundle": BUNDLE_VER,
@@ -7812,6 +7830,7 @@ def db_export() -> dict:
             "exported_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "counts": counts,
             "extras": extras,
+            "events": ev_slugs,
         }
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
             z.writestr("manifest.json",
@@ -7822,6 +7841,8 @@ def db_export() -> dict:
                     z.writestr("extras/sports.json", json.dumps(sport_values, ensure_ascii=False))
                 else:
                     z.write(HOME / "data" / n, f"extras/{n}")
+            for rel, fp in ev_files:
+                z.write(fp, f"events/{rel}")
             z.writestr("README.txt", _BUNDLE_README)
     except (OSError, sqlite3.Error, zipfile.BadZipFile) as e:
         return {"ok": False, "error": f"导出失败：{type(e).__name__}: {e}"}
@@ -7832,14 +7853,50 @@ def db_export() -> dict:
             pass
     return {"ok": True, "path": str(out), "name": out.name,
             "size": out.stat().st_size, "counts": counts, "extras": extras,
+            "events": len(ev_slugs),
             # 明确列出「没带什么」：换机后这些要重做，界面直接照这个渲染，
             # 别让用户以为导入完就万事大吉。
             "excluded": ["佳明 / 高驰 / 小米的账号与会话", "高德底图 Key",
                          "照片与视频原文件"]}
 
 
+def _restore_events(z: zipfile.ZipFile, names: set[str]) -> int:
+    """把包里的 `events/<slug>/...` 写回 data/events（不删除现有档案）。
+
+    只接受落在 data/events 内的相对路径（拒绝 .. / 绝对路径）；返回恢复出的
+    赛事场数（按含 event.json 的 slug 计）。
+    """
+    root = (HOME / "data" / "events").resolve()
+    slugs: set[str] = set()
+    for name in sorted(names):
+        if not name.startswith("events/") or name.endswith("/"):
+            continue
+        rel = name[len("events/"):]
+        parts = [x for x in rel.split("/") if x]
+        if len(parts) < 2 or any(x in (".", "..") or x.startswith(".") for x in parts):
+            continue
+        target = root.joinpath(*parts).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError:
+            continue
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(name))
+            if parts[-1] == "event.json":
+                slugs.add(parts[0])
+        except (OSError, KeyError, ValueError):
+            continue
+    return len(slugs)
+
+
 def db_import(zip_path: str = "") -> dict:
-    """用数据包覆盖本地库。覆盖前一定先备份，失败也能退回去。"""
+    """用数据包覆盖本地库。覆盖前一定先备份，失败也能退回去。
+
+    也接受**只含赛事档案**的包（`events/...` + manifest，没有 garmin.db）：
+    这种包只追加/更新赛事档案，不动训练库 —— 给「换机时赛事档案漏带」留的
+    补丁入口（2026-12-28：手机上缺秦岭 43K，年报就少一场）。
+    """
     p = Path(str(zip_path or "")).expanduser()
     if not p.is_file():
         return {"ok": False, "error": "找不到这个文件"}
@@ -7849,8 +7906,10 @@ def db_import(zip_path: str = "") -> dict:
         return {"ok": False, "error": "不是有效的 zip 文件"}
     with z:
         names = set(z.namelist())
-        if "garmin.db" not in names or "manifest.json" not in names:
-            return {"ok": False, "error": "包不完整：缺 garmin.db 或 manifest.json"}
+        has_db = "garmin.db" in names
+        has_events = any(n.startswith("events/") and not n.endswith("/") for n in names)
+        if "manifest.json" not in names or (not has_db and not has_events):
+            return {"ok": False, "error": "包不完整：缺 garmin.db 或赛事档案"}
         try:
             man = json.loads(z.read("manifest.json").decode("utf-8"))
         except (KeyError, ValueError):
@@ -7865,51 +7924,61 @@ def db_import(zip_path: str = "") -> dict:
             return {"ok": False,
                     "error": "这个包版本更高，先升级 App 再导入"}
 
-        tmp = HOME / "data" / ".import.part"
-        try:
-            tmp.write_bytes(z.read("garmin.db"))
-        except (KeyError, OSError) as e:
-            return {"ok": False, "error": f"解包失败：{type(e).__name__}"}
-
         backup = ""
-        try:
-            if DB.is_file():
-                bp = DB.with_name(f"garmin.db.bak-{dt.datetime.now():%Y%m%d-%H%M%S}")
-                shutil.copy2(DB, bp)
-                backup = str(bp)
-            src = sqlite3.connect(str(tmp))
-            try:
-                dst = sqlite3.connect(str(DB))
-                try:
-                    src.backup(dst)
-                finally:
-                    dst.close()
-            finally:
-                src.close()
-        except (OSError, sqlite3.Error) as e:
-            return {"ok": False, "error": f"写库失败：{type(e).__name__}: {e}"}
-        finally:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
-
         restored = []
-        for n in BUNDLE_EXTRAS:
-            key = f"extras/{n}"
-            if key in names:
+        if has_db:
+            tmp = HOME / "data" / ".import.part"
+            try:
+                tmp.write_bytes(z.read("garmin.db"))
+            except (KeyError, OSError) as e:
+                return {"ok": False, "error": f"解包失败：{type(e).__name__}"}
+
+            try:
+                if DB.is_file():
+                    bp = DB.with_name(f"garmin.db.bak-{dt.datetime.now():%Y%m%d-%H%M%S}")
+                    shutil.copy2(DB, bp)
+                    backup = str(bp)
+                src = sqlite3.connect(str(tmp))
                 try:
-                    if n == "sports.json":
-                        from .sports import save_settings
-                        save_settings(json.loads(z.read(key)))
-                    else:
-                        (HOME / "data" / n).write_bytes(z.read(key))
-                    restored.append(n)
-                except (KeyError, OSError, ValueError, TypeError):
+                    dst = sqlite3.connect(str(DB))
+                    try:
+                        src.backup(dst)
+                    finally:
+                        dst.close()
+                finally:
+                    src.close()
+            except (OSError, sqlite3.Error) as e:
+                return {"ok": False, "error": f"写库失败：{type(e).__name__}: {e}"}
+            finally:
+                try:
+                    tmp.unlink()
+                except OSError:
                     pass
 
-    return {"ok": True, "counts": _db_stats(DB), "restored": restored,
-            "backup": backup, "exported_at": str(man.get("exported_at") or "")}
+            for n in BUNDLE_EXTRAS:
+                key = f"extras/{n}"
+                if key in names:
+                    try:
+                        if n == "sports.json":
+                            from .sports import save_settings
+                            save_settings(json.loads(z.read(key)))
+                        else:
+                            (HOME / "data" / n).write_bytes(z.read(key))
+                        restored.append(n)
+                    except (KeyError, OSError, ValueError, TypeError):
+                        pass
+
+        ev_n = _restore_events(z, names)
+
+    try:
+        counts = _db_stats(DB)
+    except Exception:            # noqa: BLE001
+        counts = {}
+    out = {"ok": True, "events": ev_n, "counts": counts, "restored": restored,
+           "backup": backup, "exported_at": str(man.get("exported_at") or "")}
+    if not has_db:
+        out["events_only"] = True
+    return out
 
 
 def check_update() -> dict:

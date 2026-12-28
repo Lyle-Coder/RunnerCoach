@@ -4558,7 +4558,8 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
             .setTitle("导入数据？")
             .setMessage(
                 "会用数据包里的库覆盖当前数据。\n" +
-                    "覆盖前会自动备份一份 garmin.db.bak-时间戳，导错了还能换回来。\n\n" +
+                    "覆盖前会自动备份一份 garmin.db.bak-时间戳，导错了还能换回来。\n" +
+                    "包里的赛事档案会一并恢复；只有赛事档案、没有库的包只更新赛事，不动训练数据。\n\n" +
                     "账号需要重新登录，照片素材需要重新添加（包里不含这些）。"
             )
             .setPositiveButton("导入") { _, _ -> doImportBundle(uri) }
@@ -4595,12 +4596,19 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
                 val days = c?.optInt("daily", 0) ?: 0
                 val acts = c?.optInt("activities", 0) ?: 0
                 val bak = r.optString("backup")
+                val ev = r.optInt("events", 0)
+                val evOnly = r.optBoolean("events_only", false)
+                val msg = if (evOnly) {
+                    "已导入 $ev 场赛事档案（没有覆盖训练数据）。\n" +
+                        "年报的赛事清单和赛事页会按新档案显示。"
+                } else {
+                    "$days 天日汇总 / $acts 条活动。\n" +
+                        (if (ev > 0) "赛事档案：$ev 场。\n" else "") +
+                        (if (bak.isEmpty()) "" else "\n原库已备份到：\n${File(bak).name}")
+                }
                 ArkDialog(this)
-                    .setTitle("导入完成")
-                    .setMessage(
-                        "$days 天日汇总 / $acts 条活动。\n" +
-                            (if (bak.isEmpty()) "" else "\n原库已备份到：\n${File(bak).name}")
-                    )
+                    .setTitle(if (evOnly) "赛事档案已导入" else "导入完成")
+                    .setMessage(msg)
                     .setPositiveButton("确定") { _, _ ->
                         goTab(0)
                         reload()

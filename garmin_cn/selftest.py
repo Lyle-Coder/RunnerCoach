@@ -7837,6 +7837,13 @@ def run() -> int:
     (_bk / "data").mkdir()
     (_bk / "output").mkdir()
     shutil.copy2(tmp_db, _bk / "data" / "garmin.db")
+    # 赛事档案也必须在包迁移里跟着走（2026-12-28：手机上缺秦岭 43K）
+    (_bk / "data" / "events" / "demo-race-2026").mkdir(parents=True)
+    (_bk / "data" / "events" / "demo-race-2026" / "event.json").write_text(
+        '{"name": "2026 示例山地马拉松", "date": "2026-11-29", "status": "confirmed"}',
+        encoding="utf-8")
+    (_bk / "data" / "events" / "demo-race-2026" / "course.json").write_text(
+        '{"distance_km": 43.0}', encoding="utf-8")
     _patches = [
         _mock.patch.object(_AP, "HOME", _bk),
         _mock.patch.object(_AP, "DB", _bk / "data" / "garmin.db"),
@@ -7855,16 +7862,57 @@ def run() -> int:
         assert _e["counts"]["daily"] > 0, "导出包里没有日汇总"
         assert not any(k in str(_e.get("extras")) for k in ("session", "auth")), \
             "导出包把账号凭据带上了"
+        # 数据包必须带上赛事档案（data/events/...），否则换机/恢复后年报赛事少一场
+        import zipfile as _zf
+
+        with _zf.ZipFile(_e["path"]) as _z:
+            _zn = set(_z.namelist())
+            assert "events/demo-race-2026/event.json" in _zn \
+                and "events/demo-race-2026/course.json" in _zn, \
+                f"数据包没带赛事档案：{sorted(n for n in _zn if n.startswith('events/'))}"
+            _man = __import__("json").loads(_z.read("manifest.json").decode("utf-8"))
+            assert "demo-race-2026" in (_man.get("events") or []), "manifest 没记赛事清单"
+        assert _e.get("events") == 1, "导出返回的赛事数不对"
         import sqlite3 as _sq
 
         _c = _sq.connect(str(_AP.DB))
         _c.execute("delete from daily")
         _c.commit()
         _c.close()
+        shutil.rmtree(_bk / "data" / "events", ignore_errors=True)
         _i = _AP.db_import(_e["path"])
         assert _i.get("ok"), f"导入失败：{_i.get('error')}"
         assert _i["counts"]["daily"] == _e["counts"]["daily"], "导入后条数对不上"
         assert _i.get("backup") and Path(_i["backup"]).is_file(), "导入前没有备份旧库"
+        assert _i.get("events") == 1 and (
+            _bk / "data" / "events" / "demo-race-2026" / "event.json").is_file(), \
+            "导入时没把赛事档案恢复回来"
+        # 只含赛事档案的补丁包：不动训练库，只补/更新 events（换机漏带时用）
+        _eo = _bk / "events-only.zip"
+        with _zf.ZipFile(_eo, "w") as _z:
+            _z.writestr("manifest.json",
+                        '{"kind": "runnercoach-data", "bundle": 1, "events": ["fix-2026"]}')
+            _z.writestr("events/fix-2026/event.json",
+                        '{"name": "2026 补丁赛", "date": "2026-11-29", "status": "confirmed"}')
+            # 路径穿越条目必须被忽略（不许写到 data/events 之外）
+            _z.writestr("events/../escape.txt", "x")
+            _z.writestr("events/fix-2026/../../escape2.txt", "y")
+        _c = _sq.connect(str(_AP.DB))
+        _before = _c.execute("select count(*) from daily").fetchone()[0]
+        _c.close()
+        _io = _AP.db_import(str(_eo))
+        assert _io.get("ok") and _io.get("events_only") is True, f"赛事补丁包没被接受：{_io}"
+        assert _io.get("events") == 1 and not _io.get("backup"), "赛事补丁包不该覆盖训练库"
+        assert (_bk / "data" / "events" / "fix-2026" / "event.json").is_file(), \
+            "赛事补丁包没把赛事写进去"
+        _c = _sq.connect(str(_AP.DB))
+        assert _c.execute("select count(*) from daily").fetchone()[0] == _before, \
+            "赛事补丁包把训练库改了"
+        _c.close()
+        assert not (_bk / "data" / "escape.txt").exists() \
+            and not (_bk / "escape2.txt").exists() and not (_bk / "data" / "events" / "escape2.txt").exists(), \
+            "赛事包路径穿越条目被写出去了"
+        assert not _AP.db_import(_eo.with_name("nope.zip")).get("ok"), "不存在的包没被拒"
         # 包来自更新版本时必须拒绝，别把新库写坏
         assert not _AP.db_import(str(_bk / "不存在.zip")).get("ok"), "不存在的包没被拒"
 
@@ -8661,8 +8709,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.2.7 → 2.2.8：年报保存一图流/单屏走原生出图 + 独立一图流按钮）。
-    assert 'versionCode = 287' in (
+    # 每次发版要同步改这里（本次 2.2.8 → 2.2.9：数据包带赛事档案 + 只含赛事的补丁包；年报无 km 赛事不丢）。
+    assert 'versionCode = 288' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。
