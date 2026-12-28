@@ -293,6 +293,11 @@ def build(aid: str, clip_id: str = "", web: bool = True,
             "src": str(clip.get("src_web") or ""),
             "t_utc": clip.get("t_utc"), "dur": _f(clip.get("dur")),
             "w": int(_f(clip.get("w"))), "h": int(_f(clip.get("h"))),
+            # 用户自己点的旋转（素材页「旋转 90°」累计值）。无损剪辑不转码，
+            # 方向只能由消费端兑现；这里必须透传——以前漏了这个字段，App 面板
+            # 出片拿到的 clip.rotate 恒为 0，旋转过的素材视频帧还是按原始方向
+            # 抽，成片方向被「还原」回未旋转前（2026-12-28 用户反馈）。
+            "rotate": _rot,
             # 转码状态 + 文件 mtime：转完是**原地替换**，同 URL 会被浏览器
             # 缓存一小时（`private, max-age=3600`），不带版本号就还是旧的 74MB 那份。
             "tc": str(clip.get("tc") or ""),
