@@ -389,6 +389,7 @@ _API = {
     "photo_share_html",
     "monthly_html", "monthly_data", "pain_save", "pain_get", "pain_list",
     "grid_html", "week_html", "week_data",
+    "year_poster_html", "year_card_html",
     "runs", "activities", "days_index",
     "history_stats", "backfill_next",
     "plan", "plan_week", "plan_save", "plan_save_week", "plan_clear",
@@ -4231,6 +4232,58 @@ def week_html(day: str | None = None) -> dict:
             "width": 1080, "height": WH, "render_scale": 2,
             "km": data["km"], "count": data["count"],
             **_spec(trim=False, height=WH, follow=True)}
+
+
+def year_poster_html(year: str | int | None = None) -> dict:
+    """年度总成绩单一图流 HTML（1080×1920）。PNG 交给 App 的离屏 WebView 截。
+
+    App 里 `GC.action('yearPoster:<年>')` 调这里。以前「保存一图流」是
+    `<a href="/year/poster.png" download>`：WebView 不认 download（点了没反应），
+    而且本机路由那条路要无头 Chrome 截图，手机上没有，等于两条都走不通。
+    """
+    from . import yearcard
+    from .exportspec import spec as _export_spec
+
+    try:
+        y = int(str(year or "").strip() or dt.date.today().year)
+    except ValueError:
+        y = dt.date.today().year
+    try:
+        html = yearcard.html(Store(DB), y)
+    except Exception as e:      # noqa: BLE001
+        return {"ok": False, "error": f"生成年度总成绩单失败：{e}"}
+    out = OUT / f"year-poster-{y}.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    # 一图流是固定画幅（自有底色与内边距）：fill=True 原尺寸铺满，不补安全边
+    return {"ok": True, "html": str(out), "year": y,
+            "width": yearcard.W, "height": yearcard.H,
+            **_export_spec("#070B12", trim=False, height=yearcard.H, fill=True)}
+
+
+def year_card_html(idx: int | str = 11, year: str | int | None = None) -> dict:
+    """年报单屏分享卡 HTML（1080×1350）。PNG 交给 App 的离屏 WebView 截。"""
+    from . import yearui
+    from .exportspec import spec as _export_spec
+
+    try:
+        i = max(0, min(11, int(str(idx).strip())))
+    except (TypeError, ValueError):
+        i = 11
+    try:
+        y = int(str(year or "").strip() or dt.date.today().year)
+    except ValueError:
+        y = dt.date.today().year
+    try:
+        html = yearui.share_html(Store(DB), y, i)
+    except Exception as e:      # noqa: BLE001
+        return {"ok": False, "error": f"生成这一屏失败：{e}"}
+    out = OUT / f"year-card-{y}-{i}.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    return {"ok": True, "html": str(out), "year": y, "idx": i,
+            "width": 1080, "height": 1350,
+            **_export_spec("#070B12", trim=False, height=1350, fill=True)}
 
 
 def grid_html(month: str | None = None) -> dict:

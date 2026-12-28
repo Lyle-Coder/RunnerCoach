@@ -16,8 +16,10 @@ from pathlib import Path
 
 from . import artbase as _ARB
 from . import yearart, yearreport
+from .exportspec import probe as _export_probe
 
 W, H = 360, 640          # 故事屏逻辑尺寸（×3 = 1080×1920）
+_EXPORT_PROBE = _export_probe()   # 手机端导出探针（分享卡 HTML 尾部注入）
 SW, SH = 360, 450        # 分享卡逻辑尺寸（×3 = 1080×1350）
 
 # 12 屏各自的「章节色」。底色不再是同一条深蓝，每屏有一个主色 + 一个辅色，
@@ -391,15 +393,21 @@ body{overflow-x:hidden}
   .deck{padding:10px 12px}
 }
 /* ---- 12 屏进度轨：只在故事 deck 的 body 层，分享卡不渲染（规约 §10.9） ---- */
-.yr-prog{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);
-  display:flex;gap:4px;z-index:5;pointer-events:none}
-.yr-prog i{width:16px;height:2px;border-radius:2px;
+.yr-dock{position:fixed;left:50%;bottom:9px;transform:translateX(-50%);
+  display:flex;align-items:center;gap:8px;z-index:6}
+.yr-prog{display:flex;gap:3px;pointer-events:none}
+.yr-prog i{width:10px;height:2px;border-radius:2px;
   background:rgba(255,255,255,.14);
   transition:background 220ms ease-out,opacity 220ms ease-out,
     transform 220ms cubic-bezier(.2,.7,.2,1)}
 .yr-prog i.past{background:var(--prog-acc,var(--brand-ink));opacity:.42}
 .yr-prog i.on{background:var(--prog-acc,var(--brand-ink));opacity:1;
   transform:scaleY(2)}
+/* 底部独立出口：12 屏任意一屏都能直接生成一图流，不必翻到第 12 屏 */
+.yr-shot{font-size:11px;line-height:1.4;color:var(--ink-2);text-decoration:none;
+  border:1px solid var(--line-strong);border-radius:999px;padding:4px 10px;
+  background:rgba(10,16,26,.62);white-space:nowrap}
+.yr-shot:active{background:var(--surface-2)}
 /* ---- 像素跑者（规约 §5）：封面右下、结尾左侧，中段数据屏不出现 ---- */
 .yr-slot{position:absolute;z-index:0;pointer-events:none}
 .yr-slot.cover{right:20px;bottom:62px}
@@ -447,7 +455,7 @@ JS = r"""
   try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
   function fit(){
     var pad = 24, top = 16;
-    var s = Math.min((innerWidth - pad) / 360, (innerHeight - top - 24) / 640, 1.12);
+    var s = Math.min((innerWidth - pad) / 360, (innerHeight - top - 42) / 640, 1.12);
     document.querySelectorAll('.deck .slot').forEach(function(slot){
       slot.style.width = (360 * s) + 'px';
       slot.style.height = (640 * s) + 'px';
@@ -773,10 +781,17 @@ def _ark_on() -> bool:
 def _ark_year() -> str:
     return ARK_YEAR_CSS
 
-def _shell(body: str, title: str, cls: str = "deck") -> str:
-    # 进度轨在 body 层：只在横向故事 deck 上有意义，分享卡/锁定页/平铺页都不渲染
-    prog = ('<div class="yr-prog" aria-hidden="true">' + "<i></i>" * 12
-            + "</div>") if cls == "deck" else ""
+def _shell(body: str, title: str, cls: str = "deck",
+           year: int | None = None) -> str:
+    # 进度轨 +「生成一图流」：只在横向故事 deck 上有意义，分享卡/锁定页/平铺页都不渲染
+    prog = ""
+    if cls == "deck":
+        yr = int(year or 0)
+        shot = (f'<a class="yr-shot" href="/year/poster.png?year={yr}" download '
+                f"onclick=\"if(window.GC&amp;&amp;GC.action)"
+                f"{{GC.action('yearPoster:{yr}');return false;}}\">生成一图流</a>")
+        prog = ('<div class="yr-dock"><div class="yr-prog" aria-hidden="true">'
+                + "<i></i>" * 12 + "</div>" + shot + "</div>")
     return (
         '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,'
@@ -807,14 +822,22 @@ def _scr(idx: int, kick: str, inner: str, mode: str, save: bool, year: int = 202
         tag = f'<span class="idx">{idx + 1:02d} / 12</span>'
     btn = ""
     if save and mode != "share":
-        btn = (f'<a class="save" href="/year/card/{idx}.png" download>'
-               '保存这一屏</a>')
+        # App 的 WebView 不认 `<a download>`（点了没反应），且本机路由要无头
+        # Chrome 才能截 PNG（手机上根本没有）；所以 App 里改走原生桥
+        # GC.action('yearCard:<idx>:<年>')：Python 出 HTML、离屏 WebView 截图
+        # 存相册。浏览器里没有 GC，仍按 href 走原来的路由。
+        act = (f"if(window.GC&amp;&amp;GC.action)"
+               f"{{GC.action('yearCard:{idx}:{year}');return false;}}")
+        btn = (f'<a class="save" href="/year/card/{idx}.png" download '
+               f'onclick="{act}">保存这一屏</a>')
         if idx == 11:
             # 尾屏多给一张「年度总成绩单」一图流（1080×1920）：12 屏是慢慢
             # 看的，一图流是拿一次发出去的；口径同 yearreport，不另算
+            act2 = ("if(window.GC&amp;&amp;GC.action)"
+                    f"{{GC.action('yearPoster:{year}');return false;}}")
             btn = ('<div class="saves">' + btn +
-                   f'<a class="save" href="/year/poster.png?year={year}" download>'
-                   '保存一图流</a></div>')
+                   f'<a class="save" href="/year/poster.png?year={year}" download '
+                   f'onclick="{act2}">保存一图流</a></div>')
     return (f'<div class="{cls}" style="{style}">{tag}'
             f'<div class="kick">{esc(kick)}</div>{inner}{btn}</div>')
 
@@ -1504,7 +1527,7 @@ def render(store, year: int, today: dt.date | None = None,
     body = "".join(_slot(_scr(i, k, inner, "story", True, obj.year), "story")
                    for i, k, inner in _screens(obj, kw, "story"))
     cls = "wrapdeck" if all_screens else "deck"
-    return _shell(body, f"{year} 年报", cls=cls)
+    return _shell(body, f"{year} 年报", cls=cls, year=obj.year)
 
 
 def share_html(store, year: int, idx: int, today: dt.date | None = None,
@@ -1527,8 +1550,9 @@ def share_html(store, year: int, idx: int, today: dt.date | None = None,
                 'overflow:hidden}.card{width:1080px;height:1350px;overflow:hidden}'
                 '.card .frame{position:absolute;left:0;top:0;transform:scale(3);'
                 'transform-origin:top left}'
-                '</style></head><body><div class="card"><div class="frame">'
-                + screen + '</div></div></body></html>')
+                '</style></head><body><div class="card" data-gc-canvas>'
+                '<div class="frame">'
+                + screen + '</div></div>' + _EXPORT_PROBE + '</body></html>')
     raise ValueError("没有这一屏")
 
 

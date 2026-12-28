@@ -5511,6 +5511,12 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     else:
         _yr_note = "全年 12 屏 · 每屏可单独保存"
 
+    # 年报栏里的「生成一图流」单独按钮：不用先进 12 屏故事翻到第 12 屏。
+    # App 走 GC.action 原生离屏 WebView 出图，网页（无 GC）跳到 HTML 海报页。
+    _yr_shot = (f'<a class="btn sm" href="/year/poster.png?year={_yr_year}" '
+                "onclick=\"if(window.GC&amp;&amp;GC.action)"
+                f"{{GC.action('yearPoster:{_yr_year}');return false;}}\">生成一图流</a>")
+
     # ---- arknights：身份卡 + 年度档案入口 ---------------------------------
     # 设计稿的「我的」是「一个人 + 一串总账」：顶上身份卡（累计里程做主数字），
     # 卡底一条深墨数据带，再往下才是设置。原来这一页从数据源开始，用户看不到
@@ -5533,8 +5539,9 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                                       ("BEST", f"{_care['best_km']:.1f}", "km", "单次最长"),
                                       ("ASCENT", f"{_care['ascent_m']:.0f}", "m", "累计爬升")])
                         + "</div>")
-            _ak_year = _AKS.year_card(str(_yr_year), _yr_note or "年报 · 12 屏",
-                                      "查看年报 →", "/year")
+            _ak_year = (_AKS.year_card(str(_yr_year), _yr_note or "年报 · 12 屏",
+                                       "查看年报 →", "/year")
+                        + '<div class="pager" style="margin-top:8px">' + _yr_shot + '</div>')
 
     # 年报入口：以前只有 arknights 皮肤有，默认深色/其它皮肤的「我的」页根本没有
     # 入口（只能手敲 /year）——上线前补上。位置放在页首（身份卡/数据源之后），
@@ -5547,7 +5554,14 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                        f'<div class="lab">{_yr_year} 年报 · 12 屏</div>'
                        f'<div class="note" style="margin-top:2px">{esc(_yr_note)}</div>'
                        '</div><span style="color:var(--ink-3);font-size:18px">›</span>'
-                       '</a></div>')
+                       '</a>'
+                       '<div style="display:flex;align-items:center;gap:10px;'
+                       'border-top:1px solid var(--line);margin-top:10px;padding-top:9px">'
+                       '<div style="flex:1;min-width:0">'
+                       '<div class="lab" style="font-size:12px">年度总成绩单 · 一图流</div>'
+                       '<div class="note" style="margin-top:2px">'
+                       '一张 1080×1920 海报，把这一年一次发出去</div>'
+                       '</div>' + _yr_shot + '</div></div>')
 
     if web:
         # 网页版独有的两块：

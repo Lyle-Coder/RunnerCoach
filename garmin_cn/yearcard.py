@@ -38,9 +38,12 @@ import re
 from pathlib import Path
 
 from . import design, yearart, yearreport
+from .exportspec import probe as _export_probe
 from .yearui import THEMES, _dur, _km, _md, _rgba, esc
 
 W, H = 1080, 1920
+# 手机端导出探针（App 离屏 WebView 出图时靠它量画布；桌面无头截图不调用）
+_EXPORT_PROBE = _export_probe()
 LOGIC_W, LOGIC_H = 360, 640
 # 版式/内容修订号：改了一图流长什么样就 +1。serve.py 的本地 PNG 缓存文件名带它，
 # 否则用户点过「保存一图流」后，新代码包仍会读到旧的 2026-poster.png。
@@ -657,7 +660,8 @@ def build(f, kw, generated: dt.datetime | None = None) -> str:
     return ('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
             f'<title>{int(f.year)} 年度总成绩单</title>'
             f'<style>{design.TOKENS}{_root_css()}{CSS}</style></head>'
-            f'<body><div class="yc" data-year="{int(f.year)}">{body}</div></body></html>')
+            f'<body data-gc-canvas><div class="yc" data-year="{int(f.year)}">{body}</div>'
+            f'{_EXPORT_PROBE}</body></html>')
 
 
 def html(store, year: int, today: dt.date | None = None,

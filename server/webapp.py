@@ -4331,12 +4331,12 @@ def _year_page(handler, me, qs: dict) -> None:
                '<span>左右滑动 · 点屏翻页</span></div>')
         html = html.replace("</head>", css + "</head>", 1)
         html = html.replace("<body>", "<body>" + bar, 1)
-        # 保存这一屏：网页版打开静态卡片页（服务器没有无头浏览器出 PNG）
+        # 保存入口（每屏「保存这一屏」/ 尾屏「保存一图流」/ 底部「生成一图流」）：
+        # 网页版没有 GC（App 原生出图桥），也没有无头浏览器，统一改成打开静态
+        # HTML 页、长按或截图保存；去掉 download 属性改新标签页打开。
         html = html.replace('href="/year/card/', 'href="/app/year/card/')
-        html = html.replace('.png" download>', '" target="_blank">')
-        # 年度总成绩单一图流：同页打开 HTML 海报（1080×1920），截图/长按保存
         html = html.replace('href="/year/poster.png?', 'href="/app/year/poster?')
-        html = html.replace(' download>保存一图流</a>', ' target="_blank">保存一图流</a>')
+        html = html.replace(' download onclick=', ' target="_blank" onclick=')
     _send_html(handler, html)
 
 

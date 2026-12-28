@@ -8661,8 +8661,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.2.6 → 2.2.7：回放素材抽帧按时长给足 12fps + 惰性窗口）。
-    assert 'versionCode = 286' in (
+    # 每次发版要同步改这里（本次 2.2.7 → 2.2.8：年报保存一图流/单屏走原生出图 + 独立一图流按钮）。
+    assert 'versionCode = 287' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。
@@ -9925,6 +9925,37 @@ def run() -> int:
         "一图流本地缓存没有版式修订号（旧 PNG 会顶住新版式）"
     assert 'kind == "year_poster"' in _wrsrc and 'def _year_poster_page(' in _wa_src \
         and 'path == "/app/year/poster"' in _wa_src, "网页版缺一图流海报页"
+    # 2026-12-28 反馈：年报里点「保存一图流」没反应。根因是按钮为
+    # `<a href="/year/poster.png" download>`：App WebView 不认 download（点了没反应），
+    # 本机路由又要无头 Chrome 截图（手机上不存在）。现在 App 走原生桥
+    # GC.action('yearPoster:年') / ('yearCard:屏:年') → appapi 出 HTML → 离屏
+    # WebView 截 PNG；底部进度轨旁加「生成一图流」独立按钮，我的页年报栏也给
+    # 了单独的「生成一图流」入口。
+    assert "GC.action('yearPoster:" in _ysrc and "GC.action('yearCard:" in _ysrc, \
+        "年报保存按钮没接 App 原生出图桥（点了没反应）"
+    assert 'class="yr-dock"' in _ysrc and 'class="yr-shot"' in _ysrc \
+        and "生成一图流" in _ysrc, "年报页底部没有独立的「生成一图流」按钮"
+    _shell_html2 = _YU._shell("<div class='slot'></div>", "t", cls="deck", year=2026)
+    assert 'class="yr-shot"' in _shell_html2 \
+        and "GC.action('yearPoster:2026')" in _shell_html2 \
+        and _shell_html2.count("<i></i>") == 12, \
+        "故事页底部一图流出口缺按钮或进度轨被破坏"
+    _uisrc = (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8")
+    assert "生成一图流" in _uisrc and "GC.action('yearPoster:" in _uisrc, \
+        "我的页年报栏没有「生成一图流」单独按钮"
+    _apisrc = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert '"year_poster_html", "year_card_html"' in _apisrc \
+        and "def year_poster_html(" in _apisrc and "def year_card_html(" in _apisrc, \
+        "appapi 缺年报 HTML 出图接口（App 原生桥要用）"
+    assert "data-gc-canvas" in _yh and "__gcExportInfo" in _yh, \
+        "一图流 HTML 缺 App 导出探针（离屏 WebView 量不到画幅）"
+    assert "_EXPORT_PROBE" in _yshare_src, "年报单屏分享卡 HTML 缺导出探针"
+    _ktsrc = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt").read_text(encoding="utf-8")
+    assert 'name.startsWith("yearPoster:")' in _ktsrc and 'name.startsWith("yearCard:")' in _ktsrc \
+        and "private fun exportYearPoster(" in _ktsrc and "private fun exportYearCard(" in _ktsrc, \
+        "App 原生桥缺年报一图流/单屏出图动作"
+    assert ' download onclick=' in _wa_src and 'target="_blank" onclick=' in _wa_src, \
+        "网页版年报页没把 download 保存按钮改成新标签页（网页会下载而不打开）"
     # 官网 / 网页版下载按钮：不能再写死 APK 版本号（写过 v2.0.2 挂了几个版本），
     # 固定指向 /apk/latest，由 8088 按 latest.json 302 到当前安装包
     _landing = (ROOT / "site/landing/index.html").read_text(encoding="utf-8")
