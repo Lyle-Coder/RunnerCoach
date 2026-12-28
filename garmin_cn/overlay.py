@@ -292,6 +292,17 @@ def build(aid: str, clip_id: str = "", web: bool = True,
     canvas_w, canvas_h = (1920, 1080) if land else (1080, 1920)
     map_px = 300 if land else 280
 
+    # 距离口径校准：轨迹序列末端的里程可能跟活动总里程对不上（2026 福州
+    # 马拉松：手机缓存的 route 末端只有 41.38 km，活动总里程 42.57 km ——
+    # Garmin 1Hz 累计里程在停表前就停了，polyline 抽稀后的几何累计更短）。
+    # HUD / 校准框的「距离」必须以活动总里程为准，按比例把整条 d 序列校准；
+    # 配速由 d 的差分算，跟着一起回到手表口径。
+    d_seq = list(rt.get("d") or [])
+    if d_seq and total > 0 and d_seq[-1] > 0:
+        _dk = total / d_seq[-1]
+        if abs(_dk - 1.0) > 0.005:
+            d_seq = [round(float(x) * _dk, 1) for x in d_seq]
+
     wx = detail.get("weather") or {}
     return {
         "aid": aid, "w": canvas_w, "h": canvas_h,
@@ -301,7 +312,7 @@ def build(aid: str, clip_id: str = "", web: bool = True,
         "start": start_ts,
         "dateLabel": _date_label(str(row.get("date") or ""), t_start),
         "dur": round(track_dur, 1), "dist": round(total, 1),
-        "t": rt["t"], "d": rt["d"], "hr": rt["hr"], "v": rt["v"], "cad": cad,
+        "t": rt["t"], "d": d_seq, "hr": rt["hr"], "v": rt["v"], "cad": cad,
         # 心率区间判定用（Z1–Z5）。为 0 时 HUD 不上区间色，不猜。
         "hrmax": _hrmax(),
         "track": project(track, map_px, map_px),

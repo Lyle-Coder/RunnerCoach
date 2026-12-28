@@ -13221,6 +13221,8 @@ def run() -> int:
     # 距离永远差几百米（用户报「全马终点距离才 41.88 km」）。
     assert "track_end" in _ov26 and "track_dur" in _ov26, \
         "HUD 时间轴又只认 duration_s：全马终点距离会停在 42.3 km（差几百米）"
+    assert "d_seq" in _ov26 and "total / d_seq[-1]" in _ov26, \
+        "轨迹末端里程没按活动总里程校准（手机缓存的 route 末端 41.38 ≠ 42.57）"
     from garmin_cn import overlay as _OVB
     _t0s = 1798450000.0
     _brow = {"name": "测试", "date": "2026-12-27",
@@ -13256,6 +13258,9 @@ def run() -> int:
     assert _nt and _nt["segWhy"] == "no_time" and _nt["approx"] is True, \
         "没有拍摄时间的素材没标估算"
     _brt2 = dict(_brt, t=[0, 100, 230], d=[0, 200, 460])
+    # 活动总里程 500 ≠ 轨迹序列末端 460：距离要按总里程校准，否则终点画面
+    # 会显示 41.38 km 而不是活动总里程（2026 福州马拉松实测）。
+    _brow2 = dict(_brow, distance_m=500.0)
     _bdet2 = {"route": _brt2, "series": {"points": []}, "weather": None}
 
     def _ovb2(tu):
@@ -13263,7 +13268,7 @@ def run() -> int:
                 "path": "C:/x/t.mp4", "dur": 57.0, "w": 1080, "h": 1920,
                 "rotate": 0,
                 "t_utc": (None if tu is None else (_t0s + tu) * 1000.0)}]
-        with _mock.patch.object(_OVB, "load", return_value=(_brow, _bdet2)), \
+        with _mock.patch.object(_OVB, "load", return_value=(_brow2, _bdet2)), \
                 _mock.patch.object(_OVB, "_hrmax", return_value=185), \
                 _mock.patch("garmin_cn.appapi.clips_list",
                             return_value={"ok": True, "items": _it}):
@@ -13271,8 +13276,10 @@ def run() -> int:
 
     _t2 = _ovb2(232.0)     # 计时 200 s 已过，轨迹到 230 s
     assert _t2 and _t2["segA"] == 230.0 and _t2["dur"] == 230.0 \
-        and _t2["d"][-1] == 460.0 and _t2["approx"] is False, \
+        and _t2["approx"] is False, \
         "完赛后拍的素材没贴到轨迹终点（距离到不了手表总里程）或总长没用轨迹轴"
+    assert abs(_t2["d"][-1] - 500.0) < 0.1 and _t2["d"][0] == 0.0, \
+        "轨迹末端里程没按活动总里程校准：终点画面会显示 41.38 km 而不是 42.57 km"
     assert '?v={ver}' in _ov26 or "?v=" in _ov26, \
         "视频地址没带 ?v=：转码后同 URL 会命中浏览器缓存，看到的还是旧的 74MB 那份"
     _tc26 = (ROOT / "garmin_cn/transcode.py").read_text(encoding="utf-8")
