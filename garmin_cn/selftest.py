@@ -9785,6 +9785,7 @@ def run() -> int:
                    races=[{"date": "2026-04-12", "city": "杭州",
                            "name": "2026杭州马拉松", "km": 42.2, "hours": 4.2,
                            "pb": True, "pb_improved": True}],
+                   provinces=["北京", "浙江", "陕西"],
                    memory={"decisions": 20, "adoption_rate": 60,
                            "top_headline": "周中加阈值"})
     _yh = _YC.build(_yf, _kind, generated=_dt.datetime(2026, 12, 28, 9, 0))
@@ -9809,6 +9810,27 @@ def run() -> int:
     assert _fp.races and _fp.races[0].get("pb") is True \
         and _fp.races[0].get("pb_improved") is True, "比赛没关联上 PB 角标"
     assert "improved" in _yr.split("def _places", 1)[0], "pb 项没标 improved"
+    # 2026-12-28 第三轮反馈：格子点阵看不出是什么 → 全国省级版图，点亮跑过的省份
+    assert 'class="yc-map"' in _yh and 'class="yc-pv"' in _yh,         "地理带没画全国版图 / 省名"
+    assert "陕西" in _yh and "浙江" in _yh and "11 个省级行政区" not in _yh,         "点亮省份名单不对"
+    from garmin_cn import chinamap as _CM
+    assert len(_CM.ORDER) == 34 and "台湾" in _CM.ORDER and "澳门" in _CM.ORDER, \
+        "省级版图缺省级行政区（应含台湾、港澳等 34 个）"
+    _mg = _YC._map_geom()
+    assert len(_mg["paths"]) == 34, f"省界 path 不是 34 个：{len(_mg['paths'])}"
+    assert _CM.province_of(39.9042, 116.4074) == "北京" \
+        and _CM.province_of(34.3416, 108.9398) == "陕西" \
+        and _CM.province_of(25.033, 102.7183) == "云南" \
+        and _CM.province_of(0.0, 0.0) == "", "省界落点判定不对"
+    assert _mg["inset"]["d"].count("L") == 10 and _mg["inset"]["dots"], \
+        "南海诸岛插图缺九段线或岛礁点"
+    assert "chinamap.province_of" in _yr, "yearreport 没用 chinamap 判跑过的省份"
+    # 没有 GPS（provinces 为空）时不画地图，也不能出现空框
+    _yfn = _Y.Facts(year=2026, cities=[{"name": "西安", "km": 100.0, "count": 5}],
+                    provinces=[], races=[])
+    _yhn = _YC.build(_yfn, {"primary": {"id": "start", "label": "起步年"}, "secondary": []})
+    assert 'class="yc-map"' not in _yhn and "yc-cts" in _yhn, \
+        "没跑过省级版图数据时地图没跳过或城市名丢了"
     assert "2,400" in _yh and "42.2" in _yh, "一图流主数字/大日子不对"
     assert "None" not in _yh and "nan" not in _yh, "一图流输出里混进空值"
     # 城市/赛事解析：只认「城市 + 赛事关键词」，课表名与自动名不算比赛

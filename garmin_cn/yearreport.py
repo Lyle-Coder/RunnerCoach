@@ -126,6 +126,7 @@ class Facts:
     memory: dict = field(default_factory=dict)      # 全年建议/回应（memory.period_summary）
     cities: list = field(default_factory=list)       # [{name, km, count}] 按里程倒序
     races: list = field(default_factory=list)        # [{date, city, name, km, hours}] 按日期
+    provinces: list = field(default_factory=list)     # 今年跑过的省级行政区（短名，按区划码顺序）
     first_year: int = 0
     note: str = ""
 
@@ -552,6 +553,7 @@ def _scan_details(store, year: int, f: Facts, rows: list) -> None:
     cells: set[str] = set()
     lats: list[float] = []
     lons: list[float] = []
+    places: set[tuple[float, float]] = set()     # 0.01° 去重后的落点（判省份用）
     temps: list[tuple[float, str]] = []
     big_id = str(f.longest.get("id") or "")
     big_payload = None
@@ -623,6 +625,7 @@ def _scan_details(store, year: int, f: Facts, rows: list) -> None:
             cells.add(explore.cell_of(lat, lon))
             lats.append(lat)
             lons.append(lon)
+            places.add((round(lat, 2), round(lon, 2)))
 
         w = p.get("weather") or {}
         temp = w.get("temp_c")
@@ -679,6 +682,16 @@ def _scan_details(store, year: int, f: Facts, rows: list) -> None:
         f.map_km2 = round(len(f.map_cells) * side * side
                           * math.cos(math.radians(mla)), 1)
     f.coverage = cov
+
+    # 今年跑过的省级行政区：用轨迹落点套简化省界（chinamap，纯本机、不联网）
+    if places:
+        from . import chinamap
+        lit: set[str] = set()
+        for _la, _lo in places:
+            _p = chinamap.province_of(_la, _lo)
+            if _p:
+                lit.add(_p)
+        f.provinces = [k for k in chinamap.ORDER if k in lit]
 
     if temps:
         hot = max(temps, key=lambda x: x[0])
