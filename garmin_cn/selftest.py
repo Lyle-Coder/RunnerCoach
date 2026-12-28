@@ -9779,11 +9779,12 @@ def run() -> int:
                    start_hours=[0] * 6 + [10] + [0] * 17, earliest="05:12",
                    zones={"easy": .78, "thr": .16, "it": .06},
                    map_cells=["100:200", "100:201", "101:201"], cells=3, map_km2=1.4,
-                   pb=[{"distance": 10.0, "sec": 2700, "pace": 270}],
+                   pb=[{"distance": 10.0, "sec": 2700, "pace": 270, "improved": True}],
                    cities=[{"name": "西安", "km": 2000.0, "count": 160},
                            {"name": "杭州", "km": 400.0, "count": 20}],
                    races=[{"date": "2026-04-12", "city": "杭州",
-                           "name": "2026杭州马拉松", "km": 42.2, "hours": 4.2}],
+                           "name": "2026杭州马拉松", "km": 42.2, "hours": 4.2,
+                           "pb": True, "pb_improved": True}],
                    memory={"decisions": 20, "adoption_rate": 60,
                            "top_headline": "周中加阈值"})
     _yh = _YC.build(_yf, _kind, generated=_dt.datetime(2026, 12, 28, 9, 0))
@@ -9793,8 +9794,21 @@ def run() -> int:
     assert 'class="yc-pb"' in _yh and "45:00" in _yh, "PB 成绩带没把各距离成绩列出来"
     assert 'class="yc-zbar"' in _yh and "轻松 78%" in _yh and "阈值 16%" in _yh \
         and "间歇 6%" in _yh, "强度带只给了轻松占比，没展开三段"
-    assert "2026杭州马拉松" in _yh and "杭州" in _yh and 'class="yc-race"' in _yh, \
-        "城市·赛事带没把比赛名带出来"
+    assert "杭州马拉松" in _yh and "杭州" in _yh and 'class="yc-rcs"' in _yh \
+        and 'class="yc-rc"' in _yh, "比赛卡片没把赛事名按卡片带出来（年份应已去掉）"
+    # 2026-12-28 第二轮反馈：PB 带对「比去年快」的距离标 ↑，比赛卡片标 PB↑ 破纪录角标
+    assert '<i class="up">↑</i>' in _yh, "PB 带没标出哪几个距离比去年快"
+    assert 'class="up">PB↑</u>' in _yh, "破 PB 的比赛卡片没打 PB↑ 角标"
+    # 比赛→PB 关联：同一天同赛事名的 pb 要给 race 打 pb/pb_improved 标记
+    _fp = _Y.Facts(year=2026)
+    _fp.pb = [{"distance": 42.195, "sec": 10645, "pace": 250.0,
+               "date": "2026-12-27", "event": "福州市 - 2026福州马拉松",
+               "improved": True}]
+    _Y._places([{"date": "2026-12-27", "name": "福州市 - 2026福州马拉松",
+                 "distance_m": 42570.0, "duration_s": 10645.0}], _fp)
+    assert _fp.races and _fp.races[0].get("pb") is True \
+        and _fp.races[0].get("pb_improved") is True, "比赛没关联上 PB 角标"
+    assert "improved" in _yr.split("def _places", 1)[0], "pb 项没标 improved"
     assert "2,400" in _yh and "42.2" in _yh, "一图流主数字/大日子不对"
     assert "None" not in _yh and "nan" not in _yh, "一图流输出里混进空值"
     # 城市/赛事解析：只认「城市 + 赛事关键词」，课表名与自动名不算比赛
