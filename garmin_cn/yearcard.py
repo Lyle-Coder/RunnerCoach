@@ -46,8 +46,8 @@ TH = THEMES[11]                 # 总成绩单章节色：整张图只用这一�
 
 # 图形带 / 小图的统一尺寸（viewBox 宽高，逻辑 px）
 BAND_W = 296
-MONTH_H = 24
-CTL_H = 14
+MONTH_H = 22
+CTL_H = 13
 # 中国版图（「跑过哪些省份」）高度，逻辑 px；宽度按经纬跨度算出来
 MAP_H = 84
 
@@ -85,10 +85,10 @@ body{color:var(--ink);
 .yc-side{flex:0 0 auto}
 .yc-kick{font-size:11px;letter-spacing:1.2px;color:var(--acc);opacity:.86}
 .yc-big{font-size:36px;font-weight:700;letter-spacing:-1.4px;line-height:1;
-  font-variant-numeric:tabular-nums;margin-top:4px}
+  font-variant-numeric:tabular-nums;margin-top:3px}
 .yc-big .u{font-size:14px;color:var(--ink-3);font-weight:400;margin-left:4px;letter-spacing:0}
-.yc-lead{font-size:12px;line-height:1.5;color:var(--ink-2);margin-top:3px}
-.yc-tags{display:flex;align-items:center;gap:5px;margin-top:3px;flex-wrap:wrap}
+.yc-lead{font-size:12px;line-height:1.5;color:var(--ink-2);margin-top:2px}
+.yc-tags{display:flex;align-items:center;gap:5px;margin-top:2px;flex-wrap:wrap}
 .yc-tag{font-size:11px;color:var(--acc);background:var(--soft);border:1px solid var(--soft);
   padding:1px 8px;border-radius:999px;line-height:1.5}
 .yc-chip{font-size:11px;color:var(--ink-2);border:1px solid var(--line-strong);
@@ -102,20 +102,20 @@ body{color:var(--ink);
 .yc-kpi b i{font-style:normal;font-size:11px;font-weight:400;color:var(--ink-3);margin-left:2px}
 .yc-kpi small{display:block;font-size:11px;color:var(--ink-3);line-height:1.3}
 .yc-kpi>div:first-child b{color:var(--acc)}
-.yc-band{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:5px 12px}
+.yc-band{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:4px 12px}
 .yc-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
   font-size:11px;color:var(--ink-3);letter-spacing:.2px;margin-bottom:2px}
 .yc-h em{font-style:normal;color:var(--ink-2);white-space:nowrap}
-.yc-h2{margin-top:2px}
+.yc-h2{margin-top:1px}
 .yc-svg{display:block;width:100%;height:auto}
 .yc-pb{display:grid;gap:1px;background:var(--line);border-radius:10px;overflow:hidden}
-.yc-pb>div{background:var(--surface-2);padding:2px 6px}
+.yc-pb>div{background:var(--surface-2);padding:1px 6px}
 .yc-pb b{display:block;font-size:11px;font-weight:400;color:var(--ink-3);line-height:1.2}
 .yc-pb b i.up{font-style:normal;font-weight:400;color:var(--acc);margin-left:2px}
 .yc-pb span{display:block;font-size:14px;font-weight:700;letter-spacing:-.3px;
   font-variant-numeric:tabular-nums;line-height:1.2}
 .yc-pb>div:last-child span{color:var(--acc)}
-.yc-zbar{display:flex;height:7px;gap:2px;margin-top:1px}
+.yc-zbar{display:flex;height:6px;gap:2px}
 .yc-zbar i{display:block;height:100%;background:var(--acc);border-radius:2px}
 .yc-pl{display:flex;gap:10px;align-items:center;margin-top:1px}
 .yc-geo{display:flex;gap:10px;align-items:center;margin-top:1px}
@@ -129,23 +129,22 @@ body{color:var(--ink);
 .yc-cts span{font-size:11px;color:var(--ink-2);line-height:1.5;white-space:nowrap}
 .yc-cts span.more{color:var(--ink-3)}
 .yc-side2 .yc-cts{margin-top:3px;flex-wrap:nowrap;overflow:hidden;height:16px}
-.yc-rcs{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:3px}
-.yc-rc{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;
-  padding:3px 7px 4px;min-width:0}
-.yc-rct{display:flex;align-items:center;gap:4px}
-.yc-rct b{font-size:11px;font-weight:400;color:var(--ink-3)}
-.yc-rct i{font-style:normal;font-size:11px;color:var(--ink-2)}
-.yc-rct u{font-style:normal;font-weight:700;font-size:11px;line-height:1;
+.yc-rcs{display:grid;grid-template-columns:1fr 1fr;gap:3px 4px;margin-top:2px}
+.yc-rc{display:flex;align-items:center;gap:4px;background:var(--surface-2);
+  border:1px solid var(--line);border-radius:7px;padding:0 6px;min-width:0;height:19px}
+.yc-rc b{flex:0 0 auto;font-size:11px;font-weight:400;color:var(--ink-3);line-height:1.4;
+  font-variant-numeric:tabular-nums}
+.yc-rc em{flex:1 1 auto;min-width:0;font-style:normal;font-size:11px;line-height:1.4;
+  color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.yc-rc u{flex:0 0 auto;font-style:normal;font-weight:700;font-size:11px;line-height:1;
   color:var(--acc);background:var(--soft);border:1px solid var(--acc);
-  border-radius:6px;padding:2px 4px;margin-left:auto;white-space:nowrap}
-.yc-rct u.up{background:var(--acc);color:var(--bg)}
-.yc-rcn{margin-top:1px;font-size:11px;line-height:1.3;color:var(--ink);
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.yc-fine{font-size:11px;line-height:1.42;color:var(--ink-3)}
+  border-radius:6px;padding:2px 4px;white-space:nowrap}
+.yc-rc u.up{background:var(--acc);color:var(--bg)}
+.yc-fine{font-size:11px;line-height:1.36;color:var(--ink-3)}
 .yc-fine b{color:var(--ink-2);font-weight:600}
 .yc-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;
   font-size:11px;color:var(--ink-3);border-top:1px solid var(--line);
-  padding-top:5px;margin-top:auto}
+  padding-top:4px;margin-top:auto}
 """
 
 
@@ -171,13 +170,26 @@ def _short(s, n: int = 16) -> str:
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
-def _short_ev(name: str) -> str:
-    """卡片里的赛事名去掉 4 位年份（『2026福州马拉松』→『福州马拉松』），过长再截。"""
+def _short_ev(name: str, city: str = "", maxlen: int = 9) -> str:
+    """单行卡片用的赛事名：去年份/赞助前缀/尾部里程缀语，过长再截。
+
+    例：`2026中国银行扬州半程马拉松`（city=扬州）→ `扬州半马`；
+    `蜀道青泥岭2026山地挑战赛` → `蜀道青泥岭挑战赛`；
+    `2026 秦岭山地马拉松 · 43K`（city=秦岭）→ `秦岭山地马拉松`。
+    单行卡片去掉月份后只剩约 58px（带 PB 角标）/ 93px（无角标）放名字，
+    带角标的卡 maxlen=5、不带 9，不能留 14 个字靠 CSS 截成「中国银行扬州半程…」。
+    """
     n = str(name or "").strip()
     if not n:
         return ""
-    t = re.sub(r"(?:19|20)\d{2}", "", n).strip() or n
-    return t if len(t) <= 14 else t[:13] + "…"
+    n = re.sub(r"(?:19|20)\d{2}", "", n).strip() or n
+    if city and city in n and n.index(city) > 0:
+        n = n[n.index(city):]
+    n = re.sub(r"\s*[·•]\s*\d+(?:\.\d+)?\s*[Kk]?\s*$", "", n).strip()
+    n = re.sub(r"^[\s·•\-]+", "", n)
+    n = re.sub(r"半程马拉松$", "半马", n)
+    n = re.sub(r"山地挑战赛$", "挑战赛", n)
+    return n if len(n) <= maxlen else n[: maxlen - 1] + "…"
 
 
 def _ev_name(name: str) -> str:
@@ -191,7 +203,11 @@ def _ev_name(name: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _month_svg(f) -> str:
-    """12 月里程：面积 + 折线 + 月均虚线 + 峰值锚点（与年报节奏屏同一画法）。"""
+    """12 月里程：**柱状图** + 月均虚线 + 峰值柱标亮。
+
+    2026-12-28 用户反馈：折线/面积图把高低差抹平了，看不出起伏；换成柱子后
+    12 根并排，最忙/最闲月一眼可见（峰值的月份/数值在标题右侧文字里）。
+    """
     ms = [m for m in (f.monthly or []) if m.get("km") is not None]
     vals = [float(m.get("km") or 0.0) for m in ms]
     if len(vals) < 2 or max(vals) <= 0:
@@ -199,26 +215,30 @@ def _month_svg(f) -> str:
     W, H = BAND_W, MONTH_H
     mx = max(vals)
     n = len(vals)
-    step = (W - 4) / (n - 1)
-    pts = [(2 + i * step, H - 1 - vals[i] / mx * (H - 7)) for i in range(n)]
-    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
-    area = f"M2,{H} L" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts) + f" L{W - 2},{H} Z"
-    avg = sum(vals) / n
-    ay = H - 1 - avg / mx * (H - 7)
+    slot = (W - 4) / n
+    bw = max(2.2, slot * 0.62)
+    base = H - 1
+    top = 4
+    bars = []
     pi = vals.index(mx)
-    px, py = pts[pi]
+    for i, v in enumerate(vals):
+        if v <= 0:
+            continue
+        h = max(0.6, v / mx * (base - top))
+        x = 2 + i * slot + (slot - bw) / 2
+        y = base - h
+        op = "1" if i == pi else ".42"
+        bars.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{h:.1f}" '
+                    f'rx="{min(1.6, bw / 3):.1f}" fill="var(--acc)" fill-opacity="{op}"/>')
+    avg = sum(vals) / n
+    ay = base - avg / mx * (base - top)
     return (
         f'<svg class="yc-svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" aria-hidden="true">'
-        '<defs><linearGradient id="ycArea" x1="0" y1="0" x2="0" y2="1">'
-        '<stop offset="0" stop-color="var(--acc)" stop-opacity=".36"/>'
-        '<stop offset="1" stop-color="var(--acc)" stop-opacity="0"/></linearGradient></defs>'
+        f'<line x1="2" y1="{base}" x2="{W - 2}" y2="{base}" '
+        'stroke="var(--line-strong)" stroke-width="1"/>'
         f'<line x1="2" y1="{ay:.1f}" x2="{W - 2}" y2="{ay:.1f}" '
-        'stroke="var(--acc)" stroke-opacity=".38" stroke-width="1" stroke-dasharray="3 4"/>'
-        f'<path d="{area}" fill="url(#ycArea)"/>'
-        f'<polyline points="{line}" fill="none" stroke="var(--acc)" stroke-width="2" '
-        'stroke-linecap="round" stroke-linejoin="round"/>'
-        f'<circle cx="{px:.1f}" cy="{py:.1f}" r="6" fill="var(--acc)" fill-opacity=".16"/>'
-        f'<circle cx="{px:.1f}" cy="{py:.1f}" r="2.6" fill="var(--acc)"/>'
+        'stroke="var(--acc)" stroke-opacity=".42" stroke-width="1" stroke-dasharray="3 4"/>'
+        + "".join(bars) +
         '</svg>')
 
 
@@ -485,9 +505,9 @@ def _places_band(f) -> str:
 
     left = []
     if provinces:
-        left.append(f"{len(provinces)} 个省级行政区")
+        left.append(f"{len(provinces)} 省级行政区")
     if cities:
-        left.append(f"{len(cities)} 座城市")
+        left.append(f"{len(cities)} 城市")
     if races:
         left.append(f"{len(races)} 场赛事")
     right = []
@@ -536,29 +556,39 @@ def _places_band(f) -> str:
     elif names:
         body += f'<div class="yc-pl"><div class="yc-cts">{cts}</div></div>'
 
-    # 比赛卡片：大日子那场置顶，其余按日期倒序，最多 4 张
+    # 比赛卡片：2 列单行小卡（最多 10 场，按日期升序＝赛季时间线）。
+    # 2026-12-28 用户反馈「赛事收录不全」：4 张卡片放不下 10 场比赛，改成
+    # 单行紧凑卡（月 + 赛事名 + PB 角标），10 场也只占 5 行 ≈ 112px。
+    rs = sorted(races, key=lambda r: (str(r.get("date") or ""), str(r.get("name") or "")))
     big_ev = _ev_name(lo.get("name") or "") if lo else ""
-    rs = sorted(races, key=lambda r: str(r.get("date") or ""), reverse=True)
-    big_r = next((r for r in rs if str(r.get("name") or "") == big_ev), None)
-    if big_r:
-        rs = [big_r] + [r for r in rs if r is not big_r]
-    elif lo and float(lo.get("km") or 0):
-        rs = [{"date": lo.get("date") or "",
-               "city": yearreport.city_of(lo.get("name") or ""),
-               "name": big_ev, "km": float(lo.get("km") or 0)}] + rs
+    if big_ev and not any(str(r.get("name") or "") == big_ev for r in rs) \
+            and float(lo.get("km") or 0):
+        rs.append({"date": lo.get("date") or "",
+                   "city": yearreport.city_of(lo.get("name") or ""),
+                   "name": big_ev, "km": float(lo.get("km") or 0)})
+        rs.sort(key=lambda r: str(r.get("date") or ""))
+    if len(rs) > 10:
+        # 超过 10 场：留 PB 场 + 大日子 + 最近几场，仍按日期排
+        keep = set()
+        for i, r in enumerate(rs):
+            if r.get("pb") or str(r.get("name") or "") == big_ev:
+                keep.add(i)
+        for i in range(len(rs) - 1, -1, -1):
+            if len(keep) >= 10:
+                break
+            keep.add(i)
+        rs = [r for i, r in enumerate(rs) if i in keep][:10]
     cards = []
-    for r in rs[:4]:
+    for r in rs[:10]:
         d = str(r.get("date") or "")
         mon = f"{int(d[5:7])} 月" if len(d) >= 7 and d[5:7].isdigit() else ""
         badge = ""
         if r.get("pb"):
             # 实心 PB↑ = 比去年快（破纪录）；描边 PB = 今年最佳但没超去年
             badge = '<u class="up">PB↑</u>' if r.get("pb_improved") else '<u>PB</u>'
-        cards.append(
-            '<div class="yc-rc"><div class="yc-rct">'
-            f'<b>{mon}</b><i>{esc(r.get("city") or "")}</i>'
-            + badge + '</div>'
-            f'<div class="yc-rcn">{esc(_short_ev(r.get("name") or ""))}</div></div>')
+        nm = _short_ev(r.get("name") or "", str(r.get("city") or ""),
+                       5 if badge else 9)
+        cards.append(f'<div class="yc-rc"><b>{mon}</b><em>{esc(nm)}</em>{badge}</div>')
     if cards:
         body += '<div class="yc-rcs">' + "".join(cards) + '</div>'
     if not body:
