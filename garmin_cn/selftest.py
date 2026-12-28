@@ -9772,7 +9772,7 @@ def run() -> int:
                    load_weekly=[{"start": "2026-01-01", "km": 40, "load": 300,
                                  "ctl": 30 + i} for i in range(48)],
                    longest={"date": "2026-04-12", "km": 42.2, "hours": 4.2,
-                            "ascent": 800, "id": "x"},
+                            "ascent": 800, "id": "x", "name": "杭州市 - 2026杭州马拉松"},
                    climb_max={"date": "2026-04-12", "km": 42.2, "ascent": 800, "id": "x"},
                    big_day={"date": "2026-04-12",
                             "profile": [[0, 100], [10, 200], [42.2, 120]]},
@@ -9780,20 +9780,36 @@ def run() -> int:
                    zones={"easy": .78, "thr": .16, "it": .06},
                    map_cells=["100:200", "100:201", "101:201"], cells=3, map_km2=1.4,
                    pb=[{"distance": 10.0, "sec": 2700, "pace": 270}],
+                   cities=[{"name": "西安", "km": 2000.0, "count": 160},
+                           {"name": "杭州", "km": 400.0, "count": 20}],
+                   races=[{"date": "2026-04-12", "city": "杭州",
+                           "name": "2026杭州马拉松", "km": 42.2, "hours": 4.2}],
                    memory={"decisions": 20, "adoption_rate": 60,
                            "top_headline": "周中加阈值"})
     _yh = _YC.build(_yf, _kind, generated=_dt.datetime(2026, 12, 28, 9, 0))
     assert "<!DOCTYPE html>" in _yh and 'data-year="2026"' in _yh, "一图流外壳/年份水印缺"
-    assert _yh.count('class="yc-tile"') == 4 and _yh.count('class="yc-band"') == 2, \
-        "一图流四块差异瓦片或两条图形带没出齐"
-    assert "2,400" in _yh and "42.2" in _yh and "4 月 12 日" in _yh, "一图流主数字/大日子不对"
+    assert _yh.count('class="yc-band"') == 4, "一图流应有时间/成绩/强度/城市赛事四条带"
+    # 2026-12-28 用户反馈：4 项 PB 要逐项列成绩、强度三段都要看得见、城市要带比赛名
+    assert 'class="yc-pb"' in _yh and "45:00" in _yh, "PB 成绩带没把各距离成绩列出来"
+    assert 'class="yc-zbar"' in _yh and "轻松 78%" in _yh and "阈值 16%" in _yh \
+        and "间歇 6%" in _yh, "强度带只给了轻松占比，没展开三段"
+    assert "2026杭州马拉松" in _yh and "杭州" in _yh and 'class="yc-race"' in _yh, \
+        "城市·赛事带没把比赛名带出来"
+    assert "2,400" in _yh and "42.2" in _yh, "一图流主数字/大日子不对"
     assert "None" not in _yh and "nan" not in _yh, "一图流输出里混进空值"
-    # 数据极薄时只剩四宫格：图形块整块跳过，不留空框
+    # 城市/赛事解析：只认「城市 + 赛事关键词」，课表名与自动名不算比赛
+    assert _Y.city_of("扬州市 - 2026中国银行扬州半程马拉松") == "扬州"
+    assert _Y.city_of("大理白族自治州 - 大理马拉松") == "大理"
+    assert _Y.city_of("跑步机") == "" and _Y.race_of("西安市 - W1 周二 10km@E") == ""
+    assert _Y.race_of("成都市 - 成都马拉松") == "成都马拉松"
+    # 数据极薄时只剩四宫格：图形/成绩/强度/城市带整块跳过，不留空框
     _yfs = _Y.Facts(year=2026, days=100, activities=20, runs=18, run_km=200.0,
                     hours=24.0, ascent=100.0, active_days=40)
     _yhs = _YC.build(_yfs, {"primary": {"id": "start", "label": "起步年"}, "secondary": []})
     assert "yc-kpi" in _yhs and "None" not in _yhs, "稀疏数据下四宫格丢失或混进空值"
     assert '<div class="yc-band">' not in _yhs, "没有月度/负荷数据仍画图形带（会留空框）"
+    assert 'class="yc-pb"' not in _yhs and 'class="yc-zbar"' not in _yhs, \
+        "无 PB/强度数据仍留着空块"
     # 入口与路由：尾屏保存、本地 PNG、网页版海报页
     assert "保存一图流" in _ysrc and "/year/poster.png?" in _ysrc, \
         "年报尾屏没有保存一图流入口"
