@@ -9838,6 +9838,76 @@ def run() -> int:
     assert _Y.city_of("大理白族自治州 - 大理马拉松") == "大理"
     assert _Y.city_of("跑步机") == "" and _Y.race_of("西安市 - W1 周二 10km@E") == ""
     assert _Y.race_of("成都市 - 成都马拉松") == "成都马拉松"
+    # 2026-12-28 第四轮反馈：赛事收录不全（秦岭/乌兰察布/太原/大理/安康半马等）。
+    # 佳明自动命名但跑出半马/全马标准距离、且不在常驻城市的才算比赛；
+    # 常驻城市的 21/42 km 是训练（西安 8-30 43.6、9-13 46.0 不能算）。
+    _fr = _Y.Facts(year=2026)
+    _frows = [
+        {"date": "2026-05-10", "name": "西安市 跑步", "type": "running",
+         "distance_m": 21000.0, "duration_s": 6000.0, "activity_id": "a1"},
+        {"date": "2026-05-17", "name": "大理白族自治州 跑步", "type": "running",
+         "distance_m": 42300.0, "duration_s": 12780.0, "activity_id": "a2"},
+        {"date": "2026-08-30", "name": "西安市 跑步", "type": "running",
+         "distance_m": 43600.0, "duration_s": 12000.0, "activity_id": "a3"},
+        {"date": "2026-11-08", "name": "安康市 跑步", "type": "running",
+         "distance_m": 21300.0, "duration_s": 5000.0, "activity_id": "a4"},
+        {"date": "2026-07-27", "name": "渭南市 越野跑", "type": "trail_running",
+         "distance_m": 20700.0, "duration_s": 7000.0, "activity_id": "a5"},
+    ]
+    _Y._places(_frows, _fr)
+    assert [r["name"] for r in _fr.races] == ["大理马拉松", "安康半程马拉松"], \
+        f"自动命名赛事的推断不对：{[r['name'] for r in _fr.races]}"
+    # 赛事档案（data/events）：本年确认的「秦岭山地马拉松」要进清单；取消的、
+    # 晚于 today 的、与活动推断重复（同一场）的不重复加
+    import json as _json
+    import tempfile as _tf
+
+    with _tf.TemporaryDirectory() as _td:
+        def _mk_ev(_slug, _obj):
+            _d = Path(_td) / _slug
+            _d.mkdir(parents=True, exist_ok=True)
+            (_d / "event.json").write_text(_json.dumps(_obj, ensure_ascii=False),
+                                           encoding="utf-8")
+
+        _mk_ev("qinling-43k-2026", {"name": "2026 秦岭山地马拉松 · 43K",
+                                    "short": "秦岭 43K", "date": "2026-11-29",
+                                    "distance_km": 43.0, "status": "confirmed",
+                                    "venue": "秦岭（起终点见赛事公告）"})
+        _mk_ev("cancel", {"name": "2026 取消的马拉松", "date": "2026-06-01",
+                          "distance_km": 42.0, "status": "cancelled"})
+        _mk_ev("future", {"name": "2026 还没跑的马拉松", "date": "2026-12-30",
+                          "distance_km": 42.0, "status": "confirmed"})
+        _mk_ev("dup-ankang", {"name": "安康半马", "date": "2026-11-08",
+                              "distance_km": 21.2, "status": "confirmed"})
+        _fe = _Y.Facts(year=2026)
+        _Y._places(_frows, _fe, events_dir=_td, year=2026,
+                   today=_dt.date(2026, 12, 28))
+        _en = [r["name"] for r in _fe.races]
+        assert "2026 秦岭山地马拉松 · 43K" in _en, f"赛事档案没进清单：{_en}"
+        assert "2026 取消的马拉松" not in _en and "2026 还没跑的马拉松" not in _en, \
+            f"取消/未到的赛事也进了清单：{_en}"
+        assert _en.count("安康半程马拉松") == 1 and "安康半马" not in _en, \
+            f"赛事档案与活动推断重复：{_en}"
+    # 月度节奏改柱状图（折线把起伏抹平）：12 根柱 + 峰值高亮；CTL 仍是折线
+    _mh = _YC._month_svg(_yf)
+    assert _mh.count("<rect") == 12 and "<polyline" not in _mh, \
+        "月度节奏图不是 12 根柱子（用户反馈折线看不出起伏）"
+    assert 'fill-opacity="1"' in _mh and 'fill-opacity=".42"' in _mh, \
+        "月度柱状图没区分峰值柱与其余月份"
+    assert "<polyline" in _YC._ctl_svg(_yf), "52 周 CTL 曲线丢了"
+    # 单行赛事卡片：短名规则 + 10 场卡片都能放下（不靠 CSS 截成省略号）
+    assert _YC._short_ev("2026中国银行扬州半程马拉松", "扬州", 5) == "扬州半马"
+    assert _YC._short_ev("蜀道青泥岭2026山地挑战赛", "陇南", 9) == "蜀道青泥岭挑战赛"
+    assert _YC._short_ev("2026 秦岭山地马拉松 · 43K", "秦岭", 9) == "秦岭山地马拉松"
+    _f10 = _Y.Facts(year=2026, days=300, activities=100, runs=90, run_km=1800.0,
+                    hours=200.0, ascent=8000.0, active_days=160,
+                    provinces=["陕西", "云南"], cities=[{"name": "西安", "km": 1500.0, "count": 80}],
+                    races=[{"date": f"2026-{i + 2:02d}-10", "city": "某地",
+                            "name": f"2026第{i + 1}场马拉松", "km": 42.2, "hours": 4.0,
+                            **({"pb": True, "pb_improved": True} if i in (0, 9) else {})}
+                           for i in range(10)])
+    _h10 = _YC.build(_f10, {"primary": {"id": "x", "label": "长距离型"}, "secondary": []})
+    assert _h10.count('class="yc-rc"') == 10, f"10 场赛事没全画出来：{_h10.count('class=\"yc-rc\"')}"
     # 数据极薄时只剩四宫格：图形/成绩/强度/城市带整块跳过，不留空框
     _yfs = _Y.Facts(year=2026, days=100, activities=20, runs=18, run_km=200.0,
                     hours=24.0, ascent=100.0, active_days=40)

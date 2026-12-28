@@ -18,6 +18,7 @@ import math
 import re
 import statistics
 from dataclasses import dataclass, field
+from pathlib import Path
 
 # 跑步类活动：佳明/华米/导入来源的 type 写法不完全一致，用前缀认领。
 # 漏一个就会把越野或跑步机算进「其他运动」，年报到手就少几百公里。
@@ -263,7 +264,7 @@ def collect(store, year: int, today: dt.date | None = None) -> Facts:
     f.first_marathon = _first_marathon(store, runs, year)
     _scan_details(store, year, f, rows)
     _body_stats(store, year, f)
-    _places(rows, f)
+    _places(rows, f, events_dir=store.path.parent / "events", year=year, today=today)
     # 全年建议回放（周复盘同一条链：decision_log + decision_feedback）。
     # 读不到 memory 就给空 dict，年报其余屏照常出。
     try:
@@ -317,37 +318,143 @@ def race_of(name: str) -> str:
     return ev if ev and any(k in ev for k in _RACE_KW) else ""
 
 
-def _places(rows: list, f: Facts) -> None:
-    """全年城市账（按里程倒序）与比赛清单（按日期）。"""
+def _auto_run_name(nm: str) -> bool:
+    """佳明自动命名（「大理白族自治州 跑步」）：两段、第二段只有 跑步/越野跑。"""
+    parts = str(nm or "").strip().split()
+    return len(parts) == 2 and parts[1] in ("跑步", "越野跑")
+
+
+def _auto_race_suffix(km: float) -> str:
+    """自动命名活动的距离落在标准赛距上 → 推断赛事后缀；否则不算。"""
+    if 20.5 <= km <= 22.3:
+        return "半程马拉松"
+    if 41.0 <= km <= 44.0:
+        return "马拉松"
+    return ""
+
+
+def _load_events(events_dir, year: int, today: dt.date | None = None) -> list[dict]:
+    """用户赛事档案（data/events/<slug>/event.json）里落在本年的比赛。
+
+    用户在赛事页确认过的比赛，哪怕活动是佳明自动命名（如「2026 秦岭山地
+    马拉松」），也该进年报的赛事清单。取消的不算；晚于 today 的未发生不算。
+    """
+    out: list[dict] = []
+    try:
+        root = Path(events_dir) if events_dir else None
+    except (TypeError, ValueError):
+        root = None
+    if not root or not root.is_dir():
+        return out
+    for d in sorted(root.iterdir()):
+        fj = d / "event.json"
+        if not d.is_dir() or not fj.is_file():
+            continue
+        try:
+            ev = json.loads(fj.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(ev, dict):
+            continue
+        day = str(ev.get("date") or "")[:10]
+        if not day.startswith(f"{year}-"):
+            continue
+        if str(ev.get("status") or "").lower() in ("cancelled", "canceled", "cancel"):
+            continue
+        if today is not None and day > today.isoformat():
+            continue
+        nm = str(ev.get("name") or ev.get("short") or d.name).strip()
+        km = _num(ev.get("distance_km"))
+        short = str(ev.get("short") or "").strip()
+        city = city_of(str(ev.get("venue") or ""))
+        if not city and short:
+            city = short.split()[0]
+        out.append({"date": day, "city": city, "name": nm, "km": round(km, 1),
+                    "hours": 0.0, "aid": "", "source": "event"})
+    return out
+
+
+def _day_diff(a: str, b: str) -> int:
+    try:
+        return abs((dt.date.fromisoformat(a[:10]) - dt.date.fromisoformat(b[:10])).days)
+    except ValueError:
+        return 999
+
+
+def _places(rows: list, f: Facts, *, events_dir=None, year: int = 0,
+            today: dt.date | None = None) -> None:
+    """全年城市账（按里程倒序）与比赛清单（按日期）。
+
+    赛事三条来源（都是真实记录，不编造）：
+    1) 活动名「城市 - 赛事名」带赛事关键词（用户自己命名的，如「2026福州马拉松」）；
+    2) 佳明自动命名（「大理白族自治州 跑步」）且跑出半马/全马标准距离，且**不在常驻
+       城市**（常驻城市里的 21/42 km 是自己拉的长距离，不是比赛；2026 踩过：
+       西安 8-30 43.6 km、9-13 46.0 km 都是训练，大理/乌兰察布/太原/安康/西宁才是赛）；
+    3) 赛事页里本年确认的赛事档案（data/events，如「2026 秦岭山地马拉松 · 43K」），
+       和 1/2 同日期同距离的视为同一场，不重复。
+    """
     km: dict[str, float] = {}
     cnt: dict[str, int] = {}
     races: dict[tuple, dict] = {}
     for r in rows:
         nm = str(r.get("name") or "")
         c = city_of(nm)
-        d = _num(r.get("distance_m")) / 1000.0
         if c:
-            km[c] = km.get(c, 0.0) + d
+            km[c] = km.get(c, 0.0) + _num(r.get("distance_m")) / 1000.0
             cnt[c] = cnt.get(c, 0) + 1
+    home = max(cnt, key=lambda k: cnt[k]) if cnt else ""
+    for r in rows:
+        nm = str(r.get("name") or "")
+        c = city_of(nm)
+        d = _num(r.get("distance_m")) / 1000.0
+        day = str(r.get("date") or "")[:10]
         ev = race_of(nm)
+        if not ev and c and c != home and str(r.get("type") or "") == "running" \
+                and _auto_run_name(nm):
+            suf = _auto_race_suffix(d)
+            if suf:
+                ev = f"{c}{suf}"
         if ev:
-            day = str(r.get("date") or "")[:10]
             key = (day, ev)
             if key not in races:
                 races[key] = {"date": day, "city": c, "name": ev,
                               "km": round(d, 1),
-                              "hours": round(_num(r.get("duration_s")) / 3600.0, 2)}
+                              "hours": round(_num(r.get("duration_s")) / 3600.0, 2),
+                              "aid": str(r.get("activity_id") or "")}
     f.cities = [{"name": k, "km": round(km[k], 1), "count": cnt[k]}
                 for k in sorted(km, key=lambda x: (-km[x], x))]
     f.races = [races[k] for k in sorted(races)]
+
+    # 赛事档案：跟活动推出来的同一场（±1 天且距离接近）就不重复加
+    for ev in _load_events(events_dir, int(year or f.year), today):
+        dup = False
+        for r in f.races:
+            if _day_diff(r.get("date") or "", ev["date"]) <= 1:
+                if r.get("name") == ev["name"]:
+                    dup = True
+                    break
+                rk, ek = _num(r.get("km")), _num(ev.get("km"))
+                if rk and ek and abs(rk - ek) <= max(3.0, ek * 0.15):
+                    dup = True
+                    break
+        if not dup and ev.get("km", 0) > 0:
+            f.races.append(ev)
+    f.races.sort(key=lambda x: (str(x.get("date") or ""), str(x.get("name") or "")))
+
     # 比赛卡片 PB 角标：这场是今年某距离最好成绩（pb），是否比去年快（pb_improved）
     pm: dict[tuple, dict] = {}
+    pm_aid: dict[str, dict] = {}
     for p in (f.pb or []):
+        aid = str(p.get("aid") or "")
+        if aid:
+            pm_aid[aid] = p
         nm = str(p.get("event") or "")
-        ev = nm.split(" - ", 1)[1].strip() if " - " in nm else nm
-        pm[(str(p.get("date") or "")[:10], ev)] = p
+        evn = nm.split(" - ", 1)[1].strip() if " - " in nm else nm
+        pm[(str(p.get("date") or "")[:10], evn)] = p
     for r in f.races:
-        p = pm.get((r["date"], r["name"]))
+        p = pm_aid.get(str(r.get("aid") or ""))
+        if p is None:
+            p = pm.get((r["date"], r["name"]))
         if p:
             r["pb"] = True
             r["pb_improved"] = bool(p.get("improved"))
@@ -402,6 +509,7 @@ def _best_efforts(store, runs: list, year: int) -> list:
             if best is None or pace < best["pace"]:
                 best = {"date": r.get("date"), "km": round(km, 2), "sec": int(sec),
                         "pace": round(pace, 1), "source": "activity",
+                        "aid": str(r.get("activity_id") or ""),
                         "event": str(r.get("name") or "")[:24]}
         if best:
             best["distance"] = want
