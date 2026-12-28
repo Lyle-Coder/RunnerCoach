@@ -1939,6 +1939,7 @@ def coros_mcp_finish(callback: str) -> dict:
         r = cloud.finish(callback)
         _MCP_PENDING.pop("cloud", None)
         _mcp_pend_clear()
+        _mcp_sleep_set(0.0)      # 重新授权成功：解除「睡眠失效」冷却
         return {"ok": True, **r}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
@@ -1946,8 +1947,9 @@ def coros_mcp_finish(callback: str) -> dict:
 
 def coros_mcp_sleep(days: int = 30, region: str = "") -> dict:
     """拉高驰睡眠并写入日汇总（merge，不动佳明已写的字段）。"""
+    from . import coros_mcp as MC
+
     try:
-        from . import coros_mcp as MC
         from .store import Store
 
         cloud = MC.CorosMcp(HOME, region or _coros_region())
@@ -1963,8 +1965,38 @@ def coros_mcp_sleep(days: int = 30, region: str = "") -> dict:
                 "last": rows[-1]["date"] if rows else "",
                 # 0 条时把原始返回带出去：日志/弹窗里能直接看到接口到底给了什么
                 "raw": "" if rows else (getattr(cloud, "last_text", "") or "")[:600]}
+    except MC.McpAuthError as e:
+        return {"ok": False, "auth": True, "error": str(e)[:300]}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+# 高驰 MCP 授权被判失效后，自动同步在这段时间内不再去试睡眠：重试只会每轮
+# 多打两三次失败请求。用户重新授权（coros_mcp_finish）会立刻解除冷却。
+MCP_SLEEP_BLOCK = "coros_mcp_sleep_block"      # 冷却到期时间（epoch 秒）
+MCP_SLEEP_COOL_S = 6 * 3600
+
+
+def _mcp_sleep_blocked() -> bool:
+    try:
+        store = Store(DB)
+        try:
+            return float(store.get_meta(MCP_SLEEP_BLOCK) or 0) > time.time()
+        finally:
+            store.conn.close()
+    except Exception:          # noqa: BLE001 - 读不到就别拿冷却挡住同步
+        return False
+
+
+def _mcp_sleep_set(until: float = 0.0) -> None:
+    try:
+        store = Store(DB)
+        try:
+            store.set_meta(MCP_SLEEP_BLOCK, str(int(until)))
+        finally:
+            store.conn.close()
+    except Exception:          # noqa: BLE001
+        pass
 
 
 def coros_mcp_logout() -> dict:
@@ -1974,6 +2006,7 @@ def coros_mcp_logout() -> dict:
         MC.CorosMcp(HOME, _coros_region()).clear()
         _MCP_PENDING.pop("cloud", None)
         _mcp_pend_clear()      # 顺手把「等回调」的中间态也清掉
+        _mcp_sleep_set(0.0)    # 退出授权顺手解除睡眠冷却
         return {"ok": True}
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
@@ -2415,6 +2448,7 @@ def coros_sync(days: int = 30, email: str = "", password: str = "") -> dict:
     """拉高驰每日指标 + 活动入库。token 24h 过期，带凭据就静默重登一次。"""
     from . import coros as C
 
+    _t0 = time.monotonic()
     store = Store(DB)
     try:
         # 统一取数入口：失败归类 / 数据健康（coros 源）/ 诊断事件一处管。
@@ -2437,13 +2471,24 @@ def coros_sync(days: int = 30, email: str = "", password: str = "") -> dict:
             return {"ok": False, "error": text}
         return {"ok": False, "error": raw}
     r = res["value"] or {}
-    # 授权过官方 MCP 的话顺带补睡眠：REST 里没有睡眠，这一步失败不影响同步结果
+    # 授权过官方 MCP 的话顺带补睡眠：REST 里没有睡眠，这一步失败不影响同步结果。
+    # 授权被服务端判失效时（credentials missing / identity mismatched），同一个
+    # token 重试没用：自动同步冷却 6 小时，别每轮都白打两三次请求（2026-12-28
+    # 用户反馈「双源同步特别慢」，diag 里每轮同步都是一样的 MCP 失败）。
     sleep_days = 0
     try:
         from . import coros_mcp as MC
 
-        if MC.CorosMcp(HOME, _coros_region()).status()["authorized"]:
-            sleep_days = int(coros_mcp_sleep(days).get("sleep_days") or 0)
+        if (MC.CorosMcp(HOME, _coros_region()).status()["authorized"]
+                and not _mcp_sleep_blocked()):
+            _sr = coros_mcp_sleep(days)
+            sleep_days = int(_sr.get("sleep_days") or 0)
+            if not _sr.get("ok") and _sr.get("auth"):
+                _mcp_sleep_set(time.time() + MCP_SLEEP_COOL_S)
+                from . import diag as _dg
+
+                _dg.log_exc("coros_mcp.sleep",
+                            "授权失效，6 小时内不再自动拉睡眠：" + str(_sr.get("error") or "")[:200])
     except Exception as e:
         from . import diag as _dg
 
@@ -2463,7 +2508,8 @@ def coros_sync(days: int = 30, email: str = "", password: str = "") -> dict:
     return {"ok": True, "daily": r.get("daily", 0), "activities": r.get("activities", 0),
             "range": r.get("range"), "relogged": r.get("relogged", False),
             "sleep_days": sleep_days,
-            "details_filled": int(tp.get("filled") or 0)}
+            "details_filled": int(tp.get("filled") or 0),
+            "sec": round(time.monotonic() - _t0, 1)}
 
 
 # ---------------------------------------------------------------- 同步
@@ -4994,6 +5040,45 @@ def _backfill_coros(span_days: int = COROS_SPAN_DAYS) -> dict:
             "earliest": cached or "", "reason": reason}
 
 
+BACKFILL_TURN_META = "backfill_turn_at"    # 上一次真正推进回填的时间（epoch 秒）
+BACKFILL_TURN_GAP = 60.0                   # 同一轮刷新（60 秒内）只真推一段
+
+
+def _backfill_throttled() -> bool:
+    """这次 backfill_next 是不是同一轮刷新里的重复调用。
+
+    App 的 `runBackfill` 在一次下拉刷新里最多连调 3 次 backfill_next，
+    每次同时推佳明（180 天 ≈ 数百个请求、一分多钟）和高驰（90 天）各一段。
+    双源用户刚同步完，后台还要连拉三五分钟、还占着同一批网络连接——
+    体感就是「同步特别慢、一直在拉」。这里按时间节流：60 秒内只真推一段，
+    剩下的调用立即返回，下一次刷新再接着往前补（补完同样会到达 done）。
+    """
+    if BACKFILL_TURN_GAP <= 0:
+        return False
+    try:
+        store = Store(DB)
+        try:
+            last = float(store.get_meta(BACKFILL_TURN_META) or 0)
+        finally:
+            store.conn.close()
+    except Exception:          # noqa: BLE001 - 读不到就按「该跑」处理
+        return False
+    return bool(last) and time.time() - last < BACKFILL_TURN_GAP
+
+
+def _backfill_mark_turn() -> None:
+    if BACKFILL_TURN_GAP <= 0:     # 测试可把间隔置 0 关闭节流，同时不记账
+        return
+    try:
+        store = Store(DB)
+        try:
+            store.set_meta(BACKFILL_TURN_META, str(time.time()))
+        finally:
+            store.conn.close()
+    except Exception:          # noqa: BLE001
+        pass
+
+
 def backfill_next(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
     """补**一段**历史：佳明与高驰各推一步，两个都到终点才算 done。
 
@@ -5004,7 +5089,19 @@ def backfill_next(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
     另一侧已经跑完的结果也一起丢掉，用户只看到一句
     "TypeError: 'int' object is not subscriptable"。现在转成该侧的
     ok=false，另一侧照常推进游标。
+
+    同一轮刷新里（60 秒内）重复调用会被节流：`throttled=True, ran=False,
+    done=False`（不能报 done——这一轮确实还没补完，调用方别误判到终点）。
     """
+    if _backfill_throttled():
+        return {"ok": True, "done": False, "ran": False, "throttled": True,
+                "start": "", "end": "", "fetched": 0, "skipped": 0,
+                "activities": 0, "earliest": "", "cursor": "", "floor": "",
+                "reason": "throttled",
+                "garmin": {"done": False, "ran": False, "sec": 0.0},
+                "coros": {"done": False, "ran": False, "sec": 0.0},
+                "seconds": 0.0}
+
     def _guard(tag: str, fn) -> dict:
         try:
             return fn()
@@ -5022,6 +5119,7 @@ def backfill_next(span_days: int = BACKFILL_SPAN_DAYS) -> dict:
     _t1 = time.time()
     c = _guard("coros", lambda: _backfill_coros())
     _ct = round(time.time() - _t1, 1)
+    _backfill_mark_turn()      # 无论成败都记一次，避免失败时被反复重试（60 秒后再来）
     parts = [p for p in (g, c) if p.get("ran")]
     failed = [p for p in parts if not p.get("ok")]
     if failed:

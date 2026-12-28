@@ -76,6 +76,25 @@ class McpError(Exception):
     """接口/授权层面的失败。消息要能直接给用户看。"""
 
 
+class McpAuthError(McpError):
+    """高驰 MCP 授权被服务端判失效（工具返回文本是 credentials missing /
+    identity mismatched，不是数据）。
+
+    这种失效拿同一个 access_token 重试多少次都一样（常见于在高驰 App 里重新
+    授权把旧 token 顶掉）。以前它被当成「解析为空」：每轮同步都还要多打
+    两三次工具调用、每次都失败，还把 diag 日志刷满。现在单独抛出，由
+    `coros_sync` 冷却并提示重新授权。
+    """
+
+
+def _looks_auth_text(text: str) -> bool:
+    """工具返回的纯文本是不是「凭据失效」而不是数据。"""
+    t = str(text or "").lower()
+    return ("credentials missing" in t or "identity mismatched" in t
+            or "invalid_token" in t or "token expired" in t
+            or "unauthorized" in t or "未授权" in t)
+
+
 def _b64u(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
@@ -391,6 +410,13 @@ class CorosMcp:
         self.last_text = _text_of(res)
         rows = parse_sleep(res)
         if not rows and self.last_text.strip():
+            if _looks_auth_text(self.last_text):
+                # 服务端把「凭据失效」放在 HTTP 200 的文本里返回（不是 401），
+                # 以前这里只当「解析为空」记一行日志，于是每轮同步都重复
+                # initialize + 睡眠 + HRV 三次失败请求。
+                raise McpAuthError(
+                    "高驰授权已失效，请在「我的 → 高驰」重新授权："
+                    + " ".join(self.last_text.split())[:200])
             # 有返回但解析不出：把原文留一条，用户发诊断日志就能定位字段格式
             try:
                 from . import diag as _dg
