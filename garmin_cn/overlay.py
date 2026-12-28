@@ -240,17 +240,32 @@ def build(aid: str, clip_id: str = "", web: bool = True,
     # 起点必须用 `route.t0`（UTC 毫秒）。`start_ts` 存的是**本地时间**字符串，
     # 按 UTC 解析会差出 8 小时 —— 视频区间直接跑到活动外面去（2026-11-29 踩的）。
     base = _f(rt.get("t0"), 0.0) / 1000.0
+    c_dur = _f(clip_dur) or _f((clip or {}).get("dur")) or 60.0
+    # 活动前后多久算「同一次活动的素材」。起跑前热身、冲线后几十秒拍合影都很常见；
+    # 以前只给 ±30 秒，2026 福州马拉松那段视频在活动结束 32 秒后开拍（10:28:31
+    # 完赛、10:29:03 拍摄），就被判成「不在活动时段内」并丢到整场正中间
+    # （HUD 停在 86:42）。容差内的贴到轨迹头/尾（位置就是起点/完赛，不再标
+    # 「估算」），超出容差的才算「不是这次活动的素材」。
+    SEG_EDGE_TOL = 300.0
     if clip and clip.get("t_utc") and base > 0:
         t_a = _utc_sec(clip["t_utc"]) - base
-        if t_a < -30 or t_a > dur + 30:
+        if t_a < -SEG_EDGE_TOL or t_a > dur + SEG_EDGE_TOL:
             # 不在本次活动时段内：如实说差多少，别默默居中让人以为对上了
             seg_gap = t_a - min(max(t_a, 0.0), dur)
             seg_why = "before" if t_a < 0 else "after"
             t_a, approx = dur / 2 - 120, True
+        else:
+            # 贴着活动头/尾：位置夹在 [0, dur]，HUD 会停在起点/完赛数据
+            # （页面和 PanelHud 的取样在两端本来就 clamp）；与边界的差留给
+            # 校准框提示（「与活动相差约 N 秒」），不标「位置是估算」。
+            if t_a < 0:
+                seg_gap = -t_a
+            elif t_a > dur:
+                seg_gap = t_a - dur
+            t_a = min(max(t_a, 0.0), dur)
     else:
         seg_why = "no_time"
         t_a, approx = dur / 2 - 120, True
-    c_dur = _f(clip_dur) or _f((clip or {}).get("dur")) or 60.0
 
     # ---- 画布方向跟着**素材**走 ------------------------------------------
     # 横拍（1920×1080）出 1920×1080 横版成片，竖拍出 1080×1920：画面铺满、
