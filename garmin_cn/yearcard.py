@@ -33,6 +33,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from pathlib import Path
 
 from . import design, yearart, yearreport
@@ -46,8 +47,7 @@ TH = THEMES[11]                 # 总成绩单章节色：整张图只用这一�
 BAND_W = 296
 MONTH_H = 34
 CTL_H = 20
-GRID_W, GRID_H = 40, 28
-PROF_H = 16
+GRID_W, GRID_H = 40, 22
 
 # 四个标准距离 → 显示名
 PB_NAMES = {5.0: "5K", 10.0: "10K", 21.0975: "半马", 42.195: "全马"}
@@ -73,7 +73,7 @@ body{color:var(--ink);
     radial-gradient(120% 68% at 86% -8%, var(--soft) 0%, transparent 58%),
     radial-gradient(90% 58% at -10% 106%, var(--soft2) 0%, transparent 62%),
     linear-gradient(180deg, var(--bg1) 0%, var(--bg) 100%);
-  display:flex;flex-direction:column;gap:4px;overflow:hidden}
+  display:flex;flex-direction:column;gap:3px;overflow:hidden}
 .yc>*{flex:0 0 auto;position:relative;z-index:1}
 .yc::before{content:attr(data-year);position:absolute;right:-8px;bottom:34px;
   font-size:118px;font-weight:800;letter-spacing:-7px;line-height:1;
@@ -109,22 +109,29 @@ body{color:var(--ink);
 .yc-pb{display:grid;gap:1px;background:var(--line);border-radius:10px;overflow:hidden}
 .yc-pb>div{background:var(--surface-2);padding:4px 6px}
 .yc-pb b{display:block;font-size:11px;font-weight:400;color:var(--ink-3);line-height:1.3}
+.yc-pb b i.up{font-style:normal;font-weight:400;color:var(--acc);margin-left:2px}
 .yc-pb span{display:block;font-size:14px;font-weight:700;letter-spacing:-.3px;
   font-variant-numeric:tabular-nums;line-height:1.25;margin-top:1px}
 .yc-pb>div:last-child span{color:var(--acc)}
 .yc-zbar{display:flex;height:8px;gap:2px;margin-top:2px}
 .yc-zbar i{display:block;height:100%;background:var(--acc);border-radius:2px}
 .yc-pl{display:flex;gap:10px;align-items:center;margin-top:1px}
-.yc-gmap{flex:0 0 40px;width:40px;height:28px}
+.yc-gmap{flex:0 0 40px;width:40px;height:22px}
 .yc-cts{display:flex;flex-wrap:wrap;gap:2px 7px;min-width:0}
 .yc-cts span{font-size:11px;color:var(--ink-2);line-height:1.5;white-space:nowrap}
 .yc-cts span.more{color:var(--ink-3)}
-.yc-race{display:flex;align-items:baseline;gap:6px;font-size:11px;line-height:1.5;
-  margin-top:1px}
-.yc-race b{flex:0 0 30px;font-weight:400;color:var(--ink-3)}
-.yc-race em{flex:1;min-width:0;font-style:normal;color:var(--ink);
+.yc-rcs{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:3px}
+.yc-rc{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;
+  padding:4px 7px 5px;min-width:0}
+.yc-rct{display:flex;align-items:center;gap:4px}
+.yc-rct b{font-size:11px;font-weight:400;color:var(--ink-3)}
+.yc-rct i{font-style:normal;font-size:11px;color:var(--ink-2)}
+.yc-rct u{font-style:normal;font-weight:700;font-size:11px;line-height:1;
+  color:var(--acc);background:var(--soft);border:1px solid var(--acc);
+  border-radius:6px;padding:2px 4px;margin-left:auto;white-space:nowrap}
+.yc-rct u.up{background:var(--acc);color:var(--bg)}
+.yc-rcn{margin-top:2px;font-size:11px;line-height:1.35;color:var(--ink);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.yc-race span{flex:0 0 auto;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .yc-fine{font-size:11px;line-height:1.5;color:var(--ink-3)}
 .yc-fine b{color:var(--ink-2);font-weight:600}
 .yc-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;
@@ -153,6 +160,15 @@ def _num(v) -> str:
 def _short(s, n: int = 16) -> str:
     s = str(s or "").strip()
     return s if len(s) <= n else s[:n - 1] + "…"
+
+
+def _short_ev(name: str) -> str:
+    """卡片里的赛事名去掉 4 位年份（『2026福州马拉松』→『福州马拉松』），过长再截。"""
+    n = str(name or "").strip()
+    if not n:
+        return ""
+    t = re.sub(r"(?:19|20)\d{2}", "", n).strip() or n
+    return t if len(t) <= 14 else t[:13] + "…"
 
 
 def _ev_name(name: str) -> str:
@@ -254,31 +270,6 @@ def _grid_svg(f) -> str:
             f'<g fill="var(--acc)" fill-opacity=".72">{"".join(rects)}</g></svg>')
 
 
-def _profile_svg(prof) -> str:
-    pts = []
-    for pair in (prof or []):
-        try:
-            pts.append((float(pair[0]), float(pair[1])))
-        except (TypeError, ValueError, IndexError):
-            continue
-    if len(pts) < 2:
-        return ""
-    W, H = BAND_W, PROF_H
-    x1 = max(p[0] for p in pts) or 1.0
-    y0 = min(p[1] for p in pts)
-    y1 = max(p[1] for p in pts)
-    rng = max(1.0, y1 - y0)
-    line = " ".join(
-        f"{2 + p[0] / x1 * (W - 4):.1f},{H - 2 - (p[1] - y0) / rng * (H - 6):.1f}"
-        for p in pts)
-    return (f'<svg class="yc-svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" aria-hidden="true">'
-            f'<line x1="2" y1="{H - 1.5}" x2="{W - 2}" y2="{H - 1.5}" '
-            'stroke="var(--line-strong)" stroke-width="1"/>'
-            f'<polyline points="{line}" fill="none" stroke="var(--acc)" stroke-width="1.5" '
-            'stroke-linejoin="round" stroke-linecap="round"/>'
-            '</svg>')
-
-
 # ---------------------------------------------------------------------------
 # 版面区块
 # ---------------------------------------------------------------------------
@@ -353,7 +344,8 @@ def _pb_band(f) -> str:
     for p in pb:
         d = round(float(p.get("distance") or 0), 4)
         nm = PB_NAMES.get(d) or f"{d:.0f}K"
-        cells.append(f'<div><b>{nm}</b><span>{_dur(p.get("sec") or 0)}</span></div>')
+        up = '<i class="up">↑</i>' if p.get("improved") else ""
+        cells.append(f'<div><b>{nm}{up}</b><span>{_dur(p.get("sec") or 0)}</span></div>')
     if int(f.pb_improved or 0) > 0:
         right = f'<em>{int(f.pb_improved)} 项比去年快</em>'
     else:
@@ -383,15 +375,13 @@ def _zone_band(f) -> str:
 
 
 def _places_band(f) -> str:
-    """跑过的城市 + 今年比赛（城市·赛事名·距离）+ 大日子海拔剖面。"""
+    """跑过的城市（点阵 + 城市名）与今年的比赛卡片（PB / PB↑ 角标）。"""
     cities = f.cities or []
     races = list(f.races or [])
     lo = f.longest or {}
-    bd = f.big_day or {}
     if not cities and not races and not (lo.get("km")):
         return ""
 
-    # 头行：左「N 座城市 · M 场赛事」，右「格子 · 面积」
     left = []
     if cities:
         left.append(f"{len(cities)} 座城市")
@@ -415,7 +405,7 @@ def _places_band(f) -> str:
         body += (f'<div class="yc-pl"><div class="yc-gmap">{_grid_svg(f)}</div>'
                  f'<div class="yc-cts">{chips}</div></div>')
 
-    # 比赛列表：大日子那场排第一（带剖面），其余按日期倒序，最多 4 行
+    # 比赛卡片：大日子那场置顶，其余按日期倒序，最多 4 张
     big_ev = _ev_name(lo.get("name") or "") if lo else ""
     rs = sorted(races, key=lambda r: str(r.get("date") or ""), reverse=True)
     big_r = next((r for r in rs if str(r.get("name") or "") == big_ev), None)
@@ -425,19 +415,21 @@ def _places_band(f) -> str:
         rs = [{"date": lo.get("date") or "",
                "city": yearreport.city_of(lo.get("name") or ""),
                "name": big_ev, "km": float(lo.get("km") or 0)}] + rs
+    cards = []
     for r in rs[:4]:
         d = str(r.get("date") or "")
         mon = f"{int(d[5:7])} 月" if len(d) >= 7 and d[5:7].isdigit() else ""
-        city = str(r.get("city") or "")
-        nm = str(r.get("name") or "")
-        km = float(r.get("km") or 0)
-        pre = f"{city} · " if city else ""
-        body += (f'<div class="yc-race"><b>{mon}</b>'
-                 f'<em>{esc(pre + nm)}</em>'
-                 + (f'<span>{km:.1f} km</span>' if km > 0 else '') + '</div>')
-        if r is big_r:
-            body += _profile_svg(bd.get("profile") or [])
-
+        badge = ""
+        if r.get("pb"):
+            # 实心 PB↑ = 比去年快（破纪录）；描边 PB = 今年最佳但没超去年
+            badge = '<u class="up">PB↑</u>' if r.get("pb_improved") else '<u>PB</u>'
+        cards.append(
+            '<div class="yc-rc"><div class="yc-rct">'
+            f'<b>{mon}</b><i>{esc(r.get("city") or "")}</i>'
+            + badge + '</div>'
+            f'<div class="yc-rcn">{esc(_short_ev(r.get("name") or ""))}</div></div>')
+    if cards:
+        body += '<div class="yc-rcs">' + "".join(cards) + '</div>'
     if not body:
         return ""
     return '<div class="yc-band">' + head + body + '</div>'

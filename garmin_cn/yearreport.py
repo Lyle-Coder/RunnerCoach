@@ -250,11 +250,13 @@ def collect(store, year: int, today: dt.date | None = None) -> Facts:
     try:
         prev = [dict(r) for r in store.activities("2000-01-01", f"{year - 1}-12-31")]
         prior = _best_paces(prev)
-        f.pb_improved = sum(
-            1 for p in f.pb
-            if p["distance"] in prior and p["pace"] < prior[p["distance"]] - 0.5)
     except Exception:            # noqa: BLE001 - 没有历史就当今年没有突破
-        f.pb_improved = 0
+        prior = {}
+    # 每项单独标「比去年快」，一图流才能标出是哪几个距离、哪几场比赛突破
+    for p in f.pb:
+        p["improved"] = bool(p["distance"] in prior
+                             and p["pace"] < prior[p["distance"]] - 0.5)
+    f.pb_improved = sum(1 for p in f.pb if p["improved"])
     f.same_day = bool(f.longest.get("id") and
                       f.longest.get("id") == f.climb_max.get("id"))
     f.first_marathon = _first_marathon(store, runs, year)
@@ -337,6 +339,18 @@ def _places(rows: list, f: Facts) -> None:
     f.cities = [{"name": k, "km": round(km[k], 1), "count": cnt[k]}
                 for k in sorted(km, key=lambda x: (-km[x], x))]
     f.races = [races[k] for k in sorted(races)]
+    # 比赛卡片 PB 角标：这场是今年某距离最好成绩（pb），是否比去年快（pb_improved）
+    pm: dict[tuple, dict] = {}
+    for p in (f.pb or []):
+        nm = str(p.get("event") or "")
+        ev = nm.split(" - ", 1)[1].strip() if " - " in nm else nm
+        pm[(str(p.get("date") or "")[:10], ev)] = p
+    for r in f.races:
+        p = pm.get((r["date"], r["name"]))
+        if p:
+            r["pb"] = True
+            r["pb_improved"] = bool(p.get("improved"))
+            r["pb_distance"] = p.get("distance")
 
 
 def _best_efforts(store, runs: list, year: int) -> list:
