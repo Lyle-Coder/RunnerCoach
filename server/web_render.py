@@ -163,6 +163,26 @@ def main() -> int:
         _force = (qs.get("force") or [""])[0] == "1"
         _all = (qs.get("all") or [""])[0] == "1"
         html = yearui.render(Store(_A.DB), _yr, force=_force, all_screens=_all)
+    elif kind == "year_poster":
+        # 年度总成绩单一图流（网页版）：1080×1920 静态海报 HTML，自带 <html>。
+        # 和 App 的 /year/poster.png 同一份 yearcard.html，用户长按/截图保存。
+        import datetime as _dt
+
+        from garmin_cn import appapi as _A
+        from garmin_cn import yearcard
+        from garmin_cn.store import Store
+
+        try:
+            _yr = int((qs.get("year") or [str(_dt.date.today().year)])[0])
+        except ValueError:
+            _yr = _dt.date.today().year
+        try:
+            html = yearcard.html(Store(_A.DB), _yr)
+        except Exception as e:      # noqa: BLE001 - 子进程只回正文，不抛栈
+            html = ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+                    f"<title>{_yr} 年度总成绩单</title></head>"
+                    f"<body><p style='padding:40px;font-size:20px'>这张图暂时打不开：{e}</p>"
+                    "</body></html>")
     elif kind == "year_share":
         # 单屏分享卡（网页版）：返回静态 1080×1350 HTML，用户自己截图保存。
         import datetime as _dt

@@ -249,6 +249,8 @@ body{overflow-x:hidden}
   margin-top:12px;font-size:11.5px;color:var(--ink-2);text-decoration:none;
   border:1px solid var(--line-strong);border-radius:999px;padding:6px 12px}
 .save:active{background:var(--surface-2)}
+.saves{display:flex;gap:6px;align-self:flex-start;flex-wrap:wrap;margin-top:12px}
+.saves .save{margin-top:0;align-self:stretch}
 .share .save,.share .foot,.share .idx{display:none}
 /* 分享卡只有 450 高（1080×1350 ÷3），比故事屏矮 190：图表和留白要收紧，
    否则第 6/7/8/10/12 屏会溢出被裁。 */
@@ -803,8 +805,16 @@ def _scr(idx: int, kick: str, inner: str, mode: str, save: bool, year: int = 202
         tag = f'<span class="wm">{year} · RunnerCoach</span>'
     else:
         tag = f'<span class="idx">{idx + 1:02d} / 12</span>'
-    btn = (f'<a class="save" href="/year/card/{idx}.png" download>'
-           '保存这一屏</a>') if (save and mode != "share") else ""
+    btn = ""
+    if save and mode != "share":
+        btn = (f'<a class="save" href="/year/card/{idx}.png" download>'
+               '保存这一屏</a>')
+        if idx == 11:
+            # 尾屏多给一张「年度总成绩单」一图流（1080×1920）：12 屏是慢慢
+            # 看的，一图流是拿一次发出去的；口径同 yearreport，不另算
+            btn = ('<div class="saves">' + btn +
+                   f'<a class="save" href="/year/poster.png?year={year}" download>'
+                   '保存一图流</a></div>')
     return (f'<div class="{cls}" style="{style}">{tag}'
             f'<div class="kick">{esc(kick)}</div>{inner}{btn}</div>')
 

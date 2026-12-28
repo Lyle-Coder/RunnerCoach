@@ -709,6 +709,7 @@ def _webify(html: str) -> str:
         ('href="/me"', 'href="/app/me"'),
         ('href="/year"', 'href="/app/year"'),
         ('href="/year?', 'href="/app/year?'),
+        ('href="/year/poster.png?', 'href="/app/year/poster?'),
         ('href="/privacy"', 'href="/app/privacy"'),
         ('action="/__sports"', 'action="/app/sports"'),
         # 补录小睡：App 走 `/__nap/add`（本机回环），网页版收进 `/app/nap/add`
@@ -4333,6 +4334,9 @@ def _year_page(handler, me, qs: dict) -> None:
         # 保存这一屏：网页版打开静态卡片页（服务器没有无头浏览器出 PNG）
         html = html.replace('href="/year/card/', 'href="/app/year/card/')
         html = html.replace('.png" download>', '" target="_blank">')
+        # 年度总成绩单一图流：同页打开 HTML 海报（1080×1920），截图/长按保存
+        html = html.replace('href="/year/poster.png?', 'href="/app/year/poster?')
+        html = html.replace(' download>保存一图流</a>', ' target="_blank">保存一图流</a>')
     _send_html(handler, html)
 
 
@@ -4342,6 +4346,26 @@ def _year_card_page(handler, me, qs: dict) -> None:
     html = _render(uid, "year_share", qs)
     if "<html" in html.lower():
         head = ('<meta name="viewport" content="width=1080">')
+        css = ("<style>.mbar{position:fixed;left:0;right:0;top:0;z-index:99;"
+               "display:flex;align-items:center;gap:12px;padding:9px 14px;"
+               "background:rgba(12,16,22,.88);font:13px/1.4 -apple-system,"
+               "'PingFang SC','Microsoft YaHei',sans-serif;color:#9FB2C6}"
+               ".mbar a{color:#5CE1D0;text-decoration:none;font-weight:600}"
+               ".mbar span{margin-left:auto;font-size:12px;color:#6C7C90}</style>")
+        bar = ('<div class="mbar"><a href="/app/year">← 年报</a>'
+               '<span>截图或长按保存</span></div>')
+        html = html.replace("<head>", "<head>" + head, 1)
+        html = html.replace("</head>", css + "</head>", 1)
+        html = html.replace("<body>", "<body>" + bar, 1)
+    _send_html(handler, html)
+
+
+def _year_poster_page(handler, me, qs: dict) -> None:
+    """年度总成绩单一图流（网页版）：1080×1920 静态海报，截图 / 长按保存。"""
+    uid = int(me["user_id"])
+    html = _render(uid, "year_poster", qs)
+    if "<html" in html.lower():
+        head = '<meta name="viewport" content="width=1080">'
         css = ("<style>.mbar{position:fixed;left:0;right:0;top:0;z-index:99;"
                "display:flex;align-items:center;gap:12px;padding:9px 14px;"
                "background:rgba(12,16,22,.88);font:13px/1.4 -apple-system,"
@@ -5681,6 +5705,8 @@ def handle_get(handler) -> None:
         return _weekly_page(handler, me, qs)
     if path == "/app/year":
         return _year_page(handler, me, qs)
+    if path == "/app/year/poster":
+        return _year_poster_page(handler, me, qs)
     if path.startswith("/app/year/card/"):
         m = re.fullmatch(r"/app/year/card/(\d{1,2})", path)
         if not m:

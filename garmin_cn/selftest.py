@@ -9758,6 +9758,48 @@ def run() -> int:
     assert 'def _year_page(' in _wa_src and 'path == "/app/year"' in _wa_src \
         and "/app/year/card/" in _wa_src and 'href="/year"' in _wa_src, \
         "网页版缺 /app/year 或分享卡路由/链接改写"
+
+    # 年度总成绩单一图流（1080×1920）：与 12 屏故事并存，同一份 Facts 不另算口径
+    _ycp = ROOT / "garmin_cn/yearcard.py"
+    assert _ycp.is_file(), "缺年报一图流模块 yearcard.py"
+    from garmin_cn import yearcard as _YC
+    assert (_YC.W, _YC.H) == (1080, 1920), "一图流画幅不是 1080×1920"
+    _yf = _Y.Facts(year=2026, days=300, activities=200, runs=180,
+                   run_km=2400.0, all_km=2500.0, ascent=12000.0, hours=280.0,
+                   active_days=190, run_days=170, first_year=2026, weeks=45,
+                   long25=12, weekend_km=0.62,
+                   monthly=[{"month": m, "count": 4, "km": 120 + m * 9} for m in range(1, 13)],
+                   load_weekly=[{"start": "2026-01-01", "km": 40, "load": 300,
+                                 "ctl": 30 + i} for i in range(48)],
+                   longest={"date": "2026-04-12", "km": 42.2, "hours": 4.2,
+                            "ascent": 800, "id": "x"},
+                   climb_max={"date": "2026-04-12", "km": 42.2, "ascent": 800, "id": "x"},
+                   big_day={"date": "2026-04-12",
+                            "profile": [[0, 100], [10, 200], [42.2, 120]]},
+                   start_hours=[0] * 6 + [10] + [0] * 17, earliest="05:12",
+                   zones={"easy": .78, "thr": .16, "it": .06},
+                   map_cells=["100:200", "100:201", "101:201"], cells=3, map_km2=1.4,
+                   pb=[{"distance": 10.0, "sec": 2700, "pace": 270}],
+                   memory={"decisions": 20, "adoption_rate": 60,
+                           "top_headline": "周中加阈值"})
+    _yh = _YC.build(_yf, _kind, generated=_dt.datetime(2026, 12, 28, 9, 0))
+    assert "<!DOCTYPE html>" in _yh and 'data-year="2026"' in _yh, "一图流外壳/年份水印缺"
+    assert _yh.count('class="yc-tile"') == 4 and _yh.count('class="yc-band"') == 2, \
+        "一图流四块差异瓦片或两条图形带没出齐"
+    assert "2,400" in _yh and "42.2" in _yh and "4 月 12 日" in _yh, "一图流主数字/大日子不对"
+    assert "None" not in _yh and "nan" not in _yh, "一图流输出里混进空值"
+    # 数据极薄时只剩四宫格：图形块整块跳过，不留空框
+    _yfs = _Y.Facts(year=2026, days=100, activities=20, runs=18, run_km=200.0,
+                    hours=24.0, ascent=100.0, active_days=40)
+    _yhs = _YC.build(_yfs, {"primary": {"id": "start", "label": "起步年"}, "secondary": []})
+    assert "yc-kpi" in _yhs and "None" not in _yhs, "稀疏数据下四宫格丢失或混进空值"
+    assert '<div class="yc-band">' not in _yhs, "没有月度/负荷数据仍画图形带（会留空框）"
+    # 入口与路由：尾屏保存、本地 PNG、网页版海报页
+    assert "保存一图流" in _ysrc and "/year/poster.png?" in _ysrc, \
+        "年报尾屏没有保存一图流入口"
+    assert "/year/poster.png" in _ysrv, "本地服务没有一图流路由"
+    assert 'kind == "year_poster"' in _wrsrc and 'def _year_poster_page(' in _wa_src \
+        and 'path == "/app/year/poster"' in _wa_src, "网页版缺一图流海报页"
     # 官网 / 网页版下载按钮：不能再写死 APK 版本号（写过 v2.0.2 挂了几个版本），
     # 固定指向 /apk/latest，由 8088 按 latest.json 302 到当前安装包
     _landing = (ROOT / "site/landing/index.html").read_text(encoding="utf-8")
