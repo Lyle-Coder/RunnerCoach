@@ -577,7 +577,9 @@ class _Handler(SimpleHTTPRequestHandler):
                 year = int((q.get("year") or [str(dt.date.today().year)])[0])
             except ValueError:
                 year = dt.date.today().year
-            out = _A.DB.parent / "year" / f"{year}-poster.png"
+            # 缓存文件名带版式修订号（yearcard.REV）：新版式/新内容要能顶掉旧图，
+            # 不然之前保存过的 2026-poster.png 会让用户一直看到旧版一图流
+            out = _A.DB.parent / "year" / f"{year}-poster-r{getattr(yearcard, 'REV', 0)}.png"
             if not out.exists():
                 try:
                     yearcard.render(Store(_A.DB), year, out)

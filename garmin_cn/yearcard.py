@@ -42,6 +42,9 @@ from .yearui import THEMES, _dur, _km, _md, _rgba, esc
 
 W, H = 1080, 1920
 LOGIC_W, LOGIC_H = 360, 640
+# 版式/内容修订号：改了一图流长什么样就 +1。serve.py 的本地 PNG 缓存文件名带它，
+# 否则用户点过「保存一图流」后，新代码包仍会读到旧的 2026-poster.png。
+REV = 5
 TH = THEMES[11]                 # 总成绩单章节色：整张图只用这一个强调色
 
 # 图形带 / 小图的统一尺寸（viewBox 宽高，逻辑 px）
