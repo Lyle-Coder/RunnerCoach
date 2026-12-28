@@ -437,7 +437,9 @@ def _places(rows: list, f: Facts, *, events_dir=None, year: int = 0,
                 if rk and ek and abs(rk - ek) <= max(3.0, ek * 0.15):
                     dup = True
                     break
-        if not dup and ev.get("km", 0) > 0:
+        # 档案里没填距离也照样列（年报卡片本来就不显示 km，不能因为缺一个
+        # 字段就把整场比赛吞掉——2026-12-28 排查「少了秦岭」时发现的隐患）
+        if not dup:
             f.races.append(ev)
     f.races.sort(key=lambda x: (str(x.get("date") or ""), str(x.get("name") or "")))
 
