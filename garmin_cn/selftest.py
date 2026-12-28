@@ -13210,6 +13210,45 @@ def run() -> int:
         "素材 t_utc（毫秒）又被当秒用了：视频区间会永远落在活动外面"
     assert "segWhy" in _ov26 and "不在本次活动的时段内" in _ov26, \
         "位置是估算时必须说明原因，不能默默居中让人以为对上了"
+    # 贴边容差：活动结束 32 秒后拍的视频（2026-12-27 福州马拉松：07:31:06 出发、
+    # 10645 s 完赛=10:28:31，视频 10:29:03 拍）曾被 ±30 秒窗口判成「不在活动时段」，
+    # 位置被丢到整场正中（HUD 停在 86:42）。容差放宽到 5 分钟并贴到轨迹头/尾。
+    assert "SEG_EDGE_TOL" in _ov26 and "t_a = min(max(t_a, 0.0), dur)" in _ov26, \
+        "活动头尾外几十秒的素材又会被判「不在时段」并居中（赛后视频位置全错）"
+    from garmin_cn import overlay as _OVB
+    _t0s = 1798450000.0
+    _brow = {"name": "测试", "date": "2026-12-27",
+             "start_ts": "2026-12-27 07:31:06",
+             "duration_s": 200.0, "distance_m": 400.0}
+    _brt = {"n": 3, "t": [0, 100, 200], "d": [0, 200, 400],
+            "hr": [120, 130, 140], "v": [0, 2, 2], "t0": _t0s * 1000.0,
+            "lat": [34.0, 34.001, 34.002], "lon": [108.0, 108.001, 108.002]}
+    _bdet = {"route": _brt, "series": {"points": []}, "weather": None}
+
+    def _ovb_at(tu):
+        _it = [{"id": "cT", "kind": "video", "exists": True, "name": "t",
+                "path": "C:/x/t.mp4", "dur": 57.0, "w": 1080, "h": 1920,
+                "rotate": 0,
+                "t_utc": (None if tu is None else (_t0s + tu) * 1000.0)}]
+        with _mock.patch.object(_OVB, "load", return_value=(_brow, _bdet)), \
+                _mock.patch.object(_OVB, "_hrmax", return_value=185), \
+                _mock.patch("garmin_cn.appapi.clips_list",
+                            return_value={"ok": True, "items": _it}):
+            return _OVB.build("aT", "cT", web=False)
+
+    _tail = _ovb_at(232.0)          # 完赛 32 秒后开拍
+    assert _tail and _tail["approx"] is False and not _tail["segWhy"] \
+        and _tail["segA"] == 200.0, \
+        "结束后 32 秒拍的素材仍被判「不在活动时段」或没贴到活动末尾"
+    _pre = _ovb_at(-20.0)           # 起跑前 20 秒开拍
+    assert _pre and _pre["approx"] is False and _pre["segA"] == 0.0, \
+        "起跑前 20 秒的素材没贴到起点"
+    _far = _ovb_at(1200.0)          # 结束 20 分钟后：真不是这次活动
+    assert _far and _far["approx"] is True and _far["segWhy"] == "after", \
+        "离活动很远的素材没标「位置为估算」"
+    _nt = _ovb_at(None)
+    assert _nt and _nt["segWhy"] == "no_time" and _nt["approx"] is True, \
+        "没有拍摄时间的素材没标估算"
     assert '?v={ver}' in _ov26 or "?v=" in _ov26, \
         "视频地址没带 ?v=：转码后同 URL 会命中浏览器缓存，看到的还是旧的 74MB 那份"
     _tc26 = (ROOT / "garmin_cn/transcode.py").read_text(encoding="utf-8")
