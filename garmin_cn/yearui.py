@@ -404,7 +404,7 @@ body{overflow-x:hidden}
 .yr-slot{position:absolute;z-index:0;pointer-events:none}
 .yr-slot.cover{right:20px;bottom:62px}
 .yr-slot.end{left:22px;bottom:54px}
-.summaryscr .note,.summaryscr .save{margin-left:84px}
+.summaryscr .note,.summaryscr .save,.yr-note{margin-left:84px}
 .share .yr-slot{opacity:.72}
 .share .yr-slot.cover{bottom:30px}
 .share .yr-slot.end{bottom:26px}
@@ -1455,7 +1455,7 @@ def _summary(f, kw, mode) -> str:
             f'<div class="row"><b>{(f.longest or {}).get("km", 0)} km</b>'
             '<span>单次最长</span></div></div>'
             '<div class="grow"></div>'
-            f'<div class="note">{f.year + 1}，继续跑。</div>'
+            f'<div class="note yr-note">{f.year + 1}，继续跑。</div>'
             f'<div class="yr-slot end">{yearart.runner(2)}</div>')
 
 

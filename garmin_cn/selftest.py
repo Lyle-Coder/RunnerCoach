@@ -9862,6 +9862,14 @@ def run() -> int:
     assert _pim.size == (72, 86) and _pim.info.get("transparency") is not None, \
         "像素跑者不是透明底 72×86 小图"
     assert len(_YA.RUNNER_PNG) < 4000, "内联跑者图太大"
+    # 2026-12-28 按用户定妆照换装：紫蓝背心 + 号码布 + 黑短裤 + 白粉鞋 + 蓝墨镜 + 黑帽
+    _rcols = {c for _, c in (_pim.convert("RGB").getcolors(9999) or [])}
+    for _nm, _rgb in (("背心紫", (106, 85, 232)), ("墨镜蓝", (46, 208, 244)),
+                      ("鞋底粉", (255, 159, 188)), ("号码布白", (247, 249, 253)),
+                      ("短裤深蓝", (35, 45, 72))):
+        assert _rgb in _rcols, f"像素跑者定妆照配色缺「{_nm}」{_rgb}"
+    assert (ROOT / "tools/make_runner.py").is_file(), "缺像素跑者换装脚本 tools/make_runner.py"
+    assert "yr-note" in _ysrc, "分享卡尾屏文字没避开像素小人（.yr-note 未右移）"
     _runner = _YA.runner(2)
     assert '<img' in _runner and 'src="data:image/png;base64,' in _runner \
         and 'width="72" height="86"' in _runner, \
