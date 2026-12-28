@@ -63,6 +63,12 @@ BASE_URLS = {
 }
 REGION_CN = {"asia": "国内", "cn": "国内", "eu": "欧洲", "us": "美国"}
 
+# 静息心率排障日志的去重签名：同一份 dayDetail（同一天、同一组数值）只留一次。
+# 以前每次同步、每个 90 天回填段都写 4 行 × 500 字，diag.log 只有 128KB、
+# 留 400 行，一轮补历史就能把它刷满——用户导出的诊断文档里全是重复的 JSON，
+# 真正有用的记录反被挤掉。
+_RHR_DIAG_SIG = ""
+
 # 高驰 sportType → 项目里的活动类型串（garmin typeKey 口径，看板/图都认它）
 # 高驰 sportType 码表（社区整理，与 102/103/104、200/201、400/402 已实测吻合）：
 #   100 户外跑 / 101 室内跑（跑步机）/ 102 越野跑 / 103 场地跑 / 104 徒步
@@ -470,27 +476,36 @@ class CorosCloud:
         # 就能判断「App 52 / 这里 45」是服务端口径不同、日期错位，还是我们取错。
         try:
             from . import diag as _dg
-            # 留 7 天而不是 3 天：用户拿「高驰 App 说 56、这里 47」来问时，
-            # 要他对着 App 的趋势图逐日核，三天不够看出是不是每天固定差。
-            _dg.log_exc("coros.rhr", "dayDetail 最近 7 天: " + " | ".join(
-                f"{r['date']}:rhr={r['resting_hr']}" for r in rows[-7:]))
-            if day_list:
-                # 只 dump 心率相关的键：万一服务端还有 restingHr / minHr 这类
-                # 我们没取的字段，这一行能直接看出来，不用再猜。
-                hr_keys = {k: v for k, v in day_list[-1].items()
-                           if "hr" in str(k).lower() or "heart" in str(k).lower()}
-                _dg.log_exc("coros.rhr", "HR 字段: "
-                            + json.dumps(hr_keys, ensure_ascii=False)[:400])
-                # 数值字段全给（去掉长数组）：静息心率如果被藏在某个没名字的
-                # 字段里，靠这一行能对上「56」这个数
-                nums = {k: v for k, v in day_list[-1].items()
-                        if isinstance(v, (int, float))}
-                _dg.log_exc("coros.rhr", "数值字段: "
-                            + json.dumps(nums, ensure_ascii=False)[:600])
-                # 「恢复程度」不在已知文档里，键名只能靠真机返回确认：
-                # 把最近一天的字段名整体留一行，缺数据时一眼能看出叫什么。
-                _dg.log_exc("coros.rhr", "dayDetail 键名: "
-                            + ",".join(sorted(map(str, day_list[-1].keys())))[:600])
+            global _RHR_DIAG_SIG
+            _last = day_list[-1] if day_list else {}
+            hr_keys = {k: v for k, v in _last.items()
+                       if "hr" in str(k).lower() or "heart" in str(k).lower()}
+            nums = {k: v for k, v in _last.items() if isinstance(v, (int, float))}
+            _sig = "|".join([
+                ",".join(f"{r['date']}:{r['resting_hr']}" for r in rows[-7:]),
+                json.dumps(hr_keys, ensure_ascii=False, sort_keys=True, default=str),
+                json.dumps(nums, ensure_ascii=False, sort_keys=True, default=str),
+                ",".join(sorted(map(str, _last.keys()))),
+            ])
+            if _sig != _RHR_DIAG_SIG:
+                _RHR_DIAG_SIG = _sig
+                # 留 7 天而不是 3 天：用户拿「高驰 App 说 56、这里 47」来问时，
+                # 要他对着 App 的趋势图逐日核，三天不够看出是不是每天固定差。
+                _dg.log_exc("coros.rhr", "dayDetail 最近 7 天: " + " | ".join(
+                    f"{r['date']}:rhr={r['resting_hr']}" for r in rows[-7:]))
+                if day_list:
+                    # 只 dump 心率相关的键：万一服务端还有 restingHr / minHr 这类
+                    # 我们没取的字段，这一行能直接看出来，不用再猜。
+                    _dg.log_exc("coros.rhr", "HR 字段: "
+                                + json.dumps(hr_keys, ensure_ascii=False)[:400])
+                    # 数值字段全给（去掉长数组）：静息心率如果被藏在某个没名字的
+                    # 字段里，靠这一行能对上「56」这个数
+                    _dg.log_exc("coros.rhr", "数值字段: "
+                                + json.dumps(nums, ensure_ascii=False)[:600])
+                    # 「恢复程度」不在已知文档里，键名只能靠真机返回确认：
+                    # 把最近一天的字段名整体留一行，缺数据时一眼能看出叫什么。
+                    _dg.log_exc("coros.rhr", "dayDetail 键名: "
+                                + ",".join(sorted(map(str, day_list[-1].keys())))[:600])
         except Exception:
             pass
         return rows

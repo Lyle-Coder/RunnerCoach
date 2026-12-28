@@ -9297,6 +9297,8 @@ def run() -> int:
     assert callable(_AA._backfill_coros) and callable(_AA._backfill_garmin)
     _bf = _AA.backfill_next
     _src = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    _old_gap = _AA.BACKFILL_TURN_GAP
+    _AA.BACKFILL_TURN_GAP = 0      # 下面要连调两次验证异常隔离，先关「同轮节流」
     assert "_backfill_garmin(span_days)" in _src and "_backfill_coros()" in _src, \
         "backfill_next 没把两个数据源都推一步，高驰历史永远不动"
     assert 'done = bool(g.get("done", True)) and bool(c.get("done", True))' in _src, \
@@ -9329,6 +9331,56 @@ def run() -> int:
         _two = _AA.backfill_next()
     assert _two["garmin"]["ran"] is True and _two.get("error"), \
         "高驰侧异常没被隔离或没上报错误"
+    _AA.BACKFILL_TURN_GAP = _old_gap
+    # 同一轮刷新里的第 2、3 次 backfill_next 必须节流：App 的 runBackfill
+    # 一次刷新最多连调 3 次，每次同时推佳明 180 天（数百请求、一分多钟）
+    # + 高驰 90 天——双源用户每次刷新后台都要连拉几分钟，体感就是同步慢。
+    assert "BACKFILL_TURN_META" in _src and "_backfill_throttled" in _src, \
+        "backfill_next 没有按「一轮刷新只推一段」节流"
+    _tmp_turn = Path(tempfile.mkdtemp()) / "turn.db"
+    _stt = Store(_tmp_turn)
+    _stt.conn.close()
+    with _mock.patch.object(_AA, "DB", _tmp_turn), \
+            _mock.patch.object(_AA, "_backfill_garmin",
+                               side_effect=AssertionError("节流后还在拉佳明")), \
+            _mock.patch.object(_AA, "_backfill_coros",
+                               side_effect=AssertionError("节流后还在拉高驰")):
+        _AA._backfill_mark_turn()
+        _th = _AA.backfill_next()
+    assert _th.get("ok") is True and _th.get("throttled") is True \
+        and _th.get("ran") is False and _th.get("done") is False, \
+        "同一轮刷新里的重复 backfill_next 没被节流，或误报 done（会让补全提前结束）"
+    shutil.rmtree(_tmp_turn.parent, ignore_errors=True)
+    # 高驰 MCP 授权失效（工具文本 credentials missing）不能每轮同步都去撞：
+    # 以前被当成「解析为空」，每轮多打 initialize+睡眠+HRV 三次失败请求。
+    _mc_src = (ROOT / "garmin_cn/coros_mcp.py").read_text(encoding="utf-8")
+    assert "class McpAuthError" in _mc_src and "_looks_auth_text" in _mc_src, \
+        "高驰 MCP 把「凭据失效」当成解析为空，每轮同步都会白打两三次请求"
+    assert "credentials missing" in _mc_src and "identity mismatched" in _mc_src, \
+        "没识别高驰 MCP 的凭据失效文本"
+    assert "MCP_SLEEP_BLOCK" in _src and "_mcp_sleep_blocked" in _src, \
+        "coros_sync 没对失效的 MCP 授权做冷却（每轮同步都会重试）"
+    assert "_mcp_sleep_set(0.0)" in _src, "重新授权 / 退出后没解除睡眠冷却"
+    assert "_RHR_DIAG_SIG" in (ROOT / "garmin_cn/coros.py").read_text(encoding="utf-8"), \
+        "coros.rhr 诊断日志没去重（一轮补历史就能刷满 128KB 的 diag.log）"
+    from garmin_cn import coros_mcp as _MC2
+    assert _MC2._looks_auth_text(
+        "Client authentication credentials missing, expired, or identity mismatched.")
+    assert not _MC2._looks_auth_text("sleep 420 min, score 85")
+    _mcx = _MC2.CorosMcp(Path(tempfile.mkdtemp()))
+    _mcx.access_token = "x"
+    _mcx.expires_at = 9e12
+    _mcx.client_id = "c"
+    with _mock.patch.object(
+            _mcx, "call",
+            return_value={"content": [{"type": "text", "text":
+                                       "Client authentication credentials missing, "
+                                       "expired, or identity mismatched."}]}):
+        try:
+            _mcx.sleep(7)
+            raise AssertionError("高驰 MCP 凭据失效仍只当「解析为空」，没抛 McpAuthError")
+        except _MC2.McpAuthError:
+            pass
 
     # earliest_activity：真机 startTime 是 int 毫秒时间戳，不能直接 [:10]
     from garmin_cn import coros as _CO4
