@@ -3070,9 +3070,14 @@ def home_focus_page(layout: dict | None = None, signals: dict | None = None,
     _hour = dt.datetime.now().hour
     _greet = ("早上好" if 5 <= _hour < 12
               else "下午好" if 12 <= _hour < 18 else "晚上好")
-    return page("TODAY · 今日", f"{_greet}，今日状态", "", body, chips,
-                screen=True, css=SC.FOCUS_CSS,
-                foot="数据在本机计算，离线也能查看，轨迹不会上传。")
+    _h = page("TODAY · 今日", f"{_greet}，今日状态", "", body, chips,
+              screen=True, css=SC.FOCUS_CSS,
+              foot="数据在本机计算，离线也能查看，轨迹不会上传。")
+    # 首页自动同步脚本：经典首页一直有（`/__sync/today`，含 `__gcOnRenew`）；
+    # 自适应首页 2026-12-25 成默认时漏挂了，打开 App 不再自动拉数据——后台
+    # 任务又被省电策略冻住的手机（尤其双源用户）数据就停在旧日期，首页只剩
+    # 「数据同步」过期卡。这里跟经典页共用同一段脚本。
+    return _h.replace("</body>", _AUTO_SYNC_JS + "</body>")
 
 
 _PROFILE_SHORT = {"goal": "目标", "weekly_runs": "每周", "injury": "伤病",
