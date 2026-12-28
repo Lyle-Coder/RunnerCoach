@@ -9685,6 +9685,38 @@ def run() -> int:
         "没有 OSM 路网抓取工具（城市路网补不进来）"
     assert "RELAX_WINDOW" in _svc and "reach" in _svc, \
         "凑不到目标距离时直接报错，没有「最接近 + 差多少」的退让"
+    # 折返点必须按「实际行走里程」挑：`prev` 带权树绕开主干道，真实单程常比
+    # 几何最短路长 10–20%。按 `|d_geo - half|` 排序取第一个 ±12% 内的候选，
+    # 会把目标 26.27 km 做成 28.8 km（+9.7%，2026-12-28 用户反馈）。
+    assert "def _tree_lengths" in _shp and "_tree_lengths(g, home, prev)" in _shp, \
+        "折返点没有按带权树的真实单程长度挑（会给出偏长的折返）"
+    from garmin_cn.routing.graph import Graph as _RGraph, Edge as _REdge
+    from garmin_cn.routing.planner import dijkstra as _rdij
+    from garmin_cn.routing.shape import outback_candidates as _routb
+    _rg = _RGraph()
+    _rg.nodes["H"] = (34.13, 108.82)
+
+    def _rchain(pfx, end, total, cls=""):
+        cur = "H"
+        for _i in range(5):
+            _n = f"{pfx}{_i}"
+            _rg.nodes[_n] = (34.13, 108.83 + _i * 0.001)
+            _rg.edges[tuple(sorted((cur, _n)))] = _REdge(
+                cur, _n, total / 6, 0, 0, road_class=cls)
+            cur = _n
+        _rg.nodes[end] = (34.13, 108.84)
+        _rg.edges[tuple(sorted((cur, end)))] = _REdge(
+            cur, end, total / 6, 0, 0, road_class=cls)
+
+    _rchain("a", "A", 1313, "main")   # 几何 1313，主干道×25 被绕开 → 实际 1440
+    _rchain("w", "A", 1440)
+    _rchain("b", "B", 1320)           # 几何 1320 = 实际 1320 → 往返 2.64 最贴 2.627
+    _rdg, _ = _rdij(_rg, "H", safe=False)
+    _, _rpv = _rdij(_rg, "H")
+    _rpick = _routb(_rg, "H", _rdg, _rpv, 2627.0, limit=1)
+    assert _rpick and abs(_rpick[0].length_m - 2640) < 1, \
+        ("折返按几何距离挑了点（%s m）：应选实际 2.64 km 的 B 路，"
+         "不是 2.88 km 的 A 路" % (round(_rpick[0].length_m) if _rpick else None))
 
     # ---- 年报：数据层 + 关键词规则（本地功能，未上线）----------------------
     _yrp = ROOT / "garmin_cn/yearreport.py"
