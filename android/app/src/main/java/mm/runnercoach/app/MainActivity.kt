@@ -876,6 +876,14 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
                         askMonthly(name.removePrefix("monthly:"))
                     } else if (name.startsWith("weekly:")) {
                         exportWeekly(name.removePrefix("weekly:"))
+                    } else if (name.startsWith("yearPoster:")) {
+                        // 年报一图流：yearPoster:<年>（尾屏「保存一图流」/ 底部「生成一图流」）
+                        exportYearPoster(name.removePrefix("yearPoster:"))
+                    } else if (name.startsWith("yearCard:")) {
+                        // 年报单屏：yearCard:<屏序号>:<年>
+                        val p = name.removePrefix("yearCard:").split(":")
+                        val idx = p.getOrNull(0)?.toIntOrNull() ?: 11
+                        exportYearCard(idx, p.getOrNull(1) ?: "")
                     } else if (name.startsWith("photoPoster:")) {
                         // 照片海报编辑器「完成」：photoPoster:<aid>:<privacy>
                         val p = name.split(":")
@@ -4687,6 +4695,74 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
                     r.optBoolean("export_trim", false),
                     false,
                     r.optInt("render_scale", 2),
+                )
+            }
+        }
+    }
+
+    /**
+     * 年报一图流（1080×1920，年度总成绩单）。
+     *
+     * 以前年报里的「保存一图流 / 生成一图流」是 `<a href="/year/poster.png" download>`：
+     * WebView 不认 download（点了没反应），本机那条路由又要无头 Chrome 截图
+     * （手机上不存在）。现在走这里：Python 出固定画幅 HTML → 离屏 WebView 截图存相册。
+     */
+    private fun exportYearPoster(year: String) {
+        if (port == 0) {
+            toast("还在启动，稍等一下")
+            return
+        }
+        busy(true)
+        thread {
+            val r = apiCall("year_poster_html", year)
+            ui {
+                if (!r.optBoolean("ok")) {
+                    busy(false)
+                    toast(r.optString("error", "生成年度一图流失败"))
+                    return@ui
+                }
+                renderToPng(
+                    fileUrl(r.optString("html")),
+                    r.optInt("width", 1080), r.optInt("height", 1920),
+                    "year-poster", "分享年度总成绩单",
+                    r.optInt("export_width", 1080), r.optInt("export_height", 1920),
+                    r.optString("export_bg", "#070B12"),
+                    r.optBoolean("export_trim", false),
+                    false,
+                    r.optInt("render_scale", 1),
+                    r.optInt("export_max_height", 6000),
+                    r.optBoolean("export_fill", true),
+                )
+            }
+        }
+    }
+
+    /** 年报单屏分享图（1080×1350）：idx 0..11，第 12 屏是总成绩单。 */
+    private fun exportYearCard(idx: Int, year: String) {
+        if (port == 0) {
+            toast("还在启动，稍等一下")
+            return
+        }
+        busy(true)
+        thread {
+            val r = apiCall("year_card_html", idx, year)
+            ui {
+                if (!r.optBoolean("ok")) {
+                    busy(false)
+                    toast(r.optString("error", "生成这一屏失败"))
+                    return@ui
+                }
+                renderToPng(
+                    fileUrl(r.optString("html")),
+                    r.optInt("width", 1080), r.optInt("height", 1350),
+                    "year-card", "分享年报 · 第 ${idx + 1} 屏",
+                    r.optInt("export_width", 1080), r.optInt("export_height", 1350),
+                    r.optString("export_bg", "#070B12"),
+                    r.optBoolean("export_trim", false),
+                    false,
+                    r.optInt("render_scale", 1),
+                    r.optInt("export_max_height", 6000),
+                    r.optBoolean("export_fill", true),
                 )
             }
         }
