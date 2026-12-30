@@ -10088,6 +10088,44 @@ def run() -> int:
         "App 原生桥缺年报一图流/单屏出图动作"
     assert ' download onclick=' in _wa_src and 'target="_blank" onclick=' in _wa_src, \
         "网页版年报页没把 download 保存按钮改成新标签页（网页会下载而不打开）"
+    # ---- 已完成赛事：赛事分析一图流（racereport 计算 + 赛事页入口 + 三端导出）----
+    from garmin_cn import racereport as _RR
+
+    _rrsrc = (ROOT / "garmin_cn/racereport.py").read_text(encoding="utf-8")
+    assert "def analyze(" in _rrsrc and "def coach_rows(" in _rrsrc and "def html(" in _rrsrc, \
+        "racereport 缺分析/点评/页面函数"
+    assert "data-gc-canvas" in _rrsrc and "_EXPORT_PROBE" in _rrsrc, \
+        "赛事一图流 HTML 缺 App 导出探针（离屏 WebView 量不到画幅）"
+    _rlaps = [{"dist_m": 1000.0, "dur_s": 300 - i * 5, "hr_avg": 160 + i,
+               "cad": 190, "stride": 110 + i} for i in range(10)]
+    _rtot = sum(l["dur_s"] for l in _rlaps)
+    _ract = {"activity_id": "tRR", "date": "2026-01-01", "duration_s": _rtot,
+             "distance_m": 10000.0, "avg_hr": 164, "max_hr": 172, "name": "t"}
+    _rdet = {"laps": _rlaps, "route": {}, "series": {"points": []},
+             "weather": {"temp_c": 12.0, "text": "Clear"}}
+    _rev = {"slug": "tRR", "name": "测试 10K", "date": "2026-01-01",
+            "distance_km": 10.0, "goal_s": _rtot + 120}
+    _ra = _RR.analyze(_ract, _rdet, _rev)
+    assert _ra["second_t"] < _ra["half_t"], "后半更快的圈速被判成正分段"
+    assert len(_ra["blocks"]) >= 2 and _ra["blocks"][0]["label"].startswith("0–"), \
+        "5km 分段合并或首段标签不对"
+    assert any(c[0] == "半程" for c in _ra["cps"]), "检查点里缺半程节点"
+    _rrows = _RR.coach_rows(_ra, _rev, {"prev": None, "gain": 0})
+    _rtxt = "".join(r[2] for r in _rrows)
+    assert "负分段" in _rtxt and "步频" in _rtxt, "教练点评缺负分段/步频结论"
+    _ra0 = _RR.analyze(_ract, None, _rev)
+    assert _ra0["blocks"] == [] and not _ra0["cps"], "没有明细时不能编造分段"
+    _rhtml = _RR.html.__doc__ or ""
+    _evui = (ROOT / "garmin_cn/eventui.py").read_text(encoding="utf-8")
+    assert 'data-act="racePoster:' in _evui and "/app/event/race-poster?slug=" in _evui \
+        and "生成赛事一图流" in _evui, "赛事页赛后复盘区缺「生成赛事一图流」入口"
+    assert '"race_report_html"' in _apisrc and "def race_report_html(" in _apisrc, \
+        "appapi 缺赛事一图流出图接口"
+    assert 'kind == "race_poster"' in _wrsrc and 'def _event_race_poster_page(' in _wa_src \
+        and 'path == "/app/event/race-poster"' in _wa_src, "网页版缺赛事一图流海报页"
+    assert 'name.startsWith("racePoster:")' in _ktsrc and "private fun exportRacePoster(" in _ktsrc, \
+        "App 原生桥缺赛事一图流出图动作"
+
     # 官网 / 网页版下载按钮：不能再写死 APK 版本号（写过 v2.0.2 挂了几个版本），
     # 固定指向 /apk/latest，由 8088 按 latest.json 302 到当前安装包
     _landing = (ROOT / "site/landing/index.html").read_text(encoding="utf-8")

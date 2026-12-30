@@ -884,6 +884,9 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
                         val p = name.removePrefix("yearCard:").split(":")
                         val idx = p.getOrNull(0)?.toIntOrNull() ?: 11
                         exportYearCard(idx, p.getOrNull(1) ?: "")
+                    } else if (name.startsWith("racePoster:")) {
+                        // 赛事分析一图流：racePoster:<赛事slug>（赛事页赛后复盘区按钮）
+                        exportRacePoster(name.removePrefix("racePoster:"))
                     } else if (name.startsWith("photoPoster:")) {
                         // 照片海报编辑器「完成」：photoPoster:<aid>:<privacy>
                         val p = name.split(":")
@@ -4766,6 +4769,43 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
                     "year-card", "分享年报 · 第 ${idx + 1} 屏",
                     r.optInt("export_width", 1080), r.optInt("export_height", 1350),
                     r.optString("export_bg", "#070B12"),
+                    r.optBoolean("export_trim", false),
+                    false,
+                    r.optInt("render_scale", 1),
+                    r.optInt("export_max_height", 6000),
+                    r.optBoolean("export_fill", true),
+                )
+            }
+        }
+    }
+
+    /**
+     * 赛事分析一图流（1080×1920）：已完成赛事的赛后报告。
+     *
+     * 和年报一图流同一条路：Python 出固定画幅 HTML（`racereport.html`）→
+     * 离屏 WebView 截图存相册。赛事页赛后复盘区的按钮
+     * `GC.action('racePoster:<slug>')` 触发这里。
+     */
+    private fun exportRacePoster(slug: String) {
+        if (port == 0) {
+            toast("还在启动，稍等一下")
+            return
+        }
+        busy(true)
+        thread {
+            val r = apiCall("race_report_html", slug)
+            ui {
+                if (!r.optBoolean("ok")) {
+                    busy(false)
+                    toast(r.optString("error", "生成赛事一图流失败"))
+                    return@ui
+                }
+                renderToPng(
+                    fileUrl(r.optString("html")),
+                    r.optInt("width", 1080), r.optInt("height", 1920),
+                    "race-poster", "分享赛事一图流",
+                    r.optInt("export_width", 1080), r.optInt("export_height", 1920),
+                    r.optString("export_bg", "#060A10"),
                     r.optBoolean("export_trim", false),
                     false,
                     r.optInt("render_scale", 1),

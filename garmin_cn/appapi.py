@@ -389,7 +389,7 @@ _API = {
     "photo_share_html",
     "monthly_html", "monthly_data", "pain_save", "pain_get", "pain_list",
     "grid_html", "week_html", "week_data",
-    "year_poster_html", "year_card_html",
+    "year_poster_html", "year_card_html", "race_report_html",
     "runs", "activities", "days_index",
     "history_stats", "backfill_next",
     "plan", "plan_week", "plan_save", "plan_save_week", "plan_clear",
@@ -4330,6 +4330,33 @@ def year_card_html(idx: int | str = 11, year: str | int | None = None) -> dict:
     return {"ok": True, "html": str(out), "year": y, "idx": i,
             "width": 1080, "height": 1350,
             **_export_spec("#070B12", trim=False, height=1350, fill=True)}
+
+
+def race_report_html(slug: str = "") -> dict:
+    """已完成赛事的「赛事分析一图流」HTML（1080×1920）。PNG 交给 App 离屏 WebView 截。
+
+    App 里 `GC.action('racePoster:<slug>')`（赛事页赛后复盘区按钮）调这里；
+    网页版走 `/app/event/race-poster?slug=...` 同一份 racereport.html。
+    """
+    import re as _re
+
+    from . import racereport
+    from .exportspec import spec as _export_spec
+
+    slug = str(slug or "").strip()
+    if not slug:
+        return {"ok": False, "error": "缺少赛事标识"}
+    try:
+        html = racereport.html(Store(DB), slug)
+    except Exception as e:      # noqa: BLE001
+        return {"ok": False, "error": f"生成赛事一图流失败：{e}"}
+    safe = _re.sub(r"[^A-Za-z0-9_-]", "_", slug)[:40] or "race"
+    out = OUT / f"race-poster-{safe}.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    return {"ok": True, "html": str(out), "slug": slug,
+            "width": racereport.W, "height": racereport.H,
+            **_export_spec("#060A10", trim=False, height=racereport.H, fill=True)}
 
 
 def grid_html(month: str | None = None) -> dict:

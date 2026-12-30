@@ -183,6 +183,20 @@ def main() -> int:
                     f"<title>{_yr} 年度总成绩单</title></head>"
                     f"<body><p style='padding:40px;font-size:20px'>这张图暂时打不开：{e}</p>"
                     "</body></html>")
+    elif kind == "race_poster":
+        # 赛事分析一图流（网页版）：1080×1920 静态海报，长按/截图保存。
+        from garmin_cn import appapi as _A
+        from garmin_cn import racereport
+        from garmin_cn.store import Store
+
+        _slug = (qs.get("slug") or [""])[0]
+        try:
+            html = racereport.html(Store(_A.DB), _slug)
+        except Exception as e:      # noqa: BLE001 - 子进程只回正文，不抛栈
+            html = ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+                    "<title>赛事分析一图流</title></head>"
+                    f"<body><p style='padding:40px;font-size:20px'>这张图暂时打不开：{e}</p>"
+                    "</body></html>")
     elif kind == "year_share":
         # 单屏分享卡（网页版）：返回静态 1080×1350 HTML，用户自己截图保存。
         import datetime as _dt
