@@ -4380,6 +4380,28 @@ def _year_poster_page(handler, me, qs: dict) -> None:
     _send_html(handler, html)
 
 
+def _event_race_poster_page(handler, me, qs: dict) -> None:
+    """赛事分析一图流（网页版）：1080×1920 静态海报，截图 / 长按保存。"""
+    uid = int(me["user_id"])
+    slug = (qs.get("slug") or [""])[0]
+    html = _render(uid, "race_poster", qs)
+    if "<html" in html.lower():
+        head = '<meta name="viewport" content="width=1080">'
+        css = ("<style>.mbar{position:fixed;left:0;right:0;top:0;z-index:99;"
+               "display:flex;align-items:center;gap:12px;padding:9px 14px;"
+               "background:rgba(12,16,22,.88);font:13px/1.4 -apple-system,"
+               "'PingFang SC','Microsoft YaHei',sans-serif;color:#9FB2C6}"
+               ".mbar a{color:#5CE1D0;text-decoration:none;font-weight:600}"
+               ".mbar span{margin-left:auto;font-size:12px;color:#6C7C90}</style>")
+        back = "/app/event" + (("?slug=" + urllib.parse.quote(slug)) if slug else "")
+        bar = (f'<div class="mbar"><a href="{back}">← 赛事</a>'
+               '<span>截图或长按保存</span></div>')
+        html = html.replace("<head>", "<head>" + head, 1)
+        html = html.replace("</head>", css + "</head>", 1)
+        html = html.replace("<body>", "<body>" + bar, 1)
+    _send_html(handler, html)
+
+
 def _view_page(handler, me, qs: dict) -> None:
     uid = int(me["user_id"])
     html = _render(uid, "view", qs)
@@ -5707,6 +5729,8 @@ def handle_get(handler) -> None:
         return _year_page(handler, me, qs)
     if path == "/app/year/poster":
         return _year_poster_page(handler, me, qs)
+    if path == "/app/event/race-poster":
+        return _event_race_poster_page(handler, me, qs)
     if path.startswith("/app/year/card/"):
         m = re.fullmatch(r"/app/year/card/(\d{1,2})", path)
         if not m:

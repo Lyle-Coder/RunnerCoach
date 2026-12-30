@@ -218,6 +218,11 @@ select.fi{cursor:pointer}
 .rv1{display:flex;align-items:baseline;gap:6px}
 .rv1 .cpm{margin-left:auto;font-weight:600}
 .rv2{font-size:12px;color:var(--ink-2);line-height:1.6;margin-top:1px}
+.rvact{display:block;margin-top:12px;padding:11px 12px;border-radius:14px;text-align:center;
+  text-decoration:none;font-size:14px;font-weight:600;letter-spacing:.5px;
+  color:#54D6A0;background:rgba(84,214,160,.10);border:1px solid rgba(84,214,160,.38)}
+.rvact:active{background:rgba(84,214,160,.18)}
+.rvact small{display:block;font-size:11px;font-weight:500;color:var(--ink-2);margin-top:3px;letter-spacing:0}
 
 /* 调整 */
 .fold{border-top:1px solid var(--line);padding:10px 0}
@@ -1470,13 +1475,20 @@ def render_page(qs: dict | None = None, web: bool = False) -> str:
                     + (f' · 余量 {"+" if x["margin_s"] >= 0 else "-"}{R._hm(x["margin_s"])}'
                        if x.get("margin_s") is not None else "")
                     + "</div></div>")
+            _rv_hint = "成绩 / 配速 / 心率 / 轨迹 · 一张长图"
+            _rv_act = (f'<a class="rvact" href="/app/event/race-poster?slug={ui.esc(slug)}">'
+                       f'生成赛事一图流<small>{_rv_hint}</small></a>'
+                       if web else
+                       f'<div class="rvact" data-act="racePoster:{ui.esc(slug)}">'
+                       f'生成赛事一图流<small>{_rv_hint}</small></div>')
             rv_body = ('<div class="card">'
                        f'<div class="rvs">{ui.esc(lines[0] if lines else "")}</div>'
                        + ("".join(f'<div class="rvl">· {ui.esc(x)}</div>' for x in lines[1:]))
                        + '<div class="rvlist">' + "".join(rows_rv) + "</div>"
                        + '<div class="sub2">实际到达按活动记录插值到各 CP 里程；'
                          "「段」指的是相邻两个 CP 之间，比累计差值更能看出哪一段出了问题。</div>"
-                       "</div>")
+                       + _rv_act
+                       + "</div>")
         review_sec = ui.sec("赛后复盘", _bar("review") + rv_body, anchor="review")
 
     # ---- 导入 / 新建：手机上从零建一场、或把规程里的 CP 表贴进来
