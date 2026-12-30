@@ -11723,6 +11723,24 @@ def run() -> int:
             assert _rep2["stats"]["dnf_km"], "未完赛没有记录停在多少公里"
             assert all(x["actual"] is None for x in _rep2["rows"][len(_done2):]), \
                 "未到达的 CP 不该有实际时刻"
+            _txt2 = _RV.summary_text(_rep2, _ev)
+            assert "没跑完" in _txt2 and "CP0" not in _txt2, \
+                "未完赛文案把「已到达数」当成了 CP 序号（0 个到达会打出 CP0）"
+
+            # 手机缓存轨迹末端偏短（全马 41.4 vs 42.6 km）：必须按活动总里程校准，
+            # 否则终点 CP 落在序列外被判「没跑完 / 未到达」
+            _rows_c = [dict(x) for x in _rows]
+            _rows_c[-1]["km"] = float(_rows_c[-1]["km"]) - 0.4
+            _dd_c = [x * 0.985 for x in _dd]
+            _rep3 = _RV.review(_ev, _rows_c, _act, {"route": {"d": _dd_c, "t": _tt}})
+            assert _rep3["stats"]["reached"] == len(_rows_c) \
+                and not _rep3["stats"]["dnf_km"], \
+                "轨迹末端比活动总里程短时，终点 CP 被误判为未到达"
+            assert abs(_rep3["stats"]["half_ratio"]
+                       - _rep["stats"]["half_ratio"]) < 0.01, \
+                "轨迹距离没校准，前后半程比跟着偏"
+            assert "没跑完" not in _RV.summary_text(_rep3, _ev), \
+                "校准后仍出现「没跑完」"
     except ImportError:
         pass
 

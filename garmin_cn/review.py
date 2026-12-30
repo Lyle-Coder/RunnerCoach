@@ -136,6 +136,13 @@ def review(ev: dict, rows: list[dict], activity: dict,
     have_split = bool(cum_t)
     total_s = float(activity.get("duration_s") or (cum_t[-1] if cum_t else 0))
     total_km = float(activity.get("distance_m") or (cum_d[-1] if cum_d else 0)) / 1000.0
+    # 轨迹累计距离的末端常比活动总里程短（手机缓存被抽稀/停表前截断：全马 41.4 vs 42.6 km）。
+    # 不校准的话终点 CP（42.2 km）会落在序列之外被判「未到达」，半程插值也会偏早。
+    # 与 overlay.build 同一口径：差超过 0.5% 就整条 d 等比缩放到活动总里程。
+    if have_split and total_km > 0 and cum_d[-1] > 0:
+        _dk = total_km * 1000.0 / cum_d[-1]
+        if abs(_dk - 1.0) > 0.005:
+            cum_d = [x * _dk for x in cum_d]
     goal_s = int(ev.get("goal_s") or 0)
 
     # 计划侧也换成「相对起跑的用时」，才能和实际用时直接相减
@@ -237,8 +244,13 @@ def summary_text(rep: dict, ev: dict) -> str:
         lines.append("最快的一段是到 CP%d %s：这段比计划省了 %s"
                      % (b["idx"], b["name"], _hm(-b["leg_delta_s"])))
     if s.get("dnf_km"):
-        lines.append("没跑完：在 %.1f km 停下（最后一个到达的是 CP%d）"
-                     % (s["dnf_km"], s["reached"]))
+        last = None
+        for x in rep["rows"]:
+            if x["done"]:
+                last = x
+        where = ("最后一个到达的是 CP%d %s" % (last["idx"], last["name"])
+                 if last else "一个 CP 都还没到")
+        lines.append("没跑完：在 %.1f km 停下（%s）" % (s["dnf_km"], where))
     return "\n".join(lines)
 
 
