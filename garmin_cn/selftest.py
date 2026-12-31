@@ -8353,9 +8353,13 @@ def run() -> int:
     # 三段化（2026-12-24）：账号与数据 / 常用（4 格）/ 关于与诊断（备份 5 格 + 更多工具 8 格）
     assert _me.count('class="acts"') == 3, \
         f"我的页网格不是 3 组（常用 / 备份 / 更多工具）：{_me.count('class=\"acts\"')}"
-    assert _me.count('<h2>') == 3 and "<h2>账号与数据</h2>" in _me \
-        and "<h2>常用</h2>" in _me and "<summary>关于与诊断" in _me, \
-        "我的页不是三段（账号与数据 / 常用 / 关于与诊断）"
+    # 2026-12-31：年报（按季节出现）与跑者形象各是一节，核心三段仍是
+    # 账号与数据 / 常用 / 关于与诊断，不该再长出旧分段。
+    _me_h2 = _re.findall(r"<h2>([^<]*)</h2>", _me)
+    assert set(_me_h2) <= {"年报", "跑者形象", "账号与数据", "常用"} \
+        and {"账号与数据", "常用"} <= set(_me_h2) \
+        and "<summary>关于与诊断" in _me, \
+        f"我的页分段不对（账号与数据 / 常用 / 关于与诊断）：{_me_h2}"
     for _gone_seg in ("<h2>设置</h2>", "<h2>偏好</h2>", "<h2>数据与备份</h2>",
                       "<h2>本地数据</h2>", "<h2>关于</h2>"):
         assert _gone_seg not in _me.replace("<h2>关于与诊断", ""), \
@@ -9852,10 +9856,19 @@ def run() -> int:
     assert _YU.status(2026, _dt.date(2026, 12, 19)) == "locked", "12/20 之前不应解锁"
     assert _YU.status(2026, _dt.date(2026, 12, 20)) == "preview", "12/20 应开预览"
     assert _YU.status(2026, _dt.date(2027, 1, 1)) == "full", "1/1 应解锁完整版"
+    # 2026-12-31：年报持续到 1 月 20 日收官（1/20 是最后一天，1/21 起关闭）
+    assert _YU.status(2026, _dt.date(2027, 1, 20)) == "full", "1/20 应为完整版最后一天"
+    assert _YU.status(2026, _dt.date(2027, 1, 21)) == "closed", "1/21 起年报应收官关闭"
+    assert "年报已收官" in _yui.read_text(encoding="utf-8"), "收官后没有「年报已收官」提示页"
+    assert "1 月 20 日收官" in _yui.read_text(encoding="utf-8") \
+        and "1 月 20 日收官" in (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8"), \
+        "年报收官时间没写进页面 / 我的页文案"
     assert "render_card" in _yui.read_text(encoding="utf-8"), "没有单屏保存"
     _ysrv = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
     assert '"/year"' in _ysrv and "/year/card/" in _ysrv, \
         "本地服务没有 /year 或分享卡路由"
+    assert 'yearui.status(year) == "closed"' in _ysrv, \
+        "/year/poster.png 收官后仍能生成（应返回 410）"
     # 故事页动效（规约 §7）：只作用于 .deck.anim，分享卡永远静态最终帧
     _ysrc = _yui.read_text(encoding="utf-8")
     for _need in ("@keyframes y-map-in", "prefers-reduced-motion:reduce",
@@ -9887,11 +9900,19 @@ def run() -> int:
         _thm.current = _thm_cur0
     assert "年报" in _mep_ak and 'href="/year"' in _mep_ak, \
         "方舟皮肤「我的」页没有年报入口"
-    _ys0 = _YU.status(_dt.date.today().year)
+    _ys_today = _dt.date.today()
+    _ys_year0 = _ys_today.year
+    _ys0 = _YU.status(_ys_year0, _ys_today)
+    if _ys0 == "locked" and _YU.status(_ys_year0 - 1, _ys_today) == "full":
+        _ys0 = "full"      # 1/1–1/20 新一年还没开，入口回落到仍开放的上一年
     _ys_note = {"locked": "开放预览", "preview": "1 月 1 日解锁完整版",
-                "full": "每屏可单独保存"}.get(_ys0, "")
-    assert _ys_note and _ys_note in _mep and _ys_note in _mep_ak, \
-        "两个皮肤的年报入口状态文案没有跟随解锁时间"
+                "full": "1 月 20 日收官", "closed": ""}.get(_ys0, "")
+    if _ys0 == "closed":
+        assert "年报" not in _mep or 'href="/year"' not in _mep, \
+            "年报收官后我的页还在展示入口"
+    else:
+        assert _ys_note and _ys_note in _mep and _ys_note in _mep_ak, \
+            "两个皮肤的年报入口状态文案没有跟随解锁/收官时间"
     # 网页版年报路由（/app/year 与单屏卡片）
     _wrsrc = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
     _wa_src = (ROOT / "server/webapp.py").read_text(encoding="utf-8")
@@ -10202,6 +10223,63 @@ def run() -> int:
     assert '<img' in _runner and 'src="data:image/png;base64,' in _runner \
         and 'width="72" height="86"' in _runner, \
         "像素跑者必须内联 data URI（省流代理会掐图片子资源）"
+
+    # ---- 我的跑者（2026-12-31）：每个用户自己创造像素跑者形象 ----
+    from garmin_cn import runnerart as _RAR
+    from garmin_cn import runnerui as _RUI
+    import tempfile as _tf
+    import pathlib as _pl
+    _RAR_old_path = _RAR.PATH
+    _RAR.PATH = _pl.Path(_tf.gettempdir()) / f"_rc_runner_{__import__('os').getpid()}.json"
+    try:
+        assert len(_RAR.GROUPS) == 8 \
+            and set(_RAR.DEFAULTS) == {k for k, _, _ in _RAR.GROUPS}, \
+            "跑者形象的选项分组 / 默认值不完整"
+        _rdef = _PILImage.open(_io.BytesIO(_RAR.png_bytes(_RAR.DEFAULTS)))
+        assert _rdef.size == (72, 86) and _rdef.mode == "RGBA", \
+            "默认跑者不是透明底 72×86 PNG"
+        assert _pim.convert("RGBA").tobytes() == _rdef.convert("RGBA").tobytes(), \
+            "默认跑者渲染与旧定妆照像素不一致（没改设置的老用户形象会变）"
+        assert _RAR.png_b64(_RAR.DEFAULTS) == _b64.b64encode(_RAR.png_bytes(_RAR.DEFAULTS)).decode() \
+            and len(_RAR.png_b64(_RAR.DEFAULTS)) < 4000, "跑者图没内联成 data URI 或过大"
+        assert _RAR.current() == _RAR.DEFAULTS, "无 runner.json 时应回默认形象"
+        _rsave = _RAR.save({"top": "flame", "cap": "none", "glasses": "off", "bib": "off"})
+        assert _rsave.get("ok") and _RAR.current()["top"] == "flame" \
+            and _RAR.current()["cap"] == "none", "跑者形象没保存进 runner.json"
+        assert _RAR.png_b64() != _RAR.png_b64(_RAR.DEFAULTS), "改了颜色/配件后图没变"
+        assert not _RAR.save({"top": "不存在"}).get("ok"), "非法选项应被拒绝"
+        assert _RAR.png_b64() in _YA.runner(2), \
+            "yearart.runner 没跟随用户定制的形象（年报里还是旧小人）"
+        assert _RAR.save(_RAR.DEFAULTS).get("ok") \
+            and _RAR.current() == _RAR.DEFAULTS, "恢复默认失败"
+    finally:
+        _RAR.PATH = _RAR_old_path
+        try:
+            _pl.Path(_tf.gettempdir(), f"_rc_runner_{__import__('os').getpid()}.json").unlink()
+        except OSError:
+            pass
+    _rp_app = _RUI.page(web=False)
+    _rp_web = _RUI.page(web=True)
+    assert 'id="rnr-pv"' in _rp_app and _rp_app.count('class="rnr-grp"') == 8 \
+        and 'action="/__runner"' in _rp_app and 'data-k="top"' in _rp_app, \
+        "跑者形象页缺预览图 / 8 组选项 / 本机表单"
+    assert 'action="/app/runner"' in _rp_web and 'href="/app/me"' in _rp_web, \
+        "网页版跑者形象页表单没指向 /app/runner"
+    assert "我的跑者" in _mep and 'href="/me/runner"' in _mep, \
+        "我的页缺「跑者形象」入口（/me/runner）"
+    assert _mep.index('href="/me/runner"') < _mep.index('<h2>账号与数据</h2>'), \
+        "跑者形象入口沉到「账号与数据」下面了"
+    _srv2 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert '"/me/runner"' in _srv2 and '"/__runner"' in _srv2 and "def _runner_post" in _srv2, \
+        "本地服务缺跑者形象页 / 保存路由"
+    _ap2 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    assert "def runner_save(" in _ap2 and '"runner_save"' in _ap2 and "def runner_state(" in _ap2, \
+        "appapi 缺跑者形象读写接口"
+    assert 'def _runner_page(' in _wa_src and 'def _runner_post(' in _wa_src \
+        and 'path == "/app/runner"' in _wa_src and 'action="/__runner"' in _wa_src, \
+        "网页版缺 /app/runner 页面 / 保存 / 表单改写"
+    assert 'kind == "runner"' in _wrsrc and '_YU.status(_yr) == "closed"' in _wrsrc, \
+        "网页版渲染子进程缺 runner，或 year_poster 没在收官后拦截"
     assert 'image-rendering:pixelated' in _ysrc, "放大没有保住像素块"
     assert 'data-kw="frequent"' in _YA.badge("frequent"), \
         "徽章缺 data-kw，关键词屏选不到专属动效"

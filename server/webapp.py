@@ -776,6 +776,9 @@ def _webify(html: str) -> str:
         # 皮肤页：皮肤选择页上的那张表单打的是 App 的 `/__theme`（只认回环），
         # 网页版换成 `/app/theme`，页面本身同一份 `ui.theme_page`。
         ('action="/__theme"', 'action="/app/theme"'),
+        # 我的跑者：App 打 /__runner（本机），网页版换 /app/runner
+        ('action="/__runner"', 'action="/app/runner"'),
+        ('href="/runner"', 'href="/app/runner"'),
         # 焦点首页的换一个/固定/恢复自动 + 首屏动作计时（2026-12-24 起默认首页）：
         # App 打 /__focus/*，网页版换 /app/focus/*，落盘由 native 子进程写用户目录。
         ('action="/__focus/', 'action="/app/focus/'),
@@ -4452,6 +4455,37 @@ def _skin_page(handler, me, qs: dict) -> None:
     _send_html(handler, _shell(html, "/app/me"))
 
 
+def _runner_page(handler, me, qs: dict) -> None:
+    """我的跑者（网页版）：和 App 同一份 runnerui.page，渲染走子进程。
+
+    形象存 `HOME/data/runner.json`（每个用户一份），手机上改了、网页打开
+    也是同一个形象；反过来也一样。
+    """
+    if not me:
+        return _redirect(handler, "/app/login?next=%2Fapp%2Frunner")
+    html = _render(int(me["user_id"]), "runner", qs)
+    _send_html(handler, _shell(html, "/app/me"))
+
+
+def _runner_post(handler, me, form: dict) -> None:
+    """保存跑者形象：落盘走 native 子进程的 `appapi.runner_save`（父进程多用户）。"""
+    if not me:
+        return _redirect(handler, "/app/login?next=%2Fapp%2Frunner")
+    key = (form.get("key") or [""])[0].strip()
+    val = (form.get("val") or [""])[0].strip()
+    out = _api_call(int(me["user_id"]), "native",
+                    {"fn": "runner_save", "args": [key, val]})
+    if handler.headers.get("X-Requested-With") == "fetch":
+        if out.get("ok"):
+            return _json(handler, out)
+        return _json(handler, {"ok": False, "error": out.get("error") or "没保存成功"}, 400)
+    if not out.get("ok"):
+        return _redirect(handler, "/app/runner?msg=" + urllib.parse.quote(
+            "没保存：" + str(out.get("error") or "未知原因")))
+    msg = "已恢复默认形象" if key == "reset" else "已保存"
+    return _redirect(handler, "/app/runner?msg=" + urllib.parse.quote(msg))
+
+
 def _weekreview_page(handler, me, qs: dict) -> None:
     """周复盘（网页版）：和 App 同一份 weekreview.render，渲染走子进程。"""
     uid = int(me["user_id"])
@@ -5695,6 +5729,8 @@ def handle_get(handler) -> None:
         return _help_page(handler, me)
     if path == "/app/theme":
         return _skin_page(handler, me, qs)
+    if path == "/app/runner":
+        return _runner_page(handler, me, qs)
     if path == "/app/logout":
         # 退出同时清「等验证码」的那个 Cookie，否则下次打开直接进第二步
         return _redirect(handler, "/app/login",
@@ -6130,6 +6166,8 @@ def handle_post(handler) -> None:
         return _nap_post(handler, form, me)
     if path == "/app/theme":
         return _skin_post(handler, me, form)
+    if path == "/app/runner":
+        return _runner_post(handler, me, form)
     if path == "/app/import":
         return _import_post(handler, form, me)
     if path == "/app/sync":

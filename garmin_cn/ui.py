@@ -5497,24 +5497,36 @@ def me_page(web: bool = False, group_row: str = "") -> str:
              '<span class="fx">›</span></summary>' + about_inner + '</details>')
 
     # 年报时间状态先算好：方舟皮肤的年度档案卡和默认皮肤的「年报」卡片
-    # 共用同一句文案（12/20 前倒计时、12/20–12/31 标预览版、1/1 后完整版）。
-    _yr_year = dt.date.today().year
+    # 共用同一句文案（12/20 前倒计时、12/20–12/31 标预览版、1/1 后完整版、
+    # 次年 1/20 之后收官关闭）。
+    # 跨年那半个月（1/1–1/20）：新一年还是 locked，但上一年（比如 2026）仍开放，
+    # 这时入口要指向仍开放的那一年，别让用户点进去只看到「还没到时间」。
+    _yr_today = dt.date.today()
+    _yr_year = _yr_today.year
     try:
         from . import yearui as _YU
 
-        _yr_st = _YU.status(_yr_year)
+        _yr_st = _YU.status(_yr_year, _yr_today)
+        if _yr_st == "locked" and _YU.status(_yr_year - 1, _yr_today) == "full":
+            _yr_year -= 1
+            _yr_st = "full"
     except Exception:      # noqa: BLE001 - 年报模块缺失也不影响「我的」页
+        _yr_st = ""
+    if _yr_st == "closed":
+        # 年报收官（次年 1/21 起）之后整块不展示
         _yr_st = ""
     if _yr_st == "locked":
         try:
-            _yr_left = max(0, (dt.date(_yr_year, 12, 20) - dt.date.today()).days)
+            _yr_left = max(0, (dt.date(_yr_year, 12, 20) - _yr_today).days)
         except ValueError:
             _yr_left = 0
         _yr_note = f"12 月 20 日开放预览 · 还有 {_yr_left} 天"
     elif _yr_st == "preview":
         _yr_note = "预览版 · 1 月 1 日解锁完整版"
+    elif _yr_st == "full":
+        _yr_note = "全年 12 屏 · 每屏可单独保存 · 1 月 20 日收官"
     else:
-        _yr_note = "全年 12 屏 · 每屏可单独保存"
+        _yr_note = ""
 
     # 年报栏里的「生成一图流」单独按钮：不用先进 12 屏故事翻到第 12 屏。
     # App 走 GC.action 原生离屏 WebView 出图，网页（无 GC）跳到 HTML 海报页。
@@ -5544,9 +5556,10 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                                       ("BEST", f"{_care['best_km']:.1f}", "km", "单次最长"),
                                       ("ASCENT", f"{_care['ascent_m']:.0f}", "m", "累计爬升")])
                         + "</div>")
-            _ak_year = (_AKS.year_card(str(_yr_year), _yr_note or "年报 · 12 屏",
-                                       "查看年报 →", "/year")
-                        + '<div class="pager" style="margin-top:8px">' + _yr_shot + '</div>')
+            _ak_year = ((_AKS.year_card(str(_yr_year), _yr_note or "年报 · 12 屏",
+                                        "查看年报 →", "/year")
+                         + '<div class="pager" style="margin-top:8px">' + _yr_shot + '</div>')
+                        if _yr_st else "")
 
     # 年报入口：以前只有 arknights 皮肤有，默认深色/其它皮肤的「我的」页根本没有
     # 入口（只能手敲 /year）——上线前补上。位置放在页首（身份卡/数据源之后），
@@ -5567,6 +5580,29 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                        '<div class="note" style="margin-top:2px">'
                        '一张 1080×1920 海报，把这一年一次发出去</div>'
                        '</div>' + _yr_shot + '</div></div>')
+
+    # 跑者形象入口：展示当前定制的像素小人，点进去换装（我的 → 跑者形象）
+    try:
+        from . import runnerart as _RA
+
+        _rnr_mini = _RA.runner(1, "runner-mini")
+    except Exception:      # noqa: BLE001 - 形象模块缺失不影响「我的」页
+        _rnr_mini = ""
+    # App 用 /me/runner 而不是 /runner：路径挂在 /me 下，底部 tab 高亮 / 返回键逻辑
+    # 才会把它当成「我的」二级页（MainActivity.syncTabByUrl 按前缀认 tab）
+    _rnr_href = "/app/runner" if web else "/me/runner"
+    _runner_card = sec(
+        "跑者形象",
+        '<div class="card"><a href="' + _rnr_href + '" style="display:flex;'
+        'align-items:center;gap:12px;text-decoration:none;color:inherit">'
+        '<span style="width:44px;height:52px;display:flex;align-items:flex-end;'
+        'justify-content:center;flex:0 0 auto">' + _rnr_mini + '</span>'
+        '<span style="flex:1;min-width:0">'
+        '<span class="lab" style="display:block">我的跑者 · 定制造型</span>'
+        '<span class="note" style="display:block;margin-top:2px">'
+        '肤色 / 发色 / 背心 / 短裤 / 跑鞋 / 帽子 / 墨镜 / 号码布</span>'
+        '</span><span style="color:var(--ink-3);font-size:18px">›</span>'
+        '</a></div>')
 
     if web:
         # 网页版独有的两块：
@@ -5592,6 +5628,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         body = ('<div class="me">' +
                 _ak_prof +
                 _ak_year +
+                _runner_card +
                 sec("账号与数据",
                     sources + _sync_row + rest_rows + pref_rows +
                     ('<div class="card"><div class="lab">训练小组</div>' + group_row
@@ -5617,6 +5654,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     body = ('<div class="me">' +
             _ak_prof +
             _ak_year +
+            _runner_card +
             sec("账号与数据", sources + rest_rows + pref_rows + stat_line) +
             sec("常用", tool_tiles) +
             _about_diag +

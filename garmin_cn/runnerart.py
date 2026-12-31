@@ -1,0 +1,369 @@
+# -*- coding: utf-8 -*-
+"""用户自定义像素跑者形象（「我的跑者」）。
+
+数据与渲染
+----------
+- 形象存 `HOME/data/runner.json`（每个用户在各自 HOME 下，和 theme.json 同层）：
+  `{"skin": "natural", "hair": "ink", "top": "violet", "shorts": "navy",
+    "shoes": "white_red", "cap": "black", "glasses": "cyan", "bib": "on"}`。
+- 像素骨架固定为 36×43 网格（`PARTS_ROWS`），每个格子是**部位代码**，渲染时
+  按选择套色板：肤色 3 阶、发色 2 阶、背心 3 阶、短裤 2 阶、鞋 4 阶（含鞋底
+  花纹）、墨镜 3 阶、号码布。帽子关掉时帽檐/帽身格子直接留空（回到原图的
+  头发轮廓）；墨镜/号码布关掉时还原成脸部/背心的原始像素（`GL_OFF`/`BIB_OFF`）。
+- 输出仍是 72×86 透明底 PNG（每格 2×2），纯 Python `zlib` 手写 PNG，**不依赖
+  PIL**（App 里的 Chaquopy 不一定装了 Pillow），也仍然内联 data URI——省流代理
+  会掐图片子资源（见 MEMORY.md）。
+- `yearart.runner()` 直接委托这里，所以年报封面/结尾/一图流右上角会自动用上
+  用户定制的形象；默认值与 2026-12-28 的定妆照（紫蓝无袖背心 + 号码布 + 黑
+  短裤 + 白鞋红纹 + 蓝墨镜 + 反戴黑帽）完全一致，没改过设置的用户看到的图
+  不变。
+
+配色全部从下面这些预设里挑，不做任意取色：手机窄屏上点选、也没有色盘。
+"""
+from __future__ import annotations
+
+import base64
+import json
+import struct
+import zlib
+from pathlib import Path
+
+from .appapi import HOME
+
+PATH = HOME / "data" / "runner.json"
+
+W, H = 36, 43
+
+# ---------------------------------------------------------------- 部位图
+# 代码：. 透明 / 1 2 3 肤色(暗/中/亮) / h H 发色(暗/亮) / j k l 背心(暗/中/亮)
+# n N 短裤(暗/亮) / b B 鞋(暗/亮) o O 鞋底(暗/亮) / w 袜 / g q G 墨镜(镜片/暗/高光)
+# p P 号码布(白底/数字) / c C 帽子(暗/亮)
+PARTS_ROWS = (
+    '...................hhhh.............',
+    '..................hHhhHhh...........',
+    '...............cChhhhhHhh...........',
+    '.............Cccchhhhh1hh...........',
+    '.............CCcchhhhh12c...........',
+    '.................hh2gggG............',
+    '..................h22qgg2...........',
+    '...................11122............',
+    '................kkk21322............',
+    '............21jkkkkk21k.............',
+    '..........22222jlllll222.....2......',
+    '.........222222lllllll22.....2......',
+    '........22211k22ljkkkl22...1122.....',
+    '........221....1jpkplp11l..1112.....',
+    '........221....jjjkllllll..1212.....',
+    '........221....jjjjkklljl22221......',
+    '........22.....jjjjllllk22222.......',
+    '.......221.....jjjjllll12221........',
+    '.......2221....jpppppll.111.........',
+    '.......111....kkpPpPpl..............',
+    '........1.....kkppPpPl..............',
+    '..............kkppppp...............',
+    '...bB.........hhnnnNn...............',
+    '..bBB.........nnnNNNNn..............',
+    '..bbBB.......nnnnnNNNNN.............',
+    '.bbBB211.....nnnnnnnNNNN............',
+    'bbBBB211....nnnnnnnnnNNN............',
+    'bbBBb222111.hnnnnnnnnNNn2...........',
+    'ooo...ooo111hnnnnnnnnnn122..........',
+    'ooo....oo111111nn..nnn12222.........',
+    '........11111111.....111222.........',
+    '.........111111.........1222........',
+    '...........11...........1222........',
+    '...........11...........1222........',
+    '........................12222.......',
+    '.........................1122.......',
+    '..........................112.......',
+    '..........................ww22B..BBB',
+    '...........................111BbbBBn',
+    '...........................111BbBBnn',
+    '...........................OOOOOOOO.',
+    '...........................OOOOOOO..',
+    '.............................oo.....',
+)
+
+# 号码布（含胸前 logo）关掉后还原成背心原本的明暗
+BIB_OFF = {
+    (16, 18): 'j', (17, 18): 'j', (18, 18): 'j', (19, 18): 'l', (20, 18): 'l',
+    (16, 19): 'k', (17, 19): 'k', (18, 19): 'l', (19, 19): 'l', (20, 19): 'l',
+    (16, 20): 'k', (17, 20): 'j', (18, 20): 'l', (19, 20): 'l', (20, 20): 'l',
+    (16, 21): 'j', (17, 21): 'j', (18, 21): 'j', (19, 21): 'l', (20, 21): 'l',
+    (17, 13): 'j', (19, 13): 'k', (21, 13): 'l',
+}
+
+# 墨镜关掉后还原成脸部（(21,5) 那一格是眼睛，用发色压暗）
+GL_OFF = {
+    (20, 5): '2', (21, 5): 'h', (22, 5): '2', (23, 5): '1',
+    (21, 6): '2', (22, 6): '2', (23, 6): '2',
+}
+
+# ---------------------------------------------------------------- 预设色板
+def _o(id: str, name: str, **kw) -> dict:
+    d = {"id": id, "name": name}
+    d.update(kw)
+    return d
+
+
+SKINS = (
+    _o("natural", "自然", skin="#F2B48C", skin_l="#F8C7A4", skin_d="#D08D6A"),
+    _o("fair", "冷白", skin="#F7CFB4", skin_l="#FFE3D2", skin_d="#D8A084"),
+    _o("wheat", "小麦", skin="#DFA76B", skin_l="#F0C08A", skin_d="#B47C48"),
+    _o("bronze", "古铜", skin="#B87B4E", skin_l="#D0986C", skin_d="#8F5A36"),
+    _o("deep", "深棕", skin="#865C40", skin_l="#A27455", skin_d="#65412C"),
+)
+
+HAIRS = (
+    _o("ink", "墨黑", hair="#212B43", hair_h="#4A5C86"),
+    _o("brown", "栗棕", hair="#4A2E1C", hair_h="#7A4E30"),
+    _o("ash", "灰白", hair="#AEB9CB", hair_h="#DDE5F0"),
+    _o("sun", "亚麻", hair="#A9773F", hair_h="#D6A768"),
+    _o("plum", "紫黑", hair="#3A2456", hair_h="#64428E"),
+    _o("wine", "酒红", hair="#6E1E2C", hair_h="#A83246"),
+)
+
+TOPS = (
+    _o("violet", "紫蓝", top="#6A55E8", top_l="#8D7CF6", top_d="#4634BF"),
+    _o("flame", "烈焰橙", top="#F97316", top_l="#FFA25C", top_d="#B8460A"),
+    _o("lime", "荧光绿", top="#84D93E", top_l="#B7F26B", top_d="#4A8C1E"),
+    _o("ocean", "深海蓝", top="#2F7BE8", top_l="#6DB2FF", top_d="#1A4BA8"),
+    _o("rose", "玫红", top="#E64B7F", top_l="#FF7FA8", top_d="#A82153"),
+    _o("gold", "竞速金", top="#E8B23A", top_l="#FFD978", top_d="#A6761E"),
+    _o("white", "纯白", top="#E6ECF5", top_l="#FFFFFF", top_d="#B9C6D8"),
+    _o("ink", "曜黑", top="#222B3D", top_l="#3A465E", top_d="#121826"),
+)
+
+SHORTS = (
+    _o("navy", "藏青", shorts="#232D48", shorts_h="#3A4A72"),
+    _o("black", "纯黑", shorts="#1A1D24", shorts_h="#30343F"),
+    _o("grey", "水泥灰", shorts="#4B5566", shorts_h="#6E7A8F"),
+    _o("wine", "暗红", shorts="#7A1F2B", shorts_h="#A83244"),
+    _o("olive", "军绿", shorts="#2C4A36", shorts_h="#446C52"),
+    _o("bone", "米白", shorts="#D8D3C6", shorts_h="#F0ECE2"),
+)
+
+SHOES = (
+    _o("white_red", "白红", shoe="#F6F7FB", shoe_d="#C4CDE0",
+       sole="#F2504A", sole_d="#B8362F"),
+    _o("black_gold", "黑金", shoe="#2B2F38", shoe_d="#191C22",
+       sole="#F0C14B", sole_d="#B8872A"),
+    _o("volt", "荧光黄", shoe="#DDF74A", shoe_d="#A8C32A",
+       sole="#2E3440", sole_d="#1B2029"),
+    _o("ice", "冰蓝", shoe="#EAF7FF", shoe_d="#A9D4F2",
+       sole="#22A8E0", sole_d="#146E9B"),
+    _o("pink", "糖粉", shoe="#FFE3EF", shoe_d="#F0B6D0",
+       sole="#E7508E", sole_d="#A52E62"),
+)
+
+CAPS = (
+    _o("none", "不戴帽"),
+    _o("black", "反戴黑帽", cap="#212B43", cap_h="#4A5C86"),
+    _o("white", "白帽", cap="#DCE5F2", cap_h="#FFFFFF"),
+    _o("red", "红帽", cap="#B3202F", cap_h="#E0586A"),
+    _o("blue", "湖蓝帽", cap="#2360C8", cap_h="#6EA3F2"),
+)
+
+GLASSES = (
+    _o("cyan", "蓝墨镜", gl="#2ED0F4", gl_d="#1190C8", gl_h="#D6FAFF"),
+    _o("dark", "黑超", gl="#1B1F2A", gl_d="#0C1016", gl_h="#5A6478"),
+    _o("pink", "粉紫", gl="#F472B6", gl_d="#B83A86", gl_h="#FFE0F2"),
+    _o("off", "不戴"),
+)
+
+BIBS = (
+    _o("on", "带号码布", bib="#F7F9FD", txt="#1B2233"),
+    _o("off", "不带"),
+)
+
+GROUPS = (
+    ("skin", "肤色", SKINS),
+    ("hair", "发色", HAIRS),
+    ("top", "背心", TOPS),
+    ("shorts", "短裤", SHORTS),
+    ("shoes", "跑鞋", SHOES),
+    ("cap", "帽子", CAPS),
+    ("glasses", "墨镜", GLASSES),
+    ("bib", "号码布", BIBS),
+)
+
+# 默认形象 = 2026-12-28 的定妆照（老用户没改过设置时渲染出的像素与旧图一致）
+DEFAULTS = {
+    "skin": "natural", "hair": "ink", "top": "violet", "shorts": "navy",
+    "shoes": "white_red", "cap": "black", "glasses": "cyan", "bib": "on",
+}
+
+_OPT = {key: {c["id"]: c for c in choices} for key, _label, choices in GROUPS}
+_SOCK = "#FDFDFE"
+
+_B64_CACHE: dict = {}
+
+
+def clean(spec: dict | None) -> dict:
+    """只保留认识的键，值不合法就退回默认值。"""
+    out = dict(DEFAULTS)
+    if isinstance(spec, dict):
+        for key in DEFAULTS:
+            v = str(spec.get(key) or "").strip()
+            if v in _OPT.get(key, {}):
+                out[key] = v
+    return out
+
+
+def current() -> dict:
+    """读当前用户的形象；文件不存在/坏了都回默认值。"""
+    try:
+        raw = json.loads(Path(PATH).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return dict(DEFAULTS)
+    return clean(raw)
+
+
+def save(spec: dict) -> dict:
+    """保存形象（返回 {ok, spec}）。`spec` 可以只带要改的键，其余沿用当前值。"""
+    cur = current()
+    if isinstance(spec, dict):
+        for key in DEFAULTS:
+            if key in spec:
+                v = str(spec.get(key) or "").strip()
+                if v not in _OPT.get(key, {}):
+                    return {"ok": False, "error": f"没有这个选项：{key}={v}"}
+                cur[key] = v
+    try:
+        p = Path(PATH)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(cur, ensure_ascii=False), encoding="utf-8")
+    except OSError as e:
+        return {"ok": False, "error": f"保存失败：{e}"}
+    _B64_CACHE.clear()
+    return {"ok": True, "spec": cur}
+
+
+def _palette(spec: dict) -> dict:
+    """把选中项摊平成「部位代码 → 颜色」表。"""
+    p: dict[str, str] = {}
+    for key in ("skin", "hair", "top", "shorts", "shoes"):
+        opt = _OPT[key][spec[key]]
+        for k, v in opt.items():
+            if k not in ("id", "name"):
+                p[k] = v
+    cap = _OPT["cap"][spec["cap"]]
+    if spec["cap"] != "none":
+        p["cap"] = cap["cap"]
+        p["cap_h"] = cap["cap_h"]
+    gl = _OPT["glasses"][spec["glasses"]]
+    if spec["glasses"] != "off":
+        p["gl"] = gl["gl"]
+        p["gl_d"] = gl["gl_d"]
+        p["gl_h"] = gl["gl_h"]
+    bb = _OPT["bib"][spec["bib"]]
+    if spec["bib"] != "off":
+        p["bib"] = bb["bib"]
+        p["txt"] = bb["txt"]
+    p["sock"] = _SOCK
+    return p
+
+
+_CODE_SLOT = {
+    "1": "skin_d", "2": "skin", "3": "skin_l",
+    "h": "hair", "H": "hair_h",
+    "j": "top_d", "k": "top", "l": "top_l",
+    "n": "shorts", "N": "shorts_h",
+    "b": "shoe_d", "B": "shoe",
+    "o": "sole_d", "O": "sole",
+    "w": "sock",
+    "g": "gl", "q": "gl_d", "G": "gl_h",
+    "p": "bib", "P": "txt",
+    "c": "cap", "C": "cap_h",
+}
+_FALLBACK_SLOT = {
+    "1": "skin_d", "2": "skin", "3": "skin_l", "h": "hair", "H": "hair_h",
+    "j": "top_d", "k": "top", "l": "top_l",
+}
+
+
+def _rgb(hexs: str) -> tuple[int, int, int]:
+    h = hexs.lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _pixels(spec: dict) -> list[list]:
+    """36×43 → 每格 (r,g,b,255) 或 None。"""
+    spec = clean(spec)
+    pal = _palette(spec)
+    cap_off = spec["cap"] == "none"
+    gl_off = spec["glasses"] == "off"
+    bib_off = spec["bib"] == "off"
+    out: list[list] = []
+    for y in range(H):
+        row = PARTS_ROWS[y]
+        line = []
+        for x in range(W):
+            code = row[x]
+            if code == ".":
+                line.append(None)
+                continue
+            if cap_off and code in ("c", "C"):
+                line.append(None)
+                continue
+            if gl_off and (x, y) in GL_OFF:
+                code = GL_OFF[(x, y)]
+            elif bib_off and (x, y) in BIB_OFF:
+                code = BIB_OFF[(x, y)]
+            slot = _CODE_SLOT.get(code)
+            if slot is None or slot not in pal:
+                fb = _FALLBACK_SLOT.get(code)
+                if fb is None or fb not in pal:
+                    line.append(None)
+                    continue
+                slot = fb
+            r, g, b = _rgb(pal[slot])
+            line.append((r, g, b, 255))
+        out.append(line)
+    return out
+
+
+def _chunk(tag: bytes, data: bytes) -> bytes:
+    return (struct.pack(">I", len(data)) + tag + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+
+def png_bytes(spec: dict | None = None) -> bytes:
+    """72×86 透明底真彩 PNG（每格 2×2）。纯 Python，不依赖 PIL。"""
+    spec = clean(spec) if spec is not None else current()
+    rows = _pixels(spec)
+    raw = bytearray()
+    for y in range(H):
+        line = bytearray([0])
+        for x in range(W):
+            c = rows[y][x] or (0, 0, 0, 0)
+            line += bytes(c) * 2
+        raw += line
+        raw += line
+    ihdr = struct.pack(">IIBBBBB", W * 2, H * 2, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n"
+            + _chunk(b"IHDR", ihdr)
+            + _chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+            + _chunk(b"IEND", b""))
+
+
+def png_b64(spec: dict | None = None) -> str:
+    spec = current() if spec is None else clean(spec)
+    key = tuple(spec[k] for k in DEFAULTS)
+    hit = _B64_CACHE.get(key)
+    if hit is None:
+        hit = base64.b64encode(png_bytes(spec)).decode()
+        if len(_B64_CACHE) > 64:
+            _B64_CACHE.clear()
+        _B64_CACHE[key] = hit
+    return hit
+
+
+def runner(scale: int = 2, cls: str = "", spec: dict | None = None) -> str:
+    """inline data URI 像素跑者；36×43 逻辑网格，放大只改 width/height。"""
+    s = max(1, int(scale))
+    c = f"yr-run {cls}".strip() if cls else "yr-run"
+    return (f'<img class="{c}" alt="" aria-hidden="true" '
+            f'width="{W * s}" height="{H * s}" '
+            f'style="image-rendering:pixelated" '
+            f'src="data:image/png;base64,{png_b64(spec)}">')

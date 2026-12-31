@@ -176,13 +176,20 @@ def main() -> int:
             _yr = int((qs.get("year") or [str(_dt.date.today().year)])[0])
         except ValueError:
             _yr = _dt.date.today().year
-        try:
-            html = yearcard.html(Store(_A.DB), _yr)
-        except Exception as e:      # noqa: BLE001 - 子进程只回正文，不抛栈
+        from garmin_cn import yearui as _YU
+        if _YU.status(_yr) == "closed":
             html = ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
                     f"<title>{_yr} 年度总成绩单</title></head>"
-                    f"<body><p style='padding:40px;font-size:20px'>这张图暂时打不开：{e}</p>"
-                    "</body></html>")
+                    f"<body><p style='padding:40px;font-size:20px'>{_yr} 年报已于 "
+                    "1 月 20 日收官，不再生成一图流。</p></body></html>")
+        else:
+            try:
+                html = yearcard.html(Store(_A.DB), _yr)
+            except Exception as e:      # noqa: BLE001 - 子进程只回正文，不抛栈
+                html = ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+                        f"<title>{_yr} 年度总成绩单</title></head>"
+                        f"<body><p style='padding:40px;font-size:20px'>这张图暂时打不开：{e}</p>"
+                        "</body></html>")
     elif kind == "race_poster":
         # 赛事分析一图流（网页版）：1080×1920 静态海报，长按/截图保存。
         from garmin_cn import appapi as _A
@@ -197,6 +204,11 @@ def main() -> int:
                     "<title>赛事分析一图流</title></head>"
                     f"<body><p style='padding:40px;font-size:20px'>这张图暂时打不开：{e}</p>"
                     "</body></html>")
+    elif kind == "runner":
+        # 我的跑者（网页版）：和 App 同一份 runnerui.page，表单/JS 都打 /app/runner。
+        from garmin_cn import runnerui
+
+        html = runnerui.page(web=True, msg=(qs.get("msg") or [""])[0])
     elif kind == "year_share":
         # 单屏分享卡（网页版）：返回静态 1080×1350 HTML，用户自己截图保存。
         import datetime as _dt

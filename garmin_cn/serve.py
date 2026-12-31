@@ -419,6 +419,15 @@ class _Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": False, "error": "只允许本机操作"}, 403)
             msg = (parse_qs(u.query).get("msg") or [""])[0]
             return self._html(ui.theme_page(msg))
+        if u.path in ("/me/runner", "/me/runner.html"):
+            # 我的跑者：每个用户自己定制像素形象（存 HOME/data/runner.json）。
+            # 路径挂在 /me 下：App 的底部 tab 同步按前缀认「我的」。
+            from . import runnerui
+
+            msg = (parse_qs(u.query).get("msg") or [""])[0]
+            return self._html(runnerui.page(web=False, msg=msg))
+        if u.path in ("/runner", "/runner.html"):
+            return self._see_other("/me/runner")
         if u.path in ("/profile", "/profile.html"):
             # 画像与记忆：目标/频率/伤病/作息 + 近 14 天结论与反馈（本机数据）
             if not self._is_loopback():
@@ -572,11 +581,15 @@ class _Handler(SimpleHTTPRequestHandler):
             from . import yearcard
             from .store import Store
 
+            from . import yearui
             q = parse_qs(u.query)
             try:
                 year = int((q.get("year") or [str(dt.date.today().year)])[0])
             except ValueError:
                 year = dt.date.today().year
+            if yearui.status(year) == "closed":
+                return self._json({"ok": False,
+                                   "error": f"{year} 年报已于 1 月 20 日收官，不再生成"}, 410)
             # 缓存文件名带版式修订号（yearcard.REV）：新版式/新内容要能顶掉旧图，
             # 不然之前保存过的 2026-poster.png 会让用户一直看到旧版一图流
             out = _A.DB.parent / "year" / f"{year}-poster-r{getattr(yearcard, 'REV', 0)}.png"
@@ -1539,6 +1552,46 @@ class _Handler(SimpleHTTPRequestHandler):
         _HOME_CACHE.update(key=None, html="", at=0.0)
         return self._see_other("/theme?msg=" + quote("已切换皮肤"))
 
+    def _runner_post(self) -> None:
+        """保存「我的跑者」形象：普通表单 303 回 /runner；fetch 调用回 JSON（含新 PNG）。"""
+        from . import runnerart as RA
+
+        if not self._is_loopback():
+            return self._json({"ok": False, "error": "只允许本机操作"}, 403)
+        ajax = (self.headers.get("X-Requested-With") == "fetch"
+                or "ajax=1" in (self.path or ""))
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 2048:
+                raise ValueError("参数为空")
+            v = {k: x[0] for k, x in parse_qs(
+                self.rfile.read(n).decode("utf-8"),
+                keep_blank_values=True).items()}
+            key = str(v.get("key") or "")
+            val = str(v.get("val") or "")
+            if key == "reset":
+                out = RA.save(RA.DEFAULTS)
+            elif key in RA.DEFAULTS:
+                out = RA.save({key: val})
+            else:
+                out = {"ok": False, "error": "没有这个选项"}
+            if not out.get("ok"):
+                if ajax:
+                    return self._json(out, 400)
+                return self._see_other("/me/runner?msg=" + quote(
+                    str(out.get("error") or "没保存成功")))
+        except (ValueError, OSError, UnicodeDecodeError) as e:
+            if ajax:
+                return self._json({"ok": False, "error": str(e)}, 400)
+            return self._see_other("/me/runner?msg=" + quote(f"没保存：{e}"))
+        msg = "已恢复默认形象" if key == "reset" else "已保存"
+        _RENDER_CACHE.clear()
+        _HOME_CACHE.update(key=None, html="", at=0.0)
+        if ajax:
+            return self._json({"ok": True, "spec": out.get("spec"), "msg": msg,
+                               "png": RA.png_b64(out.get("spec"))})
+        return self._see_other("/me/runner?msg=" + quote(msg))
+
     def _focus_post(self, action: str) -> None:
         """焦点首页的三个写动作：换一个 / 固定这块 / 恢复自动。
 
@@ -1944,6 +1997,8 @@ class _Handler(SimpleHTTPRequestHandler):
             return self._home_layout_post()
         if u.path == "/__theme":
             return self._theme_post()
+        if u.path == "/__runner":
+            return self._runner_post()
         if u.path == "/__nap/quick":
             return self._nap_quick()
         if u.path == "/__weight/quick":
