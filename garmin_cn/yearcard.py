@@ -13,7 +13,7 @@
 ------------------------------
 1. 身份锚：年份、第 N 个跑步年、关键词主标签、总里程主数字、像素跑者
 2. 总量四宫格：次数 / 时长 / 爬升 / 活跃天数
-3. 时间图形带：12 月里程面积图 + 52 周 CTL 线
+3. 时间图形带：12 月里程柱状图 + 心率五区（Z1–Z5）占比条（手表口径）
 4. 成绩带（PB）：5K / 10K / 半马 / 全马 各自的当年最佳成绩（逐项列出，
    不再缩成「4 项」一个数；有几项列几项）
 5. 强度带：轻松 / 阈值 / 间歇 三段堆叠条 + 三段百分比
@@ -25,7 +25,8 @@
 口径与颜色
 ----------
 - 数据只从 `yearreport.build()` 的 Facts 取，不新增口径、不编造数字；缺数据
-  整块跳过（成绩/强度/城市/时间各自独立），不留空框。
+  整块跳过（成绩/强度/城市/时间各自独立），不留空框。心率五区取 `f.hr_zones`，
+  是全年跑步活动 `raw.hrTimeInZone_1..5`（手表按用户设置算出的 Z1–Z5）累加占比。
 - 颜色只用 `design.TOKENS` 的 token；整张图只有一个强调色（总成绩单章节色
   `--y-gold` = `yearui.THEMES[11]["acc"]`），强度三段用同一色相的透明度
   分层，避免「一屏多强调色」。
@@ -47,13 +48,12 @@ _EXPORT_PROBE = _export_probe()
 LOGIC_W, LOGIC_H = 360, 640
 # 版式/内容修订号：改了一图流长什么样就 +1。serve.py 的本地 PNG 缓存文件名带它，
 # 否则用户点过「保存一图流」后，新代码包仍会读到旧的 2026-poster.png。
-REV = 5
+REV = 6
 TH = THEMES[11]                 # 总成绩单章节色：整张图只用这一个强调色
 
 # 图形带 / 小图的统一尺寸（viewBox 宽高，逻辑 px）
 BAND_W = 296
 MONTH_H = 22
-CTL_H = 13
 # 中国版图（「跑过哪些省份」）高度，逻辑 px；宽度按经纬跨度算出来
 MAP_H = 84
 
@@ -108,7 +108,7 @@ body{color:var(--ink);
 .yc-kpi b i{font-style:normal;font-size:11px;font-weight:400;color:var(--ink-3);margin-left:2px}
 .yc-kpi small{display:block;font-size:11px;color:var(--ink-3);line-height:1.3}
 .yc-kpi>div:first-child b{color:var(--acc)}
-.yc-band{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:4px 12px}
+.yc-band{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:3px 12px}
 .yc-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px;
   font-size:11px;color:var(--ink-3);letter-spacing:.2px;margin-bottom:2px}
 .yc-h em{font-style:normal;color:var(--ink-2);white-space:nowrap}
@@ -123,6 +123,14 @@ body{color:var(--ink);
 .yc-pb>div:last-child span{color:var(--acc)}
 .yc-zbar{display:flex;height:6px;gap:2px}
 .yc-zbar i{display:block;height:100%;background:var(--acc);border-radius:2px}
+.yc-z5{margin-top:1px}
+.yc-z5bar{display:flex;height:6px;gap:1.5px}
+.yc-z5bar i{display:block;height:100%;background:var(--acc);border-radius:2px;min-width:1px}
+.yc-z5lg{display:flex;justify-content:space-between;gap:2px;margin-top:2px;
+  font-size:11px;line-height:1.15;color:var(--ink-3);white-space:nowrap}
+.yc-z5lg b{font-weight:400;margin-right:2px}
+.yc-z5lg em{font-style:normal;color:var(--ink);margin-left:2px;
+  font-variant-numeric:tabular-nums}
 .yc-pl{display:flex;gap:10px;align-items:center;margin-top:1px}
 .yc-geo{display:flex;gap:10px;align-items:center;margin-top:1px}
 .yc-map{flex:0 0 auto;height:84px}
@@ -248,26 +256,28 @@ def _month_svg(f) -> str:
         '</svg>')
 
 
-def _ctl_svg(f) -> str:
-    """52 周长期负荷（CTL）：一条线 + 末点，不和月度图抢主次。"""
-    ws = [w for w in (f.load_weekly or []) if w.get("ctl") is not None]
-    vals = [float(w.get("ctl") or 0.0) for w in ws]
-    if len(vals) < 2 or max(vals) <= 0:
+def _zone5_bar(f) -> str:
+    """心率五区占比（Z1–Z5，手表口径）：五段堆叠条 + 名称/百分比图例。
+
+    数据来自 `f.hr_zones`（`yearreport` 把全年跑步活动的 `raw.hrTimeInZone_1..5`
+    秒数累加后的占比），是手表按用户自己的心率区间设置算出来的结果，
+    和活动图里的五区同口径；名字取 `f.hr_zone_names`（佳明官方/用户自定义）。
+    """
+    z = [max(0.0, float(x or 0)) for x in (f.hr_zones or [])]
+    if len(z) != 5 or sum(z) <= 0:
         return ""
-    W, H = BAND_W, CTL_H
-    mx = max(vals)
-    step = (W - 4) / (len(vals) - 1)
-    pts = [(2 + i * step, H - 3 - vals[i] / mx * (H - 7)) for i in range(len(vals))]
-    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
-    ex, ey = pts[-1]
-    return (
-        f'<svg class="yc-svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" aria-hidden="true">'
-        f'<line x1="2" y1="{H - 2}" x2="{W - 2}" y2="{H - 2}" '
-        'stroke="var(--line-strong)" stroke-width="1"/>'
-        f'<polyline points="{line}" fill="none" stroke="var(--acc2)" stroke-width="1.5" '
-        'stroke-opacity=".85" stroke-linecap="round" stroke-linejoin="round"/>'
-        f'<circle cx="{ex:.1f}" cy="{ey:.1f}" r="2.2" fill="var(--acc2)"/>'
-        '</svg>')
+    tot = sum(z)
+    sh = [v / tot for v in z]
+    names = [str(x) for x in (f.hr_zone_names or [])][:5]
+    names += ["热身", "轻松", "有氧", "阈值", "极限"][len(names):]
+    ops = (".95", ".80", ".62", ".45", ".30")
+    bar = "".join(
+        f'<i style="flex:{sh[i]:.3f};opacity:{ops[i]}"></i>'
+        for i in range(5) if sh[i] > 0)
+    leg = "".join(
+        f'<span>{esc(names[i])}<em>{sh[i] * 100:.0f}%</em></span>' for i in range(5))
+    return (f'<div class="yc-z5"><div class="yc-z5bar">{bar}</div>'
+            f'<div class="yc-z5lg">{leg}</div></div>')
 
 
 _MAP_CACHE: dict = {}
@@ -438,9 +448,9 @@ def _kpi(f) -> str:
 
 
 def _band(f) -> str:
-    """时间图形带：月度里程 + 52 周 CTL，缺哪段少哪段。"""
+    """时间图形带：月度里程 + 心率五区占比，缺哪段少哪段。"""
     ms = [m for m in (f.monthly or []) if float(m.get("km") or 0) > 0]
-    ws = [w for w in (f.load_weekly or []) if w.get("ctl") is not None]
+    zones = [max(0.0, float(x or 0)) for x in (f.hr_zones or [])]
     blocks = []
     if len(ms) >= 2:
         peak = max(ms, key=lambda m: float(m.get("km") or 0))
@@ -448,14 +458,16 @@ def _band(f) -> str:
             '<div class="yc-h"><span>节奏 · 月度里程</span>'
             f'<em>{int(peak["month"])} 月最忙 {float(peak["km"]):.0f} km</em></div>'
             + _month_svg(f))
-    if len(ws) >= 2:
-        pkm = max((float(w.get("km") or 0) for w in ws), default=0.0)
-        pctl = max(float(w.get("ctl") or 0) for w in ws)
+    if len(zones) == 5 and sum(zones) > 0:
+        tot = sum(zones)
+        dom = max(range(5), key=lambda i: zones[i])
+        names = [str(x) for x in (f.hr_zone_names or [])][:5]
+        names += ["热身", "轻松", "有氧", "阈值", "极限"][len(names):]
         cls = "yc-h yc-h2" if blocks else "yc-h"
         blocks.append(
-            f'<div class="{cls}"><span>负荷 · 52 周 CTL</span>'
-            f'<em>峰值 {pctl:.0f} · 最拼一周 {pkm:.0f} km</em></div>'
-            + _ctl_svg(f))
+            f'<div class="{cls}"><span>心率区间 · Z1–Z5 占比</span>'
+            f'<em>Z{dom + 1} {esc(names[dom])}最多 {zones[dom] / tot * 100:.0f}%</em></div>'
+            + _zone5_bar(f))
     if not blocks:
         return ""
     return '<div class="yc-band">' + "".join(blocks) + '</div>'
