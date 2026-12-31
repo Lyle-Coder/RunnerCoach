@@ -15021,8 +15021,52 @@ def run() -> int:
     _act_h = _UIH._focus_body("activity", _m_fresh, {"just_finished": {
         "aid": "A9", "km": 10.3, "ago_min": 12, "name": "10km@E · 稳态",
         "dur_s": 3184, "load": 107.8}})
-    assert "10km@E · 稳态" in _act_h and "53 分钟" in _act_h and "负荷 107.8" in _act_h, \
-        "刚跑完的活动卡没优先用这一次自己的名字/用时/负荷（用了本周列表第一条）"
+    assert "10km@E · 稳态" in _act_h and "53:04" in _act_h and "108" in _act_h \
+        and "107.8" not in _act_h, \
+        "刚跑完的活动卡没优先用这一次自己的名字/用时/负荷，或负荷长小数又上屏"
+
+    # 2026-12-31：最近活动卡负荷显示 9.1832275390625 溢出压住邻格；改取整并展示富摘要
+    # （地图底图 + 完整轨迹 + 心率/配速/步频/爬升曲线）。
+    from garmin_cn import recentact as _RAK
+    _jf_bug = {"aid": "A1", "km": 0.1, "dur_s": 184, "ago_min": 87,
+               "name": "跑步", "load": 9.1832275390625}
+    _bug_h = _RAK.card_html(_RAK.from_jf(_jf_bug), ago_min=87)
+    assert "9.1832" not in _bug_h and "训练负荷" in _bug_h and ">9<" in _bug_h, \
+        "活动卡的训练负荷没取整（raw float 会撑爆三格）"
+    assert not _RAK._spark_svg([1, 2], "var(--ok)") \
+        and _RAK._spark_svg([1, 2, 3, 4, 5], "var(--ok)").count("<polyline") == 1, \
+        "曲线图缺数据仍画/有数据不画"
+    _trk = [[36.060, 103.830], [36.061, 103.831], [36.062, 103.830],
+            [36.063, 103.832], [36.064, 103.833]]
+    from garmin_cn import basemap as _BM3
+    _meta3 = _BM3.fit(_trk, 422, 225)
+    _rich = _RAK.card_html({
+        "name": "测试跑", "datetime": "12-31 08:00", "weather": "9℃ 多云",
+        "tiles": [("距离", "5.79", "km"), ("用时", "47:10", ""), ("训练负荷", "72", "")],
+        "track": _trk, "map": {"url": "/basemap/t.png?v=1", "meta": _meta3},
+        "charts": [
+            {"label": "配速", "head": "均 4'54\"/km", "color": "var(--blue,#5EA0FF)",
+             "vals": [3.1, 3.3, 3.2, 3.4, 3.5, 3.3], "avg": 3.3,
+             "foot_l": "最快 4'34\"", "foot_r": "最慢 5'10\""},
+            {"label": "心率", "head": "均 141 bpm", "color": "var(--bad,#F2555A)",
+             "vals": [120, 130, 141, 150, 160, 155], "avg": 141,
+             "foot_l": "最低 120", "foot_r": "最高 160"}],
+        "has_detail": True}, ago_min=18)
+    assert 'class="fa-map"' in _rich and "fa-mapbg" in _rich and "高德地图" in _rich \
+        and 'class="fa-chs"' in _rich and 'class="fa-spark"' in _rich, \
+        "最近活动富摘要缺地图底图/轨迹/曲线"
+    _vec = _RAK.card_html({"track": _trk, "map": None, "tiles": [],
+                           "charts": [], "has_detail": True})
+    assert "fa-map--vec" in _vec and "高德地图" not in _vec, \
+        "没有底图时应回落矢量轨迹且不能伪造高德水印"
+    _fav = (ROOT / "garmin_cn/recentact.py").read_text(encoding="utf-8")
+    assert "actfacts" in _fav and "basemap" in _fav and "hrTimeInZone" not in _fav, \
+        "recentact 没复用 actfacts/basemap 口径"
+    _foc_css = (ROOT / "garmin_cn/screen.py").read_text(encoding="utf-8")
+    for _need in (".fa-map{", ".fa-map--vec{", ".fa-chs{", ".fa-spark{", ".fa-chh{"):
+        assert _need in _foc_css, f"FOCUS_CSS 缺 {_need}"
+    assert "_RA.summary(" in (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8"), \
+        "home_focus_page 没在焦点为 activity 时加载活动明细摘要"
 
     # ---- 焦点信号自动采集：赛事 / 数据源健康 / 近 7 天评估变化 ---------------
     from unittest import mock as _m2

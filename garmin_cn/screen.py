@@ -77,6 +77,39 @@ _BASE = """
     var(--surface,#0E1624)}
 .rc-panel>*{position:relative;z-index:1}
 /* 横屏/宽屏的 hero 是栅格面板，发光要跟着面板外壳走，而不是被 overflow 裁掉 */
+/* 最近一次活动富摘要：地图底图+完整轨迹、三格数据、2×2 时序曲线（Focus 槽） */
+.fa-sub{margin-bottom:var(--sp-2,8px)}
+.fa-map{position:relative;margin-top:var(--sp-3,12px);aspect-ratio:422/225;
+  border-radius:var(--r-2,14px);overflow:hidden;
+  border:1px solid var(--line,rgba(255,255,255,.075));
+  background:linear-gradient(160deg,var(--surface-3,#1B2A43) 0%,var(--surface-2,#141F32) 70%)}
+.fa-map--vec{background:radial-gradient(120% 120% at 18% 0%,var(--surface-3,#1B2A43) 0%,var(--surface-2,#141F32) 72%)}
+.fa-mapbg{position:absolute;inset:0;background-repeat:no-repeat;background-color:#0C131D;
+  opacity:.86;filter:brightness(.94) contrast(1.02) saturate(.82)}
+.fa-mapveil{position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(92% 82% at 50% 46%,rgba(7,11,18,.04) 0%,rgba(7,11,18,.46) 100%)}
+.fa-map svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.fa-src{position:absolute;right:8px;bottom:5px;font-size:11px;line-height:1.2;
+  color:rgba(255,255,255,.62)}
+.fa-stats{margin:var(--sp-3,12px) 0 0}
+.fa-chs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:var(--sp-2,8px);margin-top:var(--sp-3,12px)}
+.fa-ch{min-width:0;background:var(--surface-2,#141F32);
+  border:1px solid var(--line,rgba(255,255,255,.075));
+  border-radius:var(--r-1,10px);padding:var(--sp-2,8px) 10px 6px}
+.fa-ch:last-child:nth-child(odd){grid-column:span 2}
+.fa-chh{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
+.fa-chh span{font-size:11px;line-height:1.5;color:var(--ink-3,#8296AE);
+  white-space:nowrap}
+.fa-chh em{font-style:normal;font-size:12px;font-weight:600;line-height:1.5;
+  color:var(--ink,#EDF3FA);font-variant-numeric:tabular-nums;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fa-spark{display:block;width:100%;height:42px;margin-top:4px}
+.fa-chf{display:flex;justify-content:space-between;gap:6px;margin-top:2px;
+  font-size:11px;line-height:1.4;color:var(--ink-3,#8296AE);
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}
+.fa-note{margin:var(--sp-2,8px) 2px 0;font-size:12px;line-height:1.6;
+  color:var(--ink-3,#8296AE)}
 @media(min-width:900px){.rc-screen .rc-hero-panel{overflow:visible}}
 .rc-panel-hd{display:flex;align-items:baseline;justify-content:space-between;
   gap:8px;margin:0 0 8px}
@@ -1036,7 +1069,7 @@ FOCUS_CSS = """
   color:var(--ink-3,#8296AE);white-space:nowrap}
 .fh-stat .v{font-size:var(--fs-h2,20px);font-weight:600;line-height:1.3;
   margin-top:2px;color:var(--ink,#EDF3FA);font-variant-numeric:tabular-nums;
-  white-space:nowrap}
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 单位比数字小两档（§4.4）：否则 20px 的「109.3 km」在 390 三格里会折行 */
 .fh-stat .v small{font-size:var(--fs-cap,12px);font-weight:400;
   color:var(--ink-3,#8296AE);margin-left:4px}
