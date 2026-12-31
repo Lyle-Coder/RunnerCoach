@@ -9910,6 +9910,8 @@ def run() -> int:
                             "profile": [[0, 100], [10, 200], [42.2, 120]]},
                    start_hours=[0] * 6 + [10] + [0] * 17, earliest="05:12",
                    zones={"easy": .78, "thr": .16, "it": .06},
+                   hr_zones=[0.12, 0.20, 0.41, 0.20, 0.07],
+                   hr_zone_names=["热身", "轻松", "有氧", "阈值", "极限"],
                    map_cells=["100:200", "100:201", "101:201"], cells=3, map_km2=1.4,
                    pb=[{"distance": 10.0, "sec": 2700, "pace": 270, "improved": True}],
                    cities=[{"name": "西安", "km": 2000.0, "count": 160},
@@ -10026,7 +10028,24 @@ def run() -> int:
         "月度节奏图不是 12 根柱子（用户反馈折线看不出起伏）"
     assert 'fill-opacity="1"' in _mh and 'fill-opacity=".42"' in _mh, \
         "月度柱状图没区分峰值柱与其余月份"
-    assert "<polyline" in _YC._ctl_svg(_yf), "52 周 CTL 曲线丢了"
+    # 2026-12-31 用户反馈：负荷折线看不出内容，改成心率五区（Z1–Z5）占比图
+    assert 'class="yc-z5"' in _yh and 'class="yc-z5bar"' in _yh \
+        and 'class="yc-z5lg"' in _yh, "一图流缺心率五区占比条/图例"
+    assert "心率区间 · Z1–Z5 占比" in _yh and "Z3 有氧最多 41%" in _yh, \
+        "五区标题或主导区间不对"
+    assert "负荷 · 52 周 CTL" not in _yh and "<polyline" not in _yh, \
+        "负荷折线没删干净（一图流里还留着旧图）"
+    assert "热身<em>12%</em>" in _yh and "极限<em>7%</em>" in _yh, \
+        "五区图例没按 Z1→Z5 顺序带名称与百分比"
+    # 没有五区数据时整块跳过（不画空条），也不调已删除的 _ctl_svg
+    assert _YC._zone5_bar(_Y.Facts(year=2026)) == "", "无五区数据仍输出占比条"
+    assert not hasattr(_YC, "_ctl_svg"), "旧负荷折线函数还留着"
+    _yr2 = (ROOT / "garmin_cn/yearreport.py").read_text(encoding="utf-8")
+    assert "hrTimeInZone_" in _yr2 and "hr_zones: list" in _yr2 \
+        and 'f.hr_zones = [round(v / tot5, 3) for v in z5]' in _yr2, \
+        "yearreport 没把活动 raw 的 hrTimeInZone_1..5 累加成年报五区占比"
+    assert "REV = 6" in (ROOT / "garmin_cn/yearcard.py").read_text(encoding="utf-8"), \
+        "改了一图流版式没抬 REV（本地缓存会继续发旧 PNG）"
     # 单行赛事卡片：短名规则 + 10 场卡片都能放下（不靠 CSS 截成省略号）
     assert _YC._short_ev("2026中国银行扬州半程马拉松", "扬州", 5) == "扬州半马"
     assert _YC._short_ev("蜀道青泥岭2026山地挑战赛", "陇南", 9) == "蜀道青泥岭挑战赛"

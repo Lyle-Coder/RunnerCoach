@@ -109,6 +109,8 @@ class Facts:
     coverage: dict = field(default_factory=dict)
     zones: dict = field(default_factory=dict)       # easy/thr/it 时间占比
     zones_reason: str = ""                          # 强度屏为空时的原因码
+    hr_zones: list = field(default_factory=list)    # 手表口径心率五区占比 Z1..Z5（和=1）
+    hr_zone_names: list = field(default_factory=list)  # Z1..Z5 中文名（佳明官方/用户自定义）
     hr_profile: dict = field(default_factory=dict)  # 心率档案 {lthr,max_hr,estimated}
     cells: int = 0                                  # 今年跑过的主片区 500 m 格
     map_cells: list = field(default_factory=list)   # 主片区的格子 id（i:j）
@@ -687,13 +689,32 @@ def _scan_details(store, year: int, f: Facts, rows: list) -> None:
         f.earliest = min(starts)[1]
         f.latest = max(starts)[1]
 
+    z5 = [0.0] * 5          # 手表口径心率五区（Z1–Z5）秒数：佳明 raw.hrTimeInZone_1..5
     q = store.conn.execute(
-        "SELECT a.activity_id, a.type, d.payload"
+        "SELECT a.activity_id, a.type, a.raw, d.payload"
         " FROM activities a LEFT JOIN activity_detail d"
         "   ON d.activity_id = a.activity_id"
         " WHERE a.date BETWEEN ? AND ?",
         (f"{year}-01-01", f"{year}-12-31"))
     for r in q:
+        run = is_run({"type": r["type"]})
+        raw_z = None
+        if run and r["raw"]:
+            try:
+                _rj = json.loads(r["raw"]) if isinstance(r["raw"], str) else r["raw"]
+            except ValueError:
+                _rj = None
+            if isinstance(_rj, dict):
+                _hv, _hit = [], False
+                for i in range(1, 6):
+                    _x = _rj.get(f"hrTimeInZone_{i}")
+                    if _x is not None:
+                        _hit = True
+                    _hv.append(max(0.0, _num(_x)))
+                if _hit and sum(_hv) > 0:
+                    raw_z = _hv
+                    for i in range(5):
+                        z5[i] += _hv[i]
         if not r["payload"]:
             continue
         cov["detail"] += 1
@@ -710,8 +731,20 @@ def _scan_details(store, year: int, f: Facts, rows: list) -> None:
         if p.get("weather"):
             cov["weather"] += 1
 
-        if not is_run({"type": r["type"]}):
+        if not run:
             continue
+
+        # 高驰明细里的心率区间（秒数）兜底：佳明 raw 有 hrTimeInZone_1..5，
+        # 高驰只有 detail.hr_zones；两边都是「手表按用户设置算出来的五区」
+        if raw_z is None:
+            _hz = p.get("hr_zones") if isinstance(p, dict) else None
+            if isinstance(_hz, list) and _hz:
+                _cv = [max(0.0, _num(z.get("seconds") if isinstance(z, dict) else z))
+                       for z in _hz[:5]]
+                _cv += [0.0] * (5 - len(_cv))
+                if sum(_cv) > 0:
+                    for i in range(5):
+                        z5[i] += _cv[i]
 
         # 心率分区：按相邻点时间加权；断档 >30 s 跳过（暂停/信号丢）
         if pts and (lthr or hrmax):
@@ -748,6 +781,14 @@ def _scan_details(store, year: int, f: Facts, rows: list) -> None:
         if big_id and str(r["activity_id"]) == big_id:
             big_payload = p
 
+    tot5 = sum(z5)
+    if tot5 >= 600:
+        f.hr_zones = [round(v / tot5, 3) for v in z5]
+        try:
+            from . import hrzones as _HZ
+            f.hr_zone_names = list(_HZ.zone_descriptions())
+        except Exception:        # noqa: BLE001 - 没名字就退回默认中文名
+            f.hr_zone_names = []
     total = sum(zone.values())
     if total >= 600:
         f.zones = {k: round(v / total, 3) for k, v in zone.items()}
