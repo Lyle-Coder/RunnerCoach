@@ -168,8 +168,8 @@ def _year_notice(store, day: str, now: dt.datetime | None = None) -> dict | None
     except Exception:      # noqa: BLE001
         pass
     return {"title": f"{year} 年报已就绪",
-            "body": "12 屏，回顾这一年的跑步。去「我的」翻开看看。",
-            "kind": "year"}
+            "body": "12 屏，回顾这一年的跑步。点开直接翻开看看。",
+            "kind": "year", "path": "/year"}
 
 
 def catch_up(store=None, today: str | None = None, force: bool = False) -> dict:

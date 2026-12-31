@@ -61,7 +61,8 @@ class SyncJob : JobService() {
                     val notice = o.optJSONObject("notice")
                     if (notice != null) {
                         Notify.emitCoach(applicationContext,
-                            notice.optString("title"), notice.optString("body"))
+                            notice.optString("title"), notice.optString("body"),
+                            notice.optString("path"))
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "通知这一段失败（不影响补传）", t)
