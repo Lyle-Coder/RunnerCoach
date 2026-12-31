@@ -88,7 +88,12 @@ box.addEventListener('click',function(ev){
 
 
 def _swatch(key: str, c: dict) -> str:
-    """小圆点：主色 + 点缀色；「不戴」类选项给一个虚线空圈。"""
+    """小圆点：主色 + 点缀色；「不戴」类选项给一个虚线空圈。
+
+    体型 / 发型是文字选项（没有单色可点），不画圆点。
+    """
+    if key in ("gender", "style"):
+        return ""
     cols: list[str] = []
     if key == "shoes":
         cols = [c["shoe"], c["sole"]]
