@@ -2432,11 +2432,18 @@ def _focus_fill_db(s: dict) -> None:
                     km = round(float(a.get("distance_m") or 0) / 1000.0, 1)
                 except (TypeError, ValueError):
                     km = 0.0
+                # 佳明/高驰的 load 是 long 精度浮点（如 9.1832275390625），
+                # 直接拼进文案会拖出一串小数把卡片撑爆；这里先取整再带出去。
+                try:
+                    _ld = a.get("load")
+                    _ld = round(float(_ld)) if _ld not in (None, "") else None
+                except (TypeError, ValueError):
+                    _ld = None
                 best = {"aid": str(a.get("activity_id") or ""), "km": km,
                         "ago_min": int(round(ago)),
                         "name": str(a.get("name") or ""),
                         "dur_s": float(a.get("duration_s") or 0),
-                        "load": a.get("load")}
+                        "load": _ld}
         s["just_finished"] = best
     except Exception as e:             # noqa: BLE001 - 信号缺了只影响排布，不拖垮首页
         from . import diag
@@ -2777,40 +2784,19 @@ def _focus_body(topic: str, m: dict, s: dict) -> str:
             '看本周明细</a><span class="fh-cta-note">按天 · 按类型</span></div>'
             '</section>')
     if topic == "activity":
-        smp = ((m.get("week") or {}).get("samples") or [{}])[0] or {}
+        # 最近一次活动：富摘要（底图+完整轨迹+心率/配速/步频/爬升曲线）。
+        # 有明细时由 home_focus_page 预取 `s["recent_act"]`；没有就降级用
+        # just_finished / 本周样本的字段拼三格，绝不让卡片空着。
+        from . import recentact as _RA
+
         jf = s.get("just_finished") or {}
-        # 刚跑完这次才是主角：名字 / 用时 / 负荷用这一次自己的，别拿本周列表
-        # 第一条顶替（可能是一次别的活动，比如同一天的骑行）。
-        name = str(jf.get("name") or smp.get("name") or "最近一次活动")
-        metric = str(smp.get("metric") or "")
-        if jf.get("name"):
-            _km = float(jf.get("km") or 0)
-            _dur = float(jf.get("dur_s") or 0)
-            metric = (f"{_km:.1f} km · {round(_dur / 60)} 分钟" if _dur > 0
-                      else f"{_km:.1f} km")
-        load = str(smp.get("load") or "")
-        if jf.get("load") not in (None, ""):
-            load = f"负荷 {jf['load']}"
-        sub = " · ".join(x for x in (metric, load) if x) or "看这次训练的分段与负荷"
-        ago = int(jf.get("ago_min") or 0)
-        eye = f"最近一次活动 · {ago} 分钟前" if ago else "最近一次活动"
+        smp = ((m.get("week") or {}).get("samples") or [{}])[0] or {}
+        ra = s.get("recent_act") or _RA.from_jf(jf, smp)
         try:
             km7 = float((m.get("week") or {}).get("km7") or 0)
         except (TypeError, ValueError):
             km7 = 0.0
-        return (
-            '<section class="rc-panel">'
-            f'<div class="rc-eyebrow">{esc(eye)}</div>'
-            f'<div class="rc-focus-big">{esc(name)}</div>'
-            f'<p class="rc-focus-sub">{esc(sub)}</p>'
-            '<div class="fh-stat">'
-            f'<div><div class="k">这次距离</div><div class="v">{float(jf.get("km") or 0):.1f}'
-            '<small>km</small></div></div>'
-            f'<div><div class="k">训练负荷</div><div class="v">{esc(load.replace("负荷 ", "") or "—")}</div></div>'
-            f'<div><div class="k">近 7 天</div><div class="v">{km7:.1f}<small>km</small></div></div></div>'
-            '<div class="fh-actions"><a class="fh-cta" href="/history">'
-            '看这次详情</a><span class="fh-cta-note">轨迹 · 分段 · 同类对比</span>'
-            '</div></section>')
+        return _RA.card_html(ra, ago_min=int(jf.get("ago_min") or 0), km7=km7)
     if topic == "race":
         rd = str(s.get("race_days") if s.get("race_days") is not None else "—")
         name = str(s.get("race_name") or "比赛")
@@ -3007,6 +2993,25 @@ def home_focus_page(layout: dict | None = None, signals: dict | None = None,
             "off": st.get("off") or [],
             "swap": st.get("swap") or {}}
     pl = HF.plan(sig, prof)
+    # 焦点是「最近活动」时才读这条活动的明细+底图（其他焦点不付这个成本）；
+    # 注入 signals 的测试/预览不查库，走 _focus_body 里的降级摘要。
+    if (pl.get("focus") or {}).get("topic") == "activity" and signals is None:
+        try:
+            from . import recentact as _RA
+            from .appapi import DB as _DB
+            from .store import Store as _Store
+
+            _jf = sig.get("just_finished") or {}
+            _st = _Store(_DB)
+            try:
+                sig["recent_act"] = _RA.summary(
+                    _st, str(_jf.get("aid") or "") or None)
+            finally:
+                _st.conn.close()
+        except Exception as e:          # noqa: BLE001 - 摘要失败降级为文本卡
+            from . import diag as _dg
+
+            _dg.log_exc("ui.focus.recent_act", e)
     if state is None:
         # 记下今天实际看到的焦点（只改一次，避免每次渲染都改文件 mtime→首页缓存失效）
         _day = str(sig.get("today") or "")
