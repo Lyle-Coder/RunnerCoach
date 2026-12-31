@@ -48,7 +48,7 @@ _EXPORT_PROBE = _export_probe()
 LOGIC_W, LOGIC_H = 360, 640
 # 版式/内容修订号：改了一图流长什么样就 +1。serve.py 的本地 PNG 缓存文件名带它，
 # 否则用户点过「保存一图流」后，新代码包仍会读到旧的 2026-poster.png。
-REV = 6
+REV = 7
 TH = THEMES[11]                 # 总成绩单章节色：整张图只用这一个强调色
 
 # 图形带 / 小图的统一尺寸（viewBox 宽高，逻辑 px）
@@ -66,6 +66,9 @@ def _root_css() -> str:
             f"--acc:{TH['acc']};--acc2:{TH['acc2']};"
             f"--soft:{_rgba(TH['acc'], .16)};--soft2:{_rgba(TH['acc2'], .10)};"
             f"--bg1:{TH['bg1']};--bg2:{TH['bg2']};"
+            # 心率五区分色（冷→热：蓝/青/绿/琥珀/红），全取 design.TOKENS 里的色
+            "--z1:var(--blue);--z2:var(--cyan);--z3:var(--ok);"
+            "--z4:var(--warn);--z5:var(--bad);"
             "}")
 
 
@@ -125,10 +128,11 @@ body{color:var(--ink);
 .yc-zbar i{display:block;height:100%;background:var(--acc);border-radius:2px}
 .yc-z5{margin-top:1px}
 .yc-z5bar{display:flex;height:6px;gap:1.5px}
-.yc-z5bar i{display:block;height:100%;background:var(--acc);border-radius:2px;min-width:1px}
+.yc-z5bar i{display:block;height:100%;border-radius:2px;min-width:2px}
 .yc-z5lg{display:flex;justify-content:space-between;gap:2px;margin-top:2px;
   font-size:11px;line-height:1.15;color:var(--ink-3);white-space:nowrap}
-.yc-z5lg b{font-weight:400;margin-right:2px}
+.yc-z5lg u{display:inline-block;width:6px;height:6px;border-radius:2px;
+  margin-right:2px;vertical-align:1px}
 .yc-z5lg em{font-style:normal;color:var(--ink);margin-left:2px;
   font-variant-numeric:tabular-nums}
 .yc-pl{display:flex;gap:10px;align-items:center;margin-top:1px}
@@ -270,12 +274,12 @@ def _zone5_bar(f) -> str:
     sh = [v / tot for v in z]
     names = [str(x) for x in (f.hr_zone_names or [])][:5]
     names += ["热身", "轻松", "有氧", "阈值", "极限"][len(names):]
-    ops = (".95", ".80", ".62", ".45", ".30")
     bar = "".join(
-        f'<i style="flex:{sh[i]:.3f};opacity:{ops[i]}"></i>'
+        f'<i style="flex:{sh[i]:.3f};background:var(--z{i + 1})"></i>'
         for i in range(5) if sh[i] > 0)
     leg = "".join(
-        f'<span>{esc(names[i])}<em>{sh[i] * 100:.0f}%</em></span>' for i in range(5))
+        f'<span><u style="background:var(--z{i + 1})"></u>{esc(names[i])}'
+        f'<em>{sh[i] * 100:.0f}%</em></span>' for i in range(5))
     return (f'<div class="yc-z5"><div class="yc-z5bar">{bar}</div>'
             f'<div class="yc-z5lg">{leg}</div></div>')
 

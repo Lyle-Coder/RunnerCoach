@@ -10044,7 +10044,10 @@ def run() -> int:
     assert "hrTimeInZone_" in _yr2 and "hr_zones: list" in _yr2 \
         and 'f.hr_zones = [round(v / tot5, 3) for v in z5]' in _yr2, \
         "yearreport 没把活动 raw 的 hrTimeInZone_1..5 累加成年报五区占比"
-    assert "REV = 6" in (ROOT / "garmin_cn/yearcard.py").read_text(encoding="utf-8"), \
+    _z5h = _YC._zone5_bar(_yf)
+    assert all(f"background:var(--z{i})" in _z5h for i in (1, 2, 3, 4, 5)), \
+        "心率五区没分色（同色透明度辨识度差）"
+    assert "REV = 7" in (ROOT / "garmin_cn/yearcard.py").read_text(encoding="utf-8"), \
         "改了一图流版式没抬 REV（本地缓存会继续发旧 PNG）"
     # 单行赛事卡片：短名规则 + 10 场卡片都能放下（不靠 CSS 截成省略号）
     assert _YC._short_ev("2026中国银行扬州半程马拉松", "扬州", 5) == "扬州半马"
