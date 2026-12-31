@@ -127,8 +127,12 @@ RUNNER_PNG = (
 
 
 def runner(scale: int = 2, cls: str = "") -> str:
-    """inline data URI 像素跑者；36×43 逻辑网格，放大只改 width/height。"""
-    s = max(1, int(scale))
-    return (f'<img class="yr-run {cls}" alt="" aria-hidden="true" '
-            f'width="{36 * s}" height="{43 * s}" '
-            f'src="data:image/png;base64,{RUNNER_PNG}">')
+    """inline data URI 像素跑者；36×43 逻辑网格，放大只改 width/height。
+
+    2026-12-31 起形象改为**按用户定制的「我的跑者」渲染**（`runnerart`）：
+    没改过设置的用户，渲染出来的像素与上面的旧定妆照 `RUNNER_PNG` 完全一致；
+    在「我的 → 跑者形象」改过配色/帽子的，年报封面、结尾屏与一图流会一起换装。
+    """
+    from . import runnerart as _RA
+
+    return _RA.runner(scale, cls)

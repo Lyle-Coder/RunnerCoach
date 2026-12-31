@@ -174,9 +174,18 @@ def _bm_layer(track, w: int, h: int, ident: str) -> tuple[str, object, float]:
     return f'<div class="bm" style="{style}"></div>', at, km_px
 
 
+# 年报开放窗口：12/20 开预览，1/1 解锁完整版，次年 1/20 是最后一天，1/21 起收官关闭
+YEAR_CLOSE_MD = (1, 21)
+
+
 def status(year: int, today: dt.date | None = None) -> str:
-    """full / preview / locked。预览 12/20 起，1/1 解锁完整版。"""
+    """full / preview / locked / closed。
+
+    预览 12/20 起，1/1 解锁完整版，次年 1/20 收官（1/21 起 closed）。
+    """
     today = today or dt.date.today()
+    if today >= dt.date(year + 1, *YEAR_CLOSE_MD):
+        return "closed"
     if today >= dt.date(year + 1, 1, 1):
         return "full"
     if today >= dt.date(year, 12, 20):
@@ -1506,14 +1515,22 @@ def _screens(f, kw, mode="story"):
 
 def render(store, year: int, today: dt.date | None = None,
            force: bool = False, all_screens: bool = False) -> str:
-    """整份故事（12 屏）。`force` 只给本地测试：无视 12/20 的解锁时间。"""
+    """整份故事（12 屏）。`force` 只给本地测试：无视解锁/关闭时间。"""
     st = status(year, today)
+    if st == "closed" and not force:
+        return _shell(
+            '<div style="padding:40px 24px;max-width:420px;margin:0 auto">'
+            f'<div class="kick">ROUTE · {year}</div>'
+            '<div style="font-size:28px;font-weight:700;margin:10px 0">年报已收官</div>'
+            f'<p class="lead">{year} 年度报告开放至 1 月 20 日，已经结束了。'
+            '明年的回顾，12 月 20 日再见。</p></div>',
+            f"{year} 年报", cls="")
     if st == "locked" and not force:
         return _shell(
             '<div style="padding:40px 24px;max-width:420px;margin:0 auto">'
             f'<div class="kick">ROUTE · {year}</div>'
             '<div style="font-size:28px;font-weight:700;margin:10px 0">年报还没到时间</div>'
-            '<p class="lead">12 月 20 日开放预览版，1 月 1 日解锁完整版。</p></div>',
+            '<p class="lead">12 月 20 日开放预览版，1 月 1 日解锁完整版，1 月 20 日收官。</p></div>',
             f"{year} 年报", cls="")
     rep = yearreport.build(store, year, today)
     if not rep.get("ok"):
@@ -1523,7 +1540,7 @@ def render(store, year: int, today: dt.date | None = None,
             f"{year} 年报", cls="")
     f, kw = rep["facts"], rep["keywords"]
     obj = yearreport.Facts(**f)
-    obj.preview = (st == "preview") or (force and st == "locked")
+    obj.preview = (st == "preview") or (force and st in ("locked", "closed"))
     body = "".join(_slot(_scr(i, k, inner, "story", True, obj.year), "story")
                    for i, k, inner in _screens(obj, kw, "story"))
     cls = "wrapdeck" if all_screens else "deck"

@@ -200,6 +200,37 @@ def memory_action(action: str, payload: str = "") -> dict:
     return {"ok": False, "error": "不支持的操作"}
 
 
+def runner_state() -> dict:
+    """「我的跑者」当前形象：spec + 72×86 PNG（base64），给网页版和原生壳读。"""
+    from . import runnerart as R
+
+    spec = R.current()
+    return {"ok": True, "spec": spec, "png": R.png_b64(spec)}
+
+
+def runner_save(key: str = "", val: str = "") -> dict:
+    """保存「我的跑者」形象里的一项（`key="reset"` 恢复默认）。
+
+    存 `HOME/data/runner.json`，和 theme.json 一样是每人一份；网页版走
+    `_api_call(uid, "native", {"fn": "runner_save", ...})`，App 走本机表单
+    `POST /__runner`（直接调 `runnerart.save`）。
+    """
+    from . import runnerart as R
+
+    key = str(key or "")
+    val = str(val or "")
+    if key == "reset":
+        out = R.save(R.DEFAULTS)
+    elif key in R.DEFAULTS:
+        out = R.save({key: val})
+    else:
+        out = {"ok": False, "error": "没有这个选项"}
+    if not out.get("ok"):
+        return out
+    spec = out.get("spec") or R.current()
+    return {"ok": True, "spec": spec, "png": R.png_b64(spec)}
+
+
 def set_theme(name: str) -> dict:
     """换界面皮肤。网页版走这条（App 自己走 `/__theme` 本机表单）。
 
@@ -404,6 +435,7 @@ _API = {
     "clips_remove_many", "clips_update",
     "set_llm_config", "get_llm_config", "ai", "ai_toggle", "simple_toggle",
     "simple_state", "lang_state", "set_lang", "theme_state", "set_theme",
+    "runner_state", "runner_save",
     "focus_action", "memory_action",
     "mi_status", "mi_login", "mi_captcha", "mi_send_code", "mi_verify_code",
     "mi_logout", "mi_sync", "mi_pending_info", "mi_login_captcha",
