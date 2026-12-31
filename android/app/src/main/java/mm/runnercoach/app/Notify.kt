@@ -227,7 +227,7 @@ object Notify {
      * 判断要用到恢复度、课表、今天的活动记录，Kotlin 这边看不到。这边只负责
      * 「弹出来、点进去」。
      */
-    fun emitCoach(ctx: Context, title: String, body: String) {
+    fun emitCoach(ctx: Context, title: String, body: String, path: String = "") {
         if (title.isBlank()) return
         if (!allowed(ctx)) {
             Log.i(TAG, "没有通知权限，丢掉一条训练提醒")
@@ -236,6 +236,8 @@ object Notify {
         ensureCoachChannel(ctx)
         val it = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            // 年报送达这种带目的地的通知：点开直接进对应本地页面（/year 等）
+            if (path.startsWith("/")) putExtra("rc_path", path)
         }
         // 固定 id：一天只有一条，不该堆成一列
         val pi = PendingIntent.getActivity(

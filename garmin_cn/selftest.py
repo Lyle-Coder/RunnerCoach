@@ -1856,6 +1856,8 @@ def run() -> int:
         _yn1 = _BG._year_notice(_gs, "2026-12-31", now=_yn_ok)
         assert _yn1 and _yn1.get("kind") == "year" \
             and _yn1.get("title") and _yn1.get("body"), _yn1
+        assert _yn1.get("path") == "/year", \
+            "年报送达没带 /year 深链：点通知只会打开首页（用户报「打不开年报」）"
         assert _BG._year_notice(_gs, "2026-12-31", now=_yn_ok) is None, \
             "同一年不该发第二条年报送达"
         _gs.set_meta(_BG.YEAR_NOTICE_KEY, "")
@@ -1882,6 +1884,14 @@ def run() -> int:
         _syncjob = (KT / "SyncJob.kt").read_text(encoding="utf-8")
         assert "emitCoach" in _syncjob and "optJSONObject(\"notice\")" in _syncjob, \
             "后台任务没把 notice 发出去"
+        assert 'optString("path")' in _syncjob and "rc_path" in _knoti, \
+            "年报送达的 /year 深链没从 notice.path 传到通知 Intent"
+        _mainkt = (KT / "MainActivity.kt").read_text(encoding="utf-8")
+        assert 'getStringExtra("rc_path")' in _mainkt and "pendingPath" in _mainkt, \
+            "MainActivity 没处理通知带来的 rc_path（点年报通知仍然只到首页）"
+        assert 'path.startsWith("/year") -> goTab(TAB_ME)' in _mainkt \
+            and 'path.startsWith("/me") || path.startsWith("/files") || path.startsWith("/year")' in _mainkt, \
+            "/year 没归到「我的」tab / 返回没回我的"
         _srvsrc = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
         assert "_mark_seen()" in _srvsrc and "app_seen_day" in _srvsrc, \
             "首页没记「今天看过」，早上会重复提醒"
@@ -8709,8 +8719,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.2.9 → 2.2.10：赛事分析一图流 + App 桥 racePoster）。
-    assert 'versionCode = 289' in (
+    # 每次发版要同步改这里（本次 2.2.10 → 2.2.11：年报送达通知点开直达 /year）。
+    assert 'versionCode = 290' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。

@@ -163,6 +163,8 @@ class MainActivity : Activity() {
     private var pendingGid = 0
     // 从「刚跑完」通知进来时带着日期，等服务起来再打开那天的看板
     private var pendingView: String? = null
+    // 带目的地的通知（年报送达）：点开直接进 /year；服务没起来先存着
+    private var pendingPath: String? = null
 
     /** 附件要落到哪一场：按钮上带着 slug，不回落到「下一场」 */
     private var pendingAttachSlug: String? = null
@@ -188,6 +190,8 @@ class MainActivity : Activity() {
         pendingGid = intent.getIntExtra("gid", 0)
         // 点「刚跑完」进来时带着日期：直接开那天的看板，别让用户再找一遍
         pendingView = intent.getStringExtra("rc_view")
+        // 年报送达通知带 /year：服务起来后直接打开年报，不再只落首页
+        pendingPath = intent.getStringExtra("rc_path")?.takeIf { it.startsWith("/") }
 
         // Python 侧的数据目录：APK 里的代码在只读 assets，必须指到 filesDir。
         // 一定要在 Python.start() 之前设好，所以放在最前面。
@@ -470,6 +474,12 @@ class MainActivity : Activity() {
         if (!day.isNullOrBlank()) {
             if (port > 0) ui { web.loadUrl("http://127.0.0.1:" + port + "/view?date=" + day) }
             else pendingView = day
+            return
+        }
+        val rcPath = intent?.getStringExtra("rc_path")
+        if (!rcPath.isNullOrBlank() && rcPath.startsWith("/")) {
+            if (port > 0) ui { web.loadUrl("http://127.0.0.1:" + port + rcPath) }
+            else pendingPath = rcPath
             return
         }
         val u = gpxFrom(intent) ?: return
@@ -764,6 +774,7 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
             // 组详情上一级是组列表；动态详情上一级是动态列表。
             // 以前这里没有 /groups 分支，落到最后那句 goTab(TAB_TODAY)，
             // 用户在足迹页按返回直接飞回首页，等于丢了当前小组。
+            path.startsWith("/year") -> goTab(TAB_ME)   // 年报挂在「我的」下面
             path.startsWith("/groups/") -> {
                 val seg = path.trim('/').split('/')
                 if (seg.size >= 3) {
@@ -1197,7 +1208,7 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
             // 底部应该停在「小组」，否则用户会以为自己掉出来了。
             path.startsWith("/groups") || path.startsWith("/run") -> TAB_GROUP
             path.startsWith("/ai") -> TAB_COACH
-            path.startsWith("/me") || path.startsWith("/files") ||
+            path.startsWith("/me") || path.startsWith("/files") || path.startsWith("/year") ||
                 path.startsWith("/privacy") || path.startsWith("/sports") ||
                 path.startsWith("/home-layout") || path.startsWith("/theme") -> TAB_ME
             path.startsWith("/history") || path.startsWith("/view") -> TAB_HISTORY
@@ -1356,6 +1367,11 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
         pendingView?.let { d ->
             pendingView = null
             if (d.isNotBlank()) ui { web.loadUrl("http://127.0.0.1:" + port + "/view?date=" + d) }
+        }
+        // 年报送达通知：服务就绪后直达 /year（和「我的」里点年报同一个本地页）
+        pendingPath?.let { p ->
+            pendingPath = null
+            if (p.isNotBlank()) ui { web.loadUrl("http://127.0.0.1:" + port + p) }
         }
 
         // 首次装完是空库，直接把登录框弹出来，别让人对着一页「还没有东西」猜。
