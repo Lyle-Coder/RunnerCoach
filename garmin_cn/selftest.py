@@ -10232,7 +10232,7 @@ def run() -> int:
     _RAR_old_path = _RAR.PATH
     _RAR.PATH = _pl.Path(_tf.gettempdir()) / f"_rc_runner_{__import__('os').getpid()}.json"
     try:
-        assert len(_RAR.GROUPS) == 8 \
+        assert len(_RAR.GROUPS) == 10 \
             and set(_RAR.DEFAULTS) == {k for k, _, _ in _RAR.GROUPS}, \
             "跑者形象的选项分组 / 默认值不完整"
         _rdef = _PILImage.open(_io.BytesIO(_RAR.png_bytes(_RAR.DEFAULTS)))
@@ -10243,9 +10243,30 @@ def run() -> int:
         assert _RAR.png_b64(_RAR.DEFAULTS) == _b64.b64encode(_RAR.png_bytes(_RAR.DEFAULTS)).decode() \
             and len(_RAR.png_b64(_RAR.DEFAULTS)) < 4000, "跑者图没内联成 data URI 或过大"
         assert _RAR.current() == _RAR.DEFAULTS, "无 runner.json 时应回默认形象"
-        _rsave = _RAR.save({"top": "flame", "cap": "none", "glasses": "off", "bib": "off"})
+        # 2026-12-31 追加：女生体型 + 发型（短发/马尾/丸子头/长发/波波头）
+        assert "gender" in _RAR.DEFAULTS and "style" in _RAR.DEFAULTS \
+            and _RAR.DEFAULTS["gender"] == "male" and _RAR.DEFAULTS["style"] == "short", \
+            "体型/发型默认值应为男生+短发（老用户形象不变）"
+        assert len(_RAR.STYLES) >= 5 and len(_RAR.GENDERS) == 2, "发型/体型选项不足"
+        _rbase_png = _RAR.png_b64(dict(_RAR.DEFAULTS))
+        _rfem = dict(_RAR.DEFAULTS, gender="female")
+        assert _RAR.png_b64(_rfem) != _rbase_png, "女生体型和男生一样（没生效）"
+        _rstyle_imgs = {}
+        for _st, _nm in ((x["id"], x["name"]) for x in _RAR.STYLES):
+            _sp = dict(_RAR.DEFAULTS, style=_st, cap="none")
+            _rstyle_imgs[_st] = _RAR.png_b64(_sp)
+            assert _RAR.STYLES and _sp["style"] == _st, f"发型 {_st} 无效"
+        assert len(set(_rstyle_imgs.values())) == len(_RAR.STYLES), \
+            "有发型渲染出来和别的发型一样（没画上去）"
+        for _st, _cells in _RAR.STYLE_CELLS.items():
+            assert all(0 <= _x < 36 and 0 <= _y < 43 and _c in ("h", "H")
+                       for (_x, _y), _c in _cells.items()), \
+                f"发型 {_st} 的像素越界或不是发色"
+        _rsave = _RAR.save({"top": "flame", "cap": "none", "glasses": "off",
+                            "bib": "off", "gender": "female", "style": "ponytail"})
         assert _rsave.get("ok") and _RAR.current()["top"] == "flame" \
-            and _RAR.current()["cap"] == "none", "跑者形象没保存进 runner.json"
+            and _RAR.current()["cap"] == "none" and _RAR.current()["gender"] == "female" \
+            and _RAR.current()["style"] == "ponytail", "跑者形象没保存进 runner.json"
         assert _RAR.png_b64() != _RAR.png_b64(_RAR.DEFAULTS), "改了颜色/配件后图没变"
         assert not _RAR.save({"top": "不存在"}).get("ok"), "非法选项应被拒绝"
         assert _RAR.png_b64() in _YA.runner(2), \
@@ -10260,9 +10281,9 @@ def run() -> int:
             pass
     _rp_app = _RUI.page(web=False)
     _rp_web = _RUI.page(web=True)
-    assert 'id="rnr-pv"' in _rp_app and _rp_app.count('class="rnr-grp"') == 8 \
+    assert 'id="rnr-pv"' in _rp_app and _rp_app.count('class="rnr-grp"') == 10 \
         and 'action="/__runner"' in _rp_app and 'data-k="top"' in _rp_app, \
-        "跑者形象页缺预览图 / 8 组选项 / 本机表单"
+        "跑者形象页缺预览图 / 10 组选项 / 本机表单"
     assert 'action="/app/runner"' in _rp_web and 'href="/app/me"' in _rp_web, \
         "网页版跑者形象页表单没指向 /app/runner"
     assert "我的跑者" in _mep and 'href="/me/runner"' in _mep, \

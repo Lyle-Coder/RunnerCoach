@@ -176,8 +176,23 @@ BIBS = (
     _o("off", "不带"),
 )
 
+GENDERS = (
+    _o("male", "男生"),
+    _o("female", "女生"),
+)
+
+STYLES = (
+    _o("short", "短发"),
+    _o("ponytail", "马尾"),
+    _o("bun", "丸子头"),
+    _o("long", "长发"),
+    _o("bob", "波波头"),
+)
+
 GROUPS = (
+    ("gender", "体型", GENDERS),
     ("skin", "肤色", SKINS),
+    ("style", "发型", STYLES),
     ("hair", "发色", HAIRS),
     ("top", "背心", TOPS),
     ("shorts", "短裤", SHORTS),
@@ -189,10 +204,66 @@ GROUPS = (
 
 # 默认形象 = 2026-12-28 的定妆照（老用户没改过设置时渲染出的像素与旧图一致）
 DEFAULTS = {
-    "skin": "natural", "hair": "ink", "top": "violet", "shorts": "navy",
-    "shoes": "white_red", "cap": "black", "glasses": "cyan", "bib": "on",
+    "gender": "male", "skin": "natural", "style": "short", "hair": "ink",
+    "top": "violet", "shorts": "navy", "shoes": "white_red",
+    "cap": "black", "glasses": "cyan", "bib": "on",
 }
 
+# 女生体型：腰收窄 1 格（左缘 x14 行 19–21、右缘 x21 行 20）、短裤改短
+# （行 28–29 的裤腿还原成皮肤，行 28 中间开腿缝）。
+FEMALE_EDITS = {
+    (14, 19): '.', (14, 20): '.', (14, 21): '.', (21, 20): '.',
+    (13, 28): '2', (14, 28): '2', (15, 28): '2', (16, 28): '2',
+    (17, 28): '.', (18, 28): '.',
+    (19, 28): '2', (20, 28): '2', (21, 28): '2', (22, 28): '2',
+    (15, 29): '2', (16, 29): '2', (19, 29): '2', (20, 29): '2', (21, 29): '2',
+}
+
+# 发型：在基础短发上叠「发丝」（只填空白格 / 已有发色格，不盖帽子/皮肤/衣服）。
+STYLE_CELLS = {
+    "short": {},
+    # 高马尾：从帽子/后脑下方甩向左侧的粗发束
+    "ponytail": {
+        (16, 3): 'h', (16, 4): 'h',
+        (15, 5): 'h', (16, 5): 'H',
+        (13, 6): 'h', (14, 6): 'h', (15, 6): 'H',
+        (12, 7): 'h', (13, 7): 'H', (14, 7): 'h',
+        (11, 8): 'H', (12, 8): 'h', (13, 8): 'h',
+        (10, 9): 'h', (11, 9): 'H',
+        (9, 10): 'h', (10, 10): 'h',
+        (8, 11): 'H', (9, 11): 'h',
+    },
+    # 丸子头：顶后脑一个圆发髻（戴帽时被帽沿挡住下半截，像扎在帽后）
+    "bun": {
+        (13, 0): 'h', (14, 0): 'H', (15, 0): 'h', (16, 0): 'h',
+        (13, 1): 'h', (14, 1): 'h', (15, 1): 'H', (16, 1): 'h',
+        (13, 2): 'h', (14, 2): 'h', (15, 2): 'h', (16, 2): 'h',
+    },
+    # 披肩长发：整片头发从帽后/后脑垂到背中部
+    "long": {
+        (15, 3): 'h', (16, 3): 'h', (16, 4): 'h',
+        (14, 5): 'h', (15, 5): 'H', (16, 5): 'h',
+        (13, 6): 'h', (14, 6): 'h', (15, 6): 'H', (16, 6): 'h',
+        (11, 7): 'h', (12, 7): 'h', (13, 7): 'h', (14, 7): 'H',
+        (15, 7): 'h', (16, 7): 'h',
+        (10, 8): 'h', (11, 8): 'h', (12, 8): 'H', (13, 8): 'h',
+        (14, 8): 'h', (15, 8): 'h',
+        (9, 9): 'h', (10, 9): 'H', (11, 9): 'h',
+        (8, 10): 'h', (9, 10): 'h', (10, 10): 'H',
+        (8, 11): 'h', (9, 11): 'h',
+        (7, 12): 'h',
+    },
+    # 波波头：齐下巴的圆短发，只到后颈
+    "bob": {
+        (15, 3): 'h', (16, 3): 'h', (16, 4): 'h',
+        (13, 5): 'h', (14, 5): 'H', (15, 5): 'h', (16, 5): 'h',
+        (12, 6): 'h', (13, 6): 'h', (14, 6): 'H', (15, 6): 'h',
+        (16, 6): 'h',
+        (12, 7): 'h', (13, 7): 'h', (14, 7): 'h', (15, 7): 'H',
+        (16, 7): 'h',
+        (13, 8): 'h', (14, 8): 'h', (15, 8): 'h',
+    },
+}
 _OPT = {key: {c["id"]: c for c in choices} for key, _label, choices in GROUPS}
 _SOCK = "#FDFDFE"
 
@@ -287,23 +358,38 @@ def _rgb(hexs: str) -> tuple[int, int, int]:
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
+def _grid(spec: dict) -> list[list[str]]:
+    """按 体型 / 发型 / 帽子 把静态部位图加工成这张图要用的代码表。"""
+    g = [list(row) for row in PARTS_ROWS]
+    if spec["gender"] == "female":
+        for (x, y), code in FEMALE_EDITS.items():
+            g[y][x] = code
+    if spec["cap"] == "none":
+        for y in range(H):
+            row = g[y]
+            for x in range(W):
+                if row[x] in ("c", "C"):
+                    row[x] = "."
+    for (x, y), code in STYLE_CELLS.get(spec["style"], {}).items():
+        if 0 <= x < W and 0 <= y < H and g[y][x] in (".", "h", "H"):
+            g[y][x] = code
+    return g
+
+
 def _pixels(spec: dict) -> list[list]:
     """36×43 → 每格 (r,g,b,255) 或 None。"""
     spec = clean(spec)
     pal = _palette(spec)
-    cap_off = spec["cap"] == "none"
     gl_off = spec["glasses"] == "off"
     bib_off = spec["bib"] == "off"
+    grid = _grid(spec)
     out: list[list] = []
     for y in range(H):
-        row = PARTS_ROWS[y]
+        row = grid[y]
         line = []
         for x in range(W):
             code = row[x]
             if code == ".":
-                line.append(None)
-                continue
-            if cap_off and code in ("c", "C"):
                 line.append(None)
                 continue
             if gl_off and (x, y) in GL_OFF:
