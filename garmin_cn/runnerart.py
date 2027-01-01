@@ -143,18 +143,60 @@ SHORTS = (
     _o("bone", "米白", shorts="#D8D3C6", shorts_h="#F0ECE2"),
 )
 
-SHOES = (
-    _o("white_red", "白红", shoe="#F6F7FB", shoe_d="#C4CDE0",
-       sole="#F2504A", sole_d="#B8362F"),
-    _o("black_gold", "黑金", shoe="#2B2F38", shoe_d="#191C22",
-       sole="#F0C14B", sole_d="#B8872A"),
-    _o("volt", "荧光黄", shoe="#DDF74A", shoe_d="#A8C32A",
-       sole="#2E3440", sole_d="#1B2029"),
-    _o("ice", "冰蓝", shoe="#EAF7FF", shoe_d="#A9D4F2",
-       sole="#22A8E0", sole_d="#146E9B"),
-    _o("pink", "糖粉", shoe="#FFE3EF", shoe_d="#F0B6D0",
-       sole="#E7508E", sole_d="#A52E62"),
+# 跑鞋拆成三层独立选色：鞋面（含明暗两阶）/ 鞋底（含暗阶）/ 袜子。
+# 旧版把鞋面+鞋底捆成一个 `shoes` 预设（white_red 等 5 个），读到旧
+# runner.json 时由 clean() 用 LEGACY_SHOES 拆回三层，老用户形象不变。
+UPPERS = (
+    _o("snow", "雪白", shoe="#F6F7FB", shoe_d="#C4CDE0"),
+    _o("bone", "奶白", shoe="#EFE8DA", shoe_d="#C9BFA9"),
+    _o("night", "曜黑", shoe="#2B2F38", shoe_d="#191C22"),
+    _o("grey", "水泥灰", shoe="#6B7486", shoe_d="#454D5D"),
+    _o("flame", "烈焰红", shoe="#E8452E", shoe_d="#AE2A1B"),
+    _o("rose", "玫红", shoe="#FF6FA5", shoe_d="#C23A73"),
+    _o("pink", "樱花粉", shoe="#FFE3EF", shoe_d="#F0B6D0"),
+    _o("blue", "竞速蓝", shoe="#2F7BE8", shoe_d="#1A4BA8"),
+    _o("ice", "冰蓝", shoe="#EAF7FF", shoe_d="#A9D4F2"),
+    _o("cyan", "湖蓝", shoe="#22D3EE", shoe_d="#1597AD"),
+    _o("lime", "荧光绿", shoe="#A6E22E", shoe_d="#6E9E18"),
+    _o("volt", "荧光黄", shoe="#DDF74A", shoe_d="#A8C32A"),
+    _o("orange", "活力橙", shoe="#FF9A3C", shoe_d="#D06A14"),
+    _o("violet", "紫罗兰", shoe="#8D7CF6", shoe_d="#5B47C8"),
+    _o("gold", "竞速金", shoe="#E8B23A", shoe_d="#A6761E"),
 )
+
+SOLES = (
+    _o("red", "红", sole="#F2504A", sole_d="#B8362F"),
+    _o("night", "黑", sole="#1E222B", sole_d="#0D1015"),
+    _o("white", "白", sole="#F4F6FB", sole_d="#C2CADB"),
+    _o("grey", "灰", sole="#8A93A6", sole_d="#5D6678"),
+    _o("volt", "荧光黄", sole="#DDF74A", sole_d="#A8C32A"),
+    _o("cyan", "湖蓝", sole="#22A8E0", sole_d="#146E9B"),
+    _o("orange", "橙", sole="#FF8A2A", sole_d="#C25A10"),
+    _o("gold", "金", sole="#F0C14B", sole_d="#B8872A"),
+    _o("rose", "玫红", sole="#E7508E", sole_d="#A52E62"),
+    _o("violet", "紫", sole="#A78BFA", sole_d="#6D4FD0"),
+    _o("green", "绿", sole="#3FD39A", sole_d="#1F8A63"),
+)
+
+SOCKS = (
+    _o("white", "白", sock="#FDFDFE"),
+    _o("night", "黑", sock="#232A38"),
+    _o("grey", "灰", sock="#AEB6C6"),
+    _o("red", "红", sock="#E0483F"),
+    _o("volt", "荧光黄", sock="#DDF74A"),
+    _o("cyan", "湖蓝", sock="#22A8E0"),
+    _o("pink", "粉", sock="#FF8FB8"),
+    _o("violet", "紫", sock="#8D7CF6"),
+)
+
+# 旧 `shoes` 预设 → (鞋面, 鞋底)
+LEGACY_SHOES = {
+    "white_red": ("snow", "red"),
+    "black_gold": ("night", "gold"),
+    "volt": ("volt", "night"),
+    "ice": ("ice", "cyan"),
+    "pink": ("pink", "rose"),
+}
 
 CAPS = (
     _o("none", "不戴帽"),
@@ -196,7 +238,9 @@ GROUPS = (
     ("hair", "发色", HAIRS),
     ("top", "背心", TOPS),
     ("shorts", "短裤", SHORTS),
-    ("shoes", "跑鞋", SHOES),
+    ("shoe", "鞋面", UPPERS),
+    ("sole", "鞋底", SOLES),
+    ("sock", "袜子", SOCKS),
     ("cap", "帽子", CAPS),
     ("glasses", "墨镜", GLASSES),
     ("bib", "号码布", BIBS),
@@ -205,7 +249,8 @@ GROUPS = (
 # 默认形象 = 2026-12-28 的定妆照（老用户没改过设置时渲染出的像素与旧图一致）
 DEFAULTS = {
     "gender": "male", "skin": "natural", "style": "short", "hair": "ink",
-    "top": "violet", "shorts": "navy", "shoes": "white_red",
+    "top": "violet", "shorts": "navy",
+    "shoe": "snow", "sole": "red", "sock": "white",
     "cap": "black", "glasses": "cyan", "bib": "on",
 }
 
@@ -265,7 +310,6 @@ STYLE_CELLS = {
     },
 }
 _OPT = {key: {c["id"]: c for c in choices} for key, _label, choices in GROUPS}
-_SOCK = "#FDFDFE"
 
 _B64_CACHE: dict = {}
 
@@ -274,6 +318,11 @@ def clean(spec: dict | None) -> dict:
     """只保留认识的键，值不合法就退回默认值。"""
     out = dict(DEFAULTS)
     if isinstance(spec, dict):
+        # 旧版 `shoes` 单预设 → 鞋面/鞋底 分层（袜子默认白）；有显式新键时以新键为准
+        if "shoes" in spec and "shoe" not in spec and "sole" not in spec:
+            leg = LEGACY_SHOES.get(str(spec.get("shoes") or "").strip())
+            if leg:
+                out["shoe"], out["sole"] = leg
         for key in DEFAULTS:
             v = str(spec.get(key) or "").strip()
             if v in _OPT.get(key, {}):
@@ -311,9 +360,9 @@ def save(spec: dict) -> dict:
 
 
 def _palette(spec: dict) -> dict:
-    """把选中项摊平成「部位代码 → 颜色」表。"""
+    """把选中项摊平成「部位代码 → 颜色」表（鞋面/鞋底/袜子各自独立一层）。"""
     p: dict[str, str] = {}
-    for key in ("skin", "hair", "top", "shorts", "shoes"):
+    for key in ("skin", "hair", "top", "shorts", "shoe", "sole", "sock"):
         opt = _OPT[key][spec[key]]
         for k, v in opt.items():
             if k not in ("id", "name"):
@@ -331,7 +380,6 @@ def _palette(spec: dict) -> dict:
     if spec["bib"] != "off":
         p["bib"] = bb["bib"]
         p["txt"] = bb["txt"]
-    p["sock"] = _SOCK
     return p
 
 

@@ -5600,7 +5600,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
         '<span style="flex:1;min-width:0">'
         '<span class="lab" style="display:block">我的跑者 · 定制造型</span>'
         '<span class="note" style="display:block;margin-top:2px">'
-        '体型 / 发型 / 肤色 / 发色 / 背心 / 短裤 / 跑鞋 / 帽子 / 墨镜 / 号码布</span>'
+        '体型 / 发型 / 肤色 / 发色 / 背心 / 短裤 / 鞋面·鞋底·袜子 / 帽子 / 墨镜 / 号码布</span>'
         '</span><span style="color:var(--ink-3);font-size:18px">›</span>'
         '</a></div>')
 

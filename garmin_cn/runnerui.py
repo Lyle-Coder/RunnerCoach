@@ -95,17 +95,14 @@ def _swatch(key: str, c: dict) -> str:
     if key in ("gender", "style"):
         return ""
     cols: list[str] = []
-    if key == "shoes":
-        cols = [c["shoe"], c["sole"]]
-    elif key == "cap" and c["id"] != "none":
+    if key == "cap" and c["id"] != "none":
         cols = [c["cap"]]
     elif key == "glasses" and c["id"] != "off":
         cols = [c["gl"]]
     elif key == "bib" and c["id"] == "on":
         cols = [c["bib"]]
-    elif key in ("skin", "hair", "top", "shorts"):
-        cols = [c.get({"skin": "skin", "hair": "hair", "top": "top",
-                       "shorts": "shorts"}[key])]
+    elif key in ("skin", "hair", "top", "shorts", "shoe", "sole", "sock"):
+        cols = [c[key]]
     if not cols:
         return '<i class="rnr-none"></i>'
     return "".join(f'<i style="background:{x}"></i>' for x in cols)
