@@ -1206,6 +1206,16 @@ def spark_svg(points: list, w: int, h: int, theme: dict | None = None,
 
 
 # ------------------------------------------------------------------ 分圈
+# 分圈表行数上限：一图流长图靠 App 离屏 WebView 按内容高度延展，高度上限
+# 6000 CSS px，且 2× 超采样下太高的页面（203 圈的接力/超马，实测 8700+ px）
+# 会超出 WebView 能画出的范围，后半截直接变空白（2027-01-01 用户报
+# 「2027西电跑协元旦接力」后边的数据不显示了）。≤60 圈维持原口径一图一流
+# 出全部圈（和佳明 1:1）；超过 60 圈按「每 k 圈合并」压到 ≤32 行，并在
+# 副标题里写明合并粒度，绝不偷偷合并成看不懂的圈号。
+LAP_ALL_ROWS = 60
+LAP_GROUP_ROWS = 32
+
+
 def group_laps(laps: list[dict], max_rows: int = 11) -> list[dict]:
     """圈数过多时按整数圈合并，避免 42km 的 42 行把版面撑爆。"""
     real = [l for l in laps if (l.get("pace_s") or 0) > 0]
@@ -1815,6 +1825,7 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     vo = (num(s.get("vo_cm")) if is_coros else
           num(raw.get("avgVerticalOscillation")) or num(s.get("vo_cm")))
     n_real = len([l for l in laps if (l.get("pace_s") or 0) > 0])
+    _lk = 0   # 分圈合并粒度（仅超过 LAP_ALL_ROWS 时非 0）
     # 间歇版式的唯一依据是佳明的训练模式标记（hasIntensityIntervals）：
     # 训练里设置了间歇才切「底部双栏」，其余一律走原来的分圈表。
     # **活动列表 raw 优先**：单活动接口不返回这个标记，明细里缓存的 training
@@ -1901,6 +1912,8 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     else:
         # 12 而不是 10：10 公里跑者正好 11 圈，卡在阈值上会被合成「每 2 圈」，
         # 和佳明 App 的每公里对不上（用户报「分圈配速和佳明不一样」，先从这里来）。
+        _lk = (math.ceil(n_real / LAP_GROUP_ROWS)
+               if n_real > LAP_ALL_ROWS else 0)
         if laps_pending:
             # 用户按组掐了表，但佳明还没把这节课的分圈补全（只有 1 km 自动圈）。
             # 直说「这是自动圈、还在等佳明」比默默画成「每公里」好——否则
@@ -1908,6 +1921,10 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
             lap_title = "分圈"
             lap_sub = ("佳明登录已过期 · 去「我的」重登" if laps_login
                        else f"自动圈 {n_real} 个 · 佳明待补全")
+            if _lk:
+                lap_sub += f" · 每 {_lk} 圈合并"
+        elif _lk:
+            lap_title, lap_sub = "分圈", f"{n_real} 圈 · 每 {_lk} 圈合并"
         elif n_real > 10:
             # 超过 10 圈不合并，直接向下堆叠；行距收窄（.tight）保证还能读
             lap_title, lap_sub = "分圈", f"{n_real} 圈"
@@ -1916,9 +1933,12 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
             lap_title, lap_sub = "全程", "未分段"
         else:
             lap_title, lap_sub = ("分圈" if SP.family(row.get("type")) == "bike" else "每公里"), f"{n_real} 圈"
-        if is_coros and detail.get("lap_distance_m") != 1000 and n_real > 1:
+        if is_coros and detail.get("lap_distance_m") != 1000 and n_real > 1 \
+                and not _lk:
             lap_title, lap_sub = "分圈", f"{n_real} 圈"
-        lap_html = lap_rows(laps, th, egg=egg, even=even)
+        lap_html = lap_rows(
+            group_laps(laps, max_rows=LAP_GROUP_ROWS) if _lk else laps,
+            th, egg=egg, even=even)
     if bike_iv:
         from .cycling import interval_html
         lap_title, lap_sub = "骑行功率间歇", f'{bike_iv["sets"]} 组 · 按功率区分工作与恢复'
@@ -1932,6 +1952,8 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     head_cls = "head egg" if (egg or even) else "head"
     lp_cls = ("card lp egg egg-even" if even
               else ("card lp egg" if egg else "card lp"))
+    if _lk:
+        lp_cls += " merged"
     if even:
         egg_badge = EG.even_badge_html(EG.badge_uid(row, title))
     elif egg:
@@ -2446,6 +2468,8 @@ body{width:var(--page-w);overflow:hidden;background:#0F1319;
 .lrow.fast .lid{color:#4FD6A6;font-weight:700}
 .lrow.slow .lid{color:#E8843A;font-weight:700}
 .lid{width:64px;text-align:right;font-size:19px;color:#939FAD;flex:none}
+/* 超多圈数合并后的圈号是「151-156」这种区间，64px 会折行撑高每一行 */
+.lp.merged .lid{width:114px;font-size:17px;white-space:nowrap}
 .ldist{width:82px;font-size:19px;color:#939FAD;flex:none}
 .lbar{flex:1;height:12px;background:#10161C;border-radius:6px;overflow:hidden}
 .lbar i{display:block;height:100%;border-radius:6px}

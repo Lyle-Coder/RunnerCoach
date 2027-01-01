@@ -6850,6 +6850,31 @@ def run() -> int:
     _siv = _AC3._stair_series_iv({"series": {"points": _pts}})
     assert _siv and _siv["sets"] == 3, "逐点高程切不出 3 趟上楼"
     assert _siv["bands"][0]["gain_m"] > 60, "降级解析的累计爬升不对"
+    # 超多圈数（203 圈接力/超马）必须压缩分圈行数：全列 203 行会把页面撑到
+    # 8700+ CSS px，App 长图导出画不出来、后半截变空白（2027-01-01 用户报
+    # 「2027西电跑协元旦接力」后边的数据不显示了）。≤60 圈仍与佳明 1:1。
+    assert _AC3.LAP_ALL_ROWS >= 42 and _AC3.LAP_GROUP_ROWS <= 60, \
+        "分圈行数阈值不合理（全马 42 圈不能被合并）"
+    _blap = [{"idx": _i + 1, "dist_m": 1000.0, "dur_s": 280.0 + ((_i * 7) % 23),
+              "pace_s": 280.0 + ((_i * 7) % 23), "hr_avg": 160, "cad": 174}
+             for _i in range(203)]
+    _brow = {"type": "running", "distance_m": 202700.0, "duration_s": 56702.0,
+             "date": "2027-01-01", "name": "接力", "start_ts": "2027-01-01 06:00:00"}
+    _bh = _AC3.build_html(_brow, {"laps": _blap, "source": "garmin",
+                                  "lap_distance_m": 1000})
+    _bk = __import__("math").ceil(203 / _AC3.LAP_GROUP_ROWS)
+    assert _bh.count('class="lrow') <= _AC3.LAP_GROUP_ROWS, \
+        "203 圈没压缩分圈行数，长图会被截断"
+    assert f"203 圈 · 每 {_bk} 圈合并" in _bh and "card lp merged" in _bh, \
+        "合并后没写明合并粒度（不许偷偷合并）"
+    _bh42 = _AC3.build_html(_brow, {"laps": _blap[:42], "source": "garmin",
+                                    "lap_distance_m": 1000})
+    assert _bh42.count('class="lrow') == 42 and "圈合并" not in _bh42, \
+        "全马 42 圈必须与佳明分圈 1:1，不许合并"
+    _bh60 = _AC3.build_html(_brow, {"laps": _blap[:60], "source": "garmin",
+                                    "lap_distance_m": 1000})
+    assert _bh60.count('class="lrow') == 60 and "圈合并" not in _bh60, \
+        "60 圈以内应保持 1:1 分圈"
     # 出图前那次刷新必须是「快速失败」：默认 30 秒 × 3 次重试会让离线时
     # 打开完整看板卡近两分钟，宁可 8 秒拿不到就退回库里的值。
     from garmin_cn import live as _L
