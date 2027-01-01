@@ -6181,7 +6181,8 @@ def act_card_html(activity_id: str, title: str | None = None,
         from .actcard import H, TRK_CH, TRK_CW, W, build_html
 
         mode = PV.normalize(privacy)
-        m_track, mask_info = PV.mask_track(detail.get("track") or [], mode)
+        from .activity import detail_track as _detail_track
+        m_track, mask_info = PV.mask_track(_detail_track(detail), mode)
 
         # 底图：`hide` 档完全不碰；`trim` 只裁首尾，用**裁剪后**的轨迹取景，
         # 起终点区域不会出现在底图上。没有 Key / 断网 / 接口失败时静默回落矢量。
@@ -6510,6 +6511,8 @@ def _synth_route(detail: dict) -> dict:
 
     from .route import haversine
 
+    # 只认 detail["track"]：调用方已按隐私档位裁过才塞进来的，
+    # 这里若再从 route 的原始折线拿全量坐标，等于把裁掉的起终点又画回去。
     track = [(float(a), float(b)) for a, b in (detail.get("track") or [])
              if a is not None and b is not None]
     pts = (detail.get("series") or {}).get("points") or []
@@ -7025,7 +7028,8 @@ def motion_html(activity_id: str, fps: int = 24, duration: int = 30,
 
         mode = PV.normalize(privacy)
         detail = dict(detail)
-        track_trim, _ = PV.mask_track(detail.get("track") or [], mode)
+        from .activity import detail_track as _detail_track
+        track_trim, _ = PV.mask_track(_detail_track(detail), mode)
         if len(track_trim) < 2:
             return {"ok": False, "error": "按所选方式处理后，没有可用于回放的轨迹"}
         detail["track"] = track_trim

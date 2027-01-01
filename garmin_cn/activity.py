@@ -41,7 +41,14 @@ SERIES_POINTS = 600
 # 形状已经不是他跑的那条路了（用户反馈「离真实形状差很远」）。
 # 现在改成 Douglas-Peucker 保拐点抽稀，上限提到 900；典型跑步 500–900 点，
 # 42 km 马拉松按 1Hz 也压得住。
+#
+# 超长活动（2027-01-02 用户报「203 km 接力轨迹糊成一片」）固定 900 点不够：
+# 900 点摊到 203 km 上 225 m 才一个点，折线把弯道全切掉，上百圈叠在一起
+# 就成了实心糊团。改成按里程给预算（每 TRACK_STEP_M 米一个点），
+# 下限 900 保持短活动口径不变，封顶 TRACK_POINTS_MAX。
 TRACK_POINTS = 900
+TRACK_POINTS_MAX = 4000      # 203 km 接力也够每 ~50 m 一个点
+TRACK_STEP_M = 10.0          # 理想点距（米）
 # 抽稀容差：占 bbox 长边的比例。0.15% 在 390px 宽的卡片上不到 0.6px，
 # 肉眼分辨不出，但能把 3000 点的原始轨迹压到几百点。
 TRACK_TOL = 0.0015
@@ -348,26 +355,100 @@ def dp_keep(xs: list[float], ys: list[float], tol: float) -> list[int]:
     return _dp_keep(xs, ys, tol)
 
 
-def build_track(details: dict, *, keep: int = TRACK_POINTS) -> list[list[float]]:
-    poly = ((details.get("geoPolylineDTO") or {}).get("polyline")) or []
-    pts = [[p["lat"], p["lon"]] for p in poly
-           if p.get("valid", True) and p.get("lat") is not None and p.get("lon") is not None]
-    if len(pts) <= keep:
-        return pts
-    # 先按几何形状抽稀（保拐点），压不下来再按累计长度等距抽——
-    # 两条都保形，和原来的「按索引等分」不是一回事。
+def _xy_meters(pts: list) -> tuple[list[float], list[float]]:
+    """轨迹点 → 以平均纬度为基准的米制平面坐标（等距圆柱近似）。"""
     lat0 = sum(p[0] for p in pts) / len(pts)
     kx = 111320.0 * abs(math.cos(math.radians(lat0)))
     xs = [p[1] * kx for p in pts]
     ys = [p[0] * 110540.0 for p in pts]
+    return xs, ys
+
+
+def track_budget(total_m: float) -> int:
+    """按里程算轨迹点数预算：每 10 m 一个点，短距离沿用 900，封顶 4000。
+
+    10 km → 1000 点，42 km → 4000 点，203 km → 4000 点（约 50 m/点）。
+    短活动（<9 km）仍拿 900 点，和旧口径一致；长活动不该被固定上限砍细。
+    """
+    if not total_m or total_m <= 0:
+        return TRACK_POINTS
+    return int(max(TRACK_POINTS, min(TRACK_POINTS_MAX, round(total_m / TRACK_STEP_M))))
+
+
+def _arc_resample(pts: list, keep: int) -> list:
+    """按**累计长度**等距抽 keep 个点（含首尾）。
+
+    以前按 DP 结果的下标等分：直路只留两端、弯道留了几十个点，再按索引
+    抽就会弯道密、直路稀——密度跟着拐点数量走，不是跟着路走。绕圈活动
+    每圈拐点数不同，点的疏密还会一圈一个样。
+    """
+    n = len(pts)
+    if keep <= 0 or n <= keep:
+        return list(pts)
+    xs, ys = _xy_meters(pts)
+    acc = [0.0] * n
+    for i in range(1, n):
+        acc[i] = acc[i - 1] + math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+    total = acc[-1]
+    if total <= 0:
+        return list(pts[:keep])
+    out = []
+    j = 0
+    for i in range(keep):
+        target = total * i / (keep - 1)
+        while j < n - 1 and acc[j] < target:
+            j += 1
+        out.append(pts[j])
+    return out
+
+
+def build_track(details: dict | None, *, keep: int | None = None,
+                pts: list | None = None) -> list[list[float]]:
+    """抽稀轨迹。`pts` 可直接给 [[lat, lon], ...]（从 `detail["route"]` 重建时用）。
+
+    `keep=None` 按轨迹总长取预算（`track_budget`）；给定 `keep` 则照旧固定点数。
+    """
+    if pts is None:
+        poly = ((details or {}).get("geoPolylineDTO") or {}).get("polyline") or []
+        pts = [[p["lat"], p["lon"]] for p in poly
+               if p.get("valid", True) and p.get("lat") is not None
+               and p.get("lon") is not None]
+    if len(pts) < 3:
+        return [list(p) for p in pts]
+    xs, ys = _xy_meters(pts)
+    if keep is None:
+        total = sum(math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+                    for i in range(1, len(pts)))
+        keep = track_budget(total)
+    if len(pts) <= keep:
+        return [list(p) for p in pts]
+    # 先按几何形状抽稀（保拐点），压不下来再按弧长等距抽——
+    # 两条都保形，和原来的「按索引等分」不是一回事。
     span = max(max(xs) - min(xs), max(ys) - min(ys))
     idx = _dp_keep(xs, ys, max(1.0, span * TRACK_TOL))
     thin = [pts[i] for i in idx]
     if len(thin) <= keep:
         return thin
-    # 极端情况（一路全是弯）再按弧长等距取 keep 个
-    step = len(thin) / keep
-    return [thin[min(int(i * step), len(thin) - 1)] for i in range(keep)]
+    return _arc_resample(thin, keep)
+
+
+def detail_track(detail: dict, *, keep: int | None = None) -> list:
+    """活动图/回放用的轨迹：优先用 `route` 里未抽稀的原始折线重抽。
+
+    `detail["track"]` 落库时被抽稀过，老缓存固定 900 点封顶——203 km 的
+    接力摊下来 225 m 才一个点，折线跨过弯道、多圈叠加就成了糊团。
+    `detail["route"]` 存的是完整 lat/lon 折线（佳明、高驰都落），所以老
+    活动不用重抓明细：route 比 track 密时按 `build_track` 的里程预算重建。
+    route 缺失或没更密（室内、旧高驰缓存）就用原来的 track。
+    """
+    track = detail.get("track") or []
+    rt = detail.get("route") or {}
+    lats, lons = rt.get("lat") or [], rt.get("lon") or []
+    n = min(len(lats), len(lons))
+    if n < 2 or n <= len(track):
+        return track
+    pts = [[float(lats[i]), float(lons[i])] for i in range(n)]
+    return build_track(None, pts=pts, keep=keep)
 
 
 def projector(track: list[list[float]], w: float, h: float, pad: float = 6.0):

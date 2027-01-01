@@ -586,7 +586,7 @@ def normalize(data: dict, activity_id: str, track: list | None = None) -> dict:
             # 间歇判定用：各组圈距/圈数（含手动计圈组），展示层不用
             "lap_groups": lap_groups,
             "series": {"points": act._thin(points, act.SERIES_POINTS)},
-            "track": act._thin(track_points, act.TRACK_POINTS),
+            "track": act.build_track(None, pts=track_points),
             "route": route.build(canonical),
             "weather": build_weather(data.get("weather")), "row_metrics": {k: v for k, v in row_metrics.items() if v is not None}}
 

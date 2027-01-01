@@ -50,6 +50,7 @@ import subprocess
 from pathlib import Path
 
 from . import brand as BR
+from .activity import detail_track as _detail_track
 from .activity import project, projector
 from .activity import resolve_training as _resolve_training
 from .card import _find_browser
@@ -284,7 +285,11 @@ def _pace_series(run: list, win: int = 8) -> list:
     k = 0
     for i, p in enumerate(run):
         d_i = p.get("dist") or 0.0
-        while k < i and (d_i - (run[k].get("dist") or 0.0)) > meters:
+        # 窗口最多回看到上一个点：长活动落库时序被抽稀到几十秒一个点
+        # （203 km 接力 600 点 ≈ 93 s/点，一步就 340 m > 240 m 窗口），
+        # 原来会一路推到 k==i、dd=0 全部变 None，整条配速曲线成空白
+        # （用户 2027-01-02 截图里「配速与心率」只剩零星几段就是这个）。
+        while k + 1 < i and (d_i - (run[k].get("dist") or 0.0)) > meters:
             k += 1
         dd = d_i - (run[k].get("dist") or 0.0)
         dt = (p.get("t") or 0) - (run[k].get("t") or 0)
@@ -680,7 +685,13 @@ def chart_svg(points: list, w: int, h: int, theme: dict | None = None,
     paces = ((_median_filter([1000 / p["spd"] if p.get("spd") else None for p in run], 3)
               if run[0].get("source") == "coros" else _median_filter(_pace_series(run, win=8), 3))
              if show_pace else [None] * len(run))
-    hrs = _smooth([p.get("hr") for p in run], 11)
+    # 心率平滑窗口跟着采样间隔走：1Hz / 十几秒一格的常规活动仍是 11 点；
+    # 抽稀到 90 s/点的超长活动若还按 11 点，等于 17 分钟一个平均，起伏全抹平。
+    _ts = [p["t"] for p in run]
+    _gaps = sorted(b - a for a, b in zip(_ts, _ts[1:]) if b > a)
+    _gap = _gaps[len(_gaps) // 2] if _gaps else 1.0
+    _hw = 11 if _gap <= 20 else max(3, min(11, int(round(200.0 / _gap)) | 1))
+    hrs = _smooth([p.get("hr") for p in run], _hw)
     # 海拔带：只在起伏够大时启用（判据与图例共用 ele_span）
     esp = ele_span(run)
     use_ele = esp is not None
@@ -1962,7 +1973,7 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     ele_lg = '　<em class="lg ele"></em>海拔' if ele_span(points) else ""
     # 脱敏在组装 HTML 之前做完：底图（含真实坐标）和照片（可能带位置）也一律不叠。
     # 出完 PNG 再打码是没用的——原始折线仍会留在 output/*.html 里。
-    track, mask_info = PV.mask_track(detail.get("track") or [], mode)
+    track, mask_info = PV.mask_track(_detail_track(detail), mode)
     if mode != PV.MODE_NONE:
         # trim 只是裁掉首尾，底图由调用方按**裁剪后**的轨迹取景，起终点不会入图；
         # hide 档完全隐藏轨迹，底图必须一起清掉。
@@ -2792,7 +2803,7 @@ def render(row: dict, detail: dict, out_png: Path, photo: Path | None = None,
     # 底图与隐私档位解耦：hide 不取；trim 用裁剪后的轨迹取景（起终点不入图），
     # 缓存键带档位后缀，避免与「原图」的底图混用。
     mapinfo = None
-    m_track, _ = PV.mask_track(detail.get("track") or [], mode)
+    m_track, _ = PV.mask_track(_detail_track(detail), mode)
     if (mode != PV.MODE_HIDE and use_map and len(m_track) >= 2
             and os.environ.get("GARMIN_MAP", "1") != "0"):
         from . import basemap as _bm

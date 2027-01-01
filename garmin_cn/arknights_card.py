@@ -581,10 +581,11 @@ def build(row: dict, detail: dict | None, photo=None, basemap=None,
     # 文案统一走 privacy.badge/note，和旧模板、其它皮肤保持同一套措辞。
     from . import privacy as PV
     mode = PV.normalize(privacy)
-    ll_all = _latlon(pts) or _latlon(d.get("track"))
-    if not ll_all:
-        _r = d.get("route") or {}
-        ll_all = [[la, lo] for la, lo in zip(_r.get("lat") or [], _r.get("lon") or [])]
+    # 轨迹点：走 detail_track（route 原始折线按里程预算重抽），老缓存 900 点
+    # 上限在超长活动里会把轨迹画糊；route 缺失时它自己退回 d["track"]。
+    from .activity import detail_track as _detail_track
+
+    ll_all = _latlon(pts) or _detail_track(d)
     if mode == PV.MODE_NONE:
         mask_ll, p_info = ll_all, {}
     else:

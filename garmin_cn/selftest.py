@@ -6933,6 +6933,56 @@ def run() -> int:
     for _needle in ("share_lap_km", "share_lap_custom_km", "exportActivity(id, mode, km)",
                     "secrets.corosPassword() ?: \"\",\n                            lapKm)"):
         assert _needle in _main_kt, f"分享弹窗的分圈距离没接上：{_needle!r}"
+    # ---- 超长活动轨迹采样（2027-01-02 用户报 203 km 接力「轨迹看不清」）------
+    # 旧口径固定 900 点：203 km 摊下来 225 m 才一个点，折线跨过弯道、上百圈
+    # 叠起来糊成一片。现在按里程给预算（每 10 m 一点、封顶 4000），画图时
+    # 还可从 route 里未抽稀的原始折线重建（老缓存不用重抓明细）。
+    import math as _m2
+    _ACTM = __import__("garmin_cn.activity", fromlist=["x"])
+    assert _ACTM.TRACK_POINTS == 900 and _ACTM.TRACK_POINTS_MAX >= 3000, \
+        "轨迹点数预算上限没放开"
+    assert (_ACTM.track_budget(5e3) == 900 and _ACTM.track_budget(42e3) > 2000
+            and _ACTM.track_budget(203e3) == _ACTM.TRACK_POINTS_MAX), \
+        "轨迹预算没按里程伸开（短活动仍 900、长活动到上限）"
+    _wrnd = __import__("random").Random(7)
+    _walk = []
+    for _wi in range(4000):
+        _wx = 120 * _m2.sin(_wi * 0.021) + _wrnd.uniform(-4, 4)
+        _wy = 80 * _m2.cos(_wi * 0.017) + _wrnd.uniform(-4, 4)
+        _walk.append([34.125 + _wy / 111320.0,
+                      108.833 + _wx / (111320.0 * _m2.cos(_m2.radians(34.125)))])
+    _wdense = _ACTM.build_track(None, pts=_walk)
+    assert _ACTM.TRACK_POINTS < len(_wdense) <= _ACTM.TRACK_POINTS_MAX, \
+        "长轨迹按里程重建后点数没有超过旧 900 点上限"
+    assert _ACTM.build_track(None, pts=_walk[:200]) == _walk[:200], \
+        "短于预算的轨迹不该再抽稀"
+    _wtr = _walk[::10]
+    _wrt = {"lat": [p[0] for p in _walk], "lon": [p[1] for p in _walk]}
+    _wgot = _ACTM.detail_track({"track": _wtr, "route": _wrt})
+    assert len(_wgot) > len(_wtr) * 2, "detail_track 没用 route 原始折线重建密集轨迹"
+    assert _ACTM.detail_track({"track": _wtr}) is _wtr, \
+        "缺 route 时应原样退回 track（室内/旧高驰缓存）"
+    assert _ACTM.detail_track({"track": _wtr, "route": {"lat": _wrt["lat"][:5],
+                                                        "lon": _wrt["lon"][:5]}}) is _wtr, \
+        "route 比 track 稀疏时不该退回 route"
+    _hwalk = _AC3.build_html(
+        {**_brow, "distance_m": 18224.0, "duration_s": 6000.0},
+        {"laps": _blap[:5], "source": "garmin", "lap_distance_m": 1000,
+         "series": {"points": _spts}, "track": _walk[::5][:800],
+         "route": _wrt})
+    _wpath = re.findall(r'<path d="(M[^"]*)"', _hwalk)
+    assert _wpath and max(p.count("L") for p in _wpath) > 900, \
+        "活动图没有用上密集轨迹（仍是老 900 点）"
+    # 稀疏时序点（长活动 600 点 ≈ 93 s/点）的配速窗口不能一路推到 dd=0：
+    # 之前整条配速线变 None，图上只剩零星几段（用户截图里的空曲线）。
+    _lpts = [{"t": i * 56702.0 / 599, "dist": i * 202700.0 / 599,
+              "spd": 3.4 + 0.4 * _m2.sin(i * 0.05),
+              "hr": 150 + 8 * _m2.sin(i * 0.04), "cad": 176} for i in range(600)]
+    _lps = [v for v in _AC3._pace_series(_lpts, win=8) if v]
+    assert len(_lps) > 550, "稀疏时序点算不出配速（窗口条件又把 dd 推成 0 了）"
+    _lch = _AC3.chart_svg(_lpts, 1008, 262)
+    assert "无配速数据" not in _lch and _lch.count("L") > 400, \
+        "超长活动稀疏时序点画不出连续配速/心率曲线"
     # 出图前那次刷新必须是「快速失败」：默认 30 秒 × 3 次重试会让离线时
     # 打开完整看板卡近两分钟，宁可 8 秒拿不到就退回库里的值。
     from garmin_cn import live as _L
