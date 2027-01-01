@@ -10290,6 +10290,16 @@ def run() -> int:
         assert len(set(_rpose_imgs.values())) == len(_RAR.POSES), \
             "有姿势渲染出来和别的姿势一样（没画上去）"
         assert _rpose_imgs["run"] == _rbase_png, "跑步姿势应等于默认定妆照"
+        # 画风一致守卫：每个姿势的着色像素量要和原稿同量级（别又手搓成火柴人）
+        _rarea = {}
+        for _pd in _rpose_imgs:
+            _pim = _PILImage.open(_io.BytesIO(_RAR.png_bytes(
+                dict(_RAR.DEFAULTS, pose=_pd)))).convert("RGBA")
+            _rarea[_pd] = sum(1 for _v in _pim.split()[3].tobytes() if _v > 128)
+        for _pd, _n in _rarea.items():
+            _ratio = _n / max(1, _rarea["run"])
+            assert 0.8 <= _ratio <= 1.2, \
+                f"姿势 {_pd} 像素量 {_n} 与基础跑姿 {_rarea['run']} 差太多（画风/粗细不一致）"
         for _pd in _rpose_imgs:
             for _gd in ("male", "female"):
                 for _sty in ("short", "long"):
