@@ -418,19 +418,34 @@ body { color:#DCE8EE; position:relative; background:#0C1115;
 
 
 def build(row: dict, detail: dict | None, photo=None, basemap=None,
-          privacy: str = "none") -> str:
+          privacy: str = "none", lap_km: float = 0.0) -> str:
     """按 v4 设计稿的版式生成整页 HTML。"""
     row = row or {}
     d = detail or {}
     laps = [l for l in (d.get("laps") or [])]
+    # 分享弹窗选的「每 N km 分圈」：只重画分圈表。后面的「后半程每 5 km 一块」
+    # 与步频/步幅曲线仍用手表原始圈（它们的口径本来就是 1 km 圈 / 5 km 块）。
+    _lap_custom = 0.0
+    _dlaps = laps
+    try:
+        from .actcard import _norm_lap_km, custom_laps
+
+        _lk_in = _norm_lap_km(lap_km)
+        if _lk_in:
+            _cl, _ck = custom_laps(laps, _lk_in,
+                                   (d.get("series") or {}).get("points") or [])
+            if _cl:
+                _dlaps, _lap_custom = _cl, _ck
+    except Exception:      # noqa: BLE001 - 切不出来就保持原始圈，不挡出图
+        _lap_custom, _dlaps = 0.0, laps
     # 合并过课表步骤的圈：一行 = 一个训练步骤（热身/工作/恢复/缓和），
     # 说「圈」会和佳明的「每公里」对不上，改用「段」
     try:
         from kernel import interval as _IV
 
-        _lap_unit = "段" if _IV.step_laps(laps) else "圈"
+        _lap_unit = "段" if (_IV.step_laps(laps) or _lap_custom) else "圈"
     except Exception:      # noqa: BLE001 - 内核缺失时退回「圈」，不影响出图
-        _lap_unit = "圈"
+        _lap_unit = "段" if _lap_custom else "圈"
     # 间歇课却只拿到整公里的圈：说明这份分圈是「按 1 km 切的」或设备没下发，
     # 标题上直说，别让用户对着 23 个「1.00 km」以为分组丢了。
     _lap_note = ""
@@ -598,16 +613,16 @@ def build(row: dict, detail: dict | None, photo=None, basemap=None,
                 or ("高德底图" if basemap else "无底图 · 自 GPS"))
 
     # ---------- 分圈 ----------
-    full = [l for l in laps if (l.get("dist_m") or 0) >= 900 and l.get("pace_s")]
-    ps = [l["pace_s"] for l in full] or [l["pace_s"] for l in laps if l.get("pace_s")] or [600]
+    full = [l for l in _dlaps if (l.get("dist_m") or 0) >= 900 and l.get("pace_s")]
+    ps = [l["pace_s"] for l in full] or [l["pace_s"] for l in _dlaps if l.get("pace_s")] or [600]
     pmin, pmax = min(ps), max(ps)
     best = -1
-    if laps:
-        best = min(range(len(laps)),
-                   key=lambda i: (laps[i].get("pace_s") or 9999)
-                   if (laps[i].get("dist_m") or 0) >= 900 else 9999)
+    if _dlaps:
+        best = min(range(len(_dlaps)),
+                   key=lambda i: (_dlaps[i].get("pace_s") or 9999)
+                   if (_dlaps[i].get("dist_m") or 0) >= 900 else 9999)
     lap_rows = []
-    for i, l in enumerate(laps):
+    for i, l in enumerate(_dlaps):
         p = l.get("pace_s") or 0
         # pmax 只统计 ≥900 m 的整圈，慢的短圈会算出负宽度（截图里就是缺口），钳住
         w = min(100.0, max(8.0, 16 + (pmax - p) / max(1, pmax - pmin) * 84))
@@ -619,6 +634,10 @@ def build(row: dict, detail: dict | None, photo=None, basemap=None,
             f'<span class="p">{_mmss(p)}</span>'
             f'<span class="h">{int(l.get("hr_avg") or 0)}</span>'
             f'<span class="c">{int(l.get("cad") or 0)}</span></div>')
+    # 分圈表头：自定义按距离分圈时写明段长，列名由「圈」改「段」
+    _lap_head = (f"每 {_lap_custom:g} km · {len(_dlaps)} 段" if _lap_custom
+                 else f"{len(_dlaps)} {_lap_unit}{_lap_note}")
+    _lap_col = "段" if _lap_custom else "圈"
 
     # ---------- 后半程：每 5 km 一块 ----------
     blocks, cur_d, cur_s = [], 0.0, 0.0
@@ -788,9 +807,9 @@ def build(row: dict, detail: dict | None, photo=None, basemap=None,
         # 对佳明的「每公里」，会以为我们算错了
         '<div class="card" style="margin-bottom:12px">'
         f'<div class="hd2"><span class="t">分圈</span>'
-        f'<span class="n">{len(laps)} {_lap_unit}{_lap_note}</span></div>'
+        f'<span class="n">{_lap_head}</span></div>'
         '<div class="plate lapwrap">'
-        '<div class="lh"><span class="i">圈</span><span class="d">距离</span>'
+        f'<div class="lh"><span class="i">{_lap_col}</span><span class="d">距离</span>'
         '<span class="b"></span><span class="p">配速</span>'
         '<span class="h">心率</span><span class="c">步频</span></div>'
         f'{"".join(lap_rows)}</div></div>'

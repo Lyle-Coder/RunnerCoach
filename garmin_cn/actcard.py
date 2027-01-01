@@ -1242,8 +1242,198 @@ def group_laps(laps: list[dict], max_rows: int = 11) -> list[dict]:
     return out
 
 
+# 自定义「按距离分圈」：分享弹窗选每 N 公里一段（0 = 跟随手表原始分圈）。
+# 范围只管住离谱值（小于 0.5 km 已细过多数手表圈、大于 100 km 一段都切不出），
+# 非法值当没传——宁可画原始分圈，也不画一张乱掉的表。
+LAP_KM_MIN = 0.5
+LAP_KM_MAX = 100.0
+
+
+def _fmt_km(km: float) -> str:
+    return f"{km:g}"
+
+
+def _norm_lap_km(v) -> float:
+    try:
+        x = float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(x) or x < LAP_KM_MIN or x > LAP_KM_MAX:
+        return 0.0
+    return x
+
+
+def group_laps_by_km(laps: list[dict], km: float) -> list[dict] | None:
+    """把佳明分圈按累计距离每 `km` 公里合成一段（最后零头单独一段）。
+
+    只在「手表圈比目标距离细得多」时拼：自动 1 km 圈按 5 km 一段就是
+    5 个手表圈求和，用时/距离/心率/步频都来自手表原值，配速 = 总用时 /
+    总距离，和手表自己的圈对得上。手动计圈的粗圈拆不开、或拼出来的段长
+    偏离目标超过 15%（圈粒度对不齐）→ 返回 None，让调用方换时序点或
+    保持原始分圈，绝不硬画一张对不上的表。距离不够超过一段也不切。
+    """
+    real = [l for l in laps
+            if (l.get("pace_s") or 0) > 0 and (l.get("dist_m") or 0) > 0
+            and (l.get("dur_s") or 0) > 0]
+    if len(real) < 2 or not km or km <= 0:
+        return None
+    target = km * 1000.0
+    total = sum(l["dist_m"] for l in real)
+    if total < target + 300:
+        # 不到一段多一点：切出来只有「整段 + 一丁点零头」，不如原始圈有信息
+        return None
+    # 手表圈本身就约等于目标距离（手动按 5 km 计圈，或目标 1 km 对上自动圈）：
+    # 每圈已经是现成的一段，只重编号，不必再拼/再拆
+    _ok_all = all(abs(l["dist_m"] - target) <= target * 0.15 for l in real[:-1])
+    _ok_last = (abs(real[-1]["dist_m"] - target) <= target * 0.15
+                or real[-1]["dist_m"] < target)
+    if _ok_all and _ok_last:
+        return [{
+            "idx": str(i + 1),
+            "dist_m": l["dist_m"], "dur_s": l["dur_s"],
+            "pace_s": l["pace_s"],
+            "hr_avg": l.get("hr_avg"), "cad": l.get("cad"),
+            "is_partial": bool(l["dist_m"] < target * 0.5),
+        } for i, l in enumerate(real)]
+    if max(l["dist_m"] for l in real) > target * 0.5:
+        # 单圈比半段还长，拼不出目标边界
+        return None
+    groups: list[list[dict]] = []
+    cur: list[dict] = []
+    cur_d = 0.0
+    for l in real:
+        cur.append(l)
+        cur_d += l["dist_m"]
+        # 手表圈的落库距离有 ±几米误差（5×999.6 = 4998 不是 5000），
+        # 按 98% 就算满一段，否则 5 km 会被多吃一圈变成「6.00 km」。
+        if cur_d >= target * 0.98:
+            groups.append(cur)
+            cur, cur_d = [], 0.0
+    if cur:
+        groups.append(cur)
+    if len(groups) < 2:
+        return None
+    # 除最后零头外，每段长度必须落在目标 ±15% 内：对不齐说明圈粒度太粗
+    for g in groups[:-1]:
+        gd = sum(l["dist_m"] for l in g)
+        if abs(gd - target) > target * 0.15:
+            return None
+    out: list[dict] = []
+    for i, g in enumerate(groups):
+        dist = sum(l["dist_m"] for l in g)
+        dur = sum(l["dur_s"] for l in g)
+        def weighted(key):
+            valid = [l for l in g if l.get(key) is not None and l["dur_s"] > 0]
+            return (sum(l[key] * l["dur_s"] for l in valid) /
+                    sum(l["dur_s"] for l in valid)) if valid else None
+        last = i == len(groups) - 1
+        out.append({
+            "idx": str(i + 1),
+            "dist_m": dist, "dur_s": dur,
+            "pace_s": dur / (dist / 1000) if dist > 50 else None,
+            "hr_avg": weighted("hr_avg"),
+            "cad": weighted("cad"),
+            # 最后零头不足半段才标残段（不参与最快/最慢，和佳明残圈同义）
+            "is_partial": bool(last and dist < target * 0.5),
+        })
+    return out
+
+
+def _laps_by_series(points: list[dict], km: float) -> list[dict] | None:
+    """用时序点按累计距离每 `km` 公里切段（手表圈粒度对不齐目标时用）。
+
+    点位入库前抽稀到约 600 个，但每点都带累计距离与时间，在目标里程处
+    线性插值出穿越时间；段内配速 = 段用时 / 段距离。没有距离/时间、点太少、
+    或采样间隔超过目标 1/4（边界时间插值误差大）→ None，宁可退回原始圈。
+    """
+    pts = [(float(p["dist"]), float(p["t"]), p) for p in points
+           if p.get("dist") is not None and p.get("t") is not None]
+    if len(pts) < 20 or not km or km <= 0:
+        return None
+    pts.sort(key=lambda x: x[0])
+    d0 = pts[0][0]
+    d1 = pts[-1][0]
+    total = d1 - d0
+    target = km * 1000.0
+    if total < target + 300:
+        return None
+    gaps = [pts[i + 1][0] - pts[i][0] for i in range(len(pts) - 1)]
+    if max(gaps) > target * 0.25:
+        return None
+
+    def _time_at(d: float) -> float:
+        lo, hi = 0, len(pts) - 1
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if pts[mid][0] < d:
+                lo = mid + 1
+            else:
+                hi = mid
+        if lo == 0:
+            return pts[0][1]
+        da, ta, _ = pts[lo - 1]
+        db, tb, _ = pts[lo]
+        return tb if db <= da else ta + (tb - ta) * (d - da) / (db - da)
+
+    # 末尾零头太短（<5% 段长）就并进最后一段：不单独出一行 0.0x km
+    tail_min = max(100.0, target * 0.05)
+    bounds = [d0]
+    k = 1
+    while d0 + k * target < d1 - tail_min:
+        bounds.append(d0 + k * target)
+        k += 1
+    bounds.append(d1)
+    if len(bounds) < 3:
+        return None
+    out: list[dict] = []
+    for i in range(len(bounds) - 1):
+        a, b = bounds[i], bounds[i + 1]
+        t_a, t_b = _time_at(a), _time_at(b)
+        dist = b - a
+        dur = max(0.0, t_b - t_a)
+        seg = [p for (dd, _t, p) in pts if a <= dd <= b]
+        hrs = [num(p.get("hr")) for p in seg if num(p.get("hr"))]
+        cads = [num(p.get("cad")) for p in seg
+                if num(p.get("cad")) and (num(p.get("spd")) or 0) >= 0.5]
+        last = i == len(bounds) - 2
+        out.append({
+            "idx": str(i + 1),
+            "dist_m": round(dist, 1), "dur_s": round(dur, 1),
+            "pace_s": round(dur / (dist / 1000), 1) if dist > 50 else None,
+            "hr_avg": round(sum(hrs) / len(hrs)) if hrs else None,
+            "cad": round(sum(cads) / len(cads), 1) if cads else None,
+            "is_partial": bool(last and dist < target * 0.5),
+        })
+    return out
+
+
+def custom_laps(laps: list[dict], km, points: list[dict] | None = None
+                ) -> tuple[list[dict] | None, float]:
+    """按用户选的 km 重切分圈，返回 (段列表, 实际段长 km)。
+
+    先拼手表圈（和手表口径一致），拼不齐（手动粗圈/非整公里目标）再退时序点。
+    段数超过长图上限时按整数倍再合并（否则又会被 App 导出截断），实际段长
+    如实返回，副标题里写明。切不出来返回 (None, 0.0)，调用方保持原始分圈。
+    """
+    km = _norm_lap_km(km)
+    if not km:
+        return None, 0.0
+    rows = group_laps_by_km(laps, km) or _laps_by_series(points or [], km)
+    if not rows or len(rows) < 2:
+        return None, 0.0
+    if len(rows) > LAP_ALL_ROWS:
+        k = math.ceil(len(rows) / LAP_GROUP_ROWS)
+        eff = km * k
+        rows2 = group_laps_by_km(laps, eff) or _laps_by_series(points or [], eff)
+        if not rows2:
+            return None, 0.0
+        rows, km = rows2, eff
+    return rows, km
+
+
 def lap_rows(laps: list[dict], theme: dict | None = None,
-             egg: dict | None = None, even: dict | None = None) -> str:
+             egg: dict | None = None, even: dict | None = None,
+             unit: str = "圈") -> str:
     """分圈表。`egg` 命中换彩虹，`even` 命中换白紫星（判定见 easteregg.py）。
 
     **不再合并圈**：10 圈以内一屏排得下，更多就向下堆叠（2026-12-01 用户要求）。
@@ -1330,7 +1520,7 @@ def lap_rows(laps: list[dict], theme: dict | None = None,
                 '<span class="lhr">心率</span><span class="lcad">踏频</span></div>')
         note = (f'平均 {kmh(avg):.1f}｜最快 {kmh(fast):.1f}｜最慢 {kmh(slow):.1f} km/h')
     else:
-        head = ('<div class="lhead"><span class="lid">圈</span><span class="ldist">距离</span>'
+        head = (f'<div class="lhead"><span class="lid">{unit}</span><span class="ldist">距离</span>'
                 '<span class="lbar"></span><span class="lpace">配速</span>'
                 '<span class="lhr">心率</span><span class="lcad">步频</span></div>')
         # 底部文字必须和行内标记同一口径：否则「最快 4'57"」会指向那行
@@ -1726,14 +1916,18 @@ def terrain_card(row: dict, detail: dict, theme: dict) -> str:
 def build_html(row: dict, detail: dict, photo: str | None = None,
                basemap: dict | None = None, title: str | None = None,
                privacy: str = PV.MODE_NONE, laps_pending: bool = False,
-               laps_login: bool = False) -> str:
+               laps_login: bool = False, lap_km: float = 0.0) -> str:
     """组装活动图 HTML。`privacy` 是分享脱敏档位，默认原图，绝不改旧调用方行为。
 
     `laps_pending` 只影响分圈卡的副标题（「自动圈 N 圈 · 待佳明补全」）：
     佳明对按组切的课是事后补分圈的，刚跑完那一刻只有 1 km 自动圈。
     不传时行为与以前完全一致。
+
+    `lap_km` 是分享弹窗选的「每 N 公里分圈」：只重画分圈表（不影响总距离/配速/
+    轨迹），0 = 跟随手表原始分圈；切不出来（粗圈/距离不够）时保持原样。
     """
     mode = PV.normalize(privacy)
+    _lap_km_in = _norm_lap_km(lap_km)
     row = SP.merged_row(row, detail)
     # 只有 arknights 皮肤下，跑步类才走设计稿模板；其他皮肤保持各自的导出图，
     # 这也是皮肤页那句「只影响界面；导出图片配色不变」的另一半：
@@ -1741,7 +1935,8 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     from . import arknights_card as _AKC
     from . import theme as _THx
     if _THx.current() == "arknights" and _AKC.can_handle(row):
-        return _AKC.build(row, detail, photo, basemap=basemap, privacy=mode)
+        return _AKC.build(row, detail, photo, basemap=basemap, privacy=mode,
+                          lap_km=_lap_km_in)
     source_label = "COROS 高驰" if detail.get("source") == "coros" else "Garmin"
     raw = row.get("raw")
     if isinstance(raw, str):
@@ -1753,7 +1948,16 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     s = detail.get("summary") or {}
     w = detail.get("weather") or {}
     laps = detail.get("laps") or []
+    raw_laps = laps
     points = ((detail.get("series") or {}).get("points")) or []
+    # 自定义按距离分圈：只在能真的切出目标段时替换显示用的 laps，
+    # 原始圈留给彩蛋判定/间歇识别（「每公里」口径的规则不能拿 5 km 段去套）。
+    lap_km_req = _lap_km_in
+    lap_custom = 0.0
+    if _lap_km_in:
+        _cl, _ck = custom_laps(raw_laps, _lap_km_in, points)
+        if _cl:
+            laps, lap_custom = _cl, _ck
     # 图例跟着泳道走：没有海拔带就别挂「海拔」两个字
     ele_lg = '　<em class="lg ele"></em>海拔' if ele_span(points) else ""
     # 脱敏在组装 HTML 之前做完：底图（含真实坐标）和照片（可能带位置）也一律不叠。
@@ -1865,10 +2069,13 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
     # 判定放在渲染之前，两条路径共用同一枚徽章。
     # 自动圈（佳明还没补全按组分圈）上不判彩蛋：那几圈不是用户分的组，
     # 「N 圈完美匀速」只会把「待佳明补全」的提示挤掉。
-    egg = EG.evaluate(laps, iv) if not laps_pending else None
-    # 「完美匀速」只在普通分圈卡上判：间歇课本来就该有快有慢，套「匀速」没意义。
-    even = (EG.evaluate_even(laps)
-            if (not iv and not egg and not laps_pending) else None)
+    egg = (EG.evaluate(raw_laps, iv)
+           if not laps_pending and not lap_custom else None)
+    # 「完美匀速」只在普通分圈卡上判：间歇课本来就该有快有慢，套「匀速」没意义；
+    # 自定义按距离分圈也不套（徽章写「N 圈」，和 5 km 一段的表格对不上）。
+    even = (EG.evaluate_even(raw_laps)
+            if (not iv and not egg and not laps_pending and not lap_custom)
+            else None)
     # 爬楼课：距离是楼层折算的，配速/步幅/每公里这些口径对它没有意义。
     # 判据是间歇结构首档叫「爬升」——不是靠活动名或运动类型猜。
     stair = False
@@ -1913,8 +2120,14 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
         # 12 而不是 10：10 公里跑者正好 11 圈，卡在阈值上会被合成「每 2 圈」，
         # 和佳明 App 的每公里对不上（用户报「分圈配速和佳明不一样」，先从这里来）。
         _lk = (math.ceil(n_real / LAP_GROUP_ROWS)
-               if n_real > LAP_ALL_ROWS else 0)
-        if laps_pending:
+               if n_real > LAP_ALL_ROWS and not lap_custom else 0)
+        if lap_custom:
+            lap_title = "分圈"
+            lap_sub = f"每 {_fmt_km(lap_custom)} km · {n_real} 段"
+            if lap_custom > lap_km_req + 1e-6:
+                # 段数超长图上限时按整数倍再合并：如实写出来，不偷偷改粒度
+                lap_sub += f"（{_fmt_km(lap_km_req)} km 超出画布，自动合并）"
+        elif laps_pending:
             # 用户按组掐了表，但佳明还没把这节课的分圈补全（只有 1 km 自动圈）。
             # 直说「这是自动圈、还在等佳明」比默默画成「每公里」好——否则
             # 用户以为我们把他的分组弄丢了（2026-12-03 报的就是这个）。
@@ -1934,11 +2147,11 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
         else:
             lap_title, lap_sub = ("分圈" if SP.family(row.get("type")) == "bike" else "每公里"), f"{n_real} 圈"
         if is_coros and detail.get("lap_distance_m") != 1000 and n_real > 1 \
-                and not _lk:
+                and not _lk and not lap_custom:
             lap_title, lap_sub = "分圈", f"{n_real} 圈"
         lap_html = lap_rows(
             group_laps(laps, max_rows=LAP_GROUP_ROWS) if _lk else laps,
-            th, egg=egg, even=even)
+            th, egg=egg, even=even, unit="段" if lap_custom else "圈")
     if bike_iv:
         from .cycling import interval_html
         lap_title, lap_sub = "骑行功率间歇", f'{bike_iv["sets"]} 组 · 按功率区分工作与恢复'

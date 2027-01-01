@@ -5030,6 +5030,75 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
         val saved = prefs.getString("share_privacy", "trim") ?: "trim"
         val found = PRIVACY_MODES.indexOf(saved)
         var checked = if (found >= 0) found else 1
+        // 分圈距离（只重画这张活动图的分圈表，不影响总距离/配速/轨迹）：
+        // 0 = 跟随手表原始分圈；1/2/5/10 km 预设；-1 = 自定义。选过的记在
+        // gc_prefs.share_lap_km，下次默认沿用（用户 2027-01-02 要按 5 km 分圈）。
+        val savedKm = prefs.getFloat("share_lap_km", 0f).toDouble()
+        val presetKm = doubleArrayOf(0.0, 1.0, 2.0, 5.0, 10.0)
+        val isPreset = { v: Double -> presetKm.any { kotlin.math.abs(it - v) < 1e-6 } }
+        var lapPick = when {
+            savedKm <= 0.0 -> 0.0
+            isPreset(savedKm) -> savedKm
+            else -> -1.0
+        }
+        var customVal = if (savedKm > 0.0 && !isPreset(savedKm)) savedKm
+            else prefs.getFloat("share_lap_custom_km", 5f).toDouble()
+        val lapBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun paintChip(tv: TextView, on: Boolean) {
+            tv.setTextColor(if (on) ArkTheme.onAccent else ArkTheme.ink)
+            tv.background = GradientDrawable().apply {
+                cornerRadius = dp(9).toFloat()
+                setColor(if (on) ArkTheme.accent else android.graphics.Color.TRANSPARENT)
+                if (!on) setStroke(1, ArkTheme.alpha(ArkTheme.ink, 0.24f))
+            }
+        }
+        lapBox.addView(TextView(this).apply {
+            text = "分圈距离（只影响这张图的分圈表）"
+            textSize = 13f
+            setTextColor(ArkTheme.ink2)
+            setPadding(0, 0, 0, dp(4))
+        })
+        val edit = EditText(this).apply {
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = "自定义公里数（0.5–100）"
+            setText(customVal.toString())
+            visibility = if (lapPick == -1.0) View.VISIBLE else View.GONE
+        }
+        val opts = listOf(
+            0.0 to "跟随手表", 1.0 to "每 1 km", 2.0 to "每 2 km",
+            5.0 to "每 5 km", 10.0 to "每 10 km", -1.0 to "自定义"
+        )
+        val chipViews = mutableListOf<Pair<Double, TextView>>()
+        var chipRow: LinearLayout? = null
+        opts.forEachIndexed { idx, (v, lab) ->
+            if (idx % 3 == 0) {
+                chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                lapBox.addView(chipRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    topMargin = if (idx == 0) dp(2) else dp(6)
+                })
+            }
+            val chip = TextView(this).apply {
+                text = lab
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, dp(8))
+                setSingleLine(true)
+            }
+            paintChip(chip, lapPick == v)
+            chip.setOnClickListener {
+                lapPick = v
+                chipViews.forEach { (pv, tv) -> paintChip(tv, pv == lapPick) }
+                edit.visibility = if (lapPick == -1.0) View.VISIBLE else View.GONE
+            }
+            val lp = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+            lp.marginEnd = if (idx % 3 == 2) 0 else dp(6)
+            chipRow?.addView(chip, lp)
+            chipViews.add(v to chip)
+        }
+        lapBox.addView(edit, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
         ArkDialog(this)
             .setTitle("分享时如何显示轨迹")
             .setMessage(
@@ -5037,6 +5106,7 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
                     "设置地图密钥后，底图会按保留的轨迹取景。隐藏轨迹时也会隐藏地图。\n\n" +
                     "回放视频在后台生成，可在「我的 → 导出文件」查看进度。"
             )
+            .setView(lapBox)
             .setSingleChoiceItems(PRIVACY_LABELS, checked) { _, which -> checked = which }
             .setNeutralButton("更多") { _, _ ->
                 prefs.edit().putString("share_privacy", PRIVACY_MODES[checked]).apply()
@@ -5045,9 +5115,22 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
             .setNegativeButton("取消", null)
             .setPositiveButton("生成并分享") { _, _ ->
                 val mode = PRIVACY_MODES[checked]
-                prefs.edit().putString("share_privacy", mode).apply()
-                Log.d(TAG, "share privacy=$mode")
-                exportActivity(id, mode)
+                var km = lapPick
+                var bad = false
+                if (lapPick == -1.0) {
+                    val v = edit.text.toString().trim().toDoubleOrNull()
+                    if (v == null || v < 0.5 || v > 100.0) bad = true else km = v
+                }
+                if (bad) {
+                    toast("自定义分圈距离填 0.5–100 公里")
+                } else {
+                    val ed = prefs.edit().putString("share_privacy", mode)
+                        .putFloat("share_lap_km", km.toFloat())
+                    if (lapPick == -1.0) ed.putFloat("share_lap_custom_km", km.toFloat())
+                    ed.apply()
+                    Log.d(TAG, "share privacy=$mode lap_km=$km")
+                    exportActivity(id, mode, km)
+                }
             }
             .show()
     }
@@ -5084,7 +5167,8 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
         }
     }
 
-    /** 单次活动图：先出 HTML（画布 1080×2250），再截成 1080×1920 的 PNG 分享。 */    private fun exportActivity(id: String, privacy: String = "trim") {
+    /** 单次活动图：先出 HTML（画布 1080×2250），再截成 1080×1920 的 PNG 分享。 */
+    private fun exportActivity(id: String, privacy: String = "trim", lapKm: Double = 0.0) {
         if (port == 0) {
             toast("还在启动，稍等一下")
             return
@@ -5094,9 +5178,11 @@ background:$accH;color:$onAccH;font-size:14px;font-weight:600;text-decoration:no
             // 第 5 个参数是分享脱敏档位；第 6/7 个是高驰凭据——高驰活动的明细
             // 走高驰接口抓，绝不能弹佳明登录框（旧内核只有 4 个形参，
             // 所以这个 APK 必须与新 Python 内核一起打包：sync_python.bat）。
+            // 第 8 个是分圈距离（0 = 跟随手表），只重画分圈表。
             val r = apiCall("act_card_html", id, null, secrets.email(),
                             secrets.password(), privacy,
-                            secrets.corosEmail() ?: "", secrets.corosPassword() ?: "")
+                            secrets.corosEmail() ?: "", secrets.corosPassword() ?: "",
+                            lapKm)
             ui {
                 if (!r.optBoolean("ok")) {
                     busy(false)

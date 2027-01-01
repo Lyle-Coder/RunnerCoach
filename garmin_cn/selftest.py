@@ -6875,6 +6875,64 @@ def run() -> int:
                                     "lap_distance_m": 1000})
     assert _bh60.count('class="lrow') == 60 and "圈合并" not in _bh60, \
         "60 圈以内应保持 1:1 分圈"
+    # 自定义按距离分圈（分享弹窗选「每 5 km」）：203 个 1 km 圈 → 40 段 5 km
+    # + 末尾 3 km 零头 = 41 段，副标题写明段长，列名改「段」（用户 2027-01-02 要）
+    _c5, _ck5 = _AC3.custom_laps(_blap, 5.0, [])
+    assert _ck5 == 5.0 and len(_c5) == 41, "203 个 1 km 圈按 5 km 应切 41 段"
+    assert abs(_c5[0]["dist_m"] - 5000.0) < 1.0 and abs(_c5[-1]["dist_m"] - 3000.0) < 1.0, \
+        "5 km 分段距离不对（首段应 5000 m、末段 3000 m）"
+    _bh5 = _AC3.build_html(_brow, {"laps": _blap, "source": "garmin",
+                                   "lap_distance_m": 1000}, lap_km=5.0)
+    assert _bh5.count('class="lrow') == 41 and "每 5 km · 41 段" in _bh5 \
+        and '<span class="lid">段</span>' in _bh5, "5 km 分圈没按段渲染/没写段长"
+    assert "圈合并" not in _bh5, "自定义分圈不该再叠自动按圈合并的提示"
+    _bhm = _AC3.build_html(_brow, {"laps": _blap[:42], "source": "garmin",
+                                   "lap_distance_m": 1000}, lap_km=5.0)
+    assert _bhm.count('class="lrow') == 9 and "每 5 km · 9 段" in _bhm, \
+        "全马 42 圈按 5 km 应为 8 段整 + 2.195 km 零头 = 9 段"
+    # 选 1 km 画 203 圈会超长图上限 → 自动再合并到 7 km 并如实写明
+    _bh1 = _AC3.build_html(_brow, {"laps": _blap, "source": "garmin",
+                                   "lap_distance_m": 1000}, lap_km=1.0)
+    assert _bh1.count('class="lrow') <= _AC3.LAP_GROUP_ROWS \
+        and "每 7 km · 29 段" in _bh1 and "1 km 超出画布，自动合并" in _bh1, \
+        "超长图上限的自定义分圈没有自动合并/没写明"
+    # 非整公里目标（2.5 km）1 km 圈拼不齐 → 退回时序点切段（4 段 × 2.5 km）
+    _spts = [{"dist": i * 10000.0 / 600, "t": i * 300.0 / 600,
+              "hr": 150, "cad": 175, "spd": 3.0} for i in range(601)]
+    _s25 = _AC3.build_html(_brow, {"laps": _blap[:10], "source": "garmin",
+                                   "lap_distance_m": 1000,
+                                   "series": {"points": _spts}}, lap_km=2.5)
+    assert _s25.count('class="lrow') == 4 and "每 2.5 km · 4 段" in _s25 \
+        and _s25.count("2.50 km") >= 4, "2.5 km 分圈没用时序点切出 4 段"
+    # 方舟皮肤的活动图同样吃这个选项（分圈表换 5 km 段，其它区块仍用手表圈）
+    _hark = __import__("garmin_cn.arknights_card", fromlist=["x"]).build(
+        {**_brow, "distance_m": 10000.0, "duration_s": 3000.0},
+        {"laps": _blap[:10], "source": "garmin", "lap_distance_m": 1000,
+         "series": {"points": _spts}, "summary": {}}, lap_km=5.0)
+    assert _hark.count('class="lap') == 2 and "每 5 km · 2 段" in _hark \
+        and '<span class="i">段</span>' in _hark, "方舟卡没接自定义分圈"
+    # 粗圈（2 km 一圈）切 5 km 拼不齐且有时序点也不够细 → 保持原始圈不硬切
+    _coarse = [{"idx": i + 1, "dist_m": 2000.0, "dur_s": 600.0,
+                "pace_s": 300.0, "hr_avg": 150, "cad": 174} for i in range(10)]
+    assert _AC3.custom_laps(_coarse, 5.0, None)[0] is None, \
+        "2 km 粗圈按 5 km 本该切不出来（不许硬凑）"
+    # 非法值（过小/过大/非数字）当没传，退回默认（203 圈按 7 圈合并 = 29 行）
+    for _bad in (0.1, 200, "abc", None, -5):
+        _hbad = _AC3.build_html(_brow, {"laps": _blap, "source": "garmin",
+                                        "lap_distance_m": 1000}, lap_km=_bad)
+        assert _hbad.count('class="lrow') == 29 and "圈合并" in _hbad, \
+            f"非法分圈距离 {_bad!r} 没被忽略"
+    # 入口签名：act_card_html 末尾收 lap_km（旧 APK 不传时默认 0 不受影响）
+    import inspect as _insp
+    _sig = _insp.signature(__import__("garmin_cn.appapi", fromlist=["x"]).act_card_html)
+    assert "lap_km" in _sig.parameters and _sig.parameters["lap_km"].default == 0.0, \
+        "act_card_html 没收 lap_km / 默认值不是 0"
+    # 分享弹窗的原生选择器必须真的把选中的距离传下去（否则选了也白选）
+    _main_kt = (ROOT / "android/app/src/main/java/mm/runnercoach/app/MainActivity.kt"
+                ).read_text(encoding="utf-8")
+    for _needle in ("share_lap_km", "share_lap_custom_km", "exportActivity(id, mode, km)",
+                    "secrets.corosPassword() ?: \"\",\n                            lapKm)"):
+        assert _needle in _main_kt, f"分享弹窗的分圈距离没接上：{_needle!r}"
     # 出图前那次刷新必须是「快速失败」：默认 30 秒 × 3 次重试会让离线时
     # 打开完整看板卡近两分钟，宁可 8 秒拿不到就退回库里的值。
     from garmin_cn import live as _L
@@ -8751,8 +8809,8 @@ def run() -> int:
     assert _hex(_surf) == _hex(_bg.split('android:gravity="center"')[0]), \
         "开屏两层背景的渐变色值漂移了"
     # 发版守卫：versionCode 只能往上走，防止改包号时漏掉这一处或回退。
-    # 每次发版要同步改这里（本次 2.2.10 → 2.2.11：年报送达通知点开直达 /year）。
-    assert 'versionCode = 290' in (
+    # 每次发版要同步改这里（本次 2.2.11 → 2.2.12：活动图分享可选按距离分圈）。
+    assert 'versionCode = 291' in (
         ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
     # 佳明续签只能在 App 里做：服务器出网会被 Cloudflare 挑战（403 cf-mitigated）。
     # 原生侧挂一个隐藏 WebView 走一趟登录页换票；这两处任一被删，续签就静默失效。

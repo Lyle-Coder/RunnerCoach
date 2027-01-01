@@ -5984,7 +5984,8 @@ def _spl_note(store, aid: str, detail: dict) -> None:
 def act_card_html(activity_id: str, title: str | None = None,
                   email: str | None = None, password: str | None = None,
                   privacy: str = "none",
-                  coros_email: str = "", coros_password: str = "") -> dict:
+                  coros_email: str = "", coros_password: str = "",
+                  lap_km: float = 0.0) -> dict:
     """单次活动图的 HTML（布局基准 1160×2250，成品统一 1080×1920），PNG 交给 WebView 截。
 
     `privacy` 是分享脱敏档位：`none` 原图 / `trim` 首尾各裁 200 m /
@@ -5995,6 +5996,9 @@ def act_card_html(activity_id: str, title: str | None = None,
     `coros_email/coros_password` 是高驰凭据：活动行带 source=coros 时走高驰
     明细接口（GPX 轨迹 + frequencyList/lapList），绝不弹佳明登录框；token
     过期就用它们静默重登一次。旧 APK 不传也兼容（届时提示登录高驰）。
+
+    `lap_km` 是分享弹窗选的「每 N 公里分圈」（0 = 跟随手表原始分圈）：
+    只重画分圈表，旧 APK 只传 7 个参数时行为不变。
 
     `height=2250` 只表示 HTML 需要多高的画布，不是成品尺寸；App 会按
     `export_*` 把内容等比收进 9:16，避免分享面板对超长图二次裁切。
@@ -6205,7 +6209,8 @@ def act_card_html(activity_id: str, title: str | None = None,
                             and _IV.auto_laps((detail.get("laps") or []),
                                               detail.get("lap_distance_m")))
         html = build_html(row, detail, None, bm, title, privacy=mode,
-                          laps_pending=laps_pending, laps_login=spl_login)
+                          laps_pending=laps_pending, laps_login=spl_login,
+                          lap_km=lap_km)
         from . import exporttheme as _ET
         from . import theme as _TH
 
