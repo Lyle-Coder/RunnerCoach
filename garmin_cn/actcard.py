@@ -2153,11 +2153,12 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
 <div class="page" data-gc-canvas data-gc-privacy="{mode}">
   {egg_badge}
   <div class="{head_cls}">
+    <div class="hsig">{_RSIG.html(2, name_color="#D3DBE4", name_size=22, max_name_px=168, gap=10)}</div>
     <div class="hleft">
       <div class="hname">{esc(title or row.get("name"))}</div>
       <div class="hsub">{esc(date_txt)} {esc(wd)}{time_txt}{(' · <span class="env">' + esc(weather_txt) + '</span>') if weather_txt else ''}</div>
     </div>
-    <div class="hright">{_RSIG.html(1, name_color="#D3DBE4", name_size=19, max_name_px=150)}<div class="htag">{htag_html}</div></div>
+    <div class="htag">{htag_html}</div>
   </div>
 
   <div class="hero">
@@ -2299,7 +2300,7 @@ body{width:var(--page-w);overflow:hidden;background:#0F1319;
    行高/换行表现不一致），改成 max-height + overflow:hidden，行为稳定。
    0.6.10：抬头的角标去掉（页脚左下角保留），左侧只剩标题与副标题；
    nowrap + min-width:0 仍让长标题自己收缩/换行，标签固定在原位。 */
-.head{display:flex;align-items:flex-end;justify-content:space-between;
+.head{display:flex;align-items:center;justify-content:space-between;
   gap:16px;flex-wrap:nowrap}
 .hleft{flex:1 1 460px;min-width:0}
 .hname{font-size:36px;font-weight:700;letter-spacing:.5px;line-height:1.3;
@@ -2312,7 +2313,7 @@ body{width:var(--page-w);overflow:hidden;background:#0F1319;
   overflow-wrap:anywhere;word-break:break-word;
   max-height:calc(19px * 1.5 * 2);overflow:hidden}
 .hsub .env{font-size:17px;color:#7C8A99}
-.hright{display:flex;align-items:center;gap:14px;flex:none;min-width:0}
+.hsig{flex:none;display:flex;align-items:center}
 .htag{flex:none;white-space:nowrap;font-size:19px;color:var(--tagfg);
   border:1px solid var(--tagbd);background:var(--tagbg);
   padding:7px 16px;border-radius:24px}

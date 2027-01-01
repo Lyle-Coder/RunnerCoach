@@ -910,7 +910,7 @@ h1{{font-size:44px;line-height:1.12;font-weight:800;letter-spacing:1px;color:#F4
         <div class="big">{big}</div>
         <div class="chips">{"".join(chips)}</div>
       </div>
-      <div class="hright">{_RSIG.html(1, name_color="#D6E2EF", name_size=17, max_name_px=150)}{seal}</div>
+      <div class="hright">{_RSIG.html(2, name_color="#D6E2EF", name_size=20, max_name_px=170, gap=10)}{seal}</div>
     </div>
 
     <div class="strip">{tiles_html}</div>

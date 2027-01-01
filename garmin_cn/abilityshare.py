@@ -426,7 +426,7 @@ def build_html(data: dict) -> str:
     <span class="logo">RC</span>
     <span class="bt"><b>RUNNERCOACH</b><i>跑者能力画像 · RUNNER PROFILE</i></span>
   </div>
-  {_RSIG.html(1, name_color="#C9DCE6", name_size=15, max_name_px=130)}
+  {_RSIG.html(2, name_color="#DCECF4", name_size=20, max_name_px=160, gap=10)}
   <div class="hd-r num">截至 <b>{_esc(meta.get("date") or "")}</b> · 近 90 天 <b>{int(round(_num(meta.get("n_runs_90"))))}</b> 次 · <b>{_num(meta.get("total_km_90")):.0f}</b> km · <b>{_num(meta.get("total_h_90")):.0f}</b> h</div>
 </header>
 
@@ -535,20 +535,20 @@ CSS = r"""*{margin:0;padding:0;box-sizing:border-box}
 html,body{width:1080px;height:1920px;overflow:hidden;background:#070C11}
 body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif;-webkit-font-smoothing:antialiased}
 .num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.frame{width:1080px;height:1920px;padding:36px 44px 28px;display:flex;flex-direction:column;gap:16px;
+.frame{width:1080px;height:1920px;padding:30px 44px 28px;display:flex;flex-direction:column;gap:16px;
   background:
     radial-gradient(760px 440px at 84% -8%,rgba(27,131,153,.28),transparent 70%),
     radial-gradient(560px 320px at -6% 102%,rgba(27,131,153,.10),transparent 70%),
     #070C11}
 
 /* ---------- header ---------- */
-.hd{flex:none;height:48px;display:flex;align-items:center;justify-content:space-between}
+.hd{flex:none;height:86px;display:flex;align-items:center;justify-content:space-between}
 .brand{display:flex;align-items:center;gap:12px}
 .logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#4EC4D6,#1B8399);color:#04141A;font-size:16.5px;font-weight:800;letter-spacing:.5px;display:flex;align-items:center;justify-content:center}
 .bt{display:flex;align-items:baseline;gap:10px}
 .bt b{font-size:15.5px;font-weight:700;letter-spacing:2.6px;color:#DCEAF2}
 .bt i{font-style:normal;font-size:13.5px;letter-spacing:1px;color:#7E9AA8}
-.hd>.rs-sig{margin-left:18px;margin-right:auto}
+.hd>.rs-sig{margin-left:16px;margin-right:auto}
 .hd-r{font-size:13px;color:#7E9AA8;letter-spacing:.3px;white-space:nowrap}
 .hd-r b{color:#C9DCE6;font-weight:600}
 

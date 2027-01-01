@@ -295,7 +295,7 @@ body { color:#DCE8EE; position:relative; background:#0C1115;
 .head::after { content:""; position:absolute; right:0; bottom:-1px;
   width:84px; height:3px; background:#4EC4D6; }
 .head .nm { flex:1; font-size:38px; font-weight:600; letter-spacing:1px; color:#F2F8FB; }
-.head .hr { display:flex; align-items:center; gap:12px; flex:none; }
+.head .hr { display:flex; align-items:center; gap:12px; flex:none; margin:-8px 0; }
 .head .badge { flex:none; font-size:15px; letter-spacing:3px; color:#EAF6F8;
   background:#1B8399; padding:6px 14px 8px;
   clip-path:polygon(0 0,100% 0,100% 100%,8px 100%,0 calc(100% - 8px)); }
@@ -692,7 +692,7 @@ def build(row: dict, detail: dict | None, photo=None, basemap=None,
         '<div class="head"><div>'
         f'<div class="nm">{row.get("name") or "跑步"}</div>'
         f'<div class="sub">{daytxt}{wxline}</div></div>'
-        f'<div class="hr">{_RSIG.html(1, name_color="#EAF6F8", name_size=17, max_name_px=140)}'
+        f'<div class="hr">{_RSIG.html(2, name_color="#EAF6F8", name_size=20, max_name_px=150, gap=10)}'
         '<div class="badge">跑步</div></div></div>'
         # 五格
         '<div class="card five"><div class="lft">'
