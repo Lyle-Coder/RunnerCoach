@@ -10235,7 +10235,7 @@ def run() -> int:
     _RAR_old_path = _RAR.PATH
     _RAR.PATH = _pl.Path(_tf.gettempdir()) / f"_rc_runner_{__import__('os').getpid()}.json"
     try:
-        assert len(_RAR.GROUPS) == 12 \
+        assert len(_RAR.GROUPS) == 13 \
             and set(_RAR.DEFAULTS) == {k for k, _, _ in _RAR.GROUPS}, \
             "跑者形象的选项分组 / 默认值不完整"
         _rdef = _PILImage.open(_io.BytesIO(_RAR.png_bytes(_RAR.DEFAULTS)))
@@ -10265,6 +10265,39 @@ def run() -> int:
             assert all(0 <= _x < 36 and 0 <= _y < 43 and _c in ("h", "H")
                        for (_x, _y), _c in _cells.items()), \
                 f"发型 {_st} 的像素越界或不是发色"
+        # 2027-01-01 追加：姿势模板（跑步/冲刺/完赛/站立/挥手）
+        assert "pose" in _RAR.DEFAULTS and _RAR.DEFAULTS["pose"] == "run", \
+            "姿势默认值应为跑步（老用户形象不变）"
+        assert len(_RAR.POSES) >= 5 \
+            and set(_RAR.POSE_ROWS) == {p["id"] for p in _RAR.POSES} - {"run"}, \
+            "姿势选项 / 姿势部位图不完整"
+        for _ps, _prows in _RAR.POSE_ROWS.items():
+            assert len(_prows) == 43 and all(len(r) == 36 for r in _prows), \
+                f"姿势 {_ps} 不是 43 行 36 字符"
+            # 头部与躯干的既有像素必须原位保留（只允许在空白处多出手臂），
+            # 否则发型叠加 / 墨镜·号码布开关 / 女生收腰这些按坐标打的补丁会错位
+            _core = [(x, y) for y in range(8) for x in range(13, 26)
+                     if _RAR.PARTS_ROWS[y][x] != "."]
+            _core += [(x, y) for y in range(8, 22) for x in range(14, 23)
+                      if _RAR.PARTS_ROWS[y][x] != "."]
+            for _px, _py in _core:
+                assert _prows[_py][_px] == _RAR.PARTS_ROWS[_py][_px], \
+                    f"姿势 {_ps} 动了头/躯干 ({_px},{_py})"
+        _rpose_imgs = {}
+        for _pd, _pnm in ((x["id"], x["name"]) for x in _RAR.POSES):
+            _rpose_imgs[_pd] = _RAR.png_b64(dict(_RAR.DEFAULTS, pose=_pd))
+            assert _RAR.clean({"pose": _pd})["pose"] == _pd, f"姿势 {_pd} 无效"
+        assert len(set(_rpose_imgs.values())) == len(_RAR.POSES), \
+            "有姿势渲染出来和别的姿势一样（没画上去）"
+        assert _rpose_imgs["run"] == _rbase_png, "跑步姿势应等于默认定妆照"
+        for _pd in _rpose_imgs:
+            for _gd in ("male", "female"):
+                for _sty in ("short", "long"):
+                    _pim2 = _PILImage.open(_io.BytesIO(_RAR.png_bytes(
+                        dict(_RAR.DEFAULTS, pose=_pd, gender=_gd, style=_sty))))
+                    assert _pim2.size == (72, 86) and _pim2.mode == "RGBA", \
+                        f"姿势 {_pd}+{_gd}+{_sty} 渲染异常"
+        assert not _RAR.save({"pose": "不存在"}).get("ok"), "非法姿势应被拒绝"
         # 2026-12-31 追加：跑鞋拆三层（鞋面 15 / 鞋底 11 / 袜子 8）自由组合
         assert len(_RAR.UPPERS) >= 10 and len(_RAR.SOLES) >= 8 and len(_RAR.SOCKS) >= 6, \
             "跑鞋三层颜色选项不够"
@@ -10305,9 +10338,10 @@ def run() -> int:
             pass
     _rp_app = _RUI.page(web=False)
     _rp_web = _RUI.page(web=True)
-    assert 'id="rnr-pv"' in _rp_app and _rp_app.count('class="rnr-grp"') == 12 \
-        and 'action="/__runner"' in _rp_app and 'data-k="top"' in _rp_app, \
-        "跑者形象页缺预览图 / 12 组选项 / 本机表单"
+    assert 'id="rnr-pv"' in _rp_app and _rp_app.count('class="rnr-grp"') == 13 \
+        and 'action="/__runner"' in _rp_app and 'data-k="top"' in _rp_app \
+        and 'data-k="pose"' in _rp_app and 'data-v="finish"' in _rp_app, \
+        "跑者形象页缺预览图 / 13 组选项 / 姿势组 / 本机表单"
     assert 'action="/app/runner"' in _rp_web and 'href="/app/me"' in _rp_web, \
         "网页版跑者形象页表单没指向 /app/runner"
     assert "我的跑者" in _mep and 'href="/me/runner"' in _mep, \

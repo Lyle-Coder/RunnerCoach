@@ -3,9 +3,9 @@
 
 - 上面一块舞台展示当前形象（72×86 像素图按 6× 最近邻放大，image-rendering:
   pixelated 保像素块，和年报里的小人完全同一套数据）。
-- 下面 8 组选项（肤色 / 发色 / 背心 / 短裤 / 跑鞋 / 帽子 / 墨镜 / 号码布），
-  点一下即保存：有 JS 时 `fetch` 提交并原地换图（不刷新、不跳回顶部）；
-  没有 JS 时退化为普通表单 POST（303 回本页）。
+- 下面 13 组选项（体型 / 姿势 / 肤色 / 发型 / 发色 / 背心 / 短裤 / 鞋面 /
+  鞋底 / 袜子 / 帽子 / 墨镜 / 号码布），点一下即保存：有 JS 时 `fetch` 提交并
+  原地换图（不刷新、不跳回顶部）；没有 JS 时退化为普通表单 POST（303 回本页）。
 - 保存位置 `HOME/data/runner.json`（`runnerart.save`），`yearart.runner()` 读它，
   所以年报封面 / 结尾屏 / 一图流会自动跟随，不用另点「应用」。
 """
@@ -90,9 +90,9 @@ box.addEventListener('click',function(ev){
 def _swatch(key: str, c: dict) -> str:
     """小圆点：主色 + 点缀色；「不戴」类选项给一个虚线空圈。
 
-    体型 / 发型是文字选项（没有单色可点），不画圆点。
+    体型 / 姿势 / 发型是文字选项（没有单色可点），不画圆点。
     """
-    if key in ("gender", "style"):
+    if key in ("gender", "pose", "style"):
         return ""
     cols: list[str] = []
     if key == "cap" and c["id"] != "none":
@@ -165,5 +165,5 @@ def page(web: bool = False, msg: str = "") -> str:
         + _JS +
         '</div>')
     return U.page("RUNNER · 我的跑者", "我的跑者",
-                  "挑一身自己的装备，年报里的小人就会跟着换装",
+                  "挑姿势、挑一身装备，年报里的小人就会跟着换",
                   body, back=("返回我的", "/me"), css=CSS)
