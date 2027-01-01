@@ -148,6 +148,8 @@ DEFAULTS = {
     # 和 AI 分开存，是因为关掉 AI 平台模式不该让人进不了组。
     "account_token": "",
     "account_label": "",
+    # 账号昵称的本地缓存：一图流署名要离线也能画，不能每次导出都请求 /v1/me
+    "account_nick": "",
     # 服务端下发结果（内部字段，界面白名单不含，防止被 config.set 篡改）
     "platform_served_base": "",
     "platform_served_share_code": "",

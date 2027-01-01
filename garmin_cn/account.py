@@ -62,6 +62,25 @@ def logged_in() -> bool:
     return bool(token())
 
 
+def nickname() -> str:
+    """账号昵称（本地缓存，离线可用）。没登录 / 没填过返回空串。
+
+    一图流的跑者署名要画昵称，但导出必须离线也能出图，所以不在渲染时请求
+    `/v1/me`；账号页拿到昵称后用 remember_nickname() 写进缓存。
+    """
+    if not logged_in():
+        return ""
+    return str(_cfg().get("account_nick") or "").strip()[:16]
+
+
+def remember_nickname(nick: str) -> str:
+    """把服务端返回的昵称写进本地缓存（账号页 / 改昵称成功后调用）。"""
+    s = str(nick or "").strip()[:16]
+    if s != str(_cfg().get("account_nick") or ""):
+        _save(account_nick=s)
+    return s
+
+
 def state() -> dict:
     """给界面用。不返回令牌本身，只给前四位做提示。"""
     migrate()
@@ -76,7 +95,7 @@ def state() -> dict:
 
 
 def logout() -> dict:
-    _save(account_token="", account_label="")
+    _save(account_token="", account_label="", account_nick="")
     return {"ok": True}
 
 
@@ -201,6 +220,8 @@ def set_nickname(nickname: str) -> dict:
     if not nick:
         return {"ok": False, "error": "昵称不能为空"}
     ok, d = request("POST", "/v1/me/nickname", {"nickname": nick})
+    if ok and isinstance(d, dict) and d.get("ok"):
+        remember_nickname(str(d.get("nickname") or nick))
     return d if ok else d
 
 

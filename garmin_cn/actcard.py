@@ -64,6 +64,7 @@ from . import hrzones as HRZ
 from . import exporttheme as _ET
 from . import theme as _TH
 from . import sports as SP
+from . import runnersig as _RSIG
 
 # 画幅宽 1080：内容高度约 1830（桌面/手机实测一致），裁掉页面留白后
 # 比例 ≈ 1.81，与 9:16 的 1.778 只差 2%，contain 后四边几乎只剩安全带。
@@ -2156,7 +2157,7 @@ def build_html(row: dict, detail: dict, photo: str | None = None,
       <div class="hname">{esc(title or row.get("name"))}</div>
       <div class="hsub">{esc(date_txt)} {esc(wd)}{time_txt}{(' · <span class="env">' + esc(weather_txt) + '</span>') if weather_txt else ''}</div>
     </div>
-    <div class="htag">{htag_html}</div>
+    <div class="hright">{_RSIG.html(1, name_color="#D3DBE4", name_size=19, max_name_px=150)}<div class="htag">{htag_html}</div></div>
   </div>
 
   <div class="hero">
@@ -2311,6 +2312,7 @@ body{width:var(--page-w);overflow:hidden;background:#0F1319;
   overflow-wrap:anywhere;word-break:break-word;
   max-height:calc(19px * 1.5 * 2);overflow:hidden}
 .hsub .env{font-size:17px;color:#7C8A99}
+.hright{display:flex;align-items:center;gap:14px;flex:none;min-width:0}
 .htag{flex:none;white-space:nowrap;font-size:19px;color:var(--tagfg);
   border:1px solid var(--tagbd);background:var(--tagbg);
   padding:7px 16px;border-radius:24px}

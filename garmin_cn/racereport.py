@@ -30,6 +30,7 @@ import math
 from pathlib import Path
 
 from .exportspec import probe as _export_probe
+from . import runnersig as _RSIG
 
 W, H = 1080, 1920
 _EXPORT_PROBE = _export_probe()
@@ -827,7 +828,8 @@ h1{{font-size:44px;line-height:1.12;font-weight:800;letter-spacing:1px;color:#F4
   box-shadow:0 0 0 1px #A16B12 inset}}
 .chip.teal{{color:{ACC};background:rgba(84,214,160,.10);box-shadow:0 0 0 1px rgba(84,214,160,.45) inset}}
 .chip.ghost{{color:#B7C6D6;background:rgba(255,255,255,.04);box-shadow:0 0 0 1px rgba(255,255,255,.14) inset}}
-.seal{{width:168px;height:168px;position:relative;margin-top:88px;flex:none}}
+.hright{{display:flex;flex-direction:column;align-items:flex-end;flex:none;margin-top:20px;gap:16px}}
+.seal{{width:168px;height:168px;position:relative;margin-top:0;flex:none}}
 .seal svg{{position:absolute;inset:0}}
 .seal b{{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
   justify-content:center;line-height:1}}
@@ -908,7 +910,7 @@ h1{{font-size:44px;line-height:1.12;font-weight:800;letter-spacing:1px;color:#F4
         <div class="big">{big}</div>
         <div class="chips">{"".join(chips)}</div>
       </div>
-      {seal}
+      <div class="hright">{_RSIG.html(1, name_color="#D6E2EF", name_size=17, max_name_px=150)}{seal}</div>
     </div>
 
     <div class="strip">{tiles_html}</div>

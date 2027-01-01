@@ -10354,6 +10354,46 @@ def run() -> int:
         "跑者形象页缺预览图 / 13 组选项 / 姿势组 / 本机表单"
     assert 'action="/app/runner"' in _rp_web and 'href="/app/me"' in _rp_web, \
         "网页版跑者形象页表单没指向 /app/runner"
+    # ---- 一图流署名牌：跑者形象 + 账号昵称（2027-01-01）----
+    from garmin_cn import runnersig as _RSIG
+    from garmin_cn import account as _RAC
+    from garmin_cn import llm as _LLG
+    _old_sig_nick = _RSIG.nickname
+    _old_llm_cfg = _LLG.CONFIG_PATH
+    _sig_cfg = _pl.Path(_tf.gettempdir()) / f"_rc_sig_{__import__('os').getpid()}.json"
+    try:
+        _LLG.CONFIG_PATH = _sig_cfg
+        _RSIG.nickname = lambda: "阿飞<&>"
+        _sh = _RSIG.html(1)
+        assert 'rs-sig' in _sh and 'rs-run' in _sh and 'rs-id' in _sh \
+            and 'data:image/png;base64,' in _sh \
+            and '阿飞&lt;&amp;&gt;' in _sh, "署名牌缺跑者图/昵称/转义"
+        _RSIG.nickname = lambda: ""
+        _sh0 = _RSIG.html(1)
+        assert 'rs-run' in _sh0 and 'rs-id' not in _sh0, "没昵称时应只画跑者"
+        # 昵称缓存：登录态下离线可读，退出登录清掉
+        _LLG.save_config(account_token="tok_demo", account_label="demo@example.com")
+        _RAC.remember_nickname("跑者小飞")
+        assert _RAC.nickname() == "跑者小飞", "昵称没写进本地缓存"
+        _LLG.save_config(account_token="")
+        assert _RAC.nickname() == "", "没登录时不应显示昵称"
+        _LLG.save_config(account_token="tok_demo")
+        _RAC.logout()
+        assert _RAC.nickname() == "" \
+            and _LLG.load_config().get("account_nick") == "", \
+            "退出登录没清掉昵称缓存"
+    finally:
+        _RSIG.nickname = _old_sig_nick
+        _LLG.CONFIG_PATH = _old_llm_cfg
+        try:
+            _sig_cfg.unlink()
+        except OSError:
+            pass
+    for _mod in ("actcard.py", "card.py", "racereport.py", "abilityshare.py",
+                 "arknights_card.py"):
+        _src = (ROOT / "garmin_cn" / _mod).read_text(encoding="utf-8")
+        assert "_RSIG.html(" in _src and "runnersig" in _src, \
+            f"{_mod} 没接一图流署名牌"
     assert "我的跑者" in _mep and 'href="/me/runner"' in _mep, \
         "我的页缺「跑者形象」入口（/me/runner）"
     assert _mep.index('href="/me/runner"') < _mep.index('<h2>账号与数据</h2>'), \

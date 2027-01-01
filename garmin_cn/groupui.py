@@ -260,6 +260,8 @@ def account_page(token: str, message: str = "", account: str = "",
         else:
             _me = AC.me()
             _nick = str((_me or {}).get("nickname") or "") if _me.get("ok") else ""
+            if _me and _me.get("ok"):
+                AC.remember_nickname(_nick)
         body = (msg
                 + sec("当前账号", '<div class="card">'
                       f'<div class="kvline"><span>账号</span><b>{esc(st["label"] or "已登录")}</b></div>'

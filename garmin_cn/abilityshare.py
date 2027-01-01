@@ -13,6 +13,7 @@ import re
 
 from . import artbase as _ARB
 from . import assess as AB
+from . import runnersig as _RSIG
 
 W, H = 1080, 1920
 RADAR_ORDER = ["aerobic", "speed", "climb", "endurance", "late", "recovery"]
@@ -425,6 +426,7 @@ def build_html(data: dict) -> str:
     <span class="logo">RC</span>
     <span class="bt"><b>RUNNERCOACH</b><i>跑者能力画像 · RUNNER PROFILE</i></span>
   </div>
+  {_RSIG.html(1, name_color="#C9DCE6", name_size=15, max_name_px=130)}
   <div class="hd-r num">截至 <b>{_esc(meta.get("date") or "")}</b> · 近 90 天 <b>{int(round(_num(meta.get("n_runs_90"))))}</b> 次 · <b>{_num(meta.get("total_km_90")):.0f}</b> km · <b>{_num(meta.get("total_h_90")):.0f}</b> h</div>
 </header>
 
@@ -546,6 +548,7 @@ body{color:#EDF4F8;font-family:'Bahnschrift','DIN Alternate','PingFang SC','Micr
 .bt{display:flex;align-items:baseline;gap:10px}
 .bt b{font-size:15.5px;font-weight:700;letter-spacing:2.6px;color:#DCEAF2}
 .bt i{font-style:normal;font-size:13.5px;letter-spacing:1px;color:#7E9AA8}
+.hd>.rs-sig{margin-left:18px;margin-right:auto}
 .hd-r{font-size:13px;color:#7E9AA8;letter-spacing:.3px;white-space:nowrap}
 .hd-r b{color:#C9DCE6;font-weight:600}
 

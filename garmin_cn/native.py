@@ -1487,6 +1487,8 @@ def account_home() -> dict:
             me = AC.me() or {}
             if me.get("ok"):
                 nick = str(me.get("nickname") or "")
+                # 顺手缓存：一图流署名要离线可用，不能让导出时再请求 /v1/me
+                AC.remember_nickname(nick)
             else:
                 perr = str(me.get("error") or "")
         except Exception as e:      # noqa: BLE001 - 网络坏了也要能打开这页

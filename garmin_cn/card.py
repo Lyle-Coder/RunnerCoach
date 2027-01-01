@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 
 from . import brand as BR
+from . import runnersig as _RSIG
 from . import exercise as EX
 from .artbg import body_svg as _body_svg_impl
 from .artbg import track_svg as _track_svg_impl
@@ -1207,12 +1208,16 @@ body{{width:{W}px;height:{H}px;overflow:hidden;background:#12161B;
 .wrap{{position:relative;z-index:1}}
 .rc-wm{{right:36px;bottom:70px;opacity:.06}}
 .rc-date{{display:flex;align-items:center;flex:0 0 auto}}
+.topleft{{display:flex;align-items:center;gap:20px;flex:0 0 auto;min-width:0}}
 .foot .rc-foot{{color:#8FA4BF;font-weight:600;letter-spacing:.5px}}
 .foot .rc-foot .rc-badge{{width:20px;height:20px}}
 
 </style></head><body><div class="rc-glow"></div>{BR.watermark_html(420)}<div class="wrap" data-gc-canvas>
 <div class="top">
-  <div class="rc-date"><div class="date">{d.strftime("%m月%d日")}<small>{DOW[d.weekday()]}</small></div></div>
+  <div class="topleft">
+    <div class="rc-date"><div class="date">{d.strftime("%m月%d日")}<small>{DOW[d.weekday()]}</small></div></div>
+    {_RSIG.html(1, name_color="#CFE3EC", name_size=18, max_name_px=140)}
+  </div>
   <div class="meta">
     <div class="m2">{esc(src)} · 已同步 {esc((sync_at or "")[:16]) or esc(res["date"])}</div>
   </div>
