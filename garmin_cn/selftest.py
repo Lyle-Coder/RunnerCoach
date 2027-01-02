@@ -4664,9 +4664,13 @@ def run() -> int:
     assert (MO.FIT_W, MO.FIT_H) == (452, 872), "zoom 适配上限变了，取景档位会跟着漂"
     _mm = MO.meta_of([[34.12, 108.82], [34.13, 108.83]])
     assert (_mm["w"], _mm["h"], _mm["pad"]) == (576, 1024, 44), _mm
-    assert _mm["rev"] == MO.MOTION_REV == 3, "底图取景 revision 没升，旧缓存会串档"
+    assert _mm["rev"] == MO.MOTION_REV == 4, "底图取景 revision 没升，旧缓存会串档"
     _murl = BM.static_url(_mm, "k")
-    assert "size=576*1024" in _murl and "scale=2" in _murl, _murl
+    assert "size=576*1024" in _murl, _murl
+    # 高德 scale=2 在 zoom17 会封顶成 zoom16 的范围（只是 2 倍像素）——zoom 到顶
+    # 只能按 scale=1 取，否则底图比轨道小一半、看着像定位漂移（2027-01-02）。
+    assert ("scale=1" in _murl) == (_mm["zoom"] >= BM.MAX_ZOOM), \
+        f"zoom 到顶的底图还在用 scale=2：{_murl}"
     # 三种极端占比：底图位图必须盖满画布、轨迹不能被裁、仍是同一个仿射（距离比 = k）
     for _bw, _bh, _label in ((0.80, 0.88, "放大裁切"),
                              (0.30, 0.36, "缩在一角"),
@@ -7660,6 +7664,38 @@ def run() -> int:
     assert f"background-size:{_akmeta['w'] * _akmeta['s']:.1f}px " \
            f"{_akmeta['h'] * _akmeta['s']:.1f}px" in _akhtml, \
         "底图背景没按 meta.s 铺满 478×330"
+
+    # 10) zoom 到顶（17）的底图只能按 scale=1 取：高德 scale=2 在 zoom17 被接口
+    #     封顶成 zoom16 的范围（返回 zoom16 的 2 倍像素图）。带着 scale=2 时底图
+    #     覆盖范围会是 meta 的 2 倍——底图缩小一半、轨迹叠在操场上对不齐，看着
+    #     像定位漂移（2027-01-02 用户报「活动底图缩放比较小 / 是不是定位有问题」）。
+    #     zoom16 及以下保留 scale=2 的 2 倍像素，不受影响。
+    assert _BM2.REV == 6, "底图取景 revision 没升，zoom17 的错位缓存不会失效"
+    _m17 = {"center": [108.827589, 34.125559], "zoom": _BM2.MAX_ZOOM,
+            "w": 478, "h": 330}
+    _u17 = _BM2.static_url(_m17, "k")
+    assert "zoom=17" in _u17 and "scale=1" in _u17 and "scale=2" not in _u17, \
+        f"zoom 到顶还带 scale=2（会被封顶成 zoom16 范围，底图缩小一半）：{_u17}"
+    _u16 = _BM2.static_url(dict(_m17, zoom=16), "k")
+    assert "zoom=16" in _u16 and "scale=2" in _u16, \
+        f"zoom16 的 2 倍像素（scale=2）被误关了：{_u16}"
+    # 操场级小轨迹：fit 会选到最深档 zoom17，取景框必须按 scale=1 的口径盖满、
+    # 轨迹不出框，且 URL 不能再带 scale=2。
+    _std_trk = [[34.1265, 108.8225], [34.1265, 108.8241],
+                [34.1280, 108.8241], [34.1280, 108.8225]]
+    _mfit = _BM2.fit(_std_trk, _AKB.TRK_W, _AKB.TRK_H)
+    assert _mfit["zoom"] == 17, f"操场轨迹应取到最深档 zoom17，实际 {_mfit['zoom']}"
+    _ufit = _BM2.static_url(_mfit, "k")
+    assert "scale=1" in _ufit and "scale=2" not in _ufit, \
+        f"zoom17 操场底图 URL 还带 scale=2：{_ufit}"
+    _akxy2, _akfg2 = _BM2.frame(_std_trk, _mfit, _AKB.TRK_W, _AKB.TRK_H)
+    assert _akfg2["s"] == _mfit["s"], "frame 把操场底图的回缩比例 s 重算了"
+    assert _akfg2["tx"] <= 0 and _akfg2["tx"] + _akfg2["w"] * _akfg2["s"] \
+        >= _AKB.TRK_W - 0.6, "zoom17 操场底图横向没盖满"
+    assert _akfg2["ty"] <= 0 and _akfg2["ty"] + _akfg2["h"] * _akfg2["s"] \
+        >= _AKB.TRK_H - 0.6, "zoom17 操场底图纵向没盖满"
+    assert all(-0.6 <= x <= _AKB.TRK_W + 0.6 and -0.6 <= y <= _AKB.TRK_H + 0.6
+               for x, y in _akfg2["pts"]), "zoom17 操场轨迹被裁出轨迹框"
 
     class _FakeClient:
         def __init__(self, items):

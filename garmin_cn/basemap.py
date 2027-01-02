@@ -265,9 +265,15 @@ MAX_ZOOM = 17
 # 宽高截到 1024 再回图；我们还按请求尺寸算缩放，底图就被整体缩小，
 # 轨迹看着「偏了」（2026-12-11 用户报「底图缩放有问题，像定位漂移」）。
 MAX_SIZE = 1024
-REV = 5          # 取景/坐标版本，变了就让 ensure() 把老缓存重取一遍
+# scale=2 时接口实际封顶在 zoom=16：同一 location/size 下 zoom17&scale=2 与
+# zoom16&scale=2 返回同一张图（md5 相同，2027-01-02 实测），范围比 zoom17
+# scale=1 大一倍。zoom 到顶只能用 scale=1，否则底图会比按 zoom 算的轨道
+# 小一半——田径场这种小轨迹会「底图缩成一小块、轨迹跟操场对不上」，看着像
+# 定位漂移（2027-01-02 用户报「活动底图缩放比较小 / 是不是定位有问题」）。
+REV = 6          # 取景/坐标版本，变了就让 ensure() 把老缓存重取一遍
                  # rev4：默认改为 WGS→GCJ 纠偏（此前按「已是 GCJ」处理，整条轨迹偏西）
                  # rev5：图幅封顶 1024，超了就退一档 zoom（rev4 的大画幅图是错的）
+                 # rev6：zoom=17 改按 scale=1 取，修 scale=2 被封顶到 zoom16 的 2× 错位
 
 
 def _span(track: list, z: int) -> tuple[float, float]:
@@ -416,11 +422,20 @@ def regeo(lat: float, lon: float, k: str | None = None) -> str:
     return f"{prov}·{city}"
 
 
+def _scale(meta: dict) -> int:
+    """该取景该用的 scale：zoom 到顶（MAX_ZOOM）时只能用 1。
+
+    scale=2 在接口侧封顶 zoom16，返回的是 zoom16 的范围（只是 2 倍像素）；
+    按 zoom17 的几何去叠轨迹就会整体缩一半、看起来像定位漂移。
+    """
+    return 1 if int(meta.get("zoom") or 0) >= MAX_ZOOM else 2
+
+
 def static_url(meta: dict, k: str) -> str:
     """按给定取景拼 URL：只有底图，不带 paths（折线我们自己画）。"""
     return (f"{API}?location={meta['center'][0]:.6f},{meta['center'][1]:.6f}"
             f"&zoom={meta['zoom']}&size={meta['w']}*{meta['h']}"
-            f"&scale=2&key={k}")
+            f"&scale={_scale(meta)}&key={k}")
 
 
 def save_key(k: str) -> Path:

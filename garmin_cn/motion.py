@@ -65,7 +65,7 @@ def _web_url(path: str) -> str:
 BASE_W, BASE_H = 576, 1024
 PAD = 44                 # 取景内边距（BASE 坐标系，仍按旧 540×960 口径）
 FIT_W, FIT_H = 452, 872  # `_fit_zoom` 适配上限（BASE）= 画布口径 904×1744
-MOTION_REV = 3           # rev3：底图改 576×1024@2（位图 1152×2048）+ k 上限 1.10
+MOTION_REV = 4           # rev4：zoom=17 底图改 scale=1（修 scale=2 被封顶 zoom16 的 2× 错位）
 # 同 brief：数据目录跟 GARMIN_HOME，不用 __file__（代码包会让它偏到下载目录）
 ROOT = (Path(os.environ["GARMIN_HOME"]).expanduser()
         if os.environ.get("GARMIN_HOME") else Path(__file__).resolve().parent.parent)
