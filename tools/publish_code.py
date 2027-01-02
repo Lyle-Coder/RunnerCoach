@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import subprocess
@@ -182,12 +183,16 @@ def main(argv=None) -> int:
     #   没有它的话，「发一次新版 APK」等于让老设备从此收不到任何代码包
     #   （它们只会看到「线上包适配 X，当前 Y」，还不知道为什么）。
     base_ver = meta["base_version"]
+    # payload 用 base64 传：--notes 里带英文撇号（1'31" 这种配速）或单引号时，
+    # 直接塞进单引号 shell 字符串会把后面的命令整段打乱，把 latest.json /
+    # by-base 索引写成坏 JSON（2027-01-02 实测踩过）。base64 只有 A-Za-z0-9+/=。
+    b64 = base64.b64encode(payload.encode("utf-8")).decode("ascii")
     cmd = (f"sudo install -d -o runnercoach -g runnercoach {REMOTE_DIR} && "
            f"sudo install -d -o runnercoach -g runnercoach {REMOTE_DIR}/by-base && "
            f"sudo mv -f {remote_tmp} {REMOTE_DIR}/{fname} && "
            f"sudo chmod 644 {REMOTE_DIR}/{fname} && "
-           f"printf '%s' '{payload}' | sudo tee {REMOTE_DIR}/latest.json >/dev/null && "
-           f"printf '%s' '{payload}' | sudo tee "
+           f"printf '%s' '{b64}' | base64 -d | sudo tee {REMOTE_DIR}/latest.json >/dev/null && "
+           f"printf '%s' '{b64}' | base64 -d | sudo tee "
            f"{REMOTE_DIR}/by-base/{base_ver}.json >/dev/null")
     r = _ssh(a, cmd)
     if r.returncode != 0:

@@ -1322,7 +1322,14 @@ let lastPace = (D.dur > 0 && DIST[N - 1] > 0)
 function paceAt(rt) {
   const b = Math.min(Math.max(rt, 0), D.dur);
   const a = Math.max(b - PACE_WIN, 0);
-  const dt = b - a, dd = paceDist(b) - paceDist(a);
+  const dt = b - a;
+  // 距离优先用 5 秒网格（`D.ds`，1 Hz 累计里程压出来的）；`T/DIST` 是
+  // _synth_route 从抽稀序列合成的时间轴，重复时间戳的分组边界在重采样表里
+  // 会跳出一截「幽灵距离」，15 秒窗口正好跨过去就显示 1'31"/km 这种假快
+  // （2027-01-02 用户报「视频速度漂移很严重」）。老数据没 ds 再退回插值表。
+  const dd = (D.ds && D.ds.v && D.ds.v.length)
+    ? distAtT(b) - distAtT(a)
+    : paceDist(b) - paceDist(a);
   if (dt > 0 && dd > 1) {
     const p = dt / dd * 1000;                        // s/km
     // 骑行允许超过 60 km/h；跑步仍保持原来的漂移门槛。

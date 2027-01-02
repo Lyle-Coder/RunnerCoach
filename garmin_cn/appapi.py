@@ -6539,11 +6539,30 @@ def _synth_route(detail: dict) -> dict:
     scale = (sdist[-1] / dist[-1]) if dist[-1] > 0 else 1.0
     ts, hrs, vs = [], [], []
     for dd in dist:
+        x = dd * scale
         j = min(max(bisect.bisect_left(sdist, dd * scale), 0), len(pts) - 1)
         p = pts[j]
-        ts.append(int(round(float(p.get("t") or 0) - t0)))
-        hrs.append(int(round(float(p["hr"]))) if p.get("hr") else None)
-        vs.append(round(float(p["spd"]), 2) if p.get("spd") else None)
+        # 时间不能直接抄序列点的：series 抽稀到 600 点，长活动 ~100 秒/点
+        # （~340 m/点），而 track 点 50 m 一个 —— 连续五六个 track 点会被发到
+        # 同一个时间戳上（实测 3564 个点里 2964 个 dt=0）。回放按 2 秒重采样
+        # 配速表时，重复时间戳那一组的边界会出现一次「距离瞬移」，15 秒窗口
+        # 撞上就报 1'31"/km 这种鬼速（2027-01-02 用户报「视频速度漂移很严重」）。
+        # 改成在相邻两个序列点之间按里程比例插值时间：时间严格递增，HUD 的
+        # 里程、配速、走势都连续。
+        f = 0.0
+        if j > 0 and sdist[j] > sdist[j - 1]:
+            lo = sdist[j - 1]
+            f = min(max((x - lo) / (sdist[j] - lo), 0.0), 1.0)
+            tl = float(pts[j - 1].get("t") or 0)
+            th = float(p.get("t") or 0)
+            t_sec = tl + (th - tl) * f
+            q = p if f >= 0.5 else pts[j - 1]
+        else:
+            t_sec = float(p.get("t") or 0)
+            q = p
+        ts.append(int(round(t_sec - t0)))
+        hrs.append(int(round(float(q["hr"]))) if q.get("hr") else None)
+        vs.append(round(float(q["spd"]), 2) if q.get("spd") else None)
     for i in range(1, len(ts)):
         if ts[i] < ts[i - 1]:
             ts[i] = ts[i - 1]

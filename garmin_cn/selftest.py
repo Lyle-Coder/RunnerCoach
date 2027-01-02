@@ -4733,8 +4733,16 @@ def run() -> int:
         "配速距离表没建出来"
     assert "T[ib] - T[ia]" not in _msrc, \
         "还在用稀疏时间戳的索引差当窗口时间，配速必然闪 '—'"
-    assert "dt = b - a, dd = paceDist(b) - paceDist(a)" in _msrc, \
-        "窗口时间没用 rt 本身、距离没用插值表"
+    # 2027-01-02：HUD 主数字的 15 秒窗口以前只吃 T/DIST 插值表。T/DIST 是
+    # _synth_route 从抽稀序列合成的，重复时间戳分组边界在表里会「瞬移」一截
+    # 距离，窗口一跨过去就显示 1'31"/km（用户报「视频速度漂移很严重」）。
+    # 必须优先用 5 秒距离网格（D.ds，1 Hz 累计里程压出来的），没有才退回表。
+    assert "distAtT(b) - distAtT(a)" in _msrc, \
+        "paceAt 没优先用 5 秒距离网格（D.ds），重复时间戳会算出幽灵配速"
+    assert "(D.ds && D.ds.v && D.ds.v.length)" in _msrc, \
+        "paceAt 没检查 D.ds 是否存在，老活动会直接崩"
+    assert "paceDist(b) - paceDist(a)" in _msrc, \
+        "没有 D.ds 的活动还缺 T/DIST 插值表兜底"
     assert "return lastPace" in _msrc and "lastPace + (p - lastPace) * 0.30" in _msrc, \
         "缺上一有效值兜底与平滑，静止/GPS 漂移时还是会跳空值"
     assert "D.dur / DIST[N - 1] * 1000" in _msrc, \
@@ -5826,6 +5834,26 @@ def run() -> int:
         "二分还在用未缩放的里程，照片会整体后移"
     assert '"d": [round(x * scale, 1) for x in dist]' in _asrc, \
         "合成轨迹的里程没缩放，卡片公里数会和 Garmin 对不上"
+    # 2027-01-02：_synth_route 以前把每个 track 点的时间直接抄成「序列里离它
+    # 最近的点的 t」。series 只有 600 点（长活动 ~100 秒/点），track 点 50 m
+    # 一个 → 连续多个点同一时间戳；回放配速表在这种重复时间戳边界会跳一截
+    # 幽灵距离，15 秒窗口报 1'31"/km。改成按里程比例在相邻序列点间插值。
+    assert "t_sec = tl + (th - tl) * f" in _asrc, \
+        "_synth_route 还在抄最近序列点的时间，重复时间戳会让配速乱跳"
+    assert "q = p if f >= 0.5 else pts[j - 1]" in _asrc, \
+        "_synth_route 心率/速度没按里程比例取更近的一端"
+    from garmin_cn import appapi as _APX
+    _strk = [[34.0 + i * 0.00045, 108.0] for i in range(21)]   # ~1 km，50 m/点
+    _ssp = [{"t": 1000.0, "dist": 0.0, "hr": 140, "spd": 3.3},
+            {"t": 1090.0, "dist": 300.0, "hr": 150, "spd": 3.3},
+            {"t": 1180.0, "dist": 600.0, "hr": 152, "spd": 3.3},
+            {"t": 1270.0, "dist": 900.0, "hr": 155, "spd": 3.3}]
+    _srt = _APX._synth_route({"track": _strk, "series": {"points": _ssp}})
+    assert len(_srt.get("t") or []) == 21, "合成轨迹点数不对"
+    assert all(b > a for a, b in zip(_srt["t"], _srt["t"][1:])), \
+        "合成轨迹还有重复/倒退时间戳：回放配速会算出幽灵速度"
+    assert abs(_srt["t"][-1] / _srt["d"][-1] * 1000 - 300) < 5, \
+        "合成轨迹的平均配速被插值带偏（应 ≈ 5'00\"/km）"
     # 排查期的整串素材日志已经撤掉，别再灌诊断日志
     assert 'log_exc("motion clips"' not in _asrc, \
         "motion clips 的诊断日志又回来了"
