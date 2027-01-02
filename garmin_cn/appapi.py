@@ -6178,7 +6178,7 @@ def act_card_html(activity_id: str, title: str | None = None,
             pass
 
         from . import privacy as PV
-        from .actcard import H, TRK_CH, TRK_CW, W, build_html
+        from .actcard import H, W, build_html, track_box
 
         mode = PV.normalize(privacy)
         from .activity import detail_track as _detail_track
@@ -6192,7 +6192,9 @@ def act_card_html(activity_id: str, title: str | None = None,
             from . import basemap as BM
 
             ident = aid if mode == PV.MODE_NONE else f"{aid}-{mode}"
-            got = BM.ensure(m_track, TRK_CW, TRK_CH, ident)
+            # fit 用**实际模板的轨迹框尺寸**（方舟皮肤跑步是 478×330，旧模板
+            # 422×225）；用错尺寸底图会整张缩小且盖不满卡片
+            got = BM.ensure(m_track, *track_box(row), ident)
             if got:
                 name = Path(got["png"]).name
                 # `ver` 给下游缀在 URL 上：底图文件名只含「活动 + bounds」的

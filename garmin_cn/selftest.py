@@ -4639,9 +4639,10 @@ def run() -> int:
         assert (_fr / "keep.txt").is_file(), "清理把普通文件也删了"
     # ---- 底图铺满 + 视频卡片黑屏频闪 ----------------------------------------
     # 高德 zoom 只能是整数，`_fit_zoom` 选「刚好装得下」的那一档，轨迹占比
-    # 在 30%~90% 之间波动。现在底图请求 576×1024@2 → 位图 1152×2048，比画布
-    # 1080×1920 四边多一圈余量；底图和轨迹共用同一组 (k,dx,dy) 平移+微缩放，
-    # k>=1 就盖满画布。放大上限 1.10（以前 1.5，把 zoom16 拉大 37% 又糊字又大）。
+    # 会波动。现在底图请求 576×1024@2 → 位图 1152×2048，比画布 1080×1920
+    # 四边多一圈余量；底图和轨迹共用同一组 (k,dx,dy) 平移+微缩放，k>=1 就
+    # 盖满画布。放大上限 1.30：先按 66%/70% 目标算 k，不够就停 1.30
+    # （1.10 时轨迹只剩画幅一半、字也小，用户报「缩放比较小」）。
     assert "def _view_fit" in _msrc and '"view": view' in _msrc, \
         "底图与轨迹没有共用同一组视口变换"
     assert "g.drawImage(im, 0, 0, nw, nh, V.dx, V.dy, BW * V.k, BH * V.k)" in _msrc, \
@@ -4676,7 +4677,7 @@ def run() -> int:
         _v = MO._view_fit(_pad)
         _after = [(x * _v["k"] + _v["dx"], y * _v["k"] + _v["dy"])
                   for x, y in _pad]
-        assert 1.0 <= _v["k"] <= 1.10, f"{_label}：k={_v['k']} 超出允许范围"
+        assert 1.0 <= _v["k"] <= 1.30, f"{_label}：k={_v['k']} 超出允许范围"
         assert _v["dx"] <= 0 and _v["dx"] + 1152 * _v["k"] >= 1080, \
             f"{_label}：底图水平方向没盖满画布（dx={_v['dx']}）"
         assert _v["dy"] <= 0 and _v["dy"] + 2048 * _v["k"] >= 1920, \
@@ -4686,9 +4687,9 @@ def run() -> int:
         assert abs(abs(_after[1][0] - _after[0][0]) -
                    abs(_pad[1][0] - _pad[0][0]) * _v["k"]) < 0.01, \
             "底图与轨迹用的不是同一组变换"
-    # 极小轨迹也不能把底图放大超过 1.10（旧上限 1.5 会把路名拉大发糊）
+    # 极小轨迹也不能把底图放大超过 1.30（1.10 时轨迹太小；1.5 又会把路名拉大发糊）
     _vtiny = MO._view_fit([(576, 1024), (586, 1034)])
-    assert _vtiny["k"] == 1.10, f"极小轨迹放大上限不是 1.10：{_vtiny['k']}"
+    assert _vtiny["k"] == 1.30, f"极小轨迹放大上限不是 1.30：{_vtiny['k']}"
     # 视频：`seeked` 不代表新帧已解码，真机 WebView 会画出黑帧。
     # 只有亮度达标的帧才更新缓存，黑帧复用上一张有效画面。
     assert "const VLAST = new Map()" in _msrc and "function videoFrame(" in _msrc, \
@@ -7622,6 +7623,43 @@ def run() -> int:
                 "center": [0.0, 0.0], "zoom": 4}), encoding="utf-8")
             _c = _MOT2.ensure_basemap(_t_full, "act1")
             assert Path(_c["png"]).name != _legacy.name, "旧缓存没失效"
+
+    # 9) 活动图轨迹底图：方舟皮肤跑步模板是 478×330（旧模板 422×225）。
+    #    之前 appapi/actcard 统一按 422×225 取景，方舟卡又丢掉 meta.s 按 478×330
+    #    重算，结果底图被缩成 478×255、底部露空、整体比例偏小（用户报「活动底图
+    #    缩放比较小」）。fit 的尺寸必须跟着实际模板走，frame 必须用 meta.s。
+    from garmin_cn import actcard as _ACB, arknights_card as _AKB, theme as _THB
+    with _mock.patch.object(_THB, "current", lambda: "arknights"):
+        assert _ACB.track_box({"type": "running"}) == (_AKB.TRK_W, _AKB.TRK_H) \
+            == (478, 330), "方舟活动图还在用旧模板 422×225 给底图取景"
+        assert _ACB.track_box({"type": "cycling"}) == (_ACB.TRK_CW, _ACB.TRK_CH), \
+            "旧模板（骑行/游泳）的轨迹框尺寸被带偏"
+    with _mock.patch.object(_THB, "current", lambda: "dark"):
+        assert _ACB.track_box({"type": "running"}) == (_ACB.TRK_CW, _ACB.TRK_CH)
+    _akb_src = Path(_AKB.__file__).read_text("utf-8")
+    assert 'if k != "s"' not in _akb_src, \
+        "方舟卡又把底图 meta.s 丢了：图会被拉宽、盖不满卡片"
+    assert "BM.ensure(m_track, *track_box(row), ident)" in _ap_src, \
+        "App 出活动图没按实际模板画幅给底图取景"
+    assert "ensure(m_track, *track_box(row), ident)" in \
+        (ROOT / "garmin_cn/actcard.py").read_text("utf-8"), \
+        "桌面渲染活动图没按实际模板画幅给底图取景"
+    _aktrk = [[34.1235, 108.8310], [34.1255, 108.8320],
+              [34.1275, 108.8310], [34.1255, 108.8300]]
+    _akmeta = _BM2.fit(_aktrk, _AKB.TRK_W, _AKB.TRK_H)
+    _akxy, _akfg = _BM2.frame(_aktrk, _akmeta, _AKB.TRK_W, _AKB.TRK_H)
+    assert _akfg["s"] == _akmeta["s"], "frame 没用 fit 定下的 s（被重算了）"
+    assert _akfg["tx"] <= 0 and _akfg["tx"] + _akfg["w"] * _akfg["s"] \
+        >= _AKB.TRK_W - 0.6, "底图横向没盖满 478"
+    assert _akfg["ty"] <= 0 and _akfg["ty"] + _akfg["h"] * _akfg["s"] \
+        >= _AKB.TRK_H - 0.6, "底图纵向没盖满 330（底部会露空）"
+    assert all(-0.6 <= x <= _AKB.TRK_W + 0.6 and -0.6 <= y <= _AKB.TRK_H + 0.6
+               for x, y in _akfg["pts"]), "轨迹被裁出方舟轨迹框"
+    _akhtml = _ACB._track_on_map(_aktrk, _AKB.TRK_W, _AKB.TRK_H,
+                                 {"png": "x.png", "meta": _akmeta})
+    assert f"background-size:{_akmeta['w'] * _akmeta['s']:.1f}px " \
+           f"{_akmeta['h'] * _akmeta['s']:.1f}px" in _akhtml, \
+        "底图背景没按 meta.s 铺满 478×330"
 
     class _FakeClient:
         def __init__(self, items):

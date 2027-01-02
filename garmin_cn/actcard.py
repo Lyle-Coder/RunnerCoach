@@ -97,6 +97,23 @@ LD_CW = LD_W - 2 - 48          # 负荷卡内容宽
 TECH_H = 344                   # 两卡同高（1.6.1 起 +22：负荷卡多了参照与 TE 释义两行）
 SPK_H = 140                    # 步频 / 步幅走势高度（原 96，去掉区间条后加高）
 
+
+def track_box(row: dict | None = None) -> tuple[int, int]:
+    """轨迹底图取景 / 显示用的画幅（px）。
+
+    方舟皮肤跑步模板的轨迹框是 478×330（`arknights_card.TRK_W/H`），旧模板是
+    `TRK_CW × TRK_CH`。`basemap.ensure` 里的 fit 与 `_track_on_map` 里的 frame
+    必须用**同一套尺寸**；否则按旧模板的小框取景、再放进方舟的大框里画，会
+    整张缩小还盖不满（2027-01-02 用户报「活动底图缩放比较小」）。
+    """
+    try:
+        from . import arknights_card as _AKC, theme as _TH
+        if _TH.current() == "arknights" and _AKC.can_handle(row or {}):
+            return _AKC.TRK_W, _AKC.TRK_H
+    except Exception:      # noqa: BLE001 - 判定失败就退回旧模板尺寸
+        pass
+    return TRK_CW, TRK_CH
+
 BG = "#0F1319"
 CARD = "#121E2C"
 LINE = "#23364A"
@@ -2810,7 +2827,7 @@ def render(row: dict, detail: dict, out_png: Path, photo: Path | None = None,
         ident = str(row.get("activity_id") or "act")
         if mode != PV.MODE_NONE:
             ident += f"-{mode}"
-        got = _bm.ensure(m_track, TRK_CW, TRK_CH, ident)
+        got = _bm.ensure(m_track, *track_box(row), ident)
         if got:
             mapinfo = {"png": Path(got["png"]).resolve().as_uri(), "meta": got["meta"]}
     html_path.write_text(

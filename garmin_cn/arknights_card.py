@@ -597,9 +597,10 @@ def build(row: dict, detail: dict | None, photo=None, basemap=None,
     elif len(mask_ll) >= 2:
         if basemap:
             from .actcard import _track_on_map, theme_for
-            bm = dict(basemap)
-            bm["meta"] = {k: v for k, v in (basemap.get("meta") or {}).items() if k != "s"}
-            trk_html = _track_on_map(mask_ll, TRK_W, TRK_H, bm,
+            # 底图必须按本模板的 TRK_W×TRK_H 取景（见 actcard.track_box），
+            # meta 里的 s 就是为这个画幅算的回缩比例，不能丢：丢了 frame()
+            # 会按 min(w/iw, h/ih) 重算，图会被拉宽、底部盖不满。
+            trk_html = _track_on_map(mask_ll, TRK_W, TRK_H, basemap,
                                      theme=theme_for(str(row.get("type") or "")))
         else:
             path = _path_from_ll(mask_ll)
