@@ -4637,15 +4637,17 @@ def run() -> int:
         assert not _old.exists() and _new.exists() and _weird.exists(), \
             "清理误删了正在用的新 run 或非法命名目录"
         assert (_fr / "keep.txt").is_file(), "清理把普通文件也删了"
-    # ---- v46：底图铺满 + 视频卡片黑屏频闪 ----------------------------------
+    # ---- 底图铺满 + 视频卡片黑屏频闪 ----------------------------------------
     # 高德 zoom 只能是整数，`_fit_zoom` 选「刚好装得下」的那一档，轨迹占比
-    # 在 30%~90% 之间波动。v45 用 (k,dx,dy) 统一到 66%，但 k<1 时底图缩小
-    # 盖不满画布、四周露深色边。v46 把 k 下限提到 1、把平移夹进合法区间，
-    # 底图与轨迹仍共用同一变换（地理对齐不变），底图始终铺满整幅画布。
+    # 在 30%~90% 之间波动。现在底图请求 576×1024@2 → 位图 1152×2048，比画布
+    # 1080×1920 四边多一圈余量；底图和轨迹共用同一组 (k,dx,dy) 平移+微缩放，
+    # k>=1 就盖满画布。放大上限 1.10（以前 1.5，把 zoom16 拉大 37% 又糊字又大）。
     assert "def _view_fit" in _msrc and '"view": view' in _msrc, \
         "底图与轨迹没有共用同一组视口变换"
-    assert "g.drawImage(im, 0, 0, nw, nh, V.dx, V.dy, W * V.k, H * V.k)" in _msrc, \
-        "bakeBase 没按 view 绘制底图，轨迹和路网会错开"
+    assert "g.drawImage(im, 0, 0, nw, nh, V.dx, V.dy, BW * V.k, BH * V.k)" in _msrc, \
+        "bakeBase 没按位图坐标系与 view 绘制底图，轨迹和路网会错开"
+    assert "const BW = __BW__, BH = __BH__;" in _msrc, \
+        "bakeBase 缺底图位图坐标系常量（1152×2048）"
     assert "g.fillStyle = '#0E131A'; g.fillRect(0, 0, W, H);" in _msrc, \
         "视口缩小时画布边缘会露出纯黑"
     assert 'pts = [(x * view["k"] + view["dx"], y * view["k"] + view["dy"])' in _msrc, \
@@ -4654,26 +4656,39 @@ def run() -> int:
         "App 拿不到取景参数，真机没法定位底图问题"
     assert "view: D.view || null" in _msrc and "baseSize:" in _msrc, \
         "诊断没回传视口参数与底图实际解码尺寸"
-    # 三种极端占比：底图必须盖满画布、轨迹不能被裁、仍是同一个仿射（距离比 = k）
-    for _bw, _bh, _label in ((0.84, 0.91, "放大裁切"),
+    # 底图请求尺寸与 zoom 适配上限：576×1024@2（位图 1152×2048）比画布多一圈，
+    # zoom 仍按旧 452×872 BASE（= 904×1744）选，换尺寸不能偷偷跑到深一档。
+    assert (MO.BASE_W, MO.BASE_H) == (576, 1024), "底图请求尺寸不是 576×1024"
+    assert (MO.BASE_PW, MO.BASE_PH) == (1152, 2048), "底图位图坐标系不是 1152×2048"
+    assert (MO.FIT_W, MO.FIT_H) == (452, 872), "zoom 适配上限变了，取景档位会跟着漂"
+    _mm = MO.meta_of([[34.12, 108.82], [34.13, 108.83]])
+    assert (_mm["w"], _mm["h"], _mm["pad"]) == (576, 1024, 44), _mm
+    assert _mm["rev"] == MO.MOTION_REV == 3, "底图取景 revision 没升，旧缓存会串档"
+    _murl = BM.static_url(_mm, "k")
+    assert "size=576*1024" in _murl and "scale=2" in _murl, _murl
+    # 三种极端占比：底图位图必须盖满画布、轨迹不能被裁、仍是同一个仿射（距离比 = k）
+    for _bw, _bh, _label in ((0.80, 0.88, "放大裁切"),
                              (0.30, 0.36, "缩在一角"),
                              (0.59, 0.73, "正常")):
-        _pad = [(540 - 1080 * _bw / 2 + 1080 * _bw * i / 8,
-                 960 - 1920 * _bh / 2 + 1920 * _bh * i / 8)
+        _pad = [(576 - 1080 * _bw / 2 + 1080 * _bw * i / 8,
+                 1024 - 1920 * _bh / 2 + 1920 * _bh * i / 8)
                 for i in range(9)]
         _v = MO._view_fit(_pad)
         _after = [(x * _v["k"] + _v["dx"], y * _v["k"] + _v["dy"])
                   for x, y in _pad]
-        assert _v["k"] >= 1.0, f"{_label}：k<1，底图会被缩小"
-        assert _v["dx"] <= 0 and _v["dx"] + 1080 * _v["k"] >= 1080, \
+        assert 1.0 <= _v["k"] <= 1.10, f"{_label}：k={_v['k']} 超出允许范围"
+        assert _v["dx"] <= 0 and _v["dx"] + 1152 * _v["k"] >= 1080, \
             f"{_label}：底图水平方向没盖满画布（dx={_v['dx']}）"
-        assert _v["dy"] <= 0 and _v["dy"] + 1920 * _v["k"] >= 1920, \
+        assert _v["dy"] <= 0 and _v["dy"] + 2048 * _v["k"] >= 1920, \
             f"{_label}：底图垂直方向没盖满画布（dy={_v['dy']}）"
         assert all(0 <= x <= 1080 and 0 <= y <= 1920 for x, y in _after), \
             f"{_label}：轨迹被裁出画布"
         assert abs(abs(_after[1][0] - _after[0][0]) -
                    abs(_pad[1][0] - _pad[0][0]) * _v["k"]) < 0.01, \
             "底图与轨迹用的不是同一组变换"
+    # 极小轨迹也不能把底图放大超过 1.10（旧上限 1.5 会把路名拉大发糊）
+    _vtiny = MO._view_fit([(576, 1024), (586, 1034)])
+    assert _vtiny["k"] == 1.10, f"极小轨迹放大上限不是 1.10：{_vtiny['k']}"
     # 视频：`seeked` 不代表新帧已解码，真机 WebView 会画出黑帧。
     # 只有亮度达标的帧才更新缓存，黑帧复用上一张有效画面。
     assert "const VLAST = new Map()" in _msrc and "function videoFrame(" in _msrc, \

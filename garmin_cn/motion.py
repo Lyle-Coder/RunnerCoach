@@ -10,15 +10,17 @@
 底图为什么只取一张
 ------------------
 `basemap` 走的是高德**静态图**（Web 服务 Key，5000 次/日）。逐帧取图不可能，
-所以整体只取一张全览图，用 canvas 缩放做「镜头推近」。静态图 size 上限 1024，
-这里按 540×960 请求、`scale=2` 拿回 1080×1920，正好等于画布原生尺寸——这是
-能在 9:16 下拿到 1:1 像素的唯一取法，4 张 3:4 的拼图反而会糊。
+所以整体只取一张全览图，用 canvas 缩放做「镜头推近」。静态图 size 上限 1024。
+以前按 540×960 请求、`scale=2` 拿回 1080×1920，正好等于画布尺寸；为了把轨迹
+凑到画幅 66% 只能把底图整体放大（k 最高 1.5），放大 37% 后路名又大又糊。
+2027-01-02 改按 576×1024 请求 → 位图 1152×2048，比画布四边多一圈（水平 72 px、
+垂直 128 px）：底图不必再放大就盖满画布，`_view_fit` 的放大上限降到 1.10。
 
 坐标
 ----
 轨迹是 WGS-84，底图是 GCJ-02，投影全部交给 `basemap.to_px()`（内部纠偏），
-这里只把 CSS 像素乘 2 变成画布像素。**不要在 JS 里重算投影**，否则两套
-实现迟早错开。
+这里只把 BASE 像素乘 2 变成**底图位图像素**（1152×2048）。**不要在 JS 里重算
+投影**，否则两套实现迟早错开。
 """
 from __future__ import annotations
 
@@ -57,10 +59,13 @@ def _web_url(path: str) -> str:
     except (ValueError, OSError):
         return path
     return "/data/" + rel if _WEB_RE.fullmatch(rel) else path
-# 静态图按 540×960 请求 + scale=2 → 1080×1920，与画布 1:1
-BASE_W, BASE_H = 540, 960
-PAD = 44                 # 取景内边距（BASE 坐标系）
-MOTION_REV = 2           # rev2：缓存键纳入取景指纹，杜绝串档（见 ensure_basemap）
+# 静态图按 576×1024 请求 + scale=2 → 位图 1152×2048，比画布 1080×1920 四边
+# 各多一圈余量。坐标系统一为「位图像素」：to_px() 返回 BASE 坐标（576×1024），
+# ×2 就是位图像素；`bakeBase` 把整张位图画进 [dx, dx+1152*k]×[dy, dy+2048*k]。
+BASE_W, BASE_H = 576, 1024
+PAD = 44                 # 取景内边距（BASE 坐标系，仍按旧 540×960 口径）
+FIT_W, FIT_H = 452, 872  # `_fit_zoom` 适配上限（BASE）= 画布口径 904×1744
+MOTION_REV = 3           # rev3：底图改 576×1024@2（位图 1152×2048）+ k 上限 1.10
 # 同 brief：数据目录跟 GARMIN_HOME，不用 __file__（代码包会让它偏到下载目录）
 ROOT = (Path(os.environ["GARMIN_HOME"]).expanduser()
         if os.environ.get("GARMIN_HOME") else Path(__file__).resolve().parent.parent)
@@ -73,8 +78,12 @@ PHOTO_HOLD = 3.0
 
 # ------------------------------------------------------------------ 取景 / 底图
 def _fit_zoom(track: list[list[float]]) -> int:
-    """选一个能把整条轨迹装进画幅的最大 zoom（整数档）。"""
-    aw, ah = BASE_W - 2 * PAD, BASE_H - 2 * PAD
+    """选一个能把整条轨迹装进画幅的最大 zoom（整数档）。
+
+    适配上限是固定的 452×872 BASE（= 904×1744 位图像素），不跟着请求尺寸
+    变大：zoom 只决定路的密度，轨迹在画布上占多大由 `_view_fit` 定。
+    """
+    aw, ah = FIT_W, FIT_H
     for z in range(basemap.MAX_ZOOM, 3, -1):
         bw, bh = basemap._span(track, z)
         if bw <= aw and bh <= ah:
@@ -501,7 +510,8 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
 
     if bm:
         meta = bm["meta"]
-        # to_px 返回的是 BASE 坐标系（540×960），乘 2 得到画布像素
+        # to_px 返回 BASE 坐标系（576×1024），×2 得到静态图位图像素
+        # （1152×2048）——与 JS `bakeBase` 里底图位图同一个坐标系
         pts = [(basemap.to_px(la, lo, meta)[0] * 2,
                 basemap.to_px(la, lo, meta)[1] * 2)
                for la, lo in zip(rt["lat"], rt["lon"])]
@@ -751,27 +761,30 @@ def build_payload(row: dict, detail: dict, photos: list[dict] | None = None,
     return pl
 
 
-# 视口自适应（v45）：高德静态图的 zoom 只能是整数，粒度是 2 倍。
-# `_fit_zoom` 选「刚好装得下整条轨迹」的那一档，于是轨迹外框会落在
-# 画幅的 50%~100% 之间：偏大的一边就**顶到甚至超出画面边缘**，看起来
-# 像「底图被放大裁切」；偏小的一边又缩在一角。两种都是同一件事。
-# 这里把底图和轨迹用**同一组**仿射变换一起缩放到目标占比并居中：
-# 变换同时作用于底图位图与所有轨迹/照片坐标，地理对齐一点不变。
-VIEW_W, VIEW_H = 0.66, 0.70     # 轨迹外框的「理想」占画布比例（见下方 k 下限）
+# 视口自适应：高德静态图的 zoom 只能是整数，粒度是 2 倍。
+# `_fit_zoom` 选「刚好装得下整条轨迹」的那一档，轨迹外框落在上限的 50%~100%。
+# 这里把底图位图和轨迹用**同一组**仿射变换做平移+微缩放并居中，地理对齐不变。
+#
+# 2027-01-02：以前底图 540×960@2 正好等于画布，k 下限被钉死在 1（k<1 就露底），
+# 为了把偏小的轨迹凑到 66%/70% 只能放大底图，上限 1.5 —— 实际跑到 1.37 时，
+# zoom16 的底图被拉大 37%，路名巨大发糊（用户报「底图缩放不对」）。现在位图
+# 1152×2048 比画布多一圈余量：k=1 就盖满还能平移（dx∈[-72,0]、dy∈[-128,0]），
+# 放大上限降到 1.10（10% 以内基本不糊），轨迹占位约 45%~56%，路网看得清。
+VIEW_W, VIEW_H = 0.66, 0.70     # 轨迹外框的「理想」占画布比例（只作 k 的期望值）
 VIEW_CY = 0.53                  # 目标中心略低于正中，给顶部 HUD 让位
-# k 下限必须是 1：底图整张被画成 W*k × H*k，k<1 就盖不满画布、四周露深色底。
-# 于是「理想占比」只是上限意图——轨迹偏大时 k 落在 1，占比由原图决定；
-# 轨迹偏小时 k 放大到上限，占比才回到 66%/70%。_fit_zoom 保证了原图外框
-# 最多占 904×1744（PAD=44 的 BASE 坐标系 ×2），k=1 时仍在画布内，不会裁轨迹。
-VIEW_K_MIN, VIEW_K_MAX = 1.00, 1.50
+VIEW_K_MIN, VIEW_K_MAX = 1.00, 1.10
+BASE_PW, BASE_PH = BASE_W * 2, BASE_H * 2   # 底图位图坐标系尺寸（1152×2048）
 
 
 def _view_fit(pts: list[tuple[float, float]]) -> dict:
-    """算 (k, dx, dy)：`(x,y) -> (x*k+dx, y*k+dy)`，底图与轨迹一起用。
+    """算 (k, dx, dy)：`(x,y) -> (x*k+dx, y*k+dy)`，底图位图与轨迹一起用。
 
-    底图铺满的条件：整张图画到 [dx, dx+W*k] × [dy, dy+H*k] 后必须盖住
-    [0,W] × [0,H]。所以 k>=1 之外，还要把平移夹进 [W-W*k, 0] / [H-H*k, 0]；
-    否则轨迹中心一偏，底图就有一边露出来（k=1 时合法区间收敛成 {0}）。
+    `pts` 是**位图像素**坐标（`to_px()×2`，画幅 1152×2048），底图解码出来也是
+    1152×2048。底图铺满的条件：位图 [0,BW]×[0,BH] 映射到
+    [dx, dx+BW*k]×[dy, dy+BH*k] 必须盖住 [0,W]×[0,H]，所以
+    dx∈[W-BW*k, 0]、dy∈[H-BH*k, 0]。k>=1 时区间非空（最小 0.9375 也够），
+    留着 72/128 px 的平移余量，不必再靠放大底图来凑构图。
+    `_fit_zoom` 保证了位图外框最多 904×1744，k<=1.10 时轨迹不会被裁出画布。
     """
     if len(pts) < 2:
         return {"k": 1.0, "dx": 0.0, "dy": 0.0, "ratio": [0.0, 0.0]}
@@ -783,8 +796,8 @@ def _view_fit(pts: list[tuple[float, float]]) -> dict:
     k = max(VIEW_K_MIN, min(VIEW_K_MAX, k))
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     tx, ty = W / 2, H * VIEW_CY
-    dx = max(W - W * k, min(0.0, tx - cx * k))
-    dy = max(H - H * k, min(0.0, ty - cy * k))
+    dx = max(W - BASE_PW * k, min(0.0, tx - cx * k))
+    dy = max(H - BASE_PH * k, min(0.0, ty - cy * k))
     return {"k": round(k, 4),
             "dx": round(dx, 1), "dy": round(dy, 1),
             "ratio": [round(bw / W, 3), round(bh / H, 3)]}
@@ -830,6 +843,7 @@ def build_html(payload: dict, web: bool = False) -> str:
             .replace("__DATA__", json.dumps(payload, ensure_ascii=False,
                                             separators=(",", ":")))
             .replace("__W__", str(W)).replace("__H__", str(H))
+            .replace("__BW__", str(BASE_PW)).replace("__BH__", str(BASE_PH))
             .replace("__ACCENT__", payload.get("accent") or ACCENT))
     # 网页版要一层外壳：视口自适应 + 底部按钮 + 浏览器端编码。
     # **只能网页版加**：App 里这页由原生全屏 WebView 承载，多出来的按钮会
@@ -1100,6 +1114,8 @@ canvas{display:block}
 const D = __DATA__;
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const W = D.w, H = D.h, N = D.t.length;
+// 底图位图坐标系（= 请求 size 576×1024 × scale2 = 1152×2048），比画布多一圈余量
+const BW = __BW__, BH = __BH__;
 const px = D.x, py = D.y, T = D.t, DIST = D.d, HR = D.hr;
 const ACCENT = D.accent || '__ACCENT__';
 const F = '"Microsoft YaHei UI","PingFang SC","Segoe UI",system-ui,sans-serif';
@@ -1640,15 +1656,16 @@ function bakeBase() {
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d');
-  // v46 起 k>=1 且 (dx,dy) 已夹进合法区间，底图正常会盖满画布；这层底色
-  // 只作安全网：底图解码失败 / 尺寸异常时边缘才不会露出纯黑。
+  // 底图位图 1152×2048 比画布大一圈：k>=1 且 (dx,dy) 已夹进合法区间就能盖满
+  // 画布（v46 起）；这层底色只作安全网：底图解码失败 / 尺寸异常时才露出来。
   g.fillStyle = '#0E131A'; g.fillRect(0, 0, W, H);
   // 高德静态图是浅底，压在深色看板上会抢主体，压暗到「看得到路名」就够。
-  // 9 参 drawImage：源是全图，目标按 view 变换；Python 侧的轨迹点已用
-  // 同一组 (k,dx,dy) 变换过，两者必须严格同源，否则路网和轨迹会错开。
+  // 9 参 drawImage：源是全图，目标画幅按**位图坐标系** BW×BH 乘 k，再平移
+  // (dx,dy)。Python 侧的轨迹点（to_px×2）已用同一组 (k,dx,dy) 变换过，
+  // 两者必须严格同源，否则路网和轨迹会错开。
   g.filter = 'brightness(.60) saturate(.72) contrast(1.04)';
   const nw = iwOf(im) || W, nh = ihOf(im) || H;
-  g.drawImage(im, 0, 0, nw, nh, V.dx, V.dy, W * V.k, H * V.k);
+  g.drawImage(im, 0, 0, nw, nh, V.dx, V.dy, BW * V.k, BH * V.k);
   g.filter = 'none';
   g.fillStyle = 'rgba(9,13,19,.30)';
   g.fillRect(0, 0, W, H);
