@@ -193,6 +193,22 @@ def status(year: int, today: dt.date | None = None) -> str:
     return "locked"
 
 
+def open_year(today: dt.date | None = None) -> int:
+    """没有显式 ?year 时该打开哪一年的年报。
+
+    跨年那半个月（1/1–1/20）：新一年还是 locked，去年还是 full —— 「我的」页
+    的入口卡片已经回落到去年并把年份写成 2026，但 `/year` 路由原来直接取
+    ``today().year`` = 2027 → 只显示「年报还没到时间」（2027-01-02 实测，
+    用户报「我的 → 年报按钮还是不行」）。所有默认年份统一走这里，和卡片文案
+    对得上。
+    """
+    today = today or dt.date.today()
+    y = today.year
+    if status(y, today) == "locked" and status(y - 1, today) == "full":
+        return y - 1
+    return y
+
+
 CSS = """
 :root{
   --bg:#070B12; --surface:#0D141F; --surface-2:#111B29;
@@ -837,7 +853,7 @@ def _scr(idx: int, kick: str, inner: str, mode: str, save: bool, year: int = 202
         # 存相册。浏览器里没有 GC，仍按 href 走原来的路由。
         act = (f"if(window.GC&amp;&amp;GC.action)"
                f"{{GC.action('yearCard:{idx}:{year}');return false;}}")
-        btn = (f'<a class="save" href="/year/card/{idx}.png" download '
+        btn = (f'<a class="save" href="/year/card/{idx}.png?year={year}" download '
                f'onclick="{act}">保存这一屏</a>')
         if idx == 11:
             # 尾屏多给一张「年度总成绩单」一图流（1080×1920）：12 屏是慢慢

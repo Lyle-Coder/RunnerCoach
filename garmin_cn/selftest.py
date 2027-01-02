@@ -10112,6 +10112,16 @@ def run() -> int:
     # 2026-12-31：年报持续到 1 月 20 日收官（1/20 是最后一天，1/21 起关闭）
     assert _YU.status(2026, _dt.date(2027, 1, 20)) == "full", "1/20 应为完整版最后一天"
     assert _YU.status(2026, _dt.date(2027, 1, 21)) == "closed", "1/21 起年报应收官关闭"
+    # 2027-01-02 用户报「我的 → 年报按钮还是不行」：入口卡片回落到 2026，但链接
+    # 不带年份，/year 默认拿 today().year=2027 → 只显示「年报还没到时间」。
+    # 默认年份统一走 open_year：1/1–1/20 回落去年 full；12/20 起当年 preview；
+    # 1/21 之后回当年（locked，等 12/20 预览）。
+    assert _YU.open_year(_dt.date(2026, 12, 19)) == 2026, "12/20 前应指向当年（locked 倒计时）"
+    assert _YU.open_year(_dt.date(2026, 12, 20)) == 2026
+    assert _YU.open_year(_dt.date(2027, 1, 1)) == 2026, "1/1 应回落上一年完整版"
+    assert _YU.open_year(_dt.date(2027, 1, 20)) == 2026, "1/20 最后一天仍应回落上一年"
+    assert _YU.open_year(_dt.date(2027, 1, 21)) == 2027, "1/21 收官后应指向当年"
+    assert _YU.open_year(_dt.date(2027, 1, 2)) == 2026, "1/2 必须打开 2026 年报（不能 2027 locked）"
     assert "年报已收官" in _yui.read_text(encoding="utf-8"), "收官后没有「年报已收官」提示页"
     assert "1 月 20 日收官" in _yui.read_text(encoding="utf-8") \
         and "1 月 20 日收官" in (ROOT / "garmin_cn/ui.py").read_text(encoding="utf-8"), \
@@ -10139,10 +10149,13 @@ def run() -> int:
         "分享卡 HTML 不能带动画脚本（必须是静态最终帧）"
     # 默认皮肤「我的」页也要有年报入口（以前只有方舟皮肤有）；位置在页首
     # （之前排在「本地数据」下面、紧挨「关于」，要翻到最底才看得见）
+    _ys_today = _dt.date.today()
+    _ys_year0 = _YU.open_year(_ys_today)
+    _ys_link = f'href="/year?year={_ys_year0}"'
     _mep = _UI.me_page()
-    assert "年报" in _mep and 'href="/year"' in _mep, \
-        "默认皮肤「我的」页没有年报入口（上线后用户找不到）"
-    assert _mep.index('href="/year"') < _mep.index('<h2>账号与数据</h2>'), \
+    assert "年报" in _mep and _ys_link in _mep, \
+        "默认皮肤「我的」页没有带年份的年报入口（点进去会落到新一年的 locked 页）"
+    assert _mep.index(_ys_link) < _mep.index('<h2>账号与数据</h2>'), \
         "年报入口又沉到「账号与数据」下面了（应在我的页顶部）"
     _thm = __import__("garmin_cn.theme", fromlist=["theme"])
     _thm_cur0 = _thm.current
@@ -10151,21 +10164,27 @@ def run() -> int:
         _mep_ak = _UI.me_page()
     finally:
         _thm.current = _thm_cur0
-    assert "年报" in _mep_ak and 'href="/year"' in _mep_ak, \
-        "方舟皮肤「我的」页没有年报入口"
-    _ys_today = _dt.date.today()
-    _ys_year0 = _ys_today.year
+    assert "年报" in _mep_ak and _ys_link in _mep_ak, \
+        "方舟皮肤「我的」页没有带年份的年报入口"
     _ys0 = _YU.status(_ys_year0, _ys_today)
-    if _ys0 == "locked" and _YU.status(_ys_year0 - 1, _ys_today) == "full":
-        _ys0 = "full"      # 1/1–1/20 新一年还没开，入口回落到仍开放的上一年
     _ys_note = {"locked": "开放预览", "preview": "1 月 1 日解锁完整版",
                 "full": "1 月 20 日收官", "closed": ""}.get(_ys0, "")
-    if _ys0 == "closed":
-        assert "年报" not in _mep or 'href="/year"' not in _mep, \
-            "年报收官后我的页还在展示入口"
-    else:
-        assert _ys_note and _ys_note in _mep and _ys_note in _mep_ak, \
-            "两个皮肤的年报入口状态文案没有跟随解锁/收官时间"
+    assert _ys_note and _ys_note in _mep and _ys_note in _mep_ak, \
+        "两个皮肤的年报入口状态文案没有跟随解锁/收官时间"
+    # 路由/导出默认年份必须走 open_year（不能直接 today().year）
+    _ysrv2 = (ROOT / "garmin_cn/serve.py").read_text(encoding="utf-8")
+    assert _ysrv2.count("yearui.open_year()") >= 4, \
+        "本地 /year、/year/card、/year/poster 的默认年份还在取 today().year"
+    assert "today().year" not in _ysrv2, "本地年报路由又按 today().year 取默认年份"
+    _wrsrc2 = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
+    assert "yearui.open_year()" in _wrsrc2 and "today().year" not in _wrsrc2, \
+        "网页版 /app/year 系列路由默认年份还在取 today().year"
+    _apisrc2 = (ROOT / "garmin_cn/appapi.py").read_text(encoding="utf-8")
+    _yseg = _apisrc2.split("def year_poster_html(", 1)[-1].split("def race_report_html(", 1)[0]
+    assert "yearui.open_year()" in _yseg and "today().year" not in _yseg, \
+        "year_poster_html / year_card_html 的默认年份还在取 today().year"
+    assert 'href="/year/card/{idx}.png?year={year}"' in _ysrc, \
+        "年报「保存这一屏」链接没带年份，跨年窗口会下到新一年的图"
     # 网页版年报路由（/app/year 与单屏卡片）
     _wrsrc = (ROOT / "server/web_render.py").read_text(encoding="utf-8")
     _wa_src = (ROOT / "server/webapp.py").read_text(encoding="utf-8")

@@ -4319,13 +4319,13 @@ def year_poster_html(year: str | int | None = None) -> dict:
     `<a href="/year/poster.png" download>`：WebView 不认 download（点了没反应），
     而且本机路由那条路要无头 Chrome 截图，手机上没有，等于两条都走不通。
     """
-    from . import yearcard
+    from . import yearcard, yearui
     from .exportspec import spec as _export_spec
 
     try:
-        y = int(str(year or "").strip() or dt.date.today().year)
+        y = int(str(year or "").strip() or yearui.open_year())
     except ValueError:
-        y = dt.date.today().year
+        y = yearui.open_year()
     try:
         html = yearcard.html(Store(DB), y)
     except Exception as e:      # noqa: BLE001
@@ -4349,9 +4349,9 @@ def year_card_html(idx: int | str = 11, year: str | int | None = None) -> dict:
     except (TypeError, ValueError):
         i = 11
     try:
-        y = int(str(year or "").strip() or dt.date.today().year)
+        y = int(str(year or "").strip() or yearui.open_year())
     except ValueError:
-        y = dt.date.today().year
+        y = yearui.open_year()
     try:
         html = yearui.share_html(Store(DB), y, i)
     except Exception as e:      # noqa: BLE001

@@ -544,10 +544,12 @@ class _Handler(SimpleHTTPRequestHandler):
             from .store import Store
 
             q = parse_qs(u.query)
+            # 没带 year 时走 open_year：跨年 1/1–1/20 新一年 locked、去年仍
+            # full 要落到去年（和「我的」页入口一致），不能直接取当前年份
             try:
-                year = int((q.get("year") or [str(dt.date.today().year)])[0])
+                year = int((q.get("year") or [str(yearui.open_year())])[0])
             except ValueError:
-                year = dt.date.today().year
+                year = yearui.open_year()
             force = (q.get("force") or [""])[0] == "1"
             alls = (q.get("all") or [""])[0] == "1"
             return self._html(yearui.render(Store(_A.DB), year,
@@ -564,9 +566,9 @@ class _Handler(SimpleHTTPRequestHandler):
             idx = int(m.group(1))
             q = parse_qs(u.query)
             try:
-                year = int((q.get("year") or [str(dt.date.today().year)])[0])
+                year = int((q.get("year") or [str(yearui.open_year())])[0])
             except ValueError:
-                year = dt.date.today().year
+                year = yearui.open_year()
             out = _A.DB.parent / "year" / f"{year}-{idx}.png"
             if not out.exists():
                 try:
@@ -584,9 +586,9 @@ class _Handler(SimpleHTTPRequestHandler):
             from . import yearui
             q = parse_qs(u.query)
             try:
-                year = int((q.get("year") or [str(dt.date.today().year)])[0])
+                year = int((q.get("year") or [str(yearui.open_year())])[0])
             except ValueError:
-                year = dt.date.today().year
+                year = yearui.open_year()
             if yearui.status(year) == "closed":
                 return self._json({"ok": False,
                                    "error": f"{year} 年报已于 1 月 20 日收官，不再生成"}, 410)

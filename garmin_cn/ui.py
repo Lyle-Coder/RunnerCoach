@@ -5506,10 +5506,11 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     try:
         from . import yearui as _YU
 
+        # 默认打开哪一年统一由 yearui.open_year 决定（跨年 1/1–1/20 新一年
+        # locked、去年 full 时回落到去年）；链接必须带上年份，否则 /year 会
+        # 按 today().year 打开新一年的「还没到时间」页（2027-01-02 实测）。
+        _yr_year = _YU.open_year(_yr_today)
         _yr_st = _YU.status(_yr_year, _yr_today)
-        if _yr_st == "locked" and _YU.status(_yr_year - 1, _yr_today) == "full":
-            _yr_year -= 1
-            _yr_st = "full"
     except Exception:      # noqa: BLE001 - 年报模块缺失也不影响「我的」页
         _yr_st = ""
     if _yr_st == "closed":
@@ -5557,7 +5558,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
                                       ("ASCENT", f"{_care['ascent_m']:.0f}", "m", "累计爬升")])
                         + "</div>")
             _ak_year = ((_AKS.year_card(str(_yr_year), _yr_note or "年报 · 12 屏",
-                                        "查看年报 →", "/year")
+                                        "查看年报 →", f"/year?year={_yr_year}")
                          + '<div class="pager" style="margin-top:8px">' + _yr_shot + '</div>')
                         if _yr_st else "")
 
@@ -5566,7 +5567,7 @@ def me_page(web: bool = False, group_row: str = "") -> str:
     # 原来排在「本地数据」下面、紧挨着「关于」，用户要翻到最底才看得见。
     if not _ak_year and _yr_st:
         _ak_year = sec("年报", '<div class="card">'
-                       '<a href="/year" style="display:flex;align-items:center;'
+                       f'<a href="/year?year={_yr_year}" style="display:flex;align-items:center;'
                        'gap:12px;text-decoration:none;color:inherit">'
                        '<div style="flex:1;min-width:0">'
                        f'<div class="lab">{_yr_year} 年报 · 12 屏</div>'

@@ -157,9 +157,9 @@ def main() -> int:
         from garmin_cn.store import Store
 
         try:
-            _yr = int((qs.get("year") or [str(_dt.date.today().year)])[0])
+            _yr = int((qs.get("year") or [str(yearui.open_year())])[0])
         except ValueError:
-            _yr = _dt.date.today().year
+            _yr = yearui.open_year()
         _force = (qs.get("force") or [""])[0] == "1"
         _all = (qs.get("all") or [""])[0] == "1"
         html = yearui.render(Store(_A.DB), _yr, force=_force, all_screens=_all)
@@ -169,13 +169,13 @@ def main() -> int:
         import datetime as _dt
 
         from garmin_cn import appapi as _A
-        from garmin_cn import yearcard
+        from garmin_cn import yearcard, yearui
         from garmin_cn.store import Store
 
         try:
-            _yr = int((qs.get("year") or [str(_dt.date.today().year)])[0])
+            _yr = int((qs.get("year") or [str(yearui.open_year())])[0])
         except ValueError:
-            _yr = _dt.date.today().year
+            _yr = yearui.open_year()
         from garmin_cn import yearui as _YU
         if _YU.status(_yr) == "closed":
             html = ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
@@ -223,9 +223,9 @@ def main() -> int:
             _idx = 0
         _idx = max(0, min(11, _idx))
         try:
-            _yr = int((qs.get("year") or [str(_dt.date.today().year)])[0])
+            _yr = int((qs.get("year") or [str(yearui.open_year())])[0])
         except ValueError:
-            _yr = _dt.date.today().year
+            _yr = yearui.open_year()
         try:
             html = yearui.share_html(Store(_A.DB), _yr, _idx)
         except Exception as e:      # noqa: BLE001 - 子进程只回正文，不抛栈
